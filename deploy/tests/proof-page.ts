@@ -424,6 +424,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
     rooms: new Set(["r-1"]),
     gods: new Set([project.id]),
     members: new Set(["owner", "u-guest"]),
+    seen: { me: { id: "u-guest" }, gods: new Set(), people: new Set() },
   }
   const roomQuest: Quest = { ...byKey.proof_all!, room: "r-1" }
   const gq = guest(scope, "quest", roomQuest) as Record<string, unknown> | undefined

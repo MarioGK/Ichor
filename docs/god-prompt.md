@@ -178,6 +178,24 @@ Measured on the fixed standing state with note #1 (`wish-1`) for both the first 
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 |
 | **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** |
 
+## One wish, one quest (25 December 2026)
+
+41 messages with a right answer written down before the prompt was changed (`deploy/same-cases.ts`, `deploy/same.ts`), three times each with `claudeAgent/claude-opus-5-6:medium`, in English, German and Portuguese, on Ichor's own board (64 quests), a board with three quests and an empty one.
+
+| | Before (`fb14ac3e`) | After |
+|---|---|---|
+| Right | 76 of 123 (62 %) | 118 of 123 (96 %) |
+| Wishes lost | 4 | 3 |
+| Said "is being done" for what nobody does | 3 | 3 |
+| Fixed prompt | 399 characters | 399 characters |
+| Ability lines | 697 characters | 697 characters |
+| Message to the God (median) | 11,116 characters | 13,519 characters |
+| Answer (median) | 7.1 s | 8.0 s |
+
+The three in both of the middle rows are one message, `else-mail-de` ("email me every Monday what went live"): the God made a weekly routine of it, as its rules say for repeating wishes, where a quest was written down as right. It stays counted as wrong. It was not told that somebody does it.
+
+The rule stands in the list of outcomes inside the JSON of the fixed prompt, which made room for it. "Close all notes" left the fixed prompt because each message already says "handle every one".
+
 ## Stuck-quest recovery (real God model)
 
 Measured end-to-end through `stuckTick`, `writeWakeFiles`, `godStep`, `applyWakeAnswer`, and `reopenQuest` against throwaway `HOME`, `ICHOR_HOME`, `T3CODE_HOME`, and local bare repositories, with `claude -p` reading the wake folder via `Read,Glob,Grep` and `--add-dir` (`Bash,Edit,Write,NotebookEdit` disallowed), and strict before/after store and bare-repo comparison (`deploy/stuck-god-compare.ts`).

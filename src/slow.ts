@@ -490,7 +490,7 @@ export async function readLife(
 ): Promise<Life> {
   const projectId = typeof project === "string" ? project : project.id
   const server = opts?.server ?? get("server", r.server)
-  const lookFn = opts?.look ?? look
+  const lookFn = opts?.look ?? ((runRef: Run) => look(runRef, true))
 
   const lookPromise = Promise.resolve()
     .then(() => lookFn(r))

@@ -15,7 +15,7 @@ export const https = origin.startsWith("https://")
 // Only ASCII letters change: some other letters have an ASCII one as their small form and would make two addresses equal.
 const lower = (s: string) => s.trim().replace(/[A-Z]/g, c => c.toLowerCase())
 const ownerEmail = lower(process.env.ICHOR_OWNER ?? "")
-const isOwnerEmail = (email: string) => ownerEmail.includes("@") && lower(email) === ownerEmail
+export const isOwnerEmail = (email: string) => ownerEmail.includes("@") && lower(email) === ownerEmail
 
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 export const token = () => randomBytes(32).toString("base64url")
@@ -137,8 +137,8 @@ function pending(r: Request): Pending | undefined {
 
 const escape = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 /** A small page for what goes wrong on the way in. */
-export const sorry = (status: number, text: string, cookies: string[] = []) => {
-  const r = new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="dark"><title>Ichor</title><style>:root{color-scheme:dark;--ground:#000;--text:#eceef3;--dim:#969cab;--blood:#d41328;--bright:#ff5565;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}*{box-sizing:border-box;margin:0;padding:0}body{min-height:100dvh;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--ground);color:var(--text)}h1{font-size:26px;font-weight:600;letter-spacing:.34em;margin-right:-.34em;text-transform:uppercase}p{color:var(--dim);max-width:36ch;overflow-wrap:anywhere}a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 20px;border-radius:10px;background:var(--blood);color:#fff;text-decoration:none;font-size:15px;font-weight:550}a:focus-visible{outline:2px solid var(--bright);outline-offset:2px}</style></head><body><h1>Ichor</h1><p>${escape(text)}</p><p><a href="/auth/login">Sign in again</a></p></body></html>`,
+export const sorry = (status: number, text: string, cookies: string[] = [], [way, word] = ["/auth/login", "Sign in again"]) => {
+  const r = new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="dark"><title>Ichor</title><style>:root{color-scheme:dark;--ground:#000;--text:#eceef3;--dim:#969cab;--blood:#d41328;--bright:#ff5565;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}*{box-sizing:border-box;margin:0;padding:0}body{min-height:100dvh;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--ground);color:var(--text)}h1{font-size:26px;font-weight:600;letter-spacing:.34em;margin-right:-.34em;text-transform:uppercase}p{color:var(--dim);max-width:36ch;overflow-wrap:anywhere}a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 20px;border-radius:10px;background:var(--blood);color:#fff;text-decoration:none;font-size:15px;font-weight:550}a:focus-visible{outline:2px solid var(--bright);outline-offset:2px}</style></head><body><h1>Ichor</h1><p>${escape(text)}</p><p><a href="${escape(way)}">${escape(word)}</a></p></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } })
   for (const c of cookies) r.headers.append("set-cookie", c)
   return r

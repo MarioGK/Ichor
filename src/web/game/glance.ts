@@ -6,8 +6,10 @@
  */
 import { inferCause } from "../../history.ts"
 import { levelOf } from "../../level.ts"
+import { can } from "../../rights.ts"
 import { caseLookingLine } from "../../slow-words.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
+import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
   Happened,
@@ -1635,6 +1637,7 @@ function behindWhySentence(
     if (blocker) {
       if (blocker.state === "stuck") return `${lead} quest ${n}, which is stuck.`
       if (needsYou(blocker)) return `${lead} quest ${n}, which needs you.`
+      if (blocker.may && (blocker.state === "asking" || blocker.state === "push?")) return `${lead} quest ${n}, which waits for the owner.`
       if (blocker.state === "paused") return `${lead} quest ${n}, which is paused.`
       if (model) {
         const bTasks = tasksByQuest?.get(blocker.id) ?? []
@@ -1718,6 +1721,13 @@ function buildWhy(
   },
 ): string | undefined {
   if (opts.guest || opts.archived) return undefined
+  // What a member may not do waits for the owner.
+  if (q.may && !needsYou(q)) {
+    if (q.state === "asking") return "The plan waits for the owner."
+    if (q.state === "push?") return "It passed. The owner puts it live."
+    if (q.wants?.models.some(m => m.until === undefined)) return "The owner picks another model."
+    if (an.openWait.open && an.openWait.cause === "owner") return "It waits for the owner."
+  }
 
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
     const age = fmtWaitAge(an.openWait.at, now)
@@ -1830,16 +1840,16 @@ function buildStateLabel(
 ): { state: string; tone: Tone } {
   if (opts.archived) {
     if (q.state === "delivered") return { state: opts.live ? "Live" : "Delivered", tone: "done" }
-    if (q.state === "stopped") return { state: "Stopped", tone: "calm" }
+    if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
     return { state: "Archived", tone: "calm" }
   }
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
     // With every model at its limit there is nothing to choose: it goes on by itself.
-    return q.wants.models.some(m => m.until === undefined) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
+    return needsYou(q) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   if (!opts.guest && CASE_STATES.has(q.state) && q.help?.case) {
     if (q.help.state === "looking") return { state: "Looking", tone: "run" }
-    if (q.help.state === "asked") return { state: "Needs you", tone: "you" }
+    if (q.help.state === "asked") return needsYou(q) ? { state: "Needs you", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   switch (q.state) {
     case "posted":
@@ -1849,7 +1859,7 @@ function buildStateLabel(
         ? { state: "Waiting", tone: "wait" }
         : { state: "Planning", tone: "run" }
     case "asking":
-      return { state: "Plan ready", tone: "you" }
+      return { state: "Plan ready", tone: needsYou(q) ? "you" : "wait" }
     case "working": {
       if (!opts.guest && !q.anyway && q.behind?.length) return { state: "Waiting", tone: "wait" }
       const running: Task[] = []
@@ -1871,7 +1881,7 @@ function buildStateLabel(
       if (!opts.guest && q.short) return { state: "Quick check", tone: "run" }
       return { state: q.round > 1 ? `Angel, round ${q.round}` : "Angel", tone: "run" }
     case "push?":
-      return { state: "Ready for live", tone: "you" }
+      return { state: "Ready for live", tone: needsYou(q) ? "you" : "wait" }
     case "pushing":
       if (!opts.guest && an.openWait.open) return { state: "Waiting", tone: "wait" }
       return { state: "Going live", tone: "run" }
@@ -1880,7 +1890,7 @@ function buildStateLabel(
     case "delivered":
       return { state: "Live", tone: "done" }
     case "stopped":
-      return { state: "Stopped", tone: "calm" }
+      return { state: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
     case "stuck":
       if (!opts.guest && q.help?.state === "looking") return { state: "Looking", tone: "run" }
       if (!opts.guest && q.help?.state === "waiting") return { state: "Waiting", tone: "wait" }
@@ -2039,6 +2049,10 @@ function buildDoing(
       }
     } else if (!an.openWait.open) {
       const joining = an.lastEvent?.what === "step" && an.lastEvent.step === "join"
+      if (an.lastEvent?.what === "step" && an.lastEvent.step === "test") {
+        out.push({ key: `test-${q.id}`, who: "Ichor", kind: "ichor", does: "All parts together: compiled and tested once", since: an.lastEvent.at })
+        return out
+      }
       out.push({
         key: `prep-judge-${q.id}`,
         who: joining && leader ? leaderName : "Ichor",
@@ -2322,7 +2336,11 @@ function buildDone(q: Quest, qTasks: readonly Task[], an: QuestAnalysis): Line[]
   return out
 }
 
-function buildYou(
+function buildYou(q: Quest, opts: { live?: boolean; archived?: boolean; guest?: boolean }): { text: string; moves: Move[] } | undefined {
+  const you = allYou(q, opts)
+  return you && { ...you, moves: you.moves.filter(m => can(q, (m.id.startsWith("model:") ? "model" : m.id) as ActionWhat)) }
+}
+function allYou(
   q: Quest,
   opts: { live?: boolean; archived?: boolean; guest?: boolean },
 ): { text: string; moves: Move[] } | undefined {
@@ -3363,7 +3381,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     key: "host",
     name: "Host",
     value: r ? "Rented" : "Own",
-    tip: r ? "Rented automatically when own servers are full." : "One of your own servers.",
+    tip: r ? "Rented automatically when own servers have no room." : "One of your own servers.",
   })
 
   const value: ServerGlance = {

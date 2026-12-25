@@ -2,12 +2,13 @@
 import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
-import { allowed, reserve, room, run } from "./servers.ts"
+import { run } from "./servers.ts"
+import { shopWait, takeShop, type Shop } from "./shop.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
-const LEAST_DISK_GB = 8
-const MAX_PER_SERVER = 3
+/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. */
+const perServer = (id: string) => Math.max(3, Math.floor((get("server", id)?.load?.cores ?? 0) / 12))
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -19,6 +20,8 @@ export const timing = {
   minuteSeconds: 60,
   /** Leftover checkouts older than this many hours are removed at the next run. */
   pruneHours: 2,
+  /** How often it looks whether a workshop is free, and for how long. */
+  shopMs: 500, shopWaitMs: 20 * 60_000,
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex")
@@ -56,21 +59,7 @@ function repoId(projectId: string): string {
   return projectId.replace(/[^A-Za-z0-9._-]/g, "_") || "project"
 }
 
-/** Own servers only (never rented) that are on, online and allowed, with the most room. Same wait words as `place()`. */
-function pickServer(p: Project, quest?: string): Server | { wait: string; cause?: WaitCause } {
-  const may = all("server").filter(s => !s.rented && s.on && allowed(p, s))
-  const best = may.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
-  if (best && best.r > 0) return best.s
-  if (may.some(s => !s.load)) return { wait: "The servers are being measured." }
-  if (!may.length) return { wait: "This project allows no server that is on.", cause: "room" }
-  if (!may.some(s => s.load?.online)) return { wait: "No server answers.", cause: "room" }
-  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) {
-    return { wait: "The disk is full on every server. Free some space.", cause: "room" }
-  }
-  return { wait: "All servers are full. It starts as soon as one has room.", cause: "room" }
-}
-
-// Per-server concurrency queue: at most 3 commands at a time per server, or 1 when running alone.
+// The commands of the one job on a server: several side by side, or one when it runs alone.
 type SlotEntry = { alone: boolean; run: () => void }
 type ServerSlot = { active: number; exclusive: boolean; queue: SlotEntry[] }
 const serverSlots = new Map<string, ServerSlot>()
@@ -86,7 +75,7 @@ function drainServerSlot(serverId: string, slot: ServerSlot) {
       head.run()
       break
     }
-    if (slot.active >= MAX_PER_SERVER) break
+    if (slot.active >= perServer(serverId)) break
     slot.queue.shift()
     slot.active++
     head.run()
@@ -102,7 +91,7 @@ async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone =
     slot = { active: 0, exclusive: false, queue: [] }
     serverSlots.set(serverId, slot)
   }
-  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < MAX_PER_SERVER)
+  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < perServer(serverId))
   if (canStartNow) {
     slot.active++
     if (alone) slot.exclusive = true
@@ -244,7 +233,7 @@ root="$HOME/ichor/proofs"
 mkdir -p "$root"
 d="$root/\${ID:?}.git"
 prune_min="\${PRUNE_MIN:-120}"
-find "$root" -maxdepth 1 -mindepth 1 -type d -name 'wt-*' -mmin +"$prune_min" -exec rm -rf -- {} + 2>/dev/null || true
+find "$root" -maxdepth 1 -mindepth 1 -type d \\( -name 'wt-*' -o -name 'tmp-*' \\) -mmin +"$prune_min" -exec rm -rf -- {} + 2>/dev/null || true
 (
   exec 9>"$d.lock"
   flock -w 200 9
@@ -252,7 +241,7 @@ find "$root" -maxdepth 1 -mindepth 1 -type d -name 'wt-*' -mmin +"$prune_min" -e
     rm -rf -- "$d"
     git clone --bare -q "$URL" "$d"
   fi
-  git -C "$d" remote set-url origin "$URL"
+  [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
   git -C "$d" worktree prune --expire "\${prune_min}.minutes.ago" 2>/dev/null || true
   fetch_ref() {
     local c="$1"
@@ -262,14 +251,14 @@ find "$root" -maxdepth 1 -mindepth 1 -type d -name 'wt-*' -mmin +"$prune_min" -e
     fi
   }
   fetch_ref "$COMMIT"
-  fetch_ref "\${BASE:-}"
+  for b in \${BASES:-}; do fetch_ref "$b"; done
 )
 ct=$(git -C "$d" rev-parse --verify "\${COMMIT}^{tree}")
 printf '@commit-tree %s\\n' "$ct"
-if [ -n "\${BASE:-}" ]; then
-  bt=$(git -C "$d" rev-parse --verify "\${BASE}^{tree}")
-  printf '@base-tree %s\\n' "$bt"
-fi
+for b in \${BASES:-}; do
+  bt=$(git -C "$d" rev-parse --verify "\${b}^{tree}")
+  printf '@base-tree %s %s\\n' "$b" "$bt"
+done
 if [ -n "\${CHECK_FILES:-}" ]; then
   while IFS= read -r f; do
     [ -z "$f" ] && continue
@@ -288,7 +277,14 @@ ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
 d="$root/\${ID:?}.git"
-wt=$(mktemp -d "$root/wt-XXXXXX")
+# The number of this process is in the name: what a killed run left behind goes with the next one.
+for f in "$root"/wt-*-* "$root"/tmp-*-*; do
+  [ -d "$f" ] || continue
+  o=\${f##*/}; o=\${o#*-}; o=\${o%%-*}
+  case "$o" in ''|*[!0-9]*) continue ;; esac
+  kill -0 "$o" 2>/dev/null || rm -rf -- "$f" 2>/dev/null || true
+done
+wt=$(mktemp -d "$root/wt-$$-XXXXXX")
 out=$(mktemp "$root/out-XXXXXX")
 rcf=$(mktemp "$root/rc-XXXXXX")
 hf=$(mktemp "$root/hf-XXXXXX")
@@ -296,6 +292,31 @@ tf=$(mktemp "$root/tf-XXXXXX")
 tf2=$(mktemp "$root/tf2-XXXXXX")
 # Only what this one run started is ended. The key alone is the same for two checks of the same code side by side: they ended each other.
 mark="$KEY-\${wt##*/wt-}"
+
+# One job at a time on a server, also when Ichor was started again and its last job still runs there. The same job may go on.
+# What was already run for exactly this code is not run again.
+shop="$root/shop"; mkdir -p "$shop" "$root/done"
+find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
+exec 8>"$root/done/$KEY.lock"
+if [ -z "\${AGAIN:-}" ]; then
+  flock -w "$LIMIT" 8 || true
+  if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
+fi
+waited=0
+while :; do
+  exec 7>"$shop/lock"; flock 7
+  other=0
+  for f in "$shop"/run-*; do
+    [ -e "$f" ] || continue
+    if ! kill -0 "\${f##*-}" 2>/dev/null; then rm -f -- "$f"
+    elif [ "$(cat "$f" 2>/dev/null)" != "$JOB" ]; then other=1; fi
+  done
+  if [ "$other" -eq 0 ]; then printf '%s' "$JOB" > "$shop/run-$$"; exec 7>&-; break; fi
+  exec 7>&-
+  waited=$((waited + 1))
+  if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy"; exit 0; fi
+  sleep 1
+done
 
 kill_proof_procs() {
   local pids p found i
@@ -327,10 +348,12 @@ kill_proof_procs() {
 cleaned_procs=0
 cleanup() {
   [ "\${cleaned_procs:-0}" -eq 1 ] || kill_proof_procs
+  rm -f -- "$shop/run-$$" 2>/dev/null || true
   if [ -n "\${wt:-}" ]; then
     git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
     rm -rf -- "$wt" 2>/dev/null || true
   fi
+  [ -z "\${td:-}" ] || rm -rf -- "$td" 2>/dev/null || true
   rm -f -- "\${out:-}" "\${rcf:-}" "\${hf:-}" "\${tf:-}" "\${tf2:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -352,6 +375,12 @@ if command -v mise >/dev/null 2>&1; then
   real=$(cd "$wt" && mise bin-paths 2>/dev/null | paste -sd: -) || real=""
   [ -z "$real" ] || export PATH="$real:$PATH"
 fi
+# A /tmp of its own: every start of bun or node reads the folders above it, and a /tmp with 58,000 left-overs made that take up to 50 seconds
+# instead of 0.3 (gamma, 25 December 2026). It also goes away with the job.
+own() { "$@"; }
+if [[ "$root" != /tmp/* ]] && td=$(mktemp -d "$root/tmp-$$-XXXXXX") && unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp' "$td" 2>/dev/null; then
+  own() { unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
+fi
 packages() {
   [ -f package.json ] && [ ! -e node_modules ] || return 0
   if [ -f bun.lock ] || [ -f bun.lockb ]; then set -- bun install --frozen-lockfile
@@ -360,7 +389,7 @@ packages() {
   elif [ -f yarn.lock ]; then set -- yarn install --frozen-lockfile
   else return 0; fi
   command -v "$1" >/dev/null 2>&1 || return 0
-  env CI=1 ICHOR_PROOF="$mark" timeout -k 5 60 "$@" </dev/null >/dev/null 2>&1 || true
+  own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 60 "$@" </dev/null >/dev/null 2>&1 || true
 }
 ( cd "$wt" && packages ) || true
 
@@ -368,7 +397,7 @@ t0=$(date +%s%3N)
 set +e
 (
   cd "$wt"
-  env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
+  own env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
 )
 trc=$?
 set -e
@@ -390,6 +419,7 @@ fi
 
 sz=$(wc -c < "$out" | tr -d '[:space:]')
 cap=${SERVER_CAP}
+answer() {
 printf '@code %s\\n@late %s\\n@ms %s\\n@size %s\\n' "$code" "$late" "$ms" "$sz"
 if [ "$sz" -le $((cap * 2)) ]; then
   printf '@all '
@@ -428,11 +458,15 @@ else
   base64 < "$tf2" | tr -d '\\n\\r'
   printf '\\n'
 fi
-printf '@proof-done\\n'`
+printf '@proof-done\\n'
+}
+answer > "$root/done/$KEY.new"
+mv "$root/done/$KEY.new" "$root/done/$KEY"
+cat "$root/done/$KEY"`
 
 type PrepInfo = {
   commitTree: string
-  baseTree?: string
+  baseTrees: Map<string, string>
   files: Map<string, string>
   missing: Set<string>
 }
@@ -441,7 +475,7 @@ async function prepRepo(
   server: Server,
   p: Project,
   commit: string,
-  base: string | undefined,
+  bases: string[],
   filesToCheck: string[],
 ): Promise<PrepInfo | { wait: string; cause?: WaitCause }> {
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
@@ -450,7 +484,7 @@ async function prepRepo(
     URL: p.url,
     COMMIT: commit,
     PRUNE_MIN: String(pruneMin),
-    ...(base ? { BASE: base } : {}),
+    ...(bases.length ? { BASES: bases.join(" ") } : {}),
     ...(filesToCheck.length ? { CHECK_FILES: filesToCheck.join("\n") } : {}),
   }
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
@@ -461,7 +495,7 @@ async function prepRepo(
   }
   const commitTree = /^@commit-tree ([0-9a-f]+)$/m.exec(r.out)?.[1]
   if (!commitTree) return { wait: `Server ${server.id} gave no commit tree.`, cause: "room" }
-  const baseTree = /^@base-tree ([0-9a-f]+)$/m.exec(r.out)?.[1]
+  const baseTrees = new Map([...r.out.matchAll(/^@base-tree (\S+) ([0-9a-f]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const files = new Map<string, string>()
   const missing = new Set<string>()
   for (const line of r.out.split("\n")) {
@@ -472,7 +506,7 @@ async function prepRepo(
       missing.add(line.slice(9))
     }
   }
-  return { commitTree, baseTree, files, missing }
+  return { commitTree, baseTrees, files, missing }
 }
 
 async function executeRun(
@@ -487,6 +521,7 @@ async function executeRun(
     cmd: string
     limitSec: number
   },
+  job: string,
   alone = false,
 ): Promise<RunResult> {
   return withServerSlot(server.id, async () => {
@@ -497,10 +532,13 @@ async function executeRun(
       CMD: spec.cmd,
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
+      JOB: job,
+      ...(alone ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
-    const outerMs = spec.limitSec * 1000 + 160_000
+    const outerMs = spec.limitSec * 1000 + 300_000
     const r = await run(server, RUN_SCRIPT, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."
       return { wait: `Server ${server.id} failed: ${detail}`, cause: "room" }
@@ -581,12 +619,13 @@ function runOrReuse(
     cmd: string
     limitSec: number
   },
+  job: string,
 ): Promise<RunResult> {
   const cached = findCachedRun(p.id, spec.key)
   if (cached) return Promise.resolve({ run: cached })
   const existing = inflight.get(spec.key)
   if (existing) return existing
-  const promise = executeRun(server, p, spec).finally(() => {
+  const promise = executeRun(server, p, spec, job).finally(() => {
     if (inflight.get(spec.key) === promise) inflight.delete(spec.key)
   })
   inflight.set(spec.key, promise)
@@ -619,10 +658,25 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   return { state: "ok" }
 }
 
-/** Runs all `run` wants side by side on one own server; picture and page wants come back with state `none`. */
+/** Waits for a free workshop. */
+async function shopFor(p: Project, what: string): Promise<Shop | { wait: string; cause?: WaitCause }> {
+  for (const end = Date.now() + timing.shopWaitMs; ;) {
+    const shop = takeShop(p, what)
+    if (shop) return shop
+    const w = shopWait(p)
+    if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
+    await Bun.sleep(timing.shopMs)
+  }
+}
+
+/**
+ * Runs all `run` wants side by side in one workshop; picture and page wants come back with state `none`.
+ * `bases` names the old code for each want, else `base` counts for all. Wants in `first` run before the others, and when one of them fails the others need not run.
+ * `on` is a workshop that the caller already holds.
+ */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; wants: Prove[]; ids?: string[]; n?: number; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -646,12 +700,12 @@ export async function prove(
     return { proofs }
   }
 
-  const needsBase = wants.some(w => !!w.run && !!w.before)
-  const server = pickServer(p, x.quest)
-  if ("wait" in server) return server
-
+  const baseOf = (i: number) => { const b = x.bases ? x.bases[i] : x.base; return wants[i]!.run && wants[i]!.before && validRef(b) ? b : undefined }
   const qn = x.quest ? get("quest", x.quest)?.n : undefined
-  const release = reserve(server.id, qn ? `[Q${qn}] proof` : "proof")
+  const shop = x.on ? { server: x.on, leave: () => {} } : await shopFor(p, qn ? `Quest ${qn}` : "proof")
+  if ("wait" in shop) return shop
+  const server = shop.server
+  const job = `${repoId(p.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
     const pathErrors = new Map<number, string>()
@@ -670,8 +724,8 @@ export async function prove(
       if (!pathErrors.has(i)) cleanFilesByWant.set(i, [...new Set(list)].sort())
     }
 
-    const prepBase = needsBase && validRef(x.base) ? x.base : undefined
-    const prep = await prepRepo(server, p, x.commit, prepBase, [...uniqueFiles])
+    const bases = [...new Set(wants.map((_, i) => baseOf(i)).filter((b): b is string => !!b))]
+    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles])
     if ("wait" in prep) return prep
 
     const live: Proof[] = wants.map((w, i) => ({
@@ -702,8 +756,7 @@ export async function prove(
       }
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
-    const results: EntryResult[] = await Promise.all(
-      wants.map(async (w, i): Promise<EntryResult> => {
+    const one = async (w: Prove, i: number): Promise<EntryResult> => {
         const id = idOf(i)
         const what = storedWhat(w)
         if (!w.run || !w.run.trim()) {
@@ -723,7 +776,8 @@ export async function prove(
         const nowSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim }
 
         if (w.before) {
-          if (!prepBase || !prep.baseTree) {
+          const prepBase = baseOf(i), baseTree = prepBase && prep.baseTrees.get(prepBase)
+          if (!prepBase || !baseTree) {
             const proof: Proof = { id, ...taskN, what, state: "bad", why: "No base commit was given for the code from before." }
             publish(i, proof)
             return { proof }
@@ -736,11 +790,11 @@ export async function prove(
             return { proof }
           }
           const fileEntries = files.map(f => [f, prep.files.get(f)!] as const)
-          const beforeKey = sha256(JSON.stringify(["before", p.id, prep.baseTree, fileEntries, cmd, lim]))
+          const beforeKey = sha256(JSON.stringify(["before", p.id, baseTree, fileEntries, cmd, lim]))
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(server, p, nowSpec),
-            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: prep.baseTree, newCommit: x.commit, files, cmd, limitSec: lim }),
+            runOrReuse(server, p, nowSpec, job),
+            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim }, job),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -772,7 +826,7 @@ export async function prove(
           return { proof }
         }
 
-        const nowRes = await runOrReuse(server, p, nowSpec)
+        const nowRes = await runOrReuse(server, p, nowSpec, job)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -794,20 +848,25 @@ export async function prove(
         }
         publish(i, proof)
         return { proof }
-      }),
-    )
+    }
 
+    const proofs: Proof[] = wants.map((w, i): Proof => ({ id: idOf(i), ...taskN, what: storedWhat(w), state: w.run?.trim() ? "waits" : "none" }))
+    const first = new Set((x.first ?? []).filter(i => !!wants[i]?.run?.trim()))
+    const rest = wants.map((_, i) => i).filter(i => !first.has(i))
+    // What failed the last time runs before the rest: while it still fails, the others say nothing new.
+    for (const part of first.size ? [[...first], rest] : [rest]) {
+    const results: EntryResult[] = await Promise.all(part.map(i => one(wants[i]!, i)))
     const waited = results.find((r): r is { wait: string; cause?: WaitCause } => "wait" in r)
     if (waited) return waited
 
-    const proofs = results.map(r => (r as { proof: Proof; retry?: RetrySpec }).proof)
+    results.forEach((r, k) => { proofs[part[k]!] = (r as { proof: Proof }).proof })
     const retries = results
       .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
       .filter((r): r is RetrySpec => !!r)
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
     for (const r of retries) {
-      const retryRes = await executeRun(server, p, r.spec, true)
+      const retryRes = await executeRun(server, p, r.spec, job, true)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -835,10 +894,12 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
+    if (part.some(i => proofs[i]!.state === "bad")) break
+    }
 
     return { proofs }
   } finally {
-    release()
+    shop.leave()
   }
 }
 
@@ -1058,6 +1119,18 @@ export function proveKey(what: Prove, n?: number): string {
   return `page:${what.page ?? ""}`
 }
 
+/** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
+export const checksAll = (run: string) =>
+  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify)|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
+
+/** Splits the proofs of a part: what runs now, and what a later part or the whole quest runs anyway. A test that must fail on the old code always runs now. */
+export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Task, "prove">[] = []): { now: Prove[]; later: Prove[] } {
+  const ahead = new Set(laterParts.flatMap(t => t.prove ?? []).filter(w => w.run).map(w => proveKey(w)))
+  const now: Prove[] = [], later: Prove[] = []
+  for (const w of wants) (w.run && !w.before && (checksAll(w.run) || ahead.has(proveKey(w))) ? later : now).push(w)
+  return { now, later }
+}
+
 /** Combines planned and agent-added proofs, deduplicating identical entries. */
 export function mergeProve(planned?: readonly Prove[], added?: readonly Prove[]): Prove[] {
   const out: Prove[] = []
@@ -1084,14 +1157,20 @@ export type QuestProofPlan = {
     shot?: string
     status?: number
     why?: string
+    base?: string
   }[]
-  /** Indices into `entries` that are command runs to execute at the quest commit (without `before`). */
+  /** Indices into `entries` that are command runs to execute at the quest commit. */
   runIndexes: number[]
-  /** Wants to pass to `prove()` (matching `runIndexes`, with `before` stripped). */
+  /** Wants to pass to `prove()` (matching `runIndexes`), and the old code that a test with `before` must fail on. */
   runWants: Prove[]
+  runBases: (string | undefined)[]
   /** Stable IDs matching `runIndexes`. */
   runIds: string[]
 }
+
+/** The old code that a test must fail on: the main branch without this quest, and for a repair the quest as it was before the repair. */
+export const OLD_MAIN = "main"
+const oldCode = (t: Pick<Task, "role" | "base">) => t.role === "repair" && t.base ? t.base : OLD_MAIN
 
 /** Collects quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
 export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[]): QuestProofPlan {
@@ -1125,6 +1204,7 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
           id: idFor(pr.what, t.n),
           n: t.n,
           what: pr.what,
+          base: oldCode(t),
           ...(pr.before && { before: pr.before }),
           ...(pr.shot && { shot: pr.shot }),
           ...(pr.status !== undefined && { status: pr.status }),
@@ -1132,7 +1212,11 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
         })
       } else if (pr.what.run && !cur.before && pr.before) {
         cur.before = pr.before
-        if (pr.what.before) cur.what = { ...cur.what, before: true, ...(pr.what.files?.length ? { files: pr.what.files } : {}) }
+      }
+      // Two parts name the same test, and one says that it must fail on the old code: that counts, seen from the part that says it.
+      if (cur && pr.what.run && pr.what.before && !cur.what.before) {
+        cur.what = { ...cur.what, before: true, ...(pr.what.files?.length ? { files: pr.what.files } : {}) }
+        cur.base = oldCode(t)
       }
     }
   }
@@ -1141,16 +1225,17 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   const entries = [...byKey.values()].sort((a, b) => numOf(a.id) - numOf(b.id))
   const runIndexes: number[] = []
   const runWants: Prove[] = []
+  const runBases: (string | undefined)[] = []
   const runIds: string[] = []
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i]!
     if (!e.what.run?.trim()) continue
     runIndexes.push(i)
-    const { before: _b, files: _f, ...runOnly } = e.what
-    runWants.push(runOnly)
+    runWants.push(e.what)
+    runBases.push(e.base)
     runIds.push(e.id)
   }
-  return { entries, runIndexes, runWants, runIds }
+  return { entries, runIndexes, runWants, runBases, runIds }
 }
 
 /** Merges `prove()` output (or live updates) back into the full quest proof list, carrying over `before`, picture and page entries. */

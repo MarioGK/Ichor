@@ -3,6 +3,7 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
+import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Room, Settings, Task, User, WaitCause } from "./types.ts"
 
@@ -113,6 +114,7 @@ export const RULE = {
     "save-bad": { yes: false, why: "Malformed folder save notice; stands in chat." },
     "save-refused": { yes: false, why: "Refused folder save notice; stands in chat." },
     "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
+    "may-not": { yes: false, why: "Says that somebody may not do this; stands in chat." },
     unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
   } satisfies Record<string, RuleEntry>,
 } as const
@@ -185,9 +187,11 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   return undefined
 }
 
-/** Whether this quest currently needs the owner's attention. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): boolean {
-  return questNeedKind(q) !== undefined
+const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model", question: "say" } as const
+/** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may">>): boolean {
+  const kind = questNeedKind(q)
+  return kind !== undefined && (!q.may || (kind !== "owner" && can(q, NEEDED[kind])))
 }
 
 function personAt(q: Quest): number {
@@ -269,6 +273,7 @@ function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): s
 
 function moneyTitle(why: string): string {
   const w = oneLine(why).toLowerCase()
+  if (w.includes("github does not know")) return "Ichor: GitHub does not know its key any more"
   if (w.includes("missing") || w.includes("still needs")) return "Ichor: rented servers need a missing key"
   if (w.includes("past due")) return "Ichor: rented server account is past due"
   if (w.includes("balance")) return "Ichor: rented server balance is too low"
@@ -367,7 +372,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
 
       const kind = questNeedKind(q)
-      if (!kind) continue
+      if (!kind || !needsYou(q)) continue
       const p = projectById.get(q.project)
       const ws = wsName(q.project)
       const qTasks = tasksByQuest.get(q.id) ?? []
