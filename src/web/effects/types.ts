@@ -11,6 +11,33 @@ export type MomentName =
   | "delivered"
   | "level"
   | "stuck"
+  | "wound"
+  | "healed"
+  | "vein"
+  | "live"
+  | "streak"
+
+/** Small tactile answers for UI moves (coalesced per kind). */
+export type MoveFeel =
+  | "press"
+  | "switch"
+  | "open"
+  | "close"
+  | "tick"
+  | "send"
+  | "count"
+  | "arm"
+
+export const MOVE_FEELS: readonly MoveFeel[] = [
+  "press",
+  "switch",
+  "open",
+  "close",
+  "tick",
+  "send",
+  "count",
+  "arm",
+] as const
 
 export type Strength = "none" | "calm" | "strong" | "wild"
 
@@ -55,13 +82,18 @@ export const MOMENTS: readonly MomentInfo[] = [
   { name: "posted", label: "Posted", small: true, alwaysStatus: false },
   { name: "taken", label: "Taken", small: true, alwaysStatus: false },
   { name: "task", label: "Task done", small: true, alwaysStatus: false },
-  { name: "judge", label: "Judge begins", small: true, alwaysStatus: false },
+  { name: "judge", label: "Angel begins", small: true, alwaysStatus: false },
   { name: "back", label: "Sent back", small: true, alwaysStatus: false },
   { name: "asks", label: "Waits for you", small: false, alwaysStatus: true },
   { name: "passed", label: "Passed", small: true, alwaysStatus: false },
   { name: "delivered", label: "Delivered", small: false, alwaysStatus: true },
   { name: "level", label: "Level up", small: false, alwaysStatus: true },
   { name: "stuck", label: "Stuck", small: false, alwaysStatus: true },
+  { name: "wound", label: "Wound found", small: true, alwaysStatus: false },
+  { name: "healed", label: "Wound healed", small: true, alwaysStatus: false },
+  { name: "vein", label: "Vein filled", small: true, alwaysStatus: false },
+  { name: "live", label: "Quest live", small: false, alwaysStatus: true },
+  { name: "streak", label: "First-try streak", small: false, alwaysStatus: true },
 ] as const
 
 export const MOMENT_INFO: Record<MomentName, MomentInfo> = Object.fromEntries(
@@ -78,13 +110,13 @@ export function wordsFor(d: MomentDetail): string {
     case "task":
       return d.taskN !== undefined ? `Task ${d.taskN} done` : "Task done"
     case "judge":
-      return `Trial by the Judge`
+      return `Trial by the Angel`
     case "back":
-      return `Sent back by the Judge`
+      return `Sent back by the Angel`
     case "asks":
       return `${q} waits for your Go`
     case "passed":
-      return `${q} passed the Judge`
+      return `${q} passed the Angel`
     case "delivered":
       if ((d.count ?? 1) > 1) return `${d.count} quests are delivered`
       return d.questN !== undefined ? `Quest ${d.questN} is delivered` : "A quest is delivered"
@@ -93,6 +125,22 @@ export function wordsFor(d: MomentDetail): string {
       return d.level !== undefined ? `Level ${d.level}` : "Leader leveled up"
     case "stuck":
       return `${q} is stuck`
+    case "wound":
+      if ((d.count ?? 1) > 1) return `${d.count} wounds found`
+      return d.taskTitle ? `Wound found: ${d.taskTitle}` : `Wound found on ${q.toLowerCase()}`
+    case "healed":
+      if ((d.count ?? 1) > 1) return `${d.count} wounds healed`
+      return d.taskTitle ? `Healed: ${d.taskTitle}` : `Wound healed on ${q.toLowerCase()}`
+    case "vein":
+      if ((d.count ?? 1) > 1) return `${d.count} veins filled`
+      return d.taskN !== undefined ? `Vein ${d.taskN} filled` : `Vein filled`
+    case "live":
+      if ((d.count ?? 1) > 1) return `${d.count} quests are live`
+      return d.questTitle ? `${d.questTitle} is live` : `${q} is live`
+    case "streak": {
+      const n = d.count ?? 3
+      return `${n} in a row passed at the first try`
+    }
   }
 }
 

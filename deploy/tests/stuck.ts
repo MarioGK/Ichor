@@ -35,6 +35,7 @@ try {
   const god = await import("../../src/god.ts")
   const stuck = await import("../../src/stuck.ts")
   const status = await import("../../src/status.ts")
+  const glance = await import("../../src/web/game/glance.ts")
   const rooms = await import("../../src/rooms.ts")
   const searchMod = await import("../../src/search.ts")
   const store = await import("../../src/store.ts")
@@ -286,6 +287,25 @@ try {
       `Guest must see no reasons and no question: ${JSON.stringify(gs)}`)
     const gView = rooms.view(guestMe, "quest", sample) as Quest | undefined
     need(!!gView && !gView.help && !gView.why, "Guest quest view must never expose help or why.")
+  }
+
+  // 5b. Game UI glance projection: no "you" while looking/waiting; Looking/Waiting/Stuck badges & tones; guest isolation.
+  const glLooking = glance.questGlance(qLooking, { tasks: [], project: p, now: 100_000 })
+  need(glLooking.state === "Looking" && glLooking.tone === "run" && !glLooking.you && glLooking.why === "This got stuck and the God is looking into it.",
+    `Unexpected looking glance: ${JSON.stringify({ state: glLooking.state, tone: glLooking.tone, you: glLooking.you, why: glLooking.why })}`)
+  const glWaitQ = glance.questGlance(qWaitQuest, { tasks: [], project: p, now: 100_000 })
+  need(glWaitQ.state === "Waiting" && glWaitQ.tone === "wait" && !glWaitQ.you && glWaitQ.why === "Waits for quest 12, then goes on by itself.",
+    `Unexpected wait-quest glance: ${JSON.stringify({ state: glWaitQ.state, tone: glWaitQ.tone, you: glWaitQ.you, why: glWaitQ.why })}`)
+  const glWaitT = glance.questGlance(qWaitTime, { tasks: [], project: p, now: 120_000 })
+  need(glWaitT.state === "Waiting" && glWaitT.tone === "wait" && !glWaitT.you && glWaitT.why === "Waits 15 minutes, then goes on by itself.",
+    `Unexpected wait-time glance: ${JSON.stringify({ state: glWaitT.state, tone: glWaitT.tone, you: glWaitT.you, why: glWaitT.why })}`)
+  const glAsked = glance.questGlance(qAsked, { tasks: [], project: p, now: 100_000 })
+  need(glAsked.state === "Stuck" && !!glAsked.you && glAsked.you.moves.some(m => m.id === "again"),
+    `Unexpected asked glance: ${JSON.stringify({ state: glAsked.state, tone: glAsked.tone, you: glAsked.you })}`)
+  for (const sample of [qLooking, qWaitQuest, qWaitTime, qAsked]) {
+    const glGuest = glance.questGlance(sample, { tasks: [], project: p, now: 100_000, guest: true })
+    need(glGuest.state === "Stuck" && !glGuest.you && !glGuest.why,
+      `Guest glance must hide help/why/you: ${JSON.stringify({ state: glGuest.state, you: glGuest.you, why: glGuest.why })}`)
   }
 
   // 6. Push notifications: none while looking or waiting; exactly ONE when asked.
