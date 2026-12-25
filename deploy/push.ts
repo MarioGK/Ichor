@@ -517,13 +517,13 @@ try {
     },
   })
   const waitUp = async () => {
-    for (let i = 0; ; i++) {
+    for (const end = Date.now() + 30_000; ; ) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 200 && app!.exitCode === null, "Ichor subprocess did not start.")
-      await Bun.sleep(20)
+      need(Date.now() < end && app!.exitCode === null, `Ichor subprocess did not start (exit=${app!.exitCode}).`)
+      await Bun.sleep(25)
     }
   }
-  const waitFor = async <T>(what: string, fn: () => T | undefined | Promise<T | undefined>, ms = 6_000): Promise<T> => {
+  const waitFor = async <T>(what: string, fn: () => T | undefined | Promise<T | undefined>, ms = 15_000): Promise<T> => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) { const x = await fn(); if (x !== undefined) return x }
     throw new Error(what)
   }

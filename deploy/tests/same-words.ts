@@ -197,9 +197,9 @@ for (const q of quests) {
 
   const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env, stdout: "pipe", stderr: "pipe" })
   try {
-    for (let i = 0; ; i++) {
+    for (const end = Date.now() + 30_000; ; ) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(i < 200 && app.exitCode === null, "Local Ichor did not start for same-words check.")
+      need(Date.now() < end && app.exitCode === null, `Local Ichor did not start for same-words check (exit=${app.exitCode}).`)
       await Bun.sleep(25)
     }
     const key = readFileSync(`${tmp}/key`, "utf8").trim()
