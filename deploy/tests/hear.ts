@@ -1,18 +1,17 @@
 /** Hearing from T3 Code: a made-up T3 Code (its table shapes and a `t3` command) in a folder of its own, and the real helper. */
 import { Database } from "bun:sqlite"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { userInfo } from "node:os"
 import { join } from "node:path"
+import { python } from "../live-kit.ts"
 
 // Bun gives a child the environment that this process began with. So the test runs in a second process whose
 // environment holds only made-up places, and nothing here can reach the real T3 Code.
 if (!process.env.HEAR_TMP) {
-  // Where Python is a launcher that needs the real home, the program behind it is asked for once.
-  const py = Bun.spawnSync(["python3", "-I", "-c", "import sys; print(sys.executable)"], { env: { PATH: process.env.PATH!, HOME: userInfo().homedir }, stdout: "pipe", stderr: "ignore" })
-  if (py.exitCode !== 0) { console.log("SKIPPED: there is no Python here, so nothing can be heard on this machine."); process.exit(0) }
+  const py = python()
+  if (!py) { console.log("SKIPPED: there is no Python here, so nothing can be heard on this machine."); process.exit(0) }
   const dir = mkdtempSync("/tmp/ichor-hear-")
   mkdirSync(join(dir, "home"))
-  const p = Bun.spawn([process.execPath, import.meta.path], { env: { PATH: process.env.PATH!, HOME: join(dir, "home"), HEAR_TMP: dir, ICHOR_HOME: join(dir, "ichor"), ICHOR_TEST: "1", ICHOR_PYTHON: py.stdout.toString().trim(), T3CODE_HOME: join(dir, "t3") }, stdout: "inherit", stderr: "inherit" })
+  const p = Bun.spawn([process.execPath, import.meta.path], { env: { PATH: process.env.PATH!, HOME: join(dir, "home"), HEAR_TMP: dir, ICHOR_HOME: join(dir, "ichor"), ICHOR_TEST: "1", ICHOR_PYTHON: py, T3CODE_HOME: join(dir, "t3") }, stdout: "inherit", stderr: "inherit" })
   const late = setTimeout(() => p.kill("SIGKILL"), 55_000)
   const code = await p.exited
   clearTimeout(late)
