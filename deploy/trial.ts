@@ -1481,6 +1481,62 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(pastMerge.merges === 4 && pastMerge.again.filter(a => a.cause === "merge").length === 4, "past() must count all 4 merge conflicts.")
   })
 
+  await scenario("unrelated commit on main while Judge works records merge retry without using a round", async c => {
+    const p = c.project({ push: "alone" }, { "base.txt": "base\n" })
+    let judgeRuns = 0
+    let secondJudgeSawUnrelated = false
+    const pushUnrelatedToMain = () => {
+      const dir = `${root}/repos/unrelated-${Date.now()}`
+      gitCmd(["clone", "-q", p.url, dir])
+      writeFileSync(join(dir, "unrelated.txt"), "from another commit\n")
+      gitCmd(["add", "unrelated.txt"], dir)
+      gitCmd(["commit", "-q", "-m", "Unrelated change on main"], dir)
+      gitCmd(["push", "-q", "origin", "main"], dir)
+      rmSync(dir, { recursive: true, force: true })
+    }
+    c.agent(byRole({
+      leader: json({
+        summary: "Add feature.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write feature.txt", brief: "Create feature.txt", role: "builder", done_means: "feature.txt says ready", files: ["feature.txt"], after: [] }],
+        tests: ["feature.txt says ready"],
+        ask: false,
+      }),
+      builder: t => {
+        t.write("feature.txt", "ready\n")
+        t.ship("Add feature.txt")
+        return json({ done: true, summary: "Created feature.txt", checks: [{ what: "cat feature.txt", passed: true, saw: "ready" }] })
+      },
+      check: passCheck,
+      judge: t => {
+        judgeRuns++
+        if (judgeRuns === 1) {
+          pushUnrelatedToMain()
+          return json({ passed: true, evidence: ["feature.txt says ready"], problems: [] })
+        }
+        secondJudgeSawUnrelated = existsSync(join(t.worktree, "unrelated.txt"))
+        return json({ passed: true, evidence: ["feature.txt and unrelated.txt are both present"], problems: [] })
+      },
+    }))
+    const q = c.post(p, { title: "Feature while main moves", goal: "feature.txt says ready" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(judgeRuns === 2, `Expected Judge to run twice after main moved on, saw ${judgeRuns}.`)
+    need(secondJudgeSawUnrelated, "Second Judge run must see the unrelated commit merged from main.")
+    need(done.round === 1, `Re-judging after main moved on must not use a round, saw round ${done.round}.`)
+    need(c.mainFile(p, "feature.txt") === "ready\n" && c.mainFile(p, "unrelated.txt") === "from another commit\n", "Both feature.txt and unrelated.txt must be on main.")
+    const movedEvs = (done.events ?? []).filter(e => e.what === "again" && e.who === "judge" && e.cause === "merge")
+    need(movedEvs.length === 1 && movedEvs[0]!.why?.includes("main moved on"), `Expected 1 judge merge again event, got ${JSON.stringify(done.events)}.`)
+    const tasks = c.tasks(q.id)
+    const pMoved = assertPartsAddUp(done, tasks)
+    need(pMoved.rounds === 1, `Expected past().rounds === 1, got ${pMoved.rounds}.`)
+    need(pMoved.merges === 1, `Expected past().merges === 1, got ${pMoved.merges}.`)
+    need(pMoved.again.length === 1 && pMoved.again[0]!.who === "judge" && pMoved.again[0]!.cause === "merge", `Expected past().again to record judge merge retry, got ${JSON.stringify(pMoved.again)}.`)
+    need(pMoved.runs.filter(r => r.who === "judge").length === 2, `Expected 2 judge runs in past().runs, got ${JSON.stringify(pMoved.runs)}.`)
+    const h = historyMod.history([done], tasks, p.id)
+    need(h.reasons.length === 1 && h.reasons[0]!.cause === "merge" && h.reasons[0]!.count === 1, `Expected merge reason count 1, got ${JSON.stringify(h.reasons)}.`)
+    need(h.last?.again === 1 && h.last?.merges === 1 && h.last?.byCause.merge === 1, `Expected history().last to count moved-on retry, got ${JSON.stringify(h.last)}.`)
+  })
+
   await scenario("history records room wait, unreadable builder answer and task merge conflict", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
     let t1Try = 0, t2Try = 0

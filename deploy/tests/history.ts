@@ -361,6 +361,132 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   need(text.includes("Q20") && text.includes("Legend:") && text.includes(causeWords.fault) && text.includes("41 minutes"), `tell() missing sections:\n${text}`)
 }
 
+// 9b. Main moved on during pushing: both explicit `again` (who='judge', cause='merge') and legacy `pushing` -> `judge`.
+{
+  // New quest with explicit `again` event on `@moved`
+  const qNew = mkQuest({
+    id: "q-moved-new",
+    n: 21,
+    title: "Main moved on (new event)",
+    at: min(0),
+    ended: min(26),
+    round: 1,
+    events: [
+      { at: min(0), what: "posted" },
+      { at: min(0), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(10), what: "done", n: 1, server: "gamma" }, // 10m building
+      { at: min(10), what: "judge", n: 1, server: "delta", model: "claude/opus:high" },
+      { at: min(14), what: "passed", n: 1, server: "delta", model: "claude/opus:high" }, // 4m judging
+      { at: min(14), what: "pushing" },
+      { at: min(15), what: "again", who: "judge", cause: "merge", why: "main moved on, so it is judged once more." },
+      { at: min(15), what: "waits", cause: "room", why: "All servers are full." },
+      { at: min(17), what: "on" }, // 2m room wait
+      { at: min(18), what: "judge", n: 1, server: "gamma", model: "claude/opus:high" }, // 14..15 + 17..18 = 2m NOT live!
+      { at: min(23), what: "passed", n: 1, server: "gamma", model: "claude/opus:high" }, // 5m judging
+      { at: min(23), what: "pushing" },
+      { at: min(26), what: "delivered" }, // 3m live
+    ],
+  })
+  const pNew = past(qNew, [mkTask({ id: "q-moved-new-1", quest: "q-moved-new", n: 1 })])
+  near(pNew.minutes, 26, "moved-new minutes")
+  near(sumParts(pNew.parts), 26, "moved-new parts sum")
+  near(pNew.parts.building, 10, "moved-new building")
+  near(pNew.parts.judging, 9, "moved-new judging (4 + 5)")
+  near(pNew.parts.room, 2, "moved-new room wait")
+  near(pNew.parts.live, 3, "moved-new live (only final push, not wait before re-judge)")
+  near(pNew.parts.unknown, 2, "moved-new gap before re-judge is unknown, not live")
+  need(pNew.rounds === 1, `moved-new must stay at 1 round, got ${pNew.rounds}`)
+  need(pNew.merges === 1, `moved-new must count 1 merge, got ${pNew.merges}`)
+  need(pNew.again.length === 1 && pNew.again[0]!.who === "judge" && pNew.again[0]!.cause === "merge" && pNew.again[0]!.why?.includes("main moved on"),
+    `moved-new again wrong: ${JSON.stringify(pNew.again)}`)
+  need(pNew.runs.filter(r => r.who === "judge").length === 2, `moved-new must record 2 judge runs, got ${pNew.runs.filter(r => r.who === "judge").length}`)
+
+  // Older quest without `again` event: `pushing` followed by `judge` (with gap + wait in between).
+  const qOld = mkQuest({
+    id: "q-moved-old",
+    n: 22,
+    title: "Main moved on (older quest)",
+    at: min(100),
+    ended: min(124),
+    round: 1,
+    events: [
+      { at: min(100), what: "posted" },
+      { at: min(100), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(108), what: "done", n: 1, server: "gamma" }, // 8m building
+      { at: min(108), what: "judge", n: 1, server: "delta", model: "claude/opus:high" },
+      { at: min(112), what: "passed", n: 1, server: "delta", model: "claude/opus:high" }, // 4m judging
+      { at: min(112), what: "pushing" },
+      { at: min(113), what: "waits", cause: "room", why: "All servers are full." },
+      { at: min(115), what: "on" }, // 2m room wait
+      { at: min(117), what: "judge", n: 1, server: "gamma", model: "claude/opus:high" }, // 112..113 + 115..117 = 3m NOT live!
+      { at: min(122), what: "passed", n: 1, server: "gamma", model: "claude/opus:high" }, // 5m judging
+      { at: min(122), what: "pushing" },
+      { at: min(124), what: "delivered" }, // 2m live
+    ],
+  })
+  const pOld = past(qOld, [mkTask({ id: "q-moved-old-1", quest: "q-moved-old", n: 1 })])
+  near(pOld.minutes, 24, "moved-old minutes")
+  near(sumParts(pOld.parts), 24, "moved-old parts sum")
+  near(pOld.parts.building, 8, "moved-old building")
+  near(pOld.parts.judging, 9, "moved-old judging (4 + 5)")
+  near(pOld.parts.room, 2, "moved-old room wait")
+  near(pOld.parts.live, 2, "moved-old live (only final push, not wait before re-judge)")
+  near(pOld.parts.unknown, 3, "moved-old gap before re-judge is unknown, not live")
+  need(pOld.rounds === 1, `moved-old must stay at 1 round, got ${pOld.rounds}`)
+  need(pOld.merges === 1, `moved-old must count 1 merge, got ${pOld.merges}`)
+  need(pOld.again.length === 1 && pOld.again[0]!.who === "judge" && pOld.again[0]!.cause === "merge",
+    `moved-old again wrong: ${JSON.stringify(pOld.again)}`)
+
+  // History reasons & comparison include both new and old moved-on re-judges.
+  const olderClean = Array.from({ length: 10 }, (_, idx) => {
+    const base = min(1000 + idx * 100)
+    return mkQuest({
+      id: `q-clean-${idx}`, n: idx + 1, at: base, ended: base + 10 * M,
+      events: [{ at: base, what: "posted" }, { at: base, what: "begun", n: 1, server: "gamma", model: "m" }, { at: base + 10 * M, what: "delivered" }],
+    })
+  })
+  const newerWithMoved = [
+    ...Array.from({ length: 8 }, (_, idx) => {
+      const base = min(3000 + idx * 100)
+      return mkQuest({
+        id: `q-newer-${idx}`, n: 11 + idx, at: base, ended: base + 10 * M,
+        events: [{ at: base, what: "posted" }, { at: base, what: "begun", n: 1, server: "gamma", model: "m" }, { at: base + 10 * M, what: "delivered" }],
+      })
+    }),
+    { ...qNew, at: min(4000), ended: min(4026), events: qNew.events!.map(e => ({ ...e, at: e.at + 4000 * M })) },
+    { ...qOld, at: min(4100), ended: min(4124), events: qOld.events!.map(e => ({ ...e, at: e.at + 4000 * M })) },
+  ]
+  const hMoved = history([...olderClean, ...newerWithMoved], [], "p1")
+  need(hMoved.reasons.length === 1 && hMoved.reasons[0]!.cause === "merge" && hMoved.reasons[0]!.count === 2, `Expected merge reason count 2, got ${JSON.stringify(hMoved.reasons)}`)
+  need(hMoved.last?.again === 2 && hMoved.last?.merges === 2 && hMoved.last?.byCause.merge === 2, `Expected last summary to count both moved-on merges: ${JSON.stringify(hMoved.last)}`)
+  need(hMoved.before?.again === 0 && hMoved.changes.some(c => c.includes("0.2 per quest now, 0 before")), `Comparison must reflect moved-on retries: ${JSON.stringify(hMoved.changes)}`)
+
+  // Control: pushing -> stuck -> resumed -> judge must NOT fabricate a moved-on merge retry.
+  const qStuckPush = mkQuest({
+    id: "q-stuck-push",
+    n: 23,
+    at: min(0),
+    ended: min(20),
+    events: [
+      { at: min(0), what: "posted" },
+      { at: min(0), what: "judge", n: 1, server: "delta", model: "m" },
+      { at: min(4), what: "passed", n: 1, server: "delta", model: "m" },
+      { at: min(4), what: "pushing" },
+      { at: min(8), what: "stuck", why: "Push failed: network error" }, // 4m live
+      { at: min(12), what: "resumed" }, // 4m owner (stuck)
+      { at: min(12), what: "judge", n: 1, server: "delta", model: "m" },
+      { at: min(18), what: "passed", n: 1, server: "delta", model: "m" }, // 6m judging
+      { at: min(18), what: "pushing" },
+      { at: min(20), what: "delivered" }, // 2m live
+    ],
+  })
+  const pStuck = past(qStuckPush, [])
+  need(pStuck.again.length === 0 && pStuck.merges === 0, `pushing->stuck->resumed->judge must not count as merge: ${JSON.stringify(pStuck.again)}`)
+  near(pStuck.parts.live, 6, "stuck-push live (4 + 2)")
+  near(pStuck.parts.owner, 4, "stuck-push owner")
+  near(sumParts(pStuck.parts), 20, "stuck-push parts sum")
+}
+
 // 10. Live HTTP /api/history and `bun deploy/ichor.ts history` CLI against a local isolated Ichor.
 {
   const tmp = mkdtempSync("/tmp/ichor-history-cli-")

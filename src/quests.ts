@@ -174,7 +174,7 @@ function taskOpen(q: Quest, n: number) {
 
 function judgeOpen(q: Quest, round: number) {
   for (const e of [...(q.events ?? [])].reverse()) {
-    if (e.what === "stopped" || e.what === "resumed" || e.what === "added" || e.what === "passed" || e.what === "back" || (e.what === "lost" && e.who === "judge")) return false
+    if (e.what === "stopped" || e.what === "resumed" || e.what === "added" || e.what === "passed" || e.what === "back" || ((e.what === "lost" || e.what === "again") && e.who === "judge")) return false
     if (e.what === "judge" && e.n === round) return true
   }
   return false
@@ -1241,7 +1241,10 @@ git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || ec
 exit 9`, { COMMIT: q.commit })
   if (get("project", p.id)?.archived) return
   if (!r.ready) return wait(q, { wait: `Git waits: ${r.err}`, cause: "git" })
-  if (!r.ok && /^@moved$/m.test(r.out)) return void move(q, { state: "judging", judge: undefined, why: `${p.branch} moved on, so it is judged once more.` }, ...closeWait(q))
+  if (!r.ok && /^@moved$/m.test(r.out)) {
+    const why = `${p.branch} moved on, so it is judged once more.`
+    return void move(q, { state: "judging", judge: undefined, why }, ...closeWait(q), { what: "again", who: "judge", cause: "merge", why })
+  }
   if (!r.ok) return stuck(q, `It could not be pushed: ${r.err}`)
   // It is on the main branch, whatever was pressed meanwhile.
   const now = fresh(q)

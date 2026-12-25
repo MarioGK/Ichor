@@ -180,8 +180,17 @@ export function nextRun(when: When, tz: string, after: number): number {
     } else {
       const startMin = when.from ? hmToMin(when.from) : 0
       const endMin = when.to ? hmToMin(when.to) : 1439
+      const nextDt = new Date(baseDateUtc + (i + 1) * 86_400_000)
+      const nextFirst = days.has(nextDt.getUTCDay())
+        ? resolveLocal(nextDt.getUTCFullYear(), nextDt.getUTCMonth() + 1, nextDt.getUTCDate(), Math.floor(startMin / 60), startMin % 60, tz)
+        : Number.POSITIVE_INFINITY
+      const maxAllowed = nextFirst - MIN_EVERY * 60_000
+      let prev = Number.NEGATIVE_INFINITY
       for (let m = startMin; m <= endMin; m += when.every) {
         const t = resolveLocal(y, mo, d, Math.floor(m / 60), m % 60, tz)
+        if (t > maxAllowed) break
+        if (t - prev < MIN_EVERY * 60_000) continue
+        prev = t
         if (t > after && t < best) { best = t; break }
       }
     }

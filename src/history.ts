@@ -123,7 +123,7 @@ const asWho = (x: unknown): Who => x === "leader" || x === "task" || x === "chec
 function inferCause(e: Happened): Cause {
   if (isCause(e.cause)) return e.cause
   const w = (e.why ?? "").toLowerCase()
-  if (w.includes("no longer merges") || w.includes("does not merge")) return "merge"
+  if (w.includes("no longer merges") || w.includes("does not merge") || w.includes("moved on")) return "merge"
   if (w.includes("did not answer for three minutes")) return "server"
   if (w.includes("reached its limit")) return "limit"
   if (w.includes("without a result") || w.includes("without a word") || w.includes("no usable answer") || w.includes("reported nothing")) return "answer"
@@ -297,19 +297,22 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   const docRuns = collectDocRuns(q, qTasks)
   const rawEvents = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
 
-  // Collect `again` entries from events (`again`, `back`, `lost`).
+  // Collect `again` entries from events (`again`, `back`, `lost`), and older `pushing` -> `judge` re-judges.
   const again: Again[] = []
+  let pushingOpen = false
   for (const e of rawEvents) {
     if (e.what === "again") {
+      const who = e.who ? asWho(e.who) : "task"
       again.push({
         at: e.at,
-        who: "task",
-        ...(e.n !== undefined && { n: e.n }),
+        who,
+        ...(e.n !== undefined && (who === "task" || who === "check") && { n: e.n }),
         cause: inferCause(e),
         ...(e.why && { why: e.why }),
         ...(e.server && { server: e.server }),
         ...(e.model && { model: e.model }),
       })
+      pushingOpen = false
     } else if (e.what === "back") {
       again.push({
         at: e.at,
@@ -320,6 +323,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         ...(e.server && { server: e.server }),
         ...(e.model && { model: e.model }),
       })
+      pushingOpen = false
     } else if (e.what === "lost") {
       const who = asWho(e.who)
       again.push({
@@ -331,6 +335,20 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
         ...(e.server && { server: e.server }),
         ...(e.model && { model: e.model }),
       })
+    } else if (e.what === "pushing") {
+      pushingOpen = true
+    } else if (e.what === "judge") {
+      if (pushingOpen) {
+        again.push({
+          at: e.at,
+          who: "judge",
+          cause: "merge",
+          why: "The main branch moved on, so it is judged once more.",
+        })
+        pushingOpen = false
+      }
+    } else if (e.what !== "waits" && e.what !== "on" && e.what !== "paused" && e.what !== "resumed") {
+      pushingOpen = false
     }
   }
 
@@ -466,7 +484,11 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           if (e.n !== undefined) runningTasks.delete(e.n)
           break
         case "again":
-          if (e.n !== undefined) {
+          if (e.who === "judge") {
+            judgeRunning = false
+            live = false
+            pushWait = false
+          } else if (e.n !== undefined) {
             runningTasks.delete(e.n)
             seenAgain.add(e.n)
           }
@@ -497,10 +519,15 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           else pushWait = true
           break
         }
-        case "pushing":
+        case "pushing": {
           pushWait = false
-          live = true
+          const after = events.slice(i + 1).find(x => x.what !== "waits" && x.what !== "on" && x.what !== "paused" && x.what !== "resumed")
+          const rejudged = after
+            ? (after.what === "judge" || after.what === "back" || (after.what === "again" && after.who === "judge"))
+            : q.state === "judging"
+          live = !rejudged
           break
+        }
         case "waits":
           waitCause = isWaitCause(e.cause) ? e.cause : "other"
           break

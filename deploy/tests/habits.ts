@@ -129,6 +129,59 @@ try {
   const tenParsed = readWhen("every 10 minutes, ping me")
   need(tenParsed && !!checkWhen(tenParsed.when), "readWhen + checkWhen must refuse every 10 minutes.")
 
+  // 3b. Interval spacing across midnight, windows, and DST: never less than 15 minutes between consecutive runs.
+  {
+    const MIN_GAP_MS = 15 * 60_000
+    const allDays = [0, 1, 2, 3, 4, 5, 6]
+    const walkDays = (label: string, when: import("../../src/types.ts").When, tz: string, startIso: string, daysCount: number) => {
+      need(!checkWhen(when), `${label}: checkWhen rejected valid schedule: ${checkWhen(when)}`)
+      const startMs = Date.parse(startIso)
+      const endMs = startMs + daysCount * 86_400_000
+      let prev = nextRun(when, tz, startMs - 1)
+      let runs = 1
+      let minGap = Number.POSITIVE_INFINITY
+      const seen: number[] = [prev]
+      while (prev < endMs) {
+        const cur = nextRun(when, tz, prev)
+        const gap = cur - prev
+        need(gap >= MIN_GAP_MS, `${label}: gap under 15 minutes (${gap / 60_000}m) between ${new Date(prev).toISOString()} and ${new Date(cur).toISOString()}`)
+        if (gap < minGap) minGap = gap
+        prev = cur
+        runs++
+        seen.push(cur)
+      }
+      need(runs > daysCount, `${label}: expected multiple runs across ${daysCount} days, got ${runs}`)
+      return { runs, minGap, seen }
+    }
+
+    for (const every of [16, 17, 1435, 1439]) {
+      // Unbounded (00:00..23:59 default)
+      walkDays(`every ${every}m UTC`, { days: allDays, every }, "UTC", "2026-04-01T00:00:00Z", 5)
+      // Explicit window 00:00 to 23:59
+      walkDays(`every ${every}m 00:00-23:59 UTC`, { days: allDays, every, from: "00:00", to: "23:59" }, "UTC", "2026-04-01T00:00:00Z", 5)
+      // Across Europe/Berlin spring-forward (2026-03-29) and fall-back (2026-10-25)
+      walkDays(`every ${every}m 00:00-23:59 Berlin spring`, { days: allDays, every, from: "00:00", to: "23:59" }, "Europe/Berlin", "2026-03-27T00:00:00Z", 5)
+      walkDays(`every ${every}m 00:00-23:59 Berlin fall`, { days: allDays, every, from: "00:00", to: "23:59" }, "Europe/Berlin", "2026-10-23T00:00:00Z", 5)
+    }
+
+    // Offset window near midnight: 00:05 to 23:59 with every 17m (23:53 is 12m before 00:05 -> must be skipped).
+    walkDays("every 17m 00:05-23:59 UTC", { days: allDays, every: 17, from: "00:05", to: "23:59" }, "UTC", "2026-04-01T00:00:00Z", 4)
+
+    // Exact boundary spot checks:
+    // every 17m: 23:31 -> skips 23:48 -> jumps to 00:00 next day (29m gap).
+    const after2331 = nextRun({ days: allDays, every: 17 }, "UTC", Date.parse("2026-04-01T23:31:00Z"))
+    need(after2331 === Date.parse("2026-04-02T00:00:00Z"), `every 17m after 23:31 must jump to 00:00, got ${new Date(after2331).toISOString()}`)
+    // every 16m: 23:44 is 16m before 00:00 -> kept!
+    const after2328 = nextRun({ days: allDays, every: 16 }, "UTC", Date.parse("2026-04-01T23:28:00Z"))
+    need(after2328 === Date.parse("2026-04-01T23:44:00Z"), `every 16m after 23:28 must keep 23:44, got ${new Date(after2328).toISOString()}`)
+    // every 1435m: skips 23:55 -> jumps from 00:00 to next day 00:00 (24h gap).
+    const after0000_1435 = nextRun({ days: allDays, every: 1435 }, "UTC", Date.parse("2026-04-01T00:00:00Z"))
+    need(after0000_1435 === Date.parse("2026-04-02T00:00:00Z"), `every 1435m after 00:00 must jump to next day 00:00, got ${new Date(after0000_1435).toISOString()}`)
+    // every 1439m with window 00:00-23:59: skips 23:59 -> jumps to next day 00:00.
+    const after0000_1439 = nextRun({ days: allDays, every: 1439, from: "00:00", to: "23:59" }, "UTC", Date.parse("2026-04-01T00:00:00Z"))
+    need(after0000_1439 === Date.parse("2026-04-02T00:00:00Z"), `every 1439m after 00:00 must jump to next day 00:00, got ${new Date(after0000_1439).toISOString()}`)
+  }
+
   // 4. Weekdays at 8 in America/Sao_Paulo (-03:00) and Europe/Berlin (+01:00 winter / +02:00 summer).
   const wk8 = { days: [1, 2, 3, 4, 5], at: "08:00" }
   // Friday 2026-01-16 09:00 BRT = 12:00Z -> next weekday is Monday 2026-01-19 08:00 BRT = 11:00Z.

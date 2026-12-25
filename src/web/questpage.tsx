@@ -60,7 +60,12 @@ function buildTimeline(q: Quest, tasks: Task[], leaders: Leader[], users: User[]
         case "begun": text = `${taskLabel(e.n)} began`; break
         case "check": text = e.n !== undefined ? `Helper checked task ${e.n}` : "Helper check began"; break
         case "done": text = `${taskLabel(e.n)} is done`; break
-        case "again": text = `${taskLabel(e.n)} tries again`; break
+        case "again":
+          text = e.who === "judge" ? "Trial by the Judge runs again"
+            : e.who === "leader" ? "Leader tries again"
+            : e.who === "check" ? (e.n !== undefined ? `Check of task ${e.n} tries again` : "Helper check tries again")
+            : `${taskLabel(e.n)} tries again`
+          break
         case "lost":
           text = e.who === "leader" ? "Leader run ended without a result"
             : e.who === "judge" ? "Judge run ended without a result"
