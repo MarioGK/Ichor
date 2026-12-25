@@ -4,6 +4,7 @@
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
+import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep } from "./god.ts"
 import { probe } from "./going.ts"
@@ -18,7 +19,7 @@ import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, splitProve, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
-import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
+import { agentsFit, allowed, clearFirstClaim, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { clearQuestHelp, formatOwnerAnswer, onQuestStuck, OVERRIDE_LINE, recordLostTasks, stuckHelp, stuckTick } from "./stuck.ts"
@@ -26,6 +27,7 @@ import * as t3 from "./t3.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
+export { buildsOnNumbers } from "./first.ts"
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
 
@@ -183,10 +185,31 @@ function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
   return [...(q?.events ?? []), ...next].slice(-EVENTS)
 }
 
-/** Whatever clears or replaces `why` clears `wants` too, unless the new wait sets it. */
+/** Whatever clears or replaces `why` clears `wants` too, unless the new wait sets it. Delivery or stop clears `first` and `firstFor`. */
 function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[]): Kept {
   const next = "why" in change && !("wants" in change) ? { wants: undefined, ...change } : change
-  return save("quest", { ...now, ...next, ...(events.length && { events: happened(now, ...events) }) } as Kept) as Kept
+  const ending = next.state === "delivered" || next.state === "stopped"
+  const merged: Partial<Kept> = ending && (now.first !== undefined || now.firstFor !== undefined || next.first !== undefined || next.firstFor !== undefined)
+    ? { ...next, first: undefined, firstFor: undefined }
+    : next
+  const saved = save("quest", { ...now, ...merged, ...(events.length && { events: happened(now, ...events) }) } as Kept) as Kept
+  if (ending) {
+    if (now.first !== undefined) {
+      for (const o of all("quest") as Kept[]) {
+        if (o.id !== now.id && o.project === now.project && o.firstFor === now.n) {
+          save("quest", { ...o, firstFor: undefined } as Kept)
+        }
+      }
+      clearFirstClaim(now.id)
+    } else if (now.firstFor !== undefined) {
+      for (const o of all("quest") as Kept[]) {
+        if (o.id !== now.id && o.project === now.project && o.n === now.firstFor && o.first?.with.includes(now.n)) {
+          save("quest", { ...o, first: { ...o.first, with: o.first.with.filter(n => n !== now.n) } } as Kept)
+        }
+      }
+    }
+  }
+  return saved
 }
 
 /** A step only writes while the quest is as it found it: what a person did meanwhile stays. */
@@ -929,7 +952,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   }, { what: "resumed" }))
 }
 
-export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "") {
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "") {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -979,6 +1002,18 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
+  } else if (what === "first" && canMarkFirst(q)) {
+    const { lineQuests, byId } = lineSnapshot()
+    const prevMarked = firstGroup(lineQuests).marked?.id
+    const plan = markFirstPlan(q.id, lineQuests, Date.now())
+    if (plan.changed) {
+      for (const u of plan.updates) {
+        const cur = byId.get(u.id)
+        if (!cur) continue
+        save("quest", { ...cur, first: u.first, firstFor: u.firstFor } as Kept)
+      }
+      if (prevMarked && prevMarked !== q.id) clearFirstClaim(prevMarked)
+    }
   } else if (what === "model" && q.wants) {
     const chosen = allow(p, q.wants.tier, text)
     if (!chosen) return
@@ -1181,53 +1216,6 @@ const hasLiveAgent = (q: Quest, tasks: Task[]) =>
   !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended)
   || tasks.some(t => t.state === "running" && ((!!t.run && !t.run.ended) || (!!t.check && !t.check.ended)))
 
-const BUILDS_ON_SP = "[ \\t]+"
-const BUILDS_ON_OPT_SP = "[ \\t]*"
-const BUILDS_ON_WORD = "(?!(?:if|whether|when|while|why|how|where|se|quando|enquanto|porque|como|onde|quests?)(?![\\p{L}\\p{N}]))[\\p{L}\\p{N}'’-]+"
-const BUILDS_ON_CUE = [
-  `(?:build(?:s|ing)?|built)${BUILDS_ON_SP}(?:on(?:${BUILDS_ON_SP}top${BUILDS_ON_SP}of)?|upon|off(?:${BUILDS_ON_SP}of)?)`,
-  `on${BUILDS_ON_SP}top${BUILDS_ON_SP}of`,
-  `bas(?:e|es|ed|ing)${BUILDS_ON_SP}(?:(?:this|it)${BUILDS_ON_SP})?(?:on|upon)`,
-  `depend(?:s|ing|ed|ent)?${BUILDS_ON_SP}(?:on|upon)`,
-  `comes?${BUILDS_ON_SP}after`,
-  `follow(?:s|ing)?${BUILDS_ON_SP}up${BUILDS_ON_SP}on`,
-  `em${BUILDS_ON_SP}cima${BUILDS_ON_SP}d(?:e|[ao]s?)`,
-  `basead[oa]s?${BUILDS_ON_SP}(?:em|n[ao]s?)`,
-  `base(?:ar|ia|ie|ando)(?:-se)?${BUILDS_ON_SP}(?:em|n[ao]s?)`,
-  `com${BUILDS_ON_SP}base${BUILDS_ON_SP}(?:em|n[ao]s?)`,
-  `constr(?:u(?:ir|a|am|o|indo|[ií]d[oa]s?)|[oó](?:i|em))${BUILDS_ON_SP}(?:sobre|em${BUILDS_ON_SP}cima${BUILDS_ON_SP}d(?:e|[ao]s?))`,
-  `a${BUILDS_ON_SP}partir${BUILDS_ON_SP}d(?:e|[ao]s?)`,
-  `partindo${BUILDS_ON_SP}d(?:e|[ao]s?)`,
-  `depend(?:e|em|er|endo|ente|entes)${BUILDS_ON_SP}d(?:e|[ao]s?)`,
-  `v(?:em|êm|ir|indo)${BUILDS_ON_SP}(?:depois${BUILDS_ON_SP}d(?:e|[ao]s?)|ap[oó]s)`,
-].join("|")
-const BUILDS_ON_NUM = "\\d+(?![\\p{L}\\p{N}]|\\.\\d)"
-const BUILDS_ON_SEP = `(?:${BUILDS_ON_OPT_SP},${BUILDS_ON_OPT_SP}(?:(?:and|e)${BUILDS_ON_SP})?|${BUILDS_ON_SP}(?:and|e|&|\\+)${BUILDS_ON_SP}|${BUILDS_ON_OPT_SP}[&+]${BUILDS_ON_OPT_SP})`
-const BUILDS_ON_ITEM_PREP = `(?:(?:the|a|o|as|os|on|upon|of|from|in|n[ao]s?|d[ao]s?|em)${BUILDS_ON_SP}){0,2}`
-const BUILDS_ON_QUEST_ITEM = `${BUILDS_ON_ITEM_PREP}quests?(?:${BUILDS_ON_SP}#?|#)${BUILDS_ON_NUM}`
-const BUILDS_ON_HASH_ITEM = `${BUILDS_ON_ITEM_PREP}#${BUILDS_ON_NUM}`
-const BUILDS_ON_QUEST_BRIDGE = `(?:${BUILDS_ON_SP}${BUILDS_ON_WORD}){0,4}?`
-const BUILDS_ON_HASH_BRIDGE = `(?:(?:${BUILDS_ON_SP}${BUILDS_ON_WORD}){0,3}?${BUILDS_ON_SP}(?:the|a|o|as|os|of|from|d[ao]s?)(?![\\p{L}\\p{N}]))?`
-const BUILDS_ON_QUEST_LIST = `quests?(?:${BUILDS_ON_SP}#?|#)${BUILDS_ON_NUM}(?:${BUILDS_ON_SEP}(?:${BUILDS_ON_QUEST_ITEM}|${BUILDS_ON_HASH_ITEM}|#?${BUILDS_ON_NUM}))*`
-const BUILDS_ON_HASH_LIST = `#${BUILDS_ON_NUM}(?:${BUILDS_ON_SEP}(?:${BUILDS_ON_QUEST_ITEM}|${BUILDS_ON_HASH_ITEM}))*`
-const BUILDS_ON = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${BUILDS_ON_CUE})(?:${BUILDS_ON_QUEST_BRIDGE}${BUILDS_ON_SP}(${BUILDS_ON_QUEST_LIST})|${BUILDS_ON_HASH_BRIDGE}${BUILDS_ON_SP}(${BUILDS_ON_HASH_LIST}))|\\bichor\\/q(\\d+)(?![\\w-])`,
-  "giu",
-)
-
-export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">): number[] {
-  const text = [q.title, q.goal, ...(q.words ?? [])].filter(Boolean).join("\n")
-  const out = new Set<number>()
-  for (const m of text.matchAll(BUILDS_ON)) {
-    const raw = m[3] ? [m[3]] : ((m[1] ?? m[2] ?? "").match(/\d+/g) ?? [])
-    for (const s of raw) {
-      const n = Number(s)
-      if (Number.isInteger(n) && n > 0 && n < q.n) out.add(n)
-    }
-  }
-  return [...out].sort((a, b) => a - b)
-}
-
 function buildOnBlockers(q: Quest, opts: { afterOnly?: boolean } = {}): Quest[] {
   const fromWords = opts.afterOnly ? [] : buildsOnNumbers(q)
   const fromAfter = (q.after ?? []).filter(n => Number.isInteger(n) && n > 0 && n !== q.n)
@@ -1274,6 +1262,9 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
       anyway: q.anyway,
       behind: q.behind,
       buildsOn: lookOnly(tasks) ? [] : buildsOnNumbers(q),
+      after: q.after,
+      first: q.first,
+      firstFor: q.firstFor,
       archived: archived.has(q.project),
     })
   }
@@ -1305,10 +1296,24 @@ function holdRoom(q: Kept, now: number) {
   }
 }
 
-/** Decides once per tick which unbegun `working` quests may begin and which wait. */
-function admitLine() {
+/** Refreshes the single "This one first" mark and decides once per tick which unbegun `working` quests may begin and which wait. */
+function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
   const now = Date.now()
   const { lineQuests, byId, byProjectN } = lineSnapshot()
+  const sync = syncFirstPlan(lineQuests)
+  if (sync.updates.length) {
+    const lineById = new Map(lineQuests.map(x => [x.id, x]))
+    for (const u of sync.updates) {
+      const cur = fresh(byId.get(u.id)!)
+      if (!cur) continue
+      const saved = save("quest", { ...cur, first: u.first, firstFor: u.firstFor } as Kept) as Kept
+      byId.set(saved.id, saved)
+      byProjectN.set(`${saved.project}:${saved.n}`, saved)
+      const lq = lineById.get(u.id)
+      if (lq) { lq.first = u.first; lq.firstFor = u.firstFor }
+    }
+  }
+  if (!sync.markedId) clearFirstClaim()
   const decisions = decideLine(lineQuests, {
     now,
     agentsFit: pid => {
@@ -1325,6 +1330,7 @@ function admitLine() {
         began: now,
         ...(q.ready === undefined && { ready: now }),
         ...(needsReset && { resetBranch: true }),
+        ...(q.firstFor !== undefined && { firstFor: undefined }),
         behind: undefined,
         behindStuck: undefined,
         why: undefined,
@@ -1336,6 +1342,14 @@ function admitLine() {
       holdRoom(q, now)
     }
   }
+  const orderedGroupIds = sync.groupIds.size
+    ? orderGroup(
+        lineQuests.filter(x => sync.groupIds.has(x.id)),
+        lineQuests,
+        (a, b) => a.at - b.at || a.n - b.n,
+      ).map(x => x.id)
+    : []
+  return { orderedGroupIds, groupIds: sync.groupIds }
 }
 
 const questNumsText = (nums: number[]) =>
@@ -3213,9 +3227,22 @@ function once(key: string, f: () => unknown, failed: (why: string, n: number) =>
 
 export function tick() {
   homeTick()
-  admitLine()
+  const { orderedGroupIds, groupIds } = admitLine()
   for (const p of all("project")) if (!p.archived) once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
-  for (const q of all("quest") as Kept[]) {
+  const allQuests = all("quest") as Kept[]
+  const ordered = groupIds.size
+    ? (() => {
+        const byId = new Map(allQuests.map(q => [q.id, q]))
+        const out: Kept[] = []
+        for (const id of orderedGroupIds) {
+          const q = byId.get(id)
+          if (q) out.push(q)
+        }
+        for (const q of allQuests) if (!groupIds.has(q.id)) out.push(q)
+        return out
+      })()
+    : allQuests
+  for (const q of ordered) {
     if (get("project", q.project)?.archived) continue
     if (q.state === "delivered" || q.state === "stopped") {
       // After many tries it is left as it is: a branch too many harms nobody.

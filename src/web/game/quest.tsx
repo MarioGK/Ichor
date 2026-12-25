@@ -1280,7 +1280,7 @@ function QuestOrders({
     ? q.wants.models.filter(m => !shownModelIds.has(m.model))
     : []
 
-  const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
+  const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q) || status.act.what === "first")
 
   const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !otherModels.length) return null

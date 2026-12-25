@@ -207,7 +207,7 @@ for (const q of quests) {
   need(stoppedHtml.includes(">Try again<") && countMatches(stoppedHtml, /data-main-button=""/g) === 0, "stopped: wrong actions")
 
   const behindHtml = renderCard("working_behind")
-  need(behindHtml.includes(">Start anyway<") && behindHtml.includes(">Pause<"), "working_behind: missing Start anyway / Pause")
+  need(behindHtml.includes(">This one first<") && behindHtml.includes(">Start anyway<") && behindHtml.includes(">Pause<"), "working_behind: missing This one first / Start anyway / Pause")
 
   const wantsHtml = renderCard("working_wants")
   need(wantsHtml.includes(">Use anvil (high)<") && wantsHtml.includes("Other models") && wantsHtml.includes("at limit until"), "working_wants: missing model choice UI")

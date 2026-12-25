@@ -54,7 +54,7 @@ function checkStatus(s: Status, label: string) {
   if (s.act) {
     checkSentence(s.act.label, `${label}.act.label`)
     need(
-      ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model"].includes(s.act.what),
+      ["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "say", "model"].includes(s.act.what),
       `${label}.act.what unknown: ${s.act.what}`,
     )
   }
@@ -223,30 +223,31 @@ const ALL_STATES: readonly QuestState[] = [
   eq(needsYou(ownerWaitQ), true, "needsYou owner wait")
   need(!sOwnerWait.now.includes(ownerWaitQ.why!), "owner wait must not leak raw q.why")
 
-  // q.behind uses one plain line without title and offers Start anyway
+  // q.behind uses one plain line without title and offers This one first
   const sBehind = say(byKey.working_behind!, tasks, { title: titleOf, now: NOW })
   eq(sBehind.group, "wait", "behind group")
   eq(sBehind.now, "Comes after quest 14.", "behind plain sentence without title")
-  eq(sBehind.you, "You have nothing to do, or press Start anyway.", "behind you")
-  eq(sBehind.act?.what, "anyway", "behind act.what")
-  eq(sBehind.act?.label, "Start anyway", "behind act.label")
+  eq(sBehind.you, "You have nothing to do, or press This one first.", "behind you")
+  eq(sBehind.act?.what, "first", "behind act.what")
+  eq(sBehind.act?.label, "This one first", "behind act.label")
 
   // q.behind with two quests
   const sBehindTwo = say({ ...byKey.working_behind!, behind: [11, 12] }, tasks, { title: titleOf, now: NOW })
   eq(sBehindTwo.now, "Comes after quests 11 and 12.", "two behind quests")
   checkStatus(sBehindTwo, "behind_two")
 
-  // q.behind when stuck: plain stuck line, and `you` names short title + Start anyway
+  // q.behind when stuck: plain stuck line, and `you` names short title without Start anyway
   const sBehindStuck = say({ ...byKey.working_behind!, behind: [14], behindStuck: [14] }, tasks, { title: titleOf, now: NOW })
   eq(sBehindStuck.group, "wait", "stuck behind group")
   eq(sBehindStuck.now, "Comes after quest 14, which is stuck.", "stuck behind now")
   need(
     sBehindStuck.you.includes("Help quest 14")
     && sBehindStuck.you.includes("Redesign the weekly reading progress view")
-    && sBehindStuck.you.includes("Start anyway"),
+    && sBehindStuck.you.endsWith(" on.")
+    && !sBehindStuck.you.includes("Start anyway"),
     `stuck behind you wrong: ${sBehindStuck.you}`,
   )
-  eq(sBehindStuck.act?.what, "anyway", "stuck behind act.what")
+  eq(sBehindStuck.act?.what, "first", "stuck behind act.what")
   checkStatus(sBehindStuck, "behind_stuck")
 
   // q.behind with very long title stays <= 160 (both normal and stuck)
@@ -255,15 +256,15 @@ const ALL_STATES: readonly QuestState[] = [
   checkStatus(sBehindLong, "behind_long")
   const sBehindLongStuck = say({ ...byKey.working_behind_long!, behindStuck: [22] }, tasks, { title: titleOf, now: NOW })
   eq(sBehindLongStuck.now, "Comes after quest 22, which is stuck.", "behind long stuck now")
-  need(sBehindLongStuck.you.includes("Help quest 22") && sBehindLongStuck.you.includes("Start anyway"), `behind long stuck you: ${sBehindLongStuck.you}`)
+  need(sBehindLongStuck.you.includes("Help quest 22") && sBehindLongStuck.you.endsWith(" on.") && !sBehindLongStuck.you.includes("Start anyway"), `behind long stuck you: ${sBehindLongStuck.you}`)
   checkStatus(sBehindLongStuck, "behind_long_stuck")
 
-  // planning behind (builds on an open quest): plain line, Start anyway, Waiting badge, hidden from guests
+  // planning behind (builds on an open quest): plain line, This one first, Waiting badge, hidden from guests
   const qPlanBehind: Quest = { ...byKey.planning!, leader: undefined, behind: [14] }
   const sPlanBehind = say(qPlanBehind, tasks, { title: titleOf, now: NOW })
   eq(sPlanBehind.group, "wait", "planning behind group")
   eq(sPlanBehind.now, "Comes after quest 14.", "planning behind now")
-  eq(sPlanBehind.act?.what, "anyway", "planning behind act.what")
+  eq(sPlanBehind.act?.what, "first", "planning behind act.what")
   eq(badge(qPlanBehind), "Waiting", "planning behind badge")
   eq(badge(qPlanBehind, { guest: true }), "Plan", "guest hides planning behind badge")
   eq(

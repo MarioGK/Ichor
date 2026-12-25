@@ -347,12 +347,12 @@ for (const q of quests) {
   has(renderPage(byKey.paused_working), "paused", "Resume", "Add something", "Stop")
   has(renderPage(byKey.stopped), "stopped", "Try again")
   const behindHtml = renderPage(byKey.working_behind)
-  has(behindHtml, "working_behind", "Start anyway", "Add something", "Pause", "Stop")
+  has(behindHtml, "working_behind", "This one first", "Start anyway", "Add something", "Pause", "Stop")
   need(behindHtml.includes("quest 14"), "working_behind: must name the quest it waits for")
 
   const planBehindHtml = renderPage({ ...byKey.planning!, leader: undefined, behind: [14], behindStuck: [14] },
     { quests: quests.map(x => x.n === 14 && x.project === project.id ? { ...x, state: "stuck" as const } : x) })
-  has(planBehindHtml, "planning behind", "Start anyway")
+  has(planBehindHtml, "planning behind", "This one first", "Start anyway")
   need(planBehindHtml.includes("quest 14") && /stuck/i.test(planBehindHtml), "planning behind: must say quest 14 is stuck")
 
   const wantsHtml = renderPage(byKey.working_wants)

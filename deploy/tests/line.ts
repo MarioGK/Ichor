@@ -180,7 +180,11 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   eq(stPlace.now, WAIT_PLACE, "quest say().now is exact WAIT_PLACE")
   eq(stPlace.you, "You have nothing to do.", "quest say().you stays You have nothing to do.")
   eq(stPlace.group, "wait", "quest group is wait")
-  eq(stPlace.act, undefined, "no action button for place wait")
+  eq(stPlace.act?.what, "first", "place wait offers This one first")
+  eq(stPlace.act?.label, "This one first", "place wait action label is This one first")
+  const stPlaceFirst = say({ ...qPlace, first: { at: NOW, with: [] } }, [tPlace], { now: NOW })
+  eq(stPlaceFirst.now, "First in line. Gets the next free place.", "marked place wait now")
+  eq(stPlaceFirst.act, undefined, "already-first place wait has no action button")
   eq(taskSay(tPlace, qPlace, [tPlace]).waits, WAIT_PLACE, "waiting task says exact WAIT_PLACE")
   eq(eventReason({ at: NOW, what: "waits", cause: "room", why: WAIT_PLACE }), WAIT_PLACE, "eventReason says exact WAIT_PLACE")
 

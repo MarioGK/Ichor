@@ -1,6 +1,7 @@
 /**
  * Pure decisions about the line of quests: who waits for whom, how many may run, and in which order. No store, no git.
  */
+import { firstGroup, orderGroup } from "./first.ts"
 import { WAIT_PLACE } from "./status.ts"
 import type { QuestState } from "./types.ts"
 
@@ -33,6 +34,12 @@ export type LineQuest = {
   behind?: number[]
   /** Quest numbers named in this quest's wish (buildsOnNumbers). */
   buildsOn?: number[]
+  /** Quest numbers that must land on main before this quest (quest.after). */
+  after?: number[]
+  /** Marked "This one first". */
+  first?: { at: number; with: number[] }
+  /** Moved up for this marked quest number. */
+  firstFor?: number
   /** True when the quest's workspace is archived. */
   archived?: boolean
 }
@@ -75,19 +82,21 @@ export function compareLine(
   return pa - pb || a.at - b.at || a.n - b.n
 }
 
-/** Quests named in a quest's wish that are still open (not delivered, stopped, or stuck after pushing). */
-export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "pushed">>(
+/** Quests named in a quest's wish or `after` that are still open (not delivered, stopped, or stuck after pushing). */
+export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "after" | "pushed">>(
   q: T,
   allQuests: readonly T[],
 ): T[] {
   const nums = q.buildsOn
-  if (!nums?.length) return []
-  const wanted = new Set(nums)
+  const after = q.after
+  if (!nums?.length && !after?.length) return []
+  const byWords = nums?.length ? new Set(nums) : undefined
+  const byAfter = after?.length ? new Set(after) : undefined
   return allQuests
     .filter(o =>
       o.project === q.project
-      && o.n < q.n
-      && wanted.has(o.n)
+      && o.id !== q.id
+      && ((byWords?.has(o.n) && o.n < q.n) || (byAfter?.has(o.n) && o.n !== q.n))
       && !isEnded(o.state)
       && !(o.state === "stuck" && !!o.pushed),
     )
@@ -103,10 +112,15 @@ export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number },
 ): LineDecision[] {
-  const candidates = allQuests
-    .filter(q => !q.archived && q.state === "working" && !q.begun && q.tasks > 0)
-    .sort((a, b) => compareLine(a, b, opts.now))
-  if (!candidates.length) return []
+  const rawCandidates = allQuests.filter(q => !q.archived && q.state === "working" && !q.begun && q.tasks > 0)
+  if (!rawCandidates.length) return []
+  const group = firstGroup(allQuests)
+  const cmp = (a: LineQuest, b: LineQuest) => compareLine(a, b, opts.now)
+  const inGroup = group.groupIds.size
+    ? orderGroup(rawCandidates.filter(q => group.groupIds.has(q.id)), allQuests, cmp)
+    : []
+  const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
+  const candidates = [...inGroup, ...others]
 
   let running = 0
   let starting = 0

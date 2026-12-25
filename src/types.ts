@@ -407,6 +407,10 @@ export type Quest = {
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
   anyway?: boolean
+  /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
+  first?: { at: number; with: number[] }
+  /** Number of the marked quest that this quest moved up for. */
+  firstFor?: number
   pushed?: number
   /** What was tried before the new plan. */
   replanned?: string
