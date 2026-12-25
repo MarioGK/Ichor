@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
+import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { announceQuiet, dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
@@ -75,8 +76,12 @@ function flushDeliveries(past = false) {
     delivery: true,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
-  if (past) return
+  if (past) {
+    for (const _ of list) metMoment("delivered", "hidden")
+    return
+  }
   if (reducedMotion()) {
+    for (const _ of list) metMoment("delivered", "off")
     announceQuiet(wordsFor(detail))
     return
   }
@@ -145,6 +150,7 @@ declare global {
       renderOffline: typeof renderOfflineSound
       renderOfflineMove: typeof renderOfflineMoveSound
       feelStats: typeof feelStats
+      met: typeof met
       resetStats: () => void
     }
   }
@@ -155,6 +161,7 @@ if (typeof window !== "undefined") {
     renderOffline: renderOfflineSound,
     renderOfflineMove: renderOfflineMoveSound,
     feelStats,
+    met,
     resetStats: () => {
       resetAudioCounters()
       resetFeelStats()

@@ -629,8 +629,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gt-shelf-item {
-    transition: none;
+  :root:not([data-motion="anyway"]) {
+    .gt-shelf-item {
+      transition: none;
+    }
   }
 }
 

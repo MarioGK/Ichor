@@ -250,11 +250,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nw-row-main,
-  .nw-try,
-  .nw-more,
-  .nw-got {
-    transition: none !important;
-    animation: none !important;
+  :root:not([data-motion="anyway"]) {
+    .nw-row-main,
+    .nw-try,
+    .nw-more,
+    .nw-got {
+      transition: none !important;
+      animation: none !important;
+    }
   }
 }

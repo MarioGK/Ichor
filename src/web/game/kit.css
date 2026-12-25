@@ -2021,27 +2021,29 @@ button.gk-stat:focus-visible {
 
 /* Strict reduced motion: nothing moves, nothing is lost */
 @media (prefers-reduced-motion: reduce) {
-  .gk-plate,
-  .gk-btn,
-  .gk-tab,
-  .gk-meter-fill,
-  .gk-ring-fill,
-  .gk-done-chev,
-  .gk-sheet,
-  .gk-sheet-backdrop,
-  .gk-toast,
-  .gk-skel,
-  .gk-btn-spin,
-  .gk-live-pulse,
-  .gk-tag-dot,
-  .gk-meter-seg,
-  .gk-hud-edge::after {
-    animation: none !important;
-    transition: none !important;
-  }
+  :root:not([data-motion="anyway"]) {
+    .gk-plate,
+    .gk-btn,
+    .gk-tab,
+    .gk-meter-fill,
+    .gk-ring-fill,
+    .gk-done-chev,
+    .gk-sheet,
+    .gk-sheet-backdrop,
+    .gk-toast,
+    .gk-skel,
+    .gk-btn-spin,
+    .gk-live-pulse,
+    .gk-tag-dot,
+    .gk-meter-seg,
+    .gk-hud-edge::after {
+      animation: none !important;
+      transition: none !important;
+    }
 
-  .gk-hud-edge::after {
-    display: none;
+    .gk-hud-edge::after {
+      display: none;
+    }
   }
 }
 
