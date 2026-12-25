@@ -27,7 +27,7 @@ export const ORDERS = {
   habit: member("habit", "id", "project", "text", "on", "tz", "when"),
   "habit.gone": member("habit", "id"),
   // Servers and money.
-  "server.gone": owner, rent: owner, "rent.stop": owner, "rent.go": owner,
+  "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, rent: owner, "rent.stop": owner, "rent.go": owner,
   // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
   // The God's own folder holds things of all Gods.

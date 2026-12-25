@@ -1,5 +1,6 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { exec } from "./agent37.ts"
+import { exec, wanted } from "./agent37.ts"
+import { runOnAgent } from "./agents.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
 
@@ -13,7 +14,7 @@ const WARMING_MS = 60_000
 const STALE_MS = 60_000
 const WANTING_MS = 15_000
 
-export type Ran = { ok: boolean; out: string; err: string }
+export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
 
 /** The command line that runs a script on an own server, and what has to come first on its stdin. */
 function command(server: Server, script: string, env: Record<string, string>, ms?: number) {
@@ -62,6 +63,18 @@ export function link(server: Server, script: string, env: Record<string, string>
  * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
  */
 export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+  if (server.rented) {
+    const at = get("server", server.id)?.rented?.state ?? server.rented.state
+    if (at === "asleep" || at === "leaving") {
+      if (at === "asleep") wanted.add(server.rented.instance)
+      return { ok: false, out: "", err: "This rented machine sleeps." }
+    }
+  }
+  const viaAgent = await runOnAgent(server, script, env, input, ms)
+  if (viaAgent !== undefined) return viaAgent
+  if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
+    return { ok: false, out: "", err: "The Ichor agent there is not connected." }
+  }
   if (server.rented) return exec(server.rented.instance, script, env, input, ms)
   const { cmd, payload } = command(server, script, env, ms)
   const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })

@@ -1,9 +1,10 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
-import type { Server as Listener } from "bun"
+import type { Server as Listener, ServerWebSocket } from "bun"
 import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import * as agents from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
@@ -246,7 +247,19 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const name = id(x.id)
     // Without its document nobody would end the machine, and it would go on costing money.
     if (get("server", name)?.rented) no("This server is rented. Stop renting, and Ichor ends it itself.")
+    agents.revoke(name)
     remove("server", name)
+  },
+  "agent.code"(x) {
+    const name = match(x.server, SERVER, "A server needs a short name: small letters, digits and -.")
+    const c = agents.code(name, "owner")
+    return { agentCode: { server: c.server, line: c.line, until: c.until } }
+  },
+  "agent.revoke"(x) {
+    agents.revoke(match(x.server, SERVER, "That is no server."))
+  },
+  "agent.list"() {
+    return { agents: agents.list() }
   },
   leader(x) {
     const l = hero(x.id)
@@ -545,7 +558,8 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
 
 // --- HTTP ---
 
-type Socket = { me: Me; since?: string | null; mark?: () => string; off?: () => void }
+type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
+type Socket = PageSocket | agents.AgentSocketData
 
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
@@ -557,12 +571,14 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
-  const ip = caller(r, s.requestIP(r)?.address ?? "")
+  const peer = s.requestIP(r)?.address ?? ""
+  const ip = caller(r, peer)
   // Rented machines, with tokens of their own and no session.
   if (first === "relay") {
     if (stopping) return new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } })
     return relay(r, url, ip, () => s.timeout(r, 0))
   }
+  if (first === "agent") return agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping)
   if (first === "api") return api(r, url, s)
 
   const hurried = (what: string) => tooMany(`${what} ${ip}`, 20)
@@ -575,7 +591,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me.owner && !rooms.roomsOf(me.id).length && !godsOf(me).length) return new Response("You are in no room of this Ichor.", { status: 403 })
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
-    return s.upgrade(r, { data: { me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
+    return s.upgrade(r, { data: { kind: "page", me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
   }
   if (path === "/auth/logout" && r.method === "POST") {
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
@@ -687,6 +703,7 @@ const server = Bun.serve<Socket>({
     closeOnBackpressureLimit: true,
     perMessageDeflate: true,
     open(ws) {
+      if (ws.data.kind === "agent") return agents.onOpen(ws as ServerWebSocket<agents.AgentSocketData>)
       const { me } = ws.data
       // Very small ones only grow when they are packed.
       const send = (t: string) => { ws.send(t, t.length > 300) }
@@ -703,6 +720,7 @@ const server = Bun.serve<Socket>({
       ws.data.off = () => { deaf(); blind(); joined.off() }
     },
     async message(ws, data) {
+      if (ws.data.kind === "agent") return agents.onMessage(ws as ServerWebSocket<agents.AgentSocketData>, data)
       // Signed out or expired meanwhile: nothing more is taken.
       const me = live(ws.data.me.session)
       if (!me) return ws.close(4001, "Sign in again.")
@@ -727,10 +745,15 @@ const server = Bun.serve<Socket>({
         ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
-    close(ws) { ws.data.off?.(); push.unlook(ws) },
+    close(ws) {
+      if (ws.data.kind === "agent") return agents.onClose(ws as ServerWebSocket<agents.AgentSocketData>)
+      ws.data.off?.()
+      push.unlook(ws)
+    },
   },
 })
 const local = `http://127.0.0.1:${server.port}`
+agents.setOrigin(origin || local)
 
 // A session that has run out also ends the socket that it opened.
 setInterval(() => { for (const socket of rooms.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
@@ -760,6 +783,7 @@ setInterval(() => {
 async function stop() {
   if (stopping) return
   stopping = true
+  agents.stop()
   push.stop()
   setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
@@ -770,6 +794,7 @@ process.on("SIGTERM", stop)
 process.on("SIGINT", stop)
 
 await openStore()
+agents.onStart()
 checkOwner()
 movePeople()
 await push.start()
