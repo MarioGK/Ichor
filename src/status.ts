@@ -69,6 +69,8 @@ export type TaskSay = {
   waits?: string
 }
 
+export const WAIT_PLACE = "Waits for a free place."
+
 const MAX_SENTENCE = 160
 const MIN_USUAL_QUESTS = 5
 
@@ -572,6 +574,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       const w = openWait(q)
       if (w.open) {
         const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
+          ?? (w.cause === "room" && q.why === WAIT_PLACE ? WAIT_PLACE : undefined)
           ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
@@ -1146,6 +1149,7 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
   if (q.wants) return "Waits for you to choose a model."
   if (!q.anyway && q.behind?.length) return "Waits for another quest to finish first."
   const w = openWait(q)
+  if (w.open && w.cause === "room" && q.why === WAIT_PLACE) return WAIT_PLACE
   if (w.open && w.cause) return taskWaitByQuestCause[w.cause]
   return "Ready to start when a server is free."
 }
@@ -1215,6 +1219,7 @@ export function eventReason(e: Happened, tasks: Task[] = []): string | undefined
     return stuckNow[inferStuckCause({ events: [e], why: e.why })]
   }
   if (e.what === "waits") {
+    if (e.cause === "room" && e.why === WAIT_PLACE) return WAIT_PLACE
     return isWaitCause(e.cause) ? eventWaitReasons[e.cause] : "Waiting before continuing."
   }
   return undefined
