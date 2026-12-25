@@ -267,7 +267,7 @@ function deliveryLinesOf(m: MessageDoc): [string, string] | undefined {
 
 export function questTone(q: Quest, owner: boolean, locked?: boolean): Tone {
   if (owner && !locked && needs(q)) return "you"
-  if (q.state === "stuck") return "bad"
+  if (q.state === "stuck") return !owner ? "bad" : q.help?.state === "looking" ? "run" : q.help?.state === "waiting" ? "wait" : "bad"
   if (q.state === "delivered") return "run"
   if (q.state === "paused" || q.state === "stopped" || isBehind(q)) return "wait"
   if (busy(q) || q.state === "posted") return "run"
@@ -2957,7 +2957,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     })
     return {
       messages: msgs,
-      openNotes: msgs.filter(m => m.note === "open"),
+      openNotes: msgs.filter(m => m.note === "open" && !m.wake),
       quests: qs,
       full: fullIds,
       stream: built.stream,
