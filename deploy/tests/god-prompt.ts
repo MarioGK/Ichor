@@ -3,7 +3,8 @@
  * delta later turns, full resend after a miss/unreadable answer, rooms isolation,
  * FIRST_INSTRUCTIONS vs src/blocks.ts, and the Saved-in chat line.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FORMS, isDrawingBlock, parseBlocks } from "../../src/blocks.ts"
@@ -37,6 +38,15 @@ try {
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
   need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 700,
     `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  // Keep docs/god-prompt.md Quest 49 Task 2 reported ability-line total in sync with abilitiesText(ABILITIES_ORDER).length.
+  const godPromptDoc = readFileSync(resolve(import.meta.dir, "../../docs/god-prompt.md"), "utf8")
+  const q49Sec = godPromptDoc.match(/## Quest 49 Task 2[^\n]*\n([\s\S]*?)(?=\n## |\s*$)/)?.[1]
+  need(q49Sec, "docs/god-prompt.md is missing the 'Quest 49 Task 2' section.")
+  const docAbilMatch = q49Sec.match(/all 7\s+`ABILITIES`\s+lines combined[^=\n]*=\s*\*\*(\d+)\*\*\s*characters/i)
+  need(docAbilMatch, "docs/god-prompt.md 'Quest 49 Task 2' section is missing the total character count of all 7 ABILITIES lines.")
+  const docAbilLen = Number(docAbilMatch[1])
+  need(docAbilLen === allAbilities.length,
+    `docs/god-prompt.md 'Quest 49 Task 2' says all 7 ABILITIES lines are ${docAbilLen} chars, but abilitiesText(ABILITIES_ORDER).length is ${allAbilities.length}.`)
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),

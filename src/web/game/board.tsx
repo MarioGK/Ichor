@@ -27,7 +27,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
-import { sortsThroughGod } from "../../campaign.ts"
+import { sortsThroughGod } from "../../additions.ts"
 import { hide } from "../../secret.ts"
 import {
   badge,

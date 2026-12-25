@@ -182,7 +182,7 @@ Measured on the fixed standing state with note #1 (`wish-1`) for both the first 
 
 To let the God turn own-topic additions into the next quest of a campaign (`quests[]` with `"next":N`) while keeping clarifications on `steer` (`do:"add"`), we updated `ABILITIES.steer` and shortened `ABILITIES.leader`, `ABILITIES.routines`, and `ABILITIES.room` (`tell`, `remember`, `folder`, and `GOD` were left untouched).
 
-- **Limits kept:** `GOD` = **396** characters (limit: 400); all 7 `ABILITIES` lines combined = **695** characters (limit: 700; down from 697). First-turn populated abilities block = 663 chars (total first turn 3,198 chars vs 3,178 before; unchanged later turn stays 172 chars).
+- **Limits kept:** all 7 `ABILITIES` lines combined (`abilitiesText(ABILITIES_ORDER)`) = **697** characters (unchanged; 691 without line breaks; limit: 700). Measured at that commit (`69360aa0` + Task 2, as the fixed text of `GOD` changes on `main`): `GOD` = **396** characters (limit: 400), first-turn populated abilities block = **663** chars (vs **643** at `69360aa0`), total first turn = **3,198** chars (vs **3,178** at `69360aa0`), and unchanged later turn = **172** chars.
 - **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE `69360aa0` and AFTER).
 - **Command:** `bun deploy/notes.ts --only addition-next,addition-clarify,change-1,change-2,stop-1,stop-2,stop-es,stop-plain,leader-1,leader-2,repeat-1,repeat-2,repeat-fr,room-fact-1,room-fact-2`
 - **Raw answers:** `~/.cache/ichor-notes/before-q49-2/` and `~/.cache/ichor-notes/after-q49-2/`.

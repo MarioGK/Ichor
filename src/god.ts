@@ -2,7 +2,8 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
-import { campaignName, nextOrder } from "./campaign.ts"
+import { campaignName } from "./additions.ts"
+import { nextOrder } from "./campaign.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
