@@ -8,7 +8,8 @@ import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, rend
 import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
 import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { pushToast } from "./game/kit.tsx"
-import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
+import { playWhenBack } from "./effects/back.ts"
+import { currentFeast, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
 
 export {
   feel,
@@ -137,6 +138,8 @@ if (typeof document !== "undefined") {
     if (!document.hidden && pendingDeliveries.length) flushDeliveries(true)
   })
 }
+
+if (typeof document !== "undefined") playWhenBack(questsHeard)
 
 // Read-only diagnostic helper on window for automated verification (no listeners or resources held).
 declare global {

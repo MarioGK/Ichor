@@ -53,6 +53,8 @@ export type Prefs = {
 export type MomentDetail = {
   name: MomentName
   questId?: string
+  /** The God it belongs to: its city is where it plays when the quest itself is not in sight. */
+  project?: string
   questN?: number
   questTitle?: string
   taskN?: number
@@ -83,7 +85,7 @@ export type MomentInfo = {
 export const MOMENTS: readonly MomentInfo[] = [
   { name: "posted", label: "Posted", small: true, alwaysStatus: false },
   { name: "taken", label: "Taken", small: true, alwaysStatus: false },
-  { name: "task", label: "Task done", small: true, alwaysStatus: false },
+  { name: "task", label: "All parts done", small: true, alwaysStatus: false },
   { name: "judge", label: "Angel begins", small: true, alwaysStatus: false },
   { name: "back", label: "Sent back", small: true, alwaysStatus: false },
   { name: "asks", label: "Waits for you", small: false, alwaysStatus: true },
@@ -110,7 +112,7 @@ export function wordsFor(d: MomentDetail): string {
     case "taken":
       return d.leaderName ? `${d.leaderName} took ${q.toLowerCase()}` : `${q} taken`
     case "task":
-      return d.taskN !== undefined ? `Task ${d.taskN} done` : "Task done"
+      return `All parts of ${q.toLowerCase()} are done`
     case "judge":
       return `With the Angel`
     case "back":
@@ -134,8 +136,8 @@ export function wordsFor(d: MomentDetail): string {
       if ((d.count ?? 1) > 1) return `${d.count} wounds healed`
       return d.taskTitle ? `Healed: ${d.taskTitle}` : `Wound healed on ${q.toLowerCase()}`
     case "vein":
-      if ((d.count ?? 1) > 1) return `${d.count} veins filled`
-      return d.taskN !== undefined ? `Vein ${d.taskN} filled` : `Vein filled`
+      if ((d.count ?? 1) > 1) return `${d.count} parts done`
+      return d.taskN !== undefined ? `Part ${d.taskN} done` : `A part is done`
     case "live":
       if ((d.count ?? 1) > 1) return `${d.count} quests are live`
       return d.questTitle ? `${d.questTitle} is live` : `${q} is live`
@@ -160,6 +162,7 @@ export type Landmarks = {
 export type Place = {
   find: () => Element | null
   middle?: boolean
+  /** Found on a place that is drawn small, such as a city or a sign on the map. */
   small?: boolean
   sample?: boolean
 }

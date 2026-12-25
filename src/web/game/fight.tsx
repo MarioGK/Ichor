@@ -11,7 +11,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react"
 import type { Finding, Project, Quest, Room, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
-import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { Markdown } from "../markdown.tsx"
 import { proofShotIds } from "../proof.tsx"
@@ -916,58 +915,6 @@ export const JudgeFight = memo(function JudgeFight({
       setProofOpen(true)
     }
   }, [flashed])
-
-  // Real-event moments & sounds: round begins, round ends (back or passed), wound opens/heals, goes live
-  const prevRef = useRef<{
-    id: string
-    openCount: number
-    healedCount: number
-    backCount: number
-    passed: boolean
-    live: boolean
-    judging: boolean
-  } | null>(null)
-
-  useEffect(() => {
-    const cur = {
-      id: q.id,
-      openCount: openMust.length,
-      healedCount: healedMust.length,
-      backCount,
-      passed,
-      live: q.state === "delivered",
-      judging,
-    }
-    const prev = prevRef.current
-    prevRef.current = cur
-    if (!prev || prev.id !== cur.id) return
-
-    if (cur.live && !prev.live) {
-      triggerMoment({ name: "live", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.passed && !prev.passed) {
-      triggerMoment({ name: "passed", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.backCount > prev.backCount) {
-      triggerMoment({ name: "back", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.judging && !prev.judging) {
-      triggerMoment({ name: "judge", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.healedCount > prev.healedCount) {
-      triggerMoment({
-        name: "healed",
-        questId: q.id,
-        questN: q.n,
-        questTitle: q.title,
-        count: cur.healedCount - prev.healedCount,
-      })
-    } else if (cur.openCount > prev.openCount) {
-      triggerMoment({
-        name: "wound",
-        questId: q.id,
-        questN: q.n,
-        questTitle: q.title,
-        count: cur.openCount - prev.openCount,
-      })
-    }
-  }, [q.id, q.n, q.title, q.state, openMust.length, healedMust.length, backCount, passed, judging])
 
   if (!shouldShowJudgeFight(q)) return null
 

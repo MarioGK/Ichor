@@ -1,7 +1,7 @@
 /** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { vibrateMoment } from "./feel.ts"
 import { metMoment, type Missed } from "./met.ts"
-import { findPlace, middlePlace, readLandmarks, visibleBox, writingRects } from "./places.ts"
+import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
 import { POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
@@ -119,6 +119,8 @@ class Stage implements StageView {
   sound?: ActiveSound
   leave?: () => void
   private onDone: () => void
+  /** Since when its place cannot be seen. */
+  private lost?: number
 
   constructor(detail: MomentDetail, place: Place, reduced: boolean, onDone: () => void) {
     this.name = detail.name
@@ -543,7 +545,14 @@ class Stage implements StageView {
       try {
         const ms = at - last
         last = at
-        if (!this.measure()) return this.end()
+        if (!this.measure()) {
+          // The card may be on its way to another place on the board.
+          this.lost ??= at
+          if (at - this.lost > 400) return this.end()
+          this.next = requestAnimationFrame(loop)
+          return
+        }
+        this.lost = undefined
         this.syncBounds()
         if (ms > 0) this.frames.push(ms)
         for (let left = Math.min(Math.max(0, ms), 200) / 1000; left > 1e-4; left -= 1 / 60) {
@@ -701,7 +710,7 @@ function enqueue(detail: MomentDetail) {
 }
 
 function finishCurrent(detail: MomentDetail) {
-  const wasDelivery = detail.name === "delivered" && detail.delivery && !detail.sample
+  const wasDelivery = (detail.name === "delivered" || detail.name === "live") && detail.delivery && !detail.sample
   active = undefined
   busy = false
   if (wasDelivery) maybeShowOffer()
@@ -806,6 +815,8 @@ function pump() {
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
   if (document.hidden) return dropped([detail], "hidden")
+  // On its own page a quest goes live in a way of its own.
+  if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)
   pump()
 }
