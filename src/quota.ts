@@ -12,6 +12,8 @@ import {
   type QuotaProvider,
   type QuotaView,
 } from "./quota-math.ts"
+import { isMember } from "./member.ts"
+import { memberQuota } from "./quota-member.ts"
 import {
   buildAntigravityQuotaState,
   buildAntigravityRequests,
@@ -171,7 +173,7 @@ function readLastView(connected: boolean): QuotaView {
   }
 }
 
-// --- In-memory state (no background loop) ---
+// --- In-memory state. The reading by itself is in quota-live.ts ---
 
 let savedLogin: SavedLogin | undefined = readSavedLogin()
 let sessionCookie: string | undefined
@@ -181,6 +183,12 @@ let inFlight: Promise<void> | undefined
 let reloginPromise: Promise<string> | undefined
 let rawAccountsByKey = new Map<string, RawQuotaAccount>()
 let view: QuotaView = readLastView(!!savedLogin)
+
+/** Set by quota-live.ts: told on each change, and whether it reads by itself, so that a page that opens causes no reading. */
+export const live = { on: false, changed: () => {} }
+/** Reads now, or waits for the reading that runs already. */
+export const readQuota = () => startRead({})
+export const quotaNow = () => cloneView()
 
 function cloneView(): QuotaView {
   const copy: QuotaView = {
@@ -696,6 +704,7 @@ function startRead(opts: ReadOpts): Promise<void> {
 
   const gen = generation
   view.reading = true
+  live.changed()
 
   const task = (async () => {
     const attemptAt = Date.now()
@@ -803,6 +812,7 @@ function startRead(opts: ReadOpts): Promise<void> {
       if (gen === generation) {
         view.reading = false
         inFlight = undefined
+        live.changed()
       }
     }
   })()
@@ -873,7 +883,12 @@ async function readJsonBody(r: Request, allowEmpty = false): Promise<Record<stri
 export async function route(r: Request, action: string, sameOrigin: boolean, stopping: boolean): Promise<Response> {
   const me = session(r)
   if (!me) return wrong(401, "Sign in first.")
-  if (!me.owner) return wrong(403, "Only the owner can do that.")
+  if (!me.owner) {
+    // A member of a God sees how much is left, as Ichor read it last. They never cause a reading, and get no account.
+    if (action !== "" || r.method !== "GET" || !isMember(me)) return wrong(403, "Only the owner can do that.")
+        if (tooMany(`quota.get ${me.id}`, 120)) return wrong(429, "That was too much at once. Wait a moment.")
+    return json(memberQuota(cloneView()))
+  }
   if (r.method === "POST" && !sameOrigin) return wrong(403, "Wrong origin.")
   if (stopping) return wrong(503, "Ichor is restarting.")
 
@@ -881,7 +896,7 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     if (tooMany(`quota.get ${me.id}`, 120)) return wrong(429, "That was too much at once. Wait a moment.")
     const now = Date.now()
     const lastCheck = Math.max(view.at ?? 0, view.tried ?? 0)
-    if (savedLogin && !loginRejected && !inFlight && (lastCheck === 0 || now - lastCheck >= staleMs())) {
+    if (!live.on && savedLogin && !loginRejected && !inFlight && (lastCheck === 0 || now - lastCheck >= staleMs())) {
       void startRead({})
     }
     return json(cloneView())
@@ -970,6 +985,7 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
       view = { connected: false, reading: false, accounts: [] }
       removeIfExists(LOGIN_PATH)
       removeIfExists(LAST_PATH)
+      live.changed()
       return json(cloneView())
     }
   } catch (err) {

@@ -22,7 +22,8 @@ try {
   const prompts = await import("../../src/prompts.ts")
   const god = await import("../../src/god.ts")
   const store = await import("../../src/store.ts")
-  const rooms = await import("../../src/rooms.ts")
+  const shared = await import("../../src/shared.ts")
+  const member = await import("../../src/member.ts")
   const todos = await import("../../src/todos.ts")
   const words = await import("../../src/todowords.ts")
   const searchMod = await import("../../src/search.ts")
@@ -86,7 +87,6 @@ try {
     id: "p-arch", name: "Dusty", url: "https://example.invalid/dusty.git", branch: "main",
     rule: "any", servers: [], push: "ask", models, archived: T0,
   })
-  const room = store.save("room", { id: "r-hall", name: "Hall", owner: owner.id, members: [owner.id, guest.id], gods: [p.id], at: 10 })
   // Pin defaultZone to UTC for deterministic time parsing/formatting tests.
   setHabit({ project: p.id, text: "Daily ping", tz: "UTC", when: { days: [1], at: "08:00" }, on: false }, owner.id, T0)
 
@@ -101,7 +101,7 @@ try {
       by: owner.id,
       at: T0,
     })
-    const left = god.apply(p, undefined, [mWish], {
+    const left = god.apply(p, [mWish], {
       reply: "Started dark mode and noted the rest.",
       asks: false,
       notes: [{ id: mWish.id.slice(-6), became: "quest" }],
@@ -163,7 +163,7 @@ try {
     store.save("message", { ...store.get("message", mWish.id)!, media: [media.id] })
 
     // Wake turn must NOT offer folder or routines, and must say "Ichor" as who().
-    const builtWake = god.buildTurn(p, undefined, [wakeMsg], "", { on: true, folder: "lantern", skills: [] }, undefined, undefined, undefined, T0 + 2 * HOUR)
+    const builtWake = god.buildTurn(p, [wakeMsg], "", { on: true, folder: "lantern", skills: [] }, undefined, undefined, undefined, T0 + 2 * HOUR)
     need(builtWake.message.includes("Ichor: To-do ["), `who() must say Ichor for wake note:\n${builtWake.message}`)
     need(!builtWake.told.abilities.includes("folder") && !builtWake.told.abilities.includes("routines"),
       `wake turn must not offer folder or routines: ${builtWake.told.abilities.join(",")}`)
@@ -175,7 +175,7 @@ try {
     // - Post a quest from wakeMsg -> quest gets ORIGINAL message's words, media, author + to-do text, NOT wake text!
     // - Add a "now" to-do inside the wake turn -> must NOT wake again (no circle)!
     const habitsBefore = store.all("habit").length
-    god.apply(p, undefined, [wakeMsg], {
+    god.apply(p, [wakeMsg], {
       reply: "Started quest for schedules.",
       asks: false,
       notes: [{ id: wakeMsg.id.slice(-6), became: "quest" }],
@@ -213,7 +213,7 @@ try {
 
     // --- 5. Stopped quest wakes both `with` and `after` ---
     const mAfterStop = god.wish(p, { text: "Announce when schedules quest finishes.", by: owner.id, at: T0 + 3 * HOUR })
-    god.apply(p, undefined, [mAfterStop], {
+    god.apply(p, [mAfterStop], {
       reply: "",
       todo: [{ text: "Announce schedules live", when: `after ${q2.n}` }],
     }, mkRun(T0 + 3 * HOUR), T0 + 3 * HOUR)
@@ -233,7 +233,7 @@ try {
     const wStop1 = store.get("message", store.get("todo", tAfter.id)!.due!.note!)!
     const wStop2 = store.get("message", store.get("todo", tAnnounce.id)!.due!.note!)!
     const qSteerTarget = store.save("quest", { id: "q-steer-1", n: 99, project: p.id, title: "Other quest", goal: "g", state: "working", round: 1, at: T0 })
-    god.apply(p, undefined, [wStop1], {
+    god.apply(p, [wStop1], {
       reply: "Dropping it since quest was stopped.",
       asks: false,
       notes: [{ id: wStop1.id.slice(-6), became: "answer" }],
@@ -241,7 +241,7 @@ try {
     }, mkRun(T0 + 4 * HOUR + 10_000), T0 + 4 * HOUR + 10_000)
     eq(store.get("todo", tAfter.id)!.state, "dropped", "explicit drop wins on wake close")
 
-    god.apply(p, undefined, [wStop2], {
+    god.apply(p, [wStop2], {
       reply: "Added to quest 99.",
       asks: false,
       notes: [{ id: wStop2.id.slice(-6), became: "steer", quest: 99 }],
@@ -260,7 +260,7 @@ try {
     need(tCopyOld.asked === T0 + 3 * DAY, "asked timestamp set on 3-day wake")
 
     // God answers without explicit todo entry (even with asks:false) -> because why was "old", stays open without date!
-    god.apply(p, undefined, [oldWakeForCopy], {
+    god.apply(p, [oldWakeForCopy], {
       reply: "Checking whether you still want billing copy reviewed.",
       asks: false,
       notes: [{ id: oldWakeForCopy.id.slice(-6), became: "answer" }],
@@ -313,7 +313,7 @@ try {
     // Answer one with asks:true -> stays open without date; answer the other with asks:false -> closes done!
     const wPast = store.get("message", store.get("todo", tPast.id)!.due!.note!)!
     const wLive = store.get("message", store.get("todo", tLiveNow.id)!.due!.note!)!
-    god.apply(pOther, undefined, [wPast], {
+    god.apply(pOther, [wPast], {
       reply: "Should I check staging or prod?",
       asks: true,
       notes: [{ id: wPast.id.slice(-6), became: "answer" }],
@@ -323,7 +323,7 @@ try {
     eq(tPastAfter.when, undefined, "answer with asks:true clears date")
     eq(tPastAfter.due, undefined, "answer with asks:true clears due")
 
-    god.apply(pOther, undefined, [wLive], {
+    god.apply(pOther, [wLive], {
       reply: "Checked and sent.",
       asks: false,
       notes: [{ id: wLive.id.slice(-6), became: "answer" }],
@@ -383,7 +383,7 @@ try {
     })
     const wReschedGod = todos.todosDue(base + 4 * HOUR + 8_000).find(m => m.todo?.id === tReschedGod.id)!
     const mOtherTurn = god.wish(pOther, { text: "Push that to next year.", by: owner.id, at: base + 4 * HOUR + 9_000 })
-    god.apply(pOther, undefined, [mOtherTurn], {
+    god.apply(pOther, [mOtherTurn], {
       reply: "Rescheduled.",
       asks: false,
       notes: [{ id: mOtherTurn.id.slice(-6), became: "answer" }],
@@ -449,7 +449,7 @@ try {
     const base = T0 + 40 * DAY
     const mFull = god.wish(p20, { text: "Add 21 distinct items.", by: owner.id, at: base })
     const items = Array.from({ length: 21 }, (_, i) => ({ text: `Distinct work item #${i + 1}` }))
-    god.apply(p20, undefined, [mFull], {
+    god.apply(p20, [mFull], {
       reply: "Noted as many as fit.",
       asks: false,
       notes: [{ id: mFull.id.slice(-6), became: "answer" }],
@@ -464,14 +464,14 @@ try {
 
     // Next turn of God hears which item was not noted, and clears it after a usable answer!
     const mNext = god.wish(p20, { text: "Status?", by: owner.id, at: base + 10_000 })
-    const nextBuilt = god.buildTurn(store.get("project", p20.id)!, undefined, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 10_000)
+    const nextBuilt = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 10_000)
     need(nextBuilt.message.includes("Distinct work item #21"), `God's next turn must name unnoted item:\n${nextBuilt.message}`)
-    god.apply(store.get("project", p20.id)!, undefined, [mNext], {
+    god.apply(store.get("project", p20.id)!, [mNext], {
       reply: "Got it.",
       asks: false,
       notes: [{ id: mNext.id.slice(-6), became: "answer" }],
     }, mkRun(base + 10_000, { heardNews: nextBuilt.heardNews, heardMissed: nextBuilt.heardMissed }), base + 10_000)
-    const afterNext = god.buildTurn(store.get("project", p20.id)!, undefined, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 20_000)
+    const afterNext = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 20_000)
     need(!afterNext.message.includes("Not noted (20 open limit reached): Distinct work item #21"),
       "missed item notice cleared after usable turn")
   }
@@ -517,7 +517,7 @@ try {
     const turnStarted = base + 3_000
     // Owner edits t1 AFTER turnStarted
     todos.setOwnerTodo({ id: t1.id, text: "Check April invoices" }, base + 4_000)
-    god.apply(pOwn, undefined, [mTurn], {
+    god.apply(pOwn, [mTurn], {
       reply: "Tried to drop it.",
       asks: false,
       notes: [{ id: mTurn.id.slice(-6), became: "answer" }],
@@ -539,14 +539,14 @@ try {
     // Start fresh: to-dos AND owner news survive and are heard once on the fresh thread!
     god.startFresh({ project: pOwn.id, after: "" })
     const mFresh = god.wish(pOwn, { text: "Hello after fresh start", by: owner.id, at: base + 8_000 })
-    const bFresh = god.buildTurn(store.get("project", pOwn.id)!, undefined, [mFresh], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 8_000)
+    const bFresh = god.buildTurn(store.get("project", pOwn.id)!, [mFresh], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 8_000)
     need(bFresh.message.includes("Check April invoices") && bFresh.message.includes("Owner marked done: \"Ping billing\""),
       `fresh thread must see open todos and owner news:\n${bFresh.message}`)
     // Unhandled/failed answer does NOT clear news
-    god.apply(store.get("project", pOwn.id)!, undefined, [mFresh], { reply: "" }, mkRun(base + 8_000, { heardNews: bFresh.heardNews }), base + 8_000)
+    god.apply(store.get("project", pOwn.id)!, [mFresh], { reply: "" }, mkRun(base + 8_000, { heardNews: bFresh.heardNews }), base + 8_000)
     need(store.get("todo", tDueOwn.id)!.news !== undefined, "unusable answer must not clear owner news")
     // Usable answer clears news once!
-    god.apply(store.get("project", pOwn.id)!, undefined, [mFresh], {
+    god.apply(store.get("project", pOwn.id)!, [mFresh], {
       reply: "Heard your updates.",
       asks: false,
       notes: [{ id: mFresh.id.slice(-6), became: "answer" }],
@@ -576,7 +576,7 @@ try {
 
     // Excluded from chatOf
     const mCheck = god.wish(pChat, { text: "Hi", by: owner.id, at: base + 12 * MIN })
-    const bChat = god.buildTurn(pChat, undefined, [mCheck], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 12 * MIN)
+    const bChat = god.buildTurn(pChat, [mCheck], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 12 * MIN)
     need(!bChat.message.includes("First todo line item") && !bChat.message.includes("Third todo line item"),
       `to-do chat lines must stay out of chatOf:\n${bChat.message}`)
 
@@ -590,43 +590,36 @@ try {
     eq(atlasSeen.latestUnseenReply(pChat.id, [line2, line3], base - 1), undefined, "to-do chat lines must stay out of latestUnseenReply")
   }
 
-  // --- 12. Rooms & guests: zero visibility, ability, news, or write access ---
+  // --- 12. Members & guests: zero visibility, ability, news, or write access ---
   {
     const base = T0 + 70 * DAY
+    store.savePeople(p.id, [guest.id], [])
     const ownerTodo = todos.setOwnerTodo({ project: p.id, text: "SECRET_OWNER_TODO" }, base)
-    const roomNote = god.wish(p, { text: "Remember to send schedules.", by: owner.id, room: room.id, at: base + 1_000 })
     const guestNote = god.wish(p, { text: "Please add a todo.", by: guest.id, at: base + 2_000 })
 
-    const bRoom = god.buildTurn(p, room.id, [roomNote], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 1_000)
-    need(!bRoom.told.abilities.includes("todo") && !bRoom.message.includes("- todo:") && !bRoom.message.includes("SECRET_OWNER_TODO"),
-      `room turn leaked todo ability or list:\n${bRoom.message}`)
-
-    const bGuest = god.buildTurn(p, undefined, [guestNote], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 2_000)
+    const bGuest = god.buildTurn(store.get("project", p.id)!, [guestNote], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 2_000)
     need(!bGuest.told.abilities.includes("todo") && !bGuest.message.includes("- todo:") && !bGuest.message.includes("SECRET_OWNER_TODO"),
-      `guest turn leaked todo ability or list:\n${bGuest.message}`)
+      `member turn leaked todo ability or list:\n${bGuest.message}`)
 
     const countBefore = store.all("todo").length
-    god.apply(p, room.id, [roomNote], {
-      reply: "Ok in room.",
-      asks: false,
-      notes: [{ id: roomNote.id.slice(-6), became: "answer" }],
-      todo: [{ text: "Illegal room todo" }],
-    }, mkRun(base + 1_000))
-    god.apply(p, undefined, [guestNote], {
-      reply: "Ok guest.",
+    god.apply(store.get("project", p.id)!, [guestNote], {
+      reply: "Ok member.",
       asks: false,
       notes: [{ id: guestNote.id.slice(-6), became: "answer" }],
-      todo: [{ text: "Illegal guest todo" }],
+      todo: [{ text: "Illegal member todo" }],
     }, mkRun(base + 2_000))
-    eq(store.all("todo").length, countBefore, "todo in room or guest answer must be ignored")
+    eq(store.all("todo").length, countBefore, "todo in member answer must be ignored")
 
-    // rooms.guest() gives nothing of kind "todo" or todo/todos fields on messages
-    const gScope = rooms.scope({ id: guest.id, owner: false, session: "s" })
-    eq(rooms.guest(gScope, "todo", ownerTodo), undefined, "rooms.guest must return undefined for todo")
-    const gMsgWake = rooms.guest(gScope, "message", { id: "m-tw", project: p.id, room: room.id, from: "you", text: "wake", at: base, todo: { id: ownerTodo.id, why: "now" } })
-    const gMsgLine = rooms.guest(gScope, "message", { id: "m-tl", project: p.id, room: room.id, from: "god", text: "Added", at: base, todos: [{ what: "added", text: "x" }] })
-    eq(gMsgWake, undefined, "rooms.guest must block Message.todo")
-    eq(gMsgLine, undefined, "rooms.guest must block Message.todos")
+    // member.member() / shared.view() gives nothing of kind "todo" or todo/todos fields on messages
+    const gMe = { id: guest.id, owner: false, session: "s" }
+    const gSeen = member.seen(gMe)
+    eq(member.member(gSeen, "todo", ownerTodo), undefined, "member.member must return undefined for todo")
+    eq(shared.view(gMe, "todo", ownerTodo), undefined, "shared.view must return undefined for todo")
+    const gMsgWake = shared.view(gMe, "message", { id: "m-tw", project: p.id, from: "you", text: "wake", at: base, todo: { id: ownerTodo.id, why: "now" } })
+    const gMsgLine = shared.view(gMe, "message", { id: "m-tl", project: p.id, from: "god", text: "Added", at: base, todos: [{ what: "added", text: "x" }] })
+    eq(gMsgWake, undefined, "shared.view must block Message.todo")
+    eq(gMsgLine, undefined, "shared.view must block Message.todos")
+    store.savePeople(p.id, [], [])
   }
 
   // --- 13. Archived workspace skipped by todosDue ---

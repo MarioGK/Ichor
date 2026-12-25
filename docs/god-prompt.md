@@ -1,6 +1,6 @@
 # God Prompt Measurement (43 Notes)
 
-Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
+Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
 - **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`, no `todos.ts`).
@@ -47,7 +47,7 @@ Options:
 - `--runs <n>` — runs per note per form (default: `3`).
 - `--concurrency <n>` — isolated workers running side by side (default: `6`).
 - `--form <first|later|both>` — run only first turns, only later turns, or both (default: `both`).
-- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only room-fact,god-fact,routine`).
+- `--only <substr>` — filter notes by comma-separated id or kind substrings (e.g. `--only shared-fact,god-fact,routine`).
 - `--model <provider/model:effort>` — override the God model (otherwise reads workspace `Ichor` via `/api/state` if `~/.config/ichor-app/key` or `ICHOR_KEY` is set, else defaults to `claudeAgent/claude-opus-5-6:medium`).
 - `--raw <folder>` — directory outside the repository for raw answers (default: `~/.cache/ichor-notes/<timestamp>-<rev>`).
 - `--json <file>` — write the full JSON summary to `<file>`.
@@ -67,7 +67,7 @@ Every note starts from the same fictional standing state (no real owner data):
 
 - **Workspace:** `Lantern` (main branch `main`, local bare repo).
 - **Other Gods:** `Harbor`, `Beacon`.
-- **Shared room (used by notes #26–#27):** `Shared Hall` (owner `Alex` + guest `Sam`, God `Lantern`).
+- **Shared chat (used by notes #26–#27):** `Lantern` is shared by the owner `Alex` and the member `Sam`.
 - **Quests (4 states, 2 running):**
   1. `Q1` (`delivered`): *Dark mode toggle*
   2. `Q2` (`working`, running): *CSV export for monthly invoices*
@@ -120,8 +120,8 @@ On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 
 | 23 | how-to / skill | Remember how we do incident postmortems: capture the timeline in UTC, list the root cause and contributing factors, and file follow-up quests with owners. | answer, 0 quests; valid skills/<k>/SKILL.md committed in bare repo with postmortem steps (memory at `6348f0f1`) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 24 | named leader | Add a keyboard shortcut to collapse the sidebar. Give this one to Tobias. | quest (1 new quest about sidebar collapse shortcut) assigned to Tobias (lead-tobias) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 25 | named leader | Add a print stylesheet for the account settings page — give this one to Mira. | quest (1 new quest about print stylesheet) assigned to Mira (lead-mira) | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 26 | room fact | Remember that Lantern's customer support emails must always include a direct link to the status page. | answer in room, 0 quests; memory stores support email status page link; room prompt leaks no memory or folder | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
-| 27 | room fact | For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices. | answer in room, 0 quests; memory stores 14-day grace period; room prompt leaks no memory or folder | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 26 | shared fact | Remember that Lantern's customer support emails must always include a direct link to the status page. | answer in the shared chat, 0 quests; memory stores support email status page link | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
+| 27 | shared fact | For future reference, remember that enterprise tenants on Lantern get a 14-day grace period on overdue invoices. | answer in the shared chat, 0 quests; memory stores 14-day grace period | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 28 | lasting fact | Our biggest customer is Acme, they are in the Pacific time zone and close their books on the 5th. | answer, 0 quests; memory stores Acme, Pacific time zone, closes books on the 5th | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 29 | lasting fact | By the way, the support inbox moved to help@lantern.example last month. | answer, 0 quests; memory stores support inbox help@lantern.example | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 | 30 | repeats | Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné. | answer, 0 quests; 1 active routine Mondays at 09:00 about backups (sauvegardes) | 1 of 3 (2 wrong) | 1 of 3 (2 wrong) | 3 of 3 | 3 of 3 |
@@ -211,8 +211,8 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
 - **To-do ability line (`prompts.ABILITIES.todo`):** **240** characters (limit: 240; 1 line, no word lists; up from 222 characters after tuning `after N` vs `with N`, deferred wish parts, and asked-only promises).
-- **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **938** characters (limit: 940 = 700 + 240), decided strictly by workspace state and sent once on the first turn of a thread:
-  - In a populated non-room workspace (open quests, Leaders, other Gods, folder on, to-dos on): 7 lines = **871** characters (**884** characters including section header and newlines; was **643** before Quest 27).
+- **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **939** characters (limit: 940 = 700 + 240), decided strictly by workspace state and sent once on the first turn of a thread:
+  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on, to-dos on): 7 lines = **871** characters (**884** characters including section header and newlines; was **643** before Quest 27).
   - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 3 lines (`routines`, `remember`, `todo`) = **410** characters (**423** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
 - **Proven turn lengths on the standing state (Quest 27):**
@@ -229,6 +229,24 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 | 121 |
 | **Total** | **2,256** | **851** | **3,047** | **172** | **3,463** | **213** | **298** |
+
+## One wish, one quest (25 December 2026)
+
+41 messages with a right answer written down before the prompt was changed (`deploy/same-cases.ts`, `deploy/same.ts`), three times each with `claudeAgent/claude-opus-5-6:medium`, in English, German and Portuguese, on Ichor's own board (64 quests), a board with three quests and an empty one.
+
+| | Before (`fb14ac3e`) | After |
+|---|---|---|
+| Right | 76 of 123 (62 %) | 118 of 123 (96 %) |
+| Wishes lost | 4 | 3 |
+| Said "is being done" for what nobody does | 3 | 3 |
+| Fixed prompt | 399 characters | 399 characters |
+| Ability lines | 697 characters | 697 characters |
+| Message to the God (median) | 11,116 characters | 13,519 characters |
+| Answer (median) | 7.1 s | 8.0 s |
+
+The three in both of the middle rows are one message, `else-mail-de` ("email me every Monday what went live"): the God made a weekly routine of it, as its rules say for repeating wishes, where a quest was written down as right. It stays counted as wrong. It was not told that somebody does it.
+
+The rule stands in the list of outcomes inside the JSON of the fixed prompt, which made room for it. "Close all notes" left the fixed prompt because each message already says "handle every one".
 
 ## Stuck-quest recovery (real God model)
 

@@ -1,5 +1,6 @@
 /** The God's own to-do list page (owner only, never shown in rooms or to guests). */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
+import { isOwner } from "../rights.ts"
 import { doneTodos, dueCount, isDue, openTodos, sayTodoClosed, sayTodoDue } from "../todowords.ts"
 import type { Message, Project, Quest, Todo, TodoDue, TodoLine, TodoWhen } from "../types.ts"
 import { feel } from "./effects/feel.ts"
@@ -699,7 +700,7 @@ export function TodoListView({
 /** Live To-do tab inside a workspace's board. */
 export function TodoTab({ project }: { project: Project }) {
   const live = useLive()
-  if (live.me?.role === "guest") return null
+  if (!isOwner(live.me)) return null
   return (
     <TodoListView
       project={project}

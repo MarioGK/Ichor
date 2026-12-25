@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { dueCount } from "../../src/todowords.ts"
-import type { Message, Project, Quest, Room, Todo, User } from "../../src/types.ts"
+import type { Message, Project, Quest, Todo, User } from "../../src/types.ts"
 import { resolveView } from "../../src/web/atlas/route.ts"
 import { QuestsView } from "../../src/web/game/board.tsx"
 import { buildChatStream, collectGoldItems, TodoChangeLine, TodoWakeLine } from "../../src/web/game/chat.tsx"
@@ -68,7 +68,6 @@ const project: Project = {
   models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
 }
 const archivedProject: Project = { ...project, id: "p-arch", name: "Old Loom", archived: NOW - DAY }
-const room: Room = { id: "r1", name: "Hearth", owner: owner.id, members: [owner.id], gods: [project.id], at: NOW - 10 * DAY }
 
 const q11: Quest = {
   id: "q-11", n: 11, project: project.id, title: "Add weekly schedules", goal: "Schedules",
@@ -120,13 +119,14 @@ const quests: Quest[] = [q11, q12, q13]
   need(wakeTodoTitle(sampleWake) === "Send the schedules", "wakeTodoTitle strips To-do [tag]: prefix")
 }
 
-// --- 2. Routes & navigation (owner vs guest vs room, back labels) ---
+// --- 2. Routes & navigation (owner vs member vs guest, back labels) ---
 
 {
   const rTodo = parseRoute("#w/p1/todo")
   need(rTodo.matched && rTodo.name === "workspace-todo" && rTodo.view === "todo", "w/p1/todo parses as workspace-todo")
-  need(canSee("workspace-todo", false) && !canSee("workspace-todo", true), "workspace-todo is owner-only")
-  need(resolveRouteName(rTodo, true, { project: true, room: true }) === "home", "guest cannot open w/p1/todo")
+  need(canSee("workspace-todo", false) && !canSee("workspace-todo", true) && !canSee("workspace-todo", false, true), "workspace-todo is owner-only")
+  need(resolveRouteName(rTodo, true, { project: true }) === "home", "guest cannot open w/p1/todo")
+  need(resolveRouteName(rTodo, false, { project: true }, true) === "home", "member cannot open w/p1/todo")
 
   const rRoomTodo = parseRoute("#r/r1/todo")
   need(!rRoomTodo.matched && rRoomTodo.name === "home", "r/r1/todo must not match any route")
@@ -356,7 +356,6 @@ const quests: Quest[] = [q11, q12, q13]
     todos: [wakeTodo],
     users: [owner],
     me: owner,
-    inRoom: false,
     chosen: "",
     project,
     now: NOW,
@@ -365,7 +364,7 @@ const quests: Quest[] = [q11, q12, q13]
   need(!boardHtml.includes("<b>You</b>"), "Open notes must not show 'You' for a wake message")
   need(hasText(boardHtml, "Due: Send the schedules"), "Open notes shows clean due title")
 
-  // Guest and room see zero trace in chat
+  // Guest and member see zero trace in chat
   const guestStream = buildChatStream({
     messages: [m1, mLine, mWake],
     quests,
@@ -375,19 +374,17 @@ const quests: Quest[] = [q11, q12, q13]
   }).stream
   need(!guestStream.some(e => e.kind === "todo-line" || e.kind === "todo-wake"), "guest chat stream contains no to-do lines or wake notes")
 
-  const roomLine: Message = { ...mLine, room: room.id }
-  const roomWake: Message = { ...mWake, room: room.id }
-  const roomStream = buildChatStream({
-    messages: [roomLine, roomWake],
+  const memberStream = buildChatStream({
+    messages: [m1, mLine, mWake],
     quests,
     projects: [project],
     guest: false,
-    meId: owner.id,
+    mine: undefined,
+    meId: "u-member",
   }).stream
-  need(!roomStream.some(e => e.kind === "todo-line" || e.kind === "todo-wake"), "room chat stream contains no to-do lines or wake notes")
+  need(!memberStream.some(e => e.kind === "todo-line" || e.kind === "todo-wake"), "member chat stream contains no to-do lines or wake notes")
 
   need(renderToStaticMarkup(createElement(TodoWakeLine, { m: mWake, todos: [wakeTodo], projects: [project], quests, guest: true })) === "", "TodoWakeLine hidden for guest")
-  need(renderToStaticMarkup(createElement(TodoWakeLine, { m: mWake, todos: [wakeTodo], projects: [project], quests, room, guest: false })) === "", "TodoWakeLine hidden in room")
 }
 
 // --- 6. Stylesheet link & dark-only / no-gold checks ---

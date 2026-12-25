@@ -65,7 +65,7 @@ const addNotes = (chat: string, incoming: string[]) => {
 
 function sendFile(chat: string, key: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void) {
   const x = new XMLHttpRequest()
-  const where = target.room ? `room=${encodeURIComponent(target.room)}` : `project=${encodeURIComponent(target.project!)}`
+  const where = `project=${encodeURIComponent(target.project!)}`
   patch(chat, key, { error: undefined, part: 0, stop: () => x.abort() })
   x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}`)
   x.setRequestHeader("content-type", file.type || "application/octet-stream")

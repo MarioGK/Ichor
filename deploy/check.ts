@@ -6,9 +6,13 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
+import { ownTmp } from "./own-tmp.ts"
+import { refuseInWriter } from "./writer.ts"
 import { testParts } from "./tests.ts"
 
 const root = join(import.meta.dir, "..")
+refuseInWriter(root)
+await ownTmp()
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>

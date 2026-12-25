@@ -102,7 +102,7 @@ function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): boolean {
   return false
 }
 
-// --- Chat line (never in a room, joined if last message is a to-do line under 10 min old) ---
+// --- Chat line (joined if last message is a to-do line under 10 min old) ---
 
 export function emitTodoLine(projectId: string, items: readonly TodoLine[], now = todoClock.now()): Message | undefined {
   if (!items.length) return undefined
@@ -110,7 +110,7 @@ export function emitTodoLine(projectId: string, items: readonly TodoLine[], now 
   if (!p) return undefined
   const after = freshAt(p)
   const msgs = all("message")
-    .filter(m => m.project === projectId && !m.room && !m.wake && m.at >= after)
+    .filter(m => m.project === projectId && !m.wake && m.at >= after)
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   const last = msgs.at(-1)
   if (last && last.from === "god" && last.todos?.length && now - last.at < JOIN_LINE_MS) {
@@ -234,7 +234,7 @@ export function settleClosedTodoWake(
     let asks = opts.asks
     let doubtful = false
     if (asks === undefined && opts.fromScan) {
-      const reply = all("message").find(r => r.project === p.id && !r.room && r.from === "god" && r.id.startsWith(`reply-${wakeMsg.id}-`))
+      const reply = all("message").find(r => r.project === p.id && r.from === "god" && r.id.startsWith(`reply-${wakeMsg.id}-`))
       if (!reply) doubtful = true
       else asks = reply.asks === true
     }
