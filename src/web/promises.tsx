@@ -22,19 +22,6 @@ export function Model({ model }: { model?: string }) {
 
 export const isBehind = (q: Quest) => q.state === "working" && !q.anyway && !!q.behind?.length
 
-export function behindWord(nums: number[]): string {
-  const list = [...new Set(nums)]
-  if (list.length === 1) return `After quest ${list[0]}`
-  return `After quests ${list.slice(0, -1).join(", ")} and ${list.at(-1)}`
-}
-
-export function stateExtra(q: Quest, guest?: boolean): { word?: string; look?: "wait" | "ask" } {
-  if (guest || q.state === "delivered" || q.state === "stopped") return {}
-  if (q.wants) return { word: "Waits for a model", look: "ask" }
-  if (isBehind(q)) return { word: behindWord(q.behind!), look: "wait" }
-  return {}
-}
-
 /** Whether the small card in chat needs the Orders row (Wants has its own buttons). */
 export const canOrderSmall = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || isBehind(q)
 

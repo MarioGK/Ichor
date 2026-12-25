@@ -1,15 +1,16 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import type { Media, Message, Project, Quest, Room, User } from "../types.ts"
+import { line, say, usual, type Usual } from "../status.ts"
+import type { Media, Message, Project, Quest, Room, Task, User } from "../types.ts"
 import { Composer, Outbox } from "./composer.tsx"
-import { order, useLive, useRole } from "./live.ts"
+import { order, useAllTasks, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
 
-type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
+export type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
 const STATE_LINE = /^(stuck|wait|asking|push|done)-/
 const stateLineKind = (m: Message): StateLineKind | undefined =>
   m.from === "god" && m.quest ? (STATE_LINE.exec(m.id)?.[1] as StateLineKind | undefined) : undefined
@@ -22,19 +23,9 @@ const stateLineToQuestState: Record<StateLineKind, Quest["state"]> = {
   done: "delivered",
 }
 
-function stateLineText(kind: StateLineKind, q: Quest | undefined, m: Message, guest: boolean) {
-  if (!q) {
-    const first = m.text.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? ""
-    return first.length > 120 ? `${first.slice(0, 119).trimEnd()}…` : first
-  }
-  const n = q.n !== undefined ? `Quest ${q.n}` : "Quest"
-  const title = q.title.replace(/\s+/g, " ").trim()
-  const verb = kind === "asking" ? (guest ? "waits for the owner’s Go" : "waits for your Go")
-    : kind === "push" ? (guest ? "passed the Judge, waits for the owner" : "passed the Judge and waits for your push")
-    : kind === "done" ? "is delivered"
-    : kind === "stuck" ? "is stuck"
-    : "waits"
-  return `${n} ${verb}: ${title}`
+function firstStoredLine(m: Message): string {
+  const first = m.text.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? ""
+  return first.length > 160 ? `${first.slice(0, 159).trimEnd()}…` : first
 }
 
 function deliveryLinesOf(m: Message): [string, string] | undefined {
@@ -52,6 +43,7 @@ const turnOf = (p: Project, room?: Room) => room ? p.halls?.[room.id] : p.god
 
 export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
   const live = useLive()
+  const allTasks = useAllTasks()
   const jumpSeq = useJumpSeq()
   const guest = live.me?.role === "guest"
   const [flashed, setFlashed] = useState<string>()
@@ -149,6 +141,34 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const lastKey = stream.at(-1)?.key
   const hasFocus = !!focus && messages.some(m => m.id === focus)
 
+  const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
+  const tasksByQuest = useMemo(() => {
+    const m = new Map<string, Task[]>()
+    for (const t of allTasks) {
+      let arr = m.get(t.quest)
+      if (!arr) m.set(t.quest, arr = [])
+      arr.push(t)
+    }
+    return m
+  }, [allTasks])
+  const titleByProject = useMemo(() => {
+    const byP = new Map<string, Map<number, string>>()
+    for (const q of live.quest) {
+      if (q.n === undefined) continue
+      let m = byP.get(q.project)
+      if (!m) byP.set(q.project, m = new Map())
+      m.set(q.n, q.title)
+    }
+    return byP
+  }, [live.quest])
+  const usualByProject = useMemo(() => {
+    if (guest) return new Map<string, Usual>()
+    const pids = new Set(quests.map(q => q.project))
+    const m = new Map<string, Usual>()
+    for (const pid of pids) m.set(pid, usual(live.quest, allTasks, pid))
+    return m
+  }, [guest, quests, live.quest, allTasks])
+
   useEffect(() => () => clearTimeout(flashTimer.current), [])
 
   // If the target message is older than the newest 300 loaded here, ask the server to reach it in one shot.
@@ -196,8 +216,21 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       </div>}
       {stream.map(it => {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
-        if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} /></div>
-        if (it.kind === "line") return <div key={it.key} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
+        if (it.kind === "quest") {
+          const p = projectById.get(it.quest.project)
+          const tMap = titleByProject.get(it.quest.project)
+          return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}>
+            <QuestCard q={it.quest} room={room} hideBuilt={it.hideBuilt} project={p} usualMap={usualByProject.get(it.quest.project)} titleOf={tMap ? n => tMap.get(n) : undefined} />
+          </div>
+        }
+        if (it.kind === "line") {
+          const q = it.quest
+          const p = q ? projectById.get(q.project) : undefined
+          const tMap = q ? titleByProject.get(q.project) : undefined
+          return <div key={it.key} className="item item-line" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}>
+            <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={p} titleOf={tMap ? n => tMap.get(n) : undefined} isLatest={it.isLatest} guest={guest} room={room} />
+          </div>
+        }
         return <div key={it.key} className="item" data-msg={it.message.id} data-flash={flashed === it.message.id || undefined}><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
@@ -219,7 +252,29 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   </main>
 }
 
-const StateLine = memo(function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: StateLineKind; q?: Quest; isLatest: boolean; guest: boolean; room?: Room }) {
+export const StateLine = memo(function StateLine({
+  m,
+  kind,
+  q,
+  tasks = [],
+  project,
+  titleOf,
+  isLatest,
+  guest,
+  room,
+  now,
+}: {
+  m: Message
+  kind: StateLineKind
+  q?: Quest
+  tasks?: Task[]
+  project?: Project
+  titleOf?: (n: number) => string | undefined
+  isLatest: boolean
+  guest: boolean
+  room?: Room
+  now?: number
+}) {
   const twoLines = isLatest && kind === "done" && q?.state === "delivered" ? deliveryLinesOf(m) : undefined
   if (twoLines) {
     return <div className="state-line state-line-two" data-kind={kind} data-latest="">
@@ -231,10 +286,20 @@ const StateLine = memo(function StateLine({ m, kind, q, isLatest, guest, room }:
       <time>{clock(m.at)}</time>
     </div>
   }
-  const words = stateLineText(kind, q, m, guest)
+  const words = isLatest && q
+    ? line(say(q, tasks, {
+        guest,
+        ask: project ? project.push === "ask" : undefined,
+        live: !!project?.live,
+        archived: !!project?.archived,
+        title: titleOf,
+        now,
+      }))
+    : firstStoredLine(m) || (q ? (q.n !== undefined ? `Quest ${q.n}: ${q.title}` : q.title) : "Quest updated")
+  const iconState = isLatest && q ? q.state : stateLineToQuestState[kind]
   const href = q && !guest ? `#${questPath(q, room)}` : undefined
   return <div className="state-line" data-kind={kind} data-latest={isLatest || undefined}>
-    <StateIcon state={stateLineToQuestState[kind]} size={14} />
+    <StateIcon state={iconState} size={14} />
     {!isLatest && href
       ? <a className="state-line-text" href={href}>{words}</a>
       : <span className="state-line-text">{words}</span>}

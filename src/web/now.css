@@ -1,0 +1,517 @@
+/* Shared plain-status components: NowNext, StepLine, MainButton, quieter card, and folded Done group. */
+
+/* --- NowNext --- */
+
+.nownext {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.nownext-now {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.nownext[data-large] .nownext-now {
+  font-size: 17px;
+  line-height: 1.35;
+}
+.nownext-next {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.nownext-you {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.nownext-you[data-needs] {
+  color: var(--ask);
+  font-weight: 600;
+}
+.nownext[data-large] .nownext-next,
+.nownext[data-large] .nownext-you {
+  font-size: 14.5px;
+}
+
+/* --- StepLine: Plan, Build, Check, Judge, Live --- */
+
+.stepline-wrap {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: var(--ground);
+  border: 1px solid var(--seam);
+}
+.stepline-wrap[data-large] {
+  background: var(--plate);
+  padding: 12px 14px;
+  border-radius: 13px;
+}
+
+.stepline {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: start;
+  min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.step {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  text-align: center;
+  padding: 0 2px;
+}
+
+.step-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 20px;
+}
+
+/* Connecting track lines between step markers */
+.step:not(:first-child) .step-head::before,
+.step:not(:last-child) .step-head::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--seam-2);
+  z-index: 0;
+}
+.step:not(:first-child) .step-head::before {
+  left: -2px;
+  right: calc(50% + 9px);
+}
+.step:not(:last-child) .step-head::after {
+  left: calc(50% + 9px);
+  right: -2px;
+}
+
+.step[data-step-state=done] .step-head::before,
+.step[data-step-state=done] .step-head::after,
+.step[data-step-state=now] .step-head::before {
+  background: var(--blood);
+}
+.step[data-step-state=stuck] .step-head::before {
+  background: var(--ask);
+}
+
+.step-mark {
+  position: relative;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.step-mark svg {
+  display: block;
+  overflow: visible;
+}
+
+/* Distinct shapes and colours per step state */
+.step-mark[data-step-state=later] .step-shape {
+  fill: var(--ground);
+  stroke: var(--seam-2);
+  stroke-width: 1.6;
+}
+.stepline-wrap[data-large] .step-mark[data-step-state=later] .step-shape {
+  fill: var(--plate);
+}
+
+.step-mark[data-step-state=done] .step-shape {
+  fill: var(--blood);
+  stroke: var(--blood);
+  stroke-width: 1.5;
+}
+.step-mark[data-step-state=done] .step-glyph {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.step-mark[data-step-state=now] .step-shape {
+  fill: var(--ground);
+  stroke: var(--bright);
+  stroke-width: 1.9;
+}
+.stepline-wrap[data-large] .step-mark[data-step-state=now] .step-shape {
+  fill: var(--plate);
+}
+.step-mark[data-step-state=now] .step-core {
+  fill: var(--bright);
+  animation: beat 1.8s infinite;
+}
+
+.step-mark[data-step-state=stuck] .step-shape {
+  fill: color-mix(in srgb, var(--ask) 18%, var(--ground));
+  stroke: var(--ask);
+  stroke-width: 1.8;
+  stroke-dasharray: 3 2;
+}
+.step-mark[data-step-state=stuck] .step-glyph {
+  fill: none;
+  stroke: var(--ask);
+  stroke-width: 2;
+  stroke-linecap: square;
+}
+
+.step-label {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--dim);
+  font-weight: 500;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step[data-step-state=done] .step-label {
+  color: var(--text);
+}
+.step[data-step-state=now] .step-label {
+  color: var(--text);
+  font-weight: 700;
+}
+.step[data-step-state=stuck] .step-label {
+  color: var(--ask);
+  font-weight: 700;
+}
+
+.step-time {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step[data-step-state=now] .step-time {
+  color: var(--bright);
+  font-weight: 600;
+}
+.step[data-step-state=stuck] .step-time {
+  color: var(--ask);
+  font-weight: 600;
+}
+
+.stepline-usual {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dim);
+  border-top: 1px solid var(--seam);
+  padding-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.stepline-usual span {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* --- MainButton and Other models --- */
+
+.main-act {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+}
+.main-btn {
+  min-height: 38px;
+  padding: 7px 16px;
+  font-size: 14px;
+  font-weight: 650;
+  border-radius: 10px;
+}
+.main-act[data-needs] .main-btn {
+  background: var(--ask);
+  border-color: var(--ask);
+  color: #160e00;
+  box-shadow: inset 0 1px #ffffff55;
+}
+.main-act[data-needs] .main-btn:hover:not(:disabled) {
+  border-color: var(--text);
+}
+@media (prefers-color-scheme: light) {
+  .main-act[data-needs] .main-btn {
+    background: var(--ask);
+    border-color: var(--ask);
+    color: #fff;
+    box-shadow: none;
+  }
+}
+
+.other-models {
+  width: 100%;
+  min-width: 0;
+}
+.other-models > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 2px 4px 2px 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--dim);
+}
+.other-models > summary::-webkit-details-marker { display: none }
+.other-models > summary:hover { color: var(--text) }
+.other-models > summary .icon { rotate: -90deg; transition: rotate .15s }
+.other-models[open] > summary .icon { rotate: none }
+.other-models-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 6px;
+}
+.other-model-pick {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 11px;
+  text-align: left;
+  max-width: 100%;
+  border-color: var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+}
+.other-model-pick:disabled {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--seam-2);
+  background: var(--ground);
+  color: var(--dim);
+}
+.other-model-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.other-model-until {
+  font-size: 11.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Quieter card structure & footer --- */
+
+.quest-card-top {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+  padding-top: 13px;
+}
+.quest-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  min-width: 0;
+}
+.quest-card-num {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.quest-card-meta .age {
+  margin-left: auto;
+}
+.quest-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-top: 2px;
+}
+.quest-card-foot .open {
+  margin: 0 0 -2px -9px;
+}
+
+/* --- Closed Details disclosure on card --- */
+
+.quest-details {
+  width: 100%;
+  min-width: 0;
+  border-top: 1px solid var(--seam);
+  padding-top: 4px;
+}
+.quest-details > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px 6px 2px 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--dim);
+}
+.quest-details > summary::-webkit-details-marker { display: none }
+.quest-details > summary:hover { color: var(--text) }
+.quest-details > summary .icon { rotate: -90deg; transition: rotate .15s }
+.quest-details[open] > summary .icon { rotate: none }
+.quest-details-body {
+  display: grid;
+  gap: 7px;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  font-size: 12.5px;
+}
+.quest-details-why {
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.quest-details-threads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+.quest-details-threads span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+}
+.quest-details-commit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.quest-details-commit code {
+  font: 11.5px ui-monospace, "SF Mono", Menlo, monospace;
+  background: var(--raise);
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: var(--text);
+}
+
+/* --- Quiet secondary actions row --- */
+
+.quest .orders {
+  gap: 6px;
+}
+.quest .orders button {
+  background: none;
+  border-color: var(--seam);
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 32px;
+  padding: 4px 10px;
+}
+.quest .orders button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+.quest .orders .go {
+  background: var(--blood);
+  border-color: var(--blood);
+  color: #fff;
+}
+
+/* --- Folded Done group button on the board --- */
+
+.done-toggle {
+  justify-content: flex-start;
+  width: 100%;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 6px 8px;
+  margin: 10px 0 -2px;
+  min-height: 36px;
+  color: var(--dim);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  gap: 7px;
+}
+.done-toggle:hover {
+  color: var(--text);
+  border-color: var(--seam);
+  background: var(--plate);
+}
+.done-toggle .icon {
+  rotate: -90deg;
+  transition: rotate .15s;
+}
+.done-toggle[aria-expanded=true] .icon {
+  rotate: none;
+}
+.done-toggle .done-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Narrow screens (360px+) and touch targets (44px) --- */
+
+@media (max-width: 759px) {
+  .stepline-wrap {
+    padding: 8px 6px;
+  }
+  .step {
+    padding: 0 1px;
+  }
+  .step-label {
+    font-size: 11px;
+  }
+  .step-time {
+    font-size: 10.5px;
+  }
+  .quest-card-top {
+    padding-top: 11px;
+  }
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .main-btn,
+  .other-model-pick,
+  .other-models > summary,
+  .quest-details > summary,
+  .done-toggle,
+  .show-older,
+  .board-history,
+  .quest .orders button,
+  .quest .open {
+    min-height: 44px;
+  }
+}

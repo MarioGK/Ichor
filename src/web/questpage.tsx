@@ -1,12 +1,13 @@
 /** A full page for one quest: state, the way, party, Judge rounds, goal, plan, tasks, evidence, learned things and time line. */
 import { useEffect, useMemo, useRef } from "react"
+import { badge } from "../status.ts"
 import type { Happened, Leader, Project, Quest, Role, Room, Task, User } from "../types.ts"
 import { Attachment } from "./chat.tsx"
 import { order, useLeader, useLive, useProjectArchived, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { LeftOver, Shots, TaskCheck, taskModel, Wants } from "./promises.tsx"
 import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
-import { clock, day, Face, go, Icon, isShortCheck, mark, needs, span, words } from "./ui.tsx"
+import { clock, day, Face, go, Icon, isShortCheck, mark, needs, span } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, taskStateWord } from "./way.tsx"
 
 type TimelineItem = {
@@ -137,7 +138,7 @@ function buildTimeline(q: Quest, tasks: Task[], leaders: Leader[], users: User[]
   }
   if (q.ended) {
     const endKind: Happened["what"] = q.state === "delivered" ? "delivered" : q.state === "stopped" ? "stopped" : "stuck"
-    const endText = q.state === "delivered" ? "Delivered" : q.state === "stopped" ? "Stopped" : words[q.state]
+    const endText = q.state === "delivered" ? "Delivered" : q.state === "stopped" ? "Stopped" : badge(q)
     push(q.ended, 8, endKind, endText)
   }
 

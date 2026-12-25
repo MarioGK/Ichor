@@ -1,14 +1,16 @@
 /** The quest board, the Leaders of the workspace and their tavern. */
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { levelOf } from "../level.ts"
-import type { Leader, Message, Project, Quest, Room, Tavern } from "../types.ts"
-import { order, useLive } from "./live.ts"
+import { say, usual, type StatusGroup, type Usual } from "../status.ts"
+import type { Leader, Message, Project, Quest, Room, Task, Tavern } from "../types.ts"
+import { order, useAllTasks, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { QuestCard } from "./quest.tsx"
+import { QuestCard, QuestCardView } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { busy, clock, day, Face, Field, go, Icon, Known, mark, needs, over, Person, span, Sure, useNow } from "./ui.tsx"
+import { clock, day, Face, Field, go, Icon, Known, mark, over, Person, span, Sure, useNow } from "./ui.tsx"
 
 const tabs = [["board", "Quests"], ["leaders", "Leaders"], ["tavern", "Tavern"]] as const
+const DONE_PAGE = 6
 
 export function Board({ project, room, view, quest }: { project?: Project; room?: Room; view: string; quest: string }) {
   const live = useLive()
@@ -52,49 +54,249 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
   </>
 }
 
-/** All quest cards share one parent so changing state reorders a card without remounting it. */
-const Quests = memo(function Quests({ quests, notes, inRoom, chosen, guest, room, project }: { quests: Quest[]; notes: Message[]; inRoom: boolean; chosen: string; guest?: boolean; room?: Room; project?: Project }) {
-  const [all, setAll] = useState(false)
-  const historyTool = !guest && !room && project ? (
+export type QuestsViewProps = {
+  quests: Quest[]
+  allQuests?: Quest[]
+  tasks: Task[]
+  leaders?: Leader[]
+  projects?: Project[]
+  notes: Message[]
+  inRoom: boolean
+  chosen: string
+  guest?: boolean
+  room?: Room
+  project?: Project
+  initialDoneOpen?: boolean
+  initialAllDone?: boolean
+  now?: number
+  onHistory?: () => void
+  tell?: (id: string, what: string, text?: string) => boolean
+  renderCard?: (q: Quest, ctx: { project?: Project; usualMap?: Usual; titleOf: (n: number) => string | undefined }) => ReactNode
+}
+
+/**
+ * Pure quest board grouping: "Needs you" (or "Waits for the owner" for guests), open notes,
+ * "Running", "Waiting", and folded "Done" (delivered and stopped together, newest first).
+ * All quest cards share one parent (`.board-quests`) so moving a card never remounts it.
+ */
+export const QuestsView = memo(function QuestsView({
+  quests,
+  allQuests,
+  tasks,
+  leaders,
+  projects,
+  notes,
+  inRoom,
+  chosen,
+  guest,
+  room,
+  project,
+  initialDoneOpen,
+  initialAllDone,
+  now,
+  onHistory,
+  tell,
+  renderCard,
+}: QuestsViewProps) {
+  const projectById = useMemo(() => {
+    const m = new Map<string, Project>()
+    if (project) m.set(project.id, project)
+    for (const p of projects ?? []) m.set(p.id, p)
+    return m
+  }, [project, projects])
+
+  const leaderById = useMemo(() => new Map((leaders ?? []).map(l => [l.id, l])), [leaders])
+
+  const tasksByQuest = useMemo(() => {
+    const m = new Map<string, Task[]>()
+    for (const t of tasks) {
+      let arr = m.get(t.quest)
+      if (!arr) m.set(t.quest, arr = [])
+      arr.push(t)
+    }
+    return m
+  }, [tasks])
+
+  const titleByProject = useMemo(() => {
+    const byP = new Map<string, Map<number, string>>()
+    for (const q of allQuests ?? quests) {
+      if (q.n === undefined) continue
+      let m = byP.get(q.project)
+      if (!m) byP.set(q.project, m = new Map())
+      m.set(q.n, q.title)
+    }
+    return byP
+  }, [allQuests, quests])
+
+  const usualByProject = useMemo(() => {
+    if (guest) return new Map<string, Usual>()
+    const source = allQuests ?? quests
+    const pids = new Set(quests.map(q => q.project))
+    const m = new Map<string, Usual>()
+    for (const pid of pids) m.set(pid, usual(source, tasks, pid))
+    return m
+  }, [guest, allQuests, quests, tasks])
+
+  const grouped = useMemo(() => {
+    const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
+    const doneNewest = (a: Quest, b: Quest) =>
+      (b.ended ?? b.at ?? 0) - (a.ended ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
+
+    const buckets: Record<StatusGroup, Quest[]> = { you: [], run: [], wait: [], done: [] }
+    for (const q of quests) {
+      const p = projectById.get(q.project)
+      const tMap = titleByProject.get(q.project)
+      const st = say(q, tasksByQuest.get(q.id) ?? [], {
+        guest: !!guest,
+        ask: p ? p.push === "ask" : undefined,
+        live: !!p?.live,
+        archived: !!p?.archived,
+        title: tMap ? n => tMap.get(n) : undefined,
+        now,
+      })
+      buckets[st.group].push(q)
+    }
+    buckets.you.sort(latest)
+    buckets.run.sort(latest)
+    buckets.wait.sort(latest)
+    buckets.done.sort(doneNewest)
+    return buckets
+  }, [quests, projectById, titleByProject, tasksByQuest, guest, now])
+
+  const chosenInDone = !!chosen && grouped.done.some(q => q.id === chosen)
+  const [doneOpen, setDoneOpen] = useState(() => !!(initialDoneOpen || chosenInDone))
+  const [allDone, setAllDone] = useState(() => !!initialAllDone)
+
+  useEffect(() => {
+    if (chosenInDone) setDoneOpen(true)
+  }, [chosenInDone, chosen])
+
+  const historyTool = !guest && !room && project && onHistory ? (
     <div className="board-tools">
-      <button type="button" className="quiet board-history" onClick={() => go(`w/${project.id}/history`)}>History</button>
+      <button type="button" className="quiet board-history" onClick={onHistory}>History</button>
     </div>
   ) : null
-  const { flat, hidden } = useMemo(() => {
-    const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
-    const delivered = quests.filter(q => q.state === "delivered").sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
-    const stopped = quests.filter(q => q.state === "stopped").sort(latest)
-    const showDelivered = all || delivered.slice(4).some(q => q.id === chosen)
-    const showStopped = all || stopped.slice(2).some(q => q.id === chosen)
-    const needsTitle = guest ? "Waits for the owner" : "Needs you"
-    const groups: [string, Quest[], number][] = [
-      [needsTitle, quests.filter(needs).sort(latest), 0],
-      ["Under way", quests.filter(q => !needs(q) && (busy(q) || q.state === "paused")).sort(latest), 0],
-      ["Open notice", quests.filter(q => !needs(q) && q.state === "posted").sort(latest), 0],
-      ["Delivered", showDelivered ? delivered : delivered.slice(0, 4), delivered.length],
-      ["Stopped", showStopped ? stopped : stopped.slice(0, 2), stopped.length],
-    ]
-    const h = delivered.length + stopped.length - groups[3]![1].length - groups[4]![1].length
-    const nodes: ReactNode[] = []
-    for (let i = 0; i < groups.length; i++) {
-      const [title, list, total] = groups[i]!
-      if (list.length) {
-        nodes.push(<h2 key={`head:${title}`} className="group-head" data-needs={(!guest && title === needsTitle) || undefined}>{title}<span>{total || list.length}</span></h2>)
-        for (const q of list) nodes.push(<QuestCard key={q.id} q={q} full chosen={q.id === chosen} room={room} />)
-      }
-      if (i === 0 && notes.length > 0) {
-        nodes.push(<OpenNotes key="open-notes" notes={notes} inRoom={inRoom} />)
-      }
+
+  if (!quests.length && !notes.length) {
+    return <>
+      {historyTool}
+      <div className="nothing">
+        <img src={mark} alt="" width={56} height={56} />
+        <h3>The board is empty</h3>
+        <p>Write what you want in the chat. Each wish becomes a quest here.</p>
+      </div>
+    </>
+  }
+
+  const youTitle = guest ? "Waits for the owner" : "Needs you"
+  const showAllDone = allDone || grouped.done.slice(DONE_PAGE).some(q => q.id === chosen)
+  const visibleDone = doneOpen ? (showAllDone ? grouped.done : grouped.done.slice(0, DONE_PAGE)) : []
+  const hiddenDone = doneOpen ? Math.max(0, grouped.done.length - visibleDone.length) : 0
+
+  const cardNode = (q: Quest) => {
+    const p = projectById.get(q.project)
+    const tMap = titleByProject.get(q.project)
+    const titleOf = (n: number) => tMap?.get(n)
+    const usualMap = usualByProject.get(q.project)
+    if (renderCard) return renderCard(q, { project: p, usualMap, titleOf })
+    return <QuestCardView
+      key={q.id}
+      q={q}
+      tasks={tasksByQuest.get(q.id) ?? []}
+      hero={q.hero ? leaderById.get(q.hero) : undefined}
+      project={p}
+      usualMap={usualMap}
+      titleOf={titleOf}
+      owner={!guest}
+      locked={!!p?.archived}
+      full
+      chosen={q.id === chosen}
+      room={room}
+      tell={(what, text) => tell ? tell(q.id, what, text) : false}
+      now={now}
+    />
+  }
+
+  const nodes: ReactNode[] = []
+  if (grouped.you.length) {
+    nodes.push(
+      <h2 key="head:you" className="group-head" data-group="you" data-needs={!guest || undefined}>
+        {youTitle}<span>{grouped.you.length}</span>
+      </h2>,
+    )
+    for (const q of grouped.you) nodes.push(cardNode(q))
+  }
+  if (notes.length > 0) {
+    nodes.push(<OpenNotes key="open-notes" notes={notes} inRoom={inRoom} />)
+  }
+  if (grouped.run.length) {
+    nodes.push(<h2 key="head:run" className="group-head" data-group="run">Running<span>{grouped.run.length}</span></h2>)
+    for (const q of grouped.run) nodes.push(cardNode(q))
+  }
+  if (grouped.wait.length) {
+    nodes.push(<h2 key="head:wait" className="group-head" data-group="wait">Waiting<span>{grouped.wait.length}</span></h2>)
+    for (const q of grouped.wait) nodes.push(cardNode(q))
+  }
+  if (grouped.done.length) {
+    nodes.push(
+      <button
+        key="head:done"
+        type="button"
+        className="group-head done-toggle"
+        data-group="done"
+        aria-expanded={doneOpen}
+        onClick={() => setDoneOpen(v => !v)}
+      >
+        <Icon name="down" size={14} />
+        <span>Done</span>
+        <span className="done-count">{grouped.done.length}</span>
+      </button>,
+    )
+    for (const q of visibleDone) nodes.push(cardNode(q))
+    if (hiddenDone > 0) {
+      nodes.push(
+        <button key="show-older" type="button" className="quiet show-older" onClick={() => setAllDone(true)}>
+          Show {hiddenDone} older
+        </button>,
+      )
     }
-    return { flat: nodes, hidden: h }
-  }, [quests, notes, inRoom, chosen, guest, room, all])
-  if (!quests.length && !notes.length) return <>{historyTool}<div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div></>
+  }
 
   return <div className="board-quests">
     {historyTool}
-    {flat}
-    {!all && hidden > 0 && <button className="quiet show-older" onClick={() => setAll(true)}>Show {hidden} older</button>}
+    {nodes}
   </div>
+})
+
+/** All quest cards share one parent so changing state reorders a card without remounting it. */
+const Quests = memo(function Quests({ quests, notes, inRoom, chosen, guest, room, project }: { quests: Quest[]; notes: Message[]; inRoom: boolean; chosen: string; guest?: boolean; room?: Room; project?: Project }) {
+  const live = useLive()
+  const allTasks = useAllTasks()
+  return <QuestsView
+    quests={quests}
+    allQuests={live.quest}
+    tasks={allTasks}
+    projects={live.project}
+    notes={notes}
+    inRoom={inRoom}
+    chosen={chosen}
+    guest={guest}
+    room={room}
+    project={project}
+    onHistory={project ? () => go(`w/${project.id}/history`) : undefined}
+    renderCard={(q, ctx) => (
+      <QuestCard
+        key={q.id}
+        q={q}
+        full
+        chosen={q.id === chosen}
+        room={room}
+        project={ctx.project}
+        usualMap={ctx.usualMap}
+        titleOf={ctx.titleOf}
+      />
+    )}
+  />
 })
 
 function OpenNotes({ notes, inRoom }: { notes: Message[]; inRoom: boolean }) {
