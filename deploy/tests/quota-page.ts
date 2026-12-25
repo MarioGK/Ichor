@@ -39,7 +39,7 @@ import {
   parseZaiQuota,
 } from "../../src/quota-parse.ts"
 import { formatAgePhrase, formatStaleAge, latestReadAt, QuotaContent } from "../../src/web/quota.tsx"
-import { Rail } from "../../src/web/rail.tsx"
+import { Rail } from "../../src/web/game/menu.tsx"
 import { buildFakeRawData, FAKE_SECRETS } from "../quota-fake.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -142,7 +142,7 @@ const baseProps = {
         useProjectLogoId: () => undefined,
         useRole: () => "guest",
       }));
-      const { Rail } = await import(${JSON.stringify(join(ROOT, "src/web/rail.tsx"))});
+      const { Rail } = await import(${JSON.stringify(join(ROOT, "src/web/game/menu.tsx"))});
       const html = renderToStaticMarkup(createElement(Rail, { route: { at: "home", id: "", view: "", quest: "" } }));
       if (html.includes("Quota")) { console.error("Guest Rail rendered Quota!"); process.exit(1); }
       if (!html.includes("Settings")) { console.error("Guest Rail missing Settings!"); process.exit(1); }

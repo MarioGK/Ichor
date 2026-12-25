@@ -10,6 +10,7 @@
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useEffect, useMemo, useState } from "react"
+import { plain } from "../../blocks.ts"
 import type { Project, Room, Task } from "../../types.ts"
 import dark from "../brand/wordmark.svg"
 import light from "../brand/wordmark-light.svg"
@@ -19,6 +20,7 @@ import { shortModel } from "../promises.tsx"
 import { busy, go, needs, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
 import { Button, Sheet, SigilFrame, Tag, useClock } from "./kit.tsx"
+import { QuotaEntry } from "../quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { activeDoingAll, ArtIcon, godSigilNumber, projectGodGlance, sortGods } from "./world.tsx"
 import "./menu.css"
@@ -35,8 +37,11 @@ export const status = (p: Project, live: State) => {
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
   live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
 
-const snippet = (text: string) =>
-  text.replace(/[*`#>]|\[|\]\([^)]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 72)
+export const snippet = (m: State["message"][number], live: Pick<State, "quest" | "project">) => plain(m.text, {
+  brackets: m.from === "god",
+  questTitle: n => live.quest.find(q => q.project === m.project && q.n === n)?.title,
+  workspace: live.project.find(p => p.id === m.project)?.name,
+}).slice(0, 80)
 
 function Wordmark() {
   return (
@@ -64,10 +69,6 @@ export type MenuProps = {
   live?: State
   tasks?: Task[]
   now?: number
-  /** Plug in the Quota dialog from the quota quest; if omitted, shows built-in limits summary sheet. */
-  onOpenQuota?: () => void
-  quotaSummary?: string
-  quotaAlert?: boolean
   onGo?: (to: string) => void
 }
 
@@ -77,9 +78,6 @@ export function Menu({
   live: propLive,
   tasks: propTasks,
   now: propNow,
-  onOpenQuota,
-  quotaSummary,
-  quotaAlert,
   onGo,
 }: MenuProps) {
   const liveStore = useLive()
@@ -92,16 +90,6 @@ export function Menu({
   const guest = live.me?.role === "guest"
 
   const [addingRoom, setAddingRoom] = useState(false)
-  const [quotaSheetOpen, setQuotaSheetOpen] = useState(false)
-
-  useEffect(() => {
-    const onEv = () => {
-      if (onOpenQuota) onOpenQuota()
-      else setQuotaSheetOpen(true)
-    }
-    window.addEventListener(QUOTA_EVENT, onEv)
-    return () => window.removeEventListener(QUOTA_EVENT, onEv)
-  }, [onOpenQuota])
 
   const projects = useMemo(
     () => (guest ? [] : live.project.filter(p => !p.archived)),
@@ -132,7 +120,7 @@ export function Menu({
           ask > 0 && work > 0 ? `${work} being built, ${ask === 1 ? "1 needs you" : `${ask} need you`}`
           : ask > 0 ? (ask === 1 ? "1 needs you" : `${ask} need you`)
           : work > 0 ? `${work} being built`
-          : m ? `${who ? `${who}: ` : ""}${snippet(m.text) || "Attached a file"}`
+          : m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}`
           : "Quiet"
         return { room: r, ask, work, second, at: m?.at }
       })
@@ -154,9 +142,6 @@ export function Menu({
     () => (mainSettings?.limits ?? []).filter(l => l.until > now),
     [mainSettings?.limits, now],
   )
-  const computedQuotaSummary =
-    quotaSummary ?? (activeLimits.length > 0 ? `${activeLimits.length} limited` : "")
-  const hasQuotaAlert = quotaAlert ?? activeLimits.length > 0
 
   const isWorldPage = route.at === "home" && !current
 
@@ -359,27 +344,7 @@ export function Menu({
           </button>
         )}
 
-        {!guest && (
-          <button
-            type="button"
-            className="mn-foot-btn"
-            data-slot="quota"
-            aria-haspopup="dialog"
-            onClick={() => {
-              feel("open")
-              if (onOpenQuota) onOpenQuota()
-              else setQuotaSheetOpen(true)
-            }}
-          >
-            <ArtIcon name="cost" size={17} tone={tone} />
-            <span>Quota</span>
-            {computedQuotaSummary && (
-              <span className="mn-foot-meta" data-tone={hasQuotaAlert ? "you" : undefined}>
-                {computedQuotaSummary}
-              </span>
-            )}
-          </button>
-        )}
+        {!guest && <QuotaEntry />}
 
         <button
           type="button"
@@ -395,28 +360,6 @@ export function Menu({
         </button>
       </footer>
 
-      <Sheet
-        open={quotaSheetOpen}
-        onClose={() => setQuotaSheetOpen(false)}
-        title="Model quota & limits"
-        subtitle="Active cooldowns across your Gods"
-        tone={activeLimits.length > 0 ? "you" : "calm"}
-      >
-        {activeLimits.length > 0 ? (
-          <div className="mn-quota-list">
-            {activeLimits.map(l => (
-              <div key={l.model} className="mn-quota-row">
-                <b>{shortModel(l.model)}</b>
-                <Tag tone="you">Cooldown until {short(l.until)}</Tag>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
-            All models are within quota right now. No cooldowns active.
-          </p>
-        )}
-      </Sheet>
     </nav>
   )
 }
@@ -568,17 +511,18 @@ export function PhoneBar({
     )
   }
 
-  const cols = onOpenInbox ? 4 : 3
+  const base = `${room ? "r" : "w"}/${id}`
+  const cols = 3 + (room ? 0 : 1) + (onOpenInbox ? 1 : 0)
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
       <button
         type="button"
         className="mn-ptab"
-        aria-current={view === "menu" || route.at === "home" ? "page" : undefined}
+        aria-current={view === "menu" || view === "page" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
-        <ArtIcon name="map" size={18} tone={tone} />
+        <ArtIcon name="citadel" size={18} tone={tone} />
         <span className="mn-ptab-label">Gods</span>
         {worldBadge > 0 && (
           <span
@@ -591,12 +535,25 @@ export function PhoneBar({
         )}
       </button>
 
+      {!room && (
+        <button
+          type="button"
+          className="mn-ptab"
+          aria-current={view === "atlas" ? "page" : undefined}
+          disabled={!id}
+          onClick={() => { feel("switch"); nav(base) }}
+        >
+          <ArtIcon name="map" size={18} tone={tone} />
+          <span className="mn-ptab-label">Map</span>
+        </button>
+      )}
+
       <button
         type="button"
         className="mn-ptab"
-        aria-current={view === "chat" && inSpace && !!id ? "page" : undefined}
+        aria-current={view === "chat" && !!id ? "page" : undefined}
         disabled={!id}
-        onClick={() => { feel("switch"); nav(`${room ? "r" : "w"}/${id}`) }}
+        onClick={() => { feel("switch"); nav(room ? base : `${base}/chat`) }}
       >
         <ArtIcon name="chat" size={18} tone={tone} />
         <span className="mn-ptab-label">{room ? "Room" : "God"}</span>

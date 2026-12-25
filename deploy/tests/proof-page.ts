@@ -23,7 +23,7 @@ import { guest, type Scope } from "../../src/rooms.ts"
 import { taskSay, usual } from "../../src/status.ts"
 import type { Proof, Quest, Task } from "../../src/types.ts"
 import { QuestCardView } from "../../src/web/quest.tsx"
-import { QuestPageView, type QuestPageViewProps } from "../../src/web/questpage.tsx"
+import { QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {

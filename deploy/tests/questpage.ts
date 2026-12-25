@@ -19,7 +19,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, type Cause } from "../../src/history.ts"
 import { again, partialNote, say, taskSay, usual, usualWords } from "../../src/status.ts"
 import type { Happened, MergeFrom, Project, Quest, Room, Task } from "../../src/types.ts"
-import { QuestPageView, type QuestPageViewProps } from "../../src/web/questpage.tsx"
+import { QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {

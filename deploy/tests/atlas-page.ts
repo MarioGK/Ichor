@@ -16,7 +16,7 @@ import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
-import { QuestsView } from "../../src/web/board.tsx"
+import { QuestsView } from "../../src/web/game/board.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
 import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
@@ -368,8 +368,8 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     "src/web/atlas/index.tsx must reuse Composer from composer.tsx with chat={project.id}.",
   )
 
-  const boardSrc = readFileSync(join(repo, "src/web/board.tsx"), "utf8")
-  need(boardSrc.includes("w/${m.project}/chat/${m.id}"), "src/web/board.tsx OpenNotes must link workspace notes to w/PROJECT/chat/MESSAGE.")
+  const boardSrc = readFileSync(join(repo, "src/web/game/board.tsx"), "utf8")
+  need(boardSrc.includes("w/${m.project}/chat/${m.id}"), "src/web/game/board.tsx OpenNotes must link workspace notes to w/PROJECT/chat/MESSAGE.")
 
   // Sanity check that say() options in needsEntries match board.tsx
   const stSample = say(quests[0]!, tasks.filter(t => t.quest === quests[0]!.id), {

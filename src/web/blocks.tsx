@@ -5,7 +5,8 @@ import { badge } from "../status.ts"
 import type { Project, Quest, Room } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { Shots } from "./promises.tsx"
-import { QuestCard, questPath } from "./quest.tsx"
+import { QuestLine } from "./game/chat.tsx"
+import { questPath } from "./quest.tsx"
 import { StateIcon, Tile } from "./ui.tsx"
 
 export type MessageBlocksProps = {
@@ -58,7 +59,7 @@ export function MessageBlocks({
       const questRoom = room && q.room === room.id ? room : undefined
       if (seen.has(q.id)) return <QuestRef key={key} q={q} room={questRoom} guest={guest} />
       seen.add(q.id)
-      return <div key={key} className="md-quest-card"><QuestCard q={q} room={questRoom} guest={guest} /></div>
+      return <div key={key} className="md-quest-card"><QuestLine q={q} room={questRoom} /></div>
     }
     if (b.kind === "pictures") {
       const q = findQuest(b.n)

@@ -94,7 +94,7 @@ const sampleRoom: Room = {
       expectStart: "Speech to text that is great.",
     },
     {
-      text: `One quest: everything is shown inside Ichor, and no link leads to T3 Code any more. The owner's words: "I do not want you to leave links of anything related to t3 code, diff and etc."\n\n1. No link anywhere in src/web/chat.tsx.\n${"Internal UI details. ".repeat(30)}`,
+      text: `One quest: everything is shown inside Ichor, and no link leads to T3 Code any more. The owner's words: "I do not want you to leave links of anything related to t3 code, diff and etc."\n\n1. No link anywhere in src/web/game/chat.tsx.\n${"Internal UI details. ".repeat(30)}`,
       expectStart: "Everything is shown inside Ichor",
     },
     {

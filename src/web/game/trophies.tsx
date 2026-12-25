@@ -741,7 +741,7 @@ export function TrophyHall({ project, room, onBack }: { project: Project; room?:
       leaders={live.leader}
       rooms={live.room}
       guest={live.me?.role === "guest"}
-      onBack={onBack ?? (() => go(room ? `r/${room.id}` : `w/${project.id}`))}
+      onBack={onBack}
     />
   )
 }

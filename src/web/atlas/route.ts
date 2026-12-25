@@ -2,7 +2,7 @@
 import type { Project, Room } from "../../types.ts"
 import type { Route } from "../ui.tsx"
 
-export type AppPage = "servers" | "folder" | "settings" | "setup" | "history" | "chat"
+export type AppPage = "servers" | "folder" | "settings" | "setup" | "history" | "world" | "chat"
 export type AppView = "menu" | "page" | "quest" | "board" | "atlas" | "chat"
 
 export type ResolvedView = {
@@ -26,6 +26,7 @@ export function resolveView({
   project,
   room,
   lastViews,
+  world,
 }: {
   route: Route
   seen: boolean
@@ -33,10 +34,13 @@ export function resolveView({
   project?: Project
   room?: Room
   lastViews: Map<string, string>
+  /** The home page shows every God when there is more than one. */
+  world?: boolean
 }): ResolvedView {
   const id = room?.id ?? project?.id
   const page: AppPage = route.at === "servers" && !guest ? "servers"
     : route.at === "folder" && !guest ? "folder"
+    : route.at === "home" && world && !guest ? "world"
     : route.at === "settings" ? "settings"
     : route.view === "setup" && id ? "setup"
     : route.at === "w" && route.view === "history" && !guest && project ? "history"
@@ -44,7 +48,7 @@ export function resolveView({
   const base = room ? `r/${room.id}` : project ? `w/${project.id}` : ""
 
   if (seen && base) {
-    if (route.at === "home") {
+    if (route.at === "home" && page !== "world") {
       lastViews.set(base, room ? "chat" : "atlas")
     } else if ((route.at === "w" || route.at === "r") && route.id === id && route.view !== "quest" && route.view !== "setup") {
       lastViews.set(base, route.view || (room ? "chat" : "atlas"))
@@ -53,18 +57,20 @@ export function resolveView({
 
   const questOpen = seen && !guest && route.view === "quest" && !!(project || room)
   const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "history" || (!room && prevView === "chat")
+  const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "trophies" || prevView === "history" || (!room && prevView === "chat")
     ? `${base}/${prevView}`
     : base
   const backLabel = prevView === "board" ? "Back to the quest board"
-    : prevView === "leaders" ? "Back to Leaders"
+    : prevView === "leaders" ? "Back to the Heroes"
+    : prevView === "trophies" ? "Back to the Trophy hall"
     : prevView === "tavern" ? "Back to the tavern"
     : prevView === "history" ? "Back to History"
     : room ? "Back to the room"
     : prevView === "chat" ? "Back to the God"
     : "Back to the map"
   const backShort = prevView === "board" ? "Board"
-    : prevView === "leaders" ? "Leaders"
+    : prevView === "leaders" ? "Heroes"
+    : prevView === "trophies" ? "Trophies"
     : prevView === "tavern" ? "Tavern"
     : prevView === "history" ? "History"
     : room ? "Room"
@@ -75,7 +81,7 @@ export function resolveView({
   const view: AppView = route.at === "menu" ? "menu"
     : page !== "chat" ? "page"
     : questOpen ? "quest"
-    : ["board", "leaders", "tavern"].includes(route.view) ? "board"
+    : ["board", "leaders", "tavern", "trophies"].includes(route.view) ? "board"
     : atlas ? "atlas"
     : "chat"
 

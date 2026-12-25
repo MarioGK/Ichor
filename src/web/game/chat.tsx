@@ -19,14 +19,16 @@ import {
   type RefObject,
 } from "react"
 import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usual } from "../../status.ts"
-import type { Leader, Media, Message as MessageDoc, Project, Quest, Room, Run, Task, User } from "../../types.ts"
+import { parseBlocks } from "../../blocks.ts"
+import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, Room, Run, SavedFile, Task, User } from "../../types.ts"
+import { MessageBlocks } from "../blocks.tsx"
 import { Composer, Outbox } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
+import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
-import { Markdown } from "../markdown.tsx"
 import { isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
-import { useJumpSeq } from "../search.tsx"
+import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {
   busy,
@@ -323,7 +325,8 @@ export type AwayStats = {
 export type ChatStreamEntry =
   | { kind: "day"; key: string; at: number; count: number }
   | { kind: "away"; key: string; at: number; stats: AwayStats }
-  | { kind: "msg"; key: string; at: number; message: MessageDoc; follows: boolean; needsAnswer: boolean }
+  | { kind: "fresh"; key: string; at: number; line: Fresh }
+  | { kind: "msg"; key: string; at: number; message: MessageDoc; follows: boolean; needsAnswer: boolean; compactQuests?: readonly string[] }
   | { kind: "line"; key: string; at: number; message: MessageDoc; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | {
       kind: "quest"
@@ -497,10 +500,13 @@ export function buildChatStream({
   guest = false,
   meId,
   focus,
+  fresh = [],
 }: {
   messages: readonly MessageDoc[]
   quests: readonly Quest[]
   projects: readonly Project[]
+  /** The "Fresh start" lines that show. */
+  fresh?: readonly Fresh[]
   since?: number
   awaySince?: number
   guest?: boolean
@@ -544,11 +550,12 @@ export function buildChatStream({
   }
 
   type Base =
+    | { kind: "fresh"; at: number; id: string; line: Fresh }
     | { kind: "msg"; at: number; id: string; message: MessageDoc }
     | { kind: "orphan-line"; at: number; id: string; message: MessageDoc; lineKind: StateLineKind }
     | { kind: "quest"; at: number; id: string; quest: Quest; history: MessageDoc[]; latestLine?: { message: MessageDoc; kind: StateLineKind } }
 
-  const base: Base[] = []
+  const base: Base[] = fresh.map(f => ({ kind: "fresh", at: f.at, id: f.id, line: f }))
   for (const m of sortedMsgs) {
     if (foldedMsgIds.has(m.id)) continue
     const lk = stateLineKind(m)
@@ -564,11 +571,11 @@ export function buildChatStream({
     base.push({ kind: "quest", at: latestAt, id: q.id, quest: q, history, latestLine: latest })
   }
 
-  base.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+  base.sort((a, b) => a.at - b.at || Number(b.kind === "fresh") - Number(a.kind === "fresh") || a.id.localeCompare(b.id))
 
   const dayCounts = new Map<string, number>()
   for (const b of base) {
-    if (b.at === Number.MAX_SAFE_INTEGER) continue
+    if (b.at === Number.MAX_SAFE_INTEGER || b.kind === "fresh") continue
     const ds = new Date(b.at).toDateString()
     dayCounts.set(ds, (dayCounts.get(ds) ?? 0) + 1)
   }
@@ -586,6 +593,13 @@ export function buildChatStream({
     }
 
     const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(b.at).toDateString() : ""
+    if (b.kind === "fresh") {
+      // The line says its own time, so the first day after it needs no header.
+      if (!out.length && dayStr) prevDay = dayStr
+      out.push({ kind: "fresh", key: `fresh-${b.id}`, at: b.at, line: b.line })
+      prevBubble = undefined
+      continue
+    }
     if (dayStr && dayStr !== prevDay) {
       out.push({ kind: "day", key: `day-${dayStr}`, at: b.at, count: dayCounts.get(dayStr) ?? 0 })
       prevDay = dayStr
@@ -641,6 +655,21 @@ export function buildChatStream({
     out.push({ kind: "away", key: "away-summary", at: away.since, stats: away })
   }
 
+  // A quest has one full line in the chat. A message that names it again shows only a small link.
+  const full = new Set(out.flatMap(e => (e.kind === "quest" ? [e.quest.id] : [])))
+  const questByN = new Map(quests.map(q => [`${q.project}:${q.n}`, q]))
+  for (const e of out) {
+    if (e.kind !== "msg" || e.message.from !== "god" || !e.message.text.includes("[")) continue
+    const compact = new Set<string>()
+    for (const block of parseBlocks(e.message.text, { brackets: true })) {
+      const q = block.kind === "quest" ? questByN.get(`${e.message.project}:${block.n}`) : undefined
+      if (!q) continue
+      if (full.has(q.id)) compact.add(q.id)
+      else full.add(q.id)
+    }
+    if (compact.size) e.compactQuests = [...compact]
+  }
+
   return { stream: out, away, gold }
 }
 
@@ -652,6 +681,7 @@ function estimateEntryHeight(entry: ChatStreamEntry, owner: boolean, archived: b
   switch (entry.kind) {
     case "day": return 34
     case "away": return 104
+    case "fresh": return 46
     case "line": return 46
     case "msg": return entry.message.asks ? 132 : 78
     case "quest": {
@@ -955,6 +985,8 @@ export type GodHeadProps = {
   onBoard: () => void
   onSettings?: () => void
   onSelectStat?: (stat: Stat) => void
+  /** Buttons at the end, instead of the settings button. */
+  actions?: ReactNode
   now?: number
 }
 
@@ -975,6 +1007,7 @@ export const GodHead = memo(function GodHead({
   onBoard,
   onSettings,
   onSelectStat,
+  actions,
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
@@ -1195,7 +1228,7 @@ export const GodHead = memo(function GodHead({
             {needsCount > 0 && <b className="count">{needsCount}</b>}
           </button>
 
-          {(room || !guest) && onSettings && (
+          {actions ?? ((room || !guest) && onSettings && (
             <button
               type="button"
               className="gchat-icon-btn"
@@ -1208,7 +1241,7 @@ export const GodHead = memo(function GodHead({
             >
               <Icon name="tune" size={16} />
             </button>
-          )}
+          ))}
         </div>
       </header>
 
@@ -1578,6 +1611,21 @@ export function MessageOutcome({
   )
 }
 
+export function SavedLine({ saved }: { saved?: readonly SavedFile[] }) {
+  if (!saved?.length) return null
+  return (
+    <p className="meta gchat-msg-meta saved-line">
+      {saved.map((s, i) => (
+        <span key={s.id || `${s.path}-${i}`} className="saved-item">
+          {s.error
+            ? <>Not saved ({s.path}): {s.error}</>
+            : <>Saved in <a href={`#folder/${s.path.split("/").map(encodeURIComponent).join("/")}`}>{s.path}</a>{!s.pushed ? " · waits for GitHub" : null}</>}
+        </span>
+      ))}
+    </p>
+  )
+}
+
 export type MessageProps = {
   m: MessageDoc
   users: readonly User[]
@@ -1592,6 +1640,7 @@ export type MessageProps = {
   needsAnswer?: boolean
   focused?: boolean
   reading?: boolean
+  compactQuests?: readonly string[]
   defaultExpanded?: boolean
   onReplyAsk?: (m: MessageDoc) => void
 }
@@ -1610,6 +1659,7 @@ export const Message = memo(function Message({
   needsAnswer = false,
   focused = false,
   reading = false,
+  compactQuests,
   defaultExpanded = false,
   onReplyAsk,
 }: MessageProps) {
@@ -1708,7 +1758,17 @@ export const Message = memo(function Message({
             </>
           ) : (
             <>
-              <Markdown text={m.text} names={names} />
+              <MessageBlocks
+                text={m.text}
+                names={names}
+                allowBrackets={god}
+                projectId={m.project}
+                projects={projects as Project[]}
+                quests={quests as Quest[]}
+                room={room}
+                guest={guest}
+                compactQuests={compactQuests}
+              />
               {fold.shouldFold && (
                 <button
                   type="button"
@@ -1753,6 +1813,8 @@ export const Message = memo(function Message({
           </QuestAnchor>
         </p>
       )}
+
+      {god && !guest && !inRoom && <SavedLine saved={m.saved} />}
     </div>
   )
 })
@@ -2657,6 +2719,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const guest = live.me?.role === "guest"
   const [flashed, setFlashed] = useState<string>()
   const [awayDismissed, setAwayDismissed] = useState(false)
+  const [showBefore, setShowBefore] = useState(false)
   const [localJump, setLocalJump] = useState<{ id: string; type: "msg" | "quest"; seq: number }>()
   const scrollRef = useRef<HTMLDivElement>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -2672,8 +2735,14 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const projectId = project?.id
   const roomGodsKey = room ? room.gods.join(",") : ""
   const awaySince = live.me?.seen
+  const freshLines = useMemo(
+    () => [...((room ? room.fresh : project?.fresh) ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
+    [room?.fresh, project?.fresh],
+  )
+  const latestFresh = freshLines.at(-1)
+  useEffect(() => setShowBefore(false), [latestFresh?.id])
 
-  const { messages, quests, full, stream, gold } = useMemo(() => {
+  const { messages, openNotes, quests, full, stream, gold, hiddenBefore, localBefore } = useMemo(() => {
     const msgs = live.message.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
     const qs = live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId))
     const projects = room ? room.gods : [projectId!]
@@ -2683,18 +2752,38 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         : []
       : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
     const since = fullIds.length ? Math.min(...msgs.map(m => m.at)) : 0
+
+    // After "Start fresh" only what came later shows, until somebody asks for more or a link leads further back.
+    const wanted = localJump?.type === "msg" ? localJump.id : focus
+    const wantedMsg = wanted ? msgs.find(m => m.id === wanted) : undefined
+    const reveal = showBefore || (!!wanted && !!latestFresh && (!wantedMsg || wantedMsg.at < latestFresh.at))
+    const cut = latestFresh && !reveal ? latestFresh.at : 0
+    const lastAt = new Map<string, number>()
+    for (const m of msgs) if (m.quest) lastAt.set(m.quest, Math.max(lastAt.get(m.quest) ?? 0, m.at))
+    const questAt = (q: Quest) => lastAt.get(q.id) ?? q.at ?? Number.MAX_SAFE_INTEGER
+    const before = !!latestFresh && (msgs.some(m => m.at < latestFresh.at) || qs.some(q => questAt(q) < latestFresh.at))
     const built = buildChatStream({
-      messages: msgs,
-      quests: qs,
+      messages: cut ? msgs.filter(m => m.at >= cut) : msgs,
+      quests: cut ? qs.filter(q => questAt(q) >= cut) : qs,
       projects: live.project,
+      fresh: !latestFresh ? [] : reveal ? freshLines.filter(f => f.at >= since || f.id === latestFresh.id) : [latestFresh],
       since,
       awaySince: awayDismissed ? undefined : awaySince,
       guest,
       meId: live.me?.id,
       focus: localJump?.type === "msg" ? localJump.id : focus,
     })
-    return { messages: msgs, quests: qs, full: fullIds, stream: built.stream, gold: built.gold }
-  }, [live.message, live.quest, live.project, live.first, roomId, projectId, guest, roomGodsKey, awayDismissed, awaySince, live.me?.id, focus, localJump])
+    return {
+      messages: msgs,
+      openNotes: msgs.filter(m => m.note === "open"),
+      quests: qs,
+      full: fullIds,
+      stream: built.stream,
+      gold: built.gold,
+      hiddenBefore: !!cut && (before || fullIds.length > 0),
+      localBefore: before,
+    }
+  }, [live.message, live.quest, live.project, live.first, roomId, projectId, guest, roomGodsKey, awayDismissed, awaySince, live.me?.id, focus, localJump, freshLines, latestFresh, showBefore])
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
   const named = useMemo(
@@ -2822,6 +2911,15 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     true,
   )
 
+  const askOlder = () => {
+    for (const id of full) {
+      order("older", {
+        ...(guest ? { room: id } : { project: id }),
+        before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)),
+      })
+    }
+  }
+
   const activeFocus = localJump ? localJump.id : focus
   const activeFocusType = localJump ? localJump.type : "msg"
   const activeFocusSeq = localJump ? localJump.seq + 10_000 : jumpSeq
@@ -2830,6 +2928,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const renderEntry = useCallback(
     (it: ChatStreamEntry) => {
       if (it.kind === "day") return <DayMark key={it.key} at={it.at} count={it.count} />
+      if (it.kind === "fresh") {
+        return (
+          <FreshLine
+            key={it.key}
+            line={it.line}
+            guest={guest}
+            routine={!guest && it.line.routine ? live.routine.find(r => r.id === it.line.routine) : undefined}
+          />
+        )
+      }
       if (it.kind === "away") {
         return <AwaySummary key={it.key} stats={it.stats} onJump={jumpTo} onDismiss={() => setAwayDismissed(true)} />
       }
@@ -2892,13 +3000,14 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
             follows={it.follows}
             guest={guest}
             needsAnswer={it.needsAnswer}
+            compactQuests={it.compactQuests}
             focused={flashed === it.message.id}
             onReplyAsk={focusComposer}
           />
         </div>
       )
     },
-    [projectById, titleByProject, usualByProject, etaModelByProject, tasksByQuest, flashed, room, guest, live.user, live.project, live.quest, live.media, live.me?.id, named, jumpTo, focusComposer],
+    [projectById, titleByProject, usualByProject, etaModelByProject, tasksByQuest, flashed, room, guest, live.user, live.project, live.quest, live.media, live.routine, live.me?.id, named, jumpTo, focusComposer],
   )
 
   return (
@@ -2918,6 +3027,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         onBack={() => go("menu")}
         onBoard={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/board`)}
         onSettings={room || !guest ? () => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`) : undefined}
+        actions={<FreshHeadActions project={project} room={room} guest={guest} archived={archived} openNotes={openNotes} />}
       />
 
       <OffscreenNeedsBar scrollRef={scrollRef} items={gold} onJump={item => jumpTo(item.targetId, item.targetType)} />
@@ -2934,16 +3044,12 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         focusSeq={activeFocusSeq}
         onReached={flash}
         older={
-          full.length
+          hiddenBefore
             ? () => {
-                for (const id of full) {
-                  order("older", {
-                    ...(guest ? { room: id } : { project: id }),
-                    before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)),
-                  })
-                }
+                setShowBefore(true)
+                if (!localBefore) askOlder()
               }
-            : undefined
+            : full.length ? askOlder : undefined
         }
       >
         {!stream.length && (

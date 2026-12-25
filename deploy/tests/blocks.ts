@@ -1,5 +1,5 @@
 /**
- * Tests for rich chat blocks (src/blocks.ts, src/web/markdown.tsx, src/web/blocks.tsx, src/web/rail.tsx, src/push.ts):
+ * Tests for rich chat blocks (src/blocks.ts, src/web/markdown.tsx, src/web/blocks.tsx, src/web/game/menu.tsx, src/push.ts):
  * - Pure parsing of all five forms ([quest N], [pictures N], [logo], Markdown tables, bar/line charts)
  * - Malformed forms fall back to plain text or code blocks, never errors or empty boxes
  * - Table caps (<= 12 cols, <= 100 rows), alignment, escaped pipes, inline code pipes
@@ -25,7 +25,7 @@ import {
 import type { Message, Project, Quest, Room } from "../../src/types.ts"
 import { MessageBlocks } from "../../src/web/blocks.tsx"
 import { Markdown } from "../../src/web/markdown.tsx"
-import { snippet } from "../../src/web/rail.tsx"
+import { snippet } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)

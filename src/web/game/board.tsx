@@ -15,6 +15,8 @@
  * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
  *   when a quest moves into Live today.
  */
+import { Leaders, TavernView } from "./heroes.tsx"
+import { TrophyHall } from "./trophies.tsx"
 import {
   memo,
   useCallback,
@@ -51,7 +53,6 @@ import type {
   Tier,
   User,
 } from "../../types.ts"
-import { Board as LegacyBoard } from "../board.tsx"
 import { feel, vibrateMoment } from "../effects/feel.ts"
 import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
@@ -92,8 +93,9 @@ const DONE_PAGE = 6
 const CHAIN_PREVIEW = 3
 const BOARD_TABS = [
   { id: "board", label: "Quests" },
-  { id: "leaders", label: "Leaders" },
+  { id: "leaders", label: "Heroes" },
   { id: "tavern", label: "Tavern" },
+  { id: "trophies", label: "Trophies" },
 ] as const
 
 export type StateFilter = "all" | StatusGroup
@@ -2784,14 +2786,10 @@ export function Board({
   const allTasks = useAllTasks()
   const guest = live.me?.role === "guest"
   const archived = !!(room ? room.archived : project?.archived)
-  const tab = guest || room ? "board" : view === "leaders" || view === "tavern" ? view : "board"
+  const tab = !guest && project && !room && BOARD_TABS.some(t => t.id === view) ? view : "board"
   const base = room ? `r/${room.id}` : `w/${project!.id}`
   const roomId = room?.id
   const projectId = project?.id
-
-  if (tab === "leaders" || tab === "tavern") {
-    return <LegacyBoard project={project} room={room} view={view} quest={quest} />
-  }
 
   const notes = useMemo(
     () =>
@@ -2828,11 +2826,11 @@ export function Board({
           kind="quiet"
           size="sm"
           className="back"
-          aria-label={room ? "Back to the room" : "Back to the God"}
+          aria-label={room ? "Back to the room" : "Back to the map"}
           icon={<Glyph name="back" size={16} />}
           onClick={() => go(base)}
         >
-          {room ? "Room" : "God"}
+          {room ? "Room" : "Map"}
         </Button>
         {!room && !guest && project && (
           <span className="board-brand" role="img" aria-label={project.name} title={project.name}>
@@ -2873,7 +2871,10 @@ export function Board({
           </div>
         )}
 
-        <QuestsView
+        {tab === "leaders" ? <Leaders project={project!} chosen={quest} />
+          : tab === "tavern" ? <TavernView project={project!} chosen={quest} />
+          : tab === "trophies" ? <TrophyHall project={project!} />
+          : <QuestsView
           quests={boardQuests}
           allQuests={live.quest}
           tasks={allTasks}
@@ -2893,7 +2894,7 @@ export function Board({
           connected={live.state === "open"}
           onHistory={project ? () => go(`w/${project.id}/history`) : undefined}
           onOpenQuest={q => go(questPath(q, room))}
-        />
+        />}
       </div>
 
       <TipAnnouncer />

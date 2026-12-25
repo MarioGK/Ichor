@@ -183,6 +183,12 @@ export function QuotaEntry({ load = defaultLoad }: { load?: QuotaLoader }) {
     if (!Dialog) startLoad()
   }, [Dialog, startLoad])
 
+  // The search and other places open it too.
+  useEffect(() => {
+    addEventListener("ichor:open-quota", openDialog)
+    return () => removeEventListener("ichor:open-quota", openDialog)
+  }, [openDialog])
+
   // Restore focus to the menu button once the modal dialog has unmounted.
   useEffect(() => {
     if (open) {

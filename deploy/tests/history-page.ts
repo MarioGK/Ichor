@@ -1,5 +1,5 @@
 /**
- * SSR checks for the History page components (src/web/history.tsx):
+ * SSR checks for the History page components (src/web/game/history.tsx):
  * real table with caption and ARIA roles, minutes text for every bar whose parts add up to the whole,
  * 'not known' for quests without events, running/stopped/multi-day/60-quest/expanded states,
  * plain English wording without code words, and the empty-page sentence.
@@ -8,7 +8,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
 import type { Happened, Project, Quest, Task } from "../../src/types.ts"
-import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/history.tsx"
+import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/game/history.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)

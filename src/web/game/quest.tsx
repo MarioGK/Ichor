@@ -22,14 +22,15 @@ import {
 } from "react"
 import { badge, eventReason, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
-import { Attachment } from "../chat.tsx"
+import { PlanProofs, ProofList } from "../proof.tsx"
+import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
 import { questPath } from "../quest.tsx"
-import { useJumpSeq } from "../search.tsx"
+import { useJumpSeq } from "./search.tsx"
 import { busy, clock, day, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
 import { formatModel, RoleIcon } from "../way.tsx"
 import {
@@ -1499,6 +1500,8 @@ export type QuestPageViewProps = {
   tell: (what: string, text?: string) => boolean
   onBack?: () => void
   onRestore?: () => void
+  openProofKeys?: ReadonlySet<string>
+  proofOutputs?: Readonly<Record<string, string>>
 }
 
 export function QuestPageView({
@@ -1528,6 +1531,8 @@ export function QuestPageView({
   tell,
   onBack,
   onRestore,
+  openProofKeys,
+  proofOutputs,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -1603,6 +1608,8 @@ export function QuestPageView({
       setPlanTouched(true)
       if (q.state === "delivered") setVictoryMoreOpen(true)
       selector = `[data-target="plan"]`
+    } else if (target === "result") {
+      selector = `[data-target="rounds"], [data-target="built"], [data-target="proof"]`
     } else if (DETAIL_TARGETS.has(target)) {
       setDetailsOpen(true)
       if (q.state === "delivered") setVictoryMoreOpen(true)
@@ -1846,6 +1853,11 @@ export function QuestPageView({
       el?.scrollIntoView({ behavior: "smooth", block: "center" })
     })
   }
+
+  const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
+  const proofSection = (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
+    <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} />
+  )
 
   const planSection = hasPlan && q.plan && (
     <details
@@ -2132,6 +2144,8 @@ export function QuestPageView({
               onTry={handleTry}
             />
 
+            {proofSection}
+
             {/* Quiet developer line (no 9-box table!) */}
             {!guest && <QuietDevLine chips={devChips} onSelect={handleDevJump} />}
 
@@ -2193,7 +2207,7 @@ export function QuestPageView({
   // ========================================================================
 
   const hasPulse = glance.now.length > 0 || glance.left.length > 0
-  const hasBattlefield = showFight || tasks.length > 0
+  const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
 
   return (
     <main
@@ -2303,6 +2317,7 @@ export function QuestPageView({
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
+              {q.state === "asking" && tasks.some(t => t.role !== "scout") && <PlanProofs tasks={tasks} />}
 
               {/* Desktop-only placement of Asked & folded Plan inside Column 1 so Col 1 is rich & balanced */}
               <div className="gq-desktop-only gq-col-stack">
@@ -2406,6 +2421,8 @@ export function QuestPageView({
                     onTry={handleTry}
                   />
                 )}
+
+                {proofSection}
 
                 {tasks.length > 0 && (
                   <PartsMap

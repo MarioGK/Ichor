@@ -12,10 +12,10 @@ import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Project, Quest, Room } from "../../src/types.ts"
-import { HistoryPage } from "../../src/web/history.tsx"
+import { HistoryPage } from "../../src/web/game/history.tsx"
 import { GROUNDS, needsPlate, plateFor, resolveGround, type RGB } from "../../src/web/plate.ts"
 import { QuestCardView } from "../../src/web/quest.tsx"
-import { QuestPageView } from "../../src/web/questpage.tsx"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { WorkspaceLogo } from "../../src/web/ui.tsx"
 import { findChromium, verifyLogosInBrowser } from "../logo-shots.ts"
 
@@ -233,7 +233,7 @@ function walkFiles(dir: string): string[] {
 
   // history.tsx must stay pure (no imports from live.ts or ui.tsx).
   const historySrc = readFileSync(join(webDir, "history.tsx"), "utf8")
-  need(!/from\s+["']\.\/(?:live|ui)\.tsx?["']/.test(historySrc), "src/web/history.tsx must not import live.ts or ui.tsx")
+  need(!/from\s+["']\.\/(?:live|ui)\.tsx?["']/.test(historySrc), "src/web/game/history.tsx must not import live.ts or ui.tsx")
 
   // ui.tsx renders workspace logos strictly via <img>.
   const uiSrc = readFileSync(join(webDir, "ui.tsx"), "utf8")
