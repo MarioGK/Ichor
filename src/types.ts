@@ -108,6 +108,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** First wishes to tap in a new workspace. */
+  wishes?: string[]
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** A suggestion from nightly care. Never sent to guests or placed in rooms. */
