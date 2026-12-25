@@ -1,5 +1,6 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { sends as sendsNow, useDevice } from "./device.ts"
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { fromOutboxFiles, inspectHead, parseTrayFiles, parseUploadResponse, planIncoming, serializeTrayFiles, toStoredFiles, Tray, type TrayFile } from "./chip.tsx"
@@ -198,7 +199,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [dragging, setDragging] = useState(false)
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
-  const live = useLive()
+  const live = useLive(), { enter } = useDevice()
 
   const add = (files: Iterable<File>, stem = "file") => {
     take(chat, targetRef.current(box(chat).text), files, stem)
@@ -314,7 +315,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
       <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
       <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
-      <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint="send"
+      <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
         onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
         onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
         onKeyDown={e => {
@@ -325,7 +326,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
             if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return setAt(undefined) }
           }
           if (e.key === "Escape") e.currentTarget.blur()
-          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
+          if (sendsNow(e)) { e.preventDefault(); send() }
         }} />
       {speech && <Mic onRecorded={(blob, name) => upload(chat, targetRef.current(box(chat).text), blob, name, text => {
         if (text?.trim()) change(chat, { text: `${box(chat).text ? `${box(chat).text.trimEnd()} ` : ""}${text.trim()}` })

@@ -565,9 +565,10 @@ export function ModelPick({
   }, [valueParts.key, matchedModel, settings?.limits, now])
   const currentLimitText = limitNotice(currentLimit, now)
 
+  // Only an open list shows it, and reading all quests for each closed field makes a page with ten of them slow.
   const stats = useMemo(
-    () => historyOverride ?? modelHistory(live.quest, allTasks, project),
-    [historyOverride, live.quest, allTasks, project],
+    () => historyOverride ?? (open ? modelHistory(live.quest, allTasks, project) : {}),
+    [historyOverride, open, live.quest, allTasks, project],
   )
 
   const inUseValues = useMemo(() => {

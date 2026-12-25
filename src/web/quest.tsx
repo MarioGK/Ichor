@@ -1,5 +1,6 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { sends } from "./device.ts"
 import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { Leader, Project, Quest, Role, Run, Task } from "../types.ts"
@@ -320,7 +321,7 @@ export function Orders({
         aria-label={write === "change" ? "What to change" : "What to add"}
         placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
         onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
+          if (sends(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
         }}
       />

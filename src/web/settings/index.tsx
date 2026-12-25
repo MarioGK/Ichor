@@ -4,7 +4,7 @@ import type { Project } from "../../types.ts"
 import { ArtIcon } from "../game/world.tsx"
 import { useLive } from "../live.ts"
 import { usePush } from "../notify.tsx"
-import { go, Icon, mark, Tile } from "../ui.tsx"
+import { go, Icon, Tile } from "../ui.tsx"
 import { find } from "./find.ts"
 import { Space } from "./row.tsx"
 import { useKept } from "./save.ts"
@@ -19,9 +19,9 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 
 type Whose = { place: Place; p?: Project }
 const spaceOf = (w: Whose) => w.p?.id
-const Picture = ({ w, size }: { w: Whose; size: number }) => w.p ? <Tile kind="workspace" id={w.p.id} size={size} /> : <img src={mark} alt="" width={size} height={size} />
-const nameOf = (w: Whose) => w.p?.name ?? "Ichor"
-const saysWhose = (w: Whose) => w.p ? "Only this God" : "You, your devices and all of Ichor"
+const Picture = ({ w, size }: { w: Whose; size: number }) => w.p ? <Tile kind="workspace" id={w.p.id} size={size} /> : <span className="st-all"><ArtIcon name="gear" size={Math.round(size * .62)} /></span>
+const nameOf = (w: Whose) => w.p?.name ?? "You and all Gods"
+const saysWhose = (w: Whose) => w.p ? "Only this God" : "Your devices, servers and money"
 
 function TabLink({ t, w, seen, open }: { t: Tab; w: Whose; seen: Seen; open: boolean }) {
   const now = t.now?.({ ...seen, ...w })
@@ -111,7 +111,7 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
     <header className="bar-top">
       <button className={`icon-button back${place === "ichor" ? "" : " always"}`} aria-label={backSays} title={backSays} onClick={() => go(back)}><Icon name="back" /></button>
       <Picture w={here} size={32} />
-      <div className="who"><h1>{chosen && !listed ? chosen.name : place === "ichor" ? "Settings" : nameOf(here)}</h1><small>{chosen && !listed ? `${nameOf(here)} · ${chosen.scope ?? (place === "ichor" ? "For all of Ichor" : saysWhose(here))}` : saysWhose(here)}</small></div>
+      <div className="who"><h1>{chosen && !listed ? chosen.name : place === "ichor" ? "Settings" : nameOf(here)}</h1><small>{chosen && !listed ? `${nameOf(here)} · ${chosen.scope ?? (place === "ichor" ? "For all Gods" : saysWhose(here))}` : saysWhose(here)}</small></div>
     </header>
     <div className="st-body">
       {side}

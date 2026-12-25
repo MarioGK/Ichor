@@ -2,6 +2,7 @@
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import * as access from "./access.ts"
+import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
@@ -144,6 +145,7 @@ function setProject(x: Record<string, unknown>) {
   // Only the named ones change, so that two people who each change another one keep both.
   if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
+  if (x.care !== undefined) change.care = flag(x.care)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
@@ -563,6 +565,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
+  if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -767,6 +770,7 @@ if (!all("server").length) {
   }
 }
 ready = true
+void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
 // Tests hear a made-up T3 Code, without an engine that would work with it.
