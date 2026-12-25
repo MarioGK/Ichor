@@ -554,6 +554,11 @@ try {
     `Bad Antigravity 403 handling: ${JSON.stringify(danFailed)}`,
   )
   need(agFailView.at === goodCompleteAt, "Partial failure must not overwrite QuotaView.at (last complete good reading).")
+  const refreshedOthers = agFailView.accounts.filter(a => !a.disabled && a.key !== dan.key)
+  need(
+    refreshedOthers.length === 5 && refreshedOthers.every(a => !a.why && typeof a.at === "number" && a.at > goodCompleteAt),
+    `Other accounts must advance their own at timestamp on partial failure: ${JSON.stringify(refreshedOthers.map(a => ({ name: a.name, at: a.at, why: a.why })))}`,
+  )
 
   // 429 on ann (capture ann's timestamp right before failing ann)
   const annBeforeFail = agFailView.accounts.find(a => a.key === ann.key)!

@@ -1,7 +1,7 @@
 /** The Quota entry in the menu and its lazy modal opener. */
 import { useCallback, useEffect, useRef, useState, type ComponentType } from "react"
 import { createPortal } from "react-dom"
-import { holds } from "./live.ts"
+import { holds, useLive } from "./live.ts"
 
 export type QuotaDialogProps = {
   onClose: () => void
@@ -43,6 +43,8 @@ function loadQuota(loader: QuotaLoader): Promise<ComponentType<QuotaDialogProps>
 
 function FallbackDialog({ failed, onRetry, onClose }: { failed: boolean; onRetry: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const live = useLive()
+  const initialHellosRef = useRef(live.hellos)
 
   useEffect(() => {
     const d = ref.current
@@ -53,6 +55,22 @@ function FallbackDialog({ failed, onRetry, onClose }: { failed: boolean; onRetry
       if (d?.open) d.close()
     }
   }, [])
+
+  // Retry loading Quota automatically when Ichor reconnects or browser comes back online.
+  useEffect(() => {
+    if (!failed) return
+    if (live.state === "open" && live.hellos > initialHellosRef.current) {
+      initialHellosRef.current = live.hellos
+      onRetry()
+    }
+  }, [failed, live.state, live.hellos, onRetry])
+
+  useEffect(() => {
+    if (!failed) return
+    const onOnline = () => { if (!document.hidden) onRetry() }
+    window.addEventListener("online", onOnline)
+    return () => window.removeEventListener("online", onOnline)
+  }, [failed, onRetry])
 
   if (typeof document === "undefined") return null
 
@@ -80,7 +98,7 @@ function FallbackDialog({ failed, onRetry, onClose }: { failed: boolean; onRetry
           <button type="button" className="quiet" style={{ minHeight: 44 }} onClick={onClose}>Close</button>
         </div>
         {failed ? <>
-          <p role="alert" style={{ color: "var(--ask)", fontSize: 14 }}>Could not load Quota right now.</p>
+          <p role="alert" style={{ color: "var(--ask)", fontSize: 14 }}>Ichor is not reachable right now. Could not load Quota.</p>
           <div className="orders">
             <button type="button" className="go" style={{ minHeight: 44 }} onClick={onRetry}>Try again</button>
             <button type="button" style={{ minHeight: 44 }} onClick={onClose}>Close</button>

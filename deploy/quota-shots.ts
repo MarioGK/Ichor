@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import { findChromium } from "./logo-shots.ts"
-import { FAKE_QUOTA_PASS, FAKE_QUOTA_USER, startFakeQuota } from "./quota-fake.ts"
+import { FAKE_QUOTA_PASS, FAKE_QUOTA_USER, FAKE_SECRETS, startFakeQuota } from "./quota-fake.ts"
 import { freePort } from "./side.ts"
 
 const REPO = resolve(import.meta.dir, "..")
@@ -33,6 +33,7 @@ class CDP {
   private ws: WebSocket
   private nextId = 1
   private pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
+  private listeners = new Map<string, Set<(params: any) => void>>()
   constructor(wsUrl: string) {
     this.ws = new WebSocket(wsUrl)
     this.ws.onmessage = ev => {
@@ -42,8 +43,16 @@ class CDP {
         this.pending.delete(msg.id)
         if (msg.error) p.fail(new Error(`${msg.error.code}: ${msg.error.message}`))
         else p.ok(msg.result)
+      } else if (msg.method && this.listeners.has(msg.method)) {
+        for (const fn of this.listeners.get(msg.method)!) fn(msg.params)
       }
     }
+  }
+  on(method: string, fn: (params: any) => void): () => void {
+    let set = this.listeners.get(method)
+    if (!set) this.listeners.set(method, set = new Set())
+    set.add(fn)
+    return () => { set!.delete(fn) }
   }
   async ready() {
     if (this.ws.readyState === 1) return
@@ -364,31 +373,34 @@ async function run() {
 
     const port = await freePort()
     const baseUrl = `http://127.0.0.1:${port}`
-    serverProc = Bun.spawn([process.execPath, "src/main.ts"], {
-      cwd: REPO,
-      env: {
-        PATH: process.env.PATH!,
-        HOME: tmp,
-        ICHOR_HOME: ichorHome,
-        ICHOR_EMPTY: "1",
-        ICHOR_PORT: String(port),
-        ICHOR_HOST: "127.0.0.1",
-        QUOTA_URL: fake.url,
-        QUOTA_STALE_MS: "3600000",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
+    const startIchor = async () => {
+      serverProc = Bun.spawn([process.execPath, "src/main.ts"], {
+        cwd: REPO,
+        env: {
+          PATH: process.env.PATH!,
+          HOME: tmp,
+          ICHOR_HOME: ichorHome,
+          ICHOR_EMPTY: "1",
+          ICHOR_PORT: String(port),
+          ICHOR_HOST: "127.0.0.1",
+          QUOTA_URL: fake.url,
+          QUOTA_STALE_MS: "360000000",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
 
-    let healthy = false
-    for (let i = 0; i < 120; i++) {
-      try {
-        const r = await fetch(`${baseUrl}/health`)
-        if (r.ok) { healthy = true; break }
-      } catch {}
-      await Bun.sleep(100)
+      let healthy = false
+      for (let i = 0; i < 120; i++) {
+        try {
+          const r = await fetch(`${baseUrl}/health`)
+          if (r.ok) { healthy = true; break }
+        } catch {}
+        await Bun.sleep(100)
+      }
+      need(healthy, "Ichor did not become healthy")
     }
-    need(healthy, "Ichor did not become healthy")
+    await startIchor()
     const ownerKey = readFileSync(join(ichorHome, "key"), "utf8").trim()
 
     // Launch headless Chromium
@@ -697,6 +709,154 @@ async function run() {
     // Close dialog
     await cdp.eval(`document.querySelector(".quota-close-btn").click()`)
     await cdp.waitFor(`!document.querySelector("dialog.quota-dialog")`, "closed after failed state")
+    fake.setMode("ok")
+
+    // --- 6b. One failing account keeps 2-day-old age ONLY at that account; header updates to 'Read just now' ---
+    serverProc?.kill()
+    await serverProc?.exited
+    const twoDaysAgo = Date.now() - 2 * 86_400_000
+    const lastPath = join(ichorHome, "quota-last.json")
+    const aged = JSON.parse(readFileSync(lastPath, "utf8")) as any
+    aged.at = twoDaysAgo
+    aged.tried = twoDaysAgo
+    aged.why = undefined
+    for (const a of aged.accounts) {
+      if (typeof a.at === "number") a.at = twoDaysAgo
+      delete a.why
+    }
+    writeFileSync(lastPath, JSON.stringify(aged), { mode: 0o600 })
+    fake.setFailAccount({
+      authIndex: FAKE_SECRETS.authIndexAg,
+      status: 403,
+      verifyUrl: "https://accounts.google.com/v3/signin?flow=quota",
+    })
+    await startIchor()
+
+    await cdp.setViewport(360, 740, true, "dark")
+    await cdp.eval(`location.hash = "menu"`)
+    await cdp.waitFor(`getComputedStyle(document.querySelector(".rail")).display !== "none"`, "phone menu visible for partial fail")
+    await openQuotaFromMenu(cdp)
+    await cdp.waitFor(`Boolean(document.querySelector(".quota-refresh-btn")) && !document.querySelector(".quota-refresh-btn").disabled`, "refresh ready for partial fail")
+    await cdp.eval(`document.querySelector(".quota-refresh-btn").click()`)
+    await cdp.waitFor(`document.querySelector(".quota-acct-err")?.textContent?.includes("This account has to sign in again.")`, "partial fail account error visible")
+
+    const partialCheck = await cdp.eval<{ headerAge: string; acctErr: string; otherErrs: number }>(`(() => {
+      const headerAge = document.querySelector(".quota-age")?.textContent?.trim() || "";
+      const errs = [...document.querySelectorAll(".quota-acct-err")];
+      return {
+        headerAge,
+        acctErr: errs[0]?.textContent?.trim() || "",
+        otherErrs: errs.length,
+      };
+    })()`)
+    need(partialCheck.headerAge === "Read just now", `Expected header 'Read just now' on partial failure, got: ${partialCheck.headerAge}`)
+    need(partialCheck.otherErrs === 1 && partialCheck.acctErr.includes("2 days ago"), `Expected 2-day stale age only on failing account, got: ${JSON.stringify(partialCheck)}`)
+    await checkLayout(cdp, "partial fail phone 360 dark", true)
+    await cdp.eval(`document.querySelector(".quota-acct[data-error]")?.scrollIntoView({ block: "center" })`)
+    await Bun.sleep(60)
+    await takeShot(cdp, "partial-fail-phone-360-dark.png")
+    await cdp.eval(`document.querySelector(".quota-body").scrollTop = 0`)
+    fake.setFailAccount(null)
+
+    // Close dialog (page now remembers the connected view in memory)
+    await cdp.eval(`document.querySelector(".quota-close-btn").click()`)
+    await cdp.waitFor(`!document.querySelector("dialog.quota-dialog")`, "closed after partial fail")
+
+    // --- 6c. Ichor unreachable on opening dialog WITH cached numbers on this page -> shows last numbers + age + Try again, no login form, auto-recovers ---
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: true,
+      latency: 0,
+      downloadThroughput: 0,
+      uploadThroughput: 0,
+    })
+    await openQuotaFromMenu(cdp)
+    await cdp.waitFor(`document.querySelector(".quota-banner")?.textContent?.includes("No connection to Ichor right now.")`, "offline cached banner visible")
+    const offlineCached = await cdp.eval<{ age: string; banner: string; hasLogin: boolean; hasAccounts: boolean; hasRetry: boolean }>(`({
+      age: document.querySelector(".quota-age")?.textContent?.trim() || "",
+      banner: document.querySelector(".quota-banner")?.textContent?.trim() || "",
+      hasLogin: Boolean(document.querySelector(".quota-login") || document.querySelector("input[name=password]")),
+      hasAccounts: Boolean(document.querySelector(".quota-groups")?.textContent?.includes("ann@example.com")),
+      hasRetry: Boolean(document.querySelector(".quota-retry-btn")),
+    })`)
+    need(!offlineCached.hasLogin, `Unreachable dialog with cached numbers showed login form: ${JSON.stringify(offlineCached)}`)
+    need(offlineCached.age !== "Not connected", `Unreachable dialog with cached numbers said 'Not connected': ${JSON.stringify(offlineCached)}`)
+    need(offlineCached.banner.includes("These are from ") && offlineCached.hasAccounts && offlineCached.hasRetry, `Unreachable cached dialog missing age/numbers/Try again: ${JSON.stringify(offlineCached)}`)
+    await checkLayout(cdp, "unreachable cached phone 360 dark", true)
+    await takeShot(cdp, "unreachable-cached-phone-360-dark.png")
+
+    // Connection returns -> reads again by itself without closing or clicking!
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    })
+    await cdp.waitFor(`!document.querySelector(".quota-banner")`, "offline cached dialog recovered automatically")
+    await cdp.eval(`document.querySelector(".quota-close-btn").click()`)
+    await cdp.waitFor(`!document.querySelector("dialog.quota-dialog")`, "closed after cached recovery")
+
+    // --- 6d. Ichor unreachable on FIRST open (fresh page, no seen numbers) -> NO login form, NOT 'Not connected', auto-recovers & Try again ---
+    await cdp.send("Page.navigate", { url: "about:blank" })
+    await Bun.sleep(60)
+    await cdp.send("Page.navigate", { url: `${baseUrl}/#menu` })
+    await cdp.waitFor(`Boolean(document.querySelector(".rail footer .row-page"))`, "fresh page loaded for unreachable first open")
+
+    let failMode: "none" | "refused" | "503" = "refused"
+    const stopFetchListener = cdp.on("Fetch.requestPaused", async (p: any) => {
+      try {
+        if (failMode === "refused") {
+          await cdp.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "ConnectionRefused" })
+        } else if (failMode === "503") {
+          await cdp.send("Fetch.fulfillRequest", {
+            requestId: p.requestId,
+            responseCode: 503,
+            responseHeaders: [{ name: "content-type", value: "application/json" }],
+            body: Buffer.from(JSON.stringify({ wrong: "Ichor is restarting." })).toString("base64"),
+          })
+        } else {
+          await cdp.send("Fetch.continueRequest", { requestId: p.requestId })
+        }
+      } catch {}
+    })
+    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: `${baseUrl}/quota` }] })
+
+    await openQuotaFromMenu(cdp)
+    await cdp.waitFor(`Boolean(document.querySelector(".quota-unreachable"))`, "unreachable card visible on first open")
+    const unreachableEmpty = await cdp.eval<{ age: string; text: string; hasLogin: boolean; hasRetry: boolean }>(`({
+      age: document.querySelector(".quota-age")?.textContent?.trim() || "",
+      text: document.querySelector(".quota-unreachable")?.textContent?.trim() || "",
+      hasLogin: Boolean(document.querySelector(".quota-login") || document.querySelector("input[name=password]")),
+      hasRetry: Boolean(document.querySelector(".quota-retry-btn")),
+    })`)
+    need(unreachableEmpty.age === "Ichor not reachable", `Unreachable first open header was '${unreachableEmpty.age}', want 'Ichor not reachable'`)
+    need(!unreachableEmpty.hasLogin, `Unreachable first open showed login form: ${JSON.stringify(unreachableEmpty)}`)
+    need(unreachableEmpty.text.includes("Ichor is not reachable") && unreachableEmpty.hasRetry, `Unreachable first open missing text/Try again: ${JSON.stringify(unreachableEmpty)}`)
+    await checkLayout(cdp, "unreachable empty phone 360 dark", true)
+    await takeShot(cdp, "unreachable-empty-phone-360-dark.png")
+    await cdp.setViewport(1440, 900, false, "light")
+    await checkLayout(cdp, "unreachable empty desktop 1440 light", false)
+
+    // Connection returns -> auto-recovers by itself without closing/reopening!
+    failMode = "none"
+    await cdp.waitFor(`Boolean(document.querySelector(".quota-summary")) && document.querySelector(".quota-groups")?.textContent?.includes("ann@example.com")`, "unreachable first open recovered automatically")
+    await cdp.eval(`document.querySelector(".quota-close-btn").click()`)
+    await cdp.waitFor(`!document.querySelector("dialog.quota-dialog")`, "closed after auto recovery")
+
+    // Also verify 503 restarting + manual 'Try again' button on a fresh page
+    await cdp.send("Page.navigate", { url: "about:blank" })
+    await Bun.sleep(60)
+    await cdp.send("Page.navigate", { url: `${baseUrl}/#menu` })
+    await cdp.waitFor(`Boolean(document.querySelector(".rail footer .row-page"))`, "fresh page loaded for 503 retry")
+    failMode = "503"
+    await openQuotaFromMenu(cdp)
+    await cdp.waitFor(`document.querySelector(".quota-unreachable")?.textContent?.includes("Ichor is restarting.")`, "503 restarting card visible")
+    failMode = "none"
+    await cdp.eval(`document.querySelector(".quota-retry-btn").click()`)
+    await cdp.waitFor(`Boolean(document.querySelector(".quota-summary")) && document.querySelector(".quota-groups")?.textContent?.includes("ann@example.com")`, "503 dialog recovered via Try again")
+    await cdp.send("Fetch.disable")
+    stopFetchListener()
+    await cdp.eval(`document.querySelector(".quota-close-btn").click()`)
+    await cdp.waitFor(`!document.querySelector("dialog.quota-dialog")`, "closed after Try again recovery")
 
     // --- 7. Guest user has NO Quota entry in menu and /quota returns 403 ---
     await cdp.send("Network.clearBrowserCookies")

@@ -109,10 +109,19 @@
   border: 1px solid color-mix(in srgb, var(--bright) 58%, var(--seam));
   border-radius: 12px;
   padding: 10px 13px;
-  display: grid;
-  gap: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
   font-size: 13.5px;
   overflow-wrap: anywhere;
+}
+.quota-banner-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
 }
 .quota-banner p {
   font-weight: 600;
@@ -120,6 +129,46 @@
 }
 .quota-banner small {
   color: var(--dim);
+}
+.quota-retry-btn {
+  flex: none;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13.5px;
+}
+.quota-unreachable {
+  width: min(440px, 100%);
+  margin: 8px auto;
+  background: var(--plate);
+  border: 1px solid color-mix(in srgb, var(--bright) 52%, var(--seam));
+  border-radius: 14px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.quota-unreachable h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+.quota-unreachable-why {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--bright);
+  line-height: 1.45;
+}
+.quota-unreachable-note {
+  font-size: 13px;
+  color: var(--dim);
+  line-height: 1.45;
+}
+.quota-unreachable-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
 }
 .quota-loading {
   padding: 28px 12px;
@@ -1443,6 +1492,7 @@
 @media (max-width: 759px), (pointer: coarse) {
   .quota-refresh-btn,
   .quota-close-btn,
+  .quota-retry-btn,
   .quota-seg-btn,
   .quota-filter,
   .quota-next-chip,

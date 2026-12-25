@@ -71,10 +71,9 @@ export function formatStaleAge(atMs: number, nowMs: number): string {
   return `These are from ${formatClock(atMs)}, ${formatAgePhrase(atMs, nowMs)}.`
 }
 
-function latestReadAt(view: QuotaView | null): number | undefined {
+export function latestReadAt(view: QuotaView | null): number | undefined {
   if (!view) return undefined
-  if (finiteNum(view.at)) return view.at
-  let maxAt: number | undefined
+  let maxAt = finiteNum(view.at) ? view.at : undefined
   for (const a of view.accounts) {
     if (finiteNum(a.at) && (maxAt === undefined || a.at > maxAt)) maxAt = a.at
   }
@@ -906,6 +905,7 @@ function ScheduleSection({
 export type QuotaContentProps = {
   view: QuotaView | null
   loadingInitial?: boolean
+  retrying?: boolean
   offline?: boolean
   netError?: string
   nowMs: number
@@ -922,6 +922,7 @@ export type QuotaContentProps = {
   loginUser?: string
   onLoginUserChange?: (v: string) => void
   onLogin?: (user: string, password: string) => void
+  onRetry?: () => void
   onRefreshAll?: () => void
   onRefreshOne?: (key: string) => void
   onForget?: () => void
@@ -940,11 +941,11 @@ export type QuotaContentProps = {
 /** Pure presentational body of the Quota dialog (also rendered in SSR tests). */
 export function QuotaContent(props: QuotaContentProps) {
   const {
-    view, loadingInitial, offline, netError, nowMs,
+    view, loadingInitial, retrying, offline, netError, nowMs,
     activeView, mode, providerFilter, showDisabled, timelineOffset,
     expandedKeys, expandedLanes, refreshingKey,
     loginBusy, loginError, loginUser = "",
-    onLoginUserChange, onLogin, onRefreshAll, onRefreshOne, onForget,
+    onLoginUserChange, onLogin, onRetry, onRefreshAll, onRefreshOne, onForget,
     onSetActiveView, onSetMode, onSetProviderFilter, onSetShowDisabled, onSetTimelineOffset,
     onToggleExpand, onToggleLane, onClose, titleId, firstInputRef,
   } = props
@@ -952,8 +953,10 @@ export function QuotaContent(props: QuotaContentProps) {
   const [password, setPassword] = useState("")
   const [showPass, setShowPass] = useState(false)
 
+  const hasView = view !== null
   const connected = view?.connected === true
   const reading = view?.reading === true
+  const ichorUnreachable = Boolean(offline || netError || (!loadingInitial && !hasView))
   const accounts = view?.accounts ?? []
   const bestAt = latestReadAt(view)
 
@@ -999,22 +1002,29 @@ export function QuotaContent(props: QuotaContentProps) {
     return out
   }, [filteredAccounts])
 
-  const ageLabel = loadingInitial
+  const ageLabel = loadingInitial && !hasView
     ? "Reading…"
-    : !connected
-      ? "Not connected"
-      : reading && bestAt !== undefined
-        ? `Reading… · Read ${formatAgePhrase(bestAt, nowMs)}`
-        : reading
-          ? "Reading…"
-          : bestAt !== undefined
-            ? `Read ${formatAgePhrase(bestAt, nowMs)}`
-            : "Not read yet"
+    : !hasView
+      ? (retrying ? "Trying again…" : "Ichor not reachable")
+      : !connected
+        ? "Not connected"
+        : reading && bestAt !== undefined
+          ? `Reading… · Read ${formatAgePhrase(bestAt, nowMs)}`
+          : reading
+            ? "Reading…"
+            : bestAt !== undefined
+              ? `Read ${formatAgePhrase(bestAt, nowMs)}`
+              : ichorUnreachable
+                ? "Ichor not reachable"
+                : "Not read yet"
 
   const bannerReasons: string[] = []
   if (offline) bannerReasons.push("No connection to Ichor right now.")
-  if (netError) bannerReasons.push(netError)
+  if (netError && !bannerReasons.includes(netError)) bannerReasons.push(netError)
   if (view?.why && !bannerReasons.includes(view.why)) bannerReasons.push(view.why)
+  const unreachableHeading = !netError || offline || /connection|restarting|reachable/i.test(netError)
+    ? "Ichor is not reachable"
+    : "Could not read Quota"
 
   const useNextPicks = availableProviders
     .map(p => ({ provider: p, pick: useNextMap.get(p) }))
@@ -1054,16 +1064,44 @@ export function QuotaContent(props: QuotaContentProps) {
     </header>
 
     <div className="quota-body">
-      {bannerReasons.length > 0 && <div className="quota-banner" role="alert">
-        <p>{bannerReasons.join(" ")}</p>
-        {bestAt !== undefined
-          ? <small>{formatStaleAge(bestAt, nowMs)}</small>
-          : connected ? <small>No saved numbers yet.</small> : null}
+      {hasView && bannerReasons.length > 0 && <div className="quota-banner" role="alert">
+        <div className="quota-banner-text">
+          <p>{bannerReasons.join(" ")}</p>
+          {bestAt !== undefined
+            ? <small>{formatStaleAge(bestAt, nowMs)}</small>
+            : connected ? <small>No saved numbers yet.</small> : null}
+        </div>
+        {(offline || !!netError) && onRetry && <button
+          type="button"
+          className="quota-retry-btn"
+          disabled={retrying}
+          onClick={() => onRetry()}
+        >
+          <RefreshIcon spinning={retrying} />
+          <span>{retrying ? "Trying again…" : "Try again"}</span>
+        </button>}
       </div>}
 
-      {loadingInitial && !view ? <div className="quota-loading" role="status">
+      {loadingInitial && !hasView ? <div className="quota-loading" role="status">
         <p>Reading Quota…</p>
-      </div> : !connected ? <section className="quota-login" aria-label="Connect Quota">
+      </div> : !hasView ? <section className="quota-unreachable" role="alert" aria-label={unreachableHeading}>
+        <h3>{unreachableHeading}</h3>
+        <p className="quota-unreachable-why">{bannerReasons.join(" ") || "No connection to Ichor right now."}</p>
+        <p className="quota-unreachable-note">
+          No saved numbers on this page yet. Quota will read again when Ichor is back.
+        </p>
+        <div className="quota-unreachable-actions">
+          <button
+            type="button"
+            className="go quota-retry-btn"
+            disabled={retrying}
+            onClick={() => onRetry?.()}
+          >
+            <RefreshIcon spinning={retrying} />
+            <span>{retrying ? "Trying again…" : "Try again"}</span>
+          </button>
+        </div>
+      </section> : !connected ? <section className="quota-login" aria-label="Connect Quota">
         <p className="quota-login-lead">
           Sign in to your Quota gateway to see live account limits, pacing and reset schedules here.
         </p>
@@ -1374,6 +1412,14 @@ export function QuotaContent(props: QuotaContentProps) {
 }
 
 const PREFS_KEY = "ichor_quota_ui_v1"
+const RETRY_UNREACHABLE_MS = 3000
+
+/** Last connected Quota view seen on this page, so reopening while Ichor is unreachable keeps old numbers & age. */
+let lastSeenView: QuotaView | null = null
+
+function rememberView(v: QuotaView | null) {
+  lastSeenView = v && v.connected ? { ...v, reading: false } : null
+}
 
 type UiPrefs = {
   activeView: "overview" | "schedule"
@@ -1415,9 +1461,11 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
   const firstInputRef = useRef<HTMLInputElement>(null)
   const [vvHeight, setVvHeight] = useState<number | undefined>()
 
-  const [view, setView] = useState<QuotaView | null>(null)
-  const [loadingInitial, setLoadingInitial] = useState(true)
+  const [view, setView] = useState<QuotaView | null>(() => lastSeenView)
+  const [loadingInitial, setLoadingInitial] = useState(() => lastSeenView === null)
+  const [retrying, setRetrying] = useState(false)
   const [netError, setNetError] = useState("")
+  const [retryableError, setRetryableError] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   const [prefs, setPrefs] = useState<UiPrefs>(loadPrefs)
@@ -1431,6 +1479,9 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
   const [loginError, setLoginError] = useState("")
 
   const mountedRef = useRef(true)
+  const fetchInFlightRef = useRef(false)
+  const reqSeqRef = useRef(0)
+  const initialHellosRef = useRef(live.hellos)
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
@@ -1466,30 +1517,56 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
   }, [])
 
   // Fetch current Quota view from Ichor.
-  const fetchQuota = useCallback(async () => {
+  const fetchQuota = useCallback(async (manual = false) => {
+    if (fetchInFlightRef.current) return
+    fetchInFlightRef.current = true
+    const seq = ++reqSeqRef.current
+    if (manual) setRetrying(true)
     try {
       const res = await fetch("/quota", { cache: "no-store", credentials: "same-origin" })
       const body = await res.json().catch(() => null) as (QuotaView & { wrong?: string }) | null
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (!res.ok) {
-        setNetError(body?.wrong || "Could not read Quota from Ichor.")
+        if (res.status === 401 || res.status === 403) {
+          rememberView(null)
+          setView(null)
+          setNetError(body?.wrong || "Could not read Quota from Ichor.")
+          setRetryableError(false)
+        } else if (res.status === 429) {
+          setNetError(body?.wrong || "That was too much at once. Wait a moment.")
+          setRetryableError(false)
+        } else {
+          setNetError(body?.wrong || (res.status === 503 ? "Ichor is restarting." : "Ichor is not reachable right now."))
+          setRetryableError(true)
+        }
         setLoadingInitial(false)
         return
       }
-      if (body && typeof body.connected === "boolean") {
-        setView(body)
-        setNetError("")
-        setNowMs(Date.now())
+      if (!body || typeof body.connected !== "boolean") {
+        setNetError("Ichor is not reachable right now.")
+        setRetryableError(true)
+        setLoadingInitial(false)
+        return
       }
+      rememberView(body)
+      setView(body)
+      setNetError("")
+      setRetryableError(false)
+      setNowMs(Date.now())
       setLoadingInitial(false)
     } catch {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setNetError("No connection to Ichor right now.")
+      setRetryableError(true)
       setLoadingInitial(false)
+    } finally {
+      fetchInFlightRef.current = false
+      if (mountedRef.current && manual) setRetrying(false)
     }
   }, [])
 
   const refreshQuota = useCallback(async (opts?: { key?: string; disabled?: boolean }) => {
+    const seq = ++reqSeqRef.current
     if (opts?.key) setRefreshingKey(opts.key)
     else setView(prev => (prev ? { ...prev, reading: true } : prev))
     try {
@@ -1504,20 +1581,35 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
         credentials: "same-origin",
       })
       const body = await res.json().catch(() => null) as (QuotaView & { wrong?: string }) | null
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (!res.ok) {
-        setNetError(body?.wrong || "Could not refresh Quota.")
+        if (res.status === 401 || res.status === 403) {
+          rememberView(null)
+          setView(null)
+          setNetError(body?.wrong || "Could not refresh Quota.")
+          setRetryableError(false)
+        } else {
+          setNetError(body?.wrong || (res.status === 503 ? "Ichor is restarting." : "Could not refresh Quota."))
+          setRetryableError(res.status >= 500)
+          setView(prev => (prev ? { ...prev, reading: false } : prev))
+        }
+        return
+      }
+      if (!body || typeof body.connected !== "boolean") {
+        setNetError("Ichor is not reachable right now.")
+        setRetryableError(true)
         setView(prev => (prev ? { ...prev, reading: false } : prev))
         return
       }
-      if (body && typeof body.connected === "boolean") {
-        setView(body)
-        setNetError("")
-        setNowMs(Date.now())
-      }
+      rememberView(body)
+      setView(body)
+      setNetError("")
+      setRetryableError(false)
+      setNowMs(Date.now())
     } catch {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setNetError("No connection to Ichor right now.")
+      setRetryableError(true)
       setView(prev => (prev ? { ...prev, reading: false } : prev))
     } finally {
       if (mountedRef.current && opts?.key) setRefreshingKey(null)
@@ -1528,6 +1620,37 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
   useEffect(() => {
     void fetchQuota()
   }, [fetchQuota])
+
+  // Read again automatically when the live socket reconnects to Ichor.
+  useEffect(() => {
+    if (live.state === "open" && live.hellos > initialHellosRef.current) {
+      initialHellosRef.current = live.hellos
+      void fetchQuota()
+    }
+  }, [live.state, live.hellos, fetchQuota])
+
+  // Read again automatically when browser comes back online or tab becomes visible while unreachable.
+  useEffect(() => {
+    if (!retryableError && live.state !== "closed") return
+    const onWake = () => {
+      if (!document.hidden && navigator.onLine !== false) void fetchQuota()
+    }
+    window.addEventListener("online", onWake)
+    document.addEventListener("visibilitychange", onWake)
+    return () => {
+      window.removeEventListener("online", onWake)
+      document.removeEventListener("visibilitychange", onWake)
+    }
+  }, [retryableError, live.state, fetchQuota])
+
+  // Gentle automatic retry while Ichor is unreachable (e.g., brief deploy restart without WS flap).
+  useEffect(() => {
+    if (!retryableError) return
+    const t = setInterval(() => {
+      if (!document.hidden && navigator.onLine !== false) void fetchQuota()
+    }, RETRY_UNREACHABLE_MS)
+    return () => clearInterval(t)
+  }, [retryableError, fetchQuota])
 
   // Poll while the server reports `reading: true` (e.g. GET /quota kicked off a background read).
   useEffect(() => {
@@ -1565,6 +1688,7 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
       setLoginError("Enter username and password.")
       return
     }
+    const seq = ++reqSeqRef.current
     setLoginBusy(true)
     setLoginError("")
     try {
@@ -1576,14 +1700,16 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
         credentials: "same-origin",
       })
       const body = await res.json().catch(() => null) as (QuotaView & { wrong?: string }) | null
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (!res.ok) {
         setLoginError(body?.wrong || "Could not sign in.")
         return
       }
       if (body && typeof body.connected === "boolean") {
+        rememberView(body)
         setView(body)
         setNetError("")
+        setRetryableError(false)
         setLoginError("")
         setNowMs(Date.now())
       }
@@ -1596,6 +1722,7 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
   }, [])
 
   const handleForget = useCallback(async () => {
+    const seq = ++reqSeqRef.current
     try {
       const res = await fetch("/quota/forget", {
         method: "POST",
@@ -1605,13 +1732,15 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
         credentials: "same-origin",
       })
       const body = await res.json().catch(() => null) as (QuotaView & { wrong?: string }) | null
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (!res.ok) {
         setNetError(body?.wrong || "Could not disconnect Quota.")
         return
       }
+      rememberView(null)
       setView(body ?? { connected: false, reading: false, accounts: [] })
       setNetError("")
+      setRetryableError(false)
       setLoginError("")
       setExpandedKeys(new Set())
     } catch {
@@ -1689,6 +1818,7 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
       <QuotaContent
         view={view}
         loadingInitial={loadingInitial}
+        retrying={retrying}
         offline={live.state === "closed"}
         netError={netError}
         nowMs={nowMs}
@@ -1705,6 +1835,7 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
         loginUser={loginUser}
         onLoginUserChange={setLoginUser}
         onLogin={handleLogin}
+        onRetry={() => void fetchQuota(true)}
         onRefreshAll={() => void refreshQuota({ disabled: prefs.showDisabled })}
         onRefreshOne={key => void refreshQuota({ key })}
         onForget={() => void handleForget()}
