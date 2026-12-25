@@ -14,7 +14,7 @@ const questStateWords: Record<QuestState, string> = {
   planning: "Planning",
   asking: "Waits for your Go",
   working: "At work",
-  judging: "Trial by the Judge",
+  judging: "With the Angel",
   pushing: "Adding to the project",
   "push?": "Ready to add",
   going: "Going live",
@@ -80,7 +80,7 @@ function fmtShortDate(at: number, now: number): string {
 
 function whoLabel(who: Who, n?: number): string {
   if (who === "leader") return "Leader"
-  if (who === "judge") return "Judge"
+  if (who === "judge") return "Angel"
   if (who === "check") return n !== undefined ? `Check of task ${n}` : "Helper check"
   return n !== undefined ? `Task ${n}` : "Task"
 }
@@ -311,7 +311,7 @@ export function HistoryTable({ projectId, rows, questHref, now = Date.now(), pre
             const bd = allocateParts(row)
             const { models, servers } = summarizeRuns(row, running)
             const againText = row.again.length === 0 ? "No second tries" : row.again.length === 1 ? "1 second try" : `${row.again.length} second tries`
-            const roundsText = row.rounds === 0 ? "No judge round" : row.rounds === 1 ? "1 judge round" : `${row.rounds} judge rounds`
+            const roundsText = row.rounds === 0 ? "No Angel round" : row.rounds === 1 ? "1 Angel round" : `${row.rounds} Angel rounds`
             const mergesText = row.merges > 0 ? (row.merges === 1 ? "1 merge" : `${row.merges} merges`) : ""
 
             return <Fragment key={row.id}>

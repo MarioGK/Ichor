@@ -205,7 +205,7 @@ eq(planLimits({
     id: "q-rep-2",
     quest: qRep.id,
     n: 2,
-    title: "Repair what the judge found",
+    title: "Repair what the Angel found",
     brief: `- ${currentMust}`,
     role: "repair",
     done_means: "Each of these is fixed and the checks pass.",
@@ -275,7 +275,7 @@ eq(planLimits({
     id: "q-merge-wait-2",
     quest: qMergeWait.id,
     n: 2,
-    title: "Repair what the judge found",
+    title: "Repair what the Angel found",
     brief: "- b.txt must say v2",
     role: "repair",
     done_means: "Each of these is fixed and the checks pass.",
@@ -401,7 +401,7 @@ eq(planLimits({
 
   for (const [label, text] of [["leader", leaderOut], ["replan", replanOut]] as const) {
     need(text.includes("one after the other"), `${label} must keep shared-file ordering rule`)
-    need(/final task that only tests everything/i.test(text) && /Judge does that/i.test(text), `${label} must forbid a final test-only task`)
+    need(/final task that only tests everything/i.test(text) && /Angel does that/i.test(text), `${label} must forbid a final test-only task`)
     need(/never tell a builder to merge the main branch/i.test(text) && /Ichor does it/i.test(text), `${label} must forbid telling builders to merge main`)
     need(/new code in new files/i.test(text), `${label} must tell Leaders to put new code in new files where it fits`)
     need(text.includes("your lasting field of work"), `${label} must keep field rule`)

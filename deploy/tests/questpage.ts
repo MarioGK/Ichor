@@ -138,7 +138,7 @@ for (const q of quests) {
   need(html.includes('data-way-start=""'), `${tag}: missing data-way-start`)
   need(html.includes('data-goal=""'), `${tag}: missing data-goal`)
   need(html.includes(`data-quest="${q.id}"`), `${tag}: missing data-quest`)
-  for (const label of ["Plan", "Build", "Check", "Judge", "Live"]) {
+  for (const label of ["Plan", "Build", "Check", "Angel", "Live"]) {
     need(html.includes(`>${label}<`), `${tag}: missing step ${label}`)
   }
 

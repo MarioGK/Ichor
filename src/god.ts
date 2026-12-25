@@ -11,7 +11,7 @@ import { proofLine } from "./proven.ts"
 import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { allowed, place } from "./servers.ts"
-import { line as statusLine, say } from "./status.ts"
+import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { AbilityKey, FollowUp, Fresh, Message, PendingFollow, Project, Quest, RefusedSave, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
@@ -363,7 +363,7 @@ function questEntries(p: Project, room?: string) {
       const proof = ["delivered", "going", "push?", "judging"].includes(q.state)
         ? proofLine(q, tasks.filter(t => t.quest === q.id), !!room)
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }

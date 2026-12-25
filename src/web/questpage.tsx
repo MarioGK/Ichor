@@ -114,7 +114,7 @@ function buildTimeline(
         case "check": text = e.n !== undefined ? `Helper checked task ${e.n}` : "Helper check began"; break
         case "done": text = `${taskLabel(e.n)} is done`; break
         case "again":
-          text = e.who === "judge" ? "Trial by the Judge runs again"
+          text = e.who === "judge" ? "The Angel tries it again"
             : e.who === "leader" ? "Leader tries again"
             : e.who === "check" ? (e.n !== undefined ? `Check of task ${e.n} tries again` : "Helper check tries again")
             : `${taskLabel(e.n)} tries again`
@@ -122,18 +122,18 @@ function buildTimeline(
           break
         case "lost":
           text = e.who === "leader" ? "Leader run ended without a result"
-            : e.who === "judge" ? "Judge run ended without a result"
+            : e.who === "judge" ? "Angel run ended without a result"
             : e.who === "check" ? (e.n !== undefined ? `Check of task ${e.n} ended without a result` : "Helper check ended without a result")
             : e.who === "task" ? `${taskLabel(e.n)} ended without a result`
             : "A run ended without a result"
           plainWhy = eventReason(e, tasks)
           break
-        case "judge": text = e.n ? `Trial by the Judge began, round ${e.n}` : "Trial by the Judge began"; break
+        case "judge": text = e.n ? `The Angel began, round ${e.n}` : "The Angel began"; break
         case "back":
-          text = e.n ? `The Judge sent it back, round ${e.n}` : "The Judge sent it back"
+          text = e.n ? `The Angel sent it back, round ${e.n}` : "The Angel sent it back"
           plainWhy = eventReason(e, tasks)
           break
-        case "passed": text = e.n ? `The Judge passed it, round ${e.n}` : "The Judge passed it"; break
+        case "passed": text = e.n ? `The Angel passed it, round ${e.n}` : "The Angel passed it"; break
         case "pushing": text = "Adding to the project"; break
         case "delivered": text = "Delivered"; break
         case "stuck":
@@ -191,14 +191,14 @@ function buildTimeline(
     }
   }
   if (q.judge?.started) {
-    push(q.judge.started, 6, "judge", q.round > 0 ? `Trial by the Judge began, round ${q.round}` : "Trial by the Judge began", { server: q.judge.server })
+    push(q.judge.started, 6, "judge", q.round > 0 ? `The Angel began, round ${q.round}` : "The Angel began", { server: q.judge.server })
   }
   if (q.judge?.ended) {
     const passed = !!q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "going" || q.state === "delivered"
     push(q.judge.ended, 7, passed ? "passed" : "judge",
       passed
-        ? (q.round > 0 ? `The Judge passed it, round ${q.round}` : "The Judge passed it")
-        : (q.round > 0 ? `Judge round ${q.round} ended` : "Judge ended"),
+        ? (q.round > 0 ? `The Angel passed it, round ${q.round}` : "The Angel passed it")
+        : (q.round > 0 ? `Angel round ${q.round} ended` : "Angel ended"),
       { server: q.judge.server })
   }
   if (q.ended) {
@@ -632,7 +632,7 @@ export function QuestPageView({
             {rounds.length > 0 && <JudgeRounds q={q} large showReasons showEvidence now={now} />}
 
             {hasStandaloneEvidence && <div className="qp-detail-block" data-target="evidence" data-flash={flashed === "evidence" || flashed === "result" || undefined}>
-              <h3>What the Judge saw</h3>
+              <h3>What the Angel saw</h3>
               <ul className="qp-list">{q.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
             </div>}
 
@@ -665,7 +665,7 @@ export function QuestPageView({
                   <Thread run={q.leader} />
                 </li>}
                 {hasShortJudge && q.short?.by && <li>
-                  <b>Judge{q.round > 0 ? `, round ${q.round}` : ""}</b>
+                  <b>Angel{q.round > 0 ? `, round ${q.round}` : ""}</b>
                   <span>on {q.short.by.server}</span>
                   <span><Since run={q.short.by} now={now} /></span>
                   {q.short.by.model && <code title={q.short.by.model}>{formatModel(q.short.by.model)}</code>}
@@ -673,7 +673,7 @@ export function QuestPageView({
                   <Thread run={q.short.by} />
                 </li>}
                 {q.judge && <li>
-                  <b>{isShortCheck(q) ? "Helper, short check" : `Judge${q.round > 0 ? `, round ${q.round}` : ""}`}</b>
+                  <b>{isShortCheck(q) ? "Helper, short check" : `Angel${q.round > 0 ? `, round ${q.round}` : ""}`}</b>
                   <span>on {q.judge.server}</span>
                   <span><Since run={q.judge} now={now} /></span>
                   {q.judge.model && <code title={q.judge.model}>{formatModel(q.judge.model)}</code>}
@@ -748,7 +748,7 @@ export function QuestPageView({
                 })}
               </ol>}
               {timeline.legacy && timeline.undatedFound.length > 0 && <div className="qp-sub">
-                <h4>Earlier Judge rounds</h4>
+                <h4>Earlier Angel rounds</h4>
                 <ul className="qp-list">{timeline.undatedFound.map((f, i) => <li key={i}><Markdown text={f} /></li>)}</ul>
               </div>}
             </div>}

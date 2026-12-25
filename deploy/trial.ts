@@ -167,7 +167,7 @@ export function byRole(map: RoleMap): Agent {
     if (title.startsWith("[GOD]")) return "god"
     if (title.startsWith("[CARE]")) return "care"
     if (title.includes("[LEADER]")) return "leader"
-    if (title.includes("[JUDGE")) return "judge"
+    if (title.includes("[ANGEL") || title.includes("[JUDGE")) return "judge"
     if (title.includes("[CHECK]") || title.includes("[HELPER]")) return "check"
     if (title.includes("[REPAIR]")) return "repair"
     if (title.includes("[TESTER]")) return "tester"
@@ -1571,7 +1571,7 @@ try {
   await scenario("two overlapping quests side by side", async c => {
     const roleOf = (title: string): "leader" | "builder" | "check" | "repair" | "judge" => {
       if (title.includes("[LEADER]")) return "leader"
-      if (title.includes("[JUDGE")) return "judge"
+      if (title.includes("[ANGEL") || title.includes("[JUDGE")) return "judge"
       if (title.includes("[CHECK]") || title.includes("[HELPER]")) return "check"
       if (title.includes("[REPAIR]")) return "repair"
       return "builder"
@@ -1958,7 +1958,7 @@ try {
       `Merge task running before waiting repair must not list waiting finding as repaired earlier:\n${mergePrompt2}`)
     const tasksB2 = c.tasks(qB2.id)
     const mergeB2 = tasksB2.find(t => t.title.includes("Bring it together"))
-    const repairB2 = tasksB2.find(t => t.title.includes("Repair what the judge found"))
+    const repairB2 = tasksB2.find(t => t.title.includes("Repair what the Angel found"))
     need(mergeB2 && repairB2 && repairB2.after.includes(mergeB2.n),
       `Repair task must wait on merge task #${mergeB2?.n}, got after=${JSON.stringify(repairB2?.after)}.`)
     need(doneB2.merges === 1 && c.mainFile(p2, "shared.txt") === "from-A\nfrom-B\n" && c.mainFile(p2, "b.txt") === "v2\n",
@@ -2479,7 +2479,7 @@ try {
     need(stuck.why === "It is on main, but deploy.example.com still runs abc123def after 30 minutes.", `Unexpected stuck why: ${stuck.why}`)
     need(stuck.events?.some(e => e.what === "stuck" && e.cause === "live"), `Expected stuck event with cause="live", got ${JSON.stringify(stuck.events?.filter(e => e.what === "stuck"))}`)
     need(stuck.pushed !== undefined, "pushed must remain set while stuck after push.")
-    const judgesBefore = c.turns.filter(t => t.title.includes("[JUDGE")).length
+    const judgesBefore = c.turns.filter(t => t.title.includes("[ANGEL")).length
 
     // Try again goes back to going with fresh timer (not Judge), then delivers.
     const oldPushed = stuck.pushed!
@@ -2488,7 +2488,7 @@ try {
     const resumed = c.store.get("quest", q.id)!
     need(resumed.state === "going" && (resumed.pushed ?? 0) >= oldPushed, "Try again after push must return to going with new timer.")
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-    need(c.turns.filter(t => t.title.includes("[JUDGE")).length === judgesBefore, "Try again after push must not re-run Judge.")
+    need(c.turns.filter(t => t.title.includes("[ANGEL")).length === judgesBefore, "Try again after push must not re-run Judge.")
     need(done.state === "delivered", "Quest must deliver after Try again.")
 
     // Words added when stuck after push clear pushed, run a new task, re-judge, re-push, and go live again.
@@ -2496,12 +2496,12 @@ try {
     const q2 = c.post(p, { title: "Stuck then add words", goal: "status.txt updated" })
     const stuck2 = await c.waitFor(q2.id, x => x.state === "stuck")
     need(stuck2.why?.includes("does not answer") && stuck2.why?.includes("HTTP 502"), `Expected unreachable reason, got: ${stuck2.why}`)
-    const judges2Before = c.turns.filter(t => t.title.includes(`[Q${q2.n}][JUDGE`)).length
+    const judges2Before = c.turns.filter(t => t.title.includes(`[Q${q2.n}][ANGEL`)).length
     quests.liveTiming.waitMs = 30_000
     const afterAdd = quests.add(stuck2, "Fix health check")
     need(afterAdd.id === q2.id && afterAdd.pushed === undefined, "Adding words when stuck after push must clear pushed.")
     const g2 = await c.waitFor(q2.id, x => x.state === "going" && !!x.commit && x.commit !== stuck2.commit)
-    need(c.turns.filter(t => t.title.includes(`[Q${q2.n}][JUDGE`)).length > judges2Before, "Must re-judge after adding words to stuck quest.")
+    need(c.turns.filter(t => t.title.includes(`[Q${q2.n}][ANGEL`)).length > judges2Before, "Must re-judge after adding words to stuck quest.")
     answer = { commit: g2.commit! }
     await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
 
@@ -3864,19 +3864,19 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(!msg1.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `prompts.god: delivered quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n2. Legacy: delivered (This quest is live.) — Not proven: no proof checks were planned.\n"), `prompts.god: delivered quest without built must show status sentence and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `prompts.god: legacy delivered quest must not show plan.summary.\n${msg1}`)
-    need(msg1.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
+    need(msg1.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `prompts.god: push? quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n4. Deploying: going (The work is added and the live site is updating. It will be marked delivered once the update is live.) — Built the live banner. — Not proven: no proof checks were planned.\n"), `prompts.god: going quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("live.example.invalid") && !msg1.includes("0000000"), `prompts.god: going quest must not leak raw why to God.\n${msg1}`)
     need(!msg1.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.god: going quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n5. Proposal: asking (The plan is ready for your review. Read the plan and press Go.) — Plan for the asking quest.\n"), `prompts.god: asking quest must show status sentence and keep plan.summary.\n${msg1}`)
-    need(msg1.includes("\n6. Ready old: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
+    need(msg1.includes("\n6. Ready old: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `prompts.god: push? quest without built must not show plan.summary.\n${msg1}`)
 
     // Turn 2 sends ONLY the changed quests (Q3 and Q4) with status sentence, built and proofLine, and does NOT resend unchanged quests (Q1, Q2, Q5, Q6).
     const msg2 = second!.message
     need(msg2.includes(prompts.QUEST_PROOF_RULE), `prompts.godOn must include QUEST_PROOF_RULE beside changed quests.\n${msg2}`)
-    need(msg2.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
+    need(msg2.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
     need(msg2.includes("\n4. Deploying: delivered (This quest is live.) — Live banner is now delivered. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed delivered quest must show status sentence, built and proofLine.\n${msg2}`)
     need(!msg2.includes("live.example.invalid") && !msg2.includes("0000000"), `prompts.godOn: must not leak raw why to God.\n${msg2}`)
     need(!msg2.includes("PLAN_PUSH_MUST_NOT_APPEAR") && !msg2.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.godOn must not show plan.summary for push?/delivered.\n${msg2}`)
@@ -9495,7 +9495,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(checkTurns.length === 0, `Expected no [CHECK] turns, saw ${checkTurns.map(t => t.title).join(", ")}.`)
     need(!(done.events ?? []).some(e => e.what === "check"), "Quest events must contain no check event.")
     const tasks = c.tasks(q.id)
-    need(tasks.length === 2 && tasks.every(t => t.state === "done" && t.checked === "Nobody else checked it: the Judge tries exactly this next."),
+    need(tasks.length === 2 && tasks.every(t => t.state === "done" && t.checked === "Nobody else checked it: the Angel tries exactly this next."),
       `Expected both tasks done with skip note, got ${JSON.stringify(tasks.map(t => ({ n: t.n, state: t.state, checked: t.checked })))}`)
     need(c.mainFile(p, "solo.txt") === "v2\n", `Expected solo.txt to say v2, got ${c.mainFile(p, "solo.txt")}`)
   })

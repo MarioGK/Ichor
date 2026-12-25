@@ -420,7 +420,7 @@ const sameWants = (a: Quest["wants"], b: Quest["wants"]) =>
     && a.models.every((x, i) => x.model === b.models[i]?.model && x.until === b.models[i]?.until))
 const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w.wants)
 
-const SKIP_CHECK = "Nobody else checked it: the Judge tries exactly this next."
+const SKIP_CHECK = "Nobody else checked it: the Angel tries exactly this next."
 
 /** Whether a helper check should run on `t` before merging into the quest branch. */
 function needsCheck(q: Quest, t: Task, tasks = tasksOf(q)): boolean {
@@ -507,7 +507,7 @@ function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_mean
 
 function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; prove?: Prove[] } = {}): KeptTask {
   return addTask(q, {
-    title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the judge found"),
+    title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the Angel found"),
     brief: problems.map(p => `- ${p}`).join("\n"),
     role: "repair",
     done_means: "Each of these is fixed and the checks pass.",
@@ -1791,7 +1791,7 @@ async function taskStep(questId: string, id: string) {
       const checkTries = (now.checkTries ?? 0) + 1
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "answer", why: l.why ?? (clean(l.text, 300) || "The helper gave no usable answer.") })
       if (checkTries < CHECK_TRIES) return void save("task", { ...now, check: undefined, checkTries } as KeptTask)
-      const checked = "Nobody else checked it (the helper gave no usable answer); the Judge still tries the whole."
+      const checked = "Nobody else checked it (the helper gave no usable answer); the Angel still tries the whole."
       const updated = save("task", { ...now, check: doneCheck, checked, checkTries } as KeptTask) as KeptTask
       return mergeAndFinish(p, q, updated, B)
     }
@@ -2090,7 +2090,7 @@ async function shortCheck(p: Project, q: Kept) {
     const why = l.why ?? (clean(l.text, 300) || "The short check gave no usable answer.")
     const lost: Event = { what: "lost", who: "judge", server: done.server, model: done.model, cause: "answer", why }
     if (tries < CHECK_TRIES) move(now, { judge: undefined, short: { ...now.short, tries }, why }, lost)
-    else move(now, { judge: undefined, short: undefined, tries: 0, why: "The short check gave two unusable answers, so the Judge tries it again." }, lost)
+    else move(now, { judge: undefined, short: undefined, tries: 0, why: "The short check gave two unusable answers, so the Angel tries it again." }, lost)
     return
   }
   if (a.passed) {
@@ -2117,7 +2117,7 @@ async function onMainMoved(p: Project, q: Kept) {
   const by = q.short?.by ?? q.judge
   const checks = q.short?.checks ?? 0
   if (checks >= SHORT_CHECKS) {
-    const why = `${p.branch} moved on ${SHORT_CHECKS} times after the Judge, so it is judged once more.`
+    const why = `${p.branch} moved on ${SHORT_CHECKS} times after the Angel, so the Angel tries it once more.`
     return void move(q, { state: "judging", judge: undefined, short: undefined, why }, ...closeWait(q), { what: "again", who: "judge", cause: "merge", from: mainFrom(q), why })
   }
   const B = branchOf(q)
@@ -2150,7 +2150,7 @@ echo "@head $head"`, { X, B })
   }
   const head = /^@head ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
   if (!m.ok || !head) {
-    const why = `${p.branch} moved on, so it is judged once more.`
+    const why = `${p.branch} moved on, so the Angel tries it once more.`
     return void move(now, { state: "judging", judge: undefined, short: undefined, why }, ...closeWait(now), { what: "again", who: "judge", cause: "merge", from, why })
   }
   const questFiles = parseFiles(m.out, "@quest ")
@@ -2231,19 +2231,19 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     ? t3.answer<{ passed?: unknown; built?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
     : undefined
   const evidence = texts(a?.evidence, 20, 500)
-  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
+  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
   const gone = readGone(a.gone)
   let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   if (!applied.musts.length && !a.passed && !rawFindings.length) {
-    rawFindings = [{ text: "The judge did not say why.", weight: "must" }]
+    rawFindings = [{ text: "The Angel did not say why.", weight: "must" }]
     applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   }
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
   const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
   if (!applied.musts.length) {
-    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
-    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The judge gave no usable check of what was asked")
+    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
   const judge = over(r, l.link)
   if (applied.musts.length) {
