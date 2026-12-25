@@ -1269,7 +1269,7 @@ function QuestOrders({
   const mainAction = status.act?.what
   const showAnyway = isBehind(q) && mainAction !== "anyway"
   const showResume = q.state === "paused" && mainAction !== "resume"
-  const showStoppedAgain = q.state === "stopped"
+  const showAgain = (q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped"
   const showChanges = (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
   const showAdds = busy(q) || q.state === "posted" || q.state === "paused"
   const showPause = ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
@@ -1278,7 +1278,7 @@ function QuestOrders({
 
   const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
 
-  const hasRow = showQuickAct || showAnyway || showResume || showStoppedAgain || showChanges || showAdds || showPause || showStop
+  const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !showModels) return null
 
   return (
@@ -1309,8 +1309,8 @@ function QuestOrders({
               Go on
             </Button>
           )}
-          {showStoppedAgain && (
-            <Button kind="main" size="sm" tip="Start this stopped quest again." onClick={() => tell("again")}>
+          {showAgain && (
+            <Button kind={q.state === "stopped" ? "main" : "quiet"} size="sm" tip={q.state === "stopped" ? "Start this stopped quest again." : "Restart from where it stopped with fresh tries."} onClick={() => tell("again")}>
               Try again
             </Button>
           )}

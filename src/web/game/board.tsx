@@ -310,7 +310,7 @@ export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonl
 
 export function toneFor(q: Quest, status: Status, owner: boolean): Tone {
   if (owner && status.needs) return "you"
-  if (q.state === "stuck") return "bad"
+  if (q.state === "stuck") return !owner ? "bad" : status.group === "run" ? "run" : status.group === "wait" ? "wait" : "bad"
   if (q.state === "delivered") return "run" // Live is lit red, not green
   if (q.state === "stopped") return "calm"
   if (status.group === "run") return "run"
@@ -1099,14 +1099,14 @@ function CardActionRow({
   const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canOrders && isBehind(q) && mainAction !== "anyway"
   const showResume = canOrders && q.state === "paused" && mainAction !== "resume" && full
-  const showStoppedAgain = canOrders && full && q.state === "stopped"
+  const showAgain = canOrders && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
   const changes = canOrders && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canOrders && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canOrders && full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = canOrders && full && q.state !== "stopped"
+  const showStop = canOrders && ((full && q.state !== "stopped") || q.state === "stuck")
 
   const showMainHere = !!act && !hidePrimary
-  const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showStoppedAgain || changes || adds || showPause || showStop
+  const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasAny && !write) return null
 
   const submit = (e: FormEvent) => {
@@ -1141,7 +1141,7 @@ function CardActionRow({
             Go on
           </Button>
         )}
-        {showStoppedAgain && (
+        {showAgain && (
           <Button kind="quiet" size="sm" onClick={() => tell("again")}>
             Try again
           </Button>
@@ -1631,10 +1631,10 @@ const ChainPlate = memo(function ChainPlate({
   const bq = chain.blockerQuest
   const blockerHref = owner && bq ? `#${questPath(bq, room)}` : undefined
   const blockerTone: Tone = bq
-    ? bq.state === "stuck"
-      ? "bad"
-      : needsYou(bq)
-        ? "you"
+    ? needsYou(bq)
+      ? "you"
+      : bq.state === "stuck"
+        ? !owner ? "bad" : bq.help?.state === "looking" ? "run" : bq.help?.state === "waiting" ? "wait" : "bad"
         : busy(bq)
           ? "run"
           : "wait"
@@ -2701,7 +2701,7 @@ export function Board({
   const notes = useMemo(
     () =>
       live.message
-        .filter(m => m.from === "you" && m.note === "open" && (roomId ? m.room === roomId : m.project === projectId))
+        .filter(m => m.from === "you" && m.note === "open" && !m.wake && (roomId ? m.room === roomId : m.project === projectId))
         .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
     [live.message, roomId, projectId],
   )
