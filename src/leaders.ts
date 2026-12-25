@@ -45,17 +45,39 @@ const stems = (text: string) => new Set(
 const nums = (text: string) => [...new Set(text.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [])].sort().join(",")
 const negated = (text: string) => /\b(?:not|never|cannot)\b|\p{L}n['’]t\b/iu.test(text)
 
+/** Concrete technical references (paths, env vars, dotted identifiers) used to guard and anchor long-note matching. */
+const refs = (text: string) => new Set(
+  (text.match(/(?:\$[A-Z_][A-Z0-9_]*(?:\/[\w.-]+)*|[A-Z][A-Z0-9]*_[A-Z0-9_]+(?:=[\w.-]+)?|(?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+|[a-zA-Z_]\w*\.[a-zA-Z_]\w+(?:\.[a-zA-Z_]\w+)*)/g) ?? [])
+    .map(x => x.toLowerCase().replace(/[.,;:!?)]+$/, ""))
+    .filter(Boolean),
+)
+const refMatches = (r: string, other: Set<string>) =>
+  other.has(r) || [...other].some(x => x.endsWith(`/${r}`) || r.endsWith(`/${x}`))
+
 /** Whether two notes say essentially the same thing in other words. */
 export function alike(a: string, b: string): boolean {
   if (same(a, b)) return true
   if (nums(a) !== nums(b) || negated(a) !== negated(b)) return false
+  const RA = refs(a), RB = refs(b)
+  let rHit = 0
+  for (const r of RA) if (refMatches(r, RB)) rHit++
+  if (RA.size > 0 && RB.size > 0 && rHit === 0) return false
+  const pathsA = [...RA].filter(x => x.includes("/"))
+  const pathsB = [...RB].filter(x => x.includes("/"))
+  if (pathsA.some(x => !refMatches(x, RB)) && pathsB.some(x => !refMatches(x, RA))) return false
   const A = stems(a), B = stems(b)
   const min = Math.min(A.size, B.size)
   if (!min) return false
   let hit = 0
   for (const w of A) if (B.has(w)) hit++
   const union = A.size + B.size - hit
-  return (hit >= 8 && hit * 2 >= min) || (min >= 2 && hit === union) || (hit >= 3 && hit * 4 >= union * 3)
+  if (min >= 2 && hit === union) return true
+  // Reject minimal symmetric word substitutions (e.g. "quest page" vs "history page" in an otherwise identical note).
+  const onlyA = A.size - hit, onlyB = B.size - hit
+  if (onlyA >= 1 && onlyB >= 1 && onlyA === onlyB && onlyA <= 2) return false
+  return (hit >= 3 && hit * 4 >= union * 3)
+    || (hit >= 8 && hit * 3 >= union * 2 && hit * 4 >= min * 3)
+    || (rHit >= 3 && hit >= 10 && hit * 2 >= min && hit * 3 >= union)
 }
 
 /** Updates a Leader's field from its plan, unless the owner named it or the text is unusable. */

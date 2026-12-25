@@ -855,7 +855,7 @@ fi`, { B })
     const why = `The branch origin/${B} no longer merges with origin/${p.branch}. Merge origin/${p.branch} into your branch and solve the conflicts without losing either side.`
     const back: Event = { what: "back", n: now.round, cause: "merge", why }
     if (merges > MERGES) {
-      stuck(now, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, clearMoved, back)
+      stuck(now, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, {}, back)
       return "stop"
     }
     const mt = addTask(now, {
@@ -1450,6 +1450,7 @@ async function judging(p: Project, q: Kept) {
   if (q.short) return shortCheck(p, q)
   const B = branchOf(q)
   if (!q.judge) {
+    const movedAt = q.moved?.at
     // It is judged together with what came to the main branch meanwhile.
     const m = await git(p, `git checkout -q -B judge "origin/$B"
 if ! git merge -q --no-edit "origin/$MAIN" >/dev/null 2>&1; then
@@ -1476,8 +1477,9 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     if ("wait" in r) return wait(q, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(q)
+    const clearMoved = now?.moved?.at === movedAt ? { moved: undefined } : {}
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model }] : []
-    if (get("project", p.id)?.archived || !move(q, { judge: r, commit, starts, moved: undefined, threads: withThread(now ?? q, r.thread), why: undefined }, ...closeWait(now ?? q), ...ev)) return halt(r)
+    if (get("project", p.id)?.archived || !move(q, { judge: r, commit, starts, ...clearMoved, threads: withThread(now ?? q, r.thread), why: undefined }, ...closeWait(now ?? q), ...ev)) return halt(r)
     return
   }
   const r = q.judge
@@ -1534,10 +1536,10 @@ function repair(from: Kept, problems: string[], judge?: Run, merge = false, extr
   const merges = (now.merges ?? 0) + (merge ? 1 : 0)
   const found = merge ? now.found : [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]
   const back: Event = { what: "back", n: now.round, server: judge?.server, model: judge?.model, cause: merge ? "merge" : "fault", why: problems.join(" ") }
-  if (merge && merges > MERGES) return stuck(from, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, { found, judge, short: undefined, moved: undefined }, back)
+  if (merge && merges > MERGES) return stuck(from, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, { found, judge, short: undefined }, back)
   if (roundBump && now.round >= ROUNDS)
-    return stuck(from, `It did not pass in ${ROUNDS} rounds. Tried: ${tasksOf(now).map(t => t.summary ? `${t.title} (${t.summary.slice(0, 120)})` : t.title).join("; ").slice(0, 600)}. Still wrong: ${problems.join(" ")}`, { found, judge, short: undefined, moved: undefined }, back)
-  if (move(from, { state: "working", round: now.round + (roundBump ? 1 : 0), merges, found, judge: undefined, short: undefined, moved: undefined, tries: 0, why: undefined }, back))
+    return stuck(from, `It did not pass in ${ROUNDS} rounds. Tried: ${tasksOf(now).map(t => t.summary ? `${t.title} (${t.summary.slice(0, 120)})` : t.title).join("; ").slice(0, 600)}. Still wrong: ${problems.join(" ")}`, { found, judge, short: undefined }, back)
+  if (move(from, { state: "working", round: now.round + (roundBump ? 1 : 0), merges, found, judge: undefined, short: undefined, ...(merge && { moved: undefined }), tries: 0, why: undefined }, back))
     addTask(now, {
       title: extra.title ?? (merge ? `Bring it together with what others changed` : "Repair what the judge found"),
       brief: problems.map(x => `- ${x}`).join("\n"),

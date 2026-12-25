@@ -282,7 +282,7 @@ export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; 
 
 type RoundMark = { key: string; n: number; verdict: "passed" | "back" | "running"; why?: string; server?: string; evidence?: string[]; run?: Run }
 
-function extractRounds(q: Quest): RoundMark[] {
+export function extractRounds(q: Quest): RoundMark[] {
   const fromEvents: RoundMark[] = []
   const events = q.events ?? []
 
@@ -306,13 +306,17 @@ function extractRounds(q: Quest): RoundMark[] {
     }
   }
 
+  const inJudgeTrial = q.state === "judging" && !isShortCheck(q)
+
   if (fromEvents.length) {
     const lastPassed = [...fromEvents].reverse().find(r => r.verdict === "passed")
     if (lastPassed && q.evidence?.length) lastPassed.evidence = q.evidence
-    const running = [...fromEvents].reverse().find(r => r.verdict === "running")
-    if (running && q.judge && !q.judge.ended) running.run = q.judge
-    // If the quest is no longer judging, drop dangling running marks that were superseded.
-    return q.state === "judging" ? fromEvents : fromEvents.filter(r => r.verdict !== "running")
+    if (inJudgeTrial) {
+      const running = [...fromEvents].reverse().find(r => r.verdict === "running")
+      if (running && q.judge && !q.judge.ended) running.run = q.judge
+    }
+    // Drop running marks when not in a Judge trial (including during a short check).
+    return inJudgeTrial ? fromEvents : fromEvents.filter(r => r.verdict !== "running")
   }
 
   // Fallback for older quests without q.events judge entries.
@@ -322,11 +326,11 @@ function extractRounds(q: Quest): RoundMark[] {
     const m = /^Round\s+(\d+)\s*:\s*(.*)$/is.exec(raw)
     legacy.push({ key: `f-${i}`, n: m ? Number(m[1]) : i + 1, verdict: "back", why: (m ? m[2] : raw)!.trim() })
   }
-  if (q.state === "judging") {
+  if (inJudgeTrial) {
     legacy.push({ key: `j-${q.round}`, n: q.round || legacy.length + 1, verdict: "running", server: q.judge?.server, run: q.judge })
   } else if (q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "going" || q.state === "delivered") {
     const n = Math.max(q.round || 1, legacy.length + 1)
-    legacy.push({ key: `p-${n}`, n, verdict: "passed", server: q.judge?.server, evidence: q.evidence })
+    legacy.push({ key: `p-${n}`, n, verdict: "passed", server: (isShortCheck(q) ? q.short?.by?.server : undefined) ?? q.judge?.server, evidence: q.evidence })
   }
   return legacy
 }
