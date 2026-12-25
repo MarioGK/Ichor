@@ -1,4 +1,4 @@
-/* Forged interface icons: one solid colour (currentColor — white on dark), no red or grey facets, no stroke. */
+/* Forged interface icon facets: shades of currentColor; arterial red only where active, live, or recording. */
 .icon,
 .state-icon {
   flex: none;
@@ -7,9 +7,44 @@
   stroke: none;
 }
 
-.icon :is(.s1, .s2, .s3, .r1, .r2, .r3),
-.state-icon :is(.s1, .s2, .s3, .r1, .r2, .r3),
-.role-icon :is(.s1, .s2, .s3, .r1, .r2, .r3) {
-  fill: currentColor;
-  stroke: none;
+.icon,
+.state-icon,
+.role-icon {
+  --ic-s1: currentColor;
+  --ic-s2: color-mix(in srgb, currentColor 80%, transparent);
+  --ic-s3: color-mix(in srgb, currentColor 62%, transparent);
+  --ic-r1: var(--ic-s1);
+  --ic-r2: var(--ic-s2);
+  --ic-r3: var(--ic-s3);
+}
+
+:is(.icon, .state-icon, .role-icon) .s1 { fill: var(--ic-s1); stroke: none }
+:is(.icon, .state-icon, .role-icon) .s2 { fill: var(--ic-s2); stroke: none }
+:is(.icon, .state-icon, .role-icon) .s3 { fill: var(--ic-s3); stroke: none }
+:is(.icon, .state-icon, .role-icon) .r1 { fill: var(--ic-r1); stroke: none }
+:is(.icon, .state-icon, .role-icon) .r2 { fill: var(--ic-r2); stroke: none }
+:is(.icon, .state-icon, .role-icon) .r3 { fill: var(--ic-r3); stroke: none }
+
+/* Red only where something is on: current page/tab, recording, or live state. */
+:is([aria-current="page"], .rec, [data-live]) :is(.icon, .state-icon, .role-icon) {
+  --ic-r1: var(--blood);
+  --ic-r2: color-mix(in srgb, var(--blood) 80%, transparent);
+  --ic-r3: color-mix(in srgb, var(--blood) 62%, transparent);
+}
+
+/* In the current tab or menu row, keep silver at var(--text) so the red core shows clearly. */
+:is(.tabbar, .rail) [aria-current="page"] :is(.icon, .state-icon) {
+  --ic-s1: var(--text);
+  --ic-s2: color-mix(in srgb, var(--text) 80%, transparent);
+  --ic-s3: color-mix(in srgb, var(--text) 62%, transparent);
+}
+
+/* On red send/go buttons and gold owner-action items, all facets stay currentColor. */
+:is(.send, .go, [data-look="ask"], [data-state="asking"], [data-state="push?"], [data-state="stuck"], [data-kind="asking"], [data-kind="push"], [data-kind="stuck"], [data-tone="you"], .ask) :is(.icon, .state-icon, .role-icon) {
+  --ic-s1: currentColor;
+  --ic-s2: color-mix(in srgb, currentColor 80%, transparent);
+  --ic-s3: color-mix(in srgb, currentColor 62%, transparent);
+  --ic-r1: var(--ic-s1);
+  --ic-r2: var(--ic-s2);
+  --ic-r3: var(--ic-s3);
 }

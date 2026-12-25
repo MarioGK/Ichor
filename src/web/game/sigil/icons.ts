@@ -280,11 +280,11 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s2", "M10.5 7H13V11.5L16.5 14L15 16L10.5 13Z"],
   ],
 
-  // Repair: split iron plate bridged by twin forged weld clasps (clear open crack in one colour)
+  // Repair: mended split iron plate fused by a diagonal arterial weld seam (no cross look!)
   repair: [
-    ["s1", "M4 3H13.5L9.5 10.5L12 13L7 21H4L2.5 19.5V4.5Z"],
-    ["s3", "M17.5 3H20L21.5 4.5V19.5L20 21H11L15 13.5L12.5 11Z"],
-    ["r1", "M9.5 6.5H17V9H9.5Z M7.5 15H15V17.5H7.5Z"],
+    ["s1", "M5.5 3.5H13.5L9.5 11.5L12 14L7 20.5H4.5L3 19V6Z"],
+    ["s3", "M17 3.5H19.5L21 5V18L18.5 20.5H10.5L14.5 12.5L12 10Z"],
+    ["r1", "M15 2.5L17.5 4L12.5 11.5L15 14L9 21.5L6.5 20L11.5 12.5L9 10Z"],
   ],
 
   // Next: forged right-pointing step arrow with cut shaft (pure cut silver)
