@@ -75,6 +75,8 @@ export type Project = {
   turns?: Record<string, RunTurn>
   /** The repository's logo, found by itself or chosen by the owner. */
   logo?: Logo
+  /** The whole check of the newest version on the main branch, which runs after it is live. */
+  after?: import("./after.ts").After
   /** When the workspace was archived. Nothing runs while this is set. */
   archived?: number
   /** Stable folder slug for this workspace in the God's own folder. */
