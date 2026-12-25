@@ -4,13 +4,14 @@ import { hide } from "../secret.ts"
 import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { Dictation, notifySent, sendVoiceLater, usePendingVoice } from "./dictation.tsx"
 import { holds, useLive } from "./live.ts"
-import { enqueue, makeId, removeQueued, useOutbox, type OutboxItem, type Target } from "./outbox.ts"
+import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
+import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { Tray } from "./tray.tsx"
 import { go, Icon } from "./ui.tsx"
 
 type File_ = AttachFile
-type Box = { text: string; files: File_[]; queued: boolean; note: string }
-export type { Target }
+type Box = { text: string; files: File_[]; re?: DraftReply; queued: boolean; note: string }
+export type { DraftReply, Target }
 
 // One box for each chat. It lives outside of the page, so uploads go on when somebody looks elsewhere.
 const boxes = new Map<string, Box>()
@@ -25,10 +26,11 @@ if (typeof addEventListener === "function") {
 }
 let pendingFocus: { chat: string; atEndOfFirstLine?: boolean } | undefined
 
+const fields = new Map<string, HTMLTextAreaElement>()
 function box(chat: string): Box {
   let b = boxes.get(chat)
   if (!b) {
-    let files: File_[] = [], text = ""
+    let files: File_[] = [], text = "", re: DraftReply | undefined
     try {
       const raw = JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]")
       if (Array.isArray(raw)) {
@@ -45,7 +47,8 @@ function box(chat: string): Box {
       }
     } catch {}
     try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
-    boxes.set(chat, b = { text, files, queued: false, note: "" })
+    try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${chat}`) ?? "null")) } catch {}
+    boxes.set(chat, b = { text, files, re, queued: false, note: "" })
   }
   return b
 }
@@ -61,9 +64,24 @@ function change(chat: string, x: Partial<Box>) {
       else if (!f.ready && !f.error) saved.push({ key: f.key, name: f.name, type: f.type, size: f.size, pending: true })
     }
     if (saved.length) localStorage.setItem(`files ${chat}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${chat}`)
+    if (next.re) localStorage.setItem(`reply ${chat}`, JSON.stringify({ ...next.re, text: hide(next.re.text) }))
+    else localStorage.removeItem(`reply ${chat}`)
   } catch {}
   for (const f of listeners) f()
   if (next.queued && next.files.every(f => f.ready)) sends.get(chat)?.()
+}
+
+/** Sets or clears the chosen reply target for one chat, persisted per chat. */
+export function setReply(chat: string, re: DraftReply | undefined) {
+  change(chat, { re: parseDraftReply(re) })
+}
+
+/** Focuses this chat's writing box synchronously inside a user tap/key gesture (required for iOS keyboard). */
+export function focusComposer(chat: string): boolean {
+  const el = fields.get(chat)
+  if (!el || !document.contains(el)) return false
+  el.focus()
+  return true
 }
 holds.add(() => attachActive() || [...boxes.values()].some(b => b.files.some(f => !f.ready && !f.error)))
 const patch = (chat: string, key: string, x: Partial<File_>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
@@ -177,6 +195,7 @@ export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; on
       const label = m.text || (count === 1 ? (m.files?.[0]?.name ?? "1 attached file") : `${count} attached files`)
       return <li key={m.id} data-wrong={m.wrong ? true : undefined} role="status">
         <div className="outbox-body">
+          {m.re && <OutboxReplyLine re={m.re} />}
           <span className="outbox-text">{label}{m.text && count > 0 ? ` (${count} ${count === 1 ? "file" : "files"})` : ""}</span>
           <small className="outbox-state">{m.wrong ?? (open ? "Sending" : "Waits for the connection")}</small>
         </div>
@@ -248,12 +267,13 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       target,
       text,
       files: media.map(({ id, name, type, size }) => ({ id: id!, name, type, size })),
+      re: now.re,
     })
     if (!res.ok) return change(chat, { queued: false, note: res.note })
     notifySent(chat, text)
     // The previews of the browser end here; a file that comes back shows from the server.
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)
-    change(chat, { text: "", files: [], queued: false, note: "" })
+    change(chat, { text: "", files: [], re: undefined, queued: false, note: "" })
   }
   sends.set(chat, send)
 
@@ -269,8 +289,8 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       const info = m.files?.find(f => f.id === id) ?? live.media.find(x => x.id === id)
       return { key: makeId(), id, name: info?.name ?? "Attached file", type: info?.type ?? "application/octet-stream", size: info?.size ?? 0, ready: true, part: 1 }
     })
-    change(chat, { text: m.text, files, queued: false, note: "" })
-    requestAnimationFrame(() => field.current?.focus())
+    change(chat, { text: m.text, files, re: m.re, queued: false, note: "" })
+    field.current?.focus()
   }
 
   // Files can be pasted and dropped anywhere while the chat is open.
@@ -292,6 +312,13 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       removeEventListener("dragenter", enter); removeEventListener("dragleave", leave); removeEventListener("dragover", over); removeEventListener("drop", dropped)
       removeEventListener("paste", paste); removeEventListener("keydown", slash)
     }
+  }, [chat])
+
+  useLayoutEffect(() => {
+    const t = field.current
+    if (!t) return
+    fields.set(chat, t)
+    return () => { if (fields.get(chat) === t) fields.delete(chat) }
   }, [chat])
 
   useLayoutEffect(() => {
@@ -319,6 +346,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     </ul>}
     <Outbox chat={chat} open={open} onEdit={editQueued} />
     <Tray files={b.files} onDrop={f => drop(chat, f)} onRetry={f => retry(chat, f)} onAttachMarked={file => attachMarked(chat, target(box(chat).text), file)} />
+    {b.re && <ComposerReplyBar re={b.re} onCancel={() => { change(chat, { re: undefined }); field.current?.focus() }} />}
     <div className="write">
       <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? []); e.target.value = "" }} />
       <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
