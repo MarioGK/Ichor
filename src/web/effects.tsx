@@ -4,9 +4,8 @@ import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
-import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
-import { pushToast } from "./game/kit.tsx"
+import { announceQuiet, dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
+import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
 
 export {
@@ -65,12 +64,7 @@ function flushDeliveries(past = false) {
     order("feast", { at: newestEnded })
   }
   const primary = list[0]!
-  // What went live while nobody looked is told in one line. The large picture never covers what one came to read.
-  if (past || reducedMotion()) {
-    pushToast(list.length > 1 ? `${list.length} quests went live: ${list.slice(0, 3).map(d => `#${d.n}`).join(", ")}${list.length > 3 ? " and more" : ""}` : `#${primary.n} ${primary.title} is live`, { tone: "run", ms: 7000 })
-    return
-  }
-  triggerMoment({
+  const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
     questIds: list.map(d => d.id),
@@ -79,7 +73,14 @@ function flushDeliveries(past = false) {
     ended: newestEnded || primary.ended,
     count: list.length,
     delivery: true,
-  })
+  }
+  // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
+  if (past) return
+  if (reducedMotion()) {
+    announceQuiet(wordsFor(detail))
+    return
+  }
+  triggerMoment(detail)
 }
 
 onHello(({ reconnect, feast, delivered, newlyDelivered }) => {

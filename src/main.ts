@@ -20,7 +20,7 @@ import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
-import { lookKey } from "./reply.ts"
+import { lookKey, NEWS_KEY } from "./reply.ts"
 import * as rooms from "./rooms.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
@@ -310,9 +310,45 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
+    let seedNews: number | undefined
+    if (me.owner) {
+      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
+      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
+      if (!hasNews) {
+        let bestFeast: number | undefined
+        for (const u of owners) {
+          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
+        }
+        seedNews = bestFeast ?? at
+      }
+    }
     const feast = Math.max(old?.feast ?? 0, at)
-    if (old && old.feast === feast) return
-    save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
+    if (seedNews === undefined && old && old.feast === feast) return
+    const looked = seedNews !== undefined ? { ...old?.looked, [NEWS_KEY]: seedNews } : old?.looked
+    save(
+      "user",
+      old
+        ? { ...old, feast, ...(looked !== undefined && { looked }) }
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+    )
+  },
+  news(x, me) {
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const old = get("user", me.id)
+    let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
+    for (const u of all("user")) {
+      if (u.role !== "owner" && u.id !== me.id) continue
+      const v = u.looked?.[NEWS_KEY]
+      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    }
+    if (prev !== undefined && at <= prev) return
+    const looked = { ...old?.looked, [NEWS_KEY]: at }
+    save(
+      "user",
+      old
+        ? { ...old, looked }
+        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+    )
   },
   look(x, me) {
     if ((x.project !== undefined) === (x.room !== undefined)) no("Name one workspace or room.")
@@ -335,7 +371,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     const looked: Record<string, number> = {}
     for (const [k, v] of Object.entries(old?.looked ?? {})) {
       if (typeof v !== "number") continue
-      if (k.startsWith("w:") && get("project", k.slice(2))) looked[k] = v
+      if (k === NEWS_KEY) looked[k] = v
+      else if (k.startsWith("w:") && get("project", k.slice(2))) looked[k] = v
       else if (k.startsWith("r:") && get("room", k.slice(2))) looked[k] = v
     }
     looked[key] = next
