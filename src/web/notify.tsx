@@ -35,8 +35,8 @@ const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const SW_VERSION = 2
 
 export const defaultPushPrefs = (owner = true): PushPrefs => ({
-  needs: owner,
-  live: false,
+  needs: true,
+  live: !owner,
   called: true,
   quiet: true,
   from: "22:00",
@@ -61,7 +61,7 @@ export function liveNeeds(
   live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "user" | "settings">,
 ): Need[] {
   if (live.me?.role === "guest") return []
-  const all = openNeeds({
+  return openNeeds({
     quests: live.quest,
     tasks: live.task,
     messages: live.message,
@@ -70,8 +70,6 @@ export function liveNeeds(
     settings: live.settings[0],
     ...(!isOwner(live.me) && { member: live.me?.id }),
   })
-  // Questions and money wait for the owner; a member has what a quest waits for them with.
-  return isOwner(live.me) ? all : all.filter(n => !!n.quest && n.kind !== "question" && n.kind !== "unread")
 }
 
 /** Memoized list of open needs from live documents, computed once per document change. */
@@ -641,36 +639,33 @@ export function NotificationsView({
       </label>
       {s.error && <p className="why" role="alert">{s.error}</p>}
       {s.on && <>
-        {owner ? <>
-          <label className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={s.prefs.needs}
-              onChange={e => onPrefs({ needs: e.target.checked })}
-            />
-            When something needs me
-          </label>
-          <label className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={s.prefs.live}
-              onChange={e => onPrefs({ live: e.target.checked })}
-            />
-            When something is live
-          </label>
-        </> : (
-          <label className="switch">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={s.prefs.called}
-              onChange={e => onPrefs({ called: e.target.checked })}
-            />
-            When somebody calls me by name
-          </label>
-        )}
+        <label className="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={s.prefs.needs}
+            onChange={e => onPrefs({ needs: e.target.checked })}
+          />
+          When something needs me
+        </label>
+        <label className="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={s.prefs.live}
+            onChange={e => onPrefs({ live: e.target.checked })}
+          />
+          {owner ? "When something is live" : "When what I wished for is live"}
+        </label>
+        {!owner && <label className="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={s.prefs.called}
+            onChange={e => onPrefs({ called: e.target.checked })}
+          />
+          When somebody answers me or calls me by name
+        </label>}
         <label className="switch">
           <input
             type="checkbox"

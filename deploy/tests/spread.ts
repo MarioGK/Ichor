@@ -100,6 +100,9 @@ try {
   server("gamma", calm.gamma)
   need(spread.whyHere(store.get("server", "gamma")!) === "It had the most room: 42 of 46 cores and 30 GB were free.", `The reason is not plain: ${spread.whyHere(store.get("server", "gamma")!)}`)
 
+  server("gamma", { ...calm.gamma, load1: 60 })
+  need(spread.whyHere(store.get("server", "gamma")!).startsWith("All servers were busy."), "Without a free core it is said that there was the most room.")
+
   // A server that was lost comes back with a thread whose work goes on elsewhere.
   const asked = () => Bun.file(`${tmp}/asked`).text().catch(() => "")
   const lost = { server: "delta", thread: "old-thread", link: "", model: "m", started: 0 }
