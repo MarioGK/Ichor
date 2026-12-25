@@ -174,7 +174,7 @@ export function EffectsPage() {
         <section><h2>What moves on the pages</h2>
           <ul>{MOTION_FACTS.map(f => <Row key={f.look} picture={<Look look={f.look} on={on === f.look} turn={on === f.look || f.look === "count" ? turn : 0} />} name={f.label} tells={f.tells} where={f.where} on={on === f.look} onPlay={() => motion(f)} />)}</ul>
         </section>
-        <details onToggle={e => setGrown(e.currentTarget.open)}><summary>Pictures that change</summary>{grown && <Grown />}</details>
+        <details onToggle={e => setGrown(e.currentTarget.open)}><summary><Icon name="down" size={16} />Pictures that change</summary>{grown && <Grown />}</details>
       </div>
     </div></div>
   </>
