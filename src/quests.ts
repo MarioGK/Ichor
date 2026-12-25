@@ -586,7 +586,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
     if (q.pushed && q.commit) {
       if (p.live) set({ state: "going", pushed: Date.now(), ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
-      else deliver(p, set({ cleanup: undefined }))
+      else deliver(p, q)
       return
     }
     const tasks = tasksOf(q)
@@ -1620,7 +1620,7 @@ async function finish(q: Kept) {
     rested(cur)
     cur = fresh(cur)
     if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return
-    cur = save("quest", { ...cur, closed: true } as Kept) as Kept
+    cur = save("quest", { ...cur, closed: true, cleanup: undefined } as Kept) as Kept
   }
   const tasks = tasksOf(cur) as KeptTask[]
   const runs = [cur.leader, cur.judge, ...tasks.flatMap(t => [t.run, t.check])].filter((r): r is Run => !!r)

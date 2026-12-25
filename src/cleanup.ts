@@ -19,7 +19,7 @@ export const cleanupTiming = {
 
 /** Whether a quest's next cleanup retry is due now (or it has not been tried yet). */
 export function due(q: Quest, now = Date.now()): boolean {
-  return !q.cleanup?.next || q.cleanup.next <= now
+  return !q.closed || !q.cleanup?.next || q.cleanup.next <= now
 }
 
 const sanitize = (text: string, max = 300) => hide(text.slice(0, max * 2)).replace(/\s+/g, " ").trim().slice(0, max)
