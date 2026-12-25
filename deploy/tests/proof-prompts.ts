@@ -104,8 +104,7 @@ const allPrompts = {
   tester: prompts.party(project, quest, tester, { base: "origin/ichor/q32", branch: "ichor/q32-2", before: [], files: "" }),
   scout: prompts.party(project, quest, scout, { base: "origin/ichor/q32", branch: "ichor/q32-3", before: [], files: "" }),
   repair: prompts.repair(project, quest, repairTask, { base: "origin/ichor/q32", branch: "ichor/q32-4", questBranch: "ichor/q32", needsProof: true }),
-  check: prompts.check(project, quest, builder, { questBranch: "ichor/q32", proofs: formatted }),
-  shortCheck: prompts.shortCheck(project, quest, { commit: "aaaaaaa", files: { shared: ["src/auth.ts"], quest: [], main: [] }, proofs: formatted }),
+  mend: prompts.mend(project, quest, { ...repairTask, why: "$ bun test\nNow: exit 1" }, { questBranch: "ichor/q32", branch: "ichor/q32-1", needsProof: false }),
   redo: prompts.redo("exit 1", "ichor/q32-1", undefined, "", true),
   judge: prompts.judge(project, quest, { tasks: [builder], files: "", proofs: formatted }),
 }
@@ -119,12 +118,11 @@ for (const [name, text] of Object.entries(allPrompts)) {
 // 4. Each prompt asks for proof (and scout asks for file:line or command+output).
 need(allPrompts.leader.includes('"proof":[') && /Ichor runs each command/i.test(allPrompts.leader), "leader must ask for proof")
 need(allPrompts.replan.includes('"proof":[') && /Ichor runs each command/i.test(allPrompts.replan), "replan must ask for proof")
-need(/Ichor runs the proof itself/i.test(allPrompts.builder) && allPrompts.builder.includes("bun test auth.test.ts"), "builder must see Ichor runs proof and commands")
-need(/Ichor runs the proof itself/i.test(allPrompts.tester) && allPrompts.tester.includes("bun test auth.test.ts"), "tester must see Ichor runs proof and commands")
+need(/Ichor will run, once all tasks are together/i.test(allPrompts.builder) && allPrompts.builder.includes("bun test auth.test.ts"), "builder must see Ichor runs proof and commands")
+need(/Ichor will run, once all tasks are together/i.test(allPrompts.tester) && allPrompts.tester.includes("bun test auth.test.ts"), "tester must see Ichor runs proof and commands")
 need(/file:line/i.test(allPrompts.scout) && /command\+output/i.test(allPrompts.scout), "scout must back claims with file:line or command+output")
 need(/before:true/i.test(allPrompts.repair) && /Ichor runs it/i.test(allPrompts.repair), "repair must ask for proof")
-need(allPrompts.check.includes(formatted) && /do not (?:re-)?run/i.test(allPrompts.check), "check must include Ichor proof and not re-run")
-need(allPrompts.shortCheck.includes(formatted) && /do not (?:re-)?run/i.test(allPrompts.shortCheck), "shortCheck must include Ichor proof and not re-run")
+need(/compiled and tested everything once/.test(allPrompts.mend) && allPrompts.mend.includes("Now: exit 1") && /git merge origin\/ichor\/q32/.test(allPrompts.mend), "a repair in the same thread must say what failed and take in the quest first")
 need(/Ichor ran the proof itself/i.test(allPrompts.redo), "redo must say Ichor ran the proof itself")
 
 // 5. Judge prompt holds command, exit codes (now and before), time, output, and asks for "proof":["P1"] on asked.

@@ -3,7 +3,7 @@ import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
 import { pickLevel } from "./model-list.ts"
-import { reserve, run, type Ran } from "./servers.ts"
+import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
@@ -59,7 +59,7 @@ async function ready(s: Server, p: Project) {
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
-    git -C "$d" remote set-url origin "$URL"
+    [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
     [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in *ProjectAlreadyExists*) ;; *) printf '%s\\n' "$out" | head -3 >&2; exit 1 ;; esac`
@@ -80,7 +80,7 @@ export async function refresh(s: Server, p: Project, branch: string | undefined)
     exec 9>"$d.lock"; flock -w 20 9
     w=$(git -C "$d" worktree list --porcelain | awk -v b="branch refs/heads/$BRANCH" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')
     [ -n "$w" ]
-    git -C "$d" remote set-url origin "$URL"
+    [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q origin 9>&-
     git -C "$w" merge-base --is-ancestor "origin/$MAIN" HEAD || git -C "$w" merge -q --ff-only "origin/$MAIN" 9>&-`
   return (await cli(s, script, { ID: p.id, URL: p.url, BRANCH: branch, MAIN: p.branch }, "", 60_000)).ok
@@ -145,7 +145,7 @@ const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
   const message = groupLine(p, x.title) + x.message
   fits(message)
-  const free = reserve(s.id, x.title)
+  const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
     const m = model(x.model)
@@ -225,7 +225,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       if (n < 3) await Bun.sleep(n * 5_000)
     }
     throw new Error(`T3 Code on ${s.id} started nothing: ${why}`)
-  } finally { free() }
+  } finally { free(); begun() }
 }
 
 const at = (r: Pick<Run, "server">) => {
