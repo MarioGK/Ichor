@@ -1,6 +1,6 @@
 /**
- * Pure address helpers for Ichor's in-app agent and changes pages, plus resolving
- * file paths and T3 Code thread links inside agent text into safe Ichor places.
+ * Pure address helpers for Ichor's in-app agent, proof, and changes pages, plus resolving
+ * file paths and external agent links inside agent text into safe Ichor places.
  */
 
 export type PlaceScope = { at: "w" | "r"; id: string }
@@ -9,6 +9,7 @@ export type ParsedPlace =
   | { kind: "agents"; scope: PlaceScope; questId: string }
   | { kind: "agent"; scope: PlaceScope; questId: string; thread: string }
   | { kind: "changes"; scope: PlaceScope; questId: string; view: string; path?: string; line?: number }
+  | { kind: "proof"; scope: PlaceScope; questId: string }
   | { kind: "god"; projectId: string; started: number }
 
 export type ResolvedPlace = {
@@ -57,6 +58,10 @@ export function agentsHref(scope: PlaceScope, questId: string): string {
 
 export function agentHref(scope: PlaceScope, questId: string, thread: string): string {
   return `${questHref(scope, questId)}/agent/${enc(thread)}`
+}
+
+export function proofHref(scope: PlaceScope, questId: string): string {
+  return `${questHref(scope, questId)}/proof`
 }
 
 export function changesHref(
@@ -128,6 +133,10 @@ export function parsePlace(hash: string): ParsedPlace | undefined {
     return { kind: "agents", scope, questId }
   }
 
+  if (sub === "proof" && segs.length === 5) {
+    return { kind: "proof", scope, questId }
+  }
+
   if (sub === "agent" && segs.length === 6) {
     const thread = dec(segs[5]!)
     if (!thread) return undefined
@@ -163,13 +172,19 @@ export function parsePlace(hash: string): ParsedPlace | undefined {
   return undefined
 }
 
-// --- Detecting T3 Code thread links and local/worktree file paths ---
+// --- Detecting external agent links and local/worktree file paths ---
 
 const T3_SCHEME_RE = /^(?:t3|t3code):/i
 const T3_HOST_RE = /(?:^|\.)t3\.codes$/i
 const HTTP_RE = /^https?:\/\//i
 const FILE_SCHEME_RE = /^file:\/\//i
 const ABS_LOCAL_RE = /^\/(?:home|Users|tmp|var|srv|opt|root|workspace|workspaces|mnt|private|abs)\//
+const LOCAL_PATH_HINT_RE = /file:\/\/|(?:^|[\s([`'"<])\/(?:home|Users|tmp|var|srv|opt|root|workspace|workspaces|mnt|private|abs)\/|\/worktrees\//i
+
+/** Fast check for whether free text mentions a local file URI or server/worktree path. */
+export function hasLocalFileRef(text?: string): boolean {
+  return !!text && LOCAL_PATH_HINT_RE.test(text)
+}
 
 export function isT3Link(target: string): boolean {
   const s = target.trim()
@@ -286,7 +301,7 @@ export function shortenLocalPath(rawPath: string): string {
   if (wtMatch) {
     const first = wtMatch[1]!
     const after = wtMatch[2]!
-    // T3 Code nests worktrees as worktrees/<hex-id>/<worktree-folder>/<repo-path>
+    // Nested worktrees look like worktrees/<hex-id>/<worktree-folder>/<repo-path>
     if (/^[0-9a-f]{8,}$/i.test(first)) {
       const slash = after.indexOf("/")
       if (slash > 0 && slash < after.length - 1) return after.slice(slash + 1)
@@ -367,7 +382,7 @@ function isRawAddressLabel(label: string | undefined): boolean {
 
 /**
  * Resolves a link or path found in an agent's text into either an in-Ichor place (`href` + `text`),
- * an allowed external http/https link, or safe plain text (never a dead link, T3 Code link, or javascript:).
+ * an allowed external http/https link, or safe plain text (never a dead link, external agent link, or javascript:).
  */
 export function resolvePlace(
   target: string,
@@ -378,7 +393,7 @@ export function resolvePlace(
   const raw = target.trim()
   if (!raw) return label ? { text: label } : undefined
 
-  // 1. T3 Code thread links -> this quest's agent page if known, else plain text (never a link).
+  // 1. External agent links -> this quest's agent page if known, else plain text (never a link).
   if (isT3Link(raw)) {
     const candidates = extractT3ThreadCandidates(raw)
     const found = lookupThread(candidates, ctx.threads)
@@ -389,7 +404,7 @@ export function resolvePlace(
         text: cleanLabel ?? found.label ?? `Agent ${found.thread}`,
       }
     }
-    const fallback = cleanLabel ?? (candidates[0] ? `thread ${candidates[0]}` : "agent")
+    const fallback = cleanLabel ?? (candidates[0] ? `agent ${candidates[0]}` : "agent")
     return { text: fallback }
   }
 

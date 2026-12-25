@@ -7,6 +7,7 @@ import { MessageBlocks } from "./blocks.tsx"
 import { Composer, Outbox } from "./composer.tsx"
 import { FreshHeadActions, FreshLine } from "./fresh.tsx"
 import { order, useAllTasks, useLive, useRole } from "./live.ts"
+import { godTurnHref } from "./places.ts"
 import { QuestCard, questPath } from "./quest.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { SuggestionCard } from "./suggestion.tsx"
@@ -304,6 +305,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       })}
       {thinking.map(({ p, run }) => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading{run.server ? `, on ${run.server}` : ""}</span>
+        {!guest && run.started ? <a className="agent-open" href={godTurnHref(p.id, run.started)}>Open</a> : null}
       </p>)}
       {typing.length > 0 && <p className="typing" role="status">{typing.join(", ")} {typing.length === 1 ? "is" : "are"} typing</p>}
     </Scroll>
@@ -528,7 +530,10 @@ const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, n
     </div>
     {mine && <p className="meta"><time>{clock(m.at)}</time>{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {!mine && !god && m.note && <p className="meta">{m.habit && <span className="habit-tag">Routine</span>}<Note m={m} projects={projects} quests={quests} room={room} /></p>}
-    {god && quest && <p className="meta"><QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
+    {god && (quest || (!guest && m.turn && m.project)) && <p className="meta">
+      {quest && <QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink>}
+      {!guest && m.turn && m.project ? <a className="agent-open quiet-open" href={godTurnHref(m.project, m.turn)}>Open</a> : null}
+    </p>}
     {god && !guest && !inRoom && !!m.saved?.length && <SavedLine saved={m.saved} />}
   </div>
 })

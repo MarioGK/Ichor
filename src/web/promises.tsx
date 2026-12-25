@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
 import { order, useRole } from "./live.ts"
+import { agentHref, type PlaceScope } from "./places.ts"
 import { Icon } from "./ui.tsx"
 
 /** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
@@ -108,18 +109,19 @@ type LeftGroup = {
   singular: string
   plural: string
   count: number
+  threads: string[]
 }
 
-function threadPhrase(why: string): [string, string] {
+function agentPhrase(why: string): [string, string] {
   if (/still running|background/i.test(why)) return ["still runs something", "still run something"]
   return ["is not settled", "are not settled"]
 }
 
 function worktreePhrase(why: string): [string, string] {
   if (/uncommitted|unpushed|not on origin|\.env|not saved/i.test(why)) return ["is not saved", "are not saved"]
-  if (/outside/i.test(why)) return ["is outside the worktree folder", "are outside the worktree folder"]
+  if (/outside/i.test(why)) return ["is outside the work folder", "are outside the work folder"]
   if (/locked/i.test(why)) return ["is locked", "are locked"]
-  if (/thread is not settled/i.test(why)) return ["waits for its agent", "wait for their agents"]
+  if (/not settled/i.test(why)) return ["waits for its agent", "wait for their agents"]
   return ["was kept", "were kept"]
 }
 
@@ -127,26 +129,28 @@ function summarizeLeft(items: LeftOverItem[]): { groups: LeftGroup[]; detail: st
   const byKey = new Map<string, LeftGroup>()
   const lines: string[] = []
   for (const item of items) {
+    const why = item.why.replace(/\s+/g, " ").trim()
     if (item.kind === "thread") {
-      const [singular, plural] = threadPhrase(item.why)
-      const key = `thread:${item.server}:${singular}`
-      const g = byKey.get(key) ?? { key, kind: "thread", server: item.server, singular, plural, count: 0 }
+      const [singular, plural] = agentPhrase(why)
+      const key = `agent:${item.server}:${singular}`
+      const g = byKey.get(key) ?? { key, kind: "thread", server: item.server, singular, plural, count: 0, threads: [] }
       g.count++
+      if (item.thread) g.threads.push(item.thread)
       byKey.set(key, g)
-      lines.push(`${item.server}: ${item.title ? `${item.title} (${item.thread})` : item.thread} — ${item.why}`)
+      lines.push(`${item.server}: ${item.title ? `${item.title} (${item.thread})` : item.thread} — ${why}`)
     } else if (item.kind === "worktree") {
-      const [singular, plural] = worktreePhrase(item.why)
+      const [singular, plural] = worktreePhrase(why)
       const key = `worktree:${item.server}:${singular}`
-      const g = byKey.get(key) ?? { key, kind: "worktree", server: item.server, singular, plural, count: 0 }
+      const g = byKey.get(key) ?? { key, kind: "worktree", server: item.server, singular, plural, count: 0, threads: [] }
       g.count++
       byKey.set(key, g)
-      lines.push(`${item.server}: ${item.path} — ${item.why}`)
+      lines.push(`${item.server}: ${item.path} — ${why}`)
     } else {
       const key = `server:${item.server}`
-      const g = byKey.get(key) ?? { key, kind: "server", server: item.server, singular: "did not answer", plural: "did not answer", count: 0 }
+      const g = byKey.get(key) ?? { key, kind: "server", server: item.server, singular: "did not answer", plural: "did not answer", count: 0, threads: [] }
       g.count++
       byKey.set(key, g)
-      lines.push(`${item.server}: ${item.why}`)
+      lines.push(`${item.server}: ${why}`)
     }
   }
   return { groups: [...byKey.values()], detail: lines.join("\n") }
@@ -156,20 +160,52 @@ export function hasLeftOver(q: Quest): boolean {
   return (q.state === "delivered" || q.state === "stopped") && !!q.cleaned && !q.cleanup?.next && !!q.cleanup?.left?.length
 }
 
-/** One line for threads or worktrees left behind after cleanup finishes. Shown only to the owner. */
-export function LeftOver({ q }: { q: Quest }) {
+/** One line for agents or work folders left behind after cleanup finishes. Shown only to the owner. */
+export function LeftOver({
+  q,
+  scope,
+  knownThreads,
+}: {
+  q: Quest
+  scope?: PlaceScope
+  knownThreads?: ReadonlySet<string>
+}) {
   const role = useRole()
   if (role === "guest" || !hasLeftOver(q)) return null
+  const effectiveScope: PlaceScope = scope ?? { at: "w", id: q.project }
+  const known = new Set<string>(knownThreads ?? [])
+  if (q.leader?.thread) known.add(q.leader.thread)
+  if (q.judge?.thread) known.add(q.judge.thread)
+  if (q.short?.by?.thread) known.add(q.short.by.thread)
+  for (const a of q.agents ?? []) if (a.thread) known.add(a.thread)
+
   const { groups, detail } = summarizeLeft(q.cleanup!.left)
   return <p className="leftover" data-target="leftover" title={detail}>
     <span className="leftover-tag">Left over:</span>{" "}
     {groups.map((g, i) => {
+      const noun = g.kind === "thread" ? (g.count === 1 ? "agent" : "agents") : (g.count === 1 ? "work folder" : "work folders")
       const text = g.kind === "server"
         ? `server ${g.server} did not answer`
-        : `${g.count} ${g.kind}${g.count === 1 ? "" : "s"} on ${g.server} ${g.count === 1 ? g.singular : g.plural}`
+        : `${g.count} ${noun} on ${g.server} ${g.count === 1 ? g.singular : g.plural}`
+      const matched = g.kind === "thread" ? g.threads.filter(t => known.has(t)) : []
       return <Fragment key={g.key}>
         {i > 0 && ", "}
-        <span>{text}</span>
+        {matched.length === 1 && g.count === 1 ? (
+          <a className="agent-open" href={agentHref(effectiveScope, q.id, matched[0]!)}>{text}</a>
+        ) : matched.length > 0 ? (
+          <span>
+            {text} (
+            {matched.map((th, idx) => (
+              <Fragment key={th}>
+                {idx > 0 && ", "}
+                <a className="agent-open" href={agentHref(effectiveScope, q.id, th)}>Open {idx + 1}</a>
+              </Fragment>
+            ))}
+            )
+          </span>
+        ) : (
+          <span>{text}</span>
+        )}
       </Fragment>
     })}.
   </p>

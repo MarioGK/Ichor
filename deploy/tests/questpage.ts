@@ -1,25 +1,26 @@
 /**
- * SSR checks for the redesigned quest page and tasks checklist:
- * - renders every quest of deploy/made-up.ts: say() sentences, StepLine, MainButton, quiet actions
- * - each task has a plain title, who, state in words, shape mark, data-n anchor, and (when done) one result
- * - raw why, branch, model, commit and thread links appear ONLY inside a closed <details>
+ * SSR checks for the four-tab quest page (Quest, Agents, Changes, Proof) and tasks checklist:
+ * - renders every quest of deploy/made-up.ts: 4 real tabs, say() sentences, StepLine, MainButton, quiet actions
+ * - each task has a plain title, who, state in words, shape mark, data-n anchor, in-Ichor Open/Changes links, and (when done) one result
+ * - raw why, branch, model, and commit appear ONLY inside a closed <details>; commits link into Changes
  * - every kind of new try (fault, merge/task, merge/quest, merge/other, limit, server, answer, repair, check)
  *   shows its plain reason on the checklist row and in the timeline (plain first, raw behind)
  * - every action from the inventory exists in the right state (back, archive restore, Go, Put it live /
  *   Add it to the project, Try again, Resume, Start anyway, model pick + Other models, Change something,
- *   Add something, Pause, Stop, thread links, pictures, leftover links)
+ *   Add something, Pause, Stop, in-Ichor Open links, pictures on Proof, leftover links/text)
  * - Plan is open while waiting for Go ("asking") and folded otherwise
- * - Quest Details is closed at first; no duplicate state word, "x of y done", commit, or Judge evidence
+ * - Quest Details is closed at first; nothing shown twice across Quest, Agents, Changes, Proof
  * - old quests without events render and note that early steps were not written down
  * - "step" events are not listed one by one in the timeline
- * - deep-link targets open the matching closed Details
+ * - all jump targets open the right tab and place
+ * - `place` resolves file/worktree paths and quest agent links in built, look, evidence, summary and reasons
  */
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, type Cause } from "../../src/history.ts"
 import { again, partialNote, say, taskSay, usual, usualWords } from "../../src/status.ts"
 import type { Happened, MergeFrom, Project, Quest, Room, Task } from "../../src/types.ts"
-import { QuestPageView, type QuestPageViewProps } from "../../src/web/questpage.tsx"
+import { QuestPageView, synthQuestAgents, tabForTarget, type QuestPageViewProps } from "../../src/web/questpage.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -111,6 +112,8 @@ function renderPage(q: Quest | undefined, over: Partial<QuestPageViewProps> = {}
     backShort: "Board",
     now: NOW,
     tell: noopTell,
+    agents: q ? synthQuestAgents(q, qTasks) : [],
+    loadTaskCount: null,
     ...over,
   }))
 }
@@ -122,11 +125,17 @@ for (const q of quests) {
   const tag = `questpage[${q.id}]`
   const html = renderPage(q)
 
-  // Title, number, Leader sigil, back button
+  // Title, number, Leader sigil, back button, and 4 real tabs in order (Quest, Agents, Changes, Proof)
   need(hasText(html, q.title), `${tag}: missing quest title`)
   need(html.includes(`Quest ${q.n}`), `${tag}: missing Quest ${q.n}`)
   need(html.includes('class="face"'), `${tag}: missing Leader sigil anchor .face`)
   need(html.includes("Back to the quest board"), `${tag}: missing back button`)
+  need(html.includes('role="tablist"') && html.includes('role="tabpanel"'), `${tag}: missing real ARIA tablist/tabpanel`)
+  const iQ = html.indexOf('data-tab="quest"')
+  const iA = html.indexOf('data-tab="agents"')
+  const iC = html.indexOf('data-tab="changes"')
+  const iP = html.indexOf('data-tab="proof"')
+  need(iQ > 0 && iA > iQ && iC > iA && iP > iC, `${tag}: tabs out of order (Quest, Agents, Changes, Proof)`)
 
   // Sentences of say(): now, next, you
   need(hasText(html, st.now), `${tag}: missing say().now: ${st.now}`)
@@ -165,10 +174,11 @@ for (const q of quests) {
     need(hasText(html, q.why), `${tag}: raw q.why missing from Details`)
   }
 
-  // Commit must ONLY appear inside closed Details (and only once!)
+  // Commit must ONLY appear inside closed Details (once) and link into Changes
   if (q.commit) {
     need(!visible.includes(q.commit) && !visible.includes(q.commit.slice(0, 7)), `${tag}: commit leaked outside closed Details`)
     need(countMatches(html, new RegExp(q.commit, "g")) === 1, `${tag}: commit must appear exactly once inside Details`)
+    need(html.includes(`href="#w/${project.id}/quest/${q.id}/changes/quest"`), `${tag}: quest commit must link to Changes view`)
   }
 
   // External T3 Code thread links and mentions must NOT appear anywhere in the rendered page
@@ -368,10 +378,21 @@ for (const q of quests) {
     need(!html.includes(`https://t3.example.invalid/builder-${s.n}`), `retry task ${s.n}: external builder link must not be rendered`)
     need(!html.includes(`https://t3.example.invalid/check-${s.n}`), `retry task ${s.n}: external check link must not be rendered`)
     need(html.includes(`component-${s.n}-with-a-very-long-filename.tsx`), `retry task ${s.n}: file missing inside Details`)
-    need(html.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text missing inside Details`)
+    need(html.includes(`href="#w/${project.id}/quest/${retryQuest.id}/changes/commit-deadbeef0000000000000000000000000000000${s.n}"`), `retry task ${s.n}: commit must link to that commit in Changes`)
+    need(visible.includes(`href="#w/${project.id}/quest/${retryQuest.id}/agent/th-r-${s.n}"`), `retry task ${s.n}: missing in-Ichor Open link for builder`)
+    need(visible.includes(`href="#w/${project.id}/quest/${retryQuest.id}/agent/th-rc-${s.n}"`) && visible.includes("Open the check"), `retry task ${s.n}: missing in-Ichor Open the check link`)
+    need(visible.includes(`href="#w/${project.id}/quest/${retryQuest.id}/changes/task-${s.n}"`), `retry task ${s.n}: missing Changes link`)
+    need(visible.includes(`href="#w/${project.id}/quest/${retryQuest.id}/changes/open-${s.n}"`) && visible.includes("Not saved yet"), `retry task ${s.n}: running builder missing Not saved yet link`)
     need(html.includes(`Full technical summary for task ${s.n}.`), `retry task ${s.n}: full summary missing inside Details`)
     need(html.includes(`Detailed brief for task ${s.n}.`), `retry task ${s.n}: brief missing inside Details`)
     need(html.includes(`Checks pass for task ${s.n}.`), `retry task ${s.n}: done_means missing inside Details`)
+  }
+
+  // Helper checks live on the Proof tab (not duplicated on Quest tab)
+  const retryProofHtml = renderPage(retryQuest, { tasks: retryTasks, target: "proof" })
+  for (const s of retrySpecs) {
+    need(retryProofHtml.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text missing on Proof tab`)
+    need(!html.includes(`Helper verified unit checks for task ${s.n}.`), `retry task ${s.n}: checked text must not duplicate on Quest tab`)
   }
 
   // Timeline must NOT list "step" events one by one, and MUST show plain reason before raw reason
@@ -480,13 +501,15 @@ for (const q of quests) {
   const askNoUsual = renderPage(byKey.asking, { usualMap: {} })
   need(!askNoUsual.includes("usually "), "quest page must stay silent when usual() is empty")
 
-  // push?: Put it live (live) / Add it to the project (no live), Change something, Stop, Judge evidence ONCE
+  // push?: Put it live (live) / Add it to the project (no live), Change something, Stop, Judge evidence ONCE on Proof tab
   const pushLive = renderPage(byKey.push_ask)
   need(pushLive.includes(">Put it live<"), "push? (live): missing Put it live")
   need(pushLive.includes(">Change something<") && pushLive.includes(">Stop<"), "push?: missing Change something / Stop")
   const evText = byKey.push_ask!.evidence![0]!
-  need(countMatches(pushLive, new RegExp(evText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) === 1,
-    "Judge evidence must appear exactly once, never in two places")
+  need(!pushLive.includes(evText), "Judge evidence must live on Proof tab, not duplicated on Quest tab")
+  const pushProof = renderPage(byKey.push_ask, { target: "proof" })
+  need(countMatches(pushProof, new RegExp(evText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) === 1,
+    "Judge evidence must appear exactly once on Proof tab")
 
   const noLiveProject: Project = { ...project, live: undefined }
   const pushNoLive = renderPage(byKey.push_ask, { project: noLiveProject })
@@ -530,6 +553,7 @@ for (const q of quests) {
   // delivered with look, shots, leftover, learned, hardness, words, media
   const richDelivered: Quest = {
     ...byKey.delivered!,
+    leader: { server: "north", thread: "th-left-known", link: "", model: "atelier/quill:high", started: NOW - 40 * 60_000, ended: NOW - 35 * 60_000 },
     words: ["Make collapsed sections stay closed on reload.", "Also remember across tabs."],
     shots: [{ id: "shot-1", what: "Collapsed sections in light mode", by: "judge" }],
     evidence: ["Reloaded page and confirmed collapsed state persisted."],
@@ -539,22 +563,41 @@ for (const q of quests) {
     cleanup: {
       tries: 2,
       at: NOW - 5 * 60_000,
-      left: [{ kind: "thread", server: "north", thread: "th-left-1", title: "Leftover task", link: "https://t3.example.invalid/left", why: "still running" }],
+      left: [
+        { kind: "thread", server: "north", thread: "th-left-known", title: "Known leftover", link: "https://t3.example.invalid/left", why: "still running" },
+        { kind: "thread", server: "south", thread: "th-left-unknown", title: "Unknown leftover", why: "not settled" },
+        { kind: "worktree", server: "west", path: "/tmp/wt", why: "outside worktree folder" },
+      ],
     },
   }
   const delivHtml = renderPage(richDelivered)
   const delivVisible = stripClosedDetails(delivHtml, "rich-delivered")
   need(hasText(delivVisible, richDelivered.built!), "delivered: missing What was built in hero")
   need(hasText(delivVisible, richDelivered.look!), "delivered: missing Where to look (Quest.look) in hero")
-  need(delivVisible.includes("Collapsed sections in light mode"), "delivered: missing proof pictures in hero")
+  need(!delivHtml.includes("Collapsed sections in light mode"), "delivered: proof pictures live on Proof tab, not duplicated on Quest tab")
+  need(delivVisible.includes("1 picture") && delivVisible.includes("Proof"), "delivered: Quest quick line missing Proof count")
   need(delivVisible.includes("Make collapsed sections stay closed on reload."), "delivered: missing owner's own words")
   need(!delivVisible.includes("Left over:"), "delivered: LeftOver must be inside closed Details")
-  need(delivHtml.includes("Left over:") && delivHtml.includes("1 thread on north still runs something") && !delivHtml.includes("https://t3.example.invalid/left") && !/T3 Code/i.test(delivHtml), "delivered: LeftOver missing or leaked T3 Code link inside Details")
+  need(
+    delivHtml.includes("Left over:")
+    && delivHtml.includes(`href="#w/${project.id}/quest/${richDelivered.id}/agent/th-left-known"`)
+    && delivHtml.includes("1 agent on north still runs something")
+    && delivHtml.includes("1 agent on south is not settled")
+    && !delivHtml.includes("th-left-unknown\"")
+    && delivHtml.includes("1 work folder on west is outside the work folder")
+    && !delivHtml.includes("https://t3.example.invalid/left")
+    && !/T3 Code/i.test(delivHtml),
+    "delivered: LeftOver wording or known/unknown agent linking broken",
+  )
   need(delivHtml.includes("Always verify storage access in try/catch.") && delivHtml.includes("Safe storage"), "delivered: What was learned missing inside Details")
   need(delivHtml.includes("Steady (3/5)"), "delivered: Hardness missing inside Details")
-  need(countMatches(delivHtml, /Reloaded page and confirmed collapsed state persisted\./g) === 1, "delivered: Judge evidence must appear once")
-  need(countMatches(delivHtml, /Collapsed sections in light mode/g) >= 1 && !delivHtml.slice(delivHtml.indexOf('data-target="details"')).includes("Collapsed sections in light mode"),
-    "delivered: pictures must appear in hero and not duplicated in Details")
+
+  const delivProofHtml = renderPage(richDelivered, { target: "proof" })
+  need(countMatches(delivProofHtml, /Reloaded page and confirmed collapsed state persisted\./g) === 1, "delivered Proof: Judge evidence must appear once")
+  need(delivProofHtml.includes("Collapsed sections in light mode"), "delivered Proof: missing proof pictures")
+
+  const delivAgentsHtml = renderPage(richDelivered, { target: "agents" })
+  need(delivAgentsHtml.includes('data-tab="agents" aria-selected="true"') && delivAgentsHtml.includes("th-left-known"), "delivered Agents: missing agent list entry")
 
   // Archived workspace: locked banner + Bring it back, no quest orders
   const archivedHtml = renderPage(byKey.asking, { locked: true })
@@ -582,8 +625,26 @@ for (const q of quests) {
   need(legHtml.includes("Quest posted") && legHtml.includes("Delivered"), "legacy quest: missing reconstructed timeline items")
 }
 
-// 5. Deep-link targets open the matching closed Details.
+// 5. Deep-link targets open the right tab and matching Details.
 {
+  // Tab routing for every jump target
+  need(tabForTarget("task/q-working-4", byKey.working_tasks) === "quest", "task target -> quest tab")
+  need(tabForTarget("plan", byKey.working_tasks) === "quest", "plan target -> quest tab")
+  need(tabForTarget("way", byKey.working_tasks) === "quest", "way target -> quest tab")
+  need(tabForTarget("party", byKey.working_tasks) === "quest", "party target -> quest tab")
+  need(tabForTarget("commit", byKey.working_tasks) === "quest", "commit target -> quest tab")
+  need(tabForTarget("timeline", byKey.working_tasks) === "quest", "timeline target -> quest tab")
+  need(tabForTarget("threads", byKey.working_tasks) === "agents", "threads target -> agents tab")
+  need(tabForTarget("agents", byKey.working_tasks) === "agents", "agents target -> agents tab")
+  need(tabForTarget("changes", byKey.working_tasks) === "changes", "changes target -> changes tab")
+  need(tabForTarget("changes/task-2/src%2Fapp.ts?line=10", byKey.working_tasks) === "changes", "changes path target -> changes tab")
+  need(tabForTarget("evidence", byKey.push_ask) === "proof", "evidence target -> proof tab")
+  need(tabForTarget("rounds", byKey.push_ask) === "proof", "rounds target -> proof tab")
+  need(tabForTarget("shots", byKey.push_ask) === "proof", "shots target -> proof tab")
+  need(tabForTarget("later", byKey.push_ask) === "proof", "later target -> proof tab")
+  need(tabForTarget("result", byKey.push_ask, true) === "proof", "result with evidence/rounds -> proof tab")
+  need(tabForTarget("result", byKey.posted, false) === "quest", "result without evidence/rounds -> quest tab")
+
   const tTargetHtml = renderPage(byKey.working_tasks, { target: "task/q-working-4" })
   need(tTargetHtml.includes('data-target="task:q-working-4"') && /data-target="task:q-working-4"[\s\S]*?<details class="task-details" open="">/.test(tTargetHtml),
     "target task/q-working-4 must open task 4's Details")
@@ -592,6 +653,18 @@ for (const q of quests) {
   need(/<details class="qp-section qp-fold qp-details" data-target="details" open="">/.test(dTargetHtml),
     "target timeline must open quest-level Details")
 
+  const cTargetHtml = renderPage(byKey.delivered, { target: "commit" })
+  need(/<details class="qp-section qp-fold qp-details" data-target="details" open="">/.test(cTargetHtml) && cTargetHtml.includes('data-target="commit"'),
+    "target commit must open quest-level Details with commit block")
+
+  const thTargetHtml = renderPage(byKey.working_tasks, { target: "threads" })
+  need(thTargetHtml.includes('data-tab="agents" aria-selected="true"') && thTargetHtml.includes('data-target="threads"'),
+    "target threads must open Agents tab")
+
+  const evTargetHtml = renderPage(byKey.push_ask, { target: "evidence" })
+  need(evTargetHtml.includes('data-tab="proof" aria-selected="true"') && evTargetHtml.includes('data-target="evidence"'),
+    "target evidence must open Proof tab")
+
   const pTargetHtml = renderPage(byKey.delivered, {
     q: { ...byKey.delivered!, plan: { summary: "Saved plan.", assumed: [], risks: [], tests: [] } },
     target: "plan",
@@ -599,7 +672,7 @@ for (const q of quests) {
   need(/<details class="qp-section qp-fold" data-target="plan" open="">/.test(pTargetHtml),
     "target plan must open folded Plan")
 
-  // 6. Open "later" findings appear inside closed Details with one "Make a quest of it" button on delivered/going quests,
+  // 6. Open "later" findings appear on Proof tab with one "Make a quest of it" button on delivered/going quests,
   //    and switch to a link once laterQuest is set.
   const withLater: Quest = {
     ...byKey.delivered!,
@@ -609,32 +682,45 @@ for (const q of quests) {
       { n: 3, text: "Align secondary icon by 1px on mobile", weight: "later", rounds: [2], open: true },
     ],
   }
-  const laterHtml = renderPage(withLater)
-  const laterVisible = stripClosedDetails(laterHtml, "with-later")
-  need(!laterVisible.includes("Align secondary icon by 1px on mobile") && !laterVisible.includes("Make a quest of it"),
-    "later findings and Make a quest of it must stay inside closed Details")
+  const questTabLater = renderPage(withLater)
+  need(!questTabLater.includes("Align secondary icon by 1px on mobile") && !questTabLater.includes("Make a quest of it"),
+    "later findings must live on Proof tab, not duplicated on Quest tab")
+
+  const laterHtml = renderPage(withLater, { target: "later" })
+  need(laterHtml.includes('data-tab="proof" aria-selected="true"'), "target later must open Proof tab")
   need(laterHtml.includes("Small things left") && laterHtml.includes("Align secondary icon by 1px on mobile") && laterHtml.includes(">Make a quest of it<"),
-    "delivered quest with open later finding must show Small things left and Make a quest of it inside Details")
+    "delivered quest with open later finding must show Small things left and Make a quest of it on Proof tab")
   need(!laterHtml.includes("Closed later nit") && !laterHtml.includes("Repaired must bug"),
     "closed findings must not appear under Small things left")
 
   const goingWithLater: Quest = { ...withLater, state: "going" }
-  need(renderPage(goingWithLater).includes(">Make a quest of it<"), "going quest with open later finding must show Make a quest of it")
+  need(renderPage(goingWithLater, { target: "proof" }).includes(">Make a quest of it<"), "going quest with open later finding must show Make a quest of it")
 
   const workingWithLater: Quest = { ...withLater, state: "working" }
-  const workingLaterHtml = renderPage(workingWithLater)
+  const workingLaterHtml = renderPage(workingWithLater, { target: "proof" })
   need(workingLaterHtml.includes("Align secondary icon by 1px on mobile") && !workingLaterHtml.includes(">Make a quest of it<"),
     "working quest must not show Make a quest of it button yet")
 
   const madeQuest: Quest = { ...byKey.posted!, id: "q-made-later", n: 88, title: "Small things left from quest 1" }
   const withLaterMade: Quest = { ...withLater, laterQuest: 88 }
-  const madeHtml = renderPage(withLaterMade, { laterQuest: madeQuest })
+  const madeHtml = renderPage(withLaterMade, { laterQuest: madeQuest, target: "proof" })
   need(!madeHtml.includes(">Make a quest of it<") && madeHtml.includes("Quest 88") && madeHtml.includes(`#w/${project.id}/quest/q-made-later`),
     "quest with laterQuest must hide Make a quest of it and link to the new quest")
 
-  const laterTargetHtml = renderPage(withLater, { target: "later" })
-  need(/<details class="qp-section qp-fold qp-details" data-target="details" open="">/.test(laterTargetHtml),
-    "target later must open quest-level Details")
+  // 7. `place` resolves file:///... and /home/.../worktrees/... in built, look, evidence, summary and reasons.
+  const placeQuest: Quest = {
+    ...byKey.delivered!,
+    built: "Updated [app.tsx](file:///home/dev/.t3/worktrees/abcdef12/wt/src/web/app.tsx#L12) and /home/dev/other/unchanged.ts.",
+    look: "Check /home/dev/.t3/worktrees/abcdef12/wt/src/web/questpage.tsx:5.",
+    evidence: ["Verified file:///home/dev/.t3/worktrees/abcdef12/wt/src/web/app.tsx"],
+  }
+  const changed = ["src/web/app.tsx", "src/web/questpage.tsx"]
+  const placeQuestHtml = renderPage(placeQuest, { changedFiles: changed })
+  need(placeQuestHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fapp.tsx?line=12"`), "place in built did not link changed file with line")
+  need(placeQuestHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fquestpage.tsx?line=5"`), "place in look did not link changed file with line")
+  need(!placeQuestHtml.includes("file:///home/dev") && !placeQuestHtml.includes("/home/dev/.t3/worktrees"), "place leaked raw file:// or worktree path")
+  const placeProofHtml = renderPage(placeQuest, { changedFiles: changed, target: "proof" })
+  need(placeProofHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fapp.tsx"`), "place in evidence did not link changed file")
 }
 
-console.log(`All quest page checks passed (${quests.length} made-up quests, all retry causes/from, all actions, legacy quest, deep-link targets).`)
+console.log(`All quest page checks passed (${quests.length} made-up quests, 4 tabs, all retry causes/from, all actions, legacy quest, deep-link targets, place).`)
