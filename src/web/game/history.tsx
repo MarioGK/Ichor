@@ -697,35 +697,22 @@ function TimeSplitChart({
     <div className="ghist-split-wrap">
       {/* Stacked proportional SVG bar */}
       <div className="ghist-stack-bar" role="img" aria-label={`Time distribution across last ${split.sampleCount} finished quests`}>
-        {split.slices.map(s => {
-          const avg = s.totalMinutes / Math.max(1, split.sampleCount)
-          const tipText = s.beforeMedian !== null
-            ? `${Math.round(s.pct)}% of total time (usually ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} before).`
-            : `${Math.round(s.pct)}% of total time (${fmtDuration(avg)} average per quest).`
-          return (
-            <span key={s.part} className="ghist-stack-slot" style={{ flex: `${Math.max(s.pct, 2.5)} 1 0%` }}>
-              <Tip text={tipText} title={partLabel(s.part)}>
-                <button
-                  type="button"
-                  className="ghist-stack-seg"
-                  data-part={s.part}
-                  aria-label={`${partLabel(s.part)}: ${Math.round(s.pct)}%`}
-                >
-                  {s.part !== "unknown" && (
-                    <svg width="100%" height="100%" aria-hidden="true">
-                      <rect width="100%" height="100%" fill={`url(#${prefix}-${s.part})`} />
-                    </svg>
-                  )}
-                </button>
-              </Tip>
+        {split.slices.map(s => (
+          <span key={s.part} className="ghist-stack-slot" style={{ flex: `${Math.max(s.pct, 2.5)} 1 0%` }}>
+            <span className="ghist-stack-seg" data-part={s.part} title={`${partLabel(s.part)}: ${Math.round(s.pct)}%`}>
+              {s.part !== "unknown" && (
+                <svg width="100%" height="100%" aria-hidden="true">
+                  <rect width="100%" height="100%" fill={`url(#${prefix}-${s.part})`} />
+                </svg>
+              )}
             </span>
-          )
-        })}
+          </span>
+        ))}
       </div>
 
       {/* Ranked phase rows */}
       <ul className="ghist-phase-list">
-        {split.slices.slice(0, 6).map(s => {
+        {split.slices.map(s => {
           const avg = s.totalMinutes / Math.max(1, split.sampleCount)
           const tip = s.beforeMedian !== null
             ? `Usually ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} in the earlier group.`

@@ -386,6 +386,7 @@
 }
 
 .ghist-stack-seg {
+  display: block;
   position: relative;
   width: 100%;
   min-width: 0;
@@ -395,7 +396,6 @@
   border-radius: 2px;
   border: 1px solid var(--seam-2);
   overflow: hidden;
-  cursor: pointer;
 }
 
 .ghist-stack-seg svg {

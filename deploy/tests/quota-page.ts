@@ -111,7 +111,7 @@ const baseProps = {
 
 // 1. Rail: Quota stands between Servers and Settings for owner, and is missing for a guest.
 {
-  const ownerHtml = renderToStaticMarkup(createElement(Rail, { route: { at: "home", id: "", view: "", quest: "" } }))
+  const ownerHtml = renderToStaticMarkup(createElement(Rail, { route: { name: "home", at: "home", id: "", view: "", quest: "", matched: true } }))
   const iServers = ownerHtml.indexOf(">Servers<")
   const iQuota = ownerHtml.indexOf(">Quota<")
   const iSettings = ownerHtml.indexOf(">Settings<")
@@ -145,7 +145,7 @@ const baseProps = {
         useRole: () => "guest",
       }));
       const { Rail } = await import(${JSON.stringify(join(ROOT, "src/web/game/menu.tsx"))});
-      const html = renderToStaticMarkup(createElement(Rail, { route: { at: "home", id: "", view: "", quest: "" } }));
+      const html = renderToStaticMarkup(createElement(Rail, { route: { name: "home", at: "home", id: "", view: "", quest: "", matched: true } }));
       if (html.includes("Quota")) { console.error("Guest Rail rendered Quota!"); process.exit(1); }
       if (!html.includes("Settings")) { console.error("Guest Rail missing Settings!"); process.exit(1); }
       if (html.includes("Servers")) { console.error("Guest Rail rendered Servers!"); process.exit(1); }
