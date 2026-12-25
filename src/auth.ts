@@ -15,7 +15,7 @@ export const https = origin.startsWith("https://")
 // Only ASCII letters change: some other letters have an ASCII one as their small form and would make two addresses equal.
 const lower = (s: string) => s.trim().replace(/[A-Z]/g, c => c.toLowerCase())
 const ownerEmail = lower(process.env.ICHOR_OWNER ?? "")
-const isOwnerEmail = (email: string) => ownerEmail.includes("@") && lower(email) === ownerEmail
+export const isOwnerEmail = (email: string) => ownerEmail.includes("@") && lower(email) === ownerEmail
 
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 export const token = () => randomBytes(32).toString("base64url")

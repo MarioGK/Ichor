@@ -1,6 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
+import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
 import * as add from "./add.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { care, careNow, undo } from "./care.ts"
@@ -105,6 +106,7 @@ function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>>
   if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no list of tiers.")
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [one(k, TIERS), each(x)]))
 }
+const email = (v: unknown) => match(String(v ?? "").trim().toLowerCase(), /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/, "That is no email address.")
 const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
 const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
 const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
@@ -293,9 +295,17 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
     if (opt(x.revoke, flag)) return rooms.revoke(room.id)
     return { invite: { room: room.id, url: `${origin || local}/join/${rooms.invite(room.id)}` } }
   },
-  "room.add"(x, me) { rooms.expect(me, id(x.id), match(String(x.email ?? "").trim().toLowerCase(), /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/, "That is no email address.")) },
+  "room.add"(x, me) { rooms.expect(me, id(x.id), email(x.email)) },
   "room.unadd"(x, me) { rooms.unexpect(me, id(x.id), String(x.email ?? "").trim().toLowerCase()) },
   "room.kick"(x, me) { rooms.kick(me, id(x.id), id(x.user)) },
+  "people.add"(x) { invitePerson(workspace(x.project).id, email(x.email)) },
+  "people.unadd"(x) { uninvitePerson(workspace(x.project).id, email(x.email)) },
+  "people.remove"(x) {
+    const p = workspace(x.project), user = id(x.user)
+    // Until rooms are gone, a room of this God would still show them its chat.
+    for (const r of all("room")) if (r.gods.includes(p.id)) rooms.kick(OWNER, r.id, user)
+    removePerson(p.id, user)
+  },
   typing(x, me) { rooms.typing(me, id(x.room)) },
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
@@ -550,7 +560,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/live") {
     const me = session(r)
     if (!me) return new Response("Sign in first.", { status: 401 })
-    if (!me.owner && !rooms.roomsOf(me.id).length) return new Response("You are in no room of this Ichor.", { status: 403 })
+    if (!me.owner && !rooms.roomsOf(me.id).length && !godsOf(me).length) return new Response("You are in no room of this Ichor.", { status: 403 })
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
     return s.upgrade(r, { data: { me } }) ? undefined : new Response("This is for the page.", { status: 400 })
@@ -738,6 +748,7 @@ process.on("SIGINT", stop)
 
 await openStore()
 checkOwner()
+movePeople()
 await push.start()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })

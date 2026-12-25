@@ -1,6 +1,7 @@
 /** Rooms, and who sees what: every socket gets only what its user may see. Invitations, presence and room messages. */
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a guest's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
+import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
 import { snippet } from "./reply.ts"
@@ -29,7 +30,7 @@ export function mine(me: Me, id: string): Room {
 export type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string> }
 export function scope(me: Me): Scope {
   const rooms = roomsOf(me.id)
-  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set(rooms.flatMap(r => r.gods)), members: new Set(rooms.flatMap(r => r.members)) }
+  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set([...rooms.flatMap(r => r.gods), ...access.godsOf({ id: me.id, owner: false }).map(p => p.id)]), members: new Set(rooms.flatMap(r => r.members)) }
 }
 
 /** What a guest gets of a document: undefined for nothing. Every field is named, so a new one stays unseen. */
@@ -264,6 +265,8 @@ export function remove(id: string, user: string) {
   save("room", { ...room, members: room.members.filter(m => m !== user) })
   typed.delete(`${id} ${user}`)
   here(id)
+  // Until rooms are gone: whom the owner takes out of a room is out of its God too, unless another room still has both.
+  for (const g of room.gods) if (get("project", g) && !roomsOf(user).some(r => r.gods.includes(g))) access.removePerson(g, user)
 }
 
 // --- Invitations: for one room, for seven days, and only their hash is stored ---
@@ -286,9 +289,10 @@ export function invited(t: string | undefined) {
 }
 /** Rooms that expect this address. It has to be one that TerraScale has checked: whoever has it gets in. */
 const expecting = (email: string) => email ? all("room").filter(r => !r.archived && r.expected?.includes(email)) : []
-export const admits = (user: string, t?: string, email = "") => !!invited(t) || roomsOf(user).length > 0 || expecting(email).length > 0
+export const admits = (user: string, t?: string, email = "") => !!invited(t) || roomsOf(user).length > 0 || expecting(email).length > 0 || access.admits(user, email)
 /** Somebody whom the owner let in by address has signed in. */
 export function arrive(user: string, email: string) {
+  access.arrive(user, email)
   for (const room of expecting(email)) {
     const left = room.expected!.filter(e => e !== email)
     add(save("room", { ...room, expected: left.length ? left : undefined }) as Room, user)
