@@ -3,10 +3,12 @@
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { db, sha, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
+import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
+import { isStateLine } from "./status.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { Change, Docs, Kind, LogoFile, Message, Room } from "./types.ts"
+import type { Change, Docs, Kind, LogoFile, Message, ReplyRef, Room } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace or room. The rest comes when it is asked for. */
 const PAGE = 300
@@ -40,12 +42,14 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
       return s.rooms.has(id) ? { id, name, owner, members, gods, at, ...(lines && { fresh: lines }) } as Room : undefined
     }
     case "message": {
-      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks } = doc as Docs["message"]
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks } as Message : undefined
+      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = doc as Docs["message"]
+      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks, ...(re && { re }) } as Message : undefined
     }
     case "user": {
-      const { id, name, email, role, at, seen, feast } = doc as Docs["user"]
-      return s.members.has(id) ? { id, name, role, at, seen, email: id === s.me.id ? email : "", ...(id === s.me.id && feast !== undefined && { feast }) } as Docs["user"] : undefined
+      const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
+      return s.members.has(id)
+        ? { id, name, role, at, seen, email: id === s.me.id ? email : "", ...(id === s.me.id && feast !== undefined && { feast }), ...(id === s.me.id && looked !== undefined && { looked }) } as Docs["user"]
+        : undefined
     }
     case "quest": {
       const { id, n, project, room, title, state, plan, built, at, ended } = doc as Docs["quest"]
@@ -114,25 +118,35 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
 }
 
 /** The page before: of a workspace or room for the owner, of one of their own rooms for a guest, and then only what a guest may see.
- *  When `to` names a message to reach, brings everything from a little before it up to `before`, without a gap, at most 5,000. */
-export function older(me: Me, x: { project?: string; room?: string }, before: number, to?: string) {
+ *  When `to` names a message to reach, brings everything from a little before it up to `before`, without a gap, at most 5,000.
+ *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
+export function older(me: Me, x: { project?: string; room?: string }, before: number, to?: string, since?: number) {
   const take = (f: (m: Message) => boolean) => {
-    if (!to) return all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
+    if (!to && since === undefined) return all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-PAGE)
     const list = all("message").filter(f).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
-    const hit = list.findIndex(m => m.id === to)
+    if (to) {
+      const hit = list.findIndex(m => m.id === to)
+      if (hit < 0) return []
+      const start = Math.max(0, hit - REACH_BEFORE)
+      const cut = list.findIndex(m => m.at > before)
+      const upTo = cut < 0 ? list.length : cut
+      const end = Math.max(upTo, Math.min(list.length, hit + 1))
+      return list.slice(start, Math.min(end, start + REACH_MAX))
+    }
+    const hit = list.findIndex(m => m.at > since!)
     if (hit < 0) return []
     const start = Math.max(0, hit - REACH_BEFORE)
     const cut = list.findIndex(m => m.at > before)
     const upTo = cut < 0 ? list.length : cut
-    const end = Math.max(upTo, Math.min(list.length, hit + 1))
-    return list.slice(start, Math.min(end, start + REACH_MAX))
+    if (start >= upTo) return []
+    return list.slice(Math.max(start, upTo - REACH_MAX), upTo)
   }
   if (me.owner) {
     if (x.room !== undefined) {
       const room = mine(me, x.room).id
       return take(m => m.room === room)
     }
-    return take(m => m.project === x.project)
+    return take(since !== undefined ? m => m.project === x.project && !m.room : m => m.project === x.project)
   }
   const room = mine(me, x.room ?? "").id, s = scope(me)
   return take(m => m.room === room).flatMap(m => (guest(s, "message", m) as Message | undefined) ?? [])
@@ -291,24 +305,76 @@ export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@$
 /** First 12 digits of the page's id and 12 hex digits hashed from both, so each God gets its own tag. */
 const derived = (id: string, project: string) => id.slice(0, 12) + sha(`${id}:${project}`).slice(0, 12)
 
-/** A message in a room. A God hears it when it is named, or when it is the only one there. Others are talk among people. */
-export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[] }) {
+export type ReplyInput = { message: string; quest?: undefined } | { quest: string; message?: undefined }
+/** Same sentence for missing and out-of-scope reply targets so nobody can probe. */
+export const BAD_REPLY = "What you replied to is not here."
+
+/** Looks up the reply target within the chat's scope and builds the server-trusted snapshot. */
+export function resolveReply(input: ReplyInput | undefined, x: { project?: string; room?: string }): ReplyRef | undefined {
+  if (!input) return undefined
+  if (input.message !== undefined) {
+    const m = get("message", input.message)
+    if (!m) throw new Error(BAD_REPLY)
+    if (x.room !== undefined ? m.room !== x.room : m.project !== x.project || !!m.room) throw new Error(BAD_REPLY)
+    let questId: string | undefined
+    if (isStateLine(m) && m.quest) {
+      const q = get("quest", m.quest)
+      if (!q || (x.room !== undefined ? q.room === x.room : q.project === x.project)) questId = m.quest
+    }
+    return {
+      message: m.id,
+      ...(questId && { quest: questId }),
+      ...(m.project && { project: m.project }),
+      from: m.from,
+      ...(m.by && { by: m.by }),
+      text: snippet(m.text),
+      ...(m.media?.length && { files: m.media.length }),
+    }
+  }
+  const q = get("quest", input.quest!)
+  if (!q) throw new Error(BAD_REPLY)
+  if (x.room !== undefined ? q.room !== x.room : q.project !== x.project) throw new Error(BAD_REPLY)
+  const qMedia = x.room !== undefined ? (q.media ?? []).filter(id => get("media", id)?.room === x.room) : (q.media ?? [])
+  return {
+    quest: q.id,
+    project: q.project,
+    from: "quest",
+    text: snippet(q.title),
+    ...(qMedia.length && { files: qMedia.length }),
+  }
+}
+
+/** A message in a room. A God hears it when it is named, or when it is the only one there. Replies route to the quest's or message's God. */
+export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[]; re?: ReplyInput }) {
   const old = x.id ? get("message", x.id) : undefined
   if (old && !me.owner && old.by === me.id && old.room === x.room) return
   let room = mine(me, x.room)
   if (old) return
   if (room.archived) throw new Error("This room is archived. Bring it back first.")
   if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
+  const re = resolveReply(x.re, { room: room.id })
   const text = hide(x.text).trim().slice(0, 20_000)
   // The others have to know who spoke.
   if (me.owner) room = add(room, me.id)
   const gods = room.gods.flatMap(id => { const p = get("project", id); return p && !p.archived ? [p] : [] })
   const named = gods.filter(p => names(text, p.name))
-  const asked = named.length ? named : gods.length === 1 ? gods : []
+  let asked: typeof gods
+  if (re?.quest) {
+    const qProject = re.project ?? get("quest", re.quest)?.project
+    const questGod = qProject ? gods.find(p => p.id === qProject) : undefined
+    asked = questGod
+      ? [questGod, ...named.filter(p => p.id !== questGod.id)]
+      : named.length ? named : gods.length === 1 ? gods : []
+  } else if (re?.from === "god" && !named.length) {
+    const reGod = re.project ? gods.find(p => p.id === re.project) : undefined
+    asked = reGod ? [reGod] : gods.length === 1 ? gods : []
+  } else {
+    asked = named.length ? named : gods.length === 1 ? gods : []
+  }
   const media = x.media.length ? x.media : undefined
   if (asked.length) {
     // Derived ids go first and the page's own id last, so a resend after a crash completes what is missing.
-    for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media })
-    wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media })
-  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, at: Math.max(Date.now(), room.fresh?.at(-1)?.at ?? 0) })
+    for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media, re })
+    wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media, re })
+  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, ...(re && { re }), at: Math.max(Date.now(), room.fresh?.at(-1)?.at ?? 0) })
 }
