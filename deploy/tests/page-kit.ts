@@ -322,14 +322,45 @@ try {
       await new Promise(r => setTimeout(r, 250));
       const played = v.currentTime > 0.05;
       v.pause();
+      await new Promise(r => requestAnimationFrame(() => r(undefined)));
       const c = document.createElement("canvas");
       c.width = v.videoWidth; c.height = v.videoHeight;
-      const ctx = c.getContext("2d");
+      const ctx = c.getContext("2d", { willReadFrequently: true });
       const sampleAt = async (t) => {
+        if (Math.abs(v.currentTime - t) < 0.02) {
+          await new Promise((ok, fail) => {
+            v.onseeked = ok; v.onerror = () => fail(new Error("seek failed"));
+            v.currentTime = t === 0 ? 0.5 : 0;
+          });
+        }
+        const frameReady = typeof v.requestVideoFrameCallback === "function"
+          ? new Promise((ok) => {
+              let done = false;
+              let handle = 0;
+              const timer = setTimeout(() => {
+                if (done) return;
+                done = true;
+                v.cancelVideoFrameCallback?.(handle);
+                ok(undefined);
+              }, 1500);
+              const onFrame = (_now, meta) => {
+                if (done) return;
+                if (Math.abs(meta.mediaTime - t) <= 0.15) {
+                  done = true;
+                  clearTimeout(timer);
+                  ok(undefined);
+                } else {
+                  handle = v.requestVideoFrameCallback(onFrame);
+                }
+              };
+              handle = v.requestVideoFrameCallback(onFrame);
+            })
+          : Promise.resolve();
         await new Promise((ok, fail) => {
           v.onseeked = ok; v.onerror = () => fail(new Error("seek failed"));
           v.currentTime = t;
         });
+        await frameReady;
         ctx.drawImage(v, 0, 0);
         const px = (x, y) => [...ctx.getImageData(x, y, 1, 1).data.slice(0, 3)];
         return { bg: px(10, 10), dialog: px(560, 210) };
@@ -349,9 +380,9 @@ try {
     need(Math.abs(mp4.duration - talkSpec.length!) < 0.2, `talk.mp4 duration mismatch: ${mp4.duration}`)
     need(mp4.played, "talk.mp4 did not advance while playing in Chromium")
     const diff = (a: number[], b: number[]) => Math.abs(a[0]! - b[0]!) + Math.abs(a[1]! - b[1]!) + Math.abs(a[2]! - b[2]!)
-    need(diff(mp4.s1Bg, mp4.s2Bg) > 200, "talk.mp4 cut at 2.0s not visible")
+    need(diff(mp4.s1Bg, mp4.s2Bg) > 200, `talk.mp4 cut at 2.0s not visible: ${JSON.stringify(mp4)}`)
     need(diff(mp4.s2Bg, mp4.s3Bg) < 30 && diff(mp4.s2Dialog, mp4.s3Dialog) > 120, `talk.mp4 localized dialog change at 2.6s not visible: ${JSON.stringify(mp4)}`)
-    need(diff(mp4.s3Bg, mp4.s4Bg) > 200, "talk.mp4 cut at 9.0s not visible")
+    need(diff(mp4.s3Bg, mp4.s4Bg) > 200, `talk.mp4 cut at 9.0s not visible: ${JSON.stringify(mp4)}`)
 
     // talk.webm & silent.mp4 metadata + silent has no decoded audio
     const webm = await page.eval<{ w: number; h: number; duration: number }>(`(async () => {
