@@ -291,6 +291,10 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const idxAtlas = menuHtml.indexOf("Atlas Search Engine")
   need(idxLantern > 0 && idxAtlas > 0 && idxLantern < idxAtlas, "God needing owner (Lantern) must appear above quiet/running-only God (Atlas)")
   need(menuHtml.includes("need you"), "Menu must show truthful needs-you sentence")
+  // Money blocks no quest: only the one rule knows it, and the menu says it at Servers.
+  const broke = { ...live, settings: [{ ...live.settings[0]!, rent_state: { at: NOW, balance_usd: 0, day_usd: 0, month_usd: 0, why: "Balance is too low for a new server.", owner: true, since: NOW } }] }
+  const brokeHtml = renderToStaticMarkup(createElement(Menu, { route: { at: "home", id: "", view: "", quest: "" }, live: { ...broke, server: [] }, tasks, now: NOW }))
+  need(/mn-foot-meta" data-tone="you">Needs you</.test(brokeHtml), "Menu must show at Servers that money needs the owner")
   const idxServers = menuHtml.indexOf(">Servers<")
   const idxQuota = menuHtml.indexOf(">Quota<")
   const idxSettings = menuHtml.indexOf(">Settings<")
@@ -341,7 +345,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(guestBar.includes('data-cols="3"'), "Guest phone bar must have 3 tabs")
   need(!guestBar.includes("Servers"), "Guest phone bar must not include Servers")
 
-  // 2d. World: map of citadels, compact needs on top, Choose model main button (not Pause), beings strip, relics for live today
+  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, relics for live today
   await loadAllBeings()
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
@@ -357,7 +361,13 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(idxAgents > 0 && idxLiveToday > 0, "World must show Agents at work and Live today")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
   need(worldHtml.includes("Faster offline draft recovery"), "World must show quest that went live today as relic")
-  need(worldHtml.includes("Choose model"), "Choose-model quest with all limits hit must offer 'Choose model' as primary button, never 'Pause'")
+  // All allowed models at their limit: nothing to choose, so it does not ask the owner. One free model: it does.
+  const noneFree = live.quest.find(q => q.id === "q-working-wants-none")!
+  const oneFree = live.quest.find(q => q.id === "q-working-wants")!
+  const forge = (q: Quest) => projectGodGlance(live.project.find(p => p.id === q.project)!, live, tasks, NOW)
+  need(!forge(noneFree).you.some(g => g.id === noneFree.id), "A quest with every model at its limit must not need the owner")
+  need([...forge(noneFree).waiting, ...forge(noneFree).running].find(g => g.id === noneFree.id)?.state === "Waiting", "A quest with every model at its limit must say Waiting, never Choose model")
+  need(forge(oneFree).you.some(g => g.id === oneFree.id), "A quest with a free model must need the owner")
   need(!/\bJudge\b|\bJudging\b/.test(worldHtml), "World must say Angel, never Judge/Judging")
 
   // 2e. Servers: one line of numbers without stat boxes, single away fault (no quadruple banner), beings on machines, human-word orders

@@ -2066,3 +2066,10 @@ button.gk-stat:focus-visible {
   color: var(--dim);
 }
 .gk-later > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center }
+
+/* Icons have one colour. On red they are white in both themes, on gold as dark as the words beside them. */
+.gk-btn[data-kind="main"] img.gk-art-img { filter: brightness(0) invert(1) }
+.gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) }
+@media (prefers-color-scheme: light) {
+  .gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) invert(1) }
+}

@@ -149,12 +149,12 @@ const ALL_STATES: readonly QuestState[] = [
   const qWork = byKey.working_tasks!
   const sWork = say(qWork, tasks, { ask: true, live: true, title: titleOf, now: NOW })
   eq(sWork.now, "3 of 5 tasks are done, 2 are being built.", "working 3 of 5 now")
-  eq(sWork.next, "Then a Judge tries the whole.", "working 3 of 5 next")
+  eq(sWork.next, "Then the Angel tries the whole.", "working 3 of 5 next")
   eq(sWork.you, "You have nothing to do.", "working 3 of 5 you")
   eq(sWork.needs, false, "working needs")
   eq(sWork.group, "run", "working group")
   eq(sWork.act, undefined, "working act")
-  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then a Judge tries the whole.", "working line")
+  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then the Angel tries the whole.", "working line")
 
   // Asking
   const sAsk = say(byKey.asking!, tasks, { ask: true, live: true, title: titleOf, now: NOW })
@@ -185,8 +185,26 @@ const ALL_STATES: readonly QuestState[] = [
   eq(sWants.act?.text, "foundry/anvil:high", "wants picks first model without until")
 
   const sWantsNone = say(byKey.working_wants_none_free!, tasks, { now: NOW })
-  eq(sWantsNone.needs, true, "wants none-free still needs")
+  eq(sWantsNone.needs, false, "wants none-free waits on its own")
+  eq(sWantsNone.group, "wait", "wants none-free group is wait")
   eq(sWantsNone.act, undefined, "wants none-free has no button")
+
+  // Owner wait (openWait cause "owner" without wants) needs the owner in group "you" with a plain sentence
+  const ownerWaitQ: Quest = {
+    ...byKey.working_wait_room!,
+    id: "q-working-owner-wait",
+    why: "No model is chosen for the party. Choose one in the settings of the workspace.",
+    events: [
+      { at: NOW - 10 * 60_000, what: "posted" },
+      { at: NOW - 5 * 60_000, what: "waits", cause: "owner", why: "No model is chosen for the party." },
+    ],
+  }
+  const sOwnerWait = say(ownerWaitQ, tasks, { now: NOW })
+  checkStatus(sOwnerWait, "working_owner_wait")
+  eq(sOwnerWait.needs, true, "owner wait needs")
+  eq(sOwnerWait.group, "you", "owner wait group")
+  eq(needsYou(ownerWaitQ), true, "needsYou owner wait")
+  need(!sOwnerWait.now.includes(ownerWaitQ.why!), "owner wait must not leak raw q.why")
 
   // q.behind uses one plain line without title and offers Start anyway
   const sBehind = say(byKey.working_behind!, tasks, { title: titleOf, now: NOW })
@@ -248,7 +266,7 @@ const ALL_STATES: readonly QuestState[] = [
 
   // Repairing after Judge vs joining with other work
   const sRepair = say(byKey.working_repair_judge!, tasks, { now: NOW })
-  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Judge"), `repair after Judge now wrong: ${sRepair.now}`)
+  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Angel"), `repair after Angel now wrong: ${sRepair.now}`)
   const sJoin = say(byKey.working_joining!, tasks, { now: NOW })
   need(sJoin.now.toLowerCase().includes("join"), `joining now wrong: ${sJoin.now}`)
 
@@ -351,8 +369,10 @@ const ALL_STATES: readonly QuestState[] = [
   eq(needsYou(byKey.push_ask!), true, "needsYou push?")
   eq(needsYou(byKey.stuck_error!), true, "needsYou stuck")
   eq(needsYou(byKey.working_wants!), true, "needsYou wants")
+  eq(needsYou(byKey.working_wants_none_free!), false, "needsYou wants all limited")
   eq(needsYou(byKey.working_tasks!), false, "needsYou working")
   eq(needsYou(byKey.paused_working!), false, "needsYou paused")
+  eq(needsYou({ state: "paused", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on paused")
   eq(needsYou({ state: "delivered", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on delivered")
   eq(needsYou({ state: "stopped", wants: byKey.working_wants!.wants }), false, "needsYou ignores wants on stopped")
 
@@ -539,7 +559,7 @@ const ALL_STATES: readonly QuestState[] = [
   ]
   const st = steps(q, ts, m(32))
   eq(st.map(s => s.step).join(","), "plan,build,check,judge,live", "steps order")
-  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Judge,Live", "steps labels")
+  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Angel,Live", "steps labels")
   eq(st.every(s => s.state === "done"), true, "delivered steps all done")
   eq(st[0]!.ms, 5 * M, "plan ms = 5m")
   eq(st[1]!.ms, 10 * M, "build union ms = 10m (overlapping runs counted once)")

@@ -11,7 +11,7 @@ import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, res
 import { apartBlockers, cleanNonIgnored, conflictPair, decideLine, type ConflictRecord, type LineQuest } from "./line.ts"
 import { read } from "./media.ts"
 import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
-import { pictures } from "./proof.ts"
+import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
@@ -334,7 +334,7 @@ export function deliveryMessage(
 }
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
-export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string; media?: string[] } = {}) {
+export function tellChat(id: string, project: string, text: string, x: { room?: string; quest?: string; asks?: boolean; about?: string; media?: string[] } = {}) {
   if (get("message", id)) return
   const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
   save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
@@ -427,7 +427,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const m = pick(p, tier, { wanted: x.model, instead: x.instead })
   if ("wait" in m) return m
   const s = place(p, quest)
-  if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }) }
+  if ("full" in s) return { wait: s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
@@ -440,7 +440,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     return r
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
-    spent(m.model)
+    spent(m.model, message(e))
     const next = pick(p, tier, { wanted: x.model, instead: x.instead })
     return "wait" in next ? next : { wait: `The model ${m.model} has reached its limit.`, cause: "limit" }
   }
@@ -452,7 +452,7 @@ const sameWants = (a: Quest["wants"], b: Quest["wants"]) =>
     && a.models.every((x, i) => x.model === b.models[i]?.model && x.until === b.models[i]?.until))
 const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w.wants)
 
-const SKIP_CHECK = "Nobody else checked it: the Judge tries exactly this next."
+const SKIP_CHECK = "Nobody else checked it: the Angel tries exactly this next."
 
 /** Whether a helper check should run on `t` before merging into the quest branch. */
 function needsCheck(q: Quest, t: Task, tasks = tasksOf(q)): boolean {
@@ -512,6 +512,14 @@ function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
 // --- Git ---
 // Git helpers live in src/git.ts and are re-exported above.
 
+const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
+
+/** A Git wait gets cause "owner" when the error is about rights or sign-in; other Git errors stay "git". */
+export function gitWait(err: string): Wait {
+  const owner = GIT_AUTH.test(err)
+  return { wait: `Git waits: ${err}`, cause: owner ? "owner" : "git", ...(owner && { owner: true }) }
+}
+
 // --- Posting and steering ---
 
 export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; room?: string; by?: string; hero?: string; notes?: string[]; fault?: string }): Quest {
@@ -539,7 +547,7 @@ function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_mean
 
 function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; prove?: Prove[] } = {}): KeptTask {
   return addTask(q, {
-    title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the judge found"),
+    title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the Angel found"),
     brief: problems.map(p => `- ${p}`).join("\n"),
     role: "repair",
     done_means: "Each of these is fixed and the checks pass.",
@@ -1107,7 +1115,7 @@ function describeTried(tasks: Task[]) {
 function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
   void settle(r)
   if (limitHit(l)) {
-    spent(r.model)
+    spent(r.model, `${l.why ?? ""} ${l.text}`)
     const why = `The model ${r.model} has reached its limit.`
     return move(q, { [tier]: undefined, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
   }
@@ -1423,7 +1431,7 @@ async function planning(p: Project, q: Kept) {
       ? `git rev-parse -q --verify "refs/remotes/origin/$B" >/dev/null || git push -q origin "refs/remotes/origin/$MAIN:refs/heads/$B"`
       : `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/$B"`, { B })
     if (get("project", p.id)?.archived) return
-    if (!made.ready) return wait(q, { wait: `Git waits: ${made.err}`, cause: "git" })
+    if (!made.ready) return wait(q, gitWait(made.err))
     if (!made.ok) throw new Error(`The branch of the quest could not be made: ${made.err}`)
     let hero = q.hero ? get("leader", q.hero) : undefined
     if (!hero) {
@@ -1535,7 +1543,7 @@ else
   echo @conflict
 fi`, { B })
   if (get("project", p.id)?.archived) return "stop"
-  if (!m.ready) { wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }); return "stop" }
+  if (!m.ready) { wait(fresh(q), gitWait(m.err)); return "stop" }
   const now = fresh(q)
   if (!now || now.state !== "working") return "stop"
   const clearMoved = now.moved?.at === movedAt ? { moved: undefined } : {}
@@ -1611,7 +1619,7 @@ fi`, { B })
     move(now, { merges, ...clearMoved }, back)
     return "done"
   }
-  if (!m.ok) { wait(now, { wait: `Git waits: ${m.err}`, cause: "git" }); return "stop" }
+  if (!m.ok) { wait(now, gitWait(m.err)); return "stop" }
   return "done"
 }
 
@@ -1626,7 +1634,7 @@ async function working(p: Project, q: Kept) {
       stepEvent(q, "branch")
       const r = await git(p, `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/$B"`, { B: branchOf(q) })
       if (get("project", p.id)?.archived) return
-      if (!r.ready) return wait(q, { wait: `Git waits: ${r.err}`, cause: "git" })
+      if (!r.ready) return wait(q, gitWait(r.err))
       if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
       const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, moved: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
@@ -1698,14 +1706,13 @@ function readShots(x: unknown): { file: string; what: string }[] | undefined {
   return out.length ? out : undefined
 }
 
-/** Takes pictures named by a builder/repair/tester into q.shots (up to 3 per task, 5 across all builders, 8 total). Never throws. */
+/** Takes pictures named by a builder/repair/tester into q.shots, as many as taskRoom() allows. Never throws. */
 async function takeShots(q: Quest, p: Project, t: KeptTask) {
   if (!t.shots?.length || !t.run) return
   const before = fresh(q)
   if (!before) return
   const existing = before.shots ?? []
-  if (existing.some(s => s.by === "builder" && s.n === t.n)) return
-  const room = Math.min(3, 5 - existing.filter(s => s.by === "builder").length, 8 - existing.length)
+  const room = taskRoom(existing, t.n)
   if (room <= 0) return
   const taken = await Promise.race([
     pictures(t.run, p.id, t.shots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
@@ -1715,8 +1722,7 @@ async function takeShots(q: Quest, p: Project, t: KeptTask) {
   const now = fresh(q)
   if (!now) return
   const cur = now.shots ?? []
-  if (cur.some(s => s.by === "builder" && s.n === t.n)) return
-  const left = Math.min(3, 5 - cur.filter(s => s.by === "builder").length, 8 - cur.length)
+  const left = taskRoom(cur, t.n)
   if (left <= 0) return
   const added = taken.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "builder" as const, n: t.n }))
   save("quest", { ...now, shots: [...cur, ...added] })
@@ -1856,7 +1862,7 @@ if [ "$rc" -eq 1 ] && [[ "\${parts[0]:-}" =~ ^[0-9a-f]{40,64}$ ]]; then
   fi
 fi`, { COMMIT: commit, B })
     if (get("project", p.id)?.archived) return
-    if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+    if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
     const ahead = /^@ahead (.*)$/m.exec(m.out)
     if (ahead) noteAhead(q, ahead[1] ?? "")
     const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
@@ -1900,13 +1906,13 @@ git push -q origin "HEAD:refs/heads/$B"
 git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`,
     { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title })
   if (get("project", p.id)?.archived) return
-  if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+  if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
   const ahead = /^@ahead (.*)$/m.exec(m.out)
   if (ahead) noteAhead(q, ahead[1] ?? "")
   const now = get("task", t.id) as KeptTask | undefined, qs = fresh(q)?.state
   if (!now || now.state !== "running" || now.commit !== t.commit || now.checked !== t.checked || (qs !== "working" && qs !== "paused")) return
   if (/^@conflict$/m.test(m.out)) return taskMergeConflict(p, fresh(q) ?? q, now, B, m.out)
-  if (!m.ok) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" }, t.id)
+  if (!m.ok) return wait(fresh(q), gitWait(m.err), t.id)
   await takeShots(q, p, now)
   const after = get("task", t.id) as KeptTask | undefined
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit || after.checked !== t.checked) return
@@ -2074,7 +2080,7 @@ async function taskStep(questId: string, id: string) {
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
       const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
-      if (!pk.ready) return wait(fresh(q), { wait: `Git waits: ${pk.err}`, cause: "git" }, id)
+      if (!pk.ready) return wait(fresh(q), gitWait(pk.err), id)
       if (!pk.ok) throw new Error(`Parked work could not be picked up: ${pk.err}`)
       if (/^@from /m.test(pk.out)) {
         base = `origin/${parkedBranch}`
@@ -2118,7 +2124,7 @@ async function taskStep(questId: string, id: string) {
     void settle(doneCheck)
     // A limit or a lost server counts for nobody.
     if (limitHit(l)) {
-      spent(cr.model)
+      spent(cr.model, `${l.why ?? ""} ${l.text}`)
       save("task", { ...now, check: undefined } as KeptTask)
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "limit", why: `The model ${cr.model} has reached its limit.` })
       const nq = fresh(q)
@@ -2138,7 +2144,7 @@ async function taskStep(questId: string, id: string) {
       const checkTries = (now.checkTries ?? 0) + 1
       record(q, { what: "lost", who: "check", n: now.n, server: doneCheck.server, model: doneCheck.model, cause: "answer", why: l.why ?? (clean(l.text, 300) || "The helper gave no usable answer.") })
       if (checkTries < CHECK_TRIES) return void save("task", { ...now, check: undefined, checkTries } as KeptTask)
-      const checked = "Nobody else checked it (the helper gave no usable answer); the Judge still tries the whole."
+      const checked = "Nobody else checked it (the helper gave no usable answer); the Angel still tries the whole."
       const updated = save("task", { ...now, check: doneCheck, checked, checkTries } as KeptTask) as KeptTask
       return mergeAndFinish(p, q, updated, B)
     }
@@ -2185,7 +2191,7 @@ async function taskStep(questId: string, id: string) {
   if (l.state === "busy") return void (l.link && l.link !== r.link && save("task", { ...now, run: { ...now.run!, link: l.link } }))
   const done = over(r, l.link)
   if (limitHit(l)) {
-    spent(r.model)
+    spent(r.model, `${l.why ?? ""} ${l.text}`)
     const s = serverOf(r)
     if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
@@ -2251,7 +2257,7 @@ else
     echo "@qhead $h"
   fi
 fi`, { T: r.branch ?? "", B, MUST: now.role === "tester" ? "" : "1" })
-  if (!res.ready) return wait(fresh(q), { wait: `Git waits: ${res.err}`, cause: "git" }, id)
+  if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   // Written into while git resolved the branch: its next answer counts.
   if (!current()) return
   if (!res.ok) return again(res.err, "fault")
@@ -2426,7 +2432,7 @@ async function shortCheck(p: Project, q: Kept) {
   const done = over(r, l.link)
   void settle(done)
   if (limitHit(l)) {
-    spent(r.model)
+    spent(r.model, `${l.why ?? ""} ${l.text}`)
     const why = `The model ${r.model} has reached its limit.`
     return void move(now, { judge: undefined, why }, { what: "lost", who: "judge", server: done.server, model: done.model, cause: "limit", why })
   }
@@ -2437,7 +2443,7 @@ async function shortCheck(p: Project, q: Kept) {
     const why = l.why ?? (clean(l.text, 300) || "The short check gave no usable answer.")
     const lost: Event = { what: "lost", who: "judge", server: done.server, model: done.model, cause: "answer", why }
     if (tries < CHECK_TRIES) move(now, { judge: undefined, short: { ...now.short, tries }, why }, lost)
-    else move(now, { judge: undefined, short: undefined, tries: 0, why: "The short check gave two unusable answers, so the Judge tries it again." }, lost)
+    else move(now, { judge: undefined, short: undefined, tries: 0, why: "The short check gave two unusable answers, so the Angel tries it again." }, lost)
     return
   }
   if (a.passed) {
@@ -2464,7 +2470,7 @@ async function onMainMoved(p: Project, q: Kept) {
   const by = q.short?.by ?? q.judge
   const checks = q.short?.checks ?? 0
   if (checks >= SHORT_CHECKS) {
-    const why = `${p.branch} moved on ${SHORT_CHECKS} times after the Judge, so it is judged once more.`
+    const why = `${p.branch} moved on ${SHORT_CHECKS} times after the Angel, so the Angel tries it once more.`
     return void move(q, { state: "judging", judge: undefined, short: undefined, why }, ...closeWait(q), { what: "again", who: "judge", cause: "merge", from: mainFrom(q), why })
   }
   const B = branchOf(q)
@@ -2485,7 +2491,7 @@ git diff --name-only "$base" "$X" | sed 's/^/@quest /'
 git diff --name-only "$base" "origin/$MAIN" | sed 's/^/@main /'
 echo "@head $head"`, { X, B })
   if (get("project", p.id)?.archived) return
-  if (!m.ready) return wait(fresh(q), { wait: `Git waits: ${m.err}`, cause: "git" })
+  if (!m.ready) return wait(fresh(q), gitWait(m.err))
   const now = fresh(q)
   if (!now || now.state !== "pushing" || now.commit !== X) return
   const from = mainFrom(now)
@@ -2497,7 +2503,7 @@ echo "@head $head"`, { X, B })
   }
   const head = /^@head ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
   if (!m.ok || !head) {
-    const why = `${p.branch} moved on, so it is judged once more.`
+    const why = `${p.branch} moved on, so the Angel tries it once more.`
     return void move(now, { state: "judging", judge: undefined, short: undefined, why }, ...closeWait(now), { what: "again", who: "judge", cause: "merge", from, why })
   }
   const questFiles = parseFiles(m.out, "@quest ")
@@ -2533,7 +2539,7 @@ if ! git merge -q --no-edit "origin/$MAIN" >/dev/null 2>&1; then
 fi
 git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { B })
       if (get("project", p.id)?.archived) return
-      if (!m.ready) return wait(cur, { wait: `Git waits: ${m.err}`, cause: "git" })
+      if (!m.ready) return wait(cur, gitWait(m.err))
       if (/^@conflict$/m.test(m.out)) {
         const latest = fresh(cur) ?? cur
         const files = parseFiles(m.out)
@@ -2578,19 +2584,19 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     ? t3.answer<{ passed?: unknown; built?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
     : undefined
   const evidence = texts(a?.evidence, 20, 500)
-  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
+  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
   const gone = readGone(a.gone)
   let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   if (!applied.musts.length && !a.passed && !rawFindings.length) {
-    rawFindings = [{ text: "The judge did not say why.", weight: "must" }]
+    rawFindings = [{ text: "The Angel did not say why.", weight: "must" }]
     applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   }
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
   const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
   if (!applied.musts.length) {
-    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The judge gave no verdict with proof")
-    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The judge gave no usable check of what was asked")
+    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
   const judge = over(r, l.link)
   if (applied.musts.length) {
@@ -2609,7 +2615,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const judgeShots = readShots(a.shots)
   let takenShots: { id: string; what: string }[] = []
   if (judgeShots?.length) {
-    const room = 8 - (fresh(now)?.shots ?? []).length
+    const room = angelRoom(fresh(now)?.shots ?? [])
     if (room > 0) {
       takenShots = await Promise.race([
         pictures(judge, p.id, judgeShots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
@@ -2621,7 +2627,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   const after = fresh(now)
   if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
   const existingShots = after.shots ?? []
-  const left = 8 - existingShots.length
+  const left = angelRoom(existingShots)
   const addedShots = left > 0 ? takenShots.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "judge" as const })) : []
   const shots = addedShots.length ? [...existingShots, ...addedShots] : undefined
   const built = clean(a.built, 600) || builtFrom(tasksOf(after))
@@ -3042,7 +3048,7 @@ git push -q origin "$COMMIT:refs/heads/$MAIN" && exit 0
 git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || echo @moved
 exit 9`, { COMMIT: q.commit })
   if (get("project", p.id)?.archived) return
-  if (!r.ready) return wait(q, { wait: `Git waits: ${r.err}`, cause: "git" })
+  if (!r.ready) return wait(q, gitWait(r.err))
   if (!r.ok && /^@moved$/m.test(r.out)) return onMainMoved(p, q)
   if (!r.ok) return stuck(q, `It could not be pushed: ${r.err}`, "send")
   // It is on the main branch, whatever was pressed meanwhile.

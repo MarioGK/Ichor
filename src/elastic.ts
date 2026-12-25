@@ -76,20 +76,54 @@ function count(now = Date.now()) {
   ledger.at = now
 }
 
+export type Spent = { why: string; owner: boolean }
+
+/** Checks whether adding `more` USD crosses the month limit (owner needed) or day limit (resets tomorrow). */
+export function rentLimit(x: { day: number; month: number; more: number; day_usd: number; month_usd: number }): Spent | undefined {
+  if (x.month + x.more >= x.month_usd) return { why: `The limit for this month (${x.month_usd} USD) is used up.`, owner: true }
+  if (x.day + x.more >= x.day_usd) return { why: `The limit for one day (${x.day_usd} USD) is used up.`, owner: false }
+}
+
+/** Decides `rent_state.why` and `rent_state.owner` (true only for missing key, past due, low balance, or month limit). */
+export function rentStatus(x: {
+  hasKey: boolean
+  rentOn: boolean
+  halted?: boolean
+  spent?: Spent
+  barred?: Spent
+  pastDue?: boolean
+  missing?: string
+  problem?: string
+}): { why?: string; owner: boolean } {
+  if (!x.hasKey) return { why: "The key of Agent 37 is missing (AGENT37_KEY), so no machine is rented.", owner: true }
+  if (x.halted) return { why: "Everything is stopped until you say go.", owner: false }
+  if (x.spent) return x.spent
+  if (x.pastDue) return { why: "The account at Agent 37 is past due.", owner: true }
+  if (x.rentOn && x.missing) return { why: x.missing, owner: true }
+  if (x.rentOn && x.barred) return x.barred
+  return { why: x.problem, owner: false }
+}
+
 /** Why the limits do not allow these machines to be awake for some minutes more. */
-function over(instances: string[], minutes: number): string | undefined {
+function over(instances: string[], minutes: number): Spent | undefined {
   const more = instances.reduce((sum, id) => sum + price(id, false) * minutes * 60_000, 0)
-  if (ledger.day + more >= rent().day_usd) return `The limit for one day (${rent().day_usd} USD) is used up.`
-  if (ledger.month + more >= rent().month_usd) return `The limit for this month (${rent().month_usd} USD) is used up.`
+  return rentLimit({ day: ledger.day, month: ledger.month, more, day_usd: rent().day_usd, month_usd: rent().month_usd })
 }
 
 let wallet: a37.Billing | undefined
 /** Why no machine may be woken or made: the limits, or the wallet. `instance` is "" for a new one. */
-async function barred(instance: string): Promise<string | undefined> {
-  wallet = await a37.billing()
+function checkBarred(instance: string, b: a37.Billing): Spent | undefined {
   const limit = over([...machines().filter(awake).map(s => s.rented.instance), instance], rent().idle_min + 5)
   if (limit) return limit
-  if (wallet.past_due || wallet.balance_usd < price(instance, false) * 86_400_000) return `The balance at Agent 37 (${wallet.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`
+  if (b.past_due) return { why: "The account at Agent 37 is past due.", owner: true }
+  if (b.balance_usd < price(instance, false) * 86_400_000) {
+    return { why: `The balance at Agent 37 (${b.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`, owner: true }
+  }
+}
+
+async function barred(instance: string): Promise<Spent | undefined> {
+  wallet = await a37.billing()
+  return checkBarred(instance, wallet)
 }
 
 /** What Agent 37 counted itself wins when it is more. Their numbers can be two hours late. */
@@ -101,18 +135,50 @@ async function compare() {
   }
 }
 
+const stripNums = (s?: string) => (s ?? "").replace(/\d+(?:[.,]\d+)?/g, "").replace(/\s+/g, " ").trim().toLowerCase()
+const utcMonth = (at: number) => new Date(Number.isFinite(at) ? at : 0).toISOString().slice(0, 7)
+
+/** When the current owner-blocking rent condition began; resets once cleared, reason changes, or a new month begins for a month limit. */
+export function rentSince(
+  prev: Settings["rent_state"],
+  next: { at: number; why?: string; owner?: boolean },
+): number | undefined {
+  if (!next.owner) return undefined
+  const prevWhy = stripNums(prev?.why)
+  const nextWhy = stripNums(next.why)
+  if (prev?.owner && prevWhy === nextWhy) {
+    const started = prev.since ?? prev.at
+    if (nextWhy.includes("month") && utcMonth(started) !== utcMonth(next.at)) return next.at
+    return started
+  }
+  return next.at
+}
+
 let problem: string | undefined
+let refused: { spent: Spent; instance: string } | undefined
 let halted: boolean | undefined
 let written = ""
 let writtenAt = 0
-function tell(reason: string | undefined) {
-  const x = { at: ledger.at || Date.now(), balance_usd: wallet?.balance_usd, day_usd: +ledger.day.toFixed(6), month_usd: +ledger.month.toFixed(6), why: reason, halted }
-  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted])
+function tell(reason: string | undefined, owner = false) {
+  const cur = settings()
+  const at = ledger.at || Date.now()
+  const since = rentSince(cur.rent_state, { at, why: reason, owner })
+  const x = {
+    at,
+    balance_usd: wallet?.balance_usd,
+    day_usd: +ledger.day.toFixed(6),
+    month_usd: +ledger.month.toFixed(6),
+    why: reason,
+    halted,
+    ...(owner && { owner: true }),
+    ...(since !== undefined && { since }),
+  }
+  const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted, x.owner, x.since])
   // A write every two seconds would be noise, but the count must survive a restart.
   if (print === written && !(machines().length && Date.now() - writtenAt > 60_000)) return
   written = print
   writtenAt = Date.now()
-  save("settings", { ...settings(), rent_state: x })
+  save("settings", { ...cur, rent_state: x })
 }
 
 // --- A new machine ---
@@ -185,8 +251,11 @@ async function started(instance: string) {
 // --- Steps ---
 
 async function make() {
-  const lacking = missing() ?? await barred("")
+  const lacking = missing()
   if (lacking) throw new Error(lacking)
+  const no = await barred("")
+  if (no) { refused = { spent: no, instance: "" }; problem = undefined; failed = Date.now(); return }
+  refused = undefined
   const { cpu, memory_gb, disk_gb } = rent()
   const id = `a37-${crypto.randomUUID().slice(0, 6)}`
   save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now() } })
@@ -213,8 +282,11 @@ async function make() {
 
 async function wake(s: Machine) {
   const id = s.rented.instance
-  const no = missing() ?? await barred(id)
-  if (no) throw new Error(no)
+  const lacking = missing()
+  if (lacking) throw new Error(lacking)
+  const no = await barred(id)
+  if (no) { refused = { spent: no, instance: id }; problem = undefined; failed = Date.now(); return }
+  refused = undefined
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
@@ -308,12 +380,15 @@ let grown = 0
 let looked = 0
 let compared = 0
 
-function tick() {
+function tick(opts: { patienceMs?: number; retryMs?: number; lookMs?: number } = {}) {
+  const patienceMs = opts.patienceMs ?? PATIENCE_MS
+  const retryMs = opts.retryMs ?? RETRY_MS
+  const lookMs = opts.lookMs ?? 60_000
   const now = Date.now()
   count(now)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
   const limits = JSON.stringify(rent())
-  if (limits !== asked) { asked = limits; failed = 0; problem = undefined }
+  if (limits !== asked) { asked = limits; failed = 0; problem = undefined; refused = undefined }
   const list = machines()
   // The tokens of the machines that are awake go on, and what has lost its right is cut off.
   for (const s of list.filter(awake)) relay.keep(s.rented.instance)
@@ -328,23 +403,29 @@ function tick() {
   }
 
   // Money comes first: at the limit everything sleeps. Running programs sleep with it and go on after the wake.
-  const spent = over(list.filter(awake).map(s => s.rented.instance), 2) ?? (wallet?.past_due ? "The account at Agent 37 is past due." : undefined)
+  const spent: Spent | undefined = over(list.filter(awake).map(s => s.rented.instance), 2)
+    ?? (wallet?.past_due ? { why: "The account at Agent 37 is past due.", owner: true } : undefined)
   const waiting = wanting()
   const projects = now - waiting.at < 15_000 ? waiting.projects.flatMap(id => get("project", id) ?? []) : []
   const fits = (s: Server) => projects.some(p => allowed(p, s))
   const room = projects.some(p => allowed(p, { id: "a37-new", ssh: null, on: true })) || list.some(fits)
   waitsSince = room ? waitsSince || now : 0
 
-  if (problem && now - failed > RETRY_MS) problem = undefined
+  if (problem && now - failed > retryMs) problem = undefined
   if (busy) return spent
   // What failed is tried again later, but the limits and the switch do not wait that long.
-  const ready = now - failed > (spent || halted ? 30_000 : RETRY_MS)
-  if (now - looked > 60_000) {
+  const ready = now - failed > (spent || halted ? 30_000 : retryMs)
+  if (now - looked > lookMs) {
     looked = now
     step(async () => {
       await reconcile()
       wallet = await a37.billing()
       if (now - compared > 5 * 60_000) { compared = now; await compare() }
+      if (refused) {
+        const still = checkBarred(refused.instance, wallet)
+        if (still) refused = { spent: still, instance: refused.instance }
+        else { refused = undefined; failed = 0 }
+      }
     })
     return spent
   }
@@ -368,24 +449,43 @@ function tick() {
   const called = asleep.find(s => a37.wanted.has(s.rented.instance) || busyRuns(s.id).length)
   if (called) { step(() => wake(called)); return spent }
 
-  if (!waitsSince || now - waitsSince < PATIENCE_MS || now - grown < SETTLE_MS) return spent
+  if (!waitsSince || now - waitsSince < patienceMs || now - grown < SETTLE_MS) return spent
   const sleeper = asleep.find(fits)
   if (sleeper) step(() => wake(sleeper))
   else if (list.length < rent().most && projects.some(p => allowed(p, { id: "a37-new", ssh: null, on: true }))) step(make)
   return spent
 }
 
-export async function elastic(): Promise<never> {
+/** Runs the rented-machine loop until aborted (default timings are used by `elastic()`). */
+export async function runElastic(opts: { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+  const tickMs = opts.tickMs ?? TICK_MS
   halted = settings().rent_state?.halted
-  for (;;) {
+  while (!opts.signal?.aborted) {
     try {
-      if (a37.key()) {
-        const spent = tick()
-        tell(halted ? "Everything is stopped until you say go." : spent ?? (rent().on ? missing() ?? problem : problem))
-      } else tell("The key of Agent 37 is missing (AGENT37_KEY), so no machine is rented.")
+      const hasKey = !!a37.key()
+      const spent = hasKey ? tick(opts) : undefined
+      const prevRent = settings().rent_state
+      const pastDue = wallet ? wallet.past_due : Boolean(prevRent?.owner && prevRent.why?.toLowerCase().includes("past due"))
+      const st = rentStatus({
+        hasKey,
+        rentOn: rent().on,
+        halted,
+        spent,
+        barred: refused?.spent,
+        pastDue,
+        missing: rent().on ? missing() : undefined,
+        problem,
+      })
+      tell(st.why, st.owner)
     } catch (e) { console.error("Agent 37:", why(e)) }
-    await Bun.sleep(TICK_MS)
+    if (opts.signal?.aborted) break
+    await Bun.sleep(tickMs)
   }
+}
+
+export async function elastic(): Promise<never> {
+  await runElastic()
+  throw new Error("The rented-machine loop ended.")
 }
 
 /** The emergency switch: ends the turns on rented machines, saves their work and puts all of them to sleep. */
@@ -412,6 +512,7 @@ export function go() {
   halted = false
   failed = 0
   problem = undefined
+  refused = undefined
   count()
   tell(undefined)
 }

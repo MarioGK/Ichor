@@ -208,7 +208,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(vis.includes('class="proof-badge" data-proof="picture">See the picture<'), "proof_partial: missing See the picture for P2")
   need(vis.includes('class="proof-badge" data-proof="not">Not proven<'), "proof_partial: Not proven must be visible outside closed Details")
   need(vis.includes("No proof was named for this."), "proof_partial: missing reason for unproven Judge claim")
-  need(vis.includes("The Angel says: Clicked export on a big sample and it looked responsive."), "proof_partial: missing quiet Judge quote")
+  need(vis.includes("The Angel says: Clicked export on a big sample and it looked responsive."), "proof_partial: missing quiet Angel quote")
 
   // Picture already shown by proof row must NOT be rendered a second time in Shots outside ProofList.
   const proofEnd = html.indexOf("</section>", html.indexOf('data-target="proof"'))
@@ -405,8 +405,8 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   }
   const pushCard = renderCard(byKey.proof_partial!)
   const proofIdx = pushCard.indexOf('class="card-proof"')
-  const judgeIdx = pushCard.indexOf("What the Judge saw")
-  need(proofIdx > 0 && judgeIdx > proofIdx, "push? card: What the Judge saw must stay below the proof count")
+  const judgeIdx = pushCard.indexOf("What the Angel saw")
+  need(proofIdx > 0 && judgeIdx > proofIdx, "push? card: What the Angel saw must stay below the proof count")
   need(pushCard.includes("1 of 3 proven"), "push? card: missing 1 of 3 proven count")
 
   const allCard = renderCard(byKey.proof_all!)

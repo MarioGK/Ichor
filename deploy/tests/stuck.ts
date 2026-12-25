@@ -309,7 +309,8 @@ try {
   }
 
   // 6. Push notifications: none while looking or waiting; exactly ONE when asked.
-  await push.start(false)
+  let clock = Date.UTC(2026, 5, 10, 12, 0, 0)
+  await push.start(false, () => clock)
   const sessToken = auth.token()
   const sessHash = auth.sha(sessToken)
   const key = readFileSync(`${store.home}/key`, "utf8").trim()
@@ -326,7 +327,7 @@ try {
     p256dh: b64u(pubRaw),
     auth: b64u(authBytes),
     tz: "UTC",
-  })
+  }, clock)
 
   const sentPushes: import("../../src/push.ts").PushPayload[] = []
   const fakeSend = async (_sub: unknown, payload: string | Uint8Array) => {
@@ -344,28 +345,34 @@ try {
     goal: "Test push deduplication",
     state: "working",
     round: 1,
-    at: Date.now(),
+    at: clock,
   })
-  await push.flushOnce(Date.now() + 10_000, fakeSend)
+  await push.flushOnce(clock, fakeSend)
+  clock += push.WAIT_MS
+  await push.flushOnce(clock, fakeSend)
   need(pushCount() === 0, "No push while working.")
 
-  // Transition to stuck + looking -> 0 notifications!
+  // Transition to stuck + looking -> 0 notifications even after WAIT_MS!
   store.save("quest", { ...qPush, state: "stuck", help: { state: "looking", n: 1, reasons: [], total: 0 } })
-  await push.flushOnce(Date.now() + 10_000, fakeSend)
+  await push.flushOnce(clock, fakeSend)
+  clock += push.WAIT_MS
+  await push.flushOnce(clock, fakeSend)
   need(pushCount() === 0, `No push while God is looking; got ${pushCount()}`)
 
-  // Transition to stuck + waiting -> 0 notifications!
+  // Transition to stuck + waiting -> 0 notifications even after WAIT_MS!
   store.save("quest", { ...qPush, state: "stuck", help: { state: "waiting", n: 1, reasons: [], total: 1, after: 7 } })
-  await push.flushOnce(Date.now() + 10_000, fakeSend)
+  await push.flushOnce(clock, fakeSend)
+  clock += push.WAIT_MS
+  await push.flushOnce(clock, fakeSend)
   need(pushCount() === 0, `No push while God is waiting; got ${pushCount()}`)
 
-  // Transition to asked via applyWakeAnswer -> saves fix-... message (asks: true) AND q.help.state = "asked" -> EXACTLY ONE notification!
+  // Transition to asked via applyWakeAnswer -> saves fix-... message (asks: true) AND q.help.state = "asked" -> EXACTLY ONE notification (and 1 need)!
   const qPushWake = store.save("message", {
     id: stuck.wakeNoteId(qPush.id, 2),
     project: p.id,
     from: "you",
     text: "wake",
-    at: Date.now(),
+    at: clock,
     note: "open",
     wake: { quest: qPush.id, n: 2 },
   })
@@ -375,8 +382,13 @@ try {
     reply: "Quest 8 needs confirmation to clear the cache.\nDelete old cache before retry? Yes or no.",
   })
   need(resAsk.ok, "applyWakeAnswer ask should succeed.")
-  await push.flushOnce(Date.now() + 10_000, fakeSend)
+  await push.flushOnce(clock, fakeSend)
+  clock += push.WAIT_MS
+  await push.flushOnce(clock, fakeSend)
   need(pushCount() === 1, `Expected exactly 1 push notification when God asks, got ${pushCount()}: ${JSON.stringify(sentPushes)}`)
+  const firstPush = sentPushes[0]!
+  need(!("close" in firstPush) && firstPush.keys?.length === 1,
+    `Expected a single need key in the push payload, got ${JSON.stringify(firstPush)}`)
 
   push.stop()
   console.log("PASS deploy/tests/stuck.ts")

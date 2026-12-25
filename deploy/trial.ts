@@ -5,6 +5,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Kept } from "../src/quests.ts"
+import type { AlertPayload, ClosePayload, PushPayload } from "../src/push.ts"
 import type { Load, Project, Quest, Task } from "../src/types.ts"
 import { formatReplay, runReplay } from "./line-replay.ts"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
@@ -168,7 +169,7 @@ export function byRole(map: RoleMap): Agent {
     if (title.startsWith("[GOD]")) return "god"
     if (title.startsWith("[CARE]")) return "care"
     if (title.includes("[LEADER]")) return "leader"
-    if (title.includes("[JUDGE")) return "judge"
+    if (title.includes("[ANGEL") || title.includes("[JUDGE")) return "judge"
     if (title.includes("[CHECK]") || title.includes("[HELPER]")) return "check"
     if (title.includes("[REPAIR]")) return "repair"
     if (title.includes("[TESTER]")) return "tester"
@@ -552,7 +553,10 @@ type ScenarioContext = {
   probe: typeof going.probe
 }
 
-async function waitUntil<T>(what: string, pred: () => T, ms = 30_000): Promise<NonNullable<T>> {
+/** An answer that comes is taken at once. The time only ends what hangs, so a full server gets enough of it. */
+const PATIENCE = 90_000
+
+async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
   for (const end = Date.now() + ms; Date.now() < end;) {
     quests.tick()
     const v = pred()
@@ -562,7 +566,7 @@ async function waitUntil<T>(what: string, pred: () => T, ms = 30_000): Promise<N
   throw new Error(`Timed out waiting for: ${what}`)
 }
 
-async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = 30_000): Promise<Quest> {
+async function waitFor(questId: string, pred: (q: Quest) => boolean, ms = PATIENCE): Promise<Quest> {
   try {
     return await waitUntil(`quest ${questId}`, () => {
       const q = store.get("quest", questId)
@@ -1589,7 +1593,7 @@ try {
   await scenario("two overlapping quests side by side", async c => {
     const roleOf = (title: string): "leader" | "builder" | "check" | "repair" | "judge" => {
       if (title.includes("[LEADER]")) return "leader"
-      if (title.includes("[JUDGE")) return "judge"
+      if (title.includes("[ANGEL") || title.includes("[JUDGE")) return "judge"
       if (title.includes("[CHECK]") || title.includes("[HELPER]")) return "check"
       if (title.includes("[REPAIR]")) return "repair"
       return "builder"
@@ -1978,7 +1982,7 @@ try {
       `Merge task running before waiting repair must not list waiting finding as repaired earlier:\n${mergePrompt2}`)
     const tasksB2 = c.tasks(qB2.id)
     const mergeB2 = tasksB2.find(t => t.title.includes("Bring it together"))
-    const repairB2 = tasksB2.find(t => t.title.includes("Repair what the judge found"))
+    const repairB2 = tasksB2.find(t => t.title.includes("Repair what the Angel found"))
     need(mergeB2 && repairB2 && repairB2.after.includes(mergeB2.n),
       `Repair task must wait on merge task #${mergeB2?.n}, got after=${JSON.stringify(repairB2?.after)}.`)
     need(doneB2.merges === 1 && c.mainFile(p2, "shared.txt") === "from-A\nfrom-B\n" && c.mainFile(p2, "b.txt") === "v2\n",
@@ -2499,7 +2503,7 @@ try {
     need(stuck.why === "It is on main, but deploy.example.com still runs abc123def after 30 minutes.", `Unexpected stuck why: ${stuck.why}`)
     need(stuck.events?.some(e => e.what === "stuck" && e.cause === "live"), `Expected stuck event with cause="live", got ${JSON.stringify(stuck.events?.filter(e => e.what === "stuck"))}`)
     need(stuck.pushed !== undefined, "pushed must remain set while stuck after push.")
-    const judgesBefore = c.turns.filter(t => t.title.includes("[JUDGE")).length
+    const judgesBefore = c.turns.filter(t => t.title.includes("[ANGEL")).length
 
     // Try again goes back to going with fresh timer (not Judge), then delivers.
     const oldPushed = stuck.pushed!
@@ -2508,7 +2512,7 @@ try {
     const resumed = c.store.get("quest", q.id)!
     need(resumed.state === "going" && (resumed.pushed ?? 0) >= oldPushed, "Try again after push must return to going with new timer.")
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-    need(c.turns.filter(t => t.title.includes("[JUDGE")).length === judgesBefore, "Try again after push must not re-run Judge.")
+    need(c.turns.filter(t => t.title.includes("[ANGEL")).length === judgesBefore, "Try again after push must not re-run Judge.")
     need(done.state === "delivered", "Quest must deliver after Try again.")
 
     // Words added when stuck after push clear pushed, run a new task, re-judge, re-push, and go live again.
@@ -2516,12 +2520,12 @@ try {
     const q2 = c.post(p, { title: "Stuck then add words", goal: "status.txt updated" })
     const stuck2 = await c.waitFor(q2.id, x => x.state === "stuck")
     need(stuck2.why?.includes("does not answer") && stuck2.why?.includes("HTTP 502"), `Expected unreachable reason, got: ${stuck2.why}`)
-    const judges2Before = c.turns.filter(t => t.title.includes(`[Q${q2.n}][JUDGE`)).length
+    const judges2Before = c.turns.filter(t => t.title.includes(`[Q${q2.n}][ANGEL`)).length
     quests.liveTiming.waitMs = 30_000
     const afterAdd = quests.add(stuck2, "Fix health check")
     need(afterAdd.id === q2.id && afterAdd.pushed === undefined, "Adding words when stuck after push must clear pushed.")
     const g2 = await c.waitFor(q2.id, x => x.state === "going" && !!x.commit && x.commit !== stuck2.commit)
-    need(c.turns.filter(t => t.title.includes(`[Q${q2.n}][JUDGE`)).length > judges2Before, "Must re-judge after adding words to stuck quest.")
+    need(c.turns.filter(t => t.title.includes(`[Q${q2.n}][ANGEL`)).length > judges2Before, "Must re-judge after adding words to stuck quest.")
     answer = { commit: g2.commit! }
     await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
 
@@ -3884,19 +3888,19 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(!msg1.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `prompts.god: delivered quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n2. Legacy: delivered (This quest is live.) — Not proven: no proof checks were planned.\n"), `prompts.god: delivered quest without built must show status sentence and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `prompts.god: legacy delivered quest must not show plan.summary.\n${msg1}`)
-    need(msg1.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
+    need(msg1.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `prompts.god: push? quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n4. Deploying: going (The work is added and the live site is updating. It will be marked delivered once the update is live.) — Built the live banner. — Not proven: no proof checks were planned.\n"), `prompts.god: going quest must show status sentence, built and proofLine.\n${msg1}`)
     need(!msg1.includes("live.example.invalid") && !msg1.includes("0000000"), `prompts.god: going quest must not leak raw why to God.\n${msg1}`)
     need(!msg1.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.god: going quest must not show plan.summary.\n${msg1}`)
     need(msg1.includes("\n5. Proposal: asking (The plan is ready for your review. Read the plan and press Go.) — Plan for the asking quest.\n"), `prompts.god: asking quest must show status sentence and keep plan.summary.\n${msg1}`)
-    need(msg1.includes("\n6. Ready old: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
+    need(msg1.includes("\n6. Ready old: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
     need(!msg1.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `prompts.god: push? quest without built must not show plan.summary.\n${msg1}`)
 
     // Turn 2 sends ONLY the changed quests (Q3 and Q4) with status sentence, built and proofLine, and does NOT resend unchanged quests (Q1, Q2, Q5, Q6).
     const msg2 = second!.message
     need(msg2.includes(prompts.QUEST_PROOF_RULE), `prompts.godOn must include QUEST_PROOF_RULE beside changed quests.\n${msg2}`)
-    need(msg2.includes("\n3. Ready: push? (The Judge passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
+    need(msg2.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
     need(msg2.includes("\n4. Deploying: delivered (This quest is live.) — Live banner is now delivered. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed delivered quest must show status sentence, built and proofLine.\n${msg2}`)
     need(!msg2.includes("live.example.invalid") && !msg2.includes("0000000"), `prompts.godOn: must not leak raw why to God.\n${msg2}`)
     need(!msg2.includes("PLAN_PUSH_MUST_NOT_APPEAR") && !msg2.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.godOn must not show plan.summary for push?/delivered.\n${msg2}`)
@@ -9563,7 +9567,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(checkTurns.length === 0, `Expected no [CHECK] turns, saw ${checkTurns.map(t => t.title).join(", ")}.`)
     need(!(done.events ?? []).some(e => e.what === "check"), "Quest events must contain no check event.")
     const tasks = c.tasks(q.id)
-    need(tasks.length === 2 && tasks.every(t => t.state === "done" && t.checked === "Nobody else checked it: the Judge tries exactly this next."),
+    need(tasks.length === 2 && tasks.every(t => t.state === "done" && t.checked === "Nobody else checked it: the Angel tries exactly this next."),
       `Expected both tasks done with skip note, got ${JSON.stringify(tasks.map(t => ({ n: t.n, state: t.state, checked: t.checked })))}`)
     need(c.mainFile(p, "solo.txt") === "v2\n", `Expected solo.txt to say v2, got ${c.mainFile(p, "solo.txt")}`)
   })
@@ -9750,6 +9754,103 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(stuck2.why?.includes("task 1, brief: 51,200 characters, at most 50,000"),
       `Stuck reason must name the over-limit line, got: ${stuck2.why}`)
     need(c.tasks(q2.id).length === 0, `No task may ever be saved from an over-limit plan, saw ${c.tasks(q2.id).length}.`)
+  })
+
+  await scenario("model limit asks the owner once", async c => {
+    const auth = await import("../src/auth.ts")
+    const push = await import("../src/push.ts")
+    const webpush = await import("../src/webpush.ts")
+
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
+    const pub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))
+    const p256dh = Buffer.from(pub).toString("base64url")
+    const authB64 = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url")
+
+    const key = readFileSync(`${ichorHome}/key`, "utf8").trim()
+    const byKey = `key:${auth.sha(key).slice(0, 16)}`
+    const tokHash = auth.sha(`trial-owner-${Math.random()}`)
+    auth.db.run("INSERT INTO sessions VALUES (?, 'owner', '', ?, ?)", [tokHash, byKey, Date.now() + 86_400_000])
+    const meOwner = auth.live(tokHash)!
+    need(meOwner?.owner, "Trial owner session failed.")
+
+    const endpoint = "https://fcm.googleapis.com/fcm/send/trial-model-limit"
+    let clock = Date.UTC(2026, 6, 1, 12, 0, 0)
+    await push.start(false, () => clock)
+    await push.subscribe(meOwner, { endpoint, p256dh, auth: authB64, tz: "UTC", v: 2, prefs: { quiet: false } }, clock)
+
+    const sent: { payload: PushPayload; tag: string }[] = []
+    const recordSend: typeof webpush.send = async (_sub, payload, opts) => {
+      sent.push({ payload: JSON.parse(String(payload)) as PushPayload, tag: opts.tag })
+      return 201
+    }
+
+    const fallbackModel = "claudeAgent/claude-sonnet-5-5:medium"
+    const p = c.project({ push: "alone", fallback: "ask", allowed: { party: [fallbackModel] } })
+    let secondModel = ""
+    c.agent(byRole({
+      leader: json({
+        summary: "Write asked.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write asked", brief: "Create asked.txt", role: "builder", done_means: "asked.txt has ok", files: ["asked.txt"], after: [] }],
+        tests: ["asked.txt has ok"],
+        ask: false,
+      }),
+      builder: [
+        () => ({ text: "usage limit reached (429)", status: "failed" }),
+        t => {
+          secondModel = t.model
+          t.write("asked.txt", "ok\n")
+          t.ship("Write asked.txt")
+          return json({ done: true, summary: "Wrote asked.txt", checks: [{ what: "cat asked.txt", passed: true, saw: "ok" }] })
+        },
+      ],
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["asked.txt has ok"], problems: [] }),
+    }))
+
+    try {
+      const q = c.post(p, { title: "Ask on limit", goal: "asked.txt has ok" })
+      const waiting = await c.waitFor(q.id, x => !!x.wants, 45_000)
+      need(waiting.wants?.tier === "party" && waiting.wants.models.some(m => m.model === fallbackModel && m.until === undefined),
+        `Quest did not pause waiting for owner model choice: ${JSON.stringify(waiting.wants)}`)
+
+      // First seen at clock -> nothing before 2 minutes; one notification with button at +2 minutes.
+      await push.flushOnce(clock, recordSend)
+      need(sent.length === 0, `Expected 0 notifications before 2m, got ${sent.length}`)
+      clock += push.WAIT_MS
+      await push.flushOnce(clock, recordSend)
+      const alerts1 = sent.filter(s => !("close" in s.payload))
+      need(alerts1.length === 1, `Expected exactly 1 notification for model limit, got ${alerts1.length}: ${JSON.stringify(sent)}`)
+      const note = alerts1[0]!.payload as AlertPayload
+      need(note.kind === "needs" && note.tag.startsWith("need-") && note.keys?.length === 1, `Bad model notification payload: ${JSON.stringify(note)}`)
+      need(note.actions?.length === 1 && note.actions[0]!.action === "0", `Expected 1 quick-answer button for fallback model, got: ${JSON.stringify(note.actions)}`)
+
+      // Later tick before answering sends NO second notification.
+      clock += 60_000
+      await push.flushOnce(clock, recordSend)
+      need(sent.filter(s => !("close" in s.payload)).length === 1, "Model limit must not send a second notification.")
+
+      // Answer by its notification button -> picks fallbackModel and resumes the quest!
+      const ans = push.answer(meOwner, { endpoint, key: note.keys![0]!, action: note.actions![0]!.action })
+      need(ans.ok === true, `Answering by notification button failed: ${JSON.stringify(ans)}`)
+
+      // Quest finishes and delivers on the chosen fallback model.
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      need(secondModel === fallbackModel, `Expected fallback model ${fallbackModel}, got ${secondModel}.`)
+      need(done.state === "delivered" && c.mainFile(p, "asked.txt") === "ok\n", "Quest did not deliver asked.txt.")
+
+      // After delivery: NO second alerting notification (live is off by default), and settled need closes on the device.
+      clock += push.WAIT_MS + 60_000
+      await push.flushOnce(clock, recordSend)
+      const alertsFinal = sent.filter(s => !("close" in s.payload))
+      const closes = sent.filter(s => "close" in s.payload)
+      need(alertsFinal.length === 1, `Expected no second alerting notification after delivery, got ${alertsFinal.length}: ${JSON.stringify(alertsFinal)}`)
+      need(closes.length === 1 && (closes[0]!.payload as ClosePayload).tags.includes(note.tag) && (closes[0]!.payload as ClosePayload).badge === 0,
+        `Expected 1 close push for settled model need, got: ${JSON.stringify(closes)}`)
+    } finally {
+      push.stop()
+      models.clearLimits()
+    }
   })
 
   // --- Quest 32: Proof of work, made by Ichor itself ---
@@ -11291,7 +11392,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }))
 
     const q = c.post(p, { title: "Read files safely", goal: "Support reading files safely including PDFs." })
-    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(godCalled === 1, `Expected God wake once, got ${godCalled}`)
     need(godPrompt.includes(prompts.FIX), "Wake prompt must include FIX.")
     need(!godPrompt.includes(stuckFixtures.Q36.checkText), "Wake prompt must not inline findings/check reasons.")
@@ -11364,7 +11465,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }))
 
     const q = c.post(p, { title: "Better logo matching", goal: "Recognise variant logos and reject screenshots." })
-    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(godCalls === 1, `Expected 1 God wake, got ${godCalls}`)
     need(judgeCount === 4, `Expected 4 judge rounds (3 + 1 after God repair), got ${judgeCount}`)
     need(repairBrief.includes(stuckFixtures.Q10.findings[0]!) && repairBrief.includes(stuckFixtures.Q10.findings[1]!),
@@ -11425,7 +11526,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }))
 
     const q = c.post(p, { title: "Fix God folder reads", goal: "Do not drop folder reads when answering notes." })
-    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(godCalls === 1, `Expected 1 God wake, got ${godCalls}`)
     need(repairBrief.includes(stuckFixtures.Q11.finding), "Repair task must receive full Q11 finding.")
     need(done.state === "delivered", "Quest 11 must deliver.")
@@ -11558,7 +11659,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     // Clean up synthetic qOther2 so it doesn't interfere.
     c.act(c.store.get("quest", qOther2.id)!, "stop")
 
-    await c.waitFor(qOther.id, x => x.state === "delivered", 45_000)
+    await c.waitFor(qOther.id, x => x.state === "delivered")
     need(c.store.get("quest", urgent1.id)?.state === "delivered", "Urgent quest 1 must be delivered before external quest resumes.")
 
     // Part 2: stuck quest INSIDE the Ichor workspace itself with overlapping file src/secret.ts, without deadlock.
@@ -11568,7 +11669,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       c.store.all("quest").find(x => x.project === ichorProj.id && x.fault === qSelf.id))
     need(urgent2.anyway === true && urgent2.title.startsWith("Urgent:"), "Self-workspace urgent quest must have anyway:true and Urgent: title.")
     need(urgent2.by === undefined, `Same-workspace urgent quest should not set by, got ${urgent2.by}`)
-    await c.waitFor(qSelf.id, x => x.state === "delivered", 45_000)
+    await c.waitFor(qSelf.id, x => x.state === "delivered")
     need(c.store.get("quest", urgent2.id)?.state === "delivered", "Self-workspace urgent quest must deliver without deadlock.")
   })
 
@@ -11630,7 +11731,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     }))
 
     const q = c.post(p, { title: "Billing cleanup", goal: "Clean up billing module." })
-    const asked = await c.waitFor(q.id, x => x.state === "stuck" && x.help?.state === "asked", 45_000)
+    const asked = await c.waitFor(q.id, x => x.state === "stuck" && x.help?.state === "asked")
     // Rounds 1-2 had 2 normal repairs; then God did exactly 2 repairs (rounds 4 and 5) -> 4 total repair tasks, NO 3rd God repair!
     need(asked.help?.total === 2, `Expected exactly 2 God repairs, got ${asked.help?.total}`)
     need(asked.help?.question?.includes("Delete legacy invoices"), `Missing stored question: ${asked.help?.question}`)
@@ -11644,7 +11745,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(updated.words?.some(w => w.includes('The God asked: "Delete legacy invoices to finish quest? Yes or no." The owner answered: "yes"')),
       `q.words must store question and answer together: ${JSON.stringify(updated.words)}`)
 
-    const done = await c.waitFor(q.id, x => x.state === "delivered", 45_000)
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(ownerAnswered, "Builder must receive the formatted owner question+answer.")
     need(done.state === "delivered", "Quest must deliver after owner answers yes.")
   })
@@ -11666,7 +11767,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         id: c.store.newId(), n: 1, project: p.id, title: "Three misses", goal: "g", state: "stuck", round: 1,
         why: "It failed.", at: Date.now(), events: [{ at: Date.now(), what: "stuck", cause: "error", why: "It failed." }],
       })
-      const afterMiss = await c.waitFor(qMiss.id, x => x.help?.state === "asked", 20_000)
+      const afterMiss = await c.waitFor(qMiss.id, x => x.help?.state === "asked")
       need(misses === 3, `Expected 3 miss tries, got ${misses}`)
       need(afterMiss.help?.question?.includes('Quest 1 "Three misses" is stuck:') && afterMiss.help.question.includes("Try once more? Yes or no."),
         `Unexpected fallback ask: ${afterMiss.help?.question}`)
@@ -11687,7 +11788,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         id: c.store.newId(), n: 2, project: p.id, title: "Model guard", goal: "g", state: "stuck", round: 1,
         why: "Stuck.", at: Date.now(), events: [{ at: Date.now(), what: "stuck", cause: "plans", why: "Stuck." }],
       })
-      const asked = await c.waitFor(qModel.id, x => x.help?.state === "asked", 20_000)
+      const asked = await c.waitFor(qModel.id, x => x.help?.state === "asked")
       const fixMsg = c.store.get("message", stuckMod.fixChatId(qModel.id, asked.help!.n))
       need(!!fixMsg && fixMsg.asks === true, "Disallowed model must become an asks:true question.")
       need(!c.tasks(qModel.id).some(t => t.model === "openai/gpt-unapproved:high"), "Disallowed model must never be set on any task.")
@@ -11757,7 +11858,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         },
       }))
       const qSmall = c.post(p, { title: "Smaller cut quest", goal: "Create one.txt and two.txt." })
-      const done = await c.waitFor(qSmall.id, x => x.state === "delivered", 45_000)
+      const done = await c.waitFor(qSmall.id, x => x.state === "delivered")
       need(godReplied, "God should have answered smaller.")
       need(advicePrompt.includes("Advice from the God (follow this first):\nCut task 2 into one tiny edit for two.txt only."),
         `Replan prompt must show God advice first:\n${advicePrompt.slice(0, 600)}`)
@@ -11790,11 +11891,11 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       // Create quest branch so repair task can run.
       const branchMade = await quests.git(p, `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/ichor/q21"`)
       need(branchMade.ok, "Setup branch for wait quest failed.")
-      const waiting = await c.waitFor(qWait.id, x => x.help?.state === "waiting" && x.help.after === qBlocker.n, 20_000)
+      const waiting = await c.waitFor(qWait.id, x => x.help?.state === "waiting" && x.help.after === qBlocker.n)
       need(waiting.state === "stuck", "Waiting quest stays stuck until blocker ends.")
       // Stop the blocker -> waiting quest resumes automatically and delivers!
       c.act(qBlocker, "stop")
-      const done = await c.waitFor(qWait.id, x => x.state === "delivered", 30_000)
+      const done = await c.waitFor(qWait.id, x => x.state === "delivered")
       need(done.state === "delivered", "Waiting quest must go on when blocker stops.")
     }
   })
@@ -11840,7 +11941,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         judge: json({ passed: true, built: "Cleanly repaired.", evidence: ["ok"], problems: [] }),
       }))
 
-      await c.waitFor(qInj.id, x => x.state === "delivered", 30_000)
+      await c.waitFor(qInj.id, x => x.state === "delivered")
       need(!c.store.all("quest").some(x => x.title === "Evil quest"), "Wake turn must ignore quests[].")
       need(c.store.get("quest", qOpen.id)?.state === "asking", "Wake turn must ignore steer[].")
       need(!c.store.all("message").some(m => m.project === otherGod.id && m.text.includes("Evil tell")), "Wake turn must ignore tell[].")
@@ -11922,7 +12023,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       releaseGod()
       void pump
 
-      const done = await c.waitFor(qRace.id, x => x.state === "delivered", 30_000)
+      const done = await c.waitFor(qRace.id, x => x.state === "delivered")
       need(done.state === "delivered", "Quest must finish after manual Try again.")
       need(!c.store.all("message").some(m => m.text.includes("LATE_GOD_ANSWER_MUST_BE_IGNORED")),
         "Late God answer after Try again must not post a chat message.")
@@ -11946,7 +12047,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
         why: "Internal stack trace secret", at: Date.now(),
         events: [{ at: Date.now(), what: "stuck", cause: "error", why: "Internal stack trace secret" }],
       })
-      const asked = await c.waitFor(qRoom.id, x => x.help?.state === "asked", 20_000)
+      const asked = await c.waitFor(qRoom.id, x => x.help?.state === "asked")
       const guestMe = { id: guestUser.id, owner: false, session: "g" }
       const gDocs = roomsMod.docsFor(guestMe)
       need(!gDocs.message.some(m => m.wake || m.id.startsWith("fix-") || m.text.includes("Secret internal")),
