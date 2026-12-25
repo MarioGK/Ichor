@@ -169,6 +169,9 @@ try {
   clearInterval(ask)
   second!.leave(); mine_.leave()
   await until("It does not sleep after the test.", () => one().rented!.state === "asleep")
+  // Another size: the one that sleeps is ended, so that the next one has it.
+  rent({ idle_min: 5, cpu: 4, memory_gb: 16 })
+  await until("A sleeping machine of another size stays.", () => !rented().length && !instances.length)
   const before2 = did.length
   await Bun.sleep(400)
   need(!did.slice(before2).includes("start"), "It is woken although no test waits any more.")
