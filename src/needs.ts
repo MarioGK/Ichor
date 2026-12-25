@@ -117,6 +117,7 @@ export const RULE = {
     "read-failed": { yes: false, why: "Folder read failure notice; stands in chat." },
     unanswered: { yes: false, why: "Failed follow-up answer notice; stands in chat." },
     ask: { yes: false, why: "Conversation mirror of an open agent question; the quest itself creates the question need." },
+    decide: { yes: false, why: "Refusal or status notice for an answer or decision; stands in conversation." },
   } satisfies Record<string, RuleEntry>,
 } as const
 

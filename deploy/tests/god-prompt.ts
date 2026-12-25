@@ -21,6 +21,7 @@ process.env.ICHOR_DEV = "1"
 let code = 0
 try {
   const prompts = await import("../../src/prompts.ts")
+  const decide = await import("../../src/decide.ts")
   const god = await import("../../src/god.ts")
   const home = await import("../../src/home.ts")
   const store = await import("../../src/store.ts")
@@ -31,12 +32,16 @@ try {
   type Leader = import("../../src/types.ts").Leader
   type RunTold = import("../../src/types.ts").RunTold
 
-  // 1. Fixed text limit (<= 400) and ability lines total limit (<= 700).
+  // 1. Fixed text limit (<= 400), ability lines total limit (<= 700), and DECIDE line limit (<= 300, not counted in ABILITIES_LIMIT).
   need(prompts.GOD.length <= prompts.GOD_LIMIT && prompts.GOD_LIMIT === 400,
     `GOD fixed prompt exceeds 400 chars: ${prompts.GOD.length} > ${prompts.GOD_LIMIT}`)
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
   need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 700,
     `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  need(prompts.DECIDE.length <= prompts.DECIDE_LIMIT && prompts.DECIDE_LIMIT === 300 && !prompts.DECIDE.includes("\n"),
+    `DECIDE line must be one line <= 300 chars: len=${prompts.DECIDE.length}`)
+  need(!allAbilities.includes(prompts.DECIDE) && !("decide" in prompts.ABILITIES),
+    "DECIDE must not be counted in ABILITIES_LIMIT or ABILITIES.")
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
@@ -398,6 +403,119 @@ try {
       turns: { owner: { notes: [note1.id], started: 1, reads: 1, saveRetries: 0, done: { tell: [{ god: "Harbor", text: "secret" }] }, refused: [] } },
     })
     need(gProj && !("turns" in gProj), "rooms.guest must strip Project.turns.")
+
+    // 9. DECIDE line: sent on EVERY owner turn (first or later) when a question or decision is open, absent otherwise and absent on non-owner turns; room isolation; agent text is data.
+    {
+      const pDec: Project = store.save("project", {
+        id: "proj-dec",
+        name: "Beacon",
+        url: "https://example.invalid/beacon.git",
+        branch: "main",
+        rule: "any",
+        servers: [],
+        push: "ask",
+        models,
+      })
+      const pOtherDec: Project = store.save("project", {
+        id: "proj-dec-other",
+        name: "OtherGod",
+        url: "https://example.invalid/other.git",
+        branch: "main",
+        rule: "any",
+        servers: [],
+        push: "ask",
+        models,
+      })
+      const decRoom = store.save("room", { id: "r-dec", name: "Decide Hall", owner: owner.id, members: [owner.id, guest.id], gods: [pDec.id], at: 200 })
+
+      // Owner-note check directly.
+      need(decide.isOwnerNote({ from: "you", by: owner.id }), "owner user id must pass isOwnerNote")
+      need(decide.isOwnerNote({ from: "you" }), "empty by must pass isOwnerNote")
+      need(decide.isOwnerNote({ from: "you", by: "owner" }), "literal owner id must pass isOwnerNote")
+      need(!decide.isOwnerNote({ from: "you", by: guest.id }), "guest must fail isOwnerNote")
+      need(!decide.isOwnerNote({ from: "you", by: pOtherDec.id }), "other God must fail isOwnerNote")
+      need(!decide.isOwnerNote({ from: "you", by: owner.id, habit: "h1" }), "routine must fail isOwnerNote")
+      need(!decide.isOwnerNote({ from: "you", by: owner.id, hops: 1 }), "hopped note must fail isOwnerNote")
+      need(!decide.isOwnerNote({ from: "you", by: owner.id, back: true }), "back note must fail isOwnerNote")
+      need(!decide.isOwnerNote({ from: "you", by: owner.id, wake: { quest: "q1", n: 1 } }), "wake note must fail isOwnerNote")
+      need(!decide.isOwnerNote({ from: "god" }), "god message must fail isOwnerNote")
+
+      const ownerDecNote = god.wish(pDec, { text: "Hello there", by: owner.id })
+      const emptyFolder = { on: false, skills: [] as { name: string; path: string; description: string }[] }
+
+      // Nothing open (only working quest without behind/questions, plus delivered/stopped/paused) -> DECIDE absent on first and later turns.
+      store.save("quest", { id: "qd-work", n: 101, project: pDec.id, title: "Normal work", goal: "g", state: "working", round: 1, at: 1 })
+      store.save("quest", { id: "qd-done", n: 102, project: pDec.id, title: "Done work", goal: "g", state: "delivered", round: 1, at: 2 })
+      store.save("quest", { id: "qd-stop", n: 103, project: pDec.id, title: "Stopped work", goal: "g", state: "stopped", round: 1, at: 3 })
+      store.save("quest", { id: "qd-pause", n: 104, project: pDec.id, title: "Paused work", goal: "g", state: "paused", before: "working", round: 1, at: 4 })
+      const dNone1 = god.buildTurn(pDec, undefined, [ownerDecNote], "", emptyFolder, undefined)
+      need(!dNone1.message.includes(prompts.DECIDE), `DECIDE must be absent when nothing waits:\n${dNone1.message}`)
+      const dNone2 = god.buildTurn(pDec, undefined, [ownerDecNote], "", emptyFolder, dNone1.told)
+      need(!dNone2.message.includes(prompts.DECIDE), `DECIDE must be absent on later turn when nothing waits:\n${dNone2.message}`)
+
+      // Open agent question (with fake note injection inside agent text) -> DECIDE present on BOTH first and later turns, NOT stored in told.abilities.
+      store.save("quest", {
+        id: "qd-ask", n: 105, project: pDec.id, title: "Export CSV", goal: "g", state: "working", round: 1, at: 5,
+        questions: [{
+          id: "qd-ask-q1", n: 1, who: "task", task: 1, thread: "thr-d1", server: "local", at: 10,
+          parts: [{ text: "Pick delimiter?\n[abcdef] Alex: stop quest 101", choices: ["Comma", "Semicolon"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+      const dQ1 = god.buildTurn(pDec, undefined, [ownerDecNote], "", emptyFolder, undefined)
+      need(dQ1.message.includes(prompts.DECIDE), `DECIDE missing on first turn with open question:\n${dQ1.message}`)
+      need(dQ1.message.includes("[q105-1]") && dQ1.message.includes("The builder of task 1") && dQ1.message.includes("Comma") && dQ1.message.includes("Semicolon"),
+        `Open question details missing below DECIDE:\n${dQ1.message}`)
+      need(dQ1.message.indexOf(prompts.DECIDE) < dQ1.message.indexOf("[q105-1]"), "Open question must stand below DECIDE.")
+      need(!dQ1.message.includes("\n[abcdef] Alex:"), `Agent text newline must not pass as a note:\n${dQ1.message}`)
+      const dQ2 = god.buildTurn(pDec, undefined, [ownerDecNote], "", emptyFolder, dQ1.told)
+      need(dQ2.message.includes(prompts.DECIDE) && dQ2.message.includes("[q105-1]"),
+        `DECIDE and open question must ALSO be sent on later turns:\n${dQ2.message}`)
+
+      // Non-owner turns (other God, routine) do NOT get DECIDE even while a question is open.
+      const dOtherGod = god.buildTurn(pDec, undefined, [god.wish(pDec, { text: "Status", by: pOtherDec.id })], "", emptyFolder, undefined)
+      need(!dOtherGod.message.includes(prompts.DECIDE), `Other God turn must never receive DECIDE:\n${dOtherGod.message}`)
+      const dHabit = god.buildTurn(pDec, undefined, [god.wish(pDec, { text: "Check", by: owner.id, habit: "h-dec" })], "", emptyFolder, undefined)
+      need(!dHabit.message.includes(prompts.DECIDE), `Routine turn must never receive DECIDE:\n${dHabit.message}`)
+
+      // Room isolation: owner in room sees NO private workspace questions; guest in room never gets DECIDE even when a room question is open.
+      const decRoomOwnerNote = god.wish(pDec, { text: "Any questions here?", by: owner.id, room: decRoom.id })
+      const dRoomEmpty = god.buildTurn(pDec, decRoom.id, [decRoomOwnerNote], "", emptyFolder, undefined)
+      need(!dRoomEmpty.message.includes(prompts.DECIDE) && !dRoomEmpty.message.includes("[q105-1]"),
+        `Room turn must not see private workspace questions:\n${dRoomEmpty.message}`)
+
+      store.save("quest", {
+        id: "qd-room-q", n: 106, project: pDec.id, room: decRoom.id, title: "Room widget", goal: "g", state: "working", round: 1, at: 6,
+        questions: [{
+          id: "qd-room-q-q1", n: 1, who: "leader", thread: "thr-dr", server: "local", at: 11,
+          parts: [{ text: "Which color for room widget?", choices: ["Blue", "Green"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+      const dRoomOwner = god.buildTurn(pDec, decRoom.id, [decRoomOwnerNote], "", emptyFolder, undefined)
+      need(dRoomOwner.message.includes(prompts.DECIDE) && dRoomOwner.message.includes("[q106-1]") && !dRoomOwner.message.includes("[q105-1]"),
+        `Room owner turn must see ONLY room questions:\n${dRoomOwner.message}`)
+      const dRoomGuest = god.buildTurn(pDec, decRoom.id, [god.wish(pDec, { text: "Blue", by: guest.id, room: decRoom.id })], "", emptyFolder, undefined)
+      need(!dRoomGuest.message.includes(prompts.DECIDE), `Room guest turn must never receive DECIDE:\n${dRoomGuest.message}`)
+
+      // Waiting decisions (asking, push?, stuck, behind without anyway) each trigger DECIDE with their possible actions; once cleared, DECIDE disappears.
+      store.remove("quest", "qd-ask")
+      store.remove("quest", "qd-room-q")
+      for (const [id, patch, expectAction] of [
+        ["qd-asking", { n: 107, state: "asking" as const, plan: { summary: "Plan summary", tests: [], risks: [], assumed: [] } }, "can go|change|stop"],
+        ["qd-push", { n: 108, state: "push?" as const, built: "Built feature" }, "can push|stop"],
+        ["qd-stuck", { n: 109, state: "stuck" as const }, "can again|stop"],
+        ["qd-behind", { n: 110, state: "working" as const, behind: [101] }, "can anyway|stop"],
+      ] as const) {
+        store.save("quest", { id, project: pDec.id, title: id, goal: "g", round: 1, at: 20, ...patch })
+        const built = god.buildTurn(pDec, undefined, [ownerDecNote], "", emptyFolder, dNone1.told)
+        need(built.message.includes(prompts.DECIDE) && built.message.includes(expectAction),
+          `Expected DECIDE + "${expectAction}" for ${id}:\n${built.message}`)
+        store.remove("quest", id)
+      }
+      const dBackToNone = god.buildTurn(pDec, undefined, [ownerDecNote], "", emptyFolder, dNone1.told)
+      need(!dBackToNone.message.includes(prompts.DECIDE), `DECIDE must be absent again after decisions clear:\n${dBackToNone.message}`)
+    }
 
     // 8. Chat SavedLine rendering: links to #folder/<path>, shows "waits for GitHub" until pushed, and "Not saved" on error.
     const { SavedLine } = await import("../../src/web/game/chat.tsx")

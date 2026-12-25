@@ -135,6 +135,7 @@ export type PendingFollow = {
 export type TurnDone = {
   quests?: { n: number; title: string; notes: string[] }[]
   steers?: { quest: number; do: string; text?: string; notes: string[] }[]
+  answers?: { quest: number; question: string; note: string }[]
   saved?: SavedFile[]
   /** Keys of saves already queued in this turn so repeated saves are not queued twice. */
   saveKeys?: string[]

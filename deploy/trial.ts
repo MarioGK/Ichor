@@ -14952,6 +14952,628 @@ throw new Error("Quest did not deliver in restart 2: " + JSON.stringify(store.ge
       need(done.questions![0]!.sent === true, "Leader question must be marked sent.")
     }
   })
+
+  await scenario("by chat: free words in another language, two open questions (clear and unclear), wish with answer, and double answer", async c => {
+    const owner = c.store.save("user", { id: "owner-bc-1", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ push: "alone" })
+    const godPrompts: string[] = []
+    let b1Thread = "", b1Answer = ""
+    let b2Answer = "", b3Answer = ""
+
+    c.agent(byRole({
+      god: t => {
+        if (t.message.includes("Stop now.")) return "Stopped."
+        godPrompts.push(t.message)
+        const openPart = t.message.split("Open notes (handle every one):").at(-1) ?? t.message
+        const tag = /\[([0-9a-f]{6})\]/i.exec(openPart)?.[1] ?? ""
+        if (openPart.includes("ponto e vírgula")) {
+          const qTag = /\[(q\d+-\d+)\]/.exec(t.message)?.[1] ?? ""
+          return json({
+            reply: "Enviei sua resposta.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: Number(qTag.slice(1).split("-")[0]) }],
+            answer: [{ question: qTag, note: tag }],
+            quests: [],
+          })
+        }
+        if (openPart.includes("Yes, include them")) {
+          return json({
+            reply: "Which quest do you mean — quest 2 or quest 3?", asks: true,
+            notes: [{ id: tag, became: "answer" }],
+            quests: [],
+          })
+        }
+        if (openPart.includes("For quest 2, keep drafts. Also add a dark badge.")) {
+          const q2Tag = /\[(q2-\d+)\]/.exec(t.message)?.[1] ?? ""
+          return json({
+            reply: "Answered quest 2 and posted a new quest for the dark badge.", asks: false,
+            notes: [{ id: tag, became: "quest" }],
+            answer: [{ question: q2Tag, note: tag }],
+            quests: [{ title: "Dark badge", goal: "Add a dark badge", notes: [tag] }],
+          })
+        }
+        if (openPart.includes("For quest 3, drop drafts.")) {
+          const q3Tag = /\[(q3-\d+)\]/.exec(t.message)?.[1] ?? ""
+          return json({
+            reply: "Answered quest 3.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: 3 }],
+            answer: [{ question: q3Tag, note: tag }],
+            quests: [],
+          })
+        }
+        if (openPart.includes("Actually use comma for quest 1")) {
+          return json({
+            reply: "Sent comma to quest 1.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: 1 }],
+            answer: [{ question: "q1-1", note: tag }],
+            quests: [],
+          })
+        }
+        return json({ reply: "Noted.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [] })
+      },
+      leader: t => {
+        if (t.title.includes("Dark badge")) {
+          return json({ summary: "Dark badge.", hard: 1, tasks: [{ n: 1, title: "Badge", brief: "Write badge.txt", role: "builder", done_means: "badge.txt", files: ["badge.txt"], after: [] }], tests: ["badge.txt"], ask: false })
+        }
+        const file = t.title.includes("CSV") ? "csv.txt" : t.title.includes("Digest") ? "digest.txt" : "audit.txt"
+        return json({
+          summary: `Build ${file}.`, hard: 1,
+          tasks: [{ n: 1, title: `Write ${file}`, brief: `Create ${file}`, role: "builder", done_means: `${file} exists`, files: [file], after: [] }],
+          tests: [`${file} exists`], ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Badge")) {
+          t.write("badge.txt", "badge\n"); t.ship("Badge")
+          return json({ done: true, summary: "Wrote badge.txt" })
+        }
+        if (t.title.includes("csv.txt")) {
+          if (t.turn === 1) {
+            b1Thread = t.thread
+            return json({ ask: [{ question: "Which delimiter should the CSV export use?", choices: ["Comma", "Semicolon"] }], about: "other" })
+          }
+          b1Answer = t.message
+          t.write("csv.txt", `${t.message}\n`); t.ship("CSV")
+          return json({ done: true, summary: "Wrote csv.txt" })
+        }
+        if (t.title.includes("digest.txt")) {
+          if (t.turn === 1) return json({ ask: [{ question: "Include draft invoices in digest?", choices: ["Yes", "No"] }], about: "other" })
+          b2Answer = t.message
+          t.write("digest.txt", `${t.message}\n`); t.ship("Digest")
+          return json({ done: true, summary: "Wrote digest.txt" })
+        }
+        if (t.turn === 1) return json({ ask: [{ question: "Include draft rows in audit?", choices: ["Yes", "No"] }], about: "other" })
+        b3Answer = t.message
+        t.write("audit.txt", `${t.message}\n`); t.ship("Audit")
+        return json({ done: true, summary: "Wrote audit.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+
+    // 1. Free words in Portuguese to an English question -> exact words go to same thread; note closes as steer with quest.
+    const q1 = c.post(p, { title: "CSV export", goal: "csv.txt exists" })
+    await c.waitFor(q1.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
+    const ptNote = god.wish(p, { text: "Pode usar ponto e vírgula, por favor.", by: owner.id })
+    await c.waitFor(q1.id, x => x.state === "delivered", 120_000)
+    need(godPrompts[0]!.includes(prompts.DECIDE) && godPrompts[0]!.includes("[q1-1]"), `God prompt missing DECIDE or [q1-1]:\n${godPrompts[0]}`)
+    need(b1Answer === "Pode usar ponto e vírgula, por favor.", `Builder must get exact owner words, got: ${JSON.stringify(b1Answer)}`)
+    need(readFakeThread(b1Thread)?.runCount === 2, "Answer must continue in the same thread.")
+    const ptDone = c.store.get("message", ptNote.id)!
+    need(ptDone.note === "done" && ptDone.became?.kind === "steer" && ptDone.became?.quest === q1.id,
+      `Note must close as steer with quest 1: ${JSON.stringify(ptDone)}`)
+
+    // Double / late answer to q1-1 -> changes nothing, suppresses false reply, says already answered.
+    const lateNote = god.wish(c.store.get("project", p.id)!, { text: "Actually use comma for quest 1.", by: owner.id })
+    await c.waitUntil("late answer processed", () => c.store.get("message", lateNote.id)?.note === "done", 60_000)
+    const lateMsgs = c.store.all("message").filter(m => m.project === p.id && m.id.includes(lateNote.id))
+    need(lateMsgs.some(m => m.id.startsWith("decide-") && /already answered|already delivered/i.test(m.text)),
+      `Late answer must emit one plain refusal line: ${JSON.stringify(lateMsgs)}`)
+    need(!lateMsgs.some(m => m.text.includes("Sent comma")), `False claim reply must be suppressed: ${JSON.stringify(lateMsgs)}`)
+
+    // 2. Two open questions: unclear answer asks and sends nothing; clear answer + new wish answers only q2 and creates a quest; then q3 answered.
+    const q2 = c.post(p, { title: "Digest export", goal: "digest.txt exists" })
+    const q3 = c.post(p, { title: "Audit export", goal: "audit.txt exists" })
+    await c.waitUntil("both q2 and q3 open", () =>
+      (c.store.get("quest", q2.id)?.questions ?? []).some(k => k.state === "open")
+      && (c.store.get("quest", q3.id)?.questions ?? []).some(k => k.state === "open"), 60_000)
+
+    const unclear = god.wish(c.store.get("project", p.id)!, { text: "Yes, include them.", by: owner.id })
+    await c.waitUntil("unclear answer processed", () => c.store.get("message", unclear.id)?.note === "done", 60_000)
+    need(c.store.get("quest", q2.id)!.questions![0]!.state === "open" && c.store.get("quest", q3.id)!.questions![0]!.state === "open",
+      "Unclear answer must leave both questions open.")
+    const unclearReply = c.store.all("message").find(m => m.id.startsWith(`reply-${unclear.id}-`))
+    need(unclearReply?.asks === true, `Unclear answer must ask which one: ${JSON.stringify(unclearReply)}`)
+
+    const clearAndWish = god.wish(c.store.get("project", p.id)!, { text: "For quest 2, keep drafts. Also add a dark badge.", by: owner.id })
+    await c.waitFor(q2.id, x => x.state === "delivered", 120_000)
+    need(b2Answer === "For quest 2, keep drafts. Also add a dark badge.", `q2 must get exact note words: ${JSON.stringify(b2Answer)}`)
+    need(c.store.get("quest", q3.id)!.questions![0]!.state === "open", "q3 must stay open while only q2 was answered.")
+    const qBadge = c.store.all("quest").find(q => q.project === p.id && q.title === "Dark badge")
+    need(!!qBadge, "One note answering a question and holding a wish must also create the new quest.")
+    await c.waitFor(qBadge.id, x => x.state === "delivered", 120_000)
+
+    const clearQ3 = god.wish(c.store.get("project", p.id)!, { text: "For quest 3, drop drafts.", by: owner.id })
+    await c.waitFor(q3.id, x => x.state === "delivered", 120_000)
+    need(b3Answer === "For quest 3, drop drafts.", `q3 must get exact note words: ${JSON.stringify(b3Answer)}`)
+    need(c.store.get("message", clearQ3.id)?.became?.kind === "steer", "q3 answer note must close as steer.")
+  })
+
+  await scenario("by chat: room question answered by guest (refused) and by owner, with room isolation", async c => {
+    const owner = c.store.save("user", { id: "owner-bc-r", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const guest = c.store.save("user", { id: "guest-bc-r", name: "Sam", email: "sam@test.invalid", role: "guest", at: Date.now() })
+    const p = c.project({ push: "alone" })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Shared Hall", owner: owner.id, members: [owner.id, guest.id], gods: [p.id], at: Date.now() })
+
+    const roomTurns: string[] = []
+    let roomBuilderAnswer = ""
+
+    c.agent(byRole({
+      god: t => {
+        if (t.message.includes("Stop now.")) return "Stopped."
+        roomTurns.push(t.message)
+        const openPart = t.message.split("Open notes (handle every one):").at(-1) ?? t.message
+        const tag = /\[([0-9a-f]{6})\]/i.exec(openPart)?.[1] ?? ""
+        const qTag = /\[(q\d+-\d+)\]/.exec(t.message)?.[1] ?? "q2-1"
+        // Even on the guest turn, intentionally try to answer the room question so code MUST block it.
+        if (openPart.includes("Guest tries Blue")) {
+          return json({
+            reply: "Sent Blue.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: 2 }],
+            answer: [{ question: qTag, note: tag }],
+            quests: [],
+          })
+        }
+        return json({
+          reply: "Sent Green.", asks: false,
+          notes: [{ id: tag, became: "steer", quest: 2 }],
+          answer: [{ question: qTag, note: tag }],
+          quests: [],
+        })
+      },
+      leader: t => json({
+        summary: `Plan ${t.title}.`, hard: 1,
+        tasks: [{ n: 1, title: `Task ${t.title}`, brief: "Write file", role: "builder", done_means: "ok", files: [t.title.includes("Private") ? "priv.txt" : "room.txt"], after: [] }],
+        tests: ["ok"], ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes("Private")) {
+          if (t.turn === 1) return json({ ask: [{ question: "PRIVATE_ONLY_QUESTION?", choices: ["P1", "P2"] }], about: "other" })
+          t.write("priv.txt", "ok\n"); t.ship("priv")
+          return json({ done: true, summary: "priv" })
+        }
+        if (t.turn === 1) return json({ ask: [{ question: "Which room color?", choices: ["Blue", "Green"] }], about: "other" })
+        roomBuilderAnswer = t.message
+        t.write("room.txt", `${t.message}\n`); t.ship("room")
+        return json({ done: true, summary: "room" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+
+    const qPriv = c.post(p, { title: "Private quest", goal: "priv.txt" })
+    const qRoom = c.post(p, { title: "Room quest", goal: "room.txt", room: room.id })
+    await c.waitUntil("both questions open", () =>
+      (c.store.get("quest", qPriv.id)?.questions ?? []).some(k => k.state === "open")
+      && (c.store.get("quest", qRoom.id)?.questions ?? []).some(k => k.state === "open"), 60_000)
+
+    // Queue guest note and owner note at the same time in the same room -> split lanes must give them SEPARATE turns!
+    const guestNote = god.wish(p, { text: "Guest tries Blue", by: guest.id, room: room.id })
+    const ownerNote = god.wish(p, { text: "Owner picks Green", by: owner.id, room: room.id })
+
+    await c.waitFor(qRoom.id, x => x.state === "delivered", 120_000)
+    await c.waitUntil("both room notes done", () =>
+      c.store.get("message", guestNote.id)?.note === "done"
+      && c.store.get("message", ownerNote.id)?.note === "done", 60_000)
+
+    need(roomTurns.length === 2, `Owner and guest notes in a room must get separate turns, saw ${roomTurns.length}`)
+    const guestTurn = roomTurns.find(m => m.includes("Guest tries Blue"))!
+    const ownerTurn = roomTurns.find(m => m.includes("Owner picks Green"))!
+    need(!guestTurn.includes("Owner picks Green") && !ownerTurn.includes("Guest tries Blue"), "Guest and owner notes must never share a turn.")
+    need(!guestTurn.includes(prompts.DECIDE), `Guest room turn must not receive DECIDE:\n${guestTurn}`)
+    need(ownerTurn.includes(prompts.DECIDE) && ownerTurn.includes("Which room color?"), `Owner room turn must receive DECIDE + room question:\n${ownerTurn}`)
+    need(!guestTurn.includes("PRIVATE_ONLY_QUESTION") && !ownerTurn.includes("PRIVATE_ONLY_QUESTION"), "Room God must see only questions of that room.")
+    need(roomBuilderAnswer === "Owner picks Green", `Only owner's exact words must reach the agent, got: ${JSON.stringify(roomBuilderAnswer)}`)
+
+    const guestDecide = c.store.all("message").filter(m => m.room === room.id && m.id.startsWith(`decide-${guestNote.id}-`))
+    need(guestDecide.some(m => /only the owner/i.test(m.text)), `Guest answer attempt must post owner-only line: ${JSON.stringify(guestDecide)}`)
+    need(!c.store.all("message").some(m => m.room === room.id && m.text === "Sent Blue."), "Refused guest reply must be suppressed.")
+    need(c.store.get("quest", qPriv.id)!.questions![0]!.state === "open", "Private quest question must stay untouched.")
+  })
+
+  await scenario("by chat: every decision (go, change, push, again, anyway, stop), and refused from guest, other God and routine", async c => {
+    const owner = c.store.save("user", { id: "owner-bc-d", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const guest = c.store.save("user", { id: "guest-bc-d", name: "Sam", email: "sam@test.invalid", role: "guest", at: Date.now() })
+    const p = c.project({ push: "ask" })
+    const harbor = c.project({ name: "HarborDec", push: "alone" })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Decide Room", owner: owner.id, members: [owner.id, guest.id], gods: [p.id], at: Date.now() })
+    const now = Date.now()
+
+    const qGo = c.store.save("quest", { id: "qd-go", n: 10, project: p.id, room: room.id, title: "Plan go", goal: "g", state: "asking", round: 1, at: now, plan: { summary: "Plan A", tests: [], risks: [], assumed: [] } })
+    const qChange = c.store.save("quest", { id: "qd-chg", n: 11, project: p.id, room: room.id, title: "Plan change", goal: "g", state: "asking", round: 1, at: now, plan: { summary: "Plan B", tests: [], risks: [], assumed: [] } })
+    const qPush = c.store.save("quest", { id: "qd-push", n: 12, project: p.id, room: room.id, title: "Ready push", goal: "g", state: "push?", round: 1, at: now, built: "Ready" })
+    const qAgain = c.store.save("quest", { id: "qd-again", n: 13, project: p.id, room: room.id, title: "Stuck one", goal: "g", state: "stuck", round: 1, at: now, why: "failed" })
+    const qAnyway = c.store.save("quest", { id: "qd-any", n: 14, project: p.id, room: room.id, title: "Behind one", goal: "g", state: "working", behind: [10], round: 1, at: now })
+    const qNotBehind = c.store.save("quest", { id: "qd-nobehind", n: 15, project: p.id, title: "Free one", goal: "g", state: "working", round: 1, at: now })
+    const qStop = c.store.save("quest", { id: "qd-stop", n: 16, project: p.id, room: room.id, title: "Stop one", goal: "g", state: "working", round: 1, at: now })
+    const qDone = c.store.save("quest", { id: "qd-done", n: 17, project: p.id, title: "Already done", goal: "g", state: "delivered", round: 1, at: now })
+    const qPause = c.store.save("quest", { id: "qd-pause", n: 18, project: p.id, room: room.id, title: "Pause one", goal: "g", state: "working", round: 1, at: now })
+
+    const fakeRun = { server: "alpha", thread: "thr-dec", link: "", model: defaultModels.god, started: now }
+
+    // 1. Non-owners (guest in room, another God, routine) attempting EVERY decision -> NOTHING happens and one line says only the owner decides.
+    const actors: { label: string; room?: string; make: (text: string) => import("../src/types.ts").Message }[] = [
+      { label: "guest", room: room.id, make: text => god.wish(p, { text, by: guest.id, room: room.id }) },
+      { label: "other-god", make: text => god.wish(p, { text, by: harbor.id }) },
+      { label: "routine", make: text => god.wish(p, { text, by: owner.id, habit: "hab-dec" }) },
+    ]
+    const allDecisions: [number, string][] = [
+      [qGo.n, "go"], [qChange.n, "change"], [qPush.n, "push"],
+      [qAgain.n, "again"], [qAnyway.n, "anyway"], [qStop.n, "stop"],
+    ]
+    let seqRun = 1
+    for (const actor of actors) {
+      for (const [qn, action] of allDecisions) {
+        const m = actor.make(`${actor.label} tries ${action} on ${qn}`)
+        const tag = m.id.slice(-6)
+        god.apply(p, actor.room, [m], {
+          reply: `Did ${action} on quest ${qn}.`,
+          asks: false,
+          notes: [{ id: tag, became: "steer", quest: qn }],
+          steer: [{ quest: qn, do: action, text: "God summary" }],
+        }, { ...fakeRun, started: now + seqRun++ })
+        const notices = c.store.all("message").filter(x => x.project === p.id && x.id.startsWith(`decide-${m.id}-`))
+        need(notices.some(x => /only the owner/i.test(x.text)), `${actor.label}/${action}: expected owner-only notice, got ${JSON.stringify(notices)}`)
+        need(!c.store.all("message").some(x => x.id.startsWith(`reply-${m.id}-`) && x.text.includes(`Did ${action}`)),
+          `${actor.label}/${action}: false claim reply must be suppressed`)
+      }
+    }
+    need(c.store.get("quest", qGo.id)!.state === "asking", "Non-owner go must do nothing.")
+    need(c.store.get("quest", qChange.id)!.state === "asking" && !(c.store.get("quest", qChange.id)!.words?.length), "Non-owner change must do nothing.")
+    need(c.store.get("quest", qPush.id)!.state === "push?", "Non-owner push must do nothing.")
+    need(c.store.get("quest", qAgain.id)!.state === "stuck", "Non-owner again must do nothing.")
+    need(!c.store.get("quest", qAnyway.id)!.anyway, "Non-owner anyway must do nothing.")
+    need(c.store.get("quest", qStop.id)!.state === "working", "Non-owner stop must do nothing.")
+
+    // Pause, resume and add still stay as they are (e.g. guest pause/resume/add still allowed).
+    const gPause = god.wish(p, { text: "Pause quest 18", by: guest.id, room: room.id })
+    god.apply(p, room.id, [gPause], {
+      reply: "Paused.", asks: false, notes: [{ id: gPause.id.slice(-6), became: "steer", quest: qPause.n }],
+      steer: [{ quest: qPause.n, do: "pause" }],
+    }, { ...fakeRun, started: now + seqRun++ })
+    need(c.store.get("quest", qPause.id)!.state === "paused", "pause must stay as before.")
+    const gResume = god.wish(p, { text: "Resume quest 18", by: guest.id, room: room.id })
+    god.apply(p, room.id, [gResume], {
+      reply: "Resumed.", asks: false, notes: [{ id: gResume.id.slice(-6), became: "steer", quest: qPause.n }],
+      steer: [{ quest: qPause.n, do: "resume" }],
+    }, { ...fakeRun, started: now + seqRun++ })
+    need(c.store.get("quest", qPause.id)!.state === "working", "resume must stay as before.")
+
+    // 2. Owner performs EVERY decision -> each works and note closes as steer with its quest.
+    const runOwnerDecision = (q: Quest, action: string, text: string) => {
+      const m = god.wish(p, { text, by: owner.id })
+      god.apply(p, undefined, [m], {
+        reply: `Done ${action}.`, asks: false,
+        notes: [{ id: m.id.slice(-6), became: "steer", quest: q.n }],
+        steer: [{ quest: q.n, do: action, text: "NEVER_USE_GOD_SUMMARY" }],
+      }, { ...fakeRun, started: now + seqRun++ })
+      return m
+    }
+
+    const mGo = runOwnerDecision(qGo, "go", "Go ahead with quest 10.")
+    need(c.store.get("quest", qGo.id)!.state === "working" && c.store.get("message", mGo.id)?.became?.kind === "steer", "Owner go must start quest.")
+
+    const mChange = runOwnerDecision(qChange, "change", "Use SQLite without pausing writes.")
+    const chgAfter = c.store.get("quest", qChange.id)!
+    need(chgAfter.state === "planning" && chgAfter.words?.includes("Use SQLite without pausing writes.") && !chgAfter.words?.includes("NEVER_USE_GOD_SUMMARY"),
+      `Owner change must use exact note words and replan: ${JSON.stringify(chgAfter)}`)
+    need(c.store.get("message", mChange.id)?.became?.kind === "steer", "change note must close as steer.")
+
+    const mPush = runOwnerDecision(qPush, "push", "Ship quest 12 now.")
+    need(c.store.get("quest", qPush.id)!.state === "pushing" && c.store.get("message", mPush.id)?.became?.kind === "steer", "Owner push must start pushing.")
+
+    const mAgain = runOwnerDecision(qAgain, "again", "Try quest 13 again.")
+    need(["posted", "planning", "working"].includes(c.store.get("quest", qAgain.id)!.state) && c.store.get("message", mAgain.id)?.became?.kind === "steer",
+      `Owner again must reopen stuck quest: ${c.store.get("quest", qAgain.id)!.state}`)
+
+    const mAnyway = runOwnerDecision(qAnyway, "anyway", "Start quest 14 anyway.")
+    need(c.store.get("quest", qAnyway.id)!.anyway === true && c.store.get("message", mAnyway.id)?.became?.kind === "steer", "Owner anyway must set anyway=true.")
+
+    const mStop = runOwnerDecision(qStop, "stop", "Stop quest 16.")
+    need(c.store.get("quest", qStop.id)!.state === "stopped" && c.store.get("message", mStop.id)?.became?.kind === "steer", "Owner stop must stop quest.")
+
+    // 3. Stale / unfitting decisions (anyway when NOT behind another quest; push on delivered quest) -> change nothing and say so.
+    const mBadAnyway = runOwnerDecision(qNotBehind, "anyway", "Start quest 15 anyway.")
+    need(!c.store.get("quest", qNotBehind.id)!.anyway, "anyway must not apply when quest does not stand behind another.")
+    need(c.store.all("message").some(x => x.id.startsWith(`decide-${mBadAnyway.id}-`) && /not waiting behind/i.test(x.text)),
+      "Unfitting anyway must post plain reason.")
+
+    const mBadPush = runOwnerDecision(qDone, "push", "Push quest 17.")
+    need(c.store.get("quest", qDone.id)!.state === "delivered", "Stale push must not change delivered quest.")
+    need(c.store.all("message").some(x => x.id.startsWith(`decide-${mBadPush.id}-`) && /not waiting/i.test(x.text)),
+      "Stale push must post plain reason.")
+  })
+
+  await scenario("by chat: wrong note, secret question with typed key, and try again for unread question", async c => {
+    const owner = c.store.save("user", { id: "owner-bc-s", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ push: "alone" })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Secret Hall", owner: owner.id, members: [owner.id], gods: [p.id], at: Date.now() })
+    const now = Date.now()
+
+    // 1. Wrong note named by model -> nothing happens to question or asking quest, owner-only notice posted.
+    const qAsk = c.store.save("quest", {
+      id: "qs-ask", n: 20, project: p.id, title: "Wrong note test", goal: "g", state: "asking", round: 1, at: now,
+      plan: { summary: "Plan", tests: [], risks: [], assumed: [] },
+      questions: [{
+        id: "qs-ask-q1", n: 1, who: "leader", thread: "thr-w", server: "alpha", at: now,
+        parts: [{ text: "Keep default?", choices: ["Yes", "No"] }], about: "other", kind: "asked", state: "open",
+      }],
+    })
+    const mReal = god.wish(p, { text: "Yes, go ahead", by: owner.id })
+    god.apply(p, undefined, [mReal], {
+      reply: "Done.", asks: false,
+      notes: [{ id: mReal.id.slice(-6), became: "answer" }],
+      answer: [{ question: "q20-1", note: "deadbe" }],
+      steer: [{ quest: 20, do: "go", note: "deadbe" }],
+    }, { server: "alpha", thread: "thr-gw", link: "", model: defaultModels.god, started: now })
+    need(c.store.get("quest", qAsk.id)!.state === "asking" && c.store.get("quest", qAsk.id)!.questions![0]!.state === "open",
+      "Wrong note id must change neither question nor quest.")
+    need(c.store.all("message").some(x => x.id.startsWith(`decide-${mReal.id}-`) && /only the owner/i.test(x.text)),
+      "Wrong note id must emit owner-only notice.")
+
+    // Also steer without any named steer note in notes[] -> nothing happens.
+    const mNoSteerNote = god.wish(p, { text: "Just asking how it is", by: owner.id })
+    god.apply(p, undefined, [mNoSteerNote], {
+      reply: "Going!", asks: false,
+      notes: [{ id: mNoSteerNote.id.slice(-6), became: "answer" }],
+      steer: [{ quest: 20, do: "go" }],
+    }, { server: "alpha", thread: "thr-gw2", link: "", model: defaultModels.god, started: now + 1 })
+    need(c.store.get("quest", qAsk.id)!.state === "asking", "Owner decision without named steer note must do nothing.")
+    c.store.remove("quest", qAsk.id)
+
+    // 2. Secret question: typed key stored as '(hidden)' in wish() AND rooms.say(), refused on answer, fixed choice accepted and delivers.
+    let secretAnswer = ""
+    let firstUnreadThread = ""
+    c.agent(byRole({
+      god: t => {
+        if (t.message.includes("Stop now.")) return "Stopped."
+        const openPart = t.message.split("Open notes (handle every one):").at(-1) ?? t.message
+        const tag = /\[([0-9a-f]{6})\]/i.exec(openPart)?.[1] ?? ""
+        const qTag = /\[(q\d+-\d+)\]/.exec(t.message)?.[1] ?? ""
+        return json({
+          reply: "Sent.", asks: false,
+          notes: [{ id: tag, became: "steer", quest: Number(qTag.slice(1).split("-")[0] || 0) }],
+          answer: [{ question: qTag, note: tag }],
+          quests: [],
+        })
+      },
+      leader: t => json({
+        summary: `Plan ${t.title}.`, hard: 1,
+        tasks: [{ n: 1, title: `Task ${t.title}`, brief: "Write file", role: "builder", done_means: "ok", files: [t.title.includes("Secret") ? "sec.txt" : "unread.txt"], after: [] }],
+        tests: ["ok"], ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes("Secret")) {
+          if (t.turn === 1) return json({ ask: [{ question: "What is the Stripe API key?", choices: ["a", "b"] }], about: "keys" })
+          secretAnswer = t.message
+          t.write("sec.txt", "ok\n"); t.ship("sec")
+          return json({ done: true, summary: "sec" })
+        }
+        if (!firstUnreadThread || t.thread === firstUnreadThread) {
+          firstUnreadThread = t.thread
+          if (t.turn === 1) return { status: "running", pendingRequestCount: 1, pendingQuestionRequestIds: ["u-1"] }
+          return { status: "running", pendingRequestCount: 1, pendingQuestionRequestIds: ["u-2"] }
+        }
+        t.write("unread.txt", "retried\n"); t.ship("unread")
+        return json({ done: true, summary: "retried" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+
+    const qSec = c.post(p, { title: "Secret quest", goal: "sec.txt" })
+    await c.waitFor(qSec.id, x => (x.questions ?? []).some(k => k.state === "open" && !!k.secret), 60_000)
+
+    // Room secret question also shields rooms.say() as "(hidden)".
+    const qRoomSec = c.store.save("quest", {
+      id: "qs-room-sec", n: 22, project: p.id, room: room.id, title: "Room secret", goal: "g", state: "working", round: 1, at: Date.now(),
+      questions: [{
+        id: "qs-room-sec-q1", n: 1, who: "task", task: 1, thread: "thr-rs", server: "alpha", at: Date.now(),
+        parts: [{ text: "What is the database password?", choices: [...askMod.SECRET_CHOICES] }],
+        about: "keys", kind: "asked", secret: true, state: "open",
+      }],
+    })
+    const fakeKey = ["sk", "live", "1234567890abcdef12345678"].join("_")
+    const roomSecretId = "770000000000000000000001"
+    roomsMod.say({ id: owner.id, owner: true, session: "s" }, { id: roomSecretId, room: room.id, text: `Here is ${fakeKey}`, media: [] })
+    need(c.store.get("message", roomSecretId)?.text === "(hidden)",
+      `rooms.say() must store note as "(hidden)" while a secret question is open, got: ${JSON.stringify(c.store.get("message", roomSecretId)?.text)}`)
+    c.store.remove("quest", qRoomSec.id)
+    c.store.save("message", { ...c.store.get("message", roomSecretId)!, note: "done" })
+
+    const typedSecret = god.wish(p, { text: `Use key ${fakeKey} please`, by: owner.id })
+    need(c.store.get("message", typedSecret.id)?.text === "(hidden)",
+      `wish() must store note as "(hidden)" while a secret question is open, got: ${JSON.stringify(c.store.get("message", typedSecret.id)?.text)}`)
+    await c.waitUntil("secret key note refused", () => c.store.get("message", typedSecret.id)?.note === "done", 60_000)
+    need(c.store.get("quest", qSec.id)!.questions![0]!.state === "open", "Secret question must remain open after typed key.")
+    need(c.store.all("message").some(x => x.id.startsWith(`decide-${typedSecret.id}-`) && /settings/i.test(x.text)),
+      "Refused secret answer must say value belongs in Ichor's settings.")
+
+    const fixedChoice = god.wish(c.store.get("project", p.id)!, { text: "It is in the settings now", by: owner.id })
+    await c.waitFor(qSec.id, x => x.state === "delivered", 120_000)
+    need(secretAnswer === "It is in the settings now", `Fixed secret choice must reach agent: ${JSON.stringify(secretAnswer)}`)
+    need(c.store.get("message", fixedChoice.id)?.became?.kind === "steer", "Fixed secret choice note must close as steer.")
+
+    // 3. Unread question: other words change nothing + say why; "Try again" restarts and delivers.
+    const qUnread = c.post(p, { title: "Unread quest", goal: "unread.txt" })
+    await c.waitFor(qUnread.id, x => (x.questions ?? []).some(k => k.state === "open" && k.kind === "unread"), 60_000)
+
+    const otherWords = god.wish(c.store.get("project", p.id)!, { text: "Pick option A please", by: owner.id })
+    await c.waitUntil("unread non-retry refused", () => c.store.get("message", otherWords.id)?.note === "done", 60_000)
+    need(c.store.get("quest", qUnread.id)!.questions![0]!.state === "open", "Unread question must stay open for non-retry words.")
+    need(c.store.all("message").some(x => x.id.startsWith(`decide-${otherWords.id}-`) && /try again/i.test(x.text)),
+      "Unread refusal must say only Try again is possible.")
+
+    const retryNote = god.wish(c.store.get("project", p.id)!, { text: "Try again please", by: owner.id })
+    await c.waitFor(qUnread.id, x => x.state === "delivered", 120_000)
+    need(c.mainFile(p, "unread.txt") === "retried\n", "Try again by chat must restart and deliver unread quest.")
+    need(c.store.get("message", retryNote.id)?.became?.kind === "steer", "Unread retry note must close as steer.")
+  })
+
+  await scenario("by chat: restart in the middle of a turn, and turn stored under old lane key", async c => {
+    const releaseSkill = "---\nname: release\ndescription: How we release.\n---\nTag rel-YYYY.MM.DD and sign with GPG.\n"
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+
+    const owner = c.store.save("user", { id: "owner-bc-m", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
+    const p = c.project({ push: "alone" })
+    const room = c.store.save("room", { id: c.store.newId(), name: "Legacy Hall", owner: owner.id, members: [owner.id], gods: [p.id], at: Date.now() })
+
+    // Part A: Multi-step turn answers an open question AND asks to read a folder file, then crashes/restarts before step 2.
+    // Step 2 intentionally repeats the same answer -> TurnDone prevents double-apply and emits NO "already answered" error!
+    let godStepCount = 0
+    let builderAnswers = 0
+    c.agent(byRole({
+      god: t => {
+        if (t.message.includes("Stop now.")) return "Stopped."
+        const openPart = t.message.split("Open notes (handle every one):").at(-1) ?? t.message
+        const tag = /\[([0-9a-f]{6})\]/i.exec(openPart)?.[1] ?? ""
+        if (t.title.includes("Legacy Hall")) {
+          return json({
+            reply: "Legacy hall done.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: 99 }],
+            steer: [{ quest: 99, do: "go" }],
+          })
+        }
+        godStepCount++
+        if (godStepCount === 1) {
+          const qTag = /\[(q\d+-\d+)\]/.exec(t.message)?.[1] ?? "q1-1"
+          return json({
+            reply: "Opening release skill.", asks: false,
+            notes: [{ id: tag, became: "steer", quest: 1 }],
+            answer: [{ question: qTag, note: tag }],
+            read: ["skills/release/SKILL.md"],
+          })
+        }
+        // Step 2 (after simulated restart): repeat the same answer to verify TurnDone dedup!
+        need(t.message.includes("Already done (do not repeat these):") && t.message.includes("Answered question on quest 1"),
+          `Step 2 must carry Already done for answered question:\n${t.message}`)
+        return json({
+          reply: "Answered quest 1, and release tags use rel-YYYY.MM.DD with GPG.", asks: false,
+          notes: [{ id: tag, became: "steer", quest: 1 }],
+          answer: [{ question: "q1-1", note: tag }],
+        })
+      },
+      leader: json({
+        summary: "Write mid.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write mid", brief: "Create mid.txt", role: "builder", done_means: "mid.txt", files: ["mid.txt"], after: [] }],
+        tests: ["mid.txt"], ask: false,
+      }),
+      builder: t => {
+        if (t.turn === 1) return json({ ask: [{ question: "Use v1 or v2?", choices: ["v1", "v2"] }], about: "other" })
+        builderAnswers++
+        t.write("mid.txt", `${t.message}\n`); t.ship("mid")
+        return json({ done: true, summary: "mid" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+
+    const q1 = c.post(p, { title: "Mid restart", goal: "mid.txt" })
+    await c.waitFor(q1.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
+    // Pause q1 before Step 1 so the parent process does not race the restarted child on answer delivery.
+    c.act(c.store.get("quest", q1.id)!, "pause")
+
+    const comboNote = god.wish(p, { text: "Use v2, and what does our release skill say about tags?", by: owner.id })
+    // Step 1: start Turn 1.
+    await god.godStep(c.store.get("project", p.id)!)
+    // Step 2: read Turn 1 -> answers q1-1, persists turn.done.answers + sends Turn 2 (read follow-up).
+    await god.godStep(c.store.get("project", p.id)!)
+    const midProj = c.store.get("project", p.id)!
+    need((midProj.turns?.owner?.done.answers?.length ?? 0) === 1, `TurnDone must persist answered question: ${JSON.stringify(midProj.turns)}`)
+
+    // Simulate restart in a fresh child process to finish reading Step 2 and deliver q1!
+    const childScript = `${root}/restart-by-chat.ts`
+    writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
+syncLoads()
+for (let i = 0; i < 20; i++) {
+  const cur = store.get("project", ${JSON.stringify(p.id)})!
+  if (!cur.reading?.length && !cur.turns) break
+  await god.godStep(cur)
+  await Bun.sleep(40)
+}
+const end = store.get("project", ${JSON.stringify(p.id)})!
+if (end.reading?.length || end.turns) throw new Error("Turn did not finish after restart: " + JSON.stringify({ reading: end.reading, turns: end.turns }))
+const noteEnd = store.get("message", ${JSON.stringify(comboNote.id)})
+if (noteEnd?.note !== "done") throw new Error("Note not done after restart: " + JSON.stringify(noteEnd))
+if (store.all("message").some(m => m.id.startsWith(${JSON.stringify(`decide-${comboNote.id}-`)}))) {
+  throw new Error("Repeating an already-applied answer on step 2 after restart emitted an error notice.")
+}
+quests.act(store.get("quest", ${JSON.stringify(q1.id)})!, "resume")
+for (const deadline = Date.now() + 120_000; Date.now() < deadline;) {
+  syncLoads()
+  quests.tick()
+  const qCur = store.get("quest", ${JSON.stringify(q1.id)})
+  if (qCur?.state === "delivered") process.exit(0)
+  await Bun.sleep(40)
+}
+throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringify(store.get("quest", ${JSON.stringify(q1.id)})))
+`)
+    const proc = Bun.spawn([process.execPath, childScript], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" })
+    const [exitCode, stdoutText, stderrText] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+    c.store.show("quest", { ...c.store.get("quest", q1.id)!, state: "delivered", ended: Date.now(), closed: true, cleaned: true })
+    c.store.show("project", { ...c.store.get("project", p.id)!, archived: Date.now(), reading: undefined, turns: undefined })
+    need(exitCode === 0, `Mid-turn restart child failed: ${stderrText || stdoutText}`)
+    need(builderAnswers === 1, `Answer must be delivered exactly once across mid-turn restart, got ${builderAnswers}`)
+
+    // Part B: Carried turn stored under the old lane key `room:<id>` resumes, does not repeat TurnDone, and clears `room:<id>`.
+    const p2 = c.project({ name: "LegacyProj", push: "alone" })
+    const room2 = c.store.save("room", { id: c.store.newId(), name: "Legacy Hall", owner: owner.id, members: [owner.id], gods: [p2.id], at: Date.now() })
+    const qLeg = c.store.save("quest", { id: "q-leg", n: 99, project: p2.id, room: room2.id, title: "Legacy", goal: "g", state: "working", round: 1, at: Date.now() })
+    const legNote = god.wish(c.store.get("project", p2.id)!, { text: "Finish legacy turn", by: owner.id, room: room2.id })
+    const oldLaneKey = `room:${room2.id}`
+    c.store.save("project", {
+      ...c.store.get("project", p2.id)!,
+      reading: undefined,
+      turns: {
+        [oldLaneKey]: {
+          notes: [legNote.id],
+          started: Date.now() - 1_000,
+          reads: 0,
+          saveRetries: 0,
+          done: { steers: [{ quest: qLeg.n, do: "go", notes: [legNote.id] }] },
+          refused: [],
+        },
+      },
+    })
+    // Run starting + reading for the legacy carried turn.
+    await god.godStep(c.store.get("project", p2.id)!)
+    await god.godStep(c.store.get("project", p2.id)!)
+    const afterLeg = c.store.get("project", p2.id)!
+    need(!afterLeg.turns || !(oldLaneKey in afterLeg.turns), `Legacy lane key ${oldLaneKey} must be cleared after finish: ${JSON.stringify(afterLeg.turns)}`)
+    need(c.store.get("message", legNote.id)?.note === "done", "Legacy carried turn note must finish.")
+    need(!c.store.all("message").some(m => m.id.startsWith(`decide-${legNote.id}-`)), "Already-done steer in legacy turn must not repeat or error.")
+
+    // startFresh() for a room must clear BOTH old `room:<id>` and new `room:<id>:owner` / `room:<id>:guest` lane keys.
+    c.store.save("project", {
+      ...c.store.get("project", p2.id)!,
+      turns: {
+        [`room:${room2.id}`]: { notes: [legNote.id], started: 1, reads: 0, saveRetries: 0, done: {}, refused: [] },
+        [`room:${room2.id}:owner`]: { notes: [legNote.id], started: 2, reads: 0, saveRetries: 0, done: {}, refused: [] },
+        [`room:${room2.id}:guest`]: { notes: [legNote.id], started: 3, reads: 0, saveRetries: 0, done: {}, refused: [] },
+        owner: { notes: [legNote.id], started: 4, reads: 0, saveRetries: 0, done: {}, refused: [] },
+      },
+    })
+    god.startFresh({ room: room2.id, after: "" })
+    const afterFresh = c.store.get("project", p2.id)!
+    need(!!afterFresh.turns?.owner && Object.keys(afterFresh.turns).length === 1,
+      `Room startFresh must clear old and split room lane keys while keeping workspace owner turn: ${JSON.stringify(afterFresh.turns)}`)
+    void room
+  })
 } finally {
   cleanup()
 }

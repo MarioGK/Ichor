@@ -3,9 +3,10 @@
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
+import { hasOpenSecretQuestion } from "./decide.ts"
 import { wish } from "./god.ts"
 import { snippet } from "./reply.ts"
-import { hide } from "./secret.ts"
+import { hide, looksSecret } from "./secret.ts"
 import { isStateLine } from "./status.ts"
 import { all, get, listen, newId, save } from "./store.ts"
 import { kinds } from "./schema.ts"
@@ -407,11 +408,12 @@ export function say(me: Me, x: { id?: string; room: string; project?: string; te
   if (room.archived) throw new Error("This room is archived. Bring it back first.")
   if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
   const re = resolveReply(x.re, { room: room.id })
-  const text = hide(x.text).trim().slice(0, 20_000)
+  const secretOpen = hasOpenSecretQuestion(undefined, room.id)
+  const text = secretOpen && looksSecret(x.text) ? "(hidden)" : hide(x.text).trim().slice(0, 20_000)
   // The others have to know who spoke.
   if (me.owner) room = add(room, me.id)
   const gods = room.gods.flatMap(id => { const p = get("project", id); return p && !p.archived ? [p] : [] })
-  const named = gods.filter(p => names(text, p.name))
+  const named = gods.filter(p => names(x.text, p.name))
   let asked: typeof gods
   if (re?.quest) {
     const qProject = re.project ?? get("quest", re.quest)?.project
