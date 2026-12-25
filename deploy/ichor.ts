@@ -4,6 +4,7 @@
  * The address is in ICHOR_URL, the key in ICHOR_KEY or ~/.config/ichor-app/key.
  */
 import { existsSync, readFileSync } from "node:fs"
+import { tell, type History } from "../src/history.ts"
 import type { Message, Project, Quest, Server, Task } from "../src/types.ts"
 
 const url = (process.env.ICHOR_URL ?? "https://ichor.mariogk.com").replace(/\/$/, ""), file = `${process.env.HOME}/.config/ichor-app/key`
@@ -67,6 +68,20 @@ if (what === "state") {
 } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "add", "model"].includes(what)) {
   const [id, ...words] = rest
   console.log(line(await api<Quest>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))
+} else if (what === "history") {
+  const asJson = rest.includes("--json")
+  const name = rest.find(a => a !== "--json")
+  type One = { project: Project; history: History }
+  if (name) {
+    const proj = await theProject(name)
+    const data = await api<One>(`/api/history?project=${encodeURIComponent(proj.id)}`)
+    console.log(asJson ? JSON.stringify(data, null, 2) : `${data.project.name}\n${tell(data.history)}`)
+  } else {
+    const list = await api<One[]>("/api/history")
+    if (asJson) console.log(JSON.stringify(list, null, 2))
+    else if (!list.length) console.log("No workspaces yet.")
+    else console.log(list.map(x => `${x.project.name}\n${tell(x.history)}`).join("\n\n"))
+  }
 } else if (what === "live") {
   const want = rest[0] ?? ""
   if (!/^[0-9a-f]{7,64}$/.test(want)) fail("ichor live COMMIT", 2)
@@ -77,6 +92,7 @@ if (what === "state") {
   fail(`${want.slice(0, 9)} is not live after four minutes. Look at: ssh beta /usr/local/bin/container logs ichor-app`)
 } else {
   console.log(`ichor state                      what runs, and where
+ichor history [WORKSPACE] [--json]  quest times, retries and what changed
 ichor say WORKSPACE TEXT|-       write to the God, and wait for what became of it
 ichor watch Q                    follow a quest until it is delivered (exit 0) or needs somebody (exit 3)
 ichor quest Q                    everything about a quest, as JSON

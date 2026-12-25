@@ -77,7 +77,18 @@ export type Message = {
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
 export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
-export type Happened = { at: number; what: "posted" | "taken" | "planned" | "go" | "added" | "begun" | "done" | "again" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped"; n?: number; who?: string; server?: string; why?: string }
+export type FailCause = "fault" | "merge" | "limit" | "server" | "answer"
+export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
+export type Happened = {
+  at: number
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on"
+  n?: number
+  who?: string
+  server?: string
+  model?: string
+  cause?: FailCause | WaitCause
+  why?: string
+}
 export type Quest = {
   id: string
   n: number

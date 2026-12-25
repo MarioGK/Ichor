@@ -276,6 +276,9 @@ function extractRounds(q: Quest): RoundMark[] {
     const e = events[i]!
     if (e.what === "judge") {
       fromEvents.push({ key: `e-${i}`, n: e.n ?? 1, verdict: "running", server: e.server })
+    } else if (e.what === "lost" && e.who === "judge") {
+      const idx = fromEvents.findLastIndex(r => r.verdict === "running")
+      if (idx >= 0) fromEvents.splice(idx, 1)
     } else if (e.what === "back" || e.what === "passed") {
       const n = e.n ?? 1
       const open = [...fromEvents].reverse().find(r => r.n === n && r.verdict === "running")

@@ -1,7 +1,7 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
 import { get, listen, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { Project, Quest, Settings, Tier } from "./types.ts"
+import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 
 const LIMIT_MS = 30 * 60_000
 export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
@@ -60,7 +60,7 @@ export function allow(p: Project, tier: Tier, name: unknown): string | undefined
   if (!s.includes(":")) return list.find(m => m.split(":")[0] === s)
 }
 
-export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"] }
+export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; cause?: WaitCause }
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
 export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Partial<Record<Tier, string>> } = {}): { model: string } | Wait {
@@ -68,7 +68,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
   prune(now)
   const list = allowedFor(p, tier)
   const first = list[0]
-  if (!first) return { wait: `No model is chosen for the ${tier}. Choose one in the settings of the workspace.`, owner: true }
+  if (!first) return { wait: `No model is chosen for the ${tier}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   const until = (m: string) => { const u = limited.get(m); return u && u > now ? u : undefined }
   const free = (m: string) => !until(m)
   const want = allow(p, tier, x.wanted) ?? first
@@ -76,7 +76,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
   if (p.fallback === "auto") {
     const found = list.find(free)
     if (found) return { model: found }
-    return { owner: true, wait: `Every allowed model for the ${tier} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
+    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tier} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
   }
   const alt = allow(p, tier, x.instead?.[tier])
   if (alt && free(alt)) return { model: alt }
@@ -85,6 +85,6 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
     const u = until(m)
     return u ? { model: m, until: u } : { model: m }
   })
-  if (!models.length) return { owner: true, wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
-  return { owner: true, wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I try again within 30 minutes.`, wants: { tier, model: hit, models } }
+  if (!models.length) return { owner: true, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
+  return { owner: true, cause: "owner", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I try again within 30 minutes.`, wants: { tier, model: hit, models } }
 }

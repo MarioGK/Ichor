@@ -1,7 +1,7 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { exec } from "./agent37.ts"
 import { all, get, home, show } from "./store.ts"
-import type { Load, Project, Run, Server } from "./types.ts"
+import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
 
 const MEASURE_MS = 5_000
 /** A server with less free memory or disk takes nothing new. A small machine may go lower with its memory. */
@@ -146,7 +146,7 @@ export function wanting(): { at: number; projects: string[] } {
   return { at: Math.max(0, ...waiting.values()), projects: [...waiting.keys()] }
 }
 
-export function place(p: Project, quest?: string): Server | { full: string } {
+export function place(p: Project, quest?: string): Server | { full: string; cause?: WaitCause } {
   const may = all("server").filter(s => s.on && allowed(p, s))
   const best = may.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
   if (best && best.r > 0) {
@@ -157,8 +157,8 @@ export function place(p: Project, quest?: string): Server | { full: string } {
   if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
   if (may.length || p.rule !== "only") waiting.set(p.id, Date.now())
-  if (!may.length) return { full: "This project allows no server that is on." }
-  if (!may.some(s => s.load?.online)) return { full: "No server answers." }
-  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space." }
-  return { full: "All servers are full. It starts as soon as one has room." }
+  if (!may.length) return { full: "This project allows no server that is on.", cause: "room" }
+  if (!may.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
+  if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "room" }
+  return { full: "All servers are full. It starts as soon as one has room.", cause: "room" }
 }

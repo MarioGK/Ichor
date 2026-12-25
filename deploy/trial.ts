@@ -269,13 +269,24 @@ const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const models = await import("../src/models.ts")
 const t3 = await import("../src/t3.ts")
+const historyMod = await import("../src/history.ts")
+
+function assertPartsAddUp(q: Quest, tasks: Task[]) {
+  const p = historyMod.past(q, tasks)
+  const sum = historyMod.PARTS.reduce((acc, k) => acc + p.parts[k], 0)
+  need(Math.abs(sum - p.minutes) < 1e-6, `Parts must add up to quest minutes: sum=${sum} minutes=${p.minutes} parts=${JSON.stringify(p.parts)}`)
+  return p
+}
 
 need(store.home.startsWith(root), `Store home escaped the temporary folder: ${store.home}`)
 need(store.state.kind === "file", `Expected local file store, got ${store.state.kind}`)
 
 // Two local servers with ssh null and fresh load renewed every few seconds.
 const SERVERS = ["alpha", "beta"] as const
-const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+let fullServers = false
+const freshLoad = () => fullServers
+  ? { at: Date.now(), online: true, cores: 8, load1: 99, freeGb: 1, totalGb: 32, diskGb: 100 }
+  : { at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 }
 for (const id of SERVERS) {
   store.save("server", { id, ssh: null, on: true })
   store.show("server", { id, ssh: null, on: true, load: freshLoad() })
@@ -430,6 +441,11 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     failed++
     console.error(`FAIL ${name}: ${e instanceof Error ? e.message : e}`)
   } finally {
+    fullServers = false
+    for (const id of SERVERS) {
+      const s = store.get("server", id)
+      if (s) store.show("server", { ...s, load: freshLoad() })
+    }
     going.probe.running = origRunning
     Object.assign(quests.liveTiming, origLiveTiming)
   }
@@ -567,7 +583,14 @@ try {
     need(task && task.commit === checkedCommit, `Expected task.commit ${checkedCommit}, saw ${task?.commit}.`)
     need(task.checked && task.checked.length > 0, "Expected task.checked summary.")
     need(task.tried?.length === 1 && task.tried[0]!.includes("41 instead of 42"), "task.tried must record the failed check.")
-    need(done.events?.some(e => e.what === "again" && e.why?.includes("41 instead of 42")), "Quest events must record 'again' with reason.")
+    need(done.events?.some(e => e.what === "again" && e.cause === "fault" && e.why?.includes("41 instead of 42")), "Quest events must record 'again' with cause='fault' and reason.")
+    const begunEvents = (done.events ?? []).filter(e => e.what === "begun" && e.n === 1)
+    need(begunEvents.length === 2 && begunEvents.every(e => !!e.server && !!e.model), `Expected 2 begun events with server and model (including sendBack), got ${JSON.stringify(begunEvents)}.`)
+    need(done.events?.some(e => e.what === "leader" && !!e.server && !!e.model), "Expected leader event with server and model.")
+    need(done.events?.some(e => e.what === "check" && e.n === 1 && !!e.server && !!e.model), "Expected check event with server and model.")
+    need(done.events?.some(e => e.what === "judge" && !!e.server && !!e.model), "Expected judge event with server and model.")
+    const pastFault = assertPartsAddUp(done, c.tasks(q.id))
+    need(pastFault.again.some(a => a.cause === "fault"), "past().again must contain cause='fault'.")
     need(c.mainFile(p, "calc.txt") === "42\n", "Repaired calc.txt must be on main.")
     let leaked = false
     try { c.mainFile(p, "unverified.txt"); leaked = true } catch {}
@@ -740,6 +763,11 @@ try {
       need(sawParkedPrompt, "prompts.party must tell the builder about earlier unfinished work and origin/<quest branch>.")
       need(secondTries <= 1, `Lost server must not count as a failed try (tries=${secondTries}).`)
       need(c.mainFile(p, "wip.txt") === "part-one\npart-two\n", "Combined parked and finished work must be on main.")
+      need(done.events?.some(e => e.what === "lost" && e.who === "task" && e.n === 1 && e.cause === "server"), "Lost server must emit lost event with cause='server'.")
+      const serverBeguns = (done.events ?? []).filter(e => e.what === "begun" && e.n === 1)
+      need(serverBeguns.length === 2 && serverBeguns[0]!.server !== serverBeguns[1]!.server, `Expected 2 begun events across servers after lost, got ${JSON.stringify(serverBeguns)}.`)
+      const pastServer = assertPartsAddUp(done, c.tasks(q.id))
+      need(pastServer.again.some(a => a.cause === "server"), "past().again must contain cause='server'.")
     } finally {
       if (firstServer && !c.store.get("server", firstServer)) {
         c.store.save("server", { id: firstServer, ssh: null, on: true })
@@ -778,10 +806,15 @@ try {
     }))
     try {
       const q = c.post(p, { title: "Park on limit", goal: "lim.txt has both lines" })
-      await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      const doneLim = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
       need(sawParked, "Limit hit must park the worktree before switching to the fallback model.")
       need(secondModel === fallbackModel, `Expected fallback model ${fallbackModel}, got ${secondModel}.`)
       need(c.mainFile(p, "lim.txt") === "before-limit\nafter-limit\n", "lim.txt must contain both parts.")
+      need(doneLim.events?.some(e => e.what === "lost" && e.who === "task" && e.n === 1 && e.cause === "limit"), "Limit hit must emit lost event with cause='limit'.")
+      const limBeguns = (doneLim.events ?? []).filter(e => e.what === "begun" && e.n === 1)
+      need(limBeguns.length === 2 && limBeguns[1]!.model === fallbackModel, `Expected 2 begun events with fallback model, got ${JSON.stringify(limBeguns)}.`)
+      const pastLim = assertPartsAddUp(doneLim, c.tasks(q.id))
+      need(pastLim.again.some(a => a.cause === "limit"), "past().again must contain cause='limit'.")
     } finally {
       models.clearLimits()
     }
@@ -853,6 +886,9 @@ try {
     const [task] = c.tasks(q.id)
     need(task?.state === "done" && !!task.checked && /nobody else checked/i.test(task.checked), `Expected task.checked note, got: ${task?.checked}`)
     need(done.state === "delivered" && c.mainFile(p, "note.txt") === "hello\n", "Quest must still go to Judge and deliver.")
+    need(done.events?.filter(e => e.what === "lost" && e.who === "check" && e.cause === "answer").length === 2, "Unusable check answers must emit lost events with cause='answer'.")
+    const pastAns = assertPartsAddUp(done, c.tasks(q.id))
+    need(pastAns.again.some(a => a.who === "check" && a.cause === "answer"), "past().again must record check answer loss.")
   })
 
   await scenario("overlapping quests wait and then start from the newer main", async c => {
@@ -921,6 +957,10 @@ try {
     need(q2SawPromptNote, "Later quest's task prompt must say that quest N changed the same files since the plan was made.")
     need(!done2.behind?.length, "behind must be cleared once running/delivered.")
     need(c.mainFile(p, "src/quests.ts") === "from-q1\nfrom-q2\n", `Expected combined changes on main, got: ${c.mainFile(p, "src/quests.ts")}`)
+    const qWaits = (done2.events ?? []).filter(e => e.what === "waits" && e.cause === "quest")
+    need(qWaits.length === 1 && done2.events?.some(e => e.what === "on"), `Expected 1 waits(quest) and on event, got ${JSON.stringify(done2.events?.filter(e => e.what === "waits" || e.what === "on"))}.`)
+    const pastQ2 = assertPartsAddUp(done2, c.tasks(q2.id))
+    need(pastQ2.parts.quest > 0, `Expected positive quest wait time, got ${pastQ2.parts.quest}.`)
   })
 
   await scenario("overlapping quest starts immediately with anyway", async c => {
@@ -1432,6 +1472,91 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(done.state === "delivered", `It must be delivered, but is ${done.state}: ${done.why}`)
     need(done.merges === 4 && done.round === 1, `Expected 4 merges in round 1, saw ${done.merges} in round ${done.round}.`)
     need(c.mainFile(p, "note.txt") === "ours\n", "The result of the quest must be on main.")
+    need((done.events ?? []).filter(e => e.what === "back" && e.cause === "merge").length === 4, "Merge send-backs must emit back events with cause='merge'.")
+    const pastMerge = assertPartsAddUp(done, c.tasks(q.id))
+    need(pastMerge.merges === 4 && pastMerge.again.filter(a => a.cause === "merge").length === 4, "past() must count all 4 merge conflicts.")
+  })
+
+  await scenario("history records room wait, unreadable builder answer and task merge conflict", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    let t1Try = 0, t2Try = 0
+    let questId = ""
+
+    // Make all servers full so the quest waits for room first.
+    fullServers = true
+    for (const id of SERVERS) {
+      const s = c.store.get("server", id)
+      if (s) c.store.show("server", { ...s, load: freshLoad() })
+    }
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Edit shared.txt in two parallel tasks.",
+        hard: 1,
+        tasks: [
+          { n: 1, title: "Task one", brief: "Write line one", role: "builder", done_means: "shared.txt has one", files: ["shared.txt"], after: [] },
+          { n: 2, title: "Task two", brief: "Write line two", role: "builder", done_means: "shared.txt has one and two", files: ["shared.txt"], after: [] },
+        ],
+        tests: ["shared.txt has both lines"],
+        ask: false,
+      }),
+      builder: async t => {
+        if (t.title.includes("Task one")) {
+          t1Try++
+          if (t1Try === 1) return "Sorry, I forgot to include any JSON block."
+          t.write("shared.txt", "one\n")
+          t.ship("Task one change")
+          return json({ done: true, summary: "Wrote one", checks: [{ what: "cat shared.txt", passed: true, saw: "one" }] })
+        }
+        t2Try++
+        if (t2Try === 1) {
+          // Hold Task 2 until Task 1 is merged & done on the quest branch so Task 2 deterministically conflicts on mergeAndFinish.
+          for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(30)) {
+            if (questId && c.tasks(questId).find(x => x.n === 1)?.state === "done") break
+          }
+          t.write("shared.txt", "two-conflict\n")
+          t.ship("Task two conflicting change")
+          return json({ done: true, summary: "Wrote two", checks: [{ what: "cat shared.txt", passed: true, saw: "two-conflict" }] })
+        }
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", `${cur}two\n`)
+        t.ship("Task two merged cleanly")
+        return json({ done: true, summary: "Appended two", checks: [{ what: "cat shared.txt", passed: true, saw: "one two" }] })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["shared.txt has one and two"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Room wait, answer and merge", goal: "shared.txt has one and two" })
+    questId = q.id
+    const waitingRoom = await c.waitFor(q.id, x => x.state === "planning" && !!x.events?.some(e => e.what === "waits" && e.cause === "room"))
+    need(waitingRoom.why?.includes("All servers are full"), `Expected room wait why, got: ${waitingRoom.why}`)
+
+    // Repeated ticks while waiting for room must not write duplicate waits events.
+    let extraSaves = 0
+    const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === q.id) extraSaves++ })
+    for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(25) }
+    off()
+    need(extraSaves === 0, `Expected 0 extra saves while waiting for room, saw ${extraSaves}.`)
+
+    // Free server room and let the quest run to delivery.
+    fullServers = false
+    for (const id of SERVERS) {
+      const s = c.store.get("server", id)
+      if (s) c.store.show("server", { ...s, load: freshLoad() })
+    }
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(c.mainFile(p, "shared.txt") === "one\ntwo\n", `Unexpected shared.txt: ${c.mainFile(p, "shared.txt")}`)
+    const roomWaits = (done.events ?? []).filter(e => e.what === "waits" && e.cause === "room")
+    need(roomWaits.length === 1 && done.events?.some(e => e.what === "on"), `Expected 1 waits(room) and on, got ${JSON.stringify(done.events?.filter(e => e.what === "waits" || e.what === "on"))}.`)
+    need(done.events?.some(e => e.what === "again" && e.n === 1 && e.cause === "answer"), "Unreadable builder answer must emit again with cause='answer'.")
+    need(done.events?.some(e => e.what === "again" && e.n === 2 && e.cause === "merge"), "Task merge conflict must emit again with cause='merge'.")
+    const pastAll = assertPartsAddUp(done, c.tasks(q.id))
+    need(pastAll.parts.room > 0, `Expected positive room wait time, got ${pastAll.parts.room}.`)
+    need(pastAll.again.some(a => a.cause === "answer") && pastAll.again.some(a => a.cause === "merge"), "past().again must contain answer and merge.")
+    const report = historyMod.tell(historyMod.history([done], c.tasks(q.id), p.id))
+    need(report.includes(historyMod.partWords.room) && report.includes(historyMod.causeWords.answer) && report.includes(historyMod.causeWords.merge), `Unexpected tell() report:\n${report}`)
   })
 } finally {
   cleanup()
