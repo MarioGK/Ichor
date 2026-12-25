@@ -246,7 +246,8 @@ export function pickQuestSigil(q: {
   // Only the title counts: every page knows it, so a quest has the same picture everywhere.
   const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
   const picked = auto !== "none" ? auto : undefined
-  const hay = (q.title ?? "").toLowerCase()
+  // Nearly every wish names the God, so that word says nothing about it.
+  const hay = (q.title ?? "").toLowerCase().replace(/\bgod\b/g, "")
   const seed = hashStr(q.title || q.id || String(q.n ?? 0))
 
   let subject: SubjectId | undefined = q.subject ?? picked?.subject
