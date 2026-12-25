@@ -71,6 +71,7 @@ export type QuestEta = {
   middle: number
   low: number
   high: number
+  atMostOnly?: boolean
   step?: StepEta
   waitsFor?: number
   text: string
@@ -1393,6 +1394,7 @@ function detectLonger(
     const afterEst = e.what === "waits" && e.cause === "quest"
       ? estimateWithBehind(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way)
       : estimateOwn(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way, afterSnap.lastBackCause)
+    if (beforeEst.highMs <= 0 || afterEst.highMs <= 0) continue
     const jump = afterEst.middleMs - beforeEst.middleMs
     if (jump >= TEN_MIN_MS && jump >= 0.2 * Math.max(1, beforeEst.middleMs)) {
       return label
@@ -1412,7 +1414,7 @@ function detectLonger(
     const planSnap = asOf(q, qTasks, firstPlannedAt)
     const base = estimateOwn(planSnap.quest, planSnap.tasks, forecast, firstPlannedAt, est.way, planSnap.lastBackCause)
     const elapsedWork = workingMs(q, qTasks, firstPlannedAt, now)
-    if (elapsedWork + est.middleMs > base.highMs) {
+    if (base.highMs > 0 && elapsedWork + est.middleMs > base.highMs) {
       for (let i = evs.length - 1; i >= 0; i--) {
         const e = evs[i]!
         if (e.at < firstPlannedAt) break
@@ -1459,7 +1461,7 @@ export function eta(
     || !Number.isFinite(est.highMs)
     || est.middleMs <= 0
     || est.lowMs <= 0
-    || est.highMs > 4 * est.middleMs
+    || est.highMs <= 0
   ) {
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }
@@ -1477,13 +1479,26 @@ export function eta(
     || (w.open && w.cause === "owner")
 
   let text: string
-  if (ownerFirst) {
+  if (est.atMostOnly) {
+    if (ownerFirst) {
+      text = q.state === "asking"
+        ? `${lead} in at most ${highStr} after your Go`
+        : `${lead} in at most ${highStr} after you decide`
+    } else if (est.waitsForMs !== undefined && est.waitsForMs > 0 && est.waitsForQuestN !== undefined) {
+      const waitStr = fmtEtaMinutes(roundEtaMinutes(est.waitsForMs))
+      const waitWord = est.waitsAtMostOnly ? "at most" : "about"
+      text = `${lead} in at most ${highStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
+    } else {
+      text = `${lead} in at most ${highStr}`
+    }
+  } else if (ownerFirst) {
     text = q.state === "asking"
       ? `${lead} about ${midStr} after your Go`
       : `${lead} about ${midStr} after you decide`
   } else if (est.waitsForMs !== undefined && est.waitsForMs > 0 && est.waitsForQuestN !== undefined) {
     const waitStr = fmtEtaMinutes(roundEtaMinutes(est.waitsForMs))
-    text = `${lead} in about ${midStr}, at most ${highStr}, with about ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
+    const waitWord = est.waitsAtMostOnly ? "at most" : "about"
+    text = `${lead} in about ${midStr}, at most ${highStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
   } else {
     text = `${lead} in about ${midStr}, at most ${highStr}`
   }
@@ -1497,10 +1512,12 @@ export function eta(
     high: est.stepHighMs,
   }
   const stepText = clip(
-    `${STEP_LABELS[est.step]}: about ${fmtEtaMinutes(stepMidMin)} more, at most ${fmtEtaMinutes(stepHighMin)}`,
+    est.atMostOnly
+      ? `${STEP_LABELS[est.step]}: at most ${fmtEtaMinutes(stepHighMin)}`
+      : `${STEP_LABELS[est.step]}: about ${fmtEtaMinutes(stepMidMin)} more, at most ${fmtEtaMinutes(stepHighMin)}`,
     MAX_SENTENCE,
   )
-  const short = `about ${midStr}`
+  const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
   const longer = detectLonger(q, qTasks, forecast, est, now)
 
   return {
@@ -1508,6 +1525,7 @@ export function eta(
     middle: est.middleMs,
     low: est.lowMs,
     high: est.highMs,
+    ...(est.atMostOnly && { atMostOnly: true }),
     step,
     ...(est.waitsForMs !== undefined && est.waitsForMs > 0 && { waitsFor: est.waitsForMs }),
     text,

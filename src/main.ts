@@ -37,7 +37,7 @@ import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
-import { say } from "./status.ts"
+import { eta, say, usual, type Usual } from "./status.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
@@ -420,14 +420,18 @@ function find(ref: string, p?: Project): Quest | undefined {
   return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 }
 const withTasks = (q: Quest) => {
-  const tasks = all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+  const allTasks = all("task")
+  const tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project)
   const peers = all("quest").filter(o => o.project === q.project)
   const title = (n: number) => peers.find(o => o.n === n)?.title
+  const u = usual(peers, allTasks, q.project, { live: !!proj?.live })
+  const est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return {
     ...q,
     tasks,
     say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title }),
+    ...(est && { eta: est }),
   }
 }
 
@@ -443,29 +447,42 @@ const stateOf = (p?: Project) => {
   const projects = p ? [p] : all("project")
   const projById = new Map(projects.map(x => [x.id, x]))
   const rawQuests = all("quest").filter(q => !p || q.project === p.id)
+  const allTasks = all("task")
   const tasksByQuest = new Map<string, Task[]>()
-  for (const t of all("task")) {
+  for (const t of allTasks) {
     const list = tasksByQuest.get(t.quest)
     if (list) list.push(t)
     else tasksByQuest.set(t.quest, [t])
   }
   const titlesByProj = new Map<string, Map<number, string>>()
+  const questsByProj = new Map<string, Quest[]>()
   for (const q of rawQuests) {
     let m = titlesByProj.get(q.project)
     if (!m) { m = new Map(); titlesByProj.set(q.project, m) }
     m.set(q.n, q.title)
+    let pq = questsByProj.get(q.project)
+    if (!pq) { pq = []; questsByProj.set(q.project, pq) }
+    pq.push(q)
+  }
+  const usualByProj = new Map<string, Usual>()
+  for (const [pid, pq] of questsByProj) {
+    const proj = projById.get(pid) ?? get("project", pid)
+    usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!proj?.live }))
   }
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project)
     const titles = titlesByProj.get(q.project)
+    const qTasks = tasksByQuest.get(q.id) ?? []
+    const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
     return {
       ...q,
-      say: say(q, tasksByQuest.get(q.id) ?? [], {
+      say: say(q, qTasks, {
         ask: proj?.push === "ask",
         live: !!proj?.live,
         archived: !!proj?.archived,
         title: n => titles?.get(n),
       }),
+      ...(est && { eta: est }),
     }
   })
   return {

@@ -14,9 +14,12 @@ import {
   beginsWithPosted,
   buildForecast,
   estimateOwn,
+  evaluateWay,
+  MIN_FORECAST_QUESTS,
   WAY_IDS,
   WAY_LABELS,
   workingMs,
+  type EtaStage,
   type EtaStepId,
   type WayId,
 } from "../src/eta.ts"
@@ -231,6 +234,15 @@ const STEP_LABELS: Record<StepId, string> = {
   judge: "Angel",
   live: "Live",
 }
+const STAGE_IDS: readonly EtaStage[] = ["plan", "build", "repair", "judge", "short", "live"]
+const STAGE_LABELS: Record<EtaStage, string> = {
+  plan: "Plan",
+  build: "Build",
+  repair: "Repair (at most)",
+  judge: "Angel (at most)",
+  short: "Short check",
+  live: "Live",
+}
 
 const MIN_OLD_USUAL_QUESTS = 5
 
@@ -295,6 +307,7 @@ const medianOf = (xs: readonly number[]): number => {
 export type EvalRow = {
   way: string
   n: number
+  midN: number
   inside: number
   atMost: number
   questsN: number
@@ -325,6 +338,7 @@ export type FullReplayReport = {
   beforeWhole: EvalRow[]
   afterWhole: EvalRow
   allWays: EvalRow[]
+  byStage: Record<EtaStage, EvalRow>
   beforeSteps: Record<StepId, EvalRow>
   afterSteps: Record<StepId, EvalRow>
   perQuest: QuestReplayLine[]
@@ -336,12 +350,14 @@ type MomentEval = {
   questN: number
   at: number
   kind: "posted" | "planned" | "done" | "judge" | "back" | "passed"
+  stage: EtaStage
   step: EtaStepId
   actualMin: number
   actualStepMin: number
   lowMin: number
   midMin: number
   highMin: number
+  atMostOnly: boolean
   stepMidMin: number
   stepHighMin: number
   way: WayId
@@ -349,6 +365,7 @@ type MomentEval = {
 
 function summarizeMoments(way: string, items: readonly MomentEval[]): EvalRow {
   const n = items.length
+  let midN = 0
   let inside = 0
   let atMost = 0
   const factors: number[] = []
@@ -361,8 +378,11 @@ function summarizeMoments(way: string, items: readonly MomentEval[]): EvalRow {
     const isHi = it.actualMin <= it.highMin
     if (isIn) inside++
     if (isHi) atMost++
-    factors.push(factorError(it.actualMin, it.midMin))
-    widths.push(it.highMin / Math.max(0.1, it.midMin))
+    if (!it.atMostOnly) {
+      midN++
+      factors.push(factorError(it.actualMin, it.midMin))
+      widths.push(it.highMin / Math.max(0.1, it.midMin))
+    }
     const pq = byQ.get(it.questN) ?? { inCnt: 0, hiCnt: 0, tot: 0 }
     pq.tot++
     if (isIn) pq.inCnt++
@@ -380,6 +400,7 @@ function summarizeMoments(way: string, items: readonly MomentEval[]): EvalRow {
   return {
     way,
     n,
+    midN,
     inside,
     atMost,
     questsN,
@@ -429,12 +450,14 @@ export function replayHistory(
         questN: q.n,
         at: q.at,
         kind: "posted",
+        stage: s.step === "check" ? "build" : s.step,
         step: s.step,
         actualMin,
         actualStepMin: actualMin,
         lowMin: r.low,
         midMin,
         highMin: Math.max(r.high, midMin),
+        atMostOnly: false,
         stepMidMin: midMin,
         stepHighMin: Math.max(r.high, midMin),
         way: "median",
@@ -444,15 +467,8 @@ export function replayHistory(
 
   // AFTER + all candidate ways across all replay moments.
   const chosenEvals: MomentEval[] = []
-  const byWayEvals: Record<WayId, MomentEval[]> = {
-    median: [],
-    size: [],
-    "parts-eq": [],
-    "parts-r90": [],
-    "parts-r80": [],
-    "mc-r90": [],
-    "mc-r80": [],
-  }
+  const byWayEvals = Object.fromEntries(WAY_IDS.map(w => [w, [] as MomentEval[]])) as Record<WayId, MomentEval[]>
+  const byStageEvals = Object.fromEntries(STAGE_IDS.map(st => [st, [] as MomentEval[]])) as Record<EtaStage, MomentEval[]>
   const afterStepEvals: Record<StepId, MomentEval[]> = { plan: [], build: [], check: [], judge: [], live: [] }
   const perQuest: QuestReplayLine[] = []
 
@@ -478,6 +494,9 @@ export function replayHistory(
       if (!fc) continue
 
       const snap = asOf(q, qt, e.at)
+      if (snap.quest.state === "delivered" || snap.quest.state === "stopped" || snap.quest.state === "stuck" || snap.quest.state === "paused") {
+        continue
+      }
       const actualMin = Math.max(0.1, workingMs(q, qt, e.at, end) / 60_000)
 
       // Compute actual remaining working time for the current step.
@@ -495,21 +514,25 @@ export function replayHistory(
       const actualStepMin = Math.max(0.1, workingMs(q, qt, e.at, Math.max(e.at, stepEndAt)) / 60_000)
 
       const chosenEst = estimateOwn(snap.quest, snap.tasks, fc, e.at, undefined, snap.lastBackCause)
+      if (chosenEst.highMs <= 0) continue
       const cEv: MomentEval = {
         questN: q.n,
         at: e.at,
         kind: e.what as MomentEval["kind"],
+        stage: chosenEst.stage,
         step: chosenEst.step,
         actualMin,
         actualStepMin,
         lowMin: chosenEst.lowMs / 60_000,
         midMin: chosenEst.middleMs / 60_000,
         highMin: chosenEst.highMs / 60_000,
+        atMostOnly: chosenEst.atMostOnly,
         stepMidMin: chosenEst.stepMiddleMs / 60_000,
         stepHighMin: chosenEst.stepHighMs / 60_000,
         way: chosenEst.way,
       }
       chosenEvals.push(cEv)
+      byStageEvals[chosenEst.stage].push(cEv)
       qChosen.push(cEv)
 
       // Step evaluation at start of each step (posted -> plan, planned -> build, judge -> judge, passed -> live).
@@ -531,19 +554,35 @@ export function replayHistory(
 
       for (let wi = 0; wi < WAY_IDS.length; wi++) {
         const wid = WAY_IDS[wi]!
-        const est = estimateOwn(snap.quest, snap.tasks, fc, e.at, wid, snap.lastBackCause)
+        if (wid === "kept") {
+          byWayEvals[wid].push(cEv)
+          continue
+        }
+        const est = evaluateWay(wid, snap.quest, snap.tasks, prior, tasks, e.at, 2, {
+          allowPrePlan: true,
+          allowWaiting: true,
+          minQuests: MIN_FORECAST_QUESTS,
+          lastBackCause: snap.lastBackCause,
+        })
+        if (!est) continue
+        const lowMin = Math.max(0.1, est.low)
+        const highMin = Math.max(lowMin, est.high)
+        const atMostOnly = est.mid === undefined
+        const midMin = atMostOnly ? highMin : Math.max(lowMin, Math.min(highMin, est.mid!))
         byWayEvals[wid].push({
           questN: q.n,
           at: e.at,
           kind: e.what as MomentEval["kind"],
-          step: est.step,
+          stage: chosenEst.stage,
+          step: chosenEst.step,
           actualMin,
           actualStepMin,
-          lowMin: est.lowMs / 60_000,
-          midMin: est.middleMs / 60_000,
-          highMin: est.highMs / 60_000,
-          stepMidMin: est.stepMiddleMs / 60_000,
-          stepHighMin: est.stepHighMs / 60_000,
+          lowMin,
+          midMin,
+          highMin,
+          atMostOnly,
+          stepMidMin: cEv.stepMidMin,
+          stepHighMin: cEv.stepHighMin,
           way: wid,
         })
       }
@@ -571,13 +610,18 @@ export function replayHistory(
     summarizeMoments("BEFORE: All-quest median", byWayEvals.median),
     summarizeMoments("BEFORE: Like-sized quests", byWayEvals.size),
   ]
-  const afterWhole = summarizeMoments("AFTER: Chosen way", chosenEvals)
+  const afterWhole = summarizeMoments("AFTER: Unified model", chosenEvals)
+
+  const byStage = {} as Record<EtaStage, EvalRow>
+  for (const st of STAGE_IDS) {
+    byStage[st] = summarizeMoments(STAGE_LABELS[st], byStageEvals[st])
+  }
 
   const beforeSteps = {} as Record<StepId, EvalRow>
   const afterSteps = {} as Record<StepId, EvalRow>
   for (const st of STEP_IDS) {
     beforeSteps[st] = summarizeMoments(`BEFORE usual() ${STEP_LABELS[st]}`, oldStepEvals[st])
-    afterSteps[st] = summarizeMoments(`AFTER chosen ${STEP_LABELS[st]}`, afterStepEvals[st])
+    afterSteps[st] = summarizeMoments(`AFTER unified ${STEP_LABELS[st]}`, afterStepEvals[st])
   }
 
   const momentInsidePct = afterWhole.n ? (afterWhole.inside / afterWhole.n) * 100 : 0
@@ -590,6 +634,7 @@ export function replayHistory(
     beforeWhole,
     afterWhole,
     allWays,
+    byStage,
     beforeSteps,
     afterSteps,
     perQuest,
@@ -610,8 +655,8 @@ function fmtRow(r: EvalRow): string {
   const qInStr = r.questsN ? `${r.questInsidePct.toFixed(0).padStart(3)}%` : "  -"
   const hiStr = r.n ? `${String(r.atMost).padStart(3)}/${String(r.n).padEnd(3)} (${fmtPct(r.atMost, r.n)})` : "     -      "
   const qHiStr = r.questsN ? `${r.questAtMostPct.toFixed(0).padStart(3)}%` : "  -"
-  const facStr = r.n ? `${r.medFactor.toFixed(2).padStart(5)}x` : "    - "
-  const wideStr = r.n ? `${r.medWide.toFixed(2).padStart(5)}x` : "    - "
+  const facStr = r.midN ? `${r.medFactor.toFixed(2).padStart(5)}x` : "    - "
+  const wideStr = r.midN ? `${r.medWide.toFixed(2).padStart(5)}x` : "    - "
   return `  ${r.way.padEnd(28)} | ${String(r.n).padStart(3)} | ${insideStr} | ${qInStr.padStart(5)} | ${hiStr} | ${qHiStr.padStart(5)} | ${facStr} | ${wideStr}`
 }
 
@@ -635,7 +680,17 @@ export function formatReport(rep: FullReplayReport): string {
   lines.push(fmtRow(rep.afterWhole))
   lines.push("")
 
-  lines.push("By step (BEFORE usual() vs AFTER chosen):")
+  lines.push("By stage (AFTER unified model; Factor shown where middle is given):")
+  lines.push(header)
+  lines.push(rule)
+  for (const st of STAGE_IDS) {
+    const r = rep.byStage[st]
+    if (!r.n) continue
+    lines.push(fmtRow(r))
+  }
+  lines.push("")
+
+  lines.push("By step (BEFORE usual() vs AFTER unified):")
   lines.push(header)
   lines.push(rule)
   for (const st of STEP_IDS) {

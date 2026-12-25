@@ -19,7 +19,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usual } from "../../status.ts"
+import { badge, eta, line, say, steps, usual, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
@@ -78,7 +78,7 @@ import {
   useRoute,
   WorkspaceLogo,
 } from "../ui.tsx"
-import { etaModel, godGlance, questGlance, type EtaModel } from "./glance.ts"
+import { godGlance, questGlance, type EtaModel } from "./glance.ts"
 import {
   Button,
   formatEtaParts,
@@ -866,6 +866,29 @@ export const GodHead = memo(function GodHead({
     return godGlance(project, { quests, tasks, now: overrideNow, guest })
   }, [glance, project, quests, tasks, overrideNow, guest])
 
+  const resolvedUsual = useMemo<Usual | undefined>(() => {
+    if (usualMap) return usualMap
+    if (guest || archived || !project) return undefined
+    return usual(quests, tasks, project.id, { live: !!project.live })
+  }, [usualMap, guest, archived, project, quests, tasks])
+
+  const nextEta = useMemo<QuestEta | undefined>(() => {
+    if (guest || archived || !runningQuests.length) return undefined
+    let best: QuestEta | undefined
+    const byProj = new Map<string, Usual>()
+    for (const q of runningQuests) {
+      const p = q.project === project?.id ? project : gods.find(g => g.id === q.project)
+      let u = q.project === project?.id ? resolvedUsual : byProj.get(q.project)
+      if (!u) {
+        u = usual(quests, tasks, q.project, { live: !!p?.live })
+        byProj.set(q.project, u)
+      }
+      const est = eta(q, tasks, u, { now: overrideNow, live: !!p?.live, guest, archived })
+      if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
+    }
+    return best
+  }, [guest, archived, runningQuests, project, gods, resolvedUsual, quests, tasks, overrideNow])
+
   const runningCount = resolvedGlance ? resolvedGlance.running.length : runningQuests.length
   const needsCount = guest || archived ? 0 : Math.max(waiting, resolvedGlance ? resolvedGlance.you.length : 0)
   const headTone: Tone = archived
@@ -886,16 +909,14 @@ export const GodHead = memo(function GodHead({
     if (needsCount > 0 && runningCount > 0) return `${runningCount} running · ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
     if (needsCount > 0) return needsCount === 1 ? "1 needs you" : `${needsCount} need you`
     if (runningCount > 0) {
-      let next: Eta | undefined
-      for (const x of resolvedGlance?.running ?? []) if (x.eta && (!next || x.eta.at < next.at)) next = x.eta
-      return next ? `${runningCount} running, next live in ${formatEtaBrief(next)}` : `${runningCount} running`
+      return nextEta?.short ? `${runningCount} running, next live in ${nextEta.short}` : `${runningCount} running`
     }
     if (room) {
       const hereCount = members.filter(m => m.here).length
       return hereCount > 0 ? `${hereCount} here` : gods.length > 1 ? `${gods.length} Gods` : "Ready"
     }
     return "Ready"
-  }, [archived, thinking, room, needsCount, runningCount, resolvedGlance, members, gods.length])
+  }, [archived, thinking, room, needsCount, runningCount, nextEta, members, gods.length])
 
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
@@ -910,13 +931,6 @@ export const GodHead = memo(function GodHead({
     if (guest) return []
     const primary = project ?? gods[0]
     const srv = serverSummary(primary, activeRun)
-
-    let eta: Eta | undefined
-    if (resolvedGlance) {
-      for (const rq of resolvedGlance.running) {
-        if (rq.eta && (!eta || rq.eta.high < eta.high)) eta = rq.eta
-      }
-    }
 
     const modelRaw = activeRun?.model || primary?.models?.god || ""
     const modelShort = modelRaw ? shortModel(modelRaw) : "Default"
@@ -956,18 +970,18 @@ export const GodHead = memo(function GodHead({
         action: onBoard,
       },
     ]
-    if (eta) {
+    if (nextEta?.short) {
       chips.push({
         key: "eta",
         name: "ETA",
-        value: formatEtaBrief(eta),
-        tip: eta.why ?? "Estimated time until next running quest is live.",
+        value: nextEta.short,
+        tip: nextEta.text,
         tone: "run",
         action: onBoard,
       })
     }
     return chips
-  }, [guest, project, gods, activeRun, resolvedGlance, runningQuests, tasks, usualMap, overrideNow, runningCount, needsCount, onSettings, onBoard])
+  }, [guest, project, gods, activeRun, nextEta, runningCount, needsCount, onSettings, onBoard])
 
   const logoId = project?.logo?.show?.id
   const canOpenSheet = !guest || !!room
@@ -1884,9 +1898,13 @@ export const QuestLineView = memo(function QuestLineView({
   }, [glance, isLiveRow, isUnfolded, q, tasks, project, hero, etaModelProp, now, owner])
 
   const progress = resolvedGlance?.progress ?? computeQuestProgress(q, tasks, now)
-  const eta = useMemo(
-    () => (owner && !isLiveRow && !isGoldCard ? resolvedGlance?.eta : undefined),
-    [owner, isLiveRow, isGoldCard, resolvedGlance?.eta],
+  const questEta = useMemo<QuestEta | undefined>(() => {
+    if (!owner || locked || isLiveRow || isGoldCard || !usualMap) return undefined
+    return eta(q, tasks, usualMap, { now, live: !!project?.live, guest: !owner, archived: locked })
+  }, [owner, locked, isLiveRow, isGoldCard, usualMap, q, tasks, now, project?.live])
+  const fallbackGlanceEta = useMemo(
+    () => (owner && !locked && !isLiveRow && !isGoldCard && !usualMap ? resolvedGlance?.eta : undefined),
+    [owner, locked, isLiveRow, isGoldCard, usualMap, resolvedGlance?.eta],
   )
 
   const href = `#${questPath(q, room)}`
@@ -2068,7 +2086,10 @@ export const QuestLineView = memo(function QuestLineView({
   // --- TIER 2: RUNNING / WAITING QUEST -> Compact living row + 1-line status + thin 3px bar + ETA ---
   if (!isGoldCard) {
     const nowText = asAngel(status?.now || resolvedGlance?.gets || badge(q, { guest: !owner }))
-    const rightLabel = eta ? formatEtaBrief(eta) : asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
+    const etaShort = questEta?.known && questEta.short
+      ? questEta.short
+      : (fallbackGlanceEta ? formatEtaBrief(fallbackGlanceEta) : undefined)
+    const rightLabel = etaShort ?? asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
     const rowContent = (
       <>
         <SigilFrame
@@ -2086,7 +2107,7 @@ export const QuestLineView = memo(function QuestLineView({
           <span className="gchat-qrow-now">{nowText}</span>
         </span>
         <span className="gchat-qrow-end">
-          <span className="gchat-qrow-eta" data-wait={(!eta && (isWaitRow || /^Wait/.test(rightLabel))) || undefined}>{rightLabel}</span>
+          <span className="gchat-qrow-eta" data-wait={(!etaShort && (isWaitRow || /^Wait/.test(rightLabel))) || undefined}>{rightLabel}</span>
         </span>
       </>
     )
@@ -2302,13 +2323,10 @@ export const QuestLine = memo(function QuestLine({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
-  const sharedEtaModel = useMemo(
-    () => etaModelProp ?? (owner ? etaModel(live.quest.filter(x => x.project === q.project), allTasks) : undefined),
-    [etaModelProp, owner, live.quest, allTasks, q.project],
-  )
+  const sharedEtaModel = etaModelProp ?? usualMap?.forecast?.model
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
     const byN = new Map(live.quest.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
@@ -3494,16 +3512,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     if (guest) return new Map<string, Usual>()
     const pids = new Set(quests.map(q => q.project))
     const m = new Map<string, Usual>()
-    for (const pid of pids) m.set(pid, usual(live.quest, allTasks, pid))
+    for (const pid of pids) m.set(pid, usual(live.quest, allTasks, pid, { live: !!projectById.get(pid)?.live }))
     return m
-  }, [guest, quests, live.quest, allTasks])
-  const etaModelByProject = useMemo(() => {
-    if (guest) return new Map<string, EtaModel>()
-    const pids = new Set(quests.map(q => q.project))
-    const m = new Map<string, EtaModel>()
-    for (const pid of pids) m.set(pid, etaModel(live.quest.filter(x => x.project === pid), allTasks))
-    return m
-  }, [guest, quests, live.quest, allTasks])
+  }, [guest, quests, live.quest, allTasks, projectById])
 
   const roomMembers: GodHeadMember[] = useMemo(
     () =>
@@ -3991,7 +4002,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
                 hideBuilt={it.hideBuilt}
                 project={p}
                 usualMap={usualByProject.get(it.quest.project)}
-                etaModel={etaModelByProject.get(it.quest.project)}
+                etaModel={usualByProject.get(it.quest.project)?.forecast?.model}
                 titleOf={tMap ? n => tMap.get(n) : undefined}
                 history={it.history}
                 latestLine={it.latestLine}
@@ -4081,7 +4092,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       projectById,
       titleByProject,
       usualByProject,
-      etaModelByProject,
       tasksByQuest,
       flashed,
       activeJump?.messageId,

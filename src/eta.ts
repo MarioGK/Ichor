@@ -1,51 +1,119 @@
 /**
- * Pure quest time estimator built from workspace history.
- * Reconstructs past quest states without future leakage (`asOf`), learns shrunk
- * recency-weighted durations and round probabilities from finished quests, calibrates
- * prediction intervals from walk-forward replay ratios, and picks the sharpest honest way.
+ * The single pure quest time estimator built from workspace history.
+ * Reconstructs past quest states without future leakage (`asOf`), learns recency-weighted
+ * quantile tables for tasks, checks, repairs, Angel rounds, planning and going live,
+ * and powers status.ts eta(), glance.ts, chat, board, map, the God, CLI, and `bun run eta`.
  * Imports only types and src/history.ts; runs on the server, in the browser, and on the CLI.
  */
 import { inferCause, type Cause } from "./history.ts"
 import type { Happened, Quest, QuestState, Role, Run, Task, WaitCause } from "./types.ts"
 
 export const MIN_FORECAST_QUESTS = 5
-export const MIN_SELECT_QUESTS = 8
+const MIN_GLANCE_ETA_QUESTS = 4
 export const MAX_HISTORY_QUESTS = 60
 
+const MINUTE = 60_000
+const RANK_DECAY = 0.90
+const LEGACY_WEIGHT = 0.35
+
+export type Eta = { low: number; high: number; mid?: number; at: number; why?: string }
+export type EtaSample = { v: number; w: number }
 export type EtaStepId = "plan" | "build" | "check" | "judge" | "live"
 export type EtaStage = "plan" | "build" | "repair" | "judge" | "short" | "live"
-export type TaskKind = "normal" | "repair" | "join"
 
 export type WayId =
   | "median"
   | "size"
-  | "parts-eq"
-  | "parts-r90"
-  | "parts-r80"
-  | "mc-r90"
-  | "mc-r80"
+  | "dag-uniform"
+  | "dag-features"
+  | "dag-elapsed"
+  | "dag-hazard"
+  | "age-4h"
+  | "kept"
 
 export const WAY_IDS: readonly WayId[] = [
   "median",
   "size",
-  "parts-eq",
-  "parts-r90",
-  "parts-r80",
-  "mc-r90",
-  "mc-r80",
+  "dag-uniform",
+  "dag-features",
+  "dag-elapsed",
+  "dag-hazard",
+  "age-4h",
+  "kept",
 ]
 
 export const WAY_LABELS: Record<WayId, string> = {
   median: "All-quest median",
   size: "Like-sized quests",
-  "parts-eq": "Parts chain (equal)",
-  "parts-r90": "Parts chain (recent 0.90)",
-  "parts-r80": "Parts chain (recent 0.80)",
-  "mc-r90": "Monte Carlo (recent 0.90)",
-  "mc-r80": "Monte Carlo (recent 0.80)",
+  "dag-uniform": "DAG seq+par (uniform)",
+  "dag-features": "+ Task features",
+  "dag-elapsed": "+ Elapsed survival",
+  "dag-hazard": "+ Round hazard (equal)",
+  "age-4h": "+ Age 4h half-life",
+  kept: "Kept (unified model)",
 }
 
-export const DEFAULT_WAY: WayId = "parts-r90"
+export type EtaModel = {
+  count: number
+  fullCount: number
+  taskDurs: Float64Array
+  repairDurs: Float64Array
+  roleTables: Record<string, Float64Array>
+  modelMult: Record<string, number>
+  shortBriefMult: number
+  judgeRoundDurs: Float64Array
+  shortCheckDurs: Float64Array
+  fromJudgeDurs: Float64Array
+  fromJudgeAnyDurs: Float64Array
+  fromRepairDurs: Float64Array
+  fromRepairFaultDurs: Float64Array
+  fromRepairJoinDurs: Float64Array
+  planDurs: Float64Array
+  postPlanDurs: Float64Array
+  totalWorkDurs: Float64Array
+  checkDurs: Float64Array
+  liveDurs: Float64Array
+  pExtraSmall: number
+  pExtraMulti: number
+  pExtraByRound: Record<number, number>
+  medianWorkMin?: number
+  sizeEntries: { workMin: number; hard: number; taskCount: number; fileCount: number; w: number }[]
+  useTaskFeatures?: boolean
+  useElapsed?: boolean
+  useRoundHazard?: boolean
+}
+
+export type EtaModelOpts = {
+  /** Reference timestamp for age weighting (defaults to latest delivered quest end). */
+  now?: number
+  /** Per-quest rank decay (default 0.90). */
+  rankDecay?: number
+  /** Exponential half-life in hours for quest age weighting (overrides rankDecay when set). */
+  ageHalfLifeHours?: number
+  /** If set, use only quests delivered within this many hours of `now`. */
+  maxAgeHours?: number
+  /** If true, use only quests delivered on the same UTC calendar day as `now`. */
+  todayOnly?: boolean
+  /** Disable recency weighting (equal weight for all full-event quests). */
+  equalWeights?: boolean
+  /** Enable per-role, model, brief-size, file-count, and difficulty adjustments (default true). */
+  useTaskFeatures?: boolean
+  /** Enable conditional survival for elapsed time in running steps (default true). */
+  useElapsed?: boolean
+  /** Enable extra-round hazard from round number, size, and open findings (default true). */
+  useRoundHazard?: boolean
+}
+
+export type EstimateEtaOpts = {
+  /** Allow pre-plan states (posted, planning) and missing task docs (used by status.ts eta()). */
+  allowPrePlan?: boolean
+  /** Allow waiting/owner-first states (asking, push?, wants, behind, open waits; used by status.ts eta()). */
+  allowWaiting?: boolean
+  /** Minimum full-event delivered quests required (default 4 for glance, 5 for status.ts). */
+  minQuests?: number
+  /** Optional last `back` cause when already known from asOf(). */
+  lastBackCause?: Cause
+}
 
 export type OpenRun = {
   who: "leader" | "task" | "check" | "judge"
@@ -73,17 +141,20 @@ export type AsOfResult = {
   replanned: boolean
 }
 
-export type RawEstimate = {
-  questMin: number
-  step: EtaStepId
-  stepMin: number
-  stage: EtaStage
+export type Forecast = {
+  project?: string
+  count: number
+  chosen: WayId
+  model: EtaModel
+  openQuests: readonly Quest[]
+  openTasksByQuest: ReadonlyMap<string, readonly Task[]>
 }
 
 export type CalibratedEstimate = {
   lowMs: number
   middleMs: number
   highMs: number
+  atMostOnly: boolean
   step: EtaStepId
   stepMiddleMs: number
   stepHighMs: number
@@ -91,28 +162,11 @@ export type CalibratedEstimate = {
   way: WayId
 }
 
-type WeightedVal = { v: number; w: number }
-
-type SortedDist = {
-  vs: Float64Array
-  cumW: Float64Array
-  totW: number
-  med: number
-  nEff: number
-}
-
-type CalibBand = {
-  qLow: number
-  qMid: number
-  qHigh: number
-  nEff: number
-}
-
-type Calibration = {
-  all: CalibBand
-  byStage: Partial<Record<EtaStage, CalibBand>>
-  stepAll: CalibBand
-  byStep: Partial<Record<EtaStepId, CalibBand>>
+export type FullEstimate = CalibratedEstimate & {
+  waitsForMs?: number
+  waitsForQuestN?: number
+  waitsAtMostOnly?: boolean
+  blockedUnknown?: boolean
 }
 
 type TimelineSeg = {
@@ -122,125 +176,40 @@ type TimelineSeg = {
   ownerOrLimitOrQuest: boolean
 }
 
-type TaskSample = {
-  min: number
-  checkMin: number
-  role: Role
-  model: string
-  kind: TaskKind
-  files: number
-  retried: boolean
+type Interval = [number, number]
+
+type FastRun = {
+  who: "leader" | "task" | "check" | "judge"
+  n?: number
+  server: string
+  model?: string
+  started: number
+  ended?: number
+  short?: boolean
 }
 
-type JudgeSample = {
-  min: number
-  model: string
-  short: boolean
-  round: number
-}
-
-type RoundOutcome = {
-  round: number
-  hadFaultBack: boolean
-  isSmall: boolean
-  hard: number
-}
-
-type ReplayMoment = {
-  at: number
-  kind: "posted" | "planned" | "done" | "judge" | "back" | "passed"
-  stage: EtaStage
-  step: EtaStepId
-  actualRemMin: number
-  actualStepRemMin: number
-  elapsedWorkMin: number
-  snap: AsOfResult
-}
-
-type QuestRecord = {
-  id: string
-  n: number
-  project: string
-  at: number
-  ended: number
-  totalWorkMin: number
-  planMin: number
-  postPlanMin: number
-  liveMin: number
-  hard: number
-  taskCount: number
-  fileCount: number
-  buildOverhead: number
-  tasks: TaskSample[]
-  judgeRuns: JudgeSample[]
-  roundOutcomes: RoundOutcome[]
-  fromFirstJudgeRem?: number
-  fromJudgeRem: number[]
+type QuestFacts = {
+  workMinutes: number
+  planMinutes?: number
+  postPlanMinutes?: number
+  workMinutesAtFirstJudge?: number
+  fromJudgeAnyRem: number[]
   fromRepairFaultRem: number[]
   fromRepairJoinRem: number[]
-  fromShortRem: number[]
-  fromPassedRem: number[]
-  joinBacks: number
-  faultBacks: number
-  moments?: ReplayMoment[]
-  timeline: TimelineSeg[]
-  rawMoments: { at: number; kind: ReplayMoment["kind"] }[]
-  plannedAt?: number
-  lastTaskDoneAt: number
+  workMinutesAtPushing: number[]
+  liveMinutes?: number
+  runs: FastRun[]
+  roundOutcomes: { round: number; hadAnother: boolean }[]
+  full: boolean
+  hard: number
+  origTasks: number
+  fileCount: number
 }
 
-type PartsStats = {
-  totalWork: SortedDist
-  planDurs: SortedDist
-  postPlanDurs: SortedDist
-  liveDurs: SortedDist
-  taskAll: SortedDist
-  taskByKind: Record<TaskKind, SortedDist>
-  taskByRole: Partial<Record<Role, SortedDist>>
-  taskByModel: Map<string, SortedDist>
-  checkDurs: SortedDist
-  judgeDurs: SortedDist
-  shortDurs: SortedDist
-  fromFirstJudgeRem: SortedDist
-  fromJudgeRem: SortedDist
-  fromRepairFaultRem: SortedDist
-  fromRepairJoinRem: SortedDist
-  fromShortRem: SortedDist
-  fromPassedRem: SortedDist
-  repairCycleDurs: SortedDist
-  joinCycleDurs: SortedDist
-  buildOverhead: number
-  pRetry: number
-  pFaultSmall: number
-  pFaultMulti: number
-  pFaultByRound: Map<number, { yes: number; tot: number }>
-  pJoin: number
-  sizeEntries: { workMin: number; hard: number; taskCount: number; fileCount: number; w: number }[]
-}
-
-type TrainedWay = {
-  way: WayId
-  stats: PartsStats
-  calib: Calibration
-  score: number
-}
-
-export type Forecast = {
-  project?: string
-  count: number
-  chosen: WayId
-  wayScores: Record<WayId, number>
-  ways: Record<WayId, TrainedWay>
-  openQuests: readonly Quest[]
-  openTasksByQuest: ReadonlyMap<string, readonly Task[]>
-}
-
-const MINUTE = 60_000
-const MIN_PRED_MIN = 0.5
-const MIN_LIVE_MIN = 0.1
-const ALL_STAGES: readonly EtaStage[] = ["plan", "build", "repair", "judge", "short", "live"]
-const ALL_STEPS: readonly EtaStepId[] = ["plan", "build", "check", "judge", "live"]
-const EMPTY_DIST: SortedDist = { vs: new Float64Array(0), cumW: new Float64Array(0), totW: 0, med: 0, nEff: 0 }
+const EMPTY_TABLE = new Float64Array(0)
+const DEFAULT_LIVE_TABLE = new Float64Array([0.3])
+const DEFAULT_SHORT_TABLE = new Float64Array([1.5, 2.5, 4.0])
+const DEFAULT_PLAN_TABLE = new Float64Array([2, 4, 7])
 
 const isWaitCause = (x: unknown): x is WaitCause =>
   x === "room" || x === "quest" || x === "owner" || x === "limit" || x === "git"
@@ -269,7 +238,45 @@ export function normalizeModel(raw?: string): string {
   return (colon > 0 ? base.slice(0, colon) : base).toLowerCase()
 }
 
-// --- Working-time timeline (A3: excludes owner, model limit, and quest waits; includes server waits and getting ready) ---
+function mergeIntervals(raw: Interval[]): Interval[] {
+  const valid = raw.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0] || x[1] - y[1])
+  if (!valid.length) return []
+  const out: Interval[] = [[valid[0]![0], valid[0]![1]]]
+  for (let i = 1; i < valid.length; i++) {
+    const [a, b] = valid[i]!
+    const last = out[out.length - 1]!
+    if (a <= last[1]) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
+
+function unionMs(intervals: Interval[]): number {
+  let sum = 0
+  for (let i = 0; i < intervals.length; i++) sum += intervals[i]![1] - intervals[i]![0]
+  return sum
+}
+
+function openWaitOf(q: Pick<Quest, "events">): OpenWait {
+  const events = q.events ?? []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.what === "waits") {
+      return {
+        open: true,
+        ...(isWaitCause(e.cause) && { cause: e.cause }),
+        at: e.at,
+        ...(e.why && { why: e.why }),
+      }
+    }
+    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") {
+      return { open: false }
+    }
+  }
+  return { open: false }
+}
+
+// --- Working-time timeline (excludes owner, model limit, and quest waits; includes server waits and getting ready) ---
 
 function buildWorkTimeline(
   q: Pick<Quest, "at" | "ended" | "state" | "before" | "pushed" | "events">,
@@ -622,12 +629,6 @@ export function asOf(q: Quest, tasks: readonly Task[], t: number): AsOfResult {
       case "taken":
         break
       case "step":
-        if (e.step === "branch" && state === "working") {
-          state = "planning"
-          leader = undefined
-          hasPlanNow = false
-          taskState.clear()
-        }
         break
       case "leader":
         state = "planning"
@@ -887,779 +888,978 @@ export function asOf(q: Quest, tasks: readonly Task[], t: number): AsOfResult {
   }
 }
 
-// --- Zero-allocation SortedDist math (O(log N) quantiles, survival & draws) ---
+// --- Weighted quantile tables & conditional survival (proven glance.ts math) ---
 
-function makeDist(items: readonly WeightedVal[]): SortedDist {
-  const n = items.length
-  if (!n) return EMPTY_DIST
-  const s = n === 1 ? items : [...items].sort((a, b) => a.v - b.v)
-  const vs = new Float64Array(n)
-  const cumW = new Float64Array(n)
-  let totW = 0
-  let sumW2 = 0
-  for (let i = 0; i < n; i++) {
-    const it = s[i]!
-    const w = it.w > 0 ? it.w : 0
-    vs[i] = it.v
-    totW += w
-    sumW2 += w * w
-    cumW[i] = totW
-  }
-  const nEff = sumW2 > 0 ? (totW * totW) / sumW2 : 0
-  const d: SortedDist = { vs, cumW, totW, med: 0, nEff }
-  d.med = distQuantile(d, 0.5)
-  return d
-}
-
-function distQuantileSlice(d: SortedDist, p: number, startIdx: number): number {
-  const n = d.vs.length
-  const len = n - startIdx
-  if (len <= 0) return 0
-  if (len === 1) return d.vs[startIdx]!
-  const baseW = startIdx > 0 ? d.cumW[startIdx - 1]! : 0
-  const tot = d.totW - baseW
-  if (tot <= 0) return d.vs[startIdx + Math.floor(len / 2)]!
-  const q = Math.max(0, Math.min(1, p))
-  const target = q * tot
-
-  let lo = startIdx
-  let hi = n - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    const prev = mid > startIdx ? d.cumW[mid - 1]! - baseW : 0
-    const cur = d.cumW[mid]! - baseW
-    if (0.5 * (prev + cur) >= target) hi = mid
-    else lo = mid + 1
-  }
-  if (lo === startIdx) return d.vs[startIdx]!
-  const prevPrev = lo - 1 > startIdx ? d.cumW[lo - 2]! - baseW : 0
-  const prevCur = d.cumW[lo - 1]! - baseW
-  const cur = d.cumW[lo]! - baseW
-  const pm = 0.5 * (prevPrev + prevCur)
-  const cm = 0.5 * (prevCur + cur)
-  const frac = cm > pm ? Math.max(0, Math.min(1, (target - pm) / (cm - pm))) : 0
-  const a = d.vs[lo - 1]!
-  const b = d.vs[lo]!
-  if (a > 0 && b > 0) return Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) * frac)
+function interpPositive(a: number, b: number, frac: number): number {
+  if (frac <= 0) return a
+  if (frac >= 1) return b
+  if (a > 0 && b > a * 2) return Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) * frac)
   return a + (b - a) * frac
 }
 
-function distQuantile(d: SortedDist, p: number): number {
-  return distQuantileSlice(d, p, 0)
-}
-
-function firstAbove(vs: Float64Array, threshold: number): number {
-  let lo = 0
-  let hi = vs.length
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (vs[mid]! > threshold) hi = mid
-    else lo = mid + 1
+function weightedQuantileSorted(s: readonly EtaSample[], total: number, p: number): number {
+  if (!s.length || total <= 0) return 0
+  if (s.length === 1) return s[0]!.v
+  let cum = 0
+  for (let i = 0; i < s.length; i++) {
+    const prev = cum
+    cum += s[i]!.w
+    const mid = (prev + cum) / 2
+    if (mid / total >= p) {
+      if (i === 0) return s[0]!.v
+      const prevMid = (prev - s[i - 1]!.w / 2) / total
+      const curMid = mid / total
+      const frac = curMid > prevMid ? (p - prevMid) / (curMid - prevMid) : 0
+      return interpPositive(s[i - 1]!.v, s[i]!.v, Math.max(0, Math.min(1, frac)))
+    }
   }
-  return lo
+  return s[s.length - 1]!.v
 }
 
-/** Empirical Bayes shrinkage in log space; never trusts a single sample. */
-function shrunkMedian(sub: SortedDist | undefined, parentMed: number, priorK = 4, floor = MIN_PRED_MIN): number {
-  const safeParent = Math.max(floor, parentMed)
-  if (!sub || sub.vs.length < 2 || sub.nEff < 1.5) return safeParent
-  const subMed = Math.max(floor, sub.med)
-  const alpha = sub.nEff / (sub.nEff + priorK)
-  return Math.exp(alpha * Math.log(subMed) + (1 - alpha) * Math.log(safeParent))
+function weightedQuantile(items: readonly EtaSample[], p: number): number {
+  if (!items.length) return 0
+  if (items.length === 1) return items[0]!.v
+  const s = [...items].sort((a, b) => a.v - b.v)
+  let total = 0
+  for (let i = 0; i < s.length; i++) total += s[i]!.w
+  return weightedQuantileSorted(s, total, p)
 }
 
-/** Conditional remaining duration given `elapsed` minutes already spent, never <= 0. */
-function distCondRemaining(d: SortedDist, elapsed: number, p: number, scale = 1, floor = MIN_PRED_MIN): number {
-  const n = d.vs.length
-  if (!n) return Math.max(floor, elapsed * 0.3 + 2)
-  if (elapsed <= 0.1) return Math.max(floor, distQuantile(d, p) * scale)
-  const thresh = (elapsed + Math.min(0.25, floor)) / Math.max(0.1, scale)
-  const idx = firstAbove(d.vs, thresh)
-  if (n - idx >= 2) {
-    return Math.max(floor, distQuantileSlice(d, p, idx) * scale - elapsed)
+function toQuantileTable(items: readonly EtaSample[], pts = 12): Float64Array {
+  const n = items.length
+  if (!n) return new Float64Array(0)
+  const out = new Float64Array(pts)
+  if (n === 1) { out.fill(items[0]!.v); return out }
+  const s = [...items].sort((a, b) => a.v - b.v)
+  let total = 0
+  for (let i = 0; i < n; i++) total += s[i]!.w
+  if (total <= 0) return out
+  let idx = 0
+  let prevCum = 0
+  let cum = s[0]!.w
+  for (let k = 0; k < pts; k++) {
+    const p = (k + 0.5) / pts
+    while (idx + 1 < n && (prevCum + cum) / (2 * total) < p) {
+      idx++
+      prevCum = cum
+      cum += s[idx]!.w
+    }
+    if (idx === 0) {
+      out[k] = s[0]!.v
+    } else {
+      const curMid = (prevCum + cum) / (2 * total)
+      if (curMid < p) {
+        out[k] = s[n - 1]!.v
+      } else {
+        const prevMid = (prevCum - s[idx - 1]!.w / 2) / total
+        const frac = curMid > prevMid ? (p - prevMid) / (curMid - prevMid) : 0
+        out[k] = interpPositive(s[idx - 1]!.v, s[idx]!.v, Math.max(0, Math.min(1, frac)))
+      }
+    }
   }
-  const med = Math.max(floor, d.med * scale)
-  const base = Math.max(med * 0.35, elapsed * 0.28, floor)
-  if (p <= 0.25) return Math.max(floor, base * 0.55)
-  if (p >= 0.75) return Math.max(base * 1.4, med * 0.85, elapsed * 0.55)
+  return out
+}
+
+function tableQuantile(t: Float64Array, p: number): number {
+  const n = t.length
+  if (!n) return 0
+  if (n === 1) return t[0]!
+  const pos = Math.max(0, Math.min(n - 1, p * n - 0.5))
+  const lo = Math.floor(pos)
+  const hi = Math.min(n - 1, Math.ceil(pos))
+  return lo === hi ? t[lo]! : interpPositive(t[lo]!, t[hi]!, pos - lo)
+}
+
+/** Conditional remaining minutes given `elapsed` minutes already spent in a step (`E[T - e | T > e]`). */
+function condRemaining(table: Float64Array, scale: number, elapsed: number, p: number): number {
+  const n = table.length
+  if (!n) return Math.max(1, elapsed * 0.3)
+  if (elapsed <= 0.2) return tableQuantile(table, p) * scale
+  let first = -1
+  for (let i = 0; i < n; i++) {
+    if (table[i]! * scale > elapsed + 0.5) { first = i; break }
+  }
+  const remCount = first >= 0 ? n - first : 0
+  if (remCount >= 3) {
+    const pos = Math.max(0, Math.min(remCount - 1, p * remCount - 0.5))
+    const lo = first + Math.floor(pos)
+    const hi = first + Math.min(remCount - 1, Math.ceil(pos))
+    const v = lo === hi ? table[lo]! : table[lo]! + (table[hi]! - table[lo]!) * (pos - Math.floor(pos))
+    return Math.max(1, v * scale - elapsed)
+  }
+  const med = tableQuantile(table, 0.5) * scale
+  const base = Math.max(med * 0.35, elapsed * 0.28)
+  if (p <= 0.25) return Math.max(1, base * 0.5)
+  if (p >= 0.75) return Math.max(med * 0.9, elapsed * 0.65)
   return base
 }
 
-/** Deterministic PRNG (Mulberry32) so every surface gets identical Monte Carlo numbers. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
+// --- Cached single-pass extraction of delivered quest facts ---
 
-function distDrawSlice(d: SortedDist, startIdx: number, rng: () => number, fallback: number): number {
-  const n = d.vs.length
-  const len = n - startIdx
-  if (len <= 0) return fallback
-  if (len === 1) return d.vs[startIdx]!
-  const baseW = startIdx > 0 ? d.cumW[startIdx - 1]! : 0
-  const tot = d.totW - baseW
-  if (tot <= 0) return d.vs[startIdx + Math.floor(rng() * len)]!
-  const target = baseW + rng() * tot
-  let lo = startIdx
-  let hi = n - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (d.cumW[mid]! >= target) hi = mid
-    else lo = mid + 1
-  }
-  return d.vs[lo]!
-}
+const factsCache = new WeakMap<Quest, { tasksLen: number; evLen: number; facts: QuestFacts }>()
 
-function distDrawCond(d: SortedDist, elapsed: number, scale: number, rng: () => number, fallback: number, floor = MIN_PRED_MIN): number {
-  const n = d.vs.length
-  if (!n) return Math.max(floor, fallback)
-  if (elapsed <= 0.1) return Math.max(floor, distDrawSlice(d, 0, rng, fallback) * scale)
-  const thresh = (elapsed + Math.min(0.25, floor)) / Math.max(0.1, scale)
-  const idx = firstAbove(d.vs, thresh)
-  if (n - idx >= 2) {
-    return Math.max(floor, distDrawSlice(d, idx, rng, fallback) * scale - elapsed)
-  }
-  const med = Math.max(floor, d.med * scale)
-  const base = Math.max(med * 0.35, elapsed * 0.28, floor)
-  const u = Math.max(0.05, Math.min(0.95, rng()))
-  return Math.max(floor, base * (-Math.log(1 - u) / Math.LN2))
-}
-
-// --- Flat-array topological DAG for fast critical path (shared by parts and Monte Carlo) ---
-
-type FlatDag = {
-  n: number
-  deps: number[][]
-  topo: Int32Array
-}
-
-function buildFlatDag(open: readonly Task[]): FlatDag {
-  const n = open.length
-  const idxByN = new Map<number, number>()
-  for (let i = 0; i < n; i++) idxByN.set(open[i]!.n, i)
-
-  const deps: number[][] = new Array(n)
-  const indeg = new Int32Array(n)
-  const adj: number[][] = Array.from({ length: n }, () => [])
-
-  for (let i = 0; i < n; i++) {
-    const t = open[i]!
-    const d: number[] = []
-    for (let j = 0; j < t.after.length; j++) {
-      const k = idxByN.get(t.after[j]!)
-      if (k !== undefined && k !== i && !d.includes(k)) {
-        d.push(k)
-        adj[k]!.push(i)
-        indeg[i]!++
-      }
-    }
-    if (t.held?.length) {
-      for (let j = 0; j < t.held.length; j++) {
-        const k = idxByN.get(t.held[j]!.n)
-        if (k !== undefined && k !== i && !d.includes(k)) {
-          d.push(k)
-          adj[k]!.push(i)
-          indeg[i]!++
-        }
-      }
-    }
-    deps[i] = d
-  }
-
-  const topo = new Int32Array(n)
-  let head = 0
-  let tail = 0
-  for (let i = 0; i < n; i++) if (indeg[i] === 0) topo[tail++] = i
-  while (head < tail) {
-    const u = topo[head++]!
-    const nexts = adj[u]!
-    for (let i = 0; i < nexts.length; i++) {
-      const v = nexts[i]!
-      if (--indeg[v]! === 0) topo[tail++] = v
-    }
-  }
-  // Cycle fallback: append any remaining nodes in index order.
-  if (tail < n) {
-    for (let i = 0; i < n; i++) if (indeg[i]! > 0) topo[tail++] = i
-  }
-  return { n, deps, topo }
-}
-
-function evalFlatDag(dag: FlatDag, durs: Float64Array, chainBuf: Float64Array, slots = 2): number {
-  const { n, deps, topo } = dag
-  let maxChain = 0
-  let totalSum = 0
-  for (let i = 0; i < n; i++) {
-    const k = topo[i]!
-    const ds = deps[k]!
-    let best = 0
-    for (let j = 0; j < ds.length; j++) {
-      const v = chainBuf[ds[j]!]!
-      if (v > best) best = v
-    }
-    const d = durs[k]!
-    const val = d + best
-    chainBuf[k] = val
-    if (val > maxChain) maxChain = val
-    totalSum += d
-  }
-  return Math.max(maxChain, totalSum / Math.max(1, slots))
-}
-
-// --- Pre-extracting QuestRecords (cached per immutable delivered quest) ---
-
-const recordCache = new WeakMap<Quest, { tasksLen: number; evLen: number; rec: QuestRecord }>()
-
-function classifyTaskKind(t: Task, lastBackCause?: Cause): TaskKind {
-  if (t.role !== "repair") return "normal"
-  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return "join"
-  if (lastBackCause === "merge") return "join"
-  return "repair"
-}
-
-function extractQuestRecord(q: Quest, qt: readonly Task[]): QuestRecord {
+function extractFacts(q: Quest, qt: readonly Task[]): QuestFacts {
   const evLen = q.events?.length ?? 0
-  const hit = recordCache.get(q)
-  if (hit && hit.tasksLen === qt.length && hit.evLen === evLen) return hit.rec
+  const hit = factsCache.get(q)
+  if (hit && hit.tasksLen === qt.length && hit.evLen === evLen) return hit.facts
 
   const end = Math.max(q.at, q.ended ?? q.at)
   const timeline = buildWorkTimeline(q, qt, end)
-  const totalWorkMin = Math.max(MIN_PRED_MIN, workMsInRange(timeline, q.at, end) / MINUTE)
-
+  const fullWorkMs = workMsInRange(timeline, q.at, end)
+  const workMinutes = fullWorkMs / MINUTE
   const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
-  const taskByN = new Map(qt.map(t => [t.n, t]))
+  const full = beginsWithPosted(q)
+
+  const runs: FastRun[] = []
+  const open = new Map<string, FastRun>()
+  const keyOf = (who: FastRun["who"], n?: number) => n === undefined ? who : `${who}:${n}`
+  const closeRun = (k: string, at: number) => {
+    const cur = open.get(k)
+    if (cur && cur.ended === undefined) { cur.ended = at; open.delete(k) }
+  }
+  const closeAll = (at: number) => {
+    for (const cur of open.values()) if (cur.ended === undefined) cur.ended = at
+    open.clear()
+  }
+  const startRun = (who: FastRun["who"], server: string | undefined, model: string | undefined, started: number, n?: number, short?: boolean) => {
+    const k = keyOf(who, n)
+    closeRun(k, started)
+    const entry: FastRun = { who, ...(n !== undefined && { n }), server: server ?? "", ...(model && { model }), started, ...(short && { short }) }
+    runs.push(entry)
+    open.set(k, entry)
+  }
 
   let plannedAt: number | undefined
-  let lastPushingAt: number | undefined
-  let lastBackCause: Cause | undefined
-  let joinBacks = 0
-  let faultBacks = 0
-
-  const taskRunStart = new Map<number, { started: number; model: string }>()
-  const taskCheckStart = new Map<number, number>()
-  const taskWorkMs = new Map<number, number>()
-  const taskCheckMs = new Map<number, number>()
-  const taskKindByN = new Map<number, TaskKind>()
-  const taskModelByN = new Map<number, string>()
-  const taskRetried = new Set<number>()
-
-  const judgeRuns: JudgeSample[] = []
-  let openJudge: { started: number; model: string; short: boolean; round: number } | undefined
-  let nextJudgeShort = false
-  let curRound = 1
-  const roundOutcomes: RoundOutcome[] = []
-
-  let fromFirstJudgeRem: number | undefined
-  const fromJudgeRem: number[] = []
+  let workMinutesAtFirstJudge: number | undefined
+  const fromJudgeAnyRem: number[] = []
   const fromRepairFaultRem: number[] = []
   const fromRepairJoinRem: number[] = []
-  const fromShortRem: number[] = []
-  const fromPassedRem: number[] = []
-
-  const origTasks = qt.filter(t => t.role !== "repair")
-  const isSmall = origTasks.length <= 1
-  const hard = q.plan?.hard ?? 3
-
-  let lastTaskDoneAt = q.at
-  let firstJudgeAt: number | undefined
-  let lastPassedAt: number | undefined
-
-  const rawMoments: { at: number; kind: ReplayMoment["kind"] }[] = []
+  const workMinutesAtPushing: number[] = []
+  const roundOutcomes: { round: number; hadAnother: boolean }[] = []
+  let roundNum = 1
+  let nextJudgeIsShort = false
+  let lastPushAt: number | undefined
+  let pushReverted = false
 
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i]!
     switch (e.what) {
-      case "posted":
-        if (!rawMoments.some(m => m.kind === "posted")) rawMoments.push({ at: e.at, kind: "posted" })
+      case "leader":
+        startRun("leader", e.server, e.model, e.at)
         break
       case "planned":
+        closeRun("leader", e.at)
         if (plannedAt === undefined) plannedAt = e.at
-        rawMoments.push({ at: e.at, kind: "planned" })
         break
       case "begun":
-        if (e.n !== undefined) {
-          const td = taskByN.get(e.n)
-          if (!taskKindByN.has(e.n)) {
-            taskKindByN.set(e.n, td ? classifyTaskKind(td, lastBackCause) : (lastBackCause === "merge" ? "join" : lastBackCause ? "repair" : "normal"))
-          }
-          const mod = normalizeModel(e.model ?? td?.run?.model ?? td?.model)
-          if (mod) taskModelByN.set(e.n, mod)
-          taskRunStart.set(e.n, { started: e.at, model: mod })
-        }
+        if (e.n !== undefined) startRun("task", e.server, e.model, e.at, e.n)
         break
       case "check":
         if (e.n !== undefined) {
-          const r = taskRunStart.get(e.n)
-          if (r) {
-            taskWorkMs.set(e.n, (taskWorkMs.get(e.n) ?? 0) + Math.max(0, e.at - r.started))
-            taskRunStart.delete(e.n)
-          }
-          taskCheckStart.set(e.n, e.at)
+          closeRun(keyOf("task", e.n), e.at)
+          startRun("check", e.server, e.model, e.at, e.n)
         }
         break
       case "done":
         if (e.n !== undefined) {
-          const r = taskRunStart.get(e.n)
-          if (r) {
-            taskWorkMs.set(e.n, (taskWorkMs.get(e.n) ?? 0) + Math.max(0, e.at - r.started))
-            taskRunStart.delete(e.n)
-          }
-          const c = taskCheckStart.get(e.n)
-          if (c !== undefined) {
-            taskCheckMs.set(e.n, (taskCheckMs.get(e.n) ?? 0) + Math.max(0, e.at - c))
-            taskCheckStart.delete(e.n)
-          }
-          lastTaskDoneAt = e.at
-          rawMoments.push({ at: e.at, kind: "done" })
+          closeRun(keyOf("task", e.n), e.at)
+          closeRun(keyOf("check", e.n), e.at)
         }
         break
       case "again":
         if (e.who === "judge") {
-          if (openJudge) {
-            const min = Math.max(0, e.at - openJudge.started) / MINUTE
-            if (min > 0.1) judgeRuns.push({ min, model: openJudge.model, short: openJudge.short, round: openJudge.round })
-            openJudge = undefined
-          }
-          nextJudgeShort = inferCause(e) === "merge" && e.from === "clean"
+          closeRun("judge", e.at)
+          if (lastPushAt !== undefined) pushReverted = true
+          nextJudgeIsShort = inferCause(e) === "merge" && e.from === "clean"
+        } else if (e.who === "leader") {
+          closeRun("leader", e.at)
         } else if (e.n !== undefined) {
-          taskRetried.add(e.n)
-          const r = taskRunStart.get(e.n)
-          if (r) {
-            taskWorkMs.set(e.n, (taskWorkMs.get(e.n) ?? 0) + Math.max(0, e.at - r.started))
-            taskRunStart.delete(e.n)
-          }
-          const c = taskCheckStart.get(e.n)
-          if (c !== undefined) {
-            taskCheckMs.set(e.n, (taskCheckMs.get(e.n) ?? 0) + Math.max(0, e.at - c))
-            taskCheckStart.delete(e.n)
-          }
+          closeRun(keyOf("task", e.n), e.at)
+          closeRun(keyOf("check", e.n), e.at)
         }
         break
       case "lost":
-        if (e.who === "judge") {
-          openJudge = undefined
-        } else if (e.n !== undefined) {
-          taskRunStart.delete(e.n)
-          taskCheckStart.delete(e.n)
+        if (e.who === "leader") closeRun("leader", e.at)
+        else if (e.who === "judge") closeRun("judge", e.at)
+        else if (e.n !== undefined) {
+          closeRun(keyOf(e.who === "check" ? "check" : "task", e.n), e.at)
         }
         break
       case "judge": {
-        const isShort = nextJudgeShort
-        openJudge = { started: e.at, model: normalizeModel(e.model), short: isShort, round: curRound }
-        nextJudgeShort = false
-        const remMin = Math.max(0.2, workMsInRange(timeline, e.at, end) / MINUTE)
-        if (firstJudgeAt === undefined && !isShort) {
-          firstJudgeAt = e.at
-          fromFirstJudgeRem = remMin
+        const isShort = nextJudgeIsShort
+        nextJudgeIsShort = false
+        if (lastPushAt !== undefined) pushReverted = true
+        startRun("judge", e.server, e.model, e.at, undefined, isShort)
+        if (!isShort) {
+          const workBefore = workMsInRange(timeline, q.at, e.at) / MINUTE
+          const rem = Math.max(0.5, workMinutes - workBefore)
+          if (workMinutesAtFirstJudge === undefined) workMinutesAtFirstJudge = workBefore
+          fromJudgeAnyRem.push(rem)
         }
-        if (isShort) fromShortRem.push(remMin)
-        else fromJudgeRem.push(remMin)
-        rawMoments.push({ at: e.at, kind: "judge" })
         break
       }
       case "back": {
+        closeRun("judge", e.at)
+        if (lastPushAt !== undefined) pushReverted = true
+        nextJudgeIsShort = false
         const cause = inferCause(e)
-        lastBackCause = cause
-        if (openJudge) {
-          const min = Math.max(0, e.at - openJudge.started) / MINUTE
-          if (min > 0.1) judgeRuns.push({ min, model: openJudge.model, short: openJudge.short, round: openJudge.round })
-          openJudge = undefined
-        }
-        const remMin = Math.max(0.5, workMsInRange(timeline, e.at, end) / MINUTE)
+        const rem = Math.max(0.5, workMsInRange(timeline, e.at, end) / MINUTE)
         if (cause === "merge") {
-          joinBacks++
-          fromRepairJoinRem.push(remMin)
+          fromRepairJoinRem.push(rem)
         } else {
-          faultBacks++
-          fromRepairFaultRem.push(remMin)
-          roundOutcomes.push({ round: curRound, hadFaultBack: true, isSmall, hard })
-          curRound++
+          fromRepairFaultRem.push(rem)
+          roundOutcomes.push({ round: roundNum, hadAnother: true })
+          roundNum++
         }
-        rawMoments.push({ at: e.at, kind: "back" })
         break
       }
-      case "passed": {
-        lastPassedAt = e.at
-        if (openJudge) {
-          const min = Math.max(0, e.at - openJudge.started) / MINUTE
-          if (min > 0.1) judgeRuns.push({ min, model: openJudge.model, short: openJudge.short, round: openJudge.round })
-          openJudge = undefined
-        }
-        roundOutcomes.push({ round: curRound, hadFaultBack: false, isSmall, hard })
-        fromPassedRem.push(Math.max(MIN_LIVE_MIN, workMsInRange(timeline, e.at, end) / MINUTE))
-        rawMoments.push({ at: e.at, kind: "passed" })
+      case "passed":
+        closeRun("judge", e.at)
+        roundOutcomes.push({ round: roundNum, hadAnother: false })
+        nextJudgeIsShort = false
         break
-      }
       case "pushing":
-        lastPushingAt = e.at
+        lastPushAt = e.at
+        pushReverted = false
+        workMinutesAtPushing.push(workMsInRange(timeline, q.at, e.at) / MINUTE)
         break
       case "delivered":
-        if (openJudge) {
-          const min = Math.max(0, e.at - openJudge.started) / MINUTE
-          if (min > 0.1) judgeRuns.push({ min, model: openJudge.model, short: openJudge.short, round: openJudge.round })
-          openJudge = undefined
-        }
+      case "stopped":
+      case "stuck":
+        closeAll(e.at)
         break
     }
   }
+  closeAll(end)
 
-  const planMin = plannedAt !== undefined
-    ? Math.max(0.2, workMsInRange(timeline, q.at, plannedAt) / MINUTE)
-    : Math.max(0.5, totalWorkMin * 0.08)
-
-  const postPlanMin = plannedAt !== undefined
-    ? Math.max(MIN_PRED_MIN, workMsInRange(timeline, plannedAt, end) / MINUTE)
-    : Math.max(MIN_PRED_MIN, totalWorkMin - planMin)
-
-  const liveStart = lastPushingAt ?? q.pushed ?? lastPassedAt
-  const liveMin = liveStart !== undefined
-    ? Math.max(MIN_LIVE_MIN, workMsInRange(timeline, liveStart, end) / MINUTE)
-    : 0.35
-
-  const taskSamples: TaskSample[] = []
-  const seenTaskN = new Set<number>()
-  let normalTaskSumMin = 0
+  // Supplement runs from stored doc runs when events were absent or partial.
+  const addDocRun = (who: FastRun["who"], r: Run | undefined, n?: number) => {
+    if (!r) return
+    const matched = runs.some(x =>
+      x.who === who && x.n === n
+      && x.started <= (r.ended ?? end) + 5_000
+      && (x.ended ?? end) >= r.started - 5_000,
+    )
+    if (!matched) {
+      runs.push({ who, ...(n !== undefined && { n }), server: r.server, ...(r.model && { model: r.model }), started: r.started, ended: r.ended ?? end })
+    }
+  }
+  addDocRun("leader", q.leader)
   for (let i = 0; i < qt.length; i++) {
     const t = qt[i]!
-    seenTaskN.add(t.n)
-    const wMs = taskWorkMs.get(t.n) ?? (t.run?.ended ? Math.max(0, t.run.ended - t.run.started) : 0)
-    const cMs = taskCheckMs.get(t.n) ?? (t.check?.ended ? Math.max(0, t.check.ended - t.check.started) : 0)
-    const totalMin = (wMs + cMs) / MINUTE
-    if (totalMin <= 0.1) continue
-    const kind = taskKindByN.get(t.n) ?? classifyTaskKind(t)
-    if (kind === "normal") normalTaskSumMin += totalMin
-    taskSamples.push({
-      min: totalMin,
-      checkMin: cMs / MINUTE,
-      role: t.role ?? "builder",
-      model: taskModelByN.get(t.n) ?? normalizeModel(t.run?.model ?? t.model),
-      kind,
-      files: t.files?.length ?? 0,
-      retried: taskRetried.has(t.n) || t.tries > 1,
-    })
+    addDocRun("task", t.run, t.n)
+    addDocRun("check", t.check, t.n)
   }
-  for (const [n, wMs] of taskWorkMs) {
-    if (seenTaskN.has(n)) continue
-    const cMs = taskCheckMs.get(n) ?? 0
-    const totalMin = (wMs + cMs) / MINUTE
-    if (totalMin <= 0.1) continue
-    const kind = taskKindByN.get(n) ?? "normal"
-    if (kind === "normal") normalTaskSumMin += totalMin
-    taskSamples.push({
-      min: totalMin,
-      checkMin: cMs / MINUTE,
-      role: kind === "normal" ? "builder" : "repair",
-      model: taskModelByN.get(n) ?? "",
-      kind,
-      files: 0,
-      retried: taskRetried.has(n),
-    })
+  if (q.short?.by && q.short.by.thread !== q.judge?.thread) addDocRun("judge", q.short.by)
+  addDocRun("judge", q.judge)
+
+  let liveMinutes: number | undefined
+  if (lastPushAt !== undefined && !pushReverted) {
+    liveMinutes = Math.max(0.1, (end - lastPushAt) / MINUTE)
+  } else if (q.pushed !== undefined && q.state === "delivered") {
+    liveMinutes = Math.max(0.1, (end - q.pushed) / MINUTE)
   }
 
-  let buildOverhead = 1.0
-  if (plannedAt !== undefined && firstJudgeAt !== undefined && firstJudgeAt > plannedAt && normalTaskSumMin > 1) {
-    const buildWindowMin = workMsInRange(timeline, plannedAt, firstJudgeAt) / MINUTE
-    buildOverhead = Math.max(0.65, Math.min(2.2, buildWindowMin / normalTaskSumMin))
-  }
-
+  let origTasks = 0
   const fileSet = new Set<string>(q.files ?? [])
-  for (const t of qt) for (const f of t.files ?? []) fileSet.add(f)
+  for (let i = 0; i < qt.length; i++) {
+    const t = qt[i]!
+    if (t.role !== "repair") origTasks++
+    if (t.files) for (let j = 0; j < t.files.length; j++) fileSet.add(t.files[j]!)
+  }
 
-  const rec: QuestRecord = {
-    id: q.id,
-    n: q.n,
-    project: q.project,
-    at: q.at,
-    ended: end,
-    totalWorkMin,
-    planMin,
-    postPlanMin,
-    liveMin,
-    hard,
-    taskCount: Math.max(1, origTasks.length),
-    fileCount: fileSet.size,
-    buildOverhead,
-    tasks: taskSamples,
-    judgeRuns,
-    roundOutcomes,
-    fromFirstJudgeRem,
-    fromJudgeRem,
+  const facts: QuestFacts = {
+    workMinutes,
+    ...(plannedAt !== undefined && {
+      planMinutes: Math.max(0.2, workMsInRange(timeline, q.at, plannedAt) / MINUTE),
+      postPlanMinutes: Math.max(0.5, workMsInRange(timeline, plannedAt, end) / MINUTE),
+    }),
+    ...(workMinutesAtFirstJudge !== undefined && { workMinutesAtFirstJudge }),
+    fromJudgeAnyRem,
     fromRepairFaultRem,
     fromRepairJoinRem,
-    fromShortRem,
-    fromPassedRem,
-    joinBacks,
-    faultBacks,
-    timeline,
-    rawMoments,
-    plannedAt,
-    lastTaskDoneAt,
+    workMinutesAtPushing,
+    ...(liveMinutes !== undefined && { liveMinutes }),
+    runs,
+    roundOutcomes,
+    full,
+    hard: q.plan?.hard ?? 3,
+    origTasks: Math.max(1, origTasks),
+    fileCount: fileSet.size,
   }
-  recordCache.set(q, { tasksLen: qt.length, evLen, rec })
-  return rec
+  if (q.state === "delivered" || q.state === "stopped") {
+    factsCache.set(q, { tasksLen: qt.length, evLen, facts })
+  }
+  return facts
 }
 
-function ensureMoments(rec: QuestRecord, q: Quest, qt: readonly Task[]): ReplayMoment[] {
-  if (rec.moments) return rec.moments
-  const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
-  const seenMom = new Set<string>()
-  const dedupRaw: { at: number; kind: ReplayMoment["kind"] }[] = []
-  for (let i = 0; i < rec.rawMoments.length; i++) {
-    const rm = rec.rawMoments[i]!
-    const key = `${rm.kind}:${rm.at}`
-    if (seenMom.has(key)) continue
-    seenMom.add(key)
-    dedupRaw.push(rm)
+// --- THE ONE ETA MODEL (`etaModel` + `estimateEta`) ---
+
+/** Builds a workspace ETA model from delivered quests. Working time only; newer quests count more. */
+export function etaModel(
+  quests: readonly Quest[],
+  tasks: readonly Task[],
+  project?: string,
+  preGrouped?: Map<string, Task[]>,
+  opts: EtaModelOpts = {},
+): EtaModel {
+  let delivered = quests
+    .filter(q => (!project || q.project === project) && q.state === "delivered" && !q.report)
+    .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at))
+  const refNow = opts.now ?? (delivered.length ? (delivered[delivered.length - 1]!.ended ?? delivered[delivered.length - 1]!.at) : 0)
+  if (opts.todayOnly) {
+    const refDay = Math.floor(refNow / 86_400_000)
+    delivered = delivered.filter(q => Math.floor((q.ended ?? q.at) / 86_400_000) === refDay)
+  } else if (opts.maxAgeHours !== undefined) {
+    const cutoff = refNow - opts.maxAgeHours * 3_600_000
+    delivered = delivered.filter(q => (q.ended ?? q.at) >= cutoff)
   }
-  const pickedRaw: { at: number; kind: ReplayMoment["kind"] }[] = []
-  const doneMoms = dedupRaw.filter(m => m.kind === "done")
-  const judgeMoms = dedupRaw.filter(m => m.kind === "judge")
-  const backMoms = dedupRaw.filter(m => m.kind === "back")
-  const passedMoms = dedupRaw.filter(m => m.kind === "passed")
-  const pickOne = (arr: typeof dedupRaw, idx: number) => { if (idx >= 0 && idx < arr.length) pickedRaw.push(arr[idx]!) }
-  const firstPosted = dedupRaw.find(m => m.kind === "posted")
-  const firstPlanned = dedupRaw.find(m => m.kind === "planned")
-  if (firstPosted) pickedRaw.push(firstPosted)
-  if (firstPlanned) pickedRaw.push(firstPlanned)
-  if (doneMoms.length) pickOne(doneMoms, Math.floor((doneMoms.length - 1) / 2))
-  if (judgeMoms.length) pickOne(judgeMoms, 0)
-  if (backMoms.length) pickOne(backMoms, 0)
-  if (backMoms.length > 2) pickOne(backMoms, Math.floor(backMoms.length / 2))
-  if (passedMoms.length) pickOne(passedMoms, 0)
-  if (passedMoms.length > 1) pickOne(passedMoms, passedMoms.length - 1)
-  pickedRaw.sort((a, b) => a.at - b.at)
+  if (delivered.length > MAX_HISTORY_QUESTS) {
+    delivered = delivered.slice(delivered.length - MAX_HISTORY_QUESTS)
+  }
 
-  const end = rec.ended
-  const moments: ReplayMoment[] = []
-  for (let i = 0; i < pickedRaw.length; i++) {
-    const rm = pickedRaw[i]!
-    const snap = asOf(q, qt, rm.at)
-    const elapsedWorkMin = workMsInRange(rec.timeline, q.at, rm.at) / MINUTE
-    const actualRemMin = Math.max(MIN_LIVE_MIN, workMsInRange(rec.timeline, rm.at, end) / MINUTE)
-    const step = rm.kind === "posted" ? "plan" : stepOfState(snap.quest, snap.tasks)
-
-    let stepEndAt = end
-    if (step === "plan") {
-      stepEndAt = evs.find(e => e.at > rm.at && e.what === "planned")?.at ?? rec.plannedAt ?? end
-    } else if (step === "build" || step === "check") {
-      stepEndAt = evs.find(e => e.at > rm.at && (e.what === "judge" || e.what === "passed" || e.what === "delivered"))?.at
-        ?? Math.max(rm.at, rec.lastTaskDoneAt)
-    } else if (step === "judge") {
-      stepEndAt = evs.find(e => e.at > rm.at && (e.what === "passed" || e.what === "back" || e.what === "delivered"))?.at ?? end
+  const n = delivered.length
+  if (!n) {
+    return {
+      count: 0,
+      fullCount: 0,
+      taskDurs: EMPTY_TABLE,
+      repairDurs: EMPTY_TABLE,
+      roleTables: {},
+      modelMult: {},
+      shortBriefMult: 1,
+      judgeRoundDurs: EMPTY_TABLE,
+      shortCheckDurs: EMPTY_TABLE,
+      fromJudgeDurs: EMPTY_TABLE,
+      fromJudgeAnyDurs: EMPTY_TABLE,
+      fromRepairDurs: EMPTY_TABLE,
+      fromRepairFaultDurs: EMPTY_TABLE,
+      fromRepairJoinDurs: EMPTY_TABLE,
+      planDurs: EMPTY_TABLE,
+      postPlanDurs: EMPTY_TABLE,
+      totalWorkDurs: EMPTY_TABLE,
+      checkDurs: EMPTY_TABLE,
+      liveDurs: EMPTY_TABLE,
+      pExtraSmall: 0.4,
+      pExtraMulti: 0.7,
+      pExtraByRound: {},
+      sizeEntries: [],
+      useTaskFeatures: opts.useTaskFeatures ?? true,
+      useElapsed: opts.useElapsed ?? true,
+      useRoundHazard: opts.useRoundHazard ?? true,
     }
-    const actualStepRemMin = Math.max(MIN_LIVE_MIN, workMsInRange(rec.timeline, rm.at, Math.max(rm.at, stepEndAt)) / MINUTE)
-
-    moments.push({
-      at: rm.at,
-      kind: rm.kind,
-      stage: snap.stage,
-      step,
-      actualRemMin,
-      actualStepRemMin,
-      elapsedWorkMin,
-      snap,
-    })
   }
-  rec.moments = moments
-  return moments
-}
 
-// --- Learning statistics from QuestRecords with a recency decay ---
+  let byQuest: Map<string, Task[]>
+  if (preGrouped) {
+    byQuest = preGrouped
+  } else {
+    byQuest = new Map<string, Task[]>()
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i]!
+      const arr = byQuest.get(t.quest)
+      if (arr) arr.push(t)
+      else byQuest.set(t.quest, [t])
+    }
+  }
 
-function buildPartsStats(records: readonly QuestRecord[], decay: number): PartsStats {
-  const n = records.length
-  const totalWork: WeightedVal[] = []
-  const planDurs: WeightedVal[] = []
-  const postPlanDurs: WeightedVal[] = []
-  const liveDurs: WeightedVal[] = []
-  const taskAll: WeightedVal[] = []
-  const taskByKindRaw: Record<TaskKind, WeightedVal[]> = { normal: [], repair: [], join: [] }
-  const taskByRoleRaw: Partial<Record<Role, WeightedVal[]>> = {}
-  const taskByModelRaw = new Map<string, WeightedVal[]>()
-  const checkDurs: WeightedVal[] = []
-  const judgeDurs: WeightedVal[] = []
-  const shortDurs: WeightedVal[] = []
-  const fromFirstJudgeRem: WeightedVal[] = []
-  const fromJudgeRem: WeightedVal[] = []
-  const fromRepairFaultRem: WeightedVal[] = []
-  const fromRepairJoinRem: WeightedVal[] = []
-  const fromShortRem: WeightedVal[] = []
-  const fromPassedRem: WeightedVal[] = []
-  const repairCycleDurs: WeightedVal[] = []
-  const joinCycleDurs: WeightedVal[] = []
-  const sizeEntries: PartsStats["sizeEntries"] = []
+  let fullCount = 0
+  const decay = opts.rankDecay ?? RANK_DECAY
+  const taskDurs: EtaSample[] = []
+  const repairDurs: EtaSample[] = []
+  const byRole = new Map<string, EtaSample[]>()
+  const byModel = new Map<string, EtaSample[]>()
+  const shortBriefDurs: EtaSample[] = []
+  const checkDurs: EtaSample[] = []
+  const judgeRoundDurs: EtaSample[] = []
+  const shortCheckDurs: EtaSample[] = []
+  const fromJudgeDurs: EtaSample[] = []
+  const fromJudgeAnyDurs: EtaSample[] = []
+  const fromRepairDurs: EtaSample[] = []
+  const fromRepairFaultDurs: EtaSample[] = []
+  const fromRepairJoinDurs: EtaSample[] = []
+  const planDurs: EtaSample[] = []
+  const postPlanDurs: EtaSample[] = []
+  const liveDurs: EtaSample[] = []
+  const workTotals: EtaSample[] = []
+  const sizeEntries: EtaModel["sizeEntries"] = []
 
-  let retryYes = 0, retryTot = 0
-  let smallFaultYes = 0, smallFaultTot = 0
-  let multiFaultYes = 0, multiFaultTot = 0
-  const pFaultByRound = new Map<number, { yes: number; tot: number }>()
-  let joinSumW = 0, joinTotW = 0
-  let overheadSum = 0, overheadW = 0
+  let smallYes = 0, smallTot = 0, multiYes = 0, multiTot = 0
+  const roundYes = new Map<number, number>()
+  const roundTot = new Map<number, number>()
 
   for (let i = 0; i < n; i++) {
-    const r = records[i]!
-    const w = decay >= 1 ? 1 : Math.pow(decay, n - 1 - i)
-    totalWork.push({ v: r.totalWorkMin, w })
-    planDurs.push({ v: r.planMin, w })
-    postPlanDurs.push({ v: r.postPlanMin, w })
-    liveDurs.push({ v: r.liveMin, w })
-    sizeEntries.push({ workMin: r.totalWorkMin, hard: r.hard, taskCount: r.taskCount, fileCount: r.fileCount, w })
-    overheadSum += r.buildOverhead * w
-    overheadW += w
+    const q = delivered[i]!
+    const qt = byQuest.get(q.id) ?? []
+    const end = q.ended ?? q.at
+    const f = extractFacts(q, qt)
+    if (f.full) fullCount++
+    const recencyW = opts.equalWeights
+      ? 1
+      : opts.ageHalfLifeHours !== undefined
+        ? Math.pow(0.5, Math.max(0, (refNow - end) / 3_600_000) / opts.ageHalfLifeHours)
+        : Math.pow(decay, n - 1 - i)
+    const w = recencyW * (f.full ? 1 : LEGACY_WEIGHT)
 
-    if (r.tasks.length) {
-      const tw = w / r.tasks.length
-      let repSum = 0, repCount = 0
-      let joinSum = 0, joinCount = 0
-      for (let j = 0; j < r.tasks.length; j++) {
-        const ts = r.tasks[j]!
-        const sample: WeightedVal = { v: ts.min, w: tw }
-        taskAll.push(sample)
-        taskByKindRaw[ts.kind].push(sample)
-        const rArr = taskByRoleRaw[ts.role] ?? (taskByRoleRaw[ts.role] = [])
-        rArr.push(sample)
-        if (ts.model) {
-          const mArr = taskByModelRaw.get(ts.model)
-          if (mArr) mArr.push(sample)
-          else taskByModelRaw.set(ts.model, [sample])
+    if (f.workMinutes > 0.1) {
+      workTotals.push({ v: f.workMinutes, w })
+      sizeEntries.push({ workMin: f.workMinutes, hard: f.hard, taskCount: f.origTasks, fileCount: f.fileCount, w })
+    }
+    if (f.planMinutes !== undefined) planDurs.push({ v: f.planMinutes, w })
+    if (f.postPlanMinutes !== undefined) postPlanDurs.push({ v: f.postPlanMinutes, w })
+
+    // Per-task working durations (merged intervals for retried tasks, fast path for single-run).
+    const singleDur = new Map<number, number>()
+    let multiByN: Map<number, Interval[]> | undefined
+    for (let j = 0; j < f.runs.length; j++) {
+      const r = f.runs[j]!
+      if (r.who === "check" && r.ended !== undefined) {
+        const cm = (r.ended - r.started) / MINUTE
+        if (cm > 0.1) checkDurs.push({ v: cm, w })
+      }
+      if ((r.who === "task" || r.who === "check") && r.n !== undefined && r.ended !== undefined) {
+        const mArr = multiByN?.get(r.n)
+        if (mArr) {
+          mArr.push([r.started, r.ended])
+        } else if (singleDur.has(r.n)) {
+          if (!multiByN) multiByN = new Map()
+          const first = f.runs.find(x => (x.who === "task" || x.who === "check") && x.n === r.n && x.ended !== undefined)!
+          multiByN.set(r.n, [[first.started, first.ended!], [r.started, r.ended]])
+        } else {
+          singleDur.set(r.n, Math.max(0, r.ended - r.started))
         }
-        if (ts.checkMin > 0.05) checkDurs.push({ v: ts.checkMin, w: tw })
-        retryTot += tw
-        if (ts.retried) retryYes += tw
-        if (ts.kind === "repair") { repSum += ts.min; repCount++ }
-        if (ts.kind === "join") { joinSum += ts.min; joinCount++ }
       }
-      if (repCount > 0) repairCycleDurs.push({ v: repSum / Math.max(1, r.faultBacks), w })
-      if (joinCount > 0) joinCycleDurs.push({ v: joinSum / Math.max(1, r.joinBacks), w })
     }
 
-    const fullJ = r.judgeRuns.filter(j => !j.short)
-    const shortJ = r.judgeRuns.filter(j => j.short)
-    if (fullJ.length) {
-      const jw = w / fullJ.length
-      for (const j of fullJ) judgeDurs.push({ v: j.min, w: jw })
-    }
-    if (shortJ.length) {
-      const sw = w / shortJ.length
-      for (const j of shortJ) shortDurs.push({ v: j.min, w: sw })
-    }
-
-    if (r.fromFirstJudgeRem !== undefined) {
-      fromFirstJudgeRem.push({ v: r.fromFirstJudgeRem, w })
-    }
-    if (r.fromJudgeRem.length) {
-      const jw = w / r.fromJudgeRem.length
-      for (const v of r.fromJudgeRem) fromJudgeRem.push({ v, w: jw })
-    }
-    if (r.fromRepairFaultRem.length) {
-      const rw = w / r.fromRepairFaultRem.length
-      for (const v of r.fromRepairFaultRem) fromRepairFaultRem.push({ v, w: rw })
-    }
-    if (r.fromRepairJoinRem.length) {
-      const rw = w / r.fromRepairJoinRem.length
-      for (const v of r.fromRepairJoinRem) fromRepairJoinRem.push({ v, w: rw })
-    }
-    if (r.fromShortRem.length) {
-      const sw = w / r.fromShortRem.length
-      for (const v of r.fromShortRem) fromShortRem.push({ v, w: sw })
-    }
-    if (r.fromPassedRem.length) {
-      const pw = w / r.fromPassedRem.length
-      for (const v of r.fromPassedRem) fromPassedRem.push({ v, w: pw })
-    }
-
-    for (const ro of r.roundOutcomes) {
-      if (ro.isSmall) {
-        smallFaultTot += w
-        if (ro.hadFaultBack) smallFaultYes += w
-      } else {
-        multiFaultTot += w
-        if (ro.hadFaultBack) multiFaultYes += w
+    const qTaskObs: { min: number; role: string; model: string; briefLen: number }[] = []
+    for (let j = 0; j < qt.length; j++) {
+      const t = qt[j]!
+      const mIvs = multiByN?.get(t.n)
+      const ms = mIvs ? unionMs(mergeIntervals(mIvs)) : singleDur.get(t.n)
+      if (!ms) continue
+      const min = ms / MINUTE
+      if (min > 0.2) {
+        qTaskObs.push({ min, role: t.role ?? "builder", model: normalizeModel(t.run?.model ?? t.model), briefLen: t.brief.length })
       }
-      const cur = pFaultByRound.get(ro.round) ?? { yes: 0, tot: 0 }
-      cur.tot += w
-      if (ro.hadFaultBack) cur.yes += w
-      pFaultByRound.set(ro.round, cur)
+    }
+    const perTaskW = qTaskObs.length ? w / qTaskObs.length : w
+    for (let j = 0; j < qTaskObs.length; j++) {
+      const o = qTaskObs[j]!
+      const sample: EtaSample = { v: o.min, w: perTaskW }
+      if (o.role === "repair") repairDurs.push(sample)
+      else taskDurs.push(sample)
+      const rArr = byRole.get(o.role)
+      if (rArr) rArr.push(sample)
+      else byRole.set(o.role, [sample])
+      if (o.model) {
+        const mArr = byModel.get(o.model)
+        if (mArr) mArr.push(sample)
+        else byModel.set(o.model, [sample])
+      }
+      if (o.briefLen > 0 && o.briefLen < 500) shortBriefDurs.push(sample)
     }
 
-    joinTotW += w
-    joinSumW += w * Math.min(4, r.joinBacks)
+    // Separate full Angel runs from short checks.
+    const fullJRuns: number[] = []
+    for (let j = 0; j < f.runs.length; j++) {
+      const r = f.runs[j]!
+      if (r.who === "judge" && r.ended !== undefined) {
+        const min = (r.ended - r.started) / MINUTE
+        if (min <= 0.1) continue
+        if (r.short) shortCheckDurs.push({ v: min, w })
+        else fullJRuns.push(min)
+      }
+    }
+    for (let j = 0; j < fullJRuns.length; j++) {
+      judgeRoundDurs.push({ v: fullJRuns[j]!, w: w / fullJRuns.length })
+    }
+
+    if (f.workMinutesAtFirstJudge !== undefined) {
+      fromJudgeDurs.push({ v: Math.max(0.5, f.workMinutes - f.workMinutesAtFirstJudge), w })
+    } else if (fullJRuns.length) {
+      let sum = 0
+      for (let j = 0; j < fullJRuns.length; j++) sum += fullJRuns[j]!
+      fromJudgeDurs.push({ v: sum + (f.liveMinutes ?? 0), w })
+    }
+
+    if (f.fromJudgeAnyRem.length) {
+      const jw = w / f.fromJudgeAnyRem.length
+      for (let j = 0; j < f.fromJudgeAnyRem.length; j++) fromJudgeAnyDurs.push({ v: f.fromJudgeAnyRem[j]!, w: jw })
+    }
+
+    const totalBacks = f.fromRepairFaultRem.length + f.fromRepairJoinRem.length
+    if (totalBacks > 0) {
+      const bw = w / totalBacks
+      for (let j = 0; j < f.fromRepairFaultRem.length; j++) {
+        const v = f.fromRepairFaultRem[j]!
+        fromRepairDurs.push({ v, w: bw })
+        fromRepairFaultDurs.push({ v, w: w / f.fromRepairFaultRem.length })
+      }
+      for (let j = 0; j < f.fromRepairJoinRem.length; j++) {
+        const v = f.fromRepairJoinRem[j]!
+        fromRepairDurs.push({ v, w: bw })
+        fromRepairJoinDurs.push({ v, w: w / f.fromRepairJoinRem.length })
+      }
+    }
+
+    if (f.workMinutesAtPushing.length) {
+      const pw = w / f.workMinutesAtPushing.length
+      for (let j = 0; j < f.workMinutesAtPushing.length; j++) {
+        liveDurs.push({ v: Math.max(0.2, f.workMinutes - f.workMinutesAtPushing[j]!), w: pw })
+      }
+    } else if (f.liveMinutes !== undefined) {
+      liveDurs.push({ v: f.liveMinutes, w })
+    }
+
+    const isSmall = f.origTasks <= 1
+    for (let j = 0; j < f.roundOutcomes.length; j++) {
+      const ro = f.roundOutcomes[j]!
+      if (isSmall) { smallTot += w; if (ro.hadAnother) smallYes += w }
+      else { multiTot += w; if (ro.hadAnother) multiYes += w }
+      roundTot.set(ro.round, (roundTot.get(ro.round) ?? 0) + w)
+      if (ro.hadAnother) roundYes.set(ro.round, (roundYes.get(ro.round) ?? 0) + w)
+    }
   }
 
-  const pRetry = retryTot > 0 ? Math.min(0.65, (retryYes + 0.15 * 3) / (retryTot + 3)) : 0.15
-  const overallFault = (smallFaultYes + multiFaultYes + 0.35 * 3) / (smallFaultTot + multiFaultTot + 3)
-  const pFaultSmall = smallFaultTot >= 2
-    ? Math.max(0.08, Math.min(0.75, (smallFaultYes + overallFault * 3) / (smallFaultTot + 3)))
-    : overallFault
-  const pFaultMulti = multiFaultTot >= 2
-    ? Math.max(0.12, Math.min(0.78, (multiFaultYes + overallFault * 3) / (multiFaultTot + 3)))
-    : overallFault
-  const pJoin = joinTotW > 0 ? Math.max(0.02, Math.min(2.5, (joinSumW + 0.25 * 3) / (joinTotW + 3))) : 0.25
-  const buildOverhead = overheadW > 0 ? Math.max(0.8, Math.min(1.6, overheadSum / overheadW)) : 1.0
+  const allTaskTable = taskDurs.length >= 3 ? toQuantileTable(taskDurs, 12) : EMPTY_TABLE
+  const overallMed = allTaskTable.length ? Math.max(1, tableQuantile(allTaskTable, 0.5)) : 15
+  const repairTable = repairDurs.length >= 3 ? toQuantileTable(repairDurs, 12) : EMPTY_TABLE
 
-  const taskByRole: Partial<Record<Role, SortedDist>> = {}
-  for (const [role, arr] of Object.entries(taskByRoleRaw)) {
-    if (arr && arr.length) taskByRole[role as Role] = makeDist(arr)
+  const roleTables: Record<string, Float64Array> = {}
+  for (const [role, arr] of byRole) {
+    if (role === "repair") {
+      if (repairTable.length) roleTables.repair = repairTable
+    } else if (role === "builder" && arr.length === taskDurs.length && allTaskTable.length) {
+      roleTables.builder = allTaskTable
+    } else if (arr.length >= 4) {
+      roleTables[role] = toQuantileTable(arr, 12)
+    }
   }
-  const taskByModel = new Map<string, SortedDist>()
-  for (const [mod, arr] of taskByModelRaw) {
-    if (arr.length) taskByModel.set(mod, makeDist(arr))
+
+  const modelMult: Record<string, number> = {}
+  for (const [mod, arr] of byModel) {
+    if (arr.length >= 5) {
+      const ratio = weightedQuantile(arr, 0.5) / overallMed
+      modelMult[mod] = Math.max(0.65, Math.min(1.5, 0.7 + 0.3 * ratio))
+    }
+  }
+  const shortBriefMult = shortBriefDurs.length >= 4
+    ? Math.max(0.65, Math.min(1.2, 0.6 + 0.4 * (weightedQuantile(shortBriefDurs, 0.5) / overallMed)))
+    : 1
+
+  const pExtraByRound: Record<number, number> = {}
+  for (const [r, tot] of roundTot) {
+    if (tot > 0) pExtraByRound[r] = Math.max(0.15, Math.min(0.85, (roundYes.get(r) ?? 0) / tot))
   }
 
   return {
-    totalWork: makeDist(totalWork),
-    planDurs: makeDist(planDurs),
-    postPlanDurs: makeDist(postPlanDurs),
-    liveDurs: makeDist(liveDurs),
-    taskAll: makeDist(taskAll),
-    taskByKind: {
-      normal: makeDist(taskByKindRaw.normal),
-      repair: makeDist(taskByKindRaw.repair),
-      join: makeDist(taskByKindRaw.join),
-    },
-    taskByRole,
-    taskByModel,
-    checkDurs: makeDist(checkDurs),
-    judgeDurs: makeDist(judgeDurs),
-    shortDurs: makeDist(shortDurs),
-    fromFirstJudgeRem: makeDist(fromFirstJudgeRem),
-    fromJudgeRem: makeDist(fromJudgeRem),
-    fromRepairFaultRem: makeDist(fromRepairFaultRem),
-    fromRepairJoinRem: makeDist(fromRepairJoinRem),
-    fromShortRem: makeDist(fromShortRem),
-    fromPassedRem: makeDist(fromPassedRem),
-    repairCycleDurs: makeDist(repairCycleDurs),
-    joinCycleDurs: makeDist(joinCycleDurs),
-    buildOverhead,
-    pRetry,
-    pFaultSmall,
-    pFaultMulti,
-    pFaultByRound,
-    pJoin,
+    count: n,
+    fullCount,
+    taskDurs: allTaskTable,
+    repairDurs: repairTable,
+    roleTables,
+    modelMult,
+    shortBriefMult,
+    judgeRoundDurs: judgeRoundDurs.length >= 3 ? toQuantileTable(judgeRoundDurs, 12) : EMPTY_TABLE,
+    shortCheckDurs: shortCheckDurs.length >= 2 ? toQuantileTable(shortCheckDurs, 8) : EMPTY_TABLE,
+    fromJudgeDurs: fromJudgeDurs.length >= 3 ? toQuantileTable(fromJudgeDurs, 12) : EMPTY_TABLE,
+    fromJudgeAnyDurs: fromJudgeAnyDurs.length >= 3 ? toQuantileTable(fromJudgeAnyDurs, 12) : EMPTY_TABLE,
+    fromRepairDurs: fromRepairDurs.length >= 3 ? toQuantileTable(fromRepairDurs, 12) : EMPTY_TABLE,
+    fromRepairFaultDurs: fromRepairFaultDurs.length >= 3 ? toQuantileTable(fromRepairFaultDurs, 12) : EMPTY_TABLE,
+    fromRepairJoinDurs: fromRepairJoinDurs.length >= 3 ? toQuantileTable(fromRepairJoinDurs, 12) : EMPTY_TABLE,
+    planDurs: planDurs.length >= 3 ? toQuantileTable(planDurs, 12) : EMPTY_TABLE,
+    postPlanDurs: postPlanDurs.length >= 3 ? toQuantileTable(postPlanDurs, 12) : EMPTY_TABLE,
+    totalWorkDurs: workTotals.length >= 3 ? toQuantileTable(workTotals, 12) : EMPTY_TABLE,
+    checkDurs: checkDurs.length >= 3 ? toQuantileTable(checkDurs, 12) : EMPTY_TABLE,
+    liveDurs: liveDurs.length >= 3 ? toQuantileTable(liveDurs, 12) : EMPTY_TABLE,
+    pExtraSmall: smallTot > 0 ? Math.max(0.15, Math.min(0.85, smallYes / smallTot)) : 0.4,
+    pExtraMulti: multiTot > 0 ? Math.max(0.15, Math.min(0.85, multiYes / multiTot)) : 0.7,
+    pExtraByRound,
+    ...(workTotals.length > 0 && { medianWorkMin: weightedQuantile(workTotals, 0.5) }),
     sizeEntries,
+    useTaskFeatures: opts.useTaskFeatures ?? true,
+    useElapsed: opts.useElapsed ?? true,
+    useRoundHazard: opts.useRoundHazard ?? true,
   }
 }
 
-// --- Candidate Way raw predictors ---
-
-function hardMultiplier(hard?: number): number {
-  const h = hard ?? 3
-  if (h <= 1) return 0.65
-  if (h === 2) return 0.85
-  if (h === 3) return 1.0
-  if (h === 4) return 1.15
-  return 1.3
+function inferLastBackInfo(q: Pick<Quest, "events">, now: number, overrideCause?: Cause): { cause?: Cause; at?: number } {
+  const evs = q.events ?? []
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i]!
+    if (e.at > now) continue
+    if (e.what === "back") return { cause: overrideCause ?? inferCause(e), at: e.at }
+    if (e.what === "planned" || e.what === "posted" || e.what === "passed") break
+  }
+  return overrideCause !== undefined ? { cause: overrideCause } : {}
 }
 
-function sizeDist(stats: PartsStats, hard: number, taskCount: number, fileCount: number): SortedDist {
-  const out: WeightedVal[] = []
-  for (let i = 0; i < stats.sizeEntries.length; i++) {
-    const e = stats.sizeEntries[i]!
+function computeTaskCritPath(
+  open: readonly Task[],
+  model: EtaModel,
+  hardMult: number,
+  now: number,
+  slots: number,
+): { bLo: number; bMid: number; bHi: number } {
+  const useFeatures = model.useTaskFeatures !== false
+  const useElapsed = model.useElapsed !== false
+
+  const taskEstimate = (t: Task): { lo: number; mid: number; hi: number } => {
+    if (useElapsed && t.state === "running" && t.check && !t.check.ended) {
+      const el = Math.max(0, (now - t.check.started) / MINUTE)
+      if (model.checkDurs.length) {
+        return {
+          lo: condRemaining(model.checkDurs, 1, el, 0.2),
+          mid: condRemaining(model.checkDurs, 1, el, 0.5),
+          hi: condRemaining(model.checkDurs, 1, el, 0.8),
+        }
+      }
+      return { lo: Math.max(0.5, 1.5 - el), mid: Math.max(1, 3.5 - el), hi: Math.max(2, 6 - el) }
+    }
+    const role = t.role ?? "builder"
+    const baseTable = useFeatures ? (model.roleTables[role] ?? model.taskDurs) : model.taskDurs
+    let mult = hardMult
+    if (useFeatures) {
+      const fN = t.files?.length ?? 0
+      if (fN > 0) mult *= Math.max(0.7, Math.min(1.45, Math.sqrt(fN / 6)))
+      if (t.brief.length > 0 && t.brief.length < 500) mult *= model.shortBriefMult
+      const mb = normalizeModel(t.run?.model ?? t.model)
+      if (mb && model.modelMult[mb] !== undefined) mult *= model.modelMult[mb]!
+      if (role === "scout" && !model.roleTables.scout) mult *= 0.65
+      mult = Math.max(0.4, Math.min(1.9, mult))
+    }
+    if (useElapsed && t.state === "running" && t.run && !t.run.ended) {
+      const el = Math.max(0, (now - t.run.started) / MINUTE)
+      return {
+        lo: condRemaining(baseTable, mult, el, 0.2),
+        mid: condRemaining(baseTable, mult, el, 0.5),
+        hi: condRemaining(baseTable, mult, el, 0.8),
+      }
+    }
+    return {
+      lo: tableQuantile(baseTable, 0.2) * mult,
+      mid: tableQuantile(baseTable, 0.5) * mult,
+      hi: tableQuantile(baseTable, 0.8) * mult,
+    }
+  }
+
+  const openByN = new Map<number, Task>()
+  const estByN = new Map<number, { lo: number; mid: number; hi: number }>()
+  for (let i = 0; i < open.length; i++) {
+    const t = open[i]!
+    openByN.set(t.n, t)
+    estByN.set(t.n, taskEstimate(t))
+  }
+
+  const critPath = (field: "lo" | "mid" | "hi"): number => {
+    const memo = new Map<number, number>()
+    const visiting = new Set<number>()
+    const go = (t: Task): number => {
+      const c = memo.get(t.n)
+      if (c !== undefined) return c
+      const self = estByN.get(t.n)![field]
+      if (visiting.has(t.n)) return self
+      visiting.add(t.n)
+      let mx = 0
+      for (let i = 0; i < t.after.length; i++) {
+        const p = openByN.get(t.after[i]!)
+        if (p) { const d = go(p); if (d > mx) mx = d }
+      }
+      if (t.held?.length) {
+        for (let i = 0; i < t.held.length; i++) {
+          const p = openByN.get(t.held[i]!.n)
+          if (p) { const d = go(p); if (d > mx) mx = d }
+        }
+      }
+      visiting.delete(t.n)
+      const v = self + mx
+      memo.set(t.n, v)
+      return v
+    }
+    let maxP = 0
+    let sumAll = 0
+    for (let i = 0; i < open.length; i++) {
+      const t = open[i]!
+      const d = go(t)
+      if (d > maxP) maxP = d
+      sumAll += estByN.get(t.n)![field]
+    }
+    return Math.max(maxP, sumAll / Math.max(1, slots))
+  }
+
+  return { bLo: critPath("lo"), bMid: critPath("mid"), bHi: critPath("hi") }
+}
+
+/**
+ * Estimates remaining working minutes until live from workspace history and remaining work.
+ * - `mid` is set on stages where a point estimate is reliable (working, short check, going live, plan).
+ * - `mid` is omitted on repairs and full Angel rounds, giving an honest "at most" (`high`) bound.
+ * - Returns undefined when there is too little history (or for closed/stuck/paused quests, or
+ *   for waiting/pre-plan quests unless opts.allowWaiting/allowPrePlan is set).
+ */
+export function estimateEta(
+  q: Quest,
+  qTasks: readonly Task[],
+  model: EtaModel,
+  now: number,
+  slots = 2,
+  opts: EstimateEtaOpts = {},
+): Eta | undefined {
+  const minQuests = opts.minQuests ?? MIN_GLANCE_ETA_QUESTS
+  if (model.fullCount < minQuests) return undefined
+  if (q.state === "delivered" || q.state === "stopped" || q.state === "stuck" || q.state === "paused") {
+    return undefined
+  }
+  if (!opts.allowPrePlan && (q.state === "posted" || q.state === "planning")) return undefined
+  if (!opts.allowWaiting) {
+    if (q.state === "asking" || q.state === "push?" || q.wants) return undefined
+    if (q.state === "working" && !q.anyway && q.behind?.length) return undefined
+    if (openWaitOf(q).open) return undefined
+  }
+
+  const useFeatures = model.useTaskFeatures !== false
+  const useElapsed = model.useElapsed !== false
+  const useHazard = model.useRoundHazard !== false
+
+  const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
+  const liveLo = tableQuantile(liveTable, 0.2)
+  const liveMid = tableQuantile(liveTable, 0.5)
+  const liveHi = Math.max(2, tableQuantile(liveTable, 0.85))
+
+  // Pre-plan (posted / planning)
+  if (q.state === "posted" || q.state === "planning") {
+    const planTable = model.planDurs.length ? model.planDurs : DEFAULT_PLAN_TABLE
+    const postTable = model.postPlanDurs.length ? model.postPlanDurs : model.totalWorkDurs
+    if (!postTable.length) return undefined
+    const planElapsed = useElapsed && q.leader && !q.leader.ended
+      ? Math.max(0, (now - q.leader.started) / MINUTE)
+      : (useElapsed ? Math.min(10, workingMs(q, qTasks, q.at, now) / MINUTE) : 0)
+    const pLo = condRemaining(planTable, 1, planElapsed, 0.2)
+    const pMid = condRemaining(planTable, 1, planElapsed, 0.5)
+    const pHi = condRemaining(planTable, 1, planElapsed, 0.82)
+    const postLo = tableQuantile(postTable, 0.2)
+    const postMid = tableQuantile(postTable, 0.5)
+    const postHi = tableQuantile(postTable, 0.82)
+    const low = Math.max(0, Math.floor(pLo + postLo))
+    const rawMid = pMid + postMid
+    const dP = Math.max(0, pHi - pMid)
+    const dPost = Math.max(0, postHi - postMid)
+    const high = Math.max(low + 1, Math.ceil(rawMid + Math.sqrt(dP * dP + dPost * dPost)))
+    const mid = Math.min(high, Math.max(low, Math.max(1, Math.round(rawMid))))
+    return {
+      low,
+      ...(high <= 4 * mid || high <= 5 ? { mid } : {}),
+      high,
+      at: now + (high <= 4 * mid || high <= 5 ? mid : high) * MINUTE,
+      why: high <= 4 * mid || high <= 5
+        ? `Working time from ${model.count} delivered quests.`
+        : "At most; too wide before a plan for one number.",
+    }
+  }
+
+  // Going live / push?
+  if (q.state === "pushing" || q.state === "going" || q.state === "push?") {
+    const elapsed = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
+    const low = Math.max(0, Math.floor(liveLo - elapsed))
+    const mid = Math.max(1, Math.round(liveMid - elapsed))
+    const high = Math.max(mid, Math.ceil(liveHi - elapsed), 2)
+    return {
+      low,
+      mid,
+      high,
+      at: now + mid * MINUTE,
+      why: `Working time from ${model.count} delivered quests.`,
+    }
+  }
+
+  if (!model.judgeRoundDurs.length || !model.fromJudgeDurs.length) return undefined
+
+  const hard = q.plan?.hard ?? 3
+  const hardMult = useFeatures ? (hard <= 1 ? 0.45 : hard === 2 ? 0.85 : hard === 3 ? 1.0 : hard === 4 ? 1.15 : 1.35) : 1.0
+  const fjMed = tableQuantile(model.fromJudgeDurs, 0.5) * Math.max(0.55, hardMult)
+  const fjHi = tableQuantile(model.fromJudgeDurs, 0.80) * Math.max(0.6, hardMult)
+
+  // Angel / short check
+  if (q.state === "judging") {
+    const elapsed = useElapsed && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
+    if (q.short) {
+      const sTable = model.shortCheckDurs.length ? model.shortCheckDurs : DEFAULT_SHORT_TABLE
+      const low = Math.max(0, Math.floor(condRemaining(sTable, 1, elapsed, 0.2) + liveLo))
+      const mid = Math.max(1, Math.round(condRemaining(sTable, 1, elapsed, 0.5) + liveMid))
+      const high = Math.max(mid + 1, Math.ceil(condRemaining(sTable, 1, elapsed, 0.85) + liveHi))
+      return {
+        low,
+        mid,
+        high,
+        at: now + mid * MINUTE,
+        why: "Quick check after other work went live.",
+      }
+    }
+    // Full Angel rounds vary too much for one point estimate -> honest "at most" only,
+    // using conditional survival on recent Angel + post-Angel tail history.
+    const jPool = (q.round || 1) > 1 && model.fromJudgeAnyDurs.length >= 3
+      ? model.fromJudgeAnyDurs
+      : model.fromJudgeDurs
+    const low = Math.max(0, Math.floor(condRemaining(model.judgeRoundDurs, 1, elapsed, 0.2) + liveLo))
+    const jRunHi = condRemaining(model.judgeRoundDurs, 1, elapsed, 0.84) + liveHi
+    const jTailHi = condRemaining(jPool, Math.max(0.65, hardMult), elapsed, 0.84)
+    const high = Math.max(low + 1, Math.ceil(Math.max(jRunHi, jTailHi)))
+    return {
+      low,
+      high,
+      at: now + high * MINUTE,
+      why: "At most; Angel rounds vary too much for one number.",
+    }
+  }
+
+  // Working / asking
+  const backInfo = inferLastBackInfo(q, now, opts.lastBackCause)
+  const jScale = hard <= 1 ? 0.6 : 1
+  const jLo = tableQuantile(model.judgeRoundDurs, 0.2) * jScale
+
+  const pickRepairTable = () => {
+    if (backInfo.cause === "merge" && model.fromRepairJoinDurs.length >= 3) return model.fromRepairJoinDurs
+    if (backInfo.cause && backInfo.cause !== "merge" && model.fromRepairFaultDurs.length >= 3) return model.fromRepairFaultDurs
+    return model.fromRepairDurs
+  }
+
+  if (!qTasks.length) {
+    if (!opts.allowPrePlan) return undefined
+    if (backInfo.cause !== undefined || (q.round || 1) > 1) {
+      const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
+      const rLo = repBase.length ? tableQuantile(repBase, 0.2) : 2
+      const rMid = repBase.length ? tableQuantile(repBase, 0.5) : 10
+      const rHi = repBase.length ? tableQuantile(repBase, 0.82) : 20
+      const low = Math.max(0, Math.floor(rLo + jLo + liveLo))
+      const rssHi = Math.ceil(rMid + fjMed + Math.sqrt(Math.max(0, rHi - rMid) ** 2 + Math.max(0, fjHi - fjMed) ** 2))
+      const repTable = pickRepairTable()
+      const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
+      const empHi = repTable.length >= 3 ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.85)) : 0
+      const high = Math.max(low + 1, rssHi, empHi)
+      return {
+        low,
+        high,
+        at: now + high * MINUTE,
+        why: "At most; repair rounds vary too much for one number.",
+      }
+    }
+    const postTable = model.postPlanDurs.length ? model.postPlanDurs : model.totalWorkDurs
+    if (!postTable.length) return undefined
+    const el = useElapsed ? Math.max(0, workingMs(q, qTasks, q.at, now) / MINUTE) : 0
+    const low = Math.max(0, Math.floor(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.2)))
+    const mid = Math.max(1, Math.round(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.5)))
+    const high = Math.max(mid + 1, Math.ceil(condRemaining(postTable, Math.max(0.6, hardMult), el, 0.82)))
+    return {
+      low,
+      ...(high <= 4 * mid || high <= 5 ? { mid } : {}),
+      high,
+      at: now + (high <= 4 * mid || high <= 5 ? mid : high) * MINUTE,
+      why: `Working time from ${model.count} delivered quests.`,
+    }
+  }
+
+  const open: Task[] = []
+  let origTasks = 0
+  for (let i = 0; i < qTasks.length; i++) {
+    const t = qTasks[i]!
+    if (t.role !== "repair") origTasks++
+    if (t.state !== "done") open.push(t)
+  }
+
+  if (!open.length) {
+    if (backInfo.cause !== undefined || (q.round || 1) > 1) {
+      // Right after `back` before repair task begins.
+      const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
+      const rLo = repBase.length ? tableQuantile(repBase, 0.2) : 2
+      const rMid = repBase.length ? tableQuantile(repBase, 0.5) : 10
+      const rHi = repBase.length ? tableQuantile(repBase, 0.82) : 20
+      const low = Math.max(0, Math.floor(rLo + jLo + liveLo))
+      const rssHi = Math.ceil(rMid + fjMed + Math.sqrt(Math.max(0, rHi - rMid) ** 2 + Math.max(0, fjHi - fjMed) ** 2))
+      const repTable = pickRepairTable()
+      const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
+      const empHi = repTable.length >= 3 ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.85)) : 0
+      const high = Math.max(low + 1, rssHi, empHi)
+      return {
+        low,
+        high,
+        at: now + high * MINUTE,
+        why: "At most; repair rounds vary too much for one number.",
+      }
+    }
+    const low = Math.max(0, Math.floor(tableQuantile(model.judgeRoundDurs, 0.2) + liveLo))
+    const high = Math.max(low + 1, Math.ceil(fjHi))
+    return {
+      low,
+      high,
+      at: now + high * MINUTE,
+      why: "At most; Angel rounds vary too much for one number.",
+    }
+  }
+
+  if (!model.taskDurs.length) return undefined
+
+  let allRepair = true
+  for (let i = 0; i < open.length; i++) if (open[i]!.role !== "repair") { allRepair = false; break }
+  const isRepairStage = (q.round || 1) > 1 || allRepair
+
+  const { bLo, bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots)
+  const low = Math.max(0, Math.floor(bLo + jLo + liveLo))
+  const dB = Math.max(0, bHi - bMid)
+  const dJ = Math.max(0, fjHi - fjMed)
+  const rssHigh = Math.max(low + 1, Math.ceil(bMid + fjMed + Math.sqrt(dB * dB + dJ * dJ)))
+
+  if (isRepairStage) {
+    // Repairs vary too much for a single middle -> give calibrated "at most" bound backed by empirical repair tails.
+    const repTable = pickRepairTable()
+    const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
+    const empRepairHi = repTable.length >= 3
+      ? Math.ceil(condRemaining(repTable, Math.max(0.7, hardMult), repElapsed, 0.85))
+      : 0
+    const high = Math.max(low + 1, rssHigh, empRepairHi)
+    return {
+      low,
+      high,
+      at: now + high * MINUTE,
+      why: "At most; repair rounds vary too much for one number.",
+    }
+  }
+
+  let postMid = fjMed
+  if (useHazard) {
+    const baseP = origTasks <= 1 ? model.pExtraSmall : model.pExtraMulti
+    const roundP = model.pExtraByRound[q.round]
+    let pExtra = roundP !== undefined ? 0.65 * baseP + 0.35 * roundP : baseP
+    if (useFeatures && hard <= 1) pExtra *= 0.5
+    let openMust = 0
+    if (q.findings?.length) {
+      for (let i = 0; i < q.findings.length; i++) {
+        const f = q.findings[i]!
+        if (f.open && f.weight === "must") openMust++
+      }
+    }
+    if (openMust >= 4) pExtra = Math.min(0.85, pExtra + 0.15)
+    pExtra = Math.max(0.15, Math.min(0.85, pExtra))
+    const avgP = Math.max(0.2, 0.5 * (model.pExtraSmall + model.pExtraMulti))
+    const hazMult = Math.max(0.75, Math.min(1.25, 0.75 + 0.25 * (pExtra / avgP)))
+    postMid = fjMed * hazMult
+  }
+  const rawMid = bMid + postMid
+  const mid = Math.min(rssHigh, Math.max(low, Math.max(1, Math.round(rawMid))))
+  return {
+    low,
+    mid,
+    high: rssHigh,
+    at: now + mid * MINUTE,
+    why: `Working time from ${model.count} delivered quests.`,
+  }
+}
+
+// --- Comparison ways for `bun run eta` replay ---
+
+function sizeSamples(model: EtaModel, hard: number, taskCount: number, fileCount: number): EtaSample[] {
+  const out: EtaSample[] = []
+  for (let i = 0; i < model.sizeEntries.length; i++) {
+    const e = model.sizeEntries[i]!
     const dHard = (hard - e.hard) / 1.6
     const dTasks = (Math.log1p(taskCount) - Math.log1p(e.taskCount)) / 0.75
     const dFiles = fileCount > 0 && e.fileCount > 0
@@ -1669,523 +1869,62 @@ function sizeDist(stats: PartsStats, hard: number, taskCount: number, fileCount:
     const sw = e.w * Math.exp(-0.5 * dist2)
     if (sw > 1e-4) out.push({ v: e.workMin, w: sw })
   }
-  return makeDist(out)
+  return out
 }
 
-function taskExpectedScale(t: Task, stats: PartsStats, hard: number, allMed: number): { pool: SortedDist; scale: number } {
-  const kind: TaskKind = t.role === "repair"
-    ? (/bring it together|what others changed|\bjoin\b/i.test(t.title) ? "join" : "repair")
-    : "normal"
-  const role: Role = t.role ?? "builder"
-  const kindPool = stats.taskByKind[kind]
-  const pool = kindPool.vs.length >= 3 ? kindPool : stats.taskAll
-  const kindMed = shrunkMedian(kindPool, allMed, 4)
-  const roleMed = shrunkMedian(stats.taskByRole[role], kindMed, 4)
-  const mod = normalizeModel(t.run?.model ?? t.model)
-  const modelMed = mod ? shrunkMedian(stats.taskByModel.get(mod), allMed, 5) : allMed
-  const modelMult = Math.max(0.7, Math.min(1.45, modelMed / Math.max(MIN_PRED_MIN, allMed)))
-  const fileN = t.files?.length ?? 0
-  const fileMult = fileN > 0 ? Math.max(0.75, Math.min(1.4, Math.pow(fileN / 5, 0.25))) : 1.0
-  const basePoolMed = Math.max(MIN_PRED_MIN, pool.med || allMed)
-  const target = roleMed * modelMult * fileMult * hardMultiplier(hard)
-  const scale = Math.max(0.45, Math.min(2.2, target / basePoolMed))
-  return { pool: pool.vs.length ? pool : stats.totalWork, scale }
-}
-
-function faultProb(stats: PartsStats, round: number, isSmall: boolean, hard: number): number {
-  const base = isSmall ? stats.pFaultSmall : stats.pFaultMulti
-  const rStat = stats.pFaultByRound.get(round)
-  let p = base
-  if (rStat && rStat.tot >= 2) {
-    const rRate = (rStat.yes + base * 3) / (rStat.tot + 3)
-    p = 0.55 * base + 0.45 * rRate
-  }
-  if (hard <= 1) p *= 0.65
-  else if (hard >= 4) p = Math.min(0.8, p * 1.1)
-  return Math.max(0.06, Math.min(0.75, p))
-}
-
-function predictRawByWay(
+/** Evaluates any comparison way in `WAY_IDS` on a quest snapshot (used by `bun run eta` and tests). */
+export function evaluateWay(
   way: WayId,
   q: Quest,
   qTasks: readonly Task[],
-  stats: PartsStats,
+  prior: readonly Quest[],
+  allTasks: readonly Task[],
   now: number,
-  elapsedWorkMin: number,
-  lastBackCause?: Cause,
   slots = 2,
-  mcSims = 64,
-): RawEstimate {
-  const stage = stageOfState(q, qTasks, lastBackCause)
-  const step = stepOfState(q, qTasks)
-  const totalMed = Math.max(2, stats.totalWork.med)
-  const planMed = Math.max(1, stats.planDurs.med || totalMed * 0.1)
-  const postPlanMed = Math.max(2, stats.postPlanDurs.med || Math.max(2, totalMed - planMed))
-  const liveMed = Math.max(MIN_LIVE_MIN, stats.liveDurs.med || 0.35)
-  const passedMed = Math.max(MIN_LIVE_MIN, shrunkMedian(stats.fromPassedRem, liveMed, 3, MIN_LIVE_MIN))
-  const judgeMed = Math.max(2, stats.judgeDurs.med || totalMed * 0.2)
-  const shortMed = Math.max(1, stats.shortDurs.med || Math.min(judgeMed * 0.4, 4))
-  const allTaskMed = Math.max(2, stats.taskAll.med || totalMed * 0.35)
-  const checkMed = Math.max(0.8, stats.checkDurs.med || 2.5)
-  const repairCycleMed = shrunkMedian(stats.repairCycleDurs, shrunkMedian(stats.taskByKind.repair, allTaskMed, 4), 3)
-  const joinCycleMed = shrunkMedian(stats.joinCycleDurs, shrunkMedian(stats.taskByKind.join, allTaskMed * 0.8, 4), 3)
-
-  const hard = q.plan?.hard ?? 3
-  const origTasks = qTasks.filter(t => t.role !== "repair")
-  const isSmall = origTasks.length <= 1
-  const fileCount = q.files?.length ?? 0
-
-  const open = qTasks.filter(t => t.state !== "done")
-  const dag = open.length > 0 ? buildFlatDag(open) : undefined
-  const durBuf = dag ? new Float64Array(dag.n) : undefined
-  const chainBuf = dag ? new Float64Array(dag.n) : undefined
-
-  const estimateStepMin = (): number => {
-    if (step === "plan") {
-      const el = q.leader && !q.leader.ended ? Math.max(0, (now - q.leader.started) / MINUTE) : Math.min(elapsedWorkMin, planMed * 1.5)
-      return distCondRemaining(stats.planDurs, el, 0.5)
-    }
-    if (step === "live") {
-      const el = q.pushed ? Math.max(0, (now - q.pushed) / MINUTE) : 0
-      const pool = stats.fromPassedRem.vs.length >= 2 ? stats.fromPassedRem : stats.liveDurs
-      return distCondRemaining(pool, el, 0.5, 1, MIN_LIVE_MIN)
-    }
-    if (step === "judge") {
-      const el = q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
-      const pool = q.short && stats.shortDurs.vs.length >= 2 ? stats.shortDurs : stats.judgeDurs
-      return distCondRemaining(pool, el, 0.5, q.short ? 1 : hardMultiplier(hard))
-    }
-    if (step === "check") {
-      let maxRem = checkMed
-      for (let i = 0; i < open.length; i++) {
-        const t = open[i]!
-        if (t.state === "running" && t.check && !t.check.ended) {
-          const el = Math.max(0, (now - t.check.started) / MINUTE)
-          const r = distCondRemaining(stats.checkDurs, el, 0.5)
-          if (r > maxRem) maxRem = r
-        }
-      }
-      return maxRem
-    }
-    if (!dag || !durBuf || !chainBuf) {
-      return lastBackCause === "merge" ? joinCycleMed : repairCycleMed
-    }
-    for (let i = 0; i < open.length; i++) {
-      const t = open[i]!
-      if (t.state === "running" && t.check && !t.check.ended) {
-        const el = Math.max(0, (now - t.check.started) / MINUTE)
-        durBuf[i] = distCondRemaining(stats.checkDurs, el, 0.5)
-      } else {
-        const { pool, scale } = taskExpectedScale(t, stats, hard, allTaskMed)
-        const el = t.state === "running" && t.run && !t.run.ended ? Math.max(0, (now - t.run.started) / MINUTE) : 0
-        durBuf[i] = distCondRemaining(pool, el, 0.5, scale)
-      }
-    }
-    return evalFlatDag(dag, durBuf, chainBuf, slots)
+  opts: EstimateEtaOpts = {},
+): Eta | undefined {
+  if (way === "kept") {
+    const m = etaModel(prior, allTasks, q.project, undefined, { now })
+    return estimateEta(q, qTasks, m, now, slots, opts)
   }
-
-  // (a) Median of all quests minus elapsed
-  if (way === "median") {
-    const questMin = distCondRemaining(stats.totalWork, elapsedWorkMin, 0.5)
-    return { questMin, step, stepMin: Math.min(questMin, estimateStepMin()), stage }
+  if (way === "median" || way === "size") {
+    const m = etaModel(prior, allTasks, q.project, undefined, { now })
+    const minQ = opts.minQuests ?? MIN_FORECAST_QUESTS
+    if (m.fullCount < minQ || !m.totalWorkDurs.length) return undefined
+    const el = Math.max(0, workingMs(q, qTasks, q.at, now) / MINUTE)
+    let table = m.totalWorkDurs
+    if (way === "size" && (q.plan || qTasks.length)) {
+      const origCount = Math.max(1, qTasks.filter(t => t.role !== "repair").length)
+      const samples = sizeSamples(m, q.plan?.hard ?? 3, origCount, q.files?.length ?? 0)
+      if (samples.length >= 3) table = toQuantileTable(samples, 12)
+    }
+    const low = Math.max(0, Math.floor(condRemaining(table, 1, el, 0.2)))
+    const mid = Math.max(1, Math.round(condRemaining(table, 1, el, 0.5)))
+    const high = Math.max(mid + 1, Math.ceil(condRemaining(table, 1, el, 0.8)))
+    return { low, mid, high, at: now + mid * MINUTE }
   }
-
-  // (b) Like-sized quests minus elapsed
-  if (way === "size") {
-    if (stage === "plan" && !q.plan && !qTasks.length) {
-      const questMin = distCondRemaining(stats.totalWork, elapsedWorkMin, 0.5)
-      return { questMin, step, stepMin: Math.min(questMin, estimateStepMin()), stage }
-    }
-    const pool = sizeDist(stats, hard, Math.max(1, origTasks.length), fileCount)
-    let questMin: number
-    if (pool.vs.length >= 2 && pool.nEff >= 2) {
-      const sizeRem = distCondRemaining(pool, elapsedWorkMin, 0.5)
-      const allRem = distCondRemaining(stats.totalWork, elapsedWorkMin, 0.5)
-      const alpha = pool.nEff / (pool.nEff + 3)
-      questMin = Math.exp(alpha * Math.log(sizeRem) + (1 - alpha) * Math.log(allRem))
-    } else {
-      questMin = distCondRemaining(stats.totalWork, elapsedWorkMin, 0.5)
-    }
-    return { questMin, step, stepMin: Math.min(questMin, estimateStepMin()), stage }
+  const modelOpts: EtaModelOpts = way === "dag-uniform"
+    ? { now, equalWeights: true, useTaskFeatures: false, useElapsed: false, useRoundHazard: false }
+    : way === "dag-features"
+      ? { now, equalWeights: true, useTaskFeatures: true, useElapsed: false, useRoundHazard: false }
+      : way === "dag-elapsed"
+        ? { now, equalWeights: true, useTaskFeatures: true, useElapsed: true, useRoundHazard: false }
+        : way === "dag-hazard"
+          ? { now, equalWeights: true, useTaskFeatures: true, useElapsed: true, useRoundHazard: true }
+          : { now, ageHalfLifeHours: 4 }
+  const m = etaModel(prior, allTasks, q.project, undefined, modelOpts)
+  const est = estimateEta(q, qTasks, m, now, slots, opts)
+  if (!est) return undefined
+  if (est.mid === undefined) {
+    return { ...est, mid: Math.max(1, Math.round((est.low + est.high) * 0.45)) }
   }
-
-  // Observed quest pace from finished tasks on this quest (shrunk towards 1.0).
-  let doneObs = 0
-  let doneExp = 0
-  let doneCount = 0
-  for (let i = 0; i < qTasks.length; i++) {
-    const t = qTasks[i]!
-    if (t.state === "done" && t.run?.ended && t.run.ended > t.run.started) {
-      const obs = (t.run.ended - t.run.started) / MINUTE
-      if (obs > 0.2) {
-        const { pool, scale } = taskExpectedScale(t, stats, hard, allTaskMed)
-        const exp = Math.max(1, (pool.med || allTaskMed) * scale)
-        doneObs += obs
-        doneExp += exp
-        doneCount++
-      }
-    }
-  }
-  const questPace = doneCount >= 1 && doneExp > 0
-    ? Math.max(0.65, Math.min(1.65, (doneCount * (doneObs / doneExp) + 2.5) / (doneCount + 2.5)))
-    : 1.0
-
-  const pF = faultProb(stats, q.round || 1, isSmall, hard)
-  const roundsLeftCap = Math.max(0.5, 4 - Math.min(3, q.round || 1))
-  const expectedExtraRounds = Math.min(roundsLeftCap, pF / Math.max(0.25, 1 - pF))
-  const analyticalFromJudge = judgeMed * hardMultiplier(hard)
-    + expectedExtraRounds * (repairCycleMed + judgeMed)
-    + stats.pJoin * (joinCycleMed + shortMed)
-    + liveMed
-  const empiricalFromFirstJudge = shrunkMedian(stats.fromFirstJudgeRem, analyticalFromJudge, 3) * Math.max(0.75, hardMultiplier(hard))
-  const empiricalFromAnyJudge = shrunkMedian(stats.fromJudgeRem, analyticalFromJudge, 3) * Math.max(0.75, hardMultiplier(hard))
-
-  // (c) Parts chain (parts-eq, parts-r90, parts-r80)
-  if (way === "parts-eq" || way === "parts-r90" || way === "parts-r80") {
-    const stepMin = estimateStepMin()
-    if (stage === "live") {
-      const el = q.pushed ? Math.max(0, (now - q.pushed) / MINUTE) : 0
-      const pool = stats.fromPassedRem.vs.length >= 2 ? stats.fromPassedRem : stats.liveDurs
-      const qm = distCondRemaining(pool, el, 0.5, 1, MIN_LIVE_MIN)
-      return { questMin: qm, step, stepMin: qm, stage }
-    }
-    if (stage === "short") {
-      const el = q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
-      const qm = stats.fromShortRem.vs.length >= 2
-        ? distCondRemaining(stats.fromShortRem, el, 0.5)
-        : stepMin + passedMed
-      return { questMin: qm, step, stepMin, stage }
-    }
-    if (stage === "plan") {
-      return { questMin: stepMin + postPlanMed, step, stepMin, stage }
-    }
-    if (stage === "judge") {
-      const el = q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
-      const jPool = (q.round || 1) === 1 && stats.fromFirstJudgeRem.vs.length >= 3
-        ? stats.fromFirstJudgeRem
-        : stats.fromJudgeRem
-      const empJudge = jPool.vs.length >= 3
-        ? distCondRemaining(jPool, el, 0.5, Math.max(0.75, hardMultiplier(hard)))
-        : stepMin + Math.max(0, analyticalFromJudge - judgeMed * hardMultiplier(hard))
-      const qm = Math.max(stepMin + liveMed, empJudge)
-      return { questMin: qm, step, stepMin, stage }
-    }
-
-    let buildRem: number
-    if (!dag || !durBuf || !chainBuf) {
-      buildRem = lastBackCause === "merge" ? joinCycleMed : repairCycleMed
-    } else {
-      for (let i = 0; i < open.length; i++) {
-        const t = open[i]!
-        if (t.state === "running" && t.check && !t.check.ended) {
-          const el = Math.max(0, (now - t.check.started) / MINUTE)
-          durBuf[i] = distCondRemaining(stats.checkDurs, el, 0.5)
-        } else {
-          const { pool, scale } = taskExpectedScale(t, stats, hard, allTaskMed)
-          const effScale = scale * questPace
-          const el = t.state === "running" && t.run && !t.run.ended ? Math.max(0, (now - t.run.started) / MINUTE) : 0
-          const retryBoost = t.state === "waiting" ? 1 + stats.pRetry * 0.45 : 1
-          durBuf[i] = distCondRemaining(pool, el, 0.5, effScale) * retryBoost
-        }
-      }
-      buildRem = evalFlatDag(dag, durBuf, chainBuf, slots) * (stage === "build" ? stats.buildOverhead : 1)
-    }
-
-    if (stage === "repair") {
-      const analyticalRepair = buildRem + empiricalFromAnyJudge
-      const repPool = lastBackCause === "merge" ? stats.fromRepairJoinRem : stats.fromRepairFaultRem
-      const empRepair = shrunkMedian(repPool, analyticalRepair, 3)
-      const qm = Math.max(buildRem + liveMed, Math.exp(0.5 * Math.log(analyticalRepair) + 0.5 * Math.log(empRepair)))
-      return { questMin: qm, step, stepMin: step === "build" ? buildRem : stepMin, stage }
-    }
-
-    const questMin = buildRem + empiricalFromFirstJudge
-    return { questMin, step, stepMin: step === "build" ? buildRem : stepMin, stage }
-  }
-
-  // (d) Seeded Monte Carlo (mc-r90, mc-r80) with flat-array DAG & O(log N) draws
-  const NSIMS = mcSims
-  const seed = (0x1c407e7a ^ (q.n * 2654435761) ^ ((q.round || 1) * 40503) ^ (qTasks.length * 12289) ^ (stage.charCodeAt(0) * 97)) >>> 0
-  const rng = mulberry32(seed)
-  const stepMin = estimateStepMin()
-
-  if (stage === "live") {
-    const el = q.pushed ? Math.max(0, (now - q.pushed) / MINUTE) : 0
-    const pool = stats.fromPassedRem.vs.length >= 2 ? stats.fromPassedRem : stats.liveDurs
-    const draws = new Float64Array(NSIMS)
-    for (let s = 0; s < NSIMS; s++) draws[s] = distDrawCond(pool, el, 1, rng, passedMed, MIN_LIVE_MIN)
-    draws.sort()
-    const med = draws[NSIMS >>> 1]!
-    return { questMin: med, step, stepMin: med, stage }
-  }
-
-  if (stage === "short") {
-    const el = q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
-    const pool = stats.fromShortRem.vs.length >= 2 ? stats.fromShortRem : (stats.shortDurs.vs.length >= 2 ? stats.shortDurs : stats.judgeDurs)
-    const draws = new Float64Array(NSIMS)
-    for (let s = 0; s < NSIMS; s++) {
-      draws[s] = stats.fromShortRem.vs.length >= 2
-        ? distDrawCond(pool, el, 1, rng, shortMed + passedMed)
-        : distDrawCond(pool, el, 1, rng, shortMed) + distDrawSlice(stats.liveDurs, 0, rng, liveMed)
-    }
-    draws.sort()
-    return { questMin: draws[NSIMS >>> 1]!, step, stepMin, stage }
-  }
-
-  if (stage === "plan") {
-    const el = q.leader && !q.leader.ended ? Math.max(0, (now - q.leader.started) / MINUTE) : Math.min(elapsedWorkMin, planMed * 1.5)
-    const draws = new Float64Array(NSIMS)
-    for (let s = 0; s < NSIMS; s++) {
-      draws[s] = distDrawCond(stats.planDurs, el, 1, rng, planMed) + distDrawSlice(stats.postPlanDurs, 0, rng, postPlanMed)
-    }
-    draws.sort()
-    return { questMin: draws[NSIMS >>> 1]!, step, stepMin, stage }
-  }
-
-  const openSpecs = open.map(t => {
-    const { pool, scale } = taskExpectedScale(t, stats, hard, allTaskMed)
-    const isCheck = t.state === "running" && !!t.check && !t.check.ended
-    const el = isCheck
-      ? Math.max(0, (now - t.check!.started) / MINUTE)
-      : t.state === "running" && t.run && !t.run.ended
-        ? Math.max(0, (now - t.run.started) / MINUTE)
-        : 0
-    return { waiting: t.state === "waiting", pool, scale: scale * questPace, isCheck, el }
-  })
-
-  const repairPool = stats.repairCycleDurs.vs.length >= 2 ? stats.repairCycleDurs : (stats.taskByKind.repair.vs.length >= 2 ? stats.taskByKind.repair : stats.taskAll)
-  const joinPool = stats.joinCycleDurs.vs.length >= 2 ? stats.joinCycleDurs : (stats.taskByKind.join.vs.length >= 2 ? stats.taskByKind.join : stats.taskAll)
-  const jScale = hardMultiplier(hard)
-  const judgeElapsed = stage === "judge" && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
-  const buildJudgePool = stats.fromFirstJudgeRem.vs.length >= 4 ? stats.fromFirstJudgeRem : stats.fromJudgeRem
-  const activeJudgePool = (q.round || 1) === 1 && stats.fromFirstJudgeRem.vs.length >= 4 ? stats.fromFirstJudgeRem : stats.fromJudgeRem
-  const useEmpiricalTail = buildJudgePool.vs.length >= 4
-
-  const draws = new Float64Array(NSIMS)
-
-  for (let s = 0; s < NSIMS; s++) {
-    let rem = 0
-    if (stage === "build" || stage === "repair") {
-      if (!dag || !durBuf || !chainBuf) {
-        rem += lastBackCause === "merge"
-          ? distDrawSlice(joinPool, 0, rng, joinCycleMed)
-          : distDrawSlice(repairPool, 0, rng, repairCycleMed)
-      } else {
-        for (let i = 0; i < openSpecs.length; i++) {
-          const sp = openSpecs[i]!
-          let d = sp.isCheck
-            ? distDrawCond(stats.checkDurs, sp.el, 1, rng, checkMed)
-            : distDrawCond(sp.pool, sp.el, sp.scale, rng, allTaskMed)
-          if (sp.waiting && rng() < stats.pRetry) {
-            d += distDrawSlice(sp.pool, 0, rng, allTaskMed) * sp.scale * 0.65
-          }
-          durBuf[i] = d
-        }
-        rem += evalFlatDag(dag, durBuf, chainBuf, slots) * (stage === "build" ? stats.buildOverhead : 1)
-      }
-      if (useEmpiricalTail) {
-        const tailPool = stage === "repair" ? stats.fromJudgeRem : buildJudgePool
-        rem += distDrawSlice(tailPool, 0, rng, empiricalFromFirstJudge) * Math.max(0.75, jScale)
-      } else {
-        rem += distDrawSlice(stats.judgeDurs, 0, rng, judgeMed) * jScale
-        let roundSim = q.round || 1
-        for (let extra = 0; extra < 3; extra++) {
-          if (rng() < faultProb(stats, roundSim, isSmall, hard)) {
-            rem += distDrawSlice(repairPool, 0, rng, repairCycleMed) + distDrawSlice(stats.judgeDurs, 0, rng, judgeMed) * jScale
-            roundSim++
-          } else break
-        }
-        rem += distDrawSlice(stats.liveDurs, 0, rng, liveMed)
-      }
-    } else {
-      if (activeJudgePool.vs.length >= 4) {
-        rem += distDrawCond(activeJudgePool, judgeElapsed, Math.max(0.75, jScale), rng, empiricalFromAnyJudge)
-      } else {
-        rem += distDrawCond(stats.judgeDurs, judgeElapsed, jScale, rng, judgeMed)
-        let roundSim = q.round || 1
-        for (let extra = 0; extra < 3; extra++) {
-          if (rng() < faultProb(stats, roundSim, isSmall, hard)) {
-            rem += distDrawSlice(repairPool, 0, rng, repairCycleMed) + distDrawSlice(stats.judgeDurs, 0, rng, judgeMed) * jScale
-            roundSim++
-          } else break
-        }
-        rem += distDrawSlice(stats.liveDurs, 0, rng, liveMed)
-      }
-    }
-    draws[s] = Math.max(MIN_PRED_MIN, rem)
-  }
-
-  draws.sort()
-  const med = draws[NSIMS >>> 1]!
-  return { questMin: med, step, stepMin: Math.min(med, stepMin), stage }
+  return est
 }
 
-// --- Calibration from walk-forward replay ratios (A5) & Way scoring (A6) ---
+// --- Forecast caching by set of finished quests ---
 
-function bandFromWeighted(vals: readonly WeightedVal[], fallback?: CalibBand): CalibBand {
-  if (!vals.length) {
-    return fallback ?? { qLow: 0.5, qMid: 1.0, qHigh: 2.0, nEff: 0 }
-  }
-  const dist = makeDist(vals)
-  const nEff = dist.nEff
-  // Shrink the median bias correction toward 1.0 when few calibration quests exist,
-  // so 2-3 early quests cannot swing the full-history prediction wildly.
-  const rawMid = Math.max(0.25, Math.min(4.0, dist.med))
-  const midAlpha = nEff >= 3 ? (nEff - 2) / (nEff + 4) : 0
-  const qMid = Math.exp(midAlpha * Math.log(rawMid))
-
-  // Finite-sample conformal tail aiming for 80% inside [low, high].
-  const tail = Math.max(0.03, Math.min(0.095, 0.095 * Math.max(0, nEff - 1.5) / (nEff + 2.5)))
-  const empLow = Math.max(0.15, distQuantile(dist, tail))
-  const empHigh = Math.max(empLow, distQuantile(dist, 1 - tail))
-
-  // Center the empirical spread around qMid when qMid was shrunk toward 1.0.
-  const scaleShift = qMid / rawMid
-  const qLow = Math.max(0.15, Math.min(qMid, empLow * scaleShift))
-  const qHigh = Math.max(qMid, empHigh * scaleShift)
-  return { qLow, qMid, qHigh, nEff }
-}
-
-function shrinkBand(stageBand: CalibBand, allBand: CalibBand, priorK = 3): CalibBand {
-  if (stageBand.nEff < 2) return allBand
-  const a = stageBand.nEff / (stageBand.nEff + priorK)
-  const mix = (x: number, y: number) => Math.exp(a * Math.log(Math.max(0.1, x)) + (1 - a) * Math.log(Math.max(0.1, y)))
-  const qLow = mix(stageBand.qLow, allBand.qLow)
-  const qMid = Math.max(qLow, mix(stageBand.qMid, allBand.qMid))
-  const qHigh = Math.max(qMid, mix(stageBand.qHigh, allBand.qHigh))
-  return { qLow, qMid, qHigh, nEff: stageBand.nEff }
-}
-
-function buildCalibrationGrouped(
-  activeAll: readonly WeightedVal[],
-  byStageRaw: Record<EtaStage, WeightedVal[]>,
-  stepActiveAll: readonly WeightedVal[],
-  byStepRaw: Record<EtaStepId, WeightedVal[]>,
-): Calibration {
-  const all = bandFromWeighted(activeAll.length ? activeAll : byStageRaw.live)
-  const byStage: Partial<Record<EtaStage, CalibBand>> = {}
-  for (let i = 0; i < ALL_STAGES.length; i++) {
-    const st = ALL_STAGES[i]!
-    const sub = byStageRaw[st]
-    if (st === "live") {
-      if (sub.length >= 2) byStage.live = bandFromWeighted(sub, { qLow: 0.4, qMid: 1.0, qHigh: 2.5, nEff: 0 })
-    } else if (sub.length >= 2) {
-      byStage[st] = shrinkBand(bandFromWeighted(sub, all), all, 3)
-    }
-  }
-  const stepAll = bandFromWeighted(stepActiveAll.length ? stepActiveAll : byStepRaw.live, all)
-  const byStep: Partial<Record<EtaStepId, CalibBand>> = {}
-  for (let i = 0; i < ALL_STEPS.length; i++) {
-    const st = ALL_STEPS[i]!
-    const sub = byStepRaw[st]
-    if (st === "live") {
-      if (sub.length >= 2) byStep.live = bandFromWeighted(sub, { qLow: 0.4, qMid: 1.0, qHigh: 2.5, nEff: 0 })
-    } else if (sub.length >= 2) {
-      byStep[st] = shrinkBand(bandFromWeighted(sub, stepAll), stepAll, 3)
-    }
-  }
-  return { all, byStage, stepAll, byStep }
-}
-
-/** Winkler interval score on log(minutes) for nominal 80% coverage (lower is better). */
-export function intervalLogScore(actualMin: number, lowMin: number, midMin: number, highMin: number): number {
-  const y = Math.log(Math.max(1, actualMin))
-  const l = Math.log(Math.max(1, lowMin))
-  const u = Math.log(Math.max(1, Math.max(lowMin, highMin)))
-  const m = Math.log(Math.max(1, midMin))
-  const alpha = 0.2
-  const missLow = y < l ? l - y : 0
-  const missHigh = y > u ? y - u : 0
-  return (u - l) + (2 / alpha) * (missLow + missHigh) + 0.4 * Math.abs(m - y)
-}
-
-function decayOfWay(way: WayId): number {
-  if (way === "parts-eq") return 1.0
-  if (way === "parts-r80" || way === "mc-r80") return 0.80
-  return 0.90
-}
-
-function trainWay(
-  way: WayId,
-  records: readonly QuestRecord[],
-  statsByPrefix: ReadonlyMap<number, PartsStats>,
-  finalStats: PartsStats,
-): TrainedWay {
-  const decay = decayOfWay(way)
-  const n = records.length
-
-  const activeAll: WeightedVal[] = []
-  const byStageRaw: Record<EtaStage, WeightedVal[]> = { plan: [], build: [], repair: [], judge: [], short: [], live: [] }
-  const stepActiveAll: WeightedVal[] = []
-  const byStepRaw: Record<EtaStepId, WeightedVal[]> = { plan: [], build: [], check: [], judge: [], live: [] }
-
-  let scoreNum = 0
-  let scoreDen = 0
-  // Cap calibration walk-forward to at most the latest 14 quests so 60-quest cold training stays well under 100 ms.
-  const startCalib = Math.max(2, n - 14)
-
-  for (let i = startCalib; i < n; i++) {
-    const rec = records[i]!
-    const moments = rec.moments ?? []
-    const priorStats = statsByPrefix.get(i)!
-    const recencyWeight = decay >= 1 ? 1 : Math.pow(decay, n - 1 - i)
-    const mCount = Math.max(1, moments.length)
-    const perMomW = recencyWeight / mCount
-
-    const priorCalib = i >= Math.max(MIN_FORECAST_QUESTS, startCalib + 2) && activeAll.length >= 4
-      ? buildCalibrationGrouped(activeAll, byStageRaw, stepActiveAll, byStepRaw)
-      : undefined
-
-    let qScoreSum = 0
-    let qScoreCount = 0
-
-    for (let j = 0; j < moments.length; j++) {
-      const m = moments[j]!
-      const raw = predictRawByWay(way, m.snap.quest, m.snap.tasks, priorStats, m.at, m.elapsedWorkMin, m.snap.lastBackCause, 2, 16)
-      const floor = raw.stage === "live" ? MIN_LIVE_MIN : MIN_PRED_MIN
-      if (priorCalib) {
-        const band = priorCalib.byStage[raw.stage] ?? priorCalib.all
-        const lo = Math.max(floor, raw.questMin * band.qLow)
-        const mid = Math.max(lo, raw.questMin * band.qMid)
-        const hi = Math.max(mid, raw.questMin * band.qHigh)
-        qScoreSum += intervalLogScore(m.actualRemMin, lo, mid, hi)
-        qScoreCount++
-      }
-      const r = Math.max(0.12, Math.min(6.0, Math.max(floor, m.actualRemMin) / Math.max(floor, raw.questMin)))
-      const rv: WeightedVal = { v: r, w: perMomW }
-      byStageRaw[raw.stage].push(rv)
-      if (raw.stage !== "live") activeAll.push(rv)
-
-      const sFloor = raw.step === "live" ? MIN_LIVE_MIN : MIN_PRED_MIN
-      const sr = Math.max(0.12, Math.min(6.0, Math.max(sFloor, m.actualStepRemMin) / Math.max(sFloor, raw.stepMin)))
-      const srv: WeightedVal = { v: sr, w: perMomW }
-      byStepRaw[raw.step].push(srv)
-      if (raw.step !== "live") stepActiveAll.push(srv)
-    }
-
-    if (qScoreCount > 0) {
-      const evalW = Math.pow(0.90, n - 1 - i)
-      scoreNum += (qScoreSum / qScoreCount) * evalW
-      scoreDen += evalW
-    }
-  }
-
-  const finalCalib = buildCalibrationGrouped(activeAll, byStageRaw, stepActiveAll, byStepRaw)
-  const score = scoreDen > 0 ? scoreNum / scoreDen : Number.POSITIVE_INFINITY
-
-  return { way, stats: finalStats, calib: finalCalib, score }
-}
-
-// --- Forecast caching by set of finished quests (A6) ---
-
-type CachedLearned = {
-  count: number
-  chosen: WayId
-  wayScores: Record<WayId, number>
-  ways: Record<WayId, TrainedWay>
-}
-
-const forecastCache = new Map<string, CachedLearned>()
+type CachedModel = { count: number; model: EtaModel }
+const forecastCache = new Map<string, CachedModel>()
 let lastFastCall: { quests: readonly Quest[]; tasks: readonly Task[]; project: string | undefined; forecast: Forecast | undefined } | undefined
 
 function finishedFingerprint(project: string | undefined, delivered: readonly Quest[]): string {
@@ -2199,9 +1938,8 @@ function finishedFingerprint(project: string | undefined, delivered: readonly Qu
 }
 
 /**
- * Learns a workspace Forecast from finished quests (those delivered, non-report, starting with "posted").
- * Returns `undefined` when fewer than 5 qualifying quests exist.
- * Cached by the set of finished quests so page updates stay fast.
+ * Builds the cached workspace Forecast used by status.ts `usual()` and `eta()`.
+ * Returns `undefined` when fewer than 5 delivered quests starting with "posted" exist.
  */
 export function buildForecast(
   quests: readonly Quest[],
@@ -2212,28 +1950,32 @@ export function buildForecast(
     return lastFastCall.forecast
   }
 
-  const qualified: Quest[] = []
+  const delivered: Quest[] = []
+  let fullCount = 0
   const openQuests: Quest[] = []
 
   for (let i = 0; i < quests.length; i++) {
     const q = quests[i]!
     if (project && q.project !== project) continue
     if (q.state === "delivered") {
-      if (!q.report && beginsWithPosted(q)) qualified.push(q)
+      if (!q.report) {
+        delivered.push(q)
+        if (beginsWithPosted(q)) fullCount++
+      }
     } else if (q.state !== "stopped") {
       openQuests.push(q)
     }
   }
 
-  if (qualified.length < MIN_FORECAST_QUESTS) {
+  if (fullCount < MIN_FORECAST_QUESTS) {
     lastFastCall = { quests, tasks, project, forecast: undefined }
     return undefined
   }
 
-  qualified.sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
-  const recent = qualified.length > MAX_HISTORY_QUESTS
-    ? qualified.slice(qualified.length - MAX_HISTORY_QUESTS)
-    : qualified
+  delivered.sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
+  const recent = delivered.length > MAX_HISTORY_QUESTS
+    ? delivered.slice(delivered.length - MAX_HISTORY_QUESTS)
+    : delivered
 
   const openTasksByQuest = new Map<string, Task[]>()
   if (openQuests.length) {
@@ -2249,80 +1991,22 @@ export function buildForecast(
   }
 
   const key = finishedFingerprint(project, recent)
-  let learned = forecastCache.get(key)
-  if (!learned) {
-    const recentIds = new Set(recent.map(q => q.id))
-    const delivTasksByQuest = new Map<string, Task[]>()
-    for (let i = 0; i < tasks.length; i++) {
-      const t = tasks[i]!
-      if (recentIds.has(t.quest)) {
-        const list = delivTasksByQuest.get(t.quest)
-        if (list) list.push(t)
-        else delivTasksByQuest.set(t.quest, [t])
-      }
-    }
-
-    const records = recent.map(q => extractQuestRecord(q, delivTasksByQuest.get(q.id) ?? []))
-    const n = records.length
-    const startCalib = Math.max(2, n - 14)
-    for (let i = startCalib; i < n; i++) {
-      ensureMoments(records[i]!, recent[i]!, delivTasksByQuest.get(recent[i]!.id) ?? [])
-    }
-
-    const uniqueDecays = [...new Set(WAY_IDS.map(decayOfWay))]
-    const prefixByDecay = new Map<number, Map<number, PartsStats>>()
-    const finalByDecay = new Map<number, PartsStats>()
-    const prefStep = n > 24 ? 2 : 1
-    for (const dec of uniqueDecays) {
-      const pref = new Map<number, PartsStats>()
-      let lastBuilt: PartsStats | undefined
-      for (let i = startCalib; i < n; i++) {
-        if (!lastBuilt || (i - startCalib) % prefStep === 0) {
-          lastBuilt = buildPartsStats(records.slice(0, i), dec)
-        }
-        pref.set(i, lastBuilt)
-      }
-      prefixByDecay.set(dec, pref)
-      finalByDecay.set(dec, buildPartsStats(records, dec))
-    }
-
-    const ways = {} as Record<WayId, TrainedWay>
-    const wayScores = {} as Record<WayId, number>
-    for (let i = 0; i < WAY_IDS.length; i++) {
-      const wid = WAY_IDS[i]!
-      const dec = decayOfWay(wid)
-      const trained = trainWay(wid, records, prefixByDecay.get(dec)!, finalByDecay.get(dec)!)
-      ways[wid] = trained
-      wayScores[wid] = trained.score
-    }
-
-    let chosen: WayId = DEFAULT_WAY
-    if (records.length >= MIN_SELECT_QUESTS) {
-      let bestScore = Number.POSITIVE_INFINITY
-      for (let i = 0; i < WAY_IDS.length; i++) {
-        const wid = WAY_IDS[i]!
-        const sc = wayScores[wid]
-        if (Number.isFinite(sc) && sc < bestScore) {
-          bestScore = sc
-          chosen = wid
-        }
-      }
-    }
-
-    learned = { count: recent.length, chosen, wayScores, ways }
+  let cached = forecastCache.get(key)
+  if (!cached) {
+    const model = etaModel(recent, tasks, project)
+    cached = { count: model.fullCount, model }
     if (forecastCache.size >= 64) {
       const firstKey = forecastCache.keys().next().value
       if (firstKey !== undefined) forecastCache.delete(firstKey)
     }
-    forecastCache.set(key, learned)
+    forecastCache.set(key, cached)
   }
 
   const forecast: Forecast = {
     project,
-    count: learned.count,
-    chosen: learned.chosen,
-    wayScores: learned.wayScores,
-    ways: learned.ways,
+    count: cached.count,
+    chosen: "kept",
+    model: cached.model,
     openQuests,
     openTasksByQuest,
   }
@@ -2330,57 +2014,146 @@ export function buildForecast(
   return forecast
 }
 
-/** Estimates a single quest's own remaining working time (excluding `q.behind` waits). */
+function estimateStepRange(
+  q: Quest,
+  qTasks: readonly Task[],
+  model: EtaModel,
+  now: number,
+  slots: number,
+  lastBackCause?: Cause,
+): { step: EtaStepId; midMin: number; highMin: number } {
+  const step = stepOfState(q, qTasks)
+  const hard = q.plan?.hard ?? 3
+  const useFeatures = model.useTaskFeatures !== false
+  const useElapsed = model.useElapsed !== false
+  const hardMult = useFeatures ? (hard <= 1 ? 0.45 : hard === 2 ? 0.85 : hard === 3 ? 1.0 : hard === 4 ? 1.15 : 1.35) : 1.0
+
+  if (step === "plan") {
+    if (q.state === "asking") {
+      // Plan is already written; show remaining build step when approved.
+      const open = qTasks.filter(t => t.state !== "done")
+      if (open.length && model.taskDurs.length) {
+        const { bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots)
+        return { step: "build", midMin: Math.max(1, bMid), highMin: Math.max(1, bHi) }
+      }
+    }
+    const planTable = model.planDurs.length ? model.planDurs : DEFAULT_PLAN_TABLE
+    const el = useElapsed && q.leader && !q.leader.ended ? Math.max(0, (now - q.leader.started) / MINUTE) : 0
+    return {
+      step: "plan",
+      midMin: Math.max(1, condRemaining(planTable, 1, el, 0.5)),
+      highMin: Math.max(1, condRemaining(planTable, 1, el, 0.82)),
+    }
+  }
+  if (step === "live") {
+    const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
+    const el = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
+    const mid = Math.max(1, Math.round(tableQuantile(liveTable, 0.5) - el))
+    const hi = Math.max(mid, Math.ceil(Math.max(2, tableQuantile(liveTable, 0.85)) - el), 2)
+    return { step: "live", midMin: mid, highMin: hi }
+  }
+  if (step === "judge") {
+    const el = useElapsed && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
+    const pool = q.short
+      ? (model.shortCheckDurs.length ? model.shortCheckDurs : DEFAULT_SHORT_TABLE)
+      : (model.judgeRoundDurs.length ? model.judgeRoundDurs : DEFAULT_PLAN_TABLE)
+    return {
+      step: "judge",
+      midMin: Math.max(1, condRemaining(pool, 1, el, 0.5)),
+      highMin: Math.max(1, condRemaining(pool, 1, el, 0.84)),
+    }
+  }
+  if (step === "check") {
+    const checking = qTasks.filter(t => t.state === "running" && t.check && !t.check.ended)
+    let mid = 3.5
+    let hi = 6
+    for (let i = 0; i < checking.length; i++) {
+      const el = Math.max(0, (now - checking[i]!.check!.started) / MINUTE)
+      const m = model.checkDurs.length ? condRemaining(model.checkDurs, 1, el, 0.5) : Math.max(1, 3.5 - el)
+      const h = model.checkDurs.length ? condRemaining(model.checkDurs, 1, el, 0.82) : Math.max(2, 6 - el)
+      if (m > mid) mid = m
+      if (h > hi) hi = h
+    }
+    return { step: "check", midMin: mid, highMin: Math.max(mid, hi) }
+  }
+  // build
+  const open = qTasks.filter(t => t.state !== "done")
+  if (open.length && model.taskDurs.length) {
+    const { bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots)
+    return { step: "build", midMin: Math.max(1, bMid), highMin: Math.max(1, bHi) }
+  }
+  const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
+  if (repBase.length && (lastBackCause !== undefined || (q.round || 1) > 1)) {
+    return {
+      step: "build",
+      midMin: Math.max(1, tableQuantile(repBase, 0.5)),
+      highMin: Math.max(1, tableQuantile(repBase, 0.82)),
+    }
+  }
+  const jPool = model.judgeRoundDurs.length ? model.judgeRoundDurs : DEFAULT_PLAN_TABLE
+  return {
+    step: "judge",
+    midMin: Math.max(1, tableQuantile(jPool, 0.5)),
+    highMin: Math.max(1, tableQuantile(jPool, 0.84)),
+  }
+}
+
+/** Estimates a single quest's own remaining working time using the unified model. */
 export function estimateOwn(
   q: Quest,
   qTasks: readonly Task[],
   forecast: Forecast,
   now: number,
-  wayOverride?: WayId,
+  _wayOverride?: WayId,
   lastBackCause?: Cause,
+  slots = 2,
 ): CalibratedEstimate {
-  const way = wayOverride ?? forecast.chosen
-  const trained = forecast.ways[way] ?? forecast.ways[forecast.chosen]
-  const elapsedWorkMin = workingMs(q, qTasks, q.at, now) / MINUTE
+  const stage = stageOfState(q, qTasks, lastBackCause)
+  const est = estimateEta(q, qTasks, forecast.model, now, slots, {
+    allowPrePlan: true,
+    allowWaiting: true,
+    minQuests: MIN_FORECAST_QUESTS,
+    lastBackCause,
+  })
+  const stepInfo = estimateStepRange(q, qTasks, forecast.model, now, slots, lastBackCause)
 
-  let backCause = lastBackCause
-  if (backCause === undefined && q.events?.length) {
-    for (let i = q.events.length - 1; i >= 0; i--) {
-      const e = q.events[i]!
-      if (e.at > now) continue
-      if (e.what === "back") { backCause = inferCause(e); break }
-      if (e.what === "planned" || e.what === "posted" || e.what === "passed") break
+  if (!est) {
+    return {
+      lowMs: 0,
+      middleMs: 0,
+      highMs: 0,
+      atMostOnly: true,
+      step: stepInfo.step,
+      stepMiddleMs: 0,
+      stepHighMs: 0,
+      stage,
+      way: forecast.chosen,
     }
   }
 
-  const raw = predictRawByWay(way, q, qTasks, trained.stats, now, elapsedWorkMin, backCause)
-  const floor = raw.stage === "live" ? MIN_LIVE_MIN : MIN_PRED_MIN
-  const band = trained.calib.byStage[raw.stage] ?? trained.calib.all
-  const lowMin = Math.max(floor, raw.questMin * band.qLow)
-  const midMin = Math.max(lowMin, raw.questMin * band.qMid)
-  const highMin = Math.max(midMin, raw.questMin * band.qHigh)
+  const lowMs = Math.max(6_000, Math.round(est.low * MINUTE))
+  const highMs = Math.max(lowMs, Math.round(est.high * MINUTE))
+  const rawMidMs = est.mid !== undefined ? Math.max(lowMs, Math.min(highMs, Math.round(est.mid * MINUTE))) : undefined
+  // Where the middle is omitted (Angel, repairs) or too wide (high > 4 * mid and high > 5 min), show only "at most".
+  const atMostOnly = rawMidMs === undefined || (highMs > 4 * rawMidMs && highMs > 5 * MINUTE)
+  const middleMs = atMostOnly ? highMs : rawMidMs
 
-  const stepFloor = raw.step === "live" ? MIN_LIVE_MIN : MIN_PRED_MIN
-  const stepBand = trained.calib.byStep[raw.step] ?? trained.calib.stepAll
-  const stepMidMin = Math.max(stepFloor, Math.min(midMin, raw.stepMin * stepBand.qMid))
-  const stepHighMin = Math.max(stepMidMin, Math.min(highMin, raw.stepMin * stepBand.qHigh))
+  const stepHighMs = Math.max(6_000, Math.min(highMs, Math.round(stepInfo.highMin * MINUTE)))
+  const stepMiddleMs = atMostOnly
+    ? stepHighMs
+    : Math.max(6_000, Math.min(stepHighMs, middleMs, Math.round(stepInfo.midMin * MINUTE)))
 
   return {
-    lowMs: Math.round(lowMin * MINUTE),
-    middleMs: Math.round(midMin * MINUTE),
-    highMs: Math.round(highMin * MINUTE),
-    step: raw.step,
-    stepMiddleMs: Math.round(stepMidMin * MINUTE),
-    stepHighMs: Math.round(stepHighMin * MINUTE),
-    stage: raw.stage,
-    way,
+    lowMs,
+    middleMs,
+    highMs,
+    atMostOnly,
+    step: stepInfo.step,
+    stepMiddleMs,
+    stepHighMs,
+    stage,
+    way: forecast.chosen,
   }
-}
-
-export type FullEstimate = CalibratedEstimate & {
-  waitsForMs?: number
-  waitsForQuestN?: number
-  blockedUnknown?: boolean
 }
 
 const NON_ESTIMABLE_STATES: ReadonlySet<QuestState> = new Set(["delivered", "stopped", "stuck", "paused"])
@@ -2398,12 +2171,14 @@ export function estimateWithBehind(
   visited = new Set<number>(),
 ): FullEstimate {
   const own = estimateOwn(q, qTasks, forecast, now, wayOverride)
+  if (own.highMs <= 0) return { ...own, blockedUnknown: true }
   if (q.anyway || !q.behind?.length) return own
 
   visited.add(q.n)
   let maxWaitMid = 0
   let maxWaitLow = 0
   let maxWaitHigh = 0
+  let maxWaitAtMostOnly = false
   let waitQuestN: number | undefined
 
   const uniqueBehind = [...new Set(q.behind)].filter(n => Number.isFinite(n))
@@ -2418,26 +2193,34 @@ export function estimateWithBehind(
     }
     const bTasks = forecast.openTasksByQuest.get(blocker.id) ?? []
     const bEst = estimateWithBehind(blocker, bTasks, forecast, now, wayOverride, new Set(visited))
-    if (bEst.blockedUnknown || !Number.isFinite(bEst.middleMs) || bEst.middleMs <= 0 || bEst.highMs > 4 * bEst.middleMs) {
+    if (bEst.blockedUnknown || !Number.isFinite(bEst.highMs) || bEst.highMs <= 0) {
       return { ...own, blockedUnknown: true }
     }
     if (bEst.middleMs > maxWaitMid) {
       maxWaitMid = bEst.middleMs
       maxWaitLow = bEst.lowMs
       maxWaitHigh = bEst.highMs
+      maxWaitAtMostOnly = bEst.atMostOnly
       waitQuestN = bn
     }
   }
 
   if (maxWaitMid <= 0) return own
 
+  const atMostOnly = own.atMostOnly || maxWaitAtMostOnly
+  const lowMs = own.lowMs + maxWaitLow
+  const highMs = own.highMs + maxWaitHigh
+  const middleMs = atMostOnly ? highMs : own.middleMs + maxWaitMid
+
   return {
     ...own,
-    lowMs: own.lowMs + maxWaitLow,
-    middleMs: own.middleMs + maxWaitMid,
-    highMs: own.highMs + maxWaitHigh,
+    lowMs,
+    middleMs,
+    highMs,
+    atMostOnly,
     waitsForMs: maxWaitMid,
     waitsForQuestN: waitQuestN,
+    waitsAtMostOnly: maxWaitAtMostOnly,
   }
 }
 

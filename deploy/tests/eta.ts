@@ -12,21 +12,30 @@
  * - `--save` strips titles, goals, words, briefs, reasons, file names, URLs, server names, threads, people
  * - performance for 60 finished quests: <= 100 ms cold, <= 5 ms warm
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import {
   asOf,
+  beginsWithPosted,
   buildForecast,
   clearEtaCache,
+  estimateEta,
   estimateOwn,
+  etaModel,
+  evaluateWay,
   WAY_IDS,
   workingMs,
 } from "../../src/eta.ts"
 import { eta, usual } from "../../src/status.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
+import { GodHead, QuestLineView } from "../../src/web/game/chat.tsx"
+import * as glanceMod from "../../src/web/game/glance.ts"
 import { formatReport, oldStepRanges, replayHistory, sanitizeHistory } from "../eta.ts"
-import { byKey, NOW, project, quests as madeUpQuests, tasks as madeUpTasks } from "../made-up.ts"
+import { formatState, formatWatch, type Full, type State } from "../ichor.ts"
+import { byKey, NOW, project, quests as madeUpQuests, tasks as madeUpTasks, titleOf } from "../made-up.ts"
 import { within } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -359,7 +368,10 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
   for (const wid of WAY_IDS) {
     const a = estimateOwn(activeQ, activeTasks, u1.forecast!, checkNow, wid)
     const b = estimateOwn(activeQ, activeTasks, u2.forecast!, checkNow, wid)
-    eq(JSON.stringify(a), JSON.stringify(b), `way ${wid} must be deterministic`)
+    eq(JSON.stringify(a), JSON.stringify(b), `way ${wid} estimateOwn must be deterministic`)
+    const wa = evaluateWay(wid, activeQ, activeTasks, hist.quests, hist.tasks, checkNow)
+    const wb = evaluateWay(wid, activeQ, activeTasks, hist.quests, hist.tasks, checkNow)
+    eq(JSON.stringify(wa), JSON.stringify(wb), `way ${wid} evaluateWay must be deterministic`)
   }
 }
 
@@ -892,6 +904,177 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
   })
 
   console.log(`60 finished quests speed: first=${coldMs.toFixed(1)}ms (limit <=100ms), cached=${warmMs.toFixed(3)}ms (limit <=5ms).`)
+}
+
+// 12. Unified single estimator (no second estimator), consistent chat/God/CLI output,
+//     at-most-only on repairs & Angel, and zero hidden moments on deploy/eta-history.json.
+{
+  const repoRoot = join(import.meta.dir, "..", "..")
+
+  // 12a. One estimator shared by src/eta.ts, src/status.ts, src/web/game/glance.ts, src/same.ts, and src/web/game/chat.tsx.
+  need(glanceMod.etaModel === etaModel, "glance.ts must re-export etaModel from src/eta.ts (no second estimator)")
+  need(glanceMod.estimateEta === estimateEta, "glance.ts must re-export estimateEta from src/eta.ts (no second estimator)")
+  const sameSrc = readFileSync(join(repoRoot, "src", "same.ts"), "utf8")
+  need(!sameSrc.includes("glance.ts"), "src/same.ts (God prompt) must use status.ts eta(), not glance.ts")
+  need(sameSrc.includes("eta(") && sameSrc.includes("usual("), "src/same.ts must call eta() and usual() from status.ts")
+  const chatSrc = readFileSync(join(repoRoot, "src", "web", "game", "chat.tsx"), "utf8")
+  need(!/import\s*\{[^}]*\betaModel\b[^}]*\}\s*from\s*"\.\/glance\.ts"/.test(chatSrc), "chat.tsx must not import etaModel from glance.ts")
+
+  // 12b. Consistent estimate across status.ts eta(), chat (GodHead & QuestLineView), and CLI (formatState & formatWatch).
+  const uMade = usual(madeUpQuests, madeUpTasks, project.id, { live: !!project.live })
+  const qWork = byKey.working_tasks!
+  const qRepair = byKey.working_repair_judge!
+  const qJudge = byKey.judging!
+
+  const eWork = eta(qWork, madeUpTasks, uMade, { now: NOW, live: !!project.live })!
+  const eRepair = eta(qRepair, madeUpTasks, uMade, { now: NOW, live: !!project.live })!
+  const eJudge = eta(qJudge, madeUpTasks, uMade, { now: NOW, live: !!project.live })!
+
+  need(eWork.known && !eWork.atMostOnly && eWork.short?.startsWith("about "), `working_tasks must show middle: ${JSON.stringify(eWork)}`)
+  need(
+    eRepair.known && eRepair.atMostOnly && eRepair.short?.startsWith("at most ") && !eRepair.text.includes("about "),
+    `working_repair_judge must be at-most-only: ${JSON.stringify(eRepair)}`,
+  )
+  need(
+    eJudge.known && eJudge.atMostOnly && eJudge.short?.startsWith("at most ") && !eJudge.text.includes("about "),
+    `judging must be at-most-only: ${JSON.stringify(eJudge)}`,
+  )
+
+  // QuestLineView renders the exact same short estimate as status.ts eta() for both building and repair quests.
+  const workRowHtml = renderToStaticMarkup(createElement(QuestLineView, {
+    q: qWork,
+    tasks: madeUpTasks.filter(t => t.quest === qWork.id),
+    project,
+    usualMap: uMade,
+    titleOf,
+    owner: true,
+    tell: () => true,
+    now: NOW,
+  }))
+  const repairRowHtml = renderToStaticMarkup(createElement(QuestLineView, {
+    q: qRepair,
+    tasks: madeUpTasks.filter(t => t.quest === qRepair.id),
+    project,
+    usualMap: uMade,
+    titleOf,
+    owner: true,
+    tell: () => true,
+    now: NOW,
+  }))
+  need(workRowHtml.includes(eWork.short!), `chat QuestLineView for working_tasks must show "${eWork.short}"`)
+  need(repairRowHtml.includes(eRepair.short!), `chat QuestLineView for working_repair_judge must show "${eRepair.short}"`)
+
+  // GodHead summary line & ETA chip use the exact same soonest running quest eta().short.
+  const runningOnly = madeUpQuests.filter(q => q.state === "delivered" || q.id === qWork.id || q.id === qRepair.id)
+  const headHtml = renderToStaticMarkup(createElement(GodHead, {
+    project,
+    gods: [project],
+    quests: runningOnly,
+    tasks: madeUpTasks,
+    usualMap: uMade,
+    thinking: [],
+    waiting: 0,
+    onBack: () => {},
+    onBoard: () => {},
+    now: NOW,
+  }))
+  const soonestShort = eWork.middle <= eRepair.middle ? eWork.short! : eRepair.short!
+  need(headHtml.includes(`next live in ${soonestShort}`), `chat GodHead must use status.ts eta() "${soonestShort}"`)
+
+  // CLI formatState and formatWatch display the exact same eta().text (and longer reason when present).
+  const cliState: State = {
+    version: "abcdef123",
+    projects: [project],
+    quests: madeUpQuests.map(q => {
+      const est = eta(q, madeUpTasks, uMade, { now: NOW, live: !!project.live })
+      return est ? { ...q, eta: est } : { ...q }
+    }),
+    servers: [],
+  }
+  const stateText = formatState(cliState, { now: NOW })
+  need(stateText.includes(`    ETA: ${eWork.text}`), `ichor state missing working_tasks ETA "${eWork.text}"`)
+  need(stateText.includes(`    ETA: ${eRepair.text}`), `ichor state missing repair ETA "${eRepair.text}"`)
+
+  const watchWork: Full = { ...qWork, tasks: madeUpTasks.filter(t => t.quest === qWork.id), eta: eWork }
+  const watchRepair: Full = { ...qRepair, tasks: madeUpTasks.filter(t => t.quest === qRepair.id), eta: eRepair }
+  need(formatWatch(watchWork).includes(`  ETA: ${eWork.text}`), `ichor watch missing working_tasks ETA "${eWork.text}"`)
+  need(formatWatch(watchRepair).includes(`  ETA: ${eRepair.text}`), `ichor watch missing repair ETA "${eRepair.text}"`)
+
+  // 12c. Real history replay (deploy/eta-history.json): zero moments hidden as "Too early to say",
+  //      repairs & full Angel rounds are at-most-only, repair <= high >= 70%, and mid factor <= 1.65x.
+  const histPath = join(repoRoot, "deploy", "eta-history.json")
+  if (existsSync(histPath)) {
+    const parsed = JSON.parse(readFileSync(histPath, "utf8")) as { quests: Quest[]; tasks: Task[] }
+    const hQuests = parsed.quests ?? []
+    const hTasks = parsed.tasks ?? []
+    const delivered = hQuests
+      .filter(q => q.state === "delivered" && !q.report)
+      .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
+    const qualifying = delivered.filter(beginsWithPosted)
+    const tasksByQ = new Map<string, Task[]>()
+    for (const t of hTasks) {
+      const arr = tasksByQ.get(t.quest)
+      if (arr) arr.push(t)
+      else tasksByQ.set(t.quest, [t])
+    }
+
+    const REPLAY_KINDS = new Set(["posted", "planned", "done", "judge", "back", "passed"])
+    let totalMoments = 0
+    let hiddenMoments = 0
+    let repairMoments = 0
+    let repairAtMostOnly = 0
+    let judgeMoments = 0
+    let judgeAtMostOnly = 0
+
+    for (const q of qualifying) {
+      const qt = tasksByQ.get(q.id) ?? []
+      const evs = [...(q.events ?? [])].sort((a, b) => a.at - b.at)
+      const seen = new Set<string>()
+      for (const e of evs) {
+        if (!REPLAY_KINDS.has(e.what)) continue
+        const mk = `${e.what}:${e.at}`
+        if (seen.has(mk)) continue
+        seen.add(mk)
+        const prior = delivered.filter(o => o.id !== q.id && (o.ended ?? o.at) <= e.at)
+        const fc = buildForecast(prior, hTasks, q.project)
+        if (!fc) continue
+        const snap = asOf(q, qt, e.at)
+        if (snap.quest.state === "delivered" || snap.quest.state === "stopped" || snap.quest.state === "stuck" || snap.quest.state === "paused") {
+          continue
+        }
+        const res = eta(snap.quest, snap.tasks, { forecast: fc, live: true }, { now: e.at, live: true })
+        totalMoments++
+        if (!res || !res.known) hiddenMoments++
+        if (snap.stage === "repair") {
+          repairMoments++
+          if (res?.atMostOnly) repairAtMostOnly++
+        }
+        if (snap.stage === "judge") {
+          judgeMoments++
+          if (res?.atMostOnly) judgeAtMostOnly++
+        }
+      }
+    }
+
+    need(totalMoments >= 200, `expected >= 200 replay moments on eta-history.json, got ${totalMoments}`)
+    eq(hiddenMoments, 0, `eta() must not hide moments as "Too early to say" when >=5 quests exist (hidden=${hiddenMoments}/${totalMoments})`)
+    eq(repairAtMostOnly, repairMoments, "all repair moments must be at-most-only")
+    eq(judgeAtMostOnly, judgeMoments, "all full Angel moments must be at-most-only")
+
+    const realRep = replayHistory(hQuests, hTasks, "deploy/eta-history.json", false)
+    const repairPct = realRep.byStage.repair.n ? (realRep.byStage.repair.atMost / realRep.byStage.repair.n) * 100 : 0
+    need(
+      realRep.afterWhole.medFactor <= 1.65 && realRep.afterWhole.medFactor < realRep.beforeWhole[0]!.medFactor,
+      `real history mid factor (${realRep.afterWhole.medFactor.toFixed(2)}x) must be <= 1.65x and beat plain median (${realRep.beforeWhole[0]!.medFactor.toFixed(2)}x)`,
+    )
+    need(
+      repairPct >= 70,
+      `real history repair at-most coverage must be >= 70% (got ${repairPct.toFixed(1)}%, ${realRep.byStage.repair.atMost}/${realRep.byStage.repair.n})`,
+    )
+    console.log(
+      `Real history check: ${totalMoments} moments, 0 hidden, mid factor=${realRep.afterWhole.medFactor.toFixed(2)}x, repair <=high=${realRep.byStage.repair.atMost}/${realRep.byStage.repair.n} (${repairPct.toFixed(1)}%), Angel <=high=${realRep.byStage.judge.atMost}/${realRep.byStage.judge.n}.`,
+    )
+  }
 }
 
 console.log("All eta checks passed.")

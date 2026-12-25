@@ -5,9 +5,8 @@
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
-import { line, say } from "./status.ts"
+import { eta, line, say, usual } from "./status.ts"
 import { all, get, save } from "./store.ts"
-import { estimateEta, etaModel } from "./web/game/glance.ts"
 import type { Held, Project, Quest, RunTurn, Task } from "./types.ts"
 
 const MINUTE = 60_000, WEEK = 7 * 24 * 60 * MINUTE
@@ -48,14 +47,16 @@ export function nearLines(p: Project, room: string | undefined, notes: readonly 
   }
   const member = notes.some(m => m.by && get("user", m.by)?.role === "guest")
   const titles = new Map(there.map(q => [q.n, q.title]))
-  const model = [...found.values()].some(q => q.state !== "delivered") ? etaModel(inPlace(p), all("task"), p.id, undefined, { now }) : undefined
+  const u = [...found.values()].some(q => q.state !== "delivered" && q.state !== "stopped")
+    ? usual(inPlace(p), all("task"), p.id, { live: !!p.live })
+    : undefined
   return [...found.values()].map(q => {
     const tasks = tasksOf(q), at = stage(q, tasks, now)
     const wants = q.better?.length ? `${q.better.at(-1)!.text} ${q.wish ?? q.goal}` : q.goal
     const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, guest: !!room, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
-    const eta = model && estimateEta(q, tasks, model, now)
-    const when = eta ? ` Live in at most about ${eta.high > 90 ? `${Math.ceil(eta.high / 60)} hours` : `${Math.ceil(eta.high / 5) * 5} minutes`}.` : ""
+    const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived, guest: !!room })
+    const when = est?.known ? ` ${est.text}.` : ""
     return `${q.n}. ${q.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
   })
 }
