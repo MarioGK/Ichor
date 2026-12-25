@@ -69,7 +69,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     meaning: "Spiked gothic iron pillars and arch for portals, proxies, external links, and boundaries.",
     useWhen: "The quest removes external links, routes requests across a boundary, or redirects traffic.",
     avoidWhen: "The quest is an inbox for waiting questions (use tray) or an API bridge (use bridge).",
-    near: ["link", "links", "redirect", "proxy", "portal", "external", "t3 code", "share into", "portao", "redirecionar", "atalho", "tor", "weiterleiten", "grenze", "schnittstelle"],
+    near: ["link", "links", "redirect", "proxy", "portal", "external", "share into", "portao", "redirecionar", "atalho", "tor", "weiterleiten", "grenze", "schnittstelle"],
   },
   bell: {
     name: "bell",

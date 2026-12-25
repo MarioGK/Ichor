@@ -27,6 +27,7 @@ export const ORDERS = {
   habit: member("habit", "id", "project", "text", "on", "tz", "when"),
   "habit.gone": member("habit", "id"),
   // Servers and money.
+  "agent.say": owner,
   "server.gone": owner, rent: owner, "rent.stop": owner, "rent.go": owner,
   // Models: quest overrides and favourite stars stay owner-only.
   "quest.model": owner, "model.star": owner,

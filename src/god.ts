@@ -3,6 +3,7 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { canRun } from "./catalog.ts"
+import { noteGodEnd } from "./agents.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
@@ -762,7 +763,7 @@ class Archived extends Error {}
 class FreshChanged extends Error {}
 
 const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
-const threadGone = (why?: string) => !!why && /\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why)
+const threadGone = (why?: string) => !!why && (/\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why) || /agent's messages are gone/i.test(why))
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
 function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; room: string | undefined; allClosed: boolean } | undefined {
@@ -1180,7 +1181,7 @@ function flushTurnNotices(p: Project, room: string | undefined, turn: RunTurn, n
   if (saved.length && !room) {
     const id = `reply-${first.id}-${turn.started}`
     if (!get("message", id)) {
-      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, saved, at: Math.max(Date.now(), freshAt(p, room)) })
+      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, turn: turn.started, saved, at: Math.max(Date.now(), freshAt(p, room)) })
     }
   }
   for (let i = 0; i < turn.refused.length; i++) {
@@ -1400,6 +1401,7 @@ async function reading(p: Kept) {
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
+      noteGodEnd(now.id, run.started, "failed", "The turn took too long.")
       if (run.turn) {
         failTurn(now, room, lane, run.turn, notes, "the turn took too long", undefined)
         return
@@ -1413,17 +1415,20 @@ async function reading(p: Kept) {
   // A model with nothing left and a server that is gone are not the fault of the notes.
   if (limitHit(l)) {
     spent(run.model, `${l.why ?? ""} ${l.text}`)
+    noteGodEnd(now.id, run.started, "failed", `The model ${run.model} has reached its limit.`)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
   if (l.lost) {
     waits(now, notes[0]!, l.why ?? "The server is gone.")
+    noteGodEnd(now.id, run.started, "lost", l.why ?? "The server is gone.")
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, room, undefined, undefined, carried ? { lane, turn: carried } : undefined)
   }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
   if (!a) {
     const why = l.why ?? "my answer could not be read"
+    noteGodEnd(now.id, run.started, "failed", l.why ?? "The answer could not be read.")
     const gone = l.state === "failed" && threadGone(l.why)
     const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
     if (run.turn) {
@@ -1472,6 +1477,7 @@ async function reading(p: Kept) {
   if (res.unhandled) {
     if (res.newlySaved) home.homeTick()
     const why = res.missWhy ?? "I did not deal with it"
+    noteGodEnd(now.id, run.started, "done")
     if (run.turn) {
       failTurn(now, room, lane, res.turn, notes, why, { ...done, told: undefined, turn: undefined })
       return
@@ -1481,6 +1487,7 @@ async function reading(p: Kept) {
     return
   }
 
+  noteGodEnd(now.id, run.started, "done")
   // After a left-out note, keep dedup guards on open notes and clear `told` so the next turn sends everything in full again.
   if (res.left.length) saveNoteGuards(res.left, res.turn.done)
   const nextRun: Run = res.left.length ? { ...done, told: undefined, turn: undefined } : { ...done, turn: undefined }
@@ -2032,6 +2039,7 @@ function applyStep(
       room,
       from: "god",
       text: finalReply,
+      turn: run.started,
       asks,
       ...(answers.length > 0 && { answers }),
       ...(savedWithState.length && !room && { saved: savedWithState }),

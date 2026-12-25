@@ -1,12 +1,14 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
-import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import { invitePerson, movePeople, godsOf, removePerson, uninvitePerson } from "./access.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
+import { bundleWeb } from "./bundle.ts"
 import { care, careNow, undo } from "./care.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
+import { changesRoute } from "./changes.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { TYPES } from "./rent-sizes.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
@@ -24,6 +26,7 @@ import { BALANCED } from "./model-sets.ts"
 import { modelsFor } from "./model-view.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
+import { sayToAgent } from "./agent-say.ts"
 import * as quota from "./quota.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
 import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
@@ -42,10 +45,11 @@ import { all, get, listen, openStore, remove, save, settled, state, newId } from
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
-import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
 const dev = !!process.env.ICHOR_DEV
+const devHtmlPath = "./web/index.html"
+const devHtml = dev ? (await import(devHtmlPath)).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 let ready = false, stopping = false
 
@@ -56,14 +60,8 @@ const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
-if (!dev) {
-  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
-  for (const o of built.outputs) {
-    const path = o.path.replace(/^\./, "")
-    if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })
-    else files.set(path, { body: o, cache: "public, max-age=31536000, immutable" })
-  }
-}
+// The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.
+for (const [path, file] of await bundleWeb({ dev })) files.set(path, file)
 
 const safety = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -238,6 +236,15 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
+  async "agent.say"(x) {
+    const q = quest(x.quest)
+    const thread = match(x.thread, /^[\w.:-]{1,120}$/, "That is no agent.")
+    const words = text(x.text, 20_000).trim()
+    if (!words) no("Say something.")
+    const mid = opt(x.id, id)
+    await sayToAgent(q, thread, words, mid)
+    return mid ? { got: mid } : undefined
+  },
   project(x) { setProject(x) },
   logo(x) {
     const p = workspace(x.project)
@@ -696,6 +703,17 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     s.timeout(r, 120)
     return Response.json(await refreshModels())
   }
+  if (first === "agents") {
+    if (r.method !== "GET") return missing()
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return agentsRoute(r, url, me)
+  }
+  if (first === "changes") {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return changesRoute(r, url, me)
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -706,7 +724,7 @@ const server = Bun.serve<Socket>({
   // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
   maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
   // In development Bun serves the page itself, with hot reload.
-  routes: dev ? { "/": html } : {},
+  routes: devHtml ? { "/": devHtml } : {},
   async fetch(r, s) {
     try {
       const answer = await handle(r, s)
@@ -800,6 +818,7 @@ async function stop() {
   if (stopping) return
   stopping = true
   push.stop()
+  stopAgents()
   setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
   server.stop(true)
@@ -812,6 +831,7 @@ await openStore()
 checkOwner()
 movePeople()
 await push.start()
+startAgents()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
 else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
@@ -830,5 +850,5 @@ listenToGods()
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, care, elastic, habits, logos, watchCatalog]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, care, elastic, habits, logos, watchCatalog, agentsLoop]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

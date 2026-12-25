@@ -44,7 +44,7 @@ function need(ok: unknown, what: string): asserts ok {
   need(/Record<\s*RouteName\s*,/.test(appSrc), "src/web/app.tsx must choose pages through a Record<RouteName, ...>")
 
   // Every route in the table parses back to its own name when filled with made-up values.
-  const sampleValues = { workspace: "lantern", room: "room-design", quest: "q-1", file: "god/INSTRUCTIONS.md" }
+  const sampleValues = { workspace: "lantern", room: "room-design", quest: "q-1", thread: "th-1", turn: "1750000000000", file: "god/INSTRUCTIONS.md" }
   for (const def of routes) {
     const filled = fillRoute(def.pattern, sampleValues)
     const parsed = parseRoute(filled ? `#${filled}` : "")

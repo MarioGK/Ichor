@@ -69,6 +69,8 @@ export type Project = {
   god?: Run
   /** The God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
   halls?: Record<string, Run>
+  /** The last 40 turns of the God, including rooms. Stripped from browser sockets. */
+  godTurns?: GodTurn[]
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
   /** Carried multi-step God turns keyed by lane, kept across thread/model/server failures until finished or given up. */
@@ -188,6 +190,46 @@ export type RunTurn = {
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
+export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
+export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
+
+/** One agent that worked on a quest (one thread). Kept on Quest.agents, stripped from browser sockets. */
+export type AgentRun = {
+  thread: string
+  role: AgentRole
+  /** Task number, for party tasks and task checks. */
+  n?: number
+  /** Judge round, for Judge and short check runs. */
+  round?: number
+  server: string
+  model: string
+  branch?: string
+  started: number
+  ended?: number
+  state: AgentState
+  /** Short plain reason when failed, lost or stopped. */
+  why?: string
+  /** Kept gzipped transcript id and uncompressed text size. */
+  transcript?: string
+  size?: number
+  cut?: boolean
+}
+
+/** One turn of a workspace's God (owner chat or a room). Kept on Project.godTurns, stripped from browser sockets. */
+export type GodTurn = {
+  started: number
+  ended?: number
+  thread: string
+  server: string
+  model: string
+  room?: string
+  state: AgentState
+  why?: string
+  transcript?: string
+  size?: number
+  cut?: boolean
+}
+
 /** A setting change or Ichor wish proposed by nightly care, waiting for the owner to approve or decline. */
 export type Suggest = {
   key: string
@@ -250,6 +292,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** The `started` timestamp of the God turn that produced this reply. */
+  turn?: number
   /** First wishes to tap in a new workspace. */
   wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
@@ -464,11 +508,17 @@ export type Quest = {
   /** How often it was brought together with what others changed meanwhile. */
   merges?: number
   evidence?: string[]
+  /** Base commit on main before the quest's changes, kept so diffs work after branches are deleted. */
+  base?: string
   /** Proofs run at the quest's joined commit. */
   proofs?: Proof[]
   /** Judge's check of each numbered wish, and which proofs back it. */
   asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
+  /** The quest's own last commit, when `commit` is the one that it reached main with, together with others. */
+  tip?: string
+  /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
+  agents?: AgentRun[]
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
   /** The notes that it was made from. */
@@ -522,7 +572,7 @@ export type Task = {
   prove?: Prove[]
   /** Proofs run by Ichor for this task. */
   proofs?: Proof[]
-  /** The commit that the task's work began from. */
+  /** Base commit on the quest branch before this task's changes, kept for proving and diffs after branches are deleted. */
   base?: string
   files?: string[]
   after: number[]
