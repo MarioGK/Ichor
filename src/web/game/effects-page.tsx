@@ -13,7 +13,6 @@ import { angel, Button, citadel, CountUp, levelMark, relic, tierOfLevel } from "
 import { LEVEL_TIERS } from "./sigil/levels.ts"
 import { RELIC_SHOWCASE } from "./sigil/relics.ts"
 import { CITADEL_STAGE_NAMES, CITADEL_STAGES } from "./sigil/world.ts"
-import "../atlas/atlas.css"
 import "./effects-page.css"
 
 const WHY: Record<Missed, string> = {
