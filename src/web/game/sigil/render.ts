@@ -41,10 +41,10 @@ function paletteFor(theme: BeingTheme, state: BeingState, finish: FinishKind, le
   }
 
   if (state === "won") {
-    // Unmistakable at 24 px: lit from below in gleaming silver (shadow/under-planes flip bright silver, upper brow cools) + calm/closed silver eyes
+    // Unmistakable shining victory at 24 px: radiant bright silver lit from below + luminous ruby accents + calm gleaming eyes
     return light
-      ? { lo: "#9aa3b2", mid: "#565d6b", hi: "#08090c", red: "#5c0a16", voids: "#08090c", eye: "#e9edf5", spark: "none" }
-      : { lo: "#e9edf5", mid: "#9aa3b2", hi: "#565d6b", red: "#5c0a16", voids: "#08090c", eye: "#e9edf5", spark: "none" }
+      ? { lo: "#9aa3b2", mid: "#565d6b", hi: "#08090c", red: "#f0203a", voids: "#08090c", eye: "#e9edf5", spark: "#e9edf5" }
+      : { lo: "#e9edf5", mid: "#e9edf5", hi: "#9aa3b2", red: "#f0203a", voids: "#08090c", eye: "#e9edf5", spark: "#e9edf5" }
   }
 
   // working (default active)

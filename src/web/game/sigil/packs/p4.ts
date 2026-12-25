@@ -11,8 +11,8 @@ export const PACK_P4: BeingPack = {
     { id: "midas", name: "Midas", archetype: "Sunburst Death-Mask", world: "kings-queens", group: "human", finish: "split", mood: "proud", role: "smith", pack: "p4", line: "Radiating solar crown over a blindfolded funeral mask; turns raw bronze into finished law." },
     { id: "widow", name: "Widow", archetype: "Veiled Mourner", world: "kings-queens", group: "human", finish: "crimson", mood: "calm", role: "seer", pack: "p4", line: "Draped mourning tiara and pleated crimson lace; watches quietly until the weak link shows." },
     { id: "cantor", name: "Cantor", archetype: "Twin-Mitre Singer", world: "monks-prophets", group: "human", finish: "silver", mood: "wise", role: "healer", pack: "p4", line: "Split bishop's mitre above an open chanting mouth; brings broken builds back into tune." },
-    { id: "flagel", name: "Flagel", archetype: "Thorn Penitent", world: "monks-prophets", group: "human", finish: "crimson", mood: "grim", role: "warden", pack: "p4", line: "Bound hood under a jagged crown of iron thorns; endures brutal test suites without flinching." },
-    { id: "doll", name: "Doll", archetype: "Button-Eye Twin-Braid", world: "childrens-fears", group: "human", finish: "silver", mood: "mad", role: "scout", pack: "p4", line: "Wide twin ribbon-braids and one X-stitched button eye; grins while breaking fragile UI." },
+    { id: "flagel", name: "Flagel", archetype: "Thorn-Crowned Ascetic", world: "monks-prophets", group: "human", finish: "crimson", mood: "grim", role: "warden", pack: "p4", line: "Gaunt hooded penitent bleeding under iron thorns; glares straight through brutal test suites." },
+    { id: "doll", name: "Doll", archetype: "Porcelain Haunt", world: "childrens-fears", group: "human", finish: "silver", mood: "mad", role: "scout", pack: "p4", line: "Twin-braided porcelain face with one wide staring eye and one torn socket; grins while breaking UI." },
     { id: "lull", name: "Lull", archetype: "Crescent Moon-Face", world: "childrens-fears", group: "human", finish: "split", mood: "calm", role: "seer", pack: "p4", line: "Curved lunar profile peering from a dark hollow; spots night-shift bugs nobody else sees." },
     // 6 MONSTER
     { id: "wight", name: "Wight", archetype: "Unhinged Screamer", world: "dead-spirits", group: "monster", finish: "silver", mood: "grim", role: "mason", pack: "p4", line: "Elongated hollow jaw unhinged in a silent howl; exposes rotting foundations immediately." },
@@ -74,37 +74,37 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // FLAGEL — Tight bound penitent hood wrapped in a jagged crown of iron thorns biting across the brow
+    // FLAGEL (Redrawn with fierce human will — gaunt sunken ascetic hood bound by a diagonal iron thorn-wreath & defiant glaring eyes)
     flagel: {
-      lo: "M10 11L21 16L25 6L32 14L39 6L43 16L54 11L48 23L56 29L46 33L44 49L32 58L20 49L18 33L8 29L16 23Z",
-      mid: "M32 14L39 6L43 16L54 11L48 23L56 29L46 33L44 49L32 58V40L40 31Z",
-      hi: "M10 11L21 16L25 6L32 14L29 25L8 29L16 23ZM19 35L32 39V58L20 49Z",
-      red: "M17 21H47L45 48L32 56L19 48Z",
-      voids: "M19 29L30 33L28 39L19 36ZM45 29L34 33L36 39L45 36ZM25 46L32 49L39 46L32 53Z",
-      eye: "M21 31L29 34L27.5 37.5L21 35ZM43 31L35 34L36.5 37.5L43 35Z",
-      spark: "M24 33.5H27V35H24ZM37 33.5H40V35H37Z",
+      lo: "M32 6Q44 10 47 21L56 17L48 27L54 32L46 35L42 49L32 59L22 49L18 35L10 32L16 27L8 17L17 21Q20 10 32 6Z",
+      mid: "M32 6Q44 10 47 21L46 35L42 49L32 59V41L41 33Z",
+      hi: "M32 6Q20 10 17 21L18 35L22 49L30 57L27 38L23 22Q25 12 32 9ZM8 17L24 23L16 27Z",
+      red: "M17 21L32 17L47 21L45 36L40 49L32 56L24 49L19 36ZM22 36L25 36L24 46L21 44ZM39 36L42 36L43 44L40 46Z",
+      voids: "M19 29L30 33L28 38.5L19.5 36ZM45 29L34 33L36 38.5L44.5 36ZM26 48H38L35 53H29Z",
+      eye: "M21 31L29 34L27.5 37L21 35ZM43 31L35 34L36.5 37L43 35Z",
+      spark: "M24 33.5H26.5V35H24ZM37.5 33.5H40V35H37.5Z",
       wonEye: "M21 34Q25 37 29 34.5ZM43 34Q39 37 35 34.5Z",
       grow: [
-        { lo: "M4 17L17 21L10 27ZM60 17L47 21L54 27ZM30 13L32 2L34 13Z", hi: "M4 17L17 21L10 27Z", red: "M60 17L47 21L54 27ZM30 13L32 2L34 13Z" },
-        { lo: "M13 38L5 44L19 47ZM51 38L59 44L45 47Z", hi: "M13 38L5 44L19 47Z", red: "M51 38L59 44L45 47Z" },
-        { lo: "M2 7L17 15L14 3L27 12L32 1L37 12L50 3L47 15L62 7L53 27L62 35L47 37L55 54L39 55L32 63L25 55L9 54L17 37L2 35L11 27Z", red: "M2 7L17 15L11 27L2 35L17 37L9 54L25 55L32 63L39 55L55 54L47 37L62 35L53 27L62 7L47 15L32 12L17 15Z" },
+        { lo: "M15 15L6 8L21 12ZM49 15L58 8L43 12ZM29 9L32 1L35 9Z", hi: "M15 15L6 8L21 12ZM29 9L32 1V9Z", red: "M49 15L58 8L43 12ZM32 1L35 9H32Z" },
+        { lo: "M14 38L4 46L19 52ZM50 38L60 46L45 52Z", hi: "M14 38L4 46L19 52Z", red: "M50 38L60 46L45 52Z" },
+        { lo: "M3 20L15 24L4 34L17 37L8 55L25 56L32 63L39 56L56 55L47 37L60 34L49 24L61 20L46 13L32 2L18 13Z", red: "M3 20L15 24L17 37L8 55L25 56L32 63L39 56L56 55L47 37L49 24L61 20L46 13L32 5L18 13Z" },
       ],
     },
 
-    // DOLL — Wide twin-braided / twin-bow silhouette framing one button-eye & one X-stitched eye + eerie grin
+    // DOLL (Redrawn as a living eerie somebody — sculpted porcelain face with parted bangs, twin hanging braids, one huge staring eye & wicked smirk)
     doll: {
-      lo: "M14 14L32 12L50 14L61 23L57 42L48 45L45 56L32 54L19 56L16 45L7 42L3 23Z",
-      mid: "M35 13L50 14L61 23L57 42L48 45L45 56L32 54L37 40Z",
-      hi: "M14 14L35 13L31 27L22 43L19 56L16 45L7 42L3 23Z",
-      red: "M4 23L14 15L17 28L7 32ZM60 23L50 15L47 28L57 32ZM21 43Q32 50 43 43L40 48Q32 53 24 48Z",
-      voids: "M24 31A5.5 5.5 0 1 0 24 31.1ZM36 26L40 30L44 26L46 28L42 32L46 36L44 38L40 34L36 38L34 36L38 32L34 28Z",
-      eye: "M24 28A3 3 0 1 0 24 34A3 3 0 1 0 24 28ZM37 29L40 31.5L43 29L41 32L43 35L40 32.5L37 35L39 32Z",
-      spark: "M23 30H25V32H23Z",
-      wonEye: "M19 32Q24 35.5 29 32ZM35 32Q40 35.5 45 32Z",
+      lo: "M20 9Q32 5 44 9L52 17L58 43L49 52L46 37L44 48L32 58L20 48L18 37L15 52L6 43L12 17Z",
+      mid: "M34 7L44 9L52 17L58 43L49 52L46 37L44 48L32 58V42L41 34Z",
+      hi: "M20 9Q27 7 34 7L29 21L18 25L20 48L32 58L26 42L24 27ZM12 17L6 43L15 52L18 35Z",
+      red: "M12 17L20 9L24 22L10 28ZM52 17L44 9L40 22L54 28ZM23 44Q32 52 41 44L38 49Q32 54 26 49Z",
+      voids: "M24 31A5.5 5.5 0 1 0 24 31.1ZM34 27L44 26L43 37L34 36Z",
+      eye: "M24 28A3.2 3.2 0 1 0 24 34.4A3.2 3.2 0 1 0 24 28ZM36 29L42 28.5L41 34.5L36 34Z",
+      spark: "M23 30H25V32H23ZM38.5 30.5H40.5V32.5H38.5Z",
+      wonEye: "M19 32Q24 35.5 29 32ZM34.5 32Q39 35.5 43.5 32Z",
       grow: [
-        { lo: "M19 13L13 3L28 11ZM45 13L51 3L36 11Z", red: "M19 13L13 3L28 11ZM45 13L51 3L36 11Z" },
-        { lo: "M5 42L2 59L15 58L17 45ZM59 42L62 59L49 58L47 45Z", hi: "M5 42L2 59L15 58L15 45Z", red: "M59 42L62 59L49 58L49 45Z" },
-        { lo: "M2 16L13 2L32 10L51 2L62 16L58 34L48 25L32 14L16 25L6 34Z", red: "M2 16L13 2L32 10L51 2L62 16L53 21L32 13L11 21Z" },
+        { lo: "M11 14L4 5L22 10ZM53 14L60 5L42 10Z", red: "M11 14L4 5L22 10ZM53 14L60 5L42 10Z" },
+        { lo: "M6 43L3 60L17 57L18 46ZM58 43L61 60L47 57L46 46Z", hi: "M6 43L3 60L17 57L17 46Z", red: "M58 43L61 60L47 57L47 46Z" },
+        { lo: "M18 9L25 1L32 8L39 1L46 9ZM2 24L11 16L8 40L2 36ZM62 24L53 16L56 40L62 36Z", hi: "M18 9L25 1L32 8V10H18Z", red: "M32 8L39 1L46 9H32ZM62 24L53 16L56 40L62 36Z" },
       ],
     },
 

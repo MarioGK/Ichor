@@ -18,9 +18,9 @@ export const PACK_P3: BeingPack = {
     { id: "kraken", name: "Kraken", archetype: "Deep Cephalopod", world: "sea-depth", group: "monster", finish: "crimson", mood: "sly", role: "mason", pack: "p3", line: "Bulbous crimson mantle over coiled lower tentacles; grips six services at once." },
     { id: "angler", name: "Angler", archetype: "Abyssal Lure", world: "sea-depth", group: "monster", finish: "split", mood: "mad", role: "scout", pack: "p3", line: "Gaping needle-toothed abyssal jaw under a hanging blood-lure; baits race conditions." },
     { id: "nautil", name: "Nautil", archetype: "Chambered Shell", world: "sea-depth", group: "monster", finish: "silver", mood: "wise", role: "seer", pack: "p3", line: "Asymmetric spiral shell around a sunken ocean eye; measures deep pressure without panic." },
-    { id: "leech", name: "Leech", archetype: "Ringed Lamprey", world: "plague-surgery", group: "monster", finish: "crimson", mood: "mad", role: "healer", pack: "p3", line: "Segmented crimson body and circular toothed sucker; drains stale state until healthy." },
+    { id: "mire", name: "Mire", archetype: "Leech-Jaw Fiend", world: "plague-surgery", group: "monster", finish: "crimson", mood: "mad", role: "healer", pack: "p3", line: "Hooded bog-leech predator with greedy narrow eyes and a fanged siphon jaw; drains rot cleanly." },
     { id: "pupa", name: "Pupa", archetype: "Split Chrysalis", world: "insects-swarm", group: "monster", finish: "silver", mood: "calm", role: "mason", pack: "p3", line: "Hanging ribbed cocoon cracked cleanly open; emerges refactored and whole." },
-    { id: "rivet", name: "Rivet", archetype: "Clockwork Skull", world: "machines-bone", group: "monster", finish: "split", mood: "proud", role: "smith", pack: "p3", line: "Bone jaw hinged to an exposed crimson cogwheel; turns messy scripts into clockwork." },
+    { id: "rivet", name: "Rivet", archetype: "Clockwork Bone-Knight", world: "machines-bone", group: "monster", finish: "split", mood: "proud", role: "smith", pack: "p3", line: "Sculpted bone-knight with a monocle lens and bronze escapement crest; turns chaos into clockwork." },
   ],
   sculpts: {
     // DREDGE — Bolted diving bell helm with round grated porthole viewport & side valve-wheels
@@ -176,20 +176,20 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // LEECH — Tall ring-segmented lamprey body with a wide circular toothed sucker maw below pale eyes
-    leech: {
-      lo: "M32 5Q46 6 47 22L44 35L49 47Q46 59 32 59Q18 59 15 47L20 35L17 22Q18 6 32 5Z",
-      mid: "M32 5Q46 6 47 22L44 35L49 47Q46 59 32 59V48L41 36Z",
-      hi: "M32 5Q18 6 17 22L28 20Q25 10 32 8ZM15 47L22 36L25 49L21 56Z",
-      red: "M18 16H46V21H18ZM19 25H45V30H19ZM17 44Q32 37 47 44Q46 57 32 58Q18 57 17 44Z",
-      voids: "M21 21H28V26H21ZM36 21H43V26H36ZM32 41A8 8 0 1 0 32 57A8 8 0 1 0 32 41Z",
-      eye: "M22 22H27V25H22ZM37 22H42V25H37ZM32 45L35 49L32 53L29 49Z",
-      spark: "M24 22.8H25.5V24.2H24ZM38.5 22.8H40V24.2H38.5Z",
-      wonEye: "M22 23.5H27V25H22ZM37 23.5H42V25H37Z",
+    // MIRE (Replaced Leech: somebody with a will — hunched predatory leech-fiend with furrowed brow, narrow greedy eyes & fanged siphon-jaw)
+    mire: {
+      lo: "M32 7Q49 10 53 26L48 41L41 56L32 59L23 56L16 41L11 26Q15 10 32 7Z",
+      mid: "M32 7Q49 10 53 26L48 41L41 56L32 59V43L43 32Z",
+      hi: "M32 7Q15 10 11 26L23 23Q23 13 32 10ZM16 41L26 42L28 57L23 56Z",
+      red: "M15 21Q32 14 49 21L47 41L39 55H25L17 41Z",
+      voids: "M15 26L29 30.5L26 36L16 33ZM49 26L35 30.5L38 36L48 33ZM21 42Q32 37 43 42L39 54Q32 57 25 54Z",
+      eye: "M17.5 28L28 31.5L25.5 34.5L17.5 32ZM46.5 28L36 31.5L38.5 34.5L46.5 32Z",
+      spark: "M21.5 30.5H24.5V32.5H21.5ZM39.5 30.5H42.5V32.5H39.5Z",
+      wonEye: "M17.5 31.5Q22.5 34.5 28 32ZM46.5 31.5Q41.5 34.5 36 32Z",
       grow: [
-        { lo: "M11 45L17 39V54L10 52ZM53 45L47 39V54L54 52Z", hi: "M11 45L17 39V54L10 52Z", red: "M53 45L47 39V54L54 52Z" },
-        { lo: "M11 19L18 12V28L10 26ZM53 19L46 12V28L54 26Z", hi: "M11 19L18 12V28L10 26Z", red: "M53 19L46 12V28L54 26Z" },
-        { lo: "M19 6L10 1L14 14ZM45 6L54 1L50 14ZM8 55L18 63H46L56 55L47 52H17Z", hi: "M19 6L10 1L14 14Z", red: "M45 6L54 1L50 14ZM18 57H46L42 63H22Z" },
+        { lo: "M12 24L4 16L10 35ZM52 24L60 16L54 35Z", hi: "M12 24L4 16L10 35Z", red: "M52 24L60 16L54 35Z" },
+        { lo: "M22 43L25 50L28 43L32 51L36 43L39 50L42 43L39 55H25Z", hi: "M23 43L25 50L28 43ZM36 43L39 50L41 43Z", red: "M28 43L32 52L36 43Z" },
+        { lo: "M16 12L8 2L25 8L32 1L39 8L56 2L48 12ZM10 39L3 53L21 57ZM54 39L61 53L43 57Z", hi: "M16 12L8 2L25 8L14 14ZM10 39L3 53L21 57Z", red: "M48 12L56 2L39 8L32 1L25 8ZM54 39L61 53L43 57Z" },
       ],
     },
 
@@ -210,20 +210,20 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // RIVET — Hinged bone-and-iron skull with an exposed toothed crimson clockwork cogwheel on the left temple
+    // RIVET (Redrawn as somebody with a will — proud clockwork bone-knight with monocle eye, arched escapement crest & bolted jaw-mandibles)
     rivet: {
-      lo: "M12 10H18L20 14L26 10L44 13L50 25L48 41L40 56H24L18 44L14 35L7 33V27L11 24L8 18L13 15Z",
-      mid: "M34 11L44 13L50 25L48 41L40 56H32V42L43 34Z",
-      hi: "M26 10L34 11L32 27L21 31L20 45L28 56H24L18 44L16 29Z",
-      red: "M16 11L20 14L23 19L20 26L15 31L9 29L8 23L11 16Z",
-      voids: "M15 21A3 3 0 1 0 15 27A3 3 0 1 0 15 21ZM23 28H32V36H23ZM36 27L46 29L44 36H36ZM25 44H41V49H25Z",
-      eye: "M24.5 29.5H30.5V34.5H24.5ZM37.5 29L44.5 30.5L43.5 34.5H37.5Z",
-      spark: "M26.5 31H28.5V33H26.5ZM40 31H42V33H40Z",
-      wonEye: "M24.5 32H30.5V33.5H24.5ZM37.5 32H44V33.5H37.5Z",
+      lo: "M22 6L32 13L42 6L46 16L53 27L47 45L38 58L32 51L26 58L17 45L11 27L18 16Z",
+      mid: "M32 13L42 6L46 16L53 27L47 45L38 58L32 51L35 36Z",
+      hi: "M22 6L32 13L29 27L16 33L17 45L26 58L28 45L21 28L18 16Z",
+      red: "M22 6L32 13L42 6L40 16H24ZM34 25L49 28L46 40H35ZM24 44H40L37 51H27Z",
+      voids: "M22 31A6 6 0 1 0 22 31.1ZM36 27L47 29.5L45 36.5L36 35ZM27 45H37L32 52Z",
+      eye: "M22 27.5A3.5 3.5 0 1 0 22 34.5A3.5 3.5 0 1 0 22 27.5ZM37.5 29L45.5 31L44 35L37.5 34Z",
+      spark: "M21 30H23V32H21ZM40 31.5H43V33H40Z",
+      wonEye: "M18.5 31.5Q22 34.5 25.5 31.5ZM37.5 32.5Q41.5 35 45.5 32.5Z",
       grow: [
-        { lo: "M47 12L53 8L57 14L53 20L58 26L52 31L48 25Z", red: "M47 12L53 8L57 14L53 20L58 26L52 31L48 25Z" },
-        { lo: "M17 44L11 54L19 62L25 55ZM47 44L53 54L45 62L39 55Z", hi: "M17 44L11 54L19 62L25 55Z", red: "M47 44L53 54L45 62L39 55Z" },
-        { lo: "M26 2H38V11H26ZM16 5H24L22 12L14 9ZM40 5H48L50 12L42 12Z", hi: "M26 2H32V11H26ZM16 5H24L22 12L14 9Z", red: "M32 2H38V11H32ZM40 5H48L50 12L42 12Z" },
+        { lo: "M29 2H35V12H29Z", hi: "M29 2H32V12H29Z", red: "M32 2H35V12H32Z" },
+        { lo: "M4 23L13 18L11 36L4 32ZM60 23L51 18L53 36L60 32Z", hi: "M4 23L13 18L11 36L4 32Z", red: "M60 23L51 18L53 36L60 32Z" },
+        { lo: "M12 45L6 58L24 58L19 46ZM52 45L58 58L40 58L45 46ZM15 4L25 1L28 11L17 11ZM49 4L39 1L36 11L47 11Z", hi: "M12 45L6 58L24 58L19 46ZM15 4L25 1L28 11L17 11Z", red: "M52 45L58 58L40 58L45 46ZM49 4L39 1L36 11L47 11Z" },
       ],
     },
   },

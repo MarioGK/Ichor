@@ -15,20 +15,20 @@ export { renderSculpt, vacantBeingSvg } from "./render.ts"
  */
 export const BEING_PACKS: readonly PackId[] = ["p1", "p2", "p3", "p4", "p5", "p6"] as const
 
-const PACK_MANIFEST: Readonly<Record<PackId, readonly string[]>> = {
+const PACK_MANIFEST: Readonly<Partial<Record<PackId, readonly string[]>>> = {
   p1: ["sable", "vesper", "cowl", "kabuto", "kestrel", "corvus", "trick", "ash", "baba", "porcelain", "bastion", "quarry"],
   p2: ["fenris", "bramble", "kiln", "flare", "shrike", "marrow", "scythe", "cinder", "viper", "gable", "veil", "scorn"],
-  p3: ["dredge", "sutur", "pierrot", "doge", "templar", "joust", "kraken", "angler", "nautil", "leech", "pupa", "rivet"],
+  p3: ["dredge", "sutur", "pierrot", "doge", "templar", "joust", "kraken", "angler", "nautil", "mire", "pupa", "rivet"],
   p4: ["midas", "widow", "cantor", "flagel", "doll", "lull", "wight", "banshee", "scare", "bogey", "rift", "lich"],
-  p5: ["trapper", "druid", "tempest", "cairn", "relic", "cleaver", "boar", "stryx", "roc", "hornet", "locust", "stele"],
-  p6: ["bell", "censer", "noon", "stoker", "czar", "vein", "pyre", "slag", "piston", "spindle", "maw", "tusk"],
+  p5: ["trapper", "druid", "tempest", "crag", "relic", "cleaver", "boar", "stryx", "roc", "hornet", "locust", "rune"],
+  p6: ["bell", "censer", "noon", "stoker", "czar", "vein", "pyre", "slag", "bore", "weft", "trench", "tusk"],
 }
 
-export const BEING_IDS: readonly string[] = BEING_PACKS.flatMap((p) => PACK_MANIFEST[p])
+export const BEING_IDS: readonly string[] = BEING_PACKS.flatMap((p) => PACK_MANIFEST[p] ?? [])
 
 const ID_TO_PACK = new Map<string, PackId>()
 for (const pack of BEING_PACKS) {
-  for (const id of PACK_MANIFEST[pack]) ID_TO_PACK.set(id, pack)
+  for (const id of PACK_MANIFEST[pack] ?? []) ID_TO_PACK.set(id, pack)
 }
 
 const LOADED_PACKS = new Map<PackId, Promise<BeingPack>>()
@@ -56,6 +56,7 @@ export async function loadBeingPack(packId: PackId): Promise<BeingPack> {
         case "p4": { const m = await import("./packs/p4.ts"); registerBeingPack(m.PACK_P4); return m.PACK_P4 }
         case "p5": { const m = await import("./packs/p5.ts"); registerBeingPack(m.PACK_P5); return m.PACK_P5 }
         case "p6": { const m = await import("./packs/p6.ts"); registerBeingPack(m.PACK_P6); return m.PACK_P6 }
+        default: throw new Error(`Unknown being pack: ${packId}`)
       }
     })()
     LOADED_PACKS.set(packId, pending)
@@ -105,7 +106,7 @@ export async function loadAllBeings(packs: readonly PackId[] = BEING_PACKS): Pro
   await Promise.all(packs.map(loadBeingPack))
   const out: BeingSpec[] = []
   for (const p of packs) {
-    for (const id of PACK_MANIFEST[p]) {
+    for (const id of PACK_MANIFEST[p] ?? []) {
       const s = SPEC_CACHE.get(id)
       if (s) out.push(s)
     }

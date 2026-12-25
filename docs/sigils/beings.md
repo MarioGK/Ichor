@@ -7,7 +7,40 @@ Code entry point: `src/web/game/sigil/being.ts` (lazy-loaded 12-being packs in `
 
 ---
 
-## 1. What Makes a Being Pass the Jury
+## 1. The First Law: "Is There Somebody at Home, With a Will?"
+
+Before checking pixels, sizes, or symmetry, ask one ruthless question of every single drawing:
+
+> **Is there somebody at home, with a will?**
+
+A **thing with eyes** fails immediately — even if it is symmetrical, bold, or clever. A canister with a slot (`Stoker` v1), a letter T with two dots (`Maw` v1), a camera lens between rectangles (`Piston` v1), a robot with headphones (`Vein` v1), a stack of pebbles (`Cairn` v1), a needle with a diamond (`Stele` v1), a star with dots (`Spindle` v1), two crescents (`Tusk` v1), or a blank mask without a face (`Doll` v1) are **objects**, not Leaders. Every being must have **intent, a brow, a gaze, a jaw or veil, and a character you could argue with**.
+
+### Real Before → After Failures (All 16 Rejected Objects Redrawn as Living Beings)
+
+See [17-somebody-home.png](/home/mariogk/ichor/design/art/leaders/17-somebody-home.png) for every redraw and the upgraded shining `Won` state.
+
+| Rejected Object (Before) | Why It Failed ("Nobody Home") | Living Being (After) |
+|---|---|---|
+| `Stoker` v1 | Canister / boiler box with a slot | **Stoker** (`p6`): sloped welding-cowl, furrowed brow-plate, glaring ember eyes & respirator jaw |
+| `Maw` v1 | Letter `T` with dots on the ends | **Trench** (`p6`): dorsal-finned deep shark-fiend with scarred gill-cheeks & razor grin |
+| `Piston` v1 | Camera lens between two blocks | **Bore** (`p6`): horned bone-engine minotaur with curved ram-horns & commanding brow |
+| `Vein` v1 | Robot with headphones | **Vein** (`p6`): narrow alabaster alchemist with sad calm eyes & curved crimson sinew tubes |
+| `Cairn` v1 | Stack of ovals | **Crag** (`p5`): heavy overhanging stone brow, calm deep-set eyes & fractured slate beard |
+| `Stele` v1 | Plain needle / obelisk | **Rune** (`p5`): fractured stone spirit with hollowed cheekbones, solemn eyes & obelisk horn |
+| `Spindle` v1 | Spiky star with dots | **Weft** (`p6`): predatory six-eyed bone-weaver arachnid with arched brow & interlocking fangs |
+| `Doll` v1 | Blank mask without a face | **Doll** (`p4`): sculpted porcelain haunt with parted bangs, hanging braids, staring eye & wicked smirk |
+| `Tusk` v1 | Two crescents around a hood | **Tusk** (`p6`): domed mammoth-skull sage with solemn deep-set eyes, trunk ridge & sweeping ivory tusks |
+| `Rivet` v1 | Cogwheel slapped on a box | **Rivet** (`p3`): proud clockwork bone-knight with monocle lens & escapement crest |
+| `Slag` v1 | Random craggy rock | **Slag** (`p6`): brooding volcanic titan with heavy furrowed brow-plates & lava-split jaw |
+| `Flagel` v1 | Generic spiky hood | **Flagel** (`p4`): gaunt sunken ascetic bleeding under tight iron thorns with defiant glare |
+| `Leech` v1 | Ringed tube / bottle | **Mire** (`p3`): hunched predatory bog-leech fiend with greedy narrow eyes & fanged siphon jaw |
+| `Trapper` v1 | Cluttered polygon mask | **Trapper** (`p5`): wolf-pelt hood framing a scarred narrow human hunter face & bear-trap collar |
+| `Cleaver` v1 | Flat half-shutter block | **Cleaver** (`p5`): crazed half-masked battle-surgeon with wild staring eyes & stitched chin-guard |
+| `Relic` v1 | Plain chipped rectangle | **Relic** (`p5`): defiant shattered marble emperor glaring out with one cold intact eye |
+
+---
+
+## 2. What Makes a Being Pass the Jury
 
 A piece passes **only** when all seven gates hold simultaneously:
 
@@ -27,7 +60,7 @@ A piece passes **only** when all seven gates hold simultaneously:
    - `resting`: dim steel + `#5c0a16` sleepy eyes.
    - `working`: active finish (`silver` / `split` / `crimson`) + vivid `#f0203a` eyes.
    - `fighting`: **shadow half burns arterial red (`#b3122a` / `#f0203a`) + eyes blaze pure white (`#e9edf5`)**.
-   - `won`: **lit from below in gleaming silver (`#e9edf5` / `#9aa3b2` under-planes, `#565d6b` upper brow) + calm/closed `wonEye`**.
+   - `won`: **SHINES bright silver (`lo: #e9edf5`, `mid: #e9edf5`, `hi: #9aa3b2`, `red: #f0203a` luminous ruby accent, calm gleaming `#e9edf5` `wonEye`)** — never dark or dim like `resting`.
 
 ---
 
@@ -59,16 +92,16 @@ Every batch of 12 must keep **6 Human + 6 Monster**, **4 Silver + 4 Split + 4 Cr
 | 1 | **Knights & Wardens** (`knights-wardens`) | **6**: Sable *(Warrior)*, Kabuto *(Samurai)*, Kestrel *(Gladiator)*, Bastion *(Gate)*, Templar *(Cross Helm)*, Joust *(Frog-Mouth)* | Sallet hound-visor, Barbute T-slit, Winged Hussar, Kettle-hat pikeman, Tower-shield helm, Fluted Maximilian, Horned Teuton, Chainmail coif, Burgonet cheek-wings, Executioner cage-helm |
 | 2 | **Monks & Prophets** (`monks-prophets`) | **7**: Cowl *(Crimson Monk)*, Ash *(Blind Prophet)*, Baba *(Veiled Crone)*, Cantor *(Twin-Mitre)*, Flagel *(Thorn Penitent)*, Bell *(Temple Bell)*, Censer *(Thurible)* | Pillar-saint halo, Blindfolded Sibyl, Burning-bush crown, Scroll-wrapped sage, Hourglass ascetic, Rope-noose penitent, Wax-dripping candle monk, Bell-ringer hunchback, Bone-rosary abbot |
 | 3 | **Theatre & Carnival** (`theatre-carnival`) | **4**: Trick *(Split Jester)*, Pierrot *(Moon Clown)*, Doge *(Venetian Bauta)*, Noon *(Comedy-Tragedy)* | Long-nosed Punchinello, Sun-moon eclipse mask, Marionette jaw-strings, Kabuki kumadori, Harlequin diamond-hood, Opera half-phantom, Lion-dance lantern, Shadow-puppet profile, Ribboned Pierrette |
-| 4 | **Plague & Surgery** (`plague-surgery`) | **4**: Corvus *(Plague Doctor)*, Sutur *(Head-Mirror)*, Leech *(Lamprey)*, Cleaver *(Shuttered Surgeon)* | Glass alembic head, Bandaged burn-ward, Bone-saw visor, Trepanning drill-crown, Syringe-needle mask, Ether-cone breather, Caduceus twin-serpent mask, Scalpel-ribbed jaw |
-| 5 | **Hunters & Wood** (`hunters-wood`) | **7**: Fenris *(Wolf)*, Bramble *(Stag)*, Viper *(Cobra)*, Trapper *(Bear-Trap)*, Druid *(Oak Bark)*, Boar *(Wild Tusks)*, Tusk *(Mammoth)* | Lynx tufted ears, Badger striped snout, Fox nine-tail hood, Bear skull pelt, Ram coiled spiral horns, Porcupine quill-crest, Moss-antlered Wendigo, Snare-crowned tracker, Elk shovel-rack |
-| 6 | **Sea & Depth** (`sea-depth`) | **5**: Dredge *(Diving Bell)*, Kraken *(Cephalopod)*, Angler *(Abyssal Lure)*, Nautil *(Spiral Shell)*, Maw *(Hammerhead)* | Barnacle-crusted anchor, Moray twin-jaw, Sawfish serrated snout, Sea-urchin spine orb, Jellyfish trailing bell, Swordfish needle-crest, Whale-bone prow, Coral-crowned siren, Ray winged mask |
+| 4 | **Plague & Surgery** (`plague-surgery`) | **4**: Corvus *(Plague Doctor)*, Sutur *(Head-Mirror)*, Mire *(Leech-Jaw Fiend)*, Cleaver *(Field Surgeon)* | Glass alembic head, Bandaged burn-ward, Bone-saw visor, Trepanning drill-crown, Syringe-needle mask, Ether-cone breather, Caduceus twin-serpent mask, Scalpel-ribbed jaw |
+| 5 | **Hunters & Wood** (`hunters-wood`) | **7**: Fenris *(Wolf)*, Bramble *(Stag)*, Viper *(Cobra)*, Trapper *(Pelt Hunter)*, Druid *(Oak Bark)*, Boar *(Wild Tusks)*, Tusk *(Mammoth Sage)* | Lynx tufted ears, Badger striped snout, Fox nine-tail hood, Bear skull pelt, Ram coiled spiral horns, Porcupine quill-crest, Moss-antlered Wendigo, Snare-crowned tracker, Elk shovel-rack |
+| 6 | **Sea & Depth** (`sea-depth`) | **5**: Dredge *(Diving Bell)*, Kraken *(Cephalopod)*, Angler *(Abyssal Lure)*, Nautil *(Spiral Shell)*, Trench *(Abyssal Shark)* | Barnacle-crusted anchor, Moray twin-jaw, Sawfish serrated snout, Sea-urchin spine orb, Jellyfish trailing bell, Swordfish needle-crest, Whale-bone prow, Coral-crowned siren, Ray winged mask |
 | 7 | **Insects & Swarm** (`insects-swarm`) | **5**: Scythe *(Mantis)*, Veil *(Silent Moth)*, Pupa *(Chrysalis)*, Hornet *(Striped Wasp)*, Locust *(Cicada Shield)* | Rhinoceros beetle horn, Stag-beetle giant pincers, Dragonfly wrap-lenses, Centipede segmented brow, Termite mound-queen, Scarab winged sun, Weaver funnel-fangs, Tick bloated carapace |
 | 8 | **Birds & Storm** (`birds-storm`) | **4**: Shrike *(Raven)*, Tempest *(Lightning Helm)*, Stryx *(Barn-Owl Disc)*, Roc *(Storm-Hawk Profile)* | Vulture bald ruff, Crane long-beak crest, Peacock fan-eyes crown, Cockatoo spiked crest, Albatross storm-wings, Kingfisher spear-beak, Harpy wind-feathers, Bat-eared nightjar, Condor collar |
-| 9 | **Stone & Ruin** (`stone-ruin`) | **5**: Quarry *(Ruined Monolith)*, Gable *(Spire Gargoyle)*, Cairn *(Stacked Discs)*, Relic *(Broken Marble)*, Stele *(Split Obelisk)* | Moai sunken brow, Cracked rose-window, Weeping fountain-head, Archway keystone face, Column capital volutes, Runestone split slab, Mosaic cracked tile-mask, Sandstone sphinx, Catacomb skull-wall |
-| 10 | **Fire & Forge** (`fire-forge`) | **6**: Kiln *(Broken Oni)*, Cinder *(Furnace Cyclops)*, Scorn *(Shackled Fiend)*, Stoker *(Boiler Hood)*, Pyre *(Brazier Skull)*, Slag *(Magma Crag)* | Crucible pouring-lip, Bellows-cheeked smith, Charcoal-cracked ember, Chimney-stack giant, Welding-goggle brute, Salamander flame-frill, Branding-iron mask, Ash-urn head, Molten anvil-jaw |
+| 9 | **Stone & Ruin** (`stone-ruin`) | **5**: Quarry *(Ruined Monolith)*, Gable *(Spire Gargoyle)*, Crag *(Stone-Beard Sage)*, Relic *(Shattered Emperor)*, Rune *(Obelisk Spirit)* | Moai sunken brow, Cracked rose-window, Weeping fountain-head, Archway keystone face, Column capital volutes, Runestone split slab, Mosaic cracked tile-mask, Sandstone sphinx, Catacomb skull-wall |
+| 10 | **Fire & Forge** (`fire-forge`) | **6**: Kiln *(Broken Oni)*, Cinder *(Furnace Cyclops)*, Scorn *(Shackled Fiend)*, Stoker *(Furnace Smith)*, Pyre *(Brazier Skull)*, Slag *(Molten Titan)* | Crucible pouring-lip, Bellows-cheeked smith, Charcoal-cracked ember, Chimney-stack giant, Welding-goggle brute, Salamander flame-frill, Branding-iron mask, Ash-urn head, Molten anvil-jaw |
 | 11 | **Dead & Spirits** (`dead-spirits`) | **5**: Flare *(Blood Wraith)*, Marrow *(Weeping Skull)*, Wight *(Unhinged Screamer)*, Banshee *(Wind-Torn)*, Rift *(Split Skull-Halves)* | Lantern-jawed ghost, Shroud-pinned corpse, Mirror-shattered shade, Coffin-lid visage, Twin-headed revenant, Candle-wax skull, Hanging-man shadow, Grave-iron fence mask, Smoke-ribbon wisp |
 | 12 | **Kings & Queens** (`kings-queens`) | **5**: Vesper *(Blood Queen)*, Midas *(Solar Disc)*, Widow *(Veiled Mourner)*, Lich *(Nemes Pharaoh)*, Czar *(Onion-Dome)* | Laurel-crowned Caesar, Iron-mask prisoner king, Antlered high-queen, Broken-diadem usurper, Double-crown twin monarch, Fan-collared Empress, Scepter-spired regent, Crown-of-swords tyrant |
-| 13 | **Machines of Bone** (`machines-bone`) | **4**: Rivet *(Clockwork Skull)*, Vein *(Piston-Jaw)*, Piston *(Hydraulic Ram)*, Spindle *(Bone-Loom Spider)* | Pendulum-swinging face, Astrolabe ringed orb, Telegraph-key jaw, Bellows-lung ribcage, Escapement tooth-mask, Brass-lens camera-eye, Ratchet-spine crest, Automaton porcelain hinge |
+| 13 | **Machines of Bone** (`machines-bone`) | **4**: Rivet *(Clockwork Knight)*, Vein *(Sinew Alchemist)*, Bore *(Ram-Engine Minotaur)*, Weft *(Bone-Weaver)* | Pendulum-swinging face, Astrolabe ringed orb, Telegraph-key jaw, Bellows-lung ribcage, Escapement tooth-mask, Brass-lens camera-eye, Ratchet-spine crest, Automaton porcelain hinge |
 | 14 | **Children's Fears** (`childrens-fears`) | **5**: Porcelain *(Cracked Doll)*, Doll *(Button-Eye Braid)*, Lull *(Crescent Moon)*, Scare *(Scarecrow)*, Bogey *(Bedside Claws)* | Paper-bag cut-outs, Closet-slat eyes, Shadow-puppet rabbit, Jack-in-box spring-neck, Tooth-jar grin, Blanket-ghost holes, Clock-face midnight, Attic-window silhouette, Rocking-horse skull |
 
 *(Exact tally across all 14 worlds: `6 + 7 + 4 + 4 + 7 + 5 + 5 + 4 + 5 + 6 + 5 + 5 + 4 + 5 = 72 beings` — 36 Human, 36 Monster.)*
@@ -100,6 +133,12 @@ src/web/game/sigil/
 - **Scaling to 480**: Add `packs/p7.ts` through `packs/p40.ts` (12 beings per pack, 34 packs × 12 = 408 more beings → **480 total**). First-page load stays fixed at `~10 KB` total (`being.ts` + `render.ts` + `types.ts`) no matter how large the pantheon grows.
 
 ---
+
+### Active Artist Assignments (Next 96 Beings → 168 Total)
+
+- **Artist B (`origin/art/leaders-b`) — Packs `p7`–`p10` (48 beings)**: `knights-wardens`, `theatre-carnival`, `hunters-wood`, `birds-storm`, `kings-queens`, `fire-forge`, `dead-spirits`. Export `PACK_P7`..`PACK_P10` from `src/web/game/sigil/packs/p7.ts`..`p10.ts`.
+- **Artist C (`origin/art/leaders-c`) — Packs `p11`–`p14` (48 beings)**: `monks-prophets`, `plague-surgery`, `sea-depth`, `insects-swarm`, `stone-ruin`, `machines-bone`, `childrens-fears`. Export `PACK_P11`..`PACK_P14` from `src/web/game/sigil/packs/p11.ts`..`p14.ts`.
+- **Never reuse** any of the 72 taken names above, never draw an object with eyes, and always supply bespoke `grow: [lv5, lv10, lv20]` + `wonEye` per being.
 
 ## 5. Checklist for Contributing Artists (Every Batch of 12)
 
