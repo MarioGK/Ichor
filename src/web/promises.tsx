@@ -6,8 +6,8 @@ import { order, useRole } from "./live.ts"
 import { Icon, safeLink } from "./ui.tsx"
 
 /** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
-export function shortModel(raw: string): string {
-  const s = raw.trim()
+export function shortModel(raw?: string): string {
+  const s = (raw ?? "").trim()
   if (!s) return ""
   const last = s.slice(s.lastIndexOf("/") + 1)
   const i = last.lastIndexOf(":")
@@ -180,7 +180,7 @@ export function hasLeftOver(q: Quest): boolean {
 /** One line for threads or worktrees left behind after cleanup finishes. Shown only to the owner. */
 export function LeftOver({ q }: { q: Quest }) {
   const role = useRole()
-  if (role === "guest" || !hasLeftOver(q)) return null
+  if (role !== "owner" && role !== undefined || !hasLeftOver(q)) return null
   const { groups, detail } = summarizeLeft(q.cleanup!.left)
   return <p className="leftover" data-target="leftover" title={detail}>
     <span className="leftover-tag">Left over:</span>{" "}

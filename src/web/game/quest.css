@@ -497,61 +497,6 @@ button.gq-line:hover {
   border-color: var(--bad-border);
 }
 
-.gq-other-models {
-  border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  background: var(--plate);
-  padding: 8px 10px;
-}
-
-.gq-other-models summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  font-size: 13px;
-  font-weight: 640;
-  cursor: pointer;
-  list-style: none;
-}
-
-.gq-other-models summary::-webkit-details-marker { display: none; }
-
-.gq-model-grid {
-  display: grid;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.gq-model-pick {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 11px;
-  border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  background: var(--plate-2);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.gq-model-pick:hover:not(:disabled) {
-  border-color: var(--blood-bright);
-  background: var(--raise);
-}
-
-.gq-model-pick:disabled {
-  color: var(--dim);
-  cursor: not-allowed;
-}
-
-.gq-model-name { min-width: 0; overflow-wrap: anywhere; }
-.gq-model-until { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
-
 .gq-composer {
   display: grid;
   gap: 8px;
@@ -883,6 +828,8 @@ button.gq-line:hover {
 .gq-commit-sha { font-size: 12px; padding: 5px 8px; border: 1px solid var(--seam); border-radius: 2px; background: var(--ground); overflow-wrap: anywhere; }
 .gq-skills { display: grid; gap: 6px; }
 .gq-skills li { display: grid; gap: 2px; padding: 7px 9px; border: 1px solid var(--seam); border-radius: 3px; background: var(--plate-2); font-size: 13px; }
+.gq-joined { display: inline-flex; align-items: center; min-height: 44px; color: var(--blood-bright); }
+.gq-better { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .gq-dim, .gq-partial-note { font-size: 12.5px; color: var(--dim); }
 
 /* Timeline */

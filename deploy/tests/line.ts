@@ -11,7 +11,7 @@ import {
   WAIT_PLACE,
   type LineQuest,
 } from "../../src/line.ts"
-import { agentsFit, agentsFitOn, busyCores } from "../../src/servers.ts"
+import { agentsFit, agentsFitOn, busyCores, room } from "../../src/servers.ts"
 import { eventReason, say, taskSay, WAIT_PLACE as STATUS_WAIT_PLACE } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import type { Project, Quest, QuestState, Server, Task } from "../../src/types.ts"
@@ -48,59 +48,36 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   for (const over of [{ state: "working" }, { state: "judging" }, { state: "pushing" }, { state: "planning", replanned: true }] as Partial<LineQuest>[]) {
     const working = mk(1, { ...over, begun: true, liveAgent: true, files })
     need(reallyWorking(working), `${over.state} is really working`)
-    const dec = decideLine([working, mk(2, { files }), mk(3, { files, tasks: 1, hard: 1 })], { now: NOW, agentsFit: () => 0 })
+    const dec = decideLine([working, mk(2, { files }), mk(3, { files, tasks: 1, hard: 1 })], { now: NOW, agentsFit: () => 9 })
     eq(dec.map(d => d.action).join(), "admit,admit", `the same twenty files hold nobody while the other is ${over.state}`)
   }
 
   // A quest that names another waits for it, also when that one is stuck, but not once it is on the main branch.
   const named = mk(2, { buildsOn: [1], files: ["src/y.ts"] })
-  eq(decideLine([mk(1, { begun: true, liveAgent: true }), named], { now: NOW, agentsFit: () => 0 })[0]?.action, "named", "a quest waits for the one it builds on")
-  const byStuck = decideLine([mk(1, { state: "stuck", begun: true }), named], { now: NOW, agentsFit: () => 0 })[0]
+  eq(decideLine([mk(1, { begun: true, liveAgent: true }), named], { now: NOW, agentsFit: () => 9 })[0]?.action, "named", "a quest waits for the one it builds on")
+  const byStuck = decideLine([mk(1, { state: "stuck", begun: true }), named], { now: NOW, agentsFit: () => 9 })[0]
   need(byStuck?.action === "named" && byStuck.stuck.includes(1), `a stuck quest that is named holds: ${JSON.stringify(byStuck)}`)
-  eq(decideLine([mk(1, { state: "stuck", begun: true, pushed: NOW - 1_000 }), named], { now: NOW, agentsFit: () => 0 })[0]?.action, "admit", "a stuck quest that is on main holds nobody")
-  eq(decideLine([mk(1, { state: "delivered", begun: true }), named], { now: NOW, agentsFit: () => 0 })[0]?.action, "admit", "a live quest holds nobody")
+  eq(decideLine([mk(1, { state: "stuck", begun: true, pushed: NOW - 1_000 }), named], { now: NOW, agentsFit: () => 9 })[0]?.action, "admit", "a stuck quest that is on main holds nobody")
+  eq(decideLine([mk(1, { state: "delivered", begun: true }), named], { now: NOW, agentsFit: () => 9 })[0]?.action, "admit", "a live quest holds nobody")
 
   need(!reallyWorking(mk(1, { state: "planning", begun: true, replanned: false })), "initial planning is not reallyWorking")
   need(!reallyWorking(mk(1, { state: "working", begun: true, behind: [99] })), "held quest is not reallyWorking")
 }
 
-// 3. Place limits: at least six, more when servers have room, global across workspaces, anyway skips all waits.
+// 3. No limit of quests or agents: only memory that is really short holds a new one back, and it goes on when some is free.
 {
-  eq(hasPlace(5, 0, 5), true, "fewer than 6 always has place")
-  eq(hasPlace(6, 0, 0), false, "6 running and 0 fit has no place")
-  eq(hasPlace(6, 1, 0), false, "floor(1/2) - 0 = 0 -> no place")
-  eq(hasPlace(6, 2, 0), true, "floor(2/2) - 0 = 1 > 0 -> has place")
-  eq(hasPlace(6, 2, 1), false, "floor(2/2) - 1 = 0 -> starting prevents stampede")
-  eq(hasPlace(6, 6, 2), true, "floor(6/2) - 2 = 1 > 0 -> has place")
-
-  // 7 quests without shared files, agentsFit = 0 -> 6 admitted, 7th gets "room".
-  const seven = Array.from({ length: 7 }, (_, i) => mk(i + 1))
-  const dec7 = decideLine(seven, { now: NOW, agentsFit: () => 0 })
-  eq(dec7.filter(d => d.action === "admit").length, 6, "6 of 7 admitted when agentsFit is 0")
-  eq(dec7.find(d => d.id === "q-7")?.action, "room", "7th waits for a free place")
-
-  // anyway skips place wait (and named/file waits).
-  const sevenAnyway = [...seven.slice(0, 6), mk(7, { anyway: true })]
-  const dec7Anyway = decideLine(sevenAnyway, { now: NOW, agentsFit: () => 0 })
-  eq(dec7Anyway.filter(d => d.action === "admit").length, 7, "anyway skips place wait")
-
-  // More than 6 when servers have room: 6 already running with live agents, agentsFit = 6 -> floor(6/2) = 3 more admitted.
-  const running6 = Array.from({ length: 6 }, (_, i) => mk(i + 1, {
-    project: i < 3 ? "p1" : "p2",
-    begun: true,
-    liveAgent: true,
-  }))
-  const waiting5 = Array.from({ length: 5 }, (_, i) => mk(10 + i, { project: "p1" }))
-  const decMore = decideLine([...running6, ...waiting5], { now: NOW, agentsFit: () => 6 })
-  eq(decMore.filter(d => d.action === "admit").length, 3, "floor(6/2)=3 more admitted across workspaces")
-  eq(decMore.filter(d => d.action === "room").length, 2, "remaining 2 wait for a free place")
-
-  // Archived workspace quests do not count toward global running count.
-  const archived6 = Array.from({ length: 6 }, (_, i) => mk(i + 1, { project: "arch", archived: true, begun: true, liveAgent: true }))
-  const live1 = mk(10, { project: "p1" })
-  const decArch = decideLine([...archived6, live1], { now: NOW, agentsFit: () => 0 })
-  eq(decArch.length, 1, "archived candidates ignored")
-  eq(decArch[0]!.action, "admit", "archived running quests do not consume slots")
+  eq(hasPlace(1, 0), true, "one more agent fits")
+  eq(hasPlace(0, 0), false, "no memory, no new agent")
+  eq(hasPlace(3, 3), false, "those that have just begun take the last memory")
+  const thirty = Array.from({ length: 30 }, (_, i) => mk(i + 1))
+  eq(decideLine(thirty, { now: NOW, agentsFit: () => 40 }).filter(d => d.action === "admit").length, 30, "thirty quests begin at once")
+  const many = Array.from({ length: 40 }, (_, i) => mk(100 + i, { begun: true, liveAgent: true }))
+  eq(decideLine([...many, mk(1)], { now: NOW, agentsFit: () => 1 })[0]?.action, "admit", "forty that work hold nobody")
+  const short = decideLine(thirty, { now: NOW, agentsFit: () => 2 })
+  eq(short.filter(d => d.action === "admit").length, 2, "with memory for two, two begin")
+  eq(short.filter(d => d.action === "room").length, 28, "and the others wait for memory")
+  eq(decideLine([mk(7, { anyway: true })], { now: NOW, agentsFit: () => 0 })[0]?.action, "admit", "Start anyway skips the wait")
+  eq(decideLine([mk(1, { archived: true }), mk(2)], { now: NOW, agentsFit: () => 1 }).length, 1, "archived candidates are ignored")
 }
 
 // 4. Order and the one-hour rule.
@@ -121,15 +98,12 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
 {
   const s1: Server = {
     id: "srv-a", ssh: null, on: true,
-    // cpuHead = 8*1.25 - 1 = 9 -> 9/2 = 4.5 -> 4
-    // least = min(4, 32*0.2) = 4; memHead = 10 - 4 = 6 -> 6/1.5 = 4
-    // cores - atWork = 8 - 0 = 8 -> min(4.5, 4, 8) = 4
-    load: { at: Date.now(), online: true, cores: 8, load1: 1, freeGb: 10, totalGb: 32, diskGb: 50 },
+    // least = min(4, 32*0.2) = 4; 10 - 4 = 6 GB for agents of 0.6 GB. Cores that all work change nothing.
+    load: { at: Date.now(), online: true, cores: 8, load1: 80, freeGb: 10, totalGb: 32, diskGb: 50 },
   }
   const s2: Server = {
     id: "srv-b", ssh: null, on: true,
-    // cpuHead = 4*1.25 - 0.5 = 4.5 -> 2.25; memHead = 16 - 4 = 12 -> 8; cores = 4 -> floor(2.25) = 2
-    load: { at: Date.now(), online: true, cores: 4, load1: 0.5, freeGb: 16, totalGb: 32, diskGb: 50 },
+    load: { at: Date.now(), online: true, cores: 4, load1: 0.5, freeGb: 4.5, totalGb: 32, diskGb: 50 },
   }
   const sUnmeasured: Server = { id: "srv-u", ssh: null, on: true }
   const sLowDisk: Server = {
@@ -146,8 +120,10 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   eq(Math.round(busyCores(46, 55, [1_000, 10_000, 1_300, 11_000], 40)), 27, "evened out with the measure before")
   eq(busyCores(4, 40, [0, 0, 1, 100]), 40 / 3, "a load of ten times the cores counts by itself")
   eq(busyCores(4, 3.5, []), 3.5, "without the numbers of the cores the load average counts")
-  eq(agentsFitOn(s1), 4, "agentsFitOn s1 = 4")
-  eq(agentsFitOn(s2), 2, "agentsFitOn s2 = 2")
+  eq(agentsFitOn(s1), 10, "memory for ten, though every core works")
+  need(room(s1) > 0, "a server whose cores all work still takes agents")
+  eq(agentsFitOn(s2), 0, "half a GB above the least is not enough for an agent")
+  eq(room(s2), 0, "short memory sends new agents elsewhere")
   eq(agentsFitOn(sUnmeasured), 0, "unmeasured server fits 0")
   eq(agentsFitOn(sLowDisk), 0, "low disk server fits 0")
   eq(agentsFitOn(sAsleep), 0, "sleeping rented server fits 0")
@@ -158,13 +134,13 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
     models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
   }
   const projOnly1: Project = { ...projAll, id: "p-only", rule: "only", servers: ["srv-a"] }
-  eq(agentsFit(projAll), 6, "agentsFit sums across allowed usable servers (4 + 2)")
-  eq(agentsFit(projOnly1), 4, "agentsFit respects project server rule")
+  eq(agentsFit(projAll), 10, "agentsFit sums over the servers that a project may use")
+  eq(agentsFit(projOnly1), 10, "agentsFit respects project server rule")
 }
 
 // 7. status.ts WAIT_PLACE constant, quest & task sentences, missing server unchanged, guests see no reason.
 {
-  eq(WAIT_PLACE, "Waits for a free place.", "WAIT_PLACE exact text")
+  eq(WAIT_PLACE, "Waits for free memory on the servers.", "WAIT_PLACE exact text")
   eq(STATUS_WAIT_PLACE, WAIT_PLACE, "exported as one constant")
 
   const qPlace: Quest = {

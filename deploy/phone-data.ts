@@ -19,6 +19,8 @@ export type SeededDb = {
   ownerEmail: string
   ownerToken: string
   guestToken: string
+  /** Somebody who belongs to the first God and to no other. */
+  memberToken: string
   noRoomToken: string
   hasFolder: boolean
   /** Placeholder values used to fill `src/web/routes.ts` patterns. */
@@ -80,6 +82,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const ownerEmail = "owner@example.invalid"
   const ownerToken = tok()
   const guestToken = tok()
+  const memberToken = tok()
   const noRoomToken = tok()
 
   // Seed auth.db with cookie sessions (via "ts", never using /open).
@@ -91,6 +94,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const until = Date.now() + 7 * 86_400_000
   auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(ownerToken), "owner", ownerEmail, "ts", until])
   auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(guestToken), "guest-maren", "maren@example.invalid", "ts", until])
+  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(memberToken), "member-ines", "ines@example.invalid", "ts", until])
   auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(noRoomToken), "guest-noroom", "noroom@example.invalid", "ts", until])
   auth.close()
 
@@ -108,6 +112,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const users: User[] = [
     { id: "owner", name: "Owner", email: ownerEmail, role: "owner", at: min(10_000), seen: now },
     { id: "guest-maren", name: "Maren Lind", email: "maren@example.invalid", role: "guest", at: min(5_000), seen: min(2) },
+    { id: "member-ines", name: "Ines Arvid", email: "ines@example.invalid", role: "guest", at: min(4_500), seen: min(3) },
     { id: "guest-noroom", name: "Orin Vale", email: "noroom@example.invalid", role: "guest", at: min(4_000), seen: min(10) },
   ]
   for (const u of users) put("user", u)
@@ -121,6 +126,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerEmail,
       ownerToken,
       guestToken,
+      memberToken,
       noRoomToken,
       hasFolder: false,
       placeholders: { workspace: "", room: "", quest: "", roomQuest: "", file: "" },
@@ -208,6 +214,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerEmail,
       ownerToken,
       guestToken,
+      memberToken,
       noRoomToken,
       hasFolder: false,
       placeholders: {
@@ -253,6 +260,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     ...baseProject,
     id: "lantern",
     name: "Lantern Reading Studio",
+    members: ["member-ines"],
     url: "https://example.invalid/atelier-collective/lantern-reading-studio-monorepo.git",
     live: "https://lantern-studio.example.invalid/health",
     routing: "Use Quill for planning and judging. Use Spark for UI builders. Use Reed for focused unit tests.",
@@ -733,6 +741,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     ownerEmail,
     ownerToken,
     guestToken,
+    memberToken,
     noRoomToken,
     hasFolder: true,
     placeholders: {

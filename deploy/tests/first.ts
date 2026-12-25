@@ -19,7 +19,7 @@ import {
 import { decideLine, WAIT_PLACE, type LineQuest } from "../../src/line.ts"
 import { act, tick } from "../../src/quests.ts"
 import { guest, scope } from "../../src/rooms.ts"
-import { claimTiming, clearFirstClaim, firstClaimActive, place } from "../../src/servers.ts"
+import { claimTiming, clearFirstClaim, firstClaimActive, place, SHORT_MEMORY } from "../../src/servers.ts"
 import { canBeFirst, line as statusLine, say, type Status } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import type { Project, Quest, Server, Task } from "../../src/types.ts"
@@ -85,7 +85,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
       target.firstFor = u.firstFor
     }
 
-    const dec = decideLine(qs, { now: NOW + step * 1_000, agentsFit: () => 0 })
+    const dec = decideLine(qs, { now: NOW + step * 1_000, agentsFit: () => 1 })
     const admitted = dec.filter(d => d.action === "admit")
     for (const a of admitted) {
       const q = qs.find(x => x.id === a.id)!
@@ -148,7 +148,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   const r2to5 = [2, 3, 4, 5].map(n => mkLine(n, { begun: true, liveAgent: true }))
   const q6 = mkLine(6, { files: ["src/shared.ts"] })
   const q10 = mkLine(10, { buildsOn: [1], files: ["src/shared.ts"], first: { at: NOW, with: [] } })
-  const dec1 = decideLine([q1, ...r2to5, q6, q10], { now: NOW, agentsFit: () => 0 })
+  const dec1 = decideLine([q1, ...r2to5, q6, q10], { now: NOW, agentsFit: () => 1 })
   eq(dec1.find(d => d.id === "q-10")?.action, "named", "marked quest 10 still waits behind running blocker 1")
   eq(dec1.find(d => d.id === "q-6")?.action, "admit", "free place unusable by group goes to q6 even when sharing files (side-by-side rule)")
 
@@ -157,7 +157,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   const q10Stuck = mkLine(10, { buildsOn: [9], first: { at: NOW, with: [] } })
   const grpStuck = firstGroup([q9Stuck, q10Stuck, q6])
   eq(grpStuck.movedUpNums.join(","), "", "stuck blocker does not count as moved up")
-  const decStuck = decideLine([...r2to5, q1, q9Stuck, q10Stuck, q6], { now: NOW, agentsFit: () => 0 })
+  const decStuck = decideLine([...r2to5, q1, q9Stuck, q10Stuck, q6], { now: NOW, agentsFit: () => 1 })
   const d10s = decStuck.find(d => d.id === "q-10")
   need(d10s?.action === "named" && d10s.stuck.join(",") === "9", `marked quest reports stuck blocker: ${JSON.stringify(d10s)}`)
   eq(decStuck.find(d => d.id === "q-6")?.action, "admit", "stuck blocker does not block other quests from taking free places")
@@ -169,7 +169,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   const q14Chain = mkLine(14, { tasks: 1, buildsOn: [12], first: { at: NOW, with: [10, 12] } })
   const ordered = orderGroup([q14Chain, q12Chain, q10Chain], [q10Chain, q12Chain, q14Chain], (a, b) => a.tasks - b.tasks || a.n - b.n)
   eq(ordered.map(q => q.n).join(","), "10,12,14", "blockers strictly precede dependents even when dependent has 1 task")
-  const decChain = decideLine([q1, ...r2to5, q10Chain, q12Chain, q14Chain], { now: NOW, agentsFit: () => 0 })
+  const decChain = decideLine([q1, ...r2to5, q10Chain, q12Chain, q14Chain], { now: NOW, agentsFit: () => 1 })
   eq(decChain.find(d => d.id === "q-10")?.action, "admit", "root blocker q10 admitted first")
   eq(decChain.find(d => d.id === "q-12")?.action, "named", "q12 waits for q10")
   eq(decChain.find(d => d.id === "q-14")?.action, "named", "q14 waits for q12")
@@ -287,7 +287,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   })
   const makeServer = (id: string, busy: boolean): Server => ({
     id, ssh: null, on: true,
-    load: { at: Date.now(), online: true, cores: 4, load1: busy ? 10 : 0.2, freeGb: 16, totalGb: 32, diskGb: 50 },
+    load: { at: Date.now(), online: true, cores: 4, load1: busy ? 10 : 0.2, freeGb: busy ? 4.2 : 16, totalGb: 32, diskGb: 50 },
   })
   store.show("server", makeServer("srv-1", true))
   store.show("server", makeServer("srv-2", true))
@@ -310,13 +310,13 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
 
   // Group asks while srv-1 is full -> sets server claim.
   const fullRes = place(pGroup, qMarked.id)
-  need("full" in fullRes && fullRes.full.includes("All servers are full"), `expected full wait: ${JSON.stringify(fullRes)}`)
+  need("full" in fullRes && fullRes.full === SHORT_MEMORY, `expected full wait: ${JSON.stringify(fullRes)}`)
   need(firstClaimActive()?.markedId === qMarked.id, "server claim active for marked quest")
 
-  // srv-1 frees up (srv-2 still full): other quest asking for srv-1 gets normal "All servers are full" wait!
+  // srv-1 frees up (srv-2 still full): other quest asking for srv-1 gets normal short-memory wait!
   store.show("server", makeServer("srv-1", false))
   const blockedOther = place(pOther, qOther.id)
-  need("full" in blockedOther && blockedOther.full === "All servers are full. It starts as soon as one has room.",
+  need("full" in blockedOther && blockedOther.full === SHORT_MEMORY,
     `other quest must wait while group holds claim on srv-1: ${JSON.stringify(blockedOther)}`)
 
   // Calls without a quest (God / routines) NEVER wait for the claim!

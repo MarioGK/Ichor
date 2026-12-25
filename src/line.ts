@@ -7,7 +7,6 @@ import type { QuestState } from "./types.ts"
 
 export { WAIT_PLACE }
 
-export const MIN_RUNNING = 6
 export const HOUR_MS = 60 * 60 * 1_000
 
 export type LineQuest = {
@@ -66,9 +65,9 @@ export function reallyWorking(
   return !q.archived && q.begun && isActiveState(q) && !isHeld(q)
 }
 
-/** Whether another quest may begin given global running count, server headroom (agentsFit), and begun quests without a live agent yet. */
-export function hasPlace(running: number, agentsFit: number, starting: number): boolean {
-  return running < MIN_RUNNING || Math.floor(agentsFit / 2) - starting > 0
+/** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
+export function hasPlace(agentsFit: number, starting: number): boolean {
+  return agentsFit - starting > 0
 }
 
 /** Order of waiting quests: one-task quests or waited over an hour since `ready` first, then oldest by `at`, then by number. */
@@ -105,7 +104,7 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
 
 /**
  * Decides in one synchronous pass which unbegun `working` quests may begin now,
- * which are held behind a quest that they build on, and which wait for a free place.
+ * which are held behind a quest that they build on, and which wait because memory is short on every server.
  * Shared files are no reason to wait: that made quests stand in line for hours. Git joins most of it by itself, and a clash is solved once, before the Angel.
  */
 export function decideLine(
@@ -122,13 +121,7 @@ export function decideLine(
   const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
   const candidates = [...inGroup, ...others]
 
-  let running = 0
-  let starting = 0
-  for (const o of allQuests) {
-    if (!reallyWorking(o)) continue
-    running++
-    if (!o.liveAgent) starting++
-  }
+  let starting = allQuests.filter(o => reallyWorking(o) && !o.liveAgent && (o.state === "working" || o.state === "judging")).length
 
   const fitCache = new Map<string, number>()
   const fitOf = (project: string) => {
@@ -140,7 +133,6 @@ export function decideLine(
   const decisions: LineDecision[] = []
   const admit = (q: LineQuest) => {
     decisions.push({ id: q.id, action: "admit" })
-    running++
     starting++
   }
 
@@ -159,7 +151,7 @@ export function decideLine(
       })
       continue
     }
-    if (!hasPlace(running, fitOf(q.project), starting)) {
+    if (!hasPlace(fitOf(q.project), starting)) {
       decisions.push({ id: q.id, action: "room" })
       continue
     }

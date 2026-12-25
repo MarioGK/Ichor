@@ -1,6 +1,6 @@
 /** What the agents are told. Short on purpose: they are good models. */
 import { allowedFor } from "./models.ts"
-import { formatProveList, splitProve } from "./proving.ts"
+import { formatProveList } from "./proving.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 
@@ -22,12 +22,12 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God; never edit code. Close all notes. Wish->quest each. Review/deep Q->look-only quest,keep models. Brief,user's lang;don't repeat plans. asks:true if blocked("Shall I also?" false);answers:0-2,no delete/pay/live. \`\`\`json
-{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"quest|steer|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
+export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
+{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop|first","text":""}] (note "steer",quest:N; first=front of line).`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop|first","text":"what changes, falls away"}] (first=front).`,
   leader: `- leader: "leader":"Name" in quests[] if a Leader is named.`,
   tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
   routines: `- routines: "routines":[{"when":"English","text":""}] repeating wishes only (note "answer").`,
@@ -129,7 +129,7 @@ export type GodState = {
   abilities?: AbilityKey[]
   fix?: string
   instructions?: string
-  notes: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
+  notes: string[]; near?: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
   /** Set when the turn is read by other people too. */
   room?: string
   /** Set when this turn may not save to the God's folder, with the plain reason. */
@@ -141,6 +141,9 @@ export type GodDelta = {
   abilities?: AbilityKey[]
   fix?: string
   instructions?: string
+  /** The whole fixed prompt, when it is not the one that stands in the thread. */
+  rules?: string
+  near?: string[]
   quests?: string[]
   memory?: string[]
   routines?: string[]
@@ -153,12 +156,21 @@ export type GodDelta = {
   files?: string
 }
 
+const NEAR_HEAD = "Nearest quests (found by words, so maybe something else). One notes entry for each wish in a note; \"same\" says which quest, what it does now, when live:"
+
+/** Held back once by Ichor. After this the word of the God counts. */
+export const godNear = (what: string[], notes: string[], done?: string) => `Not done yet:
+${what.map(w => `- ${w}`).join("\n")}
+${part("Already done (do not repeat these):", done)}
+Answer once more, with a whole new "reply" for the person (never mention this check). Same \`\`\`json block as before.
+${part("Notes:", notes.join("\n"))}`
+
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${!x.room && x.folder ? `, folder ${x.folder}` : ""}).${x.room ? `\nRoom: "${x.room}".` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${!x.room ? part("Instructions from the folder:", x.instructions) : ""}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${!x.room ? part("What you remember:", bullets(x.memory)) : ""}${!x.room ? part("Routines:", bullets(x.routines)) : ""}${!x.room ? part("The owner about models:", x.routing) : ""}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
-export const godOn = (x: GodDelta) => `New notes. Same rules and \`\`\`json block as before.
-${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}
+${x.room ? `\nRoom renamed to "${x.room}".\n` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godRead = (
   contents: string,
@@ -233,16 +245,16 @@ const modelGuide = (p: Project) => {
 const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. A model the person names: set the allowed one in "model", else say so in "assumed"; never pretend.
-Shared-file tasks run one after the other: list edited files, group per file, put new code in new files.
+Builders only write, all at the same time: nobody compiles or tests a single task. Ichor puts all tasks together and then compiles and tests everything once. So cut the work into as many tasks as can be written side by side, each with files of its own; one builder per small topic, about 15 minutes of writing.
+"after" only where a task truly cannot be written without the other's code. What tasks share (types, names, formats, texts) you fix word for word in each brief, so that nobody waits for it. List edited files; tasks with a shared file run one after the other, so group per file and put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
-At most two tasks in a row, the rest side by side: each step in a row makes the person wait longer.
-A check of the whole project (such as bun run check) is named once, in the last task: Ichor runs it once for the quest. A task's own proof is the one fast test of what it changes.
+A check of the whole project (such as bun run check) is named once, in the last task. A task's own proof is the one fast test of what it changes; its builder writes that test and Ichor runs it.
 No final task that only tests everything (the Angel does that); never tell a builder to merge the main branch (Ichor does it).
-"role": scout|builder|tester. "after": prior #s. "hard": 1-5.
+"role": scout|builder. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
-"proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: test with before:true + files (fails on old code). Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none; tester: run.
+"proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: test with before:true + files (fails on old code). Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
 Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
 "ask": true only if deleting unnamed data/features, costly, or guessing a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
@@ -269,7 +281,7 @@ ${x.brief}
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
-Fewest tasks that make sense (1 if small), parallel when files differ; each brief self-contained.
+1 task if small, else as many side by side as the files allow; each brief self-contained.
 ${PLAN_RULES}
 
 ${json(PLAN_JSON)}`
@@ -300,6 +312,9 @@ ${PLAN_RULES}
 ${json(PLAN_JSON)}`
 }
 
+/** Writing is what agents do side by side. What fills the servers happens in one place, once. */
+export const ONLY_WRITE = `Only write: code and the tests that prove it. Do not install packages, compile, check types, start a server or a browser, or run any test, not even one. Other tasks are being written at the same moment; Ichor puts all of them together, then compiles and tests everything once, and tells you here what failed in your part. So read twice instead: the code you call, the types you use, and at the end your whole diff, line by line.`
+
 export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean; history?: string }) => {
   const questBranch = x.questBranch ?? x.base.replace(/^origin\//, "")
   const parked = x.parked
@@ -308,14 +323,12 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
   const changed = x.afterQuests?.length
     ? `${x.afterQuests.length === 1 ? `Quest ${x.afterQuests[0]}` : `Quests ${x.afterQuests.slice(0, -1).join(", ")} and ${x.afterQuests.at(-1)}`} changed the same files since this plan was made; read current code first.`
     : undefined
-  const { now: provesNow, later } = splitProve(t.prove ?? [])
-  const proveList = formatProveList(provesNow)
-  const whole = later.length ? `\nIchor runs the whole check once at the end of the quest. While you work, run only the tests of what you change; run the whole check at most once, before your last push.` : ""
+  const proveList = formatProveList(t.prove)
   const proofRule = t.role === "scout"
     ? ""
     : x.needsProof && !proveList
-      ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page. Ichor runs it at your pushed commit.`
-      : `\nIchor runs the proof itself at your pushed commit (you may add "proof" entries). If a plan command is wrong, answer done:false and say why.${whole}`
+      ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page.`
+      : `\nYou may add "proof" entries. If a plan command is wrong, answer done:false and say why.`
   const shape = t.role === "scout"
     ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
@@ -327,10 +340,10 @@ ${part("Words:", bullets(q.words))}
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Proof Ichor will run:", proveList)}${part("Changed since plan:", changed)}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
+${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("Changed since plan:", changed)}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
-    : `Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).${proofRule}
-Visible changes: save <=3 screenshots in $HOME/ichor/shots/ (never commit) as {"file":"/abs/path.png","what":"shows"}; else shots:[].`}
+    : `${ONLY_WRITE}
+Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).${proofRule}`}
 
 ${json(shape)}`
 }
@@ -361,10 +374,12 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     : ""
   const proveList = formatProveList(t.prove)
   const proofLine = proveList
-    ? "Ichor runs the proof above at your pushed commit (you may add more in \"proof\")."
+    ? "Ichor runs the proof above when all repairs are together (you may add more in \"proof\")."
     : x.merge
       ? ""
-      : "In \"proof\", add a test command with before:true (fails on old code) or why + picture/page; Ichor runs it at your pushed commit."
+      : t.brief.includes("$ ") && !x.needsProof
+        ? "Ichor runs everything again when all repairs are together."
+        : "In \"proof\", add a test command with before:true (fails on old code) or why + picture/page; Ichor runs it when all repairs are together."
   const shape = `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
   return `Repair task ${t.n} of quest ${q.n} (${q.title}) in "${p.name}". Branch ${x.branch} from ${x.base} (quest origin/${x.questBranch}).
 
@@ -372,35 +387,22 @@ Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
 ${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
-Smallest change only. If you change a rule or a prompt, measure again what it was measured by.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
-Commit and push: git push -u origin HEAD:${x.branch} (no other branch). Visible changes: <=3 shots in $HOME/ichor/shots/ (never commit) as {"file":"/abs/path.png","what":"shows"}.
+${ONLY_WRITE}
+Smallest change only.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
+Commit and push: git push -u origin HEAD:${x.branch} (no other branch).
 
 ${json(shape)}`
 }
 
-/** A task that brings a quest together with what went live meanwhile. */
-const joins = (t: Task) => t.role === "repair" && /no longer merges with origin\//.test(t.brief)
+/** Back to the one who wrote it, while others repair the rest. */
+export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; needsProof: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.needsProof ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
 
-export const check = (p: Project, q: Quest, t: Task, x: { questBranch: string; proofs?: string }) => `Check task ${t.n} of quest ${q.n} in "${p.name}". Edit, commit and push nothing.
-
-Task ${t.n}: ${t.title}
-${t.brief}
-Done means: ${t.done_means}
-${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Proof Ichor ran (do not run again):", x.proofs)}
-Check only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
-${joins(t) ? `This task joins the quest with what went live meanwhile. That may have rewritten the same place, so what this quest does can rightly live in another file or form now. Gone lines are no fault. For each thing you miss, first search the whole repository for what it did (git grep its names, states and words). Fault only what no longer happens, and say what you searched. Commits on origin/${p.branch} newer than this work are no fault: Ichor joins them itself.
-` : ""}Do not re-run Ichor's proofs or run the Angel's long trial. Pictures are on the builder's server: never fail for missing ones.
-More files changed than the brief names is no fault when they had to follow this change (tests, lists, counts, lock files, generated files), even when the brief says to change nothing else: pass and name each with its reason in "notes", not in "problems".
-A change that has nothing to do with the task, or a test loosened, switched off or removed to make it pass, is still a fault.
-Fail only with proof (diff line or command output); no taste.
-
-${json(`{"passed":true,"problems":["fault with diff line or output"],"notes":["extra file that had to follow: reason"]}`)}`
-
-export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. The Angel passed it before merge. Edit, commit and push nothing.
-${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}
-Read the files above (shared first) for breaks where both sides meet; do not re-run Ichor's proofs. Fail only with diff line or output.
-
-${json(`{"passed":true,"problems":["fault with diff line or output"]}`)}`
+${t.why ?? t.brief}
+${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
+First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.needsProof ? `
+In "proof", add a test command with before:true (fails on the code before your repair) or why + picture/page.` : `
+When a test itself is wrong, put the test right, never weaker. When the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}
+Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.`
 
 export const redo = (why: string, branch: string, added?: string[], files = "", byIchor = false) => `${byIchor ? "Ichor ran the proof itself at your commit and it failed:" : "Check failed:"}
 
@@ -425,7 +427,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: s
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; with?: number[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -433,7 +435,10 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
+This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
+` : ""}
+Ichor compiled and tested exactly this version already: never run the whole check or a whole test suite again, and compile only what you need to try it.
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass only if no "must", all wishes met, checks pass, nothing broke, ready live.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".

@@ -222,18 +222,15 @@ for (const q of quests) {
   need(behindHtml.includes("Comes after quest 14."), "working_behind: missing plain order line")
   need(behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"), "working_behind: missing Add something / Pause / Stop")
 
-  // working_wants: model choice main button + Other models with limited model + until
+  // working_wants: model choice main button + Other models selector
   const wantsHtml = renderCard("working_wants")
   need(wantsHtml.includes(">Use anvil (high)<"), "working_wants: missing main model button")
-  need(wantsHtml.includes("Other models"), "working_wants: missing Other models disclosure")
-  need(wantsHtml.includes("spark, medium") && wantsHtml.includes("at limit until"), "working_wants: missing limited model with until time")
-  need(wantsHtml.includes("reed, low"), "working_wants: missing second free model under Other models")
+  need(wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"), "working_wants: missing Other models selector")
 
-  // working_wants_none_free: 0 main buttons, Other models open showing limited models
+  // working_wants_none_free: 0 main buttons, Other models selector prominent
   const wantsNoneHtml = renderCard("working_wants_none_free")
   need(countMatches(wantsNoneHtml, /data-main-button=""/g) === 0, "working_wants_none_free: expected 0 main buttons")
-  need(wantsNoneHtml.includes('<details class="other-models" open=""'), "working_wants_none_free: Other models should be open when none free")
-  need(wantsNoneHtml.includes("at limit until"), "working_wants_none_free: missing limit times")
+  need(wantsNoneHtml.includes("mp-limit-primary") && wantsNoneHtml.includes("Other models"), "working_wants_none_free: Other models selector should be primary when none free")
 
   // delivered: what was built (and hidden when hideBuilt=true), commit & thread inside closed Details
   const delivHtml = renderCard("delivered")

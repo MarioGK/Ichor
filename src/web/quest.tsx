@@ -1,5 +1,6 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { can } from "../rights.ts"
 import { canBeFirst, say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
 import { FirstMark } from "./game/kit.tsx"
@@ -291,13 +292,13 @@ export function Orders({
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
   if (q.state === "delivered" || (!full && !canOrderSmall(q, tasks))) return null
-  const showFirst = canBeFirst(q, tasks) && mainAction !== "first"
-  const showResume = q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showAgain = (q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped")
+  const showFirst = can(q, "first") && canBeFirst(q, tasks) && mainAction !== "first"
+  const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
+  const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
   const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
-  const showPause = full && ["posted", "planning", "working", "judging"].includes(q.state)
-  const showStop = (full && q.state !== "stopped") || q.state === "stuck"
+  const showPause = can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
+  const showStop = can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
   const hasRow = showFirst || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
 

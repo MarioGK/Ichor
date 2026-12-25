@@ -362,10 +362,15 @@ for (const q of quests) {
   has(renderPage(planBehindQ, { quests: planBehindQuests, target: "details" }), "planning behind Details", "Start anyway")
 
   const wantsHtml = renderPage(byKey.working_wants)
-  need(wantsHtml.includes("anvil (high)") && wantsHtml.includes("Other models") && wantsHtml.includes("at limit until"),
+  need(wantsHtml.includes("anvil (high)") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"),
     "working_wants: missing model pick or Other models")
   // One Pause per controls row (there is one row for wide and one for narrow screens), never a second next to it.
   need(countMatches(wantsHtml, />Pause</g) <= 2, "working_wants: Pause offered twice")
+
+  // working_wants_none_free: the Other models selector is the prominent control.
+  const wantsNoneHtml = renderPage(byKey.working_wants_none_free)
+  need(wantsNoneHtml.includes("mp-limit-primary") && wantsNoneHtml.includes("Other models"),
+    "working_wants_none_free: expected primary Other models selector")
 
   const richDelivered: Quest = {
     ...byKey.delivered!,
