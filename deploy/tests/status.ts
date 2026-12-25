@@ -149,12 +149,12 @@ const ALL_STATES: readonly QuestState[] = [
   const qWork = byKey.working_tasks!
   const sWork = say(qWork, tasks, { ask: true, live: true, title: titleOf, now: NOW })
   eq(sWork.now, "3 of 5 tasks are done, 2 are being built.", "working 3 of 5 now")
-  eq(sWork.next, "Then a Judge tries the whole.", "working 3 of 5 next")
+  eq(sWork.next, "Then the Angel tries the whole.", "working 3 of 5 next")
   eq(sWork.you, "You have nothing to do.", "working 3 of 5 you")
   eq(sWork.needs, false, "working needs")
   eq(sWork.group, "run", "working group")
   eq(sWork.act, undefined, "working act")
-  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then a Judge tries the whole.", "working line")
+  eq(line(sWork), "3 of 5 tasks are done, 2 are being built. Then the Angel tries the whole.", "working line")
 
   // Asking
   const sAsk = say(byKey.asking!, tasks, { ask: true, live: true, title: titleOf, now: NOW })
@@ -248,7 +248,7 @@ const ALL_STATES: readonly QuestState[] = [
 
   // Repairing after Judge vs joining with other work
   const sRepair = say(byKey.working_repair_judge!, tasks, { now: NOW })
-  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Judge"), `repair after Judge now wrong: ${sRepair.now}`)
+  need(sRepair.now.toLowerCase().includes("repair") && sRepair.now.includes("Angel"), `repair after Angel now wrong: ${sRepair.now}`)
   const sJoin = say(byKey.working_joining!, tasks, { now: NOW })
   need(sJoin.now.toLowerCase().includes("join"), `joining now wrong: ${sJoin.now}`)
 
@@ -539,7 +539,7 @@ const ALL_STATES: readonly QuestState[] = [
   ]
   const st = steps(q, ts, m(32))
   eq(st.map(s => s.step).join(","), "plan,build,check,judge,live", "steps order")
-  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Judge,Live", "steps labels")
+  eq(st.map(s => s.label).join(","), "Plan,Build,Check,Angel,Live", "steps labels")
   eq(st.every(s => s.state === "done"), true, "delivered steps all done")
   eq(st[0]!.ms, 5 * M, "plan ms = 5m")
   eq(st[1]!.ms, 10 * M, "build union ms = 10m (overlapping runs counted once)")

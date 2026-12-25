@@ -62,13 +62,15 @@ export function allow(p: Project, tier: Tier, name: unknown): string | undefined
 
 export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; cause?: WaitCause }
 
+const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
+
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
 export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Partial<Record<Tier, string>> } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   const list = allowedFor(p, tier)
   const first = list[0]
-  if (!first) return { wait: `No model is chosen for the ${tier}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
+  if (!first) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   const until = (m: string) => { const u = limited.get(m); return u && u > now ? u : undefined }
   const free = (m: string) => !until(m)
   const want = allow(p, tier, x.wanted) ?? first
@@ -76,7 +78,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; instead?: Par
   if (p.fallback === "auto") {
     const found = list.find(free)
     if (found) return { model: found }
-    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tier} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
+    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I try again within 30 minutes.` }
   }
   const alt = allow(p, tier, x.instead?.[tier])
   if (alt && free(alt)) return { model: alt }

@@ -2,8 +2,8 @@
  * Pure quest and task status in plain words, for somebody who knows no Git.
  * Runs on the server, in the browser and in deploy/ichor.ts; imports only types and src/history.ts.
  */
-import { inferCause, partialNote, past, type Cause, type Who } from "./history.ts"
-export { partialNote }
+import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
+export { partialNote, stateWord }
 import type { Happened, MergeFrom, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
@@ -231,11 +231,11 @@ const againTable: Record<AgainWho, Record<Cause, string>> = {
     answer: "The helper gave no usable answer, so the check is running again.",
   },
   judge: {
-    fault: "The Judge found a problem, so the work is being repaired.",
+    fault: "The Angel found a problem, so the work is being repaired.",
     merge: mergeReasons.any,
-    limit: "The Judge's model reached its limit, so the check is running again.",
-    server: "The server stopped answering, so the Judge moved to another.",
-    answer: "The Judge gave no usable verdict, so it is running again.",
+    limit: "The Angel's model reached its limit, so the check is running again.",
+    server: "The server stopped answering, so the Angel moved to another.",
+    answer: "The Angel gave no usable verdict, so it is running again.",
   },
 }
 
@@ -249,7 +249,7 @@ export function again({ who, cause, from }: AgainInput): string {
 
 const stuckNow: Record<StuckCause, string> = {
   plans: "Two plans failed, so the quest stopped and needs your help.",
-  rounds: "The quest did not pass the Judge after several rounds.",
+  rounds: "The quest did not pass the Angel after several rounds.",
   merge: "Other work kept changing the same files before this could finish.",
   send: "The finished work could not be added to the project.",
   live: "The work was added, but the live site did not update in time.",
@@ -262,7 +262,7 @@ const pausedBeforeNow: Record<QuestState, string> = {
   planning: "Paused while a Leader was planning.",
   asking: "Paused while waiting for you to review the plan.",
   working: "Paused while the team was building.",
-  judging: "Paused while a Judge was checking the work.",
+  judging: "Paused while the Angel was checking the work.",
   "push?": "Paused while ready to be added to the project.",
   pushing: "Paused while adding the work to the project.",
   going: "Paused while waiting for the live site.",
@@ -277,7 +277,7 @@ const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | 
     posted: "Waiting for a free server before planning begins.",
     planning: "Waiting for a free server so the Leader can plan.",
     working: "Waiting for a free server to run the next task.",
-    judging: "Waiting for a free server so the Judge can run.",
+    judging: "Waiting for a free server so the Angel can run.",
     short: "Waiting for a free server to run the short check.",
     pushing: "Waiting for a free server to finish adding the work.",
   },
@@ -285,7 +285,7 @@ const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | 
     posted: "Waiting for a model limit to reset before planning.",
     planning: "Waiting for a model limit to reset so the Leader can plan.",
     working: "Waiting for a model limit to reset before the next task.",
-    judging: "Waiting for a model limit to reset so the Judge can run.",
+    judging: "Waiting for a model limit to reset so the Angel can run.",
     short: "Waiting for a model limit to reset before the short check.",
     pushing: "Waiting for a model limit to reset before finishing.",
   },
@@ -293,7 +293,7 @@ const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | 
     posted: "Waiting for the project storage before planning.",
     planning: "Waiting for the project storage before planning.",
     working: "Waiting for the project storage before the next task.",
-    judging: "Waiting for the project storage before the Judge runs.",
+    judging: "Waiting for the project storage before the Angel runs.",
     short: "Waiting for the project storage before the short check.",
     pushing: "Waiting for the project storage to add the finished work.",
   },
@@ -301,7 +301,7 @@ const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | 
     posted: "Waiting for another quest to finish first.",
     planning: "Waiting for another quest before planning.",
     working: "Waiting for another quest to finish first.",
-    judging: "Waiting for another quest before the Judge runs.",
+    judging: "Waiting for another quest before the Angel runs.",
     short: "Waiting for another quest before the short check.",
     pushing: "Waiting for another quest before adding the work.",
   },
@@ -309,7 +309,7 @@ const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | 
     posted: "Waiting for you before planning can begin.",
     planning: "Waiting for you before planning continues.",
     working: "Waiting for you before the next task starts.",
-    judging: "Waiting for you before the Judge runs.",
+    judging: "Waiting for you before the Angel runs.",
     short: "Waiting for you before the short check.",
     pushing: "Waiting for you before adding the work.",
   },
@@ -319,7 +319,7 @@ const genericWait: Record<"posted" | "planning" | "working" | "judging" | "short
   posted: "Waiting before planning can begin.",
   planning: "Waiting before the Leader can plan.",
   working: "Waiting before the next task can start.",
-  judging: "Waiting before the Judge can start.",
+  judging: "Waiting before the Angel can start.",
   short: "Waiting before the short check can start.",
   pushing: "Waiting to add the finished work to the project.",
 }
@@ -407,20 +407,20 @@ const guestHandlers: Record<QuestState, GuestFn> = {
   }),
   working: () => ({
     now: "The team is working on this quest.",
-    next: "Then a Judge tries the whole.",
+    next: "Then the Angel tries the whole.",
     you: "You have nothing to do.",
     needs: false,
     group: "run",
   }),
   judging: opts => ({
-    now: "A Judge is checking the finished work.",
+    now: "The Angel is checking the finished work.",
     next: nextAfterJudge(opts, true),
     you: "You have nothing to do.",
     needs: false,
     group: "run",
   }),
   "push?": opts => ({
-    now: "The work passed the Judge and is ready.",
+    now: "The work passed the Angel and is ready.",
     next: opts.live ? "It goes live once the owner approves." : "It is added to the project once the owner approves.",
     you: "The owner decides when to finish it.",
     needs: false,
@@ -548,7 +548,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   }),
 
   working: (q, qTasks, opts) => {
-    const next = "Then a Judge tries the whole."
+    const next = "Then the Angel tries the whole."
     if (!q.anyway && q.behind?.length) {
       return {
         now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest to finish first.",
@@ -582,14 +582,14 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       if (pendingRepairs.length) {
         const now = isJoinRepair(q, pendingRepairs)
           ? "Preparing to join this quest with other changes."
-          : "Preparing repairs for what the Judge found."
+          : "Preparing repairs for what the Angel found."
         return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       if (!total) {
         return { now: "Preparing the tasks for this quest.", next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       const now = done === total
-        ? `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Judge.`
+        ? `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Angel.`
         : `${done} of ${total} tasks are done, preparing the next.`
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
@@ -601,10 +601,10 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       const now = joining
         ? (onlyChecks ? "Checking the joined changes." : "Joining this quest with other changes in the project.")
         : (onlyChecks
-            ? "Checking the repairs made after the Judge."
+            ? "Checking the repairs made after the Angel."
             : activeRepairs.length === 1
-              ? "Repairing what the Judge found."
-              : `Repairing what the Judge found (${activeRepairs.length} tasks at work).`)
+              ? "Repairing what the Angel found."
+              : `Repairing what the Angel found (${activeRepairs.length} tasks at work).`)
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
 
@@ -648,7 +648,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const last = lastEvent(q)
     if (!q.judge && last?.what === "step" && last.step === "join") {
       return {
-        now: "Joining finished work with other changes before the Judge runs.",
+        now: "Joining finished work with other changes before the Angel runs.",
         next,
         you: "You have nothing to do.",
         needs: false,
@@ -656,15 +656,15 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     const now = q.round > 1
-      ? `A Judge is trying the whole quest (round ${q.round}).`
-      : "A Judge is trying the whole quest."
+      ? `The Angel is trying the whole quest (round ${q.round}).`
+      : "The Angel is trying the whole quest."
     return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
   },
 
   "push?": (_q, _qTasks, opts) => {
     const label = opts.live ? "Put it live" : "Add it to the project"
     return {
-      now: "The Judge passed this quest and it is ready.",
+      now: "The Angel passed this quest and it is ready.",
       next: opts.live ? "Once you approve, it will be added and go live." : "Once you approve, it will be added to the project.",
       you: `Check the proof and press ${label}.`,
       needs: true,
@@ -785,7 +785,7 @@ const stateBadges: Record<QuestState, string> = {
   planning: "Plan",
   asking: "Plan ready",
   working: "Building",
-  judging: "Judging",
+  judging: "With the Angel",
   "push?": "Ready",
   pushing: "Finishing",
   going: "Going live",
@@ -813,7 +813,7 @@ const STEP_LABELS: Record<StepId, string> = {
   plan: "Plan",
   build: "Build",
   check: "Check",
-  judge: "Judge",
+  judge: "Angel",
   live: "Live",
 }
 
