@@ -384,7 +384,7 @@ export function buildAuditScript(opts: {
 
     // --- (a) Sideways scrolling of page or main containers ---
     const mainSelectors = [
-      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".gb-panel", ".wd-page", ".sv-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
+      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
       ".rail", ".rail-list", ".chat", ".stream", ".qp-scroll",
       ".search-panel", ".search-body", ".share", ".share-list", ".gate"
     ];
@@ -1368,6 +1368,8 @@ export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
   const values: Record<string, string | undefined> = {
     workspace: seeded.placeholders.workspace,
     quest: seeded.placeholders.quest,
+    thread: seeded.placeholders.thread,
+    turn: seeded.placeholders.turn,
     file: seeded.placeholders.file,
   }
   const filled = fillRoute(def.pattern, values)
@@ -1400,6 +1402,10 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".hist-page, .ghist-column"))`
     case "workspace-quest":
       return `${base} && Boolean(document.querySelector(".gq-page .gq-board"))`
+    case "workspace-agent":
+    case "room-agent":
+    case "workspace-god":
+      return `${base} && Boolean(document.querySelector(".agentpage [data-agent-view][data-role] .ag-scroll"))`
     case "workspace-setup":
       return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
@@ -1707,7 +1713,7 @@ async function runRoutedMatrix(opts: {
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
-      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .gb-panel, .wd-page, .sv-page, .stream")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .ag-scroll, .gb-panel, .wd-page, .sv-page, .stream")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
       capturePanels.push({ label: `${role}: ${def.name} (${theme})`, png: await page.screenshot() })
     }
 
@@ -1731,13 +1737,14 @@ async function runRoutedMatrix(opts: {
       const hash = hashForRoute(def, server.seeded)
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(80)
-      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
+      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasAgentPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
         hasServers: Boolean(document.querySelector(".sv-body")),
         hasFolder: Boolean(document.querySelector(".folder-group, .folder-card, .folder-off")),
         hasQuestPage: Boolean(document.querySelector(".gq-page")),
+        hasAgentPage: Boolean(document.querySelector(".agentpage, [data-agent-view]")),
         hasHistory: Boolean(document.querySelector(".hist-page, .ghist-column")),
         hasAtlas: Boolean(document.querySelector(".atlas, .atlas-placeholder")),
       })`)
@@ -1748,6 +1755,7 @@ async function runRoutedMatrix(opts: {
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||
         (def.name === "workspace-quest" && (state.view === "quest" || state.hasQuestPage)) ||
+        ((def.name === "workspace-agent" || def.name === "workspace-god") && state.hasAgentPage) ||
         ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-tavern" || def.name === "workspace-trophies") && state.view === "board") ||
         ((def.page !== "chat" || def.view !== "chat") && state.page === def.page && state.view === def.view)
       if (leaked) {
