@@ -5,16 +5,15 @@
  *   on dark and light grounds (including the chosen rail row `--raise`)
  * - static safety audit: no code under src/web/ puts a logo's content into the DOM
  * - history.tsx stays pure (no live.ts or ui.tsx imports)
- * - SSR rendering of WorkspaceLogo, room quest card, quest page crumb, and HistoryPage picture prop
+ * - SSR rendering of WorkspaceLogo, quest page crumb, and HistoryPage picture prop
  */
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { Project, Quest, Room } from "../../src/types.ts"
+import type { Project, Quest } from "../../src/types.ts"
 import { HistoryPage } from "../../src/web/game/history.tsx"
 import { GROUNDS, needsPlate, plateFor, resolveGround, type RGB } from "../../src/web/plate.ts"
-import { QuestCardView } from "../../src/web/quest.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { WorkspaceLogo } from "../../src/web/ui.tsx"
 import { findChromium, verifyLogosInBrowser } from "../logo-shots.ts"
@@ -260,8 +259,7 @@ function walkFiles(dir: string): string[] {
     },
   }
   const projNoLogo: Project = { ...projWithLogo, id: "p-sigil", name: "SigilOnly", logo: undefined }
-  const room: Room = { id: "r1", name: "Shared Room", owner: "u1", members: ["u1"], gods: ["p-logo", "p-sigil"], at: 1000 }
-  const q: Quest = { id: "q1", n: 1, project: "p-logo", room: "r1", title: "Ship feature", goal: "Ship it", state: "working", round: 1, at: 1000 }
+  const q: Quest = { id: "q1", n: 1, project: "p-logo", title: "Ship feature", goal: "Ship it", state: "working", round: 1, at: 1000 }
 
   // WorkspaceLogo: img when logoId present, sigil when absent
   const imgHtml = renderToStaticMarkup(createElement(WorkspaceLogo, { projectId: "p-logo", logoId, size: 40 }))
@@ -272,22 +270,10 @@ function walkFiles(dir: string): string[] {
   need(sigilHtml.includes('<svg class="sigil"'), "WorkspaceLogo without logoId must render the sigil")
   need(!sigilHtml.includes("<img"), "WorkspaceLogo without logoId must not render an <img>")
 
-  // QuestCardView in room shows workspace name + logo in small line; outside room it does not.
-  const roomCardHtml = renderToStaticMarkup(createElement(QuestCardView, {
-    q, tasks: [], project: projWithLogo, owner: true, full: true, room, tell: () => true, now: 2000,
-  }))
-  need(roomCardHtml.includes('class="quest-space"') && roomCardHtml.includes("Amber") && roomCardHtml.includes(`/logo/p-logo/${logoId}`),
-    "room QuestCardView must show workspace name and logo")
-
-  const directCardHtml = renderToStaticMarkup(createElement(QuestCardView, {
-    q: { ...q, room: undefined }, tasks: [], project: projWithLogo, owner: true, full: true, tell: () => true, now: 2000,
-  }))
-  need(!directCardHtml.includes('class="quest-space"'), "non-room QuestCardView must not show .quest-space")
-
-  // QuestPageView shows workspace logo in crumb (including when opened from a room).
+  // QuestPageView shows workspace logo in crumb.
   const qpHtml = renderToStaticMarkup(createElement(QuestPageView, {
-    q, tasks: [], project: projWithLogo, room, leaders: [], users: [], media: [],
-    backTo: "r/r1/board", backLabel: "Back", backShort: "Board", tell: () => true, now: 2000,
+    q, tasks: [], project: projWithLogo, leaders: [], users: [], media: [],
+    backTo: "w/p-logo/board", backLabel: "Back", backShort: "Board", tell: () => true, now: 2000,
   }))
   need(qpHtml.includes('class="gq-crumb"') && qpHtml.includes(`/logo/p-logo/${logoId}`), "QuestPageView crumb must include the quest workspace's logo")
 

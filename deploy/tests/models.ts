@@ -32,7 +32,7 @@ if (!root) {
 
 const { BALANCED } = await import("../../src/model-sets.ts")
 const { openNeeds } = await import("../../src/needs.ts")
-const rooms = await import("../../src/rooms.ts")
+const { member } = await import("../../src/member.ts")
 
 // 1. A model- notice never needs the owner (even if its text ends in '?'), so it never notifies.
 need(openNeeds({
@@ -41,19 +41,12 @@ need(openNeeds({
   messages: [{ id: "model-p1-0-abc", project: "p1", from: "god", text: "From your next message on I think with Foo?", at: Date.now() }],
 }).length === 0, "A model- message must not be an open need.")
 
-// 2. Guest projection of Quest never includes `own`.
-const guestScope = {
-  me: { id: "g1", owner: false, session: "s1" },
-  rooms: new Set(["r1"]),
-  gods: new Set(["p1"]),
-  members: new Set(["g1"]),
-  seen: { me: { id: "g1" }, gods: new Set<string>(), people: new Set<string>(), others: [] },
-}
-const guestQuest = rooms.guest(guestScope, "quest", {
-  id: "q1", n: 1, project: "p1", room: "r1", title: "T", goal: "G", state: "working", round: 1, at: Date.now(),
+// 2. What a member gets of a quest never includes `own`.
+const mine = member({ me: { id: "g1" }, gods: new Set(["p1"]), people: new Set() }, "quest", {
+  id: "q1", n: 1, project: "p1", title: "T", goal: "G", state: "working", round: 1, at: Date.now(),
   own: { party: "antigravity/gemini-4-neon:high" },
 }) as Record<string, unknown> | undefined
-need(guestQuest && !("own" in guestQuest), `Guest quest must never include own: ${JSON.stringify(guestQuest)}`)
+need(mine && !("own" in mine), `A member's quest must never include own: ${JSON.stringify(mine)}`)
 
 // 3. Live server test for `project` (BALANCED default + God model notice collapsing) and `quest.model` order (owner-only, validation, null, finished quest, guest isolation).
 let asked = new URLSearchParams()
@@ -144,13 +137,11 @@ try {
   need(secondNotice.text.startsWith("From your next message on I think with ") && secondNotice.text.endsWith("high."),
     `Unexpected notice text: ${secondNotice.text}`)
 
-  // Create room and invite guest.
-  owner.ws.send(JSON.stringify({ order: "room", name: "Hall", gods: [proj.id] }))
-  const room = await owner.until("room saved", m => m.kind === "room" && m.doc?.name === "Hall" && m.doc)
-  owner.ws.send(JSON.stringify({ order: "room.invite", id: room.id }))
-  const invUrl = await owner.until("invite url", m => m.invite?.url)
+  // Let somebody in, who then signs in.
+  owner.ws.send(JSON.stringify({ order: "people.add", project: proj.id, email: "guest@example.com" }))
+  await owner.until("person let in", m => m.kind === "project" && m.doc?.id === proj.id && m.doc.expected?.length)
 
-  const j1 = await stay(new URL(invUrl).pathname)
+  const j1 = await stay("/auth/login")
   const oauthCookie = cookieOf(j1, "ichor-login")
   asked = new URL(j1.headers.get("location")!).searchParams
   const cb = await stay(`/auth/callback?code=ok&state=${asked.get("state")}`, { headers: { cookie: oauthCookie } })
@@ -159,7 +150,7 @@ try {
 
   const guest = connectWs(guestCookie)
   const gHello = await guest.until("guest hello", m => m.hello && m)
-  need(!gHello.docs.message.some((m: any) => m.id?.startsWith("model-")), "Guest must never see workspace model- notices.")
+  need(gHello.docs.message.some((m: any) => m.id === secondNotice.id), "All who share a God see which model it thinks with.")
 
   // Seed a quest directly via SQLite? No, we can test quest.model validation and guest rejection directly!
   // Guest calling quest.model gets rejected as owner-only.
@@ -171,7 +162,7 @@ try {
   owner.ws.send(JSON.stringify({ order: "quest.model", id: "missing", tier: "god", model: "antigravity/gemini-4-neon:high" }))
   await owner.until("missing quest error", m => typeof m.wrong === "string")
 
-  // Restart with a seeded active quest in room to test quest.model set, null, invalid tier, and guest hiding `own`.
+  // Restart with a seeded active quest to test quest.model set, null, invalid tier, and guest hiding `own`.
   owner.ws.close()
   guest.ws.close()
   app.kill("SIGTERM")
@@ -179,7 +170,7 @@ try {
 
   const { Database } = await import("bun:sqlite")
   const db = new Database(`${appHome}/ichor.db`)
-  const qActive = { id: "q-active", n: 1, project: proj.id, room: room.id, title: "Active", goal: "Do work", state: "working", round: 1, at: Date.now() }
+  const qActive = { id: "q-active", n: 1, project: proj.id, title: "Active", goal: "Do work", state: "working", round: 1, at: Date.now() }
   const qDone = { id: "q-done", n: 2, project: proj.id, title: "Done", goal: "Finished", state: "delivered", round: 1, at: Date.now(), ended: Date.now() }
   db.run("INSERT INTO docs VALUES ('quest', ?, ?)", [qActive.id, JSON.stringify(qActive)])
   db.run("INSERT INTO docs VALUES ('quest', ?, ?)", [qDone.id, JSON.stringify(qDone)])

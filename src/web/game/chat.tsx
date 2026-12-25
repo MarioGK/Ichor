@@ -1,5 +1,5 @@
 /**
- * Game-HUD chat components for a God or room (v2).
+ * Game-HUD chat components for a God (v2).
  * Exports composable building blocks:
  *   GodHead, NeedsBar, AwaySummary, DayMark, Message, StateLine, QuestLine, QuestLineView,
  *   Working, Attachment, StreamRows, buildChatStream, useOffscreenGold
@@ -23,7 +23,8 @@ import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usua
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
-import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Run, SavedFile, Task, User } from "../../types.ts"
+import { isOwner } from "../../rights.ts"
+import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Run, SavedFile, Task, User } from "../../types.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
@@ -36,7 +37,7 @@ import { useWithMine } from "../mine.ts"
 import type { Target } from "../outbox.ts"
 import { useSaying, wasSaid } from "../saying.ts"
 import { isBehind, shortModel } from "../promises.tsx"
-import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "../reply.tsx"
+import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, isMine, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "../reply.tsx"
 import {
   createLookState,
   firstNew,
@@ -361,31 +362,43 @@ export type GoldItem = {
   message?: MessageDoc
 }
 
+/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
+const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
+  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
+/** When the one who looks last wrote. Both sign-ins of the owner are one person. */
+function lastOwnAt(messages: readonly MessageDoc[], meId: string | undefined, mine?: ReadonlySet<string>): number {
+  let at = 0
+  for (const m of messages) if (m.from !== "god" && !m.wake && (!m.by || m.by === meId || mine?.has(m.by)) && m.at > at) at = m.at
+  return at
+}
+/** The ids of the owner, when it is the owner who looks. */
+export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
+  isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
+const OWNER: ReadonlySet<string> = new Set(["owner"])
+
 export function collectGoldItems({
   messages,
   quests,
   projects,
   guest,
   meId,
+  mine = guest ? undefined : OWNER,
 }: {
   messages: readonly MessageDoc[]
   quests: readonly Quest[]
   projects: readonly Project[]
   guest: boolean
   meId?: string
+  mine?: ReadonlySet<string>
 }): GoldItem[] {
   const archivedIds = new Set(projects.filter(p => p.archived).map(p => p.id))
   const out: GoldItem[] = []
 
-  let lastMineAt = 0
-  for (const m of messages) {
-    const isMine = m.from !== "god" && (!m.by || m.by === meId)
-    if (isMine && m.at > lastMineAt) lastMineAt = m.at
-  }
+  const lastMineAt = lastOwnAt(messages, meId, mine)
 
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!
-    if (m.from === "god" && m.asks && !stateLineKind(m) && m.at >= lastMineAt) {
+    if (asksMe(m, meId, mine) && m.at >= lastMineAt) {
       out.push({
         id: `ask-${m.id}`,
         kind: "ask",
@@ -440,6 +453,7 @@ export function buildAwayStats({
   awaySince,
   guest,
   meId,
+  mine = guest ? undefined : OWNER,
 }: {
   messages: readonly MessageDoc[]
   quests: readonly Quest[]
@@ -447,6 +461,7 @@ export function buildAwayStats({
   awaySince?: number
   guest: boolean
   meId?: string
+  mine?: ReadonlySet<string>
 }): AwayStats | undefined {
   if (!awaySince || awaySince <= 0) return undefined
   const archivedIds = new Set(projects.filter(p => p.archived).map(p => p.id))
@@ -456,11 +471,8 @@ export function buildAwayStats({
     : quests.filter(q => needs(q) && !archivedIds.has(q.project) && (q.at >= awaySince || (q.events?.some(e => e.at >= awaySince) ?? false)))
   const runQuests = quests.filter(q => !archivedIds.has(q.project) && say(q, [], { guest }).group === "run")
 
-  let lastMineAt = 0
-  for (const m of messages) {
-    if (m.from !== "god" && (!m.by || m.by === meId) && m.at > lastMineAt) lastMineAt = m.at
-  }
-  const questions = messages.filter(m => m.from === "god" && m.asks && !stateLineKind(m) && m.at >= awaySince && m.at >= lastMineAt)
+  const lastMineAt = lastOwnAt(messages, meId, mine)
+  const questions = messages.filter(m => asksMe(m, meId, mine) && m.at >= awaySince && m.at >= lastMineAt)
 
   const totalNeeds = needQuests.length + questions.length
   if (liveQuests.length === 0 && totalNeeds === 0) return undefined
@@ -510,6 +522,7 @@ export function buildChatStream({
   awaySince,
   guest = false,
   meId,
+  mine = guest ? undefined : OWNER,
   focus,
   fresh = [],
   revealedQuests,
@@ -523,13 +536,14 @@ export function buildChatStream({
   awaySince?: number
   guest?: boolean
   meId?: string
+  mine?: ReadonlySet<string>
   focus?: string
   revealedQuests?: ReadonlySet<string>
 }): { stream: ChatStreamEntry[]; away?: AwayStats; gold: GoldItem[] } {
   const questById = new Map(quests.map(q => [q.id, q]))
-  const gold = collectGoldItems({ messages, quests, projects, guest, meId })
+  const gold = collectGoldItems({ messages, quests, projects, guest, meId, ...(!guest && { mine }) })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
-  const away = buildAwayStats({ messages, quests, projects, awaySince, guest, meId })
+  const away = buildAwayStats({ messages, quests, projects, awaySince, guest, meId, ...(!guest && { mine }) })
 
   const foldedByQuest = new Map<string, MessageDoc[]>()
   const latestLineByQuest = new Map<string, { message: MessageDoc; kind: StateLineKind }>()
@@ -647,7 +661,7 @@ export function buildChatStream({
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (m.from === "god" && !!m.asks && focus === m.id)
+      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -813,7 +827,6 @@ export type GodHeadMember = { id: string; name: string; here?: boolean; isMe?: b
 
 export type GodHeadProps = {
   project?: Project
-  room?: Room
   gods: Project[]
   members?: GodHeadMember[]
   quests: Quest[]
@@ -826,7 +839,7 @@ export type GodHeadProps = {
   glance?: GodGlance
   onBack: () => void
   onBoard: () => void
-  /** Opens the map of the workspace. A room has none. */
+  /** Opens the map of the workspace. */
   onMap?: () => void
   onSettings?: () => void
   onSelectStat?: (stat: Stat) => void
@@ -837,7 +850,6 @@ export type GodHeadProps = {
 
 export const GodHead = memo(function GodHead({
   project,
-  room,
   gods,
   members = [],
   quests,
@@ -857,8 +869,9 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
-  const title = room ? room.name : project?.name ?? "Ichor"
+  const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
+  const shared = members.length > 1
   const runningQuests = useMemo(() => quests.filter(q => busy(q) && !needs(q)), [quests])
   const resolvedGlance = useMemo<GodGlance | undefined>(() => {
     if (glance) return glance
@@ -878,10 +891,9 @@ export const GodHead = memo(function GodHead({
 
   // Single short human status line — never repeated by a second badge right next to it.
   const summaryLine = useMemo(() => {
-    if (archived) return room ? "Archived · running quests finish" : "Archived"
+    if (archived) return "Archived"
     if (thinking.length > 0) {
-      const p = thinking[0]!.project
-      return room ? `${p.name}’s God is reading` : "Reading your note"
+      return shared ? "The God is reading" : "Reading your note"
     }
     if (needsCount > 0 && runningCount > 0) return `${runningCount} running · ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
     if (needsCount > 0) return needsCount === 1 ? "1 needs you" : `${needsCount} need you`
@@ -890,12 +902,10 @@ export const GodHead = memo(function GodHead({
       for (const x of resolvedGlance?.running ?? []) if (x.eta && (!next || x.eta.at < next.at)) next = x.eta
       return next ? `${runningCount} running, next live in ${formatEtaBrief(next)}` : `${runningCount} running`
     }
-    if (room) {
-      const hereCount = members.filter(m => m.here).length
-      return hereCount > 0 ? `${hereCount} here` : gods.length > 1 ? `${gods.length} Gods` : "Ready"
-    }
+    const others = members.filter(m => m.here && !m.isMe)
+    if (others.length) return others.length === 1 ? `${others[0]!.name} is here too` : `${others.length} others are here`
     return "Ready"
-  }, [archived, thinking, room, needsCount, runningCount, resolvedGlance, members, gods.length])
+  }, [archived, thinking, shared, needsCount, runningCount, resolvedGlance, members])
 
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
@@ -970,7 +980,7 @@ export const GodHead = memo(function GodHead({
   }, [guest, project, gods, activeRun, resolvedGlance, runningQuests, tasks, usualMap, overrideNow, runningCount, needsCount, onSettings, onBoard])
 
   const logoId = project?.logo?.show?.id
-  const canOpenSheet = !guest || !!room
+  const canOpenSheet = !guest
   const godBeingLevel = useMemo(
     () => Math.min(5, Math.max(1, Math.floor(quests.filter(q => q.state === "delivered").length / 10) + 1)),
     [quests],
@@ -983,7 +993,7 @@ export const GodHead = memo(function GodHead({
         <button
           type="button"
           className="gchat-icon-btn gchat-back"
-          aria-label={guest ? "All rooms" : "All Gods"}
+          aria-label="All Gods"
           onClick={e => {
             feel("close", { el: e.currentTarget })
             onBack()
@@ -1010,11 +1020,10 @@ export const GodHead = memo(function GodHead({
               <WorkspaceLogo projectId={project.id} logoId={logoId} size={34} surface="plate" />
             ) : (
               <SigilFrame
-                kind={room ? "room" : "leader"}
-                being={room ? undefined : (project?.name ?? "ichor")}
-                beingState={room ? undefined : godBeingState}
-                level={room ? undefined : godBeingLevel}
-                sigil={room ? hashSigil(room.id) : undefined}
+                kind="leader"
+                being={project?.name ?? "ichor"}
+                beingState={godBeingState}
+                level={godBeingLevel}
                 tone={thinking.length > 0 ? "run" : headTone}
                 size={34}
                 active={thinking.length > 0 || runningCount > 0}
@@ -1033,7 +1042,7 @@ export const GodHead = memo(function GodHead({
           </span>
         </button>
 
-        {!guest && <ChatModels project={project} room={room} gods={gods} archived={archived} />}
+        {!guest && <ChatModels project={project} archived={archived} />}
 
         {!guest && devChips.length > 0 && (
           <div className="gchat-devbar" role="group" aria-label="God status numbers">
@@ -1087,12 +1096,12 @@ export const GodHead = memo(function GodHead({
             {needsCount > 0 && <b className="count">{needsCount}</b>}
           </button>
 
-          {actions ?? ((room || !guest) && onSettings && (
+          {actions ?? (!guest && onSettings && (
             <button
               type="button"
               className="gchat-icon-btn"
-              aria-label={room ? "Settings of the room" : "Settings of the workspace"}
-              title={room ? "Room" : "Workspace settings"}
+              aria-label="Settings of the workspace"
+              title="Workspace settings"
               onClick={e => {
                 feel("open", { el: e.currentTarget })
                 onSettings()
@@ -1131,14 +1140,8 @@ export const GodHead = memo(function GodHead({
               }}
             />
           )}
-          {room && (gods.length > 0 || members.length > 0) && (
-            <div className="gchat-members" aria-label="In this room">
-              {gods.map(p => (
-                <span key={p.id} className="gchat-member" data-god="true">
-                  <span className="gchat-member-dot" aria-hidden="true" />
-                  <span>{p.name}’s God</span>
-                </span>
-              ))}
+          {shared && (
+            <div className="gchat-members" aria-label="People">
               {members.map(m => (
                 <span key={m.id} className="gchat-member" data-here={m.here || undefined}>
                   <span className="gchat-member-dot" aria-hidden="true" />
@@ -1307,8 +1310,8 @@ export function Attachment({ id, media }: { id: string; media?: Media }) {
 // 6. MESSAGE — Smart long-wish folding, gold asks, small outcome signs
 // ==========================================================================
 
-function QuestAnchor({ q, room, guest, children, className }: { q: Quest; room?: Room; guest: boolean; children: ReactNode; className?: string }) {
-  return guest ? <span className={className}>{children}</span> : <a className={className} href={`#${questPath(q, room)}`}>{children}</a>
+function QuestAnchor({ q, guest, children, className }: { q: Quest; guest: boolean; children: ReactNode; className?: string }) {
+  return guest ? <span className={className}>{children}</span> : <a className={className} href={`#${questPath(q)}`}>{children}</a>
 }
 
 function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone; live?: boolean; pulse?: boolean } {
@@ -1337,14 +1340,12 @@ export function MessageOutcome({
   m,
   projects,
   quests,
-  room,
   guest,
   reading,
 }: {
   m: MessageDoc
   projects: readonly Project[]
   quests: readonly Quest[]
-  room?: Room
   guest: boolean
   reading?: boolean
 }) {
@@ -1360,7 +1361,7 @@ export function MessageOutcome({
   }
 
   const p = projects.find(x => x.id === m.project)
-  const run = m.room ? p?.halls?.[m.room] : p?.god
+  const run = [p?.god, p?.memberGod].find(r => r && !r.ended) ?? p?.god
   const isReading = reading || (!!run && !run.ended && (p?.reading?.includes(m.id) ?? false))
 
   if (m.note === "open") {
@@ -1405,10 +1406,10 @@ export function MessageOutcome({
     const also = (b.also ?? []).flatMap(a => { const o = quests.find(x => x.id === a.quest); return o ? [{ o, kind: a.kind }] : [] })
     return (
       <span className="gchat-signs">
-        <QuestAnchor q={q} room={room} guest={guest} className="gchat-sign">
+        <QuestAnchor q={q} guest={guest} className="gchat-sign">
           <span>{numLabel}</span>
         </QuestAnchor>
-        <QuestAnchor q={q} room={room} guest={guest} className="gchat-sign">
+        <QuestAnchor q={q} guest={guest} className="gchat-sign">
           <span
             className={`gchat-sign-dot${st.pulse ? " gchat-sign-pulse" : ""}`}
             style={{ color: st.tone === "you" ? "var(--gold)" : st.tone === "run" || st.live ? "var(--blood-bright)" : "currentColor" }}
@@ -1417,7 +1418,7 @@ export function MessageOutcome({
           <span>{st.text}</span>
         </QuestAnchor>
         {also.map(({ o, kind }) => (
-          <QuestAnchor key={o.id} q={o} room={room} guest={guest} className="gchat-sign">
+          <QuestAnchor key={o.id} q={o} guest={guest} className="gchat-sign">
             <span>{kind === "steer" ? "Improved" : kind === "same" ? "Has it" : "Quest"}{guest ? "" : ` #${o.n}`}</span>
           </QuestAnchor>
         ))}
@@ -1481,7 +1482,6 @@ export type MessageProps = {
   messages?: readonly MessageDoc[]
   meId?: string
   names?: string[]
-  room?: Room
   follows?: boolean
   guest?: boolean
   archived?: boolean
@@ -1506,7 +1506,6 @@ export const Message = memo(function Message({
   messages,
   meId,
   names = [],
-  room,
   follows = false,
   guest = false,
   archived = false,
@@ -1521,19 +1520,19 @@ export const Message = memo(function Message({
   onReplyAsk,
   onOpenReply,
 }: MessageProps) {
-  const inRoom = !!room
   const god = m.from === "god"
   const user = god ? undefined : users.find(u => u.id === m.by)
   const fromProject = projects.find(p => p.id === m.by)
-  const mine = !god && !fromProject && (!m.by || m.by === meId)
-  const ownProject = projects.find(p => p.id === m.project)
+  const mine = !fromProject && isMine(m, meId, users)
   const author = fromProject
     ? `The God of ${fromProject.name}`
     : god
-      ? (inRoom ? `The God of ${ownProject?.name ?? "a workspace"}` : "God")
+      ? "God"
       : user?.name ?? "Somebody"
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
   const isAsk = god && !!m.asks
+  const waitsForOwner = isAsk && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
+    && !messages?.some(o => o.at > m.at && o.from === "you" && users.find(u => u.id === o.by)?.role === "owner")
 
   const fold = useMemo(() => {
     if (m.suggest || !m.text) return { shouldFold: false, preview: "", extraLines: 0, extraWords: 0 }
@@ -1581,7 +1580,7 @@ export const Message = memo(function Message({
           media={media}
           messages={messages}
           meId={meId}
-          room={room}
+         
           guest={guest}
           onOpen={onOpenReply}
         />
@@ -1592,7 +1591,7 @@ export const Message = memo(function Message({
           <div className="gchat-ask-banner">
             <span className="gchat-ask-label">
               <Glyph name="you" size={12} />
-              <span>{needsAnswer ? "Asks for your answer" : "Question"}</span>
+              <span>{needsAnswer ? "Asks for your answer" : waitsForOwner ? "Waits for the owner" : "Question"}</span>
             </span>
             {needsAnswer && onReplyAsk && (
               <button
@@ -1638,7 +1637,7 @@ export const Message = memo(function Message({
                 projectId={m.project}
                 projects={projects as Project[]}
                 quests={quests as Quest[]}
-                room={room}
+               
                 guest={guest}
                 compactQuests={compactQuests}
               />
@@ -1664,7 +1663,7 @@ export const Message = memo(function Message({
         ))}
       </div>
 
-      {god && !guest && !inRoom && !archived && !!m.wishes?.length && chat && target && (
+      {god && !guest && !archived && !!m.wishes?.length && chat && target && (
         <FirstWishes wishes={m.wishes} chat={chat} target={target} person={meId} sentTexts={sentWishes} />
       )}
 
@@ -1672,26 +1671,26 @@ export const Message = memo(function Message({
         <p className="gchat-msg-meta">
           <time className="gchat-msg-time">{clock(m.at)}</time>
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} room={room} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
         </p>
       )}
 
       {!mine && !god && (m.note || m.became || m.state === "failed") && (
         <p className="gchat-msg-meta">
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} room={room} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
         </p>
       )}
 
       {god && quest && (
         <p className="gchat-msg-meta">
-          <QuestAnchor q={quest} room={room} guest={guest} className="gchat-sign">
+          <QuestAnchor q={quest} guest={guest} className="gchat-sign">
             <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
           </QuestAnchor>
         </p>
       )}
 
-      {god && !guest && !inRoom && <SavedLine saved={m.saved} />}
+      {god && !guest && <SavedLine saved={m.saved} />}
     </div>
   )
 })
@@ -1709,7 +1708,6 @@ export type StateLineProps = {
   titleOf?: (n: number) => string | undefined
   isLatest: boolean
   guest: boolean
-  room?: Room
   now?: number
 }
 
@@ -1722,7 +1720,6 @@ export const StateLine = memo(function StateLine({
   titleOf,
   isLatest,
   guest,
-  room,
   now,
 }: StateLineProps) {
   const twoLines = isLatest && kind === "done" && q?.state === "delivered" ? deliveryLinesOf(m) : undefined
@@ -1751,7 +1748,7 @@ export const StateLine = memo(function StateLine({
       ))
     : firstStoredLine(m) || (q ? (q.n !== undefined && !guest ? `Quest ${q.n}: ${q.title}` : q.title) : "Quest updated")
   const iconState = isLatest && q ? q.state : stateLineToQuestState[kind]
-  const href = q && !guest ? `#${questPath(q, room)}` : undefined
+  const href = q && !guest ? `#${questPath(q)}` : undefined
   return (
     <div className="gchat-sline" data-kind={kind} data-latest={isLatest || undefined}>
       <StateIcon state={iconState} size={14} />
@@ -1788,7 +1785,6 @@ export type QuestLineProps = {
   latestLine?: { message: MessageDoc; kind: StateLineKind }
   owner: boolean
   locked?: boolean
-  room?: Room
   hideBuilt?: boolean
   focusedMsgId?: string
   revealMsgId?: string
@@ -1814,7 +1810,6 @@ export const QuestLineView = memo(function QuestLineView({
   latestLine,
   owner,
   locked = false,
-  room,
   focusedMsgId,
   revealMsgId,
   agentHref,
@@ -1889,7 +1884,7 @@ export const QuestLineView = memo(function QuestLineView({
     [owner, isLiveRow, isGoldCard, resolvedGlance?.eta],
   )
 
-  const href = `#${questPath(q, room)}`
+  const href = `#${questPath(q)}`
   const handleRowOpen = onOpen
     ? (e: React.MouseEvent<HTMLAnchorElement>) => {
         e.preventDefault()
@@ -2262,7 +2257,6 @@ export const QuestLineView = memo(function QuestLineView({
 /** Live-connected QuestLine wrapper matching old QuestCard ergonomics. */
 export const QuestLine = memo(function QuestLine({
   q,
-  room,
   hideBuilt,
   project: projectProp,
   usualMap: usualProp,
@@ -2279,7 +2273,6 @@ export const QuestLine = memo(function QuestLine({
 }: {
   guest?: boolean
   q: Quest
-  room?: Room
   hideBuilt?: boolean
   project?: Project
   usualMap?: Usual
@@ -2330,7 +2323,7 @@ export const QuestLine = memo(function QuestLine({
       latestLine={latestLine}
       owner={owner}
       locked={locked}
-      room={room}
+     
       hideBuilt={hideBuilt}
       focusedMsgId={focusedMsgId}
       revealMsgId={revealMsgId}
@@ -2339,7 +2332,7 @@ export const QuestLine = memo(function QuestLine({
       onOpen={onOpen}
       linkOf={n => {
         const made = live.quest.find(x => x.project === q.project && x.n === n)
-        return made && `#${questPath(made, room)}`
+        return made && `#${questPath(made)}`
       }}
     />
   )
@@ -2351,11 +2344,11 @@ export const QuestLine = memo(function QuestLine({
 
 const NO_QUESTS: Quest[] = [], NO_MEDIA: Media[] = [], NO_MESSAGES: MessageDoc[] = []
 /** The God's answer while it is written. It looks like the finished message, which takes its place. */
-const Speaking = memo(function Speaking({ project, room, users, projects, meId }: { project?: string; room?: Room; users: User[]; projects: Project[]; meId?: string }) {
-  const said = useSaying().filter(s => room ? s.room === room.id : !s.room && s.project === project)
+const Speaking = memo(function Speaking({ project, users, projects, meId }: { project?: string; users: User[]; projects: Project[]; meId?: string }) {
+  const said = useSaying().filter(s => s.project === project)
   return said.map(s => (
     <div key={s.key} className="gchat-item gchat-item-msg gchat-speaking" aria-live="off" aria-busy="true">
-      <Message m={{ id: s.key, project: s.project, room: s.room, from: "god", text: s.text, at: s.at }} users={users} projects={projects} quests={NO_QUESTS} media={NO_MEDIA} messages={NO_MESSAGES} meId={meId} room={room} guest defaultExpanded />
+      <Message m={{ id: s.key, project: s.project, from: "god", text: s.text, at: s.at }} users={users} projects={projects} quests={NO_QUESTS} media={NO_MEDIA} messages={NO_MESSAGES} meId={meId} guest defaultExpanded />
     </div>
   ))
 })
@@ -2363,7 +2356,6 @@ const Speaking = memo(function Speaking({ project, room, users, projects, meId }
 export type WorkingProps = {
   thinking: { project: Project; run: Run }[]
   typing?: string[]
-  room?: Room
   guest?: boolean
   /** Optional internal Ichor agent page resolver (Quest 15). Never links to T3 Code. */
   agentHref?: (run: Run) => string | undefined
@@ -2373,7 +2365,6 @@ export type WorkingProps = {
 export const Working = memo(function Working({
   thinking,
   typing = [],
-  room,
   guest = false,
   agentHref,
   now: overrideNow,
@@ -2394,7 +2385,7 @@ export const Working = memo(function Working({
               <i /><i /><i />
             </span>
             <span className="gchat-working-text">
-              {room ? `${p.name}’s God` : "God"}
+              God
               {noteCount > 0 ? ` · ${noteCount} ${noteCount === 1 ? "note" : "notes"}` : " · working"}
               {devMeta && <span className="gchat-working-meta">{devMeta}</span>}
             </span>
@@ -2459,7 +2450,8 @@ const JUMP_TIMEOUT_MS = 10_000
 // One active/suspended visit across mounts (survives visiting a quest page and returning within 5 min).
 let activeVisit: ActiveVisit | undefined
 
-const turnOf = (p: Project, room?: Room) => (room ? p.halls?.[room.id] : p.god)
+/** The turn of the God that is under way: with the owner, or with members. */
+const turnOf = (p: Project) => [p.god, p.memberGod].find(r => r && !r.ended)
 const savedScroll = new Map<string, { top: number; stuck: boolean }>()
 
 const relTop = (b: HTMLElement, el: HTMLElement) =>
@@ -2801,7 +2793,7 @@ function Scroll({
   )
 }
 
-export function Chat({ project, room, focus }: { project?: Project; room?: Room; focus?: string }) {
+export function Chat({ project, focus }: { project?: Project; focus?: string }) {
   const live = useLive()
   const route = useRoute()
   const allTasks = useAllTasks()
@@ -2855,7 +2847,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const activeJumpRef = useRef(activeJump)
   const jumpHoldRef = useRef(Boolean(focus))
   const lastJumpSeqForHold = useRef(focus ? 1 : 0)
-  const archiveHoldRef = useRef(!!(room ? room.archived : project?.archived))
+  const archiveHoldRef = useRef(!!project?.archived)
   const pendingPlaceSeqRef = useRef(0)
   const placedSeqRef = useRef(0)
   const currentlyIntersectingRef = useRef(new Set<string>())
@@ -2881,21 +2873,17 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     jumpHoldRef.current = true
   }
 
-  const archived = !!(room ? room.archived : project?.archived)
+  const archived = !!project?.archived
   if (archived) archiveHoldRef.current = true
-  const gods = room
-    ? room.gods.map(id => live.project.find(p => p.id === id && !p.archived)).filter((p): p is Project => !!p)
-    : project
-      ? [project]
-      : []
-  const memberIds = room ? [...new Set([room.owner, ...room.members])] : []
-  const roomId = room?.id
+  const gods = project ? [project] : []
+  const owners = ownerIds(live.me, live.user)
+  // Who shares this chat: the owner once, and the members.
+  const memberIds = project?.members?.length ? [[...live.user].find(u => u.role === "owner" && (u.id === live.me?.id || live.here[project.id]?.users.includes(u.id)))?.id ?? "owner", ...project.members] : []
   const projectId = project?.id
-  const roomGodsKey = room ? room.gods.join(",") : ""
   const awaySince = live.me?.seen
   const freshLines = useMemo(
-    () => [...((room ? room.fresh : project?.fresh) ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
-    [room?.fresh, project?.fresh],
+    () => [...(project?.fresh ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
+    [project?.fresh],
   )
   const latestFresh = freshLines.at(-1)
   const latestFreshId = latestFresh?.id ?? ""
@@ -2909,14 +2897,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
   const shownMessages = useWithMine(live)
   const { messages, openNotes, quests, full, stream, gold, hiddenBefore, localBefore } = useMemo(() => {
-    const msgs = shownMessages.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
-    const qs = live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId))
-    const projects = room ? room.gods : [projectId!]
-    const fullIds = guest
-      ? roomId && !live.first[roomId] && live.message.filter(m => m.room === roomId).length >= 300
-        ? [roomId]
-        : []
-      : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
+    const msgs = shownMessages.filter(m => m.project === projectId)
+    const qs = live.quest.filter(q => q.project === projectId)
+    const fullIds = !live.first[projectId!] && msgs.length >= 300 ? [projectId!] : []
     const since = fullIds.length && msgs.length ? Math.min(...msgs.map(m => m.at)) : 0
 
     const lastAt = new Map<string, number>()
@@ -2949,6 +2932,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       awaySince: awayDismissed ? undefined : awaySince,
       guest,
       meId: live.me?.id,
+      mine: owners,
       focus: activeJump?.messageId,
       revealedQuests,
     })
@@ -2967,10 +2951,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     live.quest,
     live.project,
     live.first,
-    roomId,
     projectId,
     guest,
-    roomGodsKey,
+    owners?.size,
     awayDismissed,
     awaySince,
     live.me?.id,
@@ -2983,33 +2966,30 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
   const named = useMemo(
-    () => (room ? [...gods.map(p => p.name), ...memberIds.map(id => live.user.find(u => u.id === id)?.name).filter((n): n is string => !!n)] : []),
-    [room, live.project, live.user],
+    () => memberIds.flatMap(id => live.user.find(u => u.id === id)?.name ?? []),
+    [project?.members, live.user, live.here],
   )
   const names = named.filter(n => n !== live.me?.name)
   const thinking = gods.flatMap(p => {
-    const run = turnOf(p, room)
-    return run && !run.ended ? [{ project: p, run }] : []
+    const run = turnOf(p)
+    return run ? [{ project: p, run }] : []
   })
-  const here = room ? live.here[room.id] : undefined
+  const here = project ? live.here[project.id] : undefined
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
   const waitingQuests = guest || project?.archived ? 0 : quests.filter(q => needs(q) && !live.project.find(p => p.id === q.project)?.archived).length
   const waiting = guest || archived ? 0 : Math.max(waitingQuests, gold.length)
-  const target = useCallback((text: string): Target =>
-    room
-      ? { room: room.id, project: (gods.find(p => text.toLowerCase().includes(`@${p.name.toLowerCase()}`)) ?? gods[0])?.id ?? room.gods[0] }
-      : { project: project!.id }, [room, gods, project])
-  const chat = room ? `r:${room.id}` : project!.id
+  const target = useCallback((): Target => ({ project: project!.id }), [project?.id])
+  const chat = project!.id
   const sentWishes = useMemo(() => {
-    if (guest || room || archived) return undefined
+    if (guest || archived) return undefined
     const s = new Set<string>()
     for (const m of messages) if (m.from === "you" && m.text) s.add(m.text.trim())
     return s
-  }, [guest, room, archived, messages])
-  const chatKey = room ? `r:${room.id}` : `w:${project!.id}`
-  const scopeKey = roomId ?? projectId!
+  }, [guest, archived, messages])
+  const chatKey = `w:${project!.id}`
+  const scopeKey = projectId!
   const typed = useRef(0)
-  const title = room ? room.name : project!.name
+  const title = project!.name
 
   const { heldKey, clearHold } = useTouchHold({ streamRef: streamInnerRef, scrollRef, chatKey })
 
@@ -3092,7 +3072,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     lookTimerRef.current = undefined
     if (act.send !== undefined) {
       if (archivedRef.current) return
-      const ok = order("look", roomId ? { room: roomId, at: act.send } : { project: projectId!, at: act.send })
+      const ok = order("look", { project: projectId!, at: act.send })
       if (!ok) lookStateRef.current = lookFailed(lookStateRef.current)
     } else if (act.waitMs !== undefined) {
       lookTimerRef.current = setTimeout(() => {
@@ -3101,7 +3081,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         applyLookAction(flushLook(lookStateRef.current, Date.now(), false))
       }, Math.max(0, act.waitMs))
     }
-  }, [roomId, projectId])
+  }, [projectId])
 
   const requestLook = useCallback((at: number | undefined, immediate = false) => {
     if (archivedRef.current || at === undefined) return
@@ -3262,7 +3242,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     cancelInFlightUnread()
     if (activeVisit?.visit.chatKey === chatKey) {
       const nextRoute = parseRoute(location.hash)
-      const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === (roomId ? "r" : "w") && nextRoute.id === (roomId ?? projectId)
+      const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === "w" && nextRoute.id === projectId
       if (toQuest) {
         const suspended = leaveVisit(activeVisit.visit, "quest", Date.now())
         activeVisit = suspended ? { ...activeVisit, visit: suspended } : undefined
@@ -3272,7 +3252,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         savedScroll.delete(chatKey)
       }
     }
-  }, [chatKey, guest, roomId, projectId, flushLookNow, cancelInFlightUnread])
+  }, [chatKey, guest, projectId, flushLookNow, cancelInFlightUnread])
 
   // Visit start / wake-up decision: wait for live.state === "open" (and fresh hello after hidden disconnect).
   useLayoutEffect(() => {
@@ -3344,7 +3324,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       setPlacingUnread(true)
       if (!inFlightUnread.current) {
         const before = messages.length ? oldestLoadedAt : Date.now() + 1
-        const sent = order("older", roomId ? { room: roomId, before, since: markVal } : { project: projectId!, before, since: markVal })
+        const sent = order("older", { project: projectId!, before, since: markVal })
         if (!sent) {
           unreadOlderDoneRef.current = true
           setPlacingUnread(false)
@@ -3386,7 +3366,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     live.user,
     chatKey,
     scopeKey,
-    roomId,
     projectId,
     activeJump,
     seenEntries,
@@ -3505,13 +3484,13 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     return m
   }, [guest, quests, live.quest, allTasks])
 
-  const roomMembers: GodHeadMember[] = useMemo(
+  const people: GodHeadMember[] = useMemo(
     () =>
       memberIds.map(id => ({
         id,
         name: nameOf(id) ?? "Somebody",
         here: here?.users.includes(id),
-        isMe: id === live.me?.id,
+        isMe: id === live.me?.id || !!owners?.has(id),
       })),
     [memberIds, here?.users, live.me?.id, live.user],
   )
@@ -3568,7 +3547,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     }
     if (it.kind === "line") {
       const q = it.quest
-      const who = q ? (!guest && q.n !== undefined ? `Quest ${q.n}` : "Quest") : messageAuthor(it.message, { users: live.user, projects: live.project, meId: live.me?.id, room })
+      const who = q ? (!guest && q.n !== undefined ? `Quest ${q.n}` : "Quest") : messageAuthor(it.message, { users: live.user, projects: live.project, meId: live.me?.id })
       const preview = replySnippet(it.message.text || q?.title || "", 80)
       const label = q ? `${who}: ${q.title}` : who
       return {
@@ -3583,30 +3562,30 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     const m = it.message
     const god = m.from === "god"
     const fromProj = m.by ? projectById.get(m.by) : undefined
-    const isMine = !god && !fromProj && (!m.by || m.by === live.me?.id)
-    const who = messageAuthor(m, { users: live.user, projects: live.project, meId: live.me?.id, room })
+    const own = !fromProj && isMine(m, live.me?.id, live.user)
+    const who = messageAuthor(m, { users: live.user, projects: live.project, meId: live.me?.id })
     const preview = m.text.trim()
       ? replySnippet(m.text, 80)
       : (m.media?.length ? (live.media.find(x => x.id === m.media![0])?.name || (m.media.length === 1 ? "1 attached file" : `${m.media.length} attached files`)) : "")
     return {
       who,
       preview,
-      isMine,
+      isMine: own,
       itemLabel: preview ? `${who}: ${preview}` : who,
-      replyLabel: isMine ? "Reply to your message" : `Reply to ${who}`,
-      copyLabel: isMine ? "Copy your message" : `Copy message from ${who}`,
+      replyLabel: own ? "Reply to your message" : `Reply to ${who}`,
+      copyLabel: own ? "Copy your message" : `Copy message from ${who}`,
     }
-  }, [guest, live.user, live.project, live.media, live.me?.id, projectById, room])
+  }, [guest, live.user, live.project, live.media, live.me?.id, projectById])
 
   const startReply = useCallback((it: ActionableEntry) => {
     if (archived) return
     clearHold()
     const draft = it.kind === "quest"
       ? draftReplyForQuest(it.quest, { guest })
-      : draftReplyForMessage(it.message, { users: live.user, projects: live.project, media: live.media, meId: live.me?.id, room })
+      : draftReplyForMessage(it.message, { users: live.user, projects: live.project, media: live.media, meId: live.me?.id })
     setReply(chat, draft)
     focusChatComposer(chat)
-  }, [archived, chat, clearHold, guest, live.user, live.project, live.media, live.me?.id, room])
+  }, [archived, chat, clearHold, guest, live.user, live.project, live.media, live.me?.id])
 
   const doCopy = useCallback(async (it: ActionableEntry) => {
     clearHold()
@@ -3795,7 +3774,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       const before = messages.length ? Math.min(...messages.map(m => m.at)) : Date.now() + 1
       fetchedSeq.current = activeJump.seq
       cancelInFlight()
-      const sent = order("older", roomId ? { room: roomId, before, since: sinceArg } : { project: projectId!, before, since: sinceArg })
+      const sent = order("older", { project: projectId!, before, since: sinceArg })
       if (!sent) {
         setActiveJump(undefined)
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
@@ -3828,7 +3807,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       const before = messages.length ? Math.min(...messages.map(m => m.at)) : Date.now() + 1
       fetchedSeq.current = activeJump.seq
       cancelInFlight()
-      const sent = order("older", roomId ? { room: roomId, before, to: activeJump.messageId } : { project: projectId!, before, to: activeJump.messageId })
+      const sent = order("older", { project: projectId!, before, to: activeJump.messageId })
       if (!sent) {
         setActiveJump(undefined)
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
@@ -3843,7 +3822,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
       }, JUMP_TIMEOUT_MS)
     }
-  }, [activeJump, streamHasTarget, live.state, live.first, scopeKey, roomId, projectId, quests, messages, cancelInFlight, showJumpNotice])
+  }, [activeJump, streamHasTarget, live.state, live.first, scopeKey, projectId, quests, messages, cancelInFlight, showJumpNotice])
 
   // After `older` answered and flushed, if the target is still absent from the stream, report that it is gone.
   useEffect(() => {
@@ -3902,7 +3881,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         key: "b",
         label: "Open quest board",
         group: "Chat",
-        run: () => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/board`),
+        run: () => go(`w/${project!.id}/board`),
       },
     ],
     true,
@@ -3911,8 +3890,8 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
   const askOlder = () => {
     for (const id of full) {
       order("older", {
-        ...(guest ? { room: id } : { project: id }),
-        before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)),
+        project: id,
+        before: Math.min(...live.message.filter(m => m.project === id).map(m => m.at)),
       })
     }
   }
@@ -3987,7 +3966,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
               {tools}
               <QuestLine
                 q={it.quest}
-                room={room}
+               
                 hideBuilt={it.hideBuilt}
                 project={p}
                 usualMap={usualByProject.get(it.quest.project)}
@@ -4025,7 +4004,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
                 titleOf={tMap ? n => tMap.get(n) : undefined}
                 isLatest={it.isLatest}
                 guest={guest}
-                room={room}
+               
               />
             </div>
           </Fragment>
@@ -4050,7 +4029,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
               messages={messages}
               meId={live.me?.id}
               names={named}
-              room={room}
+             
               follows={it.follows && !newRule}
               guest={guest}
               archived={archived}
@@ -4085,7 +4064,6 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       tasksByQuest,
       flashed,
       activeJump?.messageId,
-      room,
       guest,
       live.user,
       live.project,
@@ -4107,9 +4085,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     <main className="chatpane gchat">
       <GodHead
         project={project}
-        room={room}
+       
         gods={gods}
-        members={roomMembers}
+        members={people}
         quests={quests}
         tasks={allTasks}
         usualMap={project ? usualByProject.get(project.id) : undefined}
@@ -4118,16 +4096,16 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         guest={guest}
         archived={archived}
         onBack={() => go("menu")}
-        onBoard={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/board`)}
-        onMap={project && !room && !guest ? () => go(`w/${project.id}`) : undefined}
-        onSettings={room || !guest ? () => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`) : undefined}
-        actions={<FreshHeadActions project={project} room={room} guest={guest} archived={archived} openNotes={openNotes} />}
+        onBoard={() => go(`w/${project!.id}/board`)}
+        onMap={project && !guest ? () => go(`w/${project.id}`) : undefined}
+        onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
+        actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={openNotes} />}
       />
 
       <OffscreenNeedsBar scrollRef={scrollRef} items={gold} onJump={item => jumpTo(item.targetId, item.targetType)} />
 
       <Scroll
-        key={room?.id ?? project!.id}
+        key={project!.id}
         scrollRef={scrollRef}
         innerRef={streamInnerRef}
         chatKey={chatKey}
@@ -4173,22 +4151,18 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       >
         {!stream.length && (
           <div className="gchat-hello">
-            <SigilFrame src={mark} kind={room ? "room" : "workspace"} tone="run" size={56} />
+            <SigilFrame src={mark} kind="workspace" tone="run" size={56} />
             <h2>{title}</h2>
             <p>
-              {room
-                ? gods.length > 1
-                  ? "Write to the people here, or name a God with @ to ask it for something."
-                  : "Write here. Everybody in the room reads it, and the God listens."
-                : "I am the God of this workspace. Tell me what you need, and I make quests of it."}
+              {memberIds.length ? "Everybody who shares this God writes here. Say what you need, and I make quests of it." : "I am the God of this workspace. Tell me what you need, and I make quests of it."}
             </p>
           </div>
         )}
 
         <StreamRows entries={stream} renderEntry={renderEntry} />
 
-        <Speaking project={project?.id} room={room} users={live.user} projects={live.project} meId={live.me?.id} />
-        <Working thinking={thinking} typing={typing} room={room} guest={guest} />
+        <Speaking project={project?.id} users={live.user} projects={live.project} meId={live.me?.id} />
+        <Working thinking={thinking} typing={typing} guest={guest} />
       </Scroll>
 
       {archived ? (
@@ -4196,14 +4170,12 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
           <Outbox chat={chat} open={live.state === "open"} />
           <div className="archived-bar" role="status">
             <p>
-              {room
-                ? "This room is archived. Nobody can write here. Quests that were under way go on."
-                : "This workspace is archived. Nothing runs."}
+              This workspace is archived. Nothing runs.
             </p>
-            {!guest && (
+            {owners && (
               <Button
                 kind="main"
-                onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}
+                onClick={() => order("project", { id: project!.id, archived: false })}
               >
                 Bring it back
               </Button>
@@ -4217,13 +4189,13 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
           names={names}
           speech={live.speech}
           open={live.state === "open"}
-          placeholder={!room ? `Write to ${title}` : gods.length > 1 ? `@${gods[0]!.name} asks its God` : "Write here"}
+          placeholder={`Write to ${title}`}
           onTyping={
-            room
+            memberIds.length
               ? () => {
                   if (Date.now() - typed.current > 2000 && live.state === "open") {
                     typed.current = Date.now()
-                    order("typing", { room: room.id })
+                    order("typing", { project: project!.id })
                   }
                 }
               : undefined

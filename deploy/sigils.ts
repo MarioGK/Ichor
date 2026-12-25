@@ -39,7 +39,6 @@ const byNum = (n: string) => entries.find(e => e.num === n)!.href
 const frameSamples: { label: string; kind: FrameKind; href: string; dashed?: boolean }[] = [
   { label: "Leader (shield)", kind: "leader", href: byNum("01") },
   { label: "Workspace (hexagon)", kind: "workspace", href: byNum("07") },
-  { label: "Room (arch)", kind: "room", href: byNum("04") },
   { label: "Person (circle)", kind: "person", href: byNum("15") },
   { label: "Vacant (dashed shield)", kind: "leader", href: byNum("00"), dashed: true },
 ]

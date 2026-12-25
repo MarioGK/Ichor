@@ -254,18 +254,6 @@ const server = await startIchor({
         at: Date.now() - 120_000,
       },
     },
-    {
-      kind: "room",
-      id: "r-hall",
-      doc: {
-        id: "r-hall",
-        name: "Guild Hall",
-        owner: "owner",
-        members: ["owner"],
-        gods: ["p-lantern"],
-        at: Date.now() - 30_000,
-      },
-    },
   ],
 })
 

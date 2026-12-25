@@ -177,8 +177,6 @@ need(linesOwner[1]!.includes("bun test auth.test.ts") && linesOwner[1]!.includes
 need(linesOwner[2] === "https://beta.ichor.example/quests/32", `Path look must become live https link: ${linesOwner[2]}`)
 const msgNoLook = deliveryMessage({ ...qDone, look: undefined }, [builder], { live: project.live })
 need(msgNoLook.split("\n").length === 2, `Missing look must omit line 3: ${JSON.stringify(msgNoLook)}`)
-const msgGuest = deliveryMessage({ ...qDone, room: "r1" }, [builder], { live: project.live, guest: true })
-need(!msgGuest.includes("bun test") && msgGuest.includes("1 of 1 proven"), `Room delivery must hide commands: ${msgGuest}`)
 
 // 10. Plans must not name commands that change HOME (then mise does not find bun).
 need(/HOME/.test(allPrompts.leader) && /mise/i.test(allPrompts.leader) && /bun/i.test(allPrompts.leader),
