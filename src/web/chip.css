@@ -70,6 +70,7 @@
 }
 
 .tray.chip-tray > li.chip[data-kind="pdf"],
+.tray.chip-tray > li.chip[data-state="packing"],
 .tray.chip-tray > li.chip[data-state="uploading"] {
   border-left-color: var(--blood);
 }
@@ -336,6 +337,45 @@ button.chip-retry:focus-visible {
   transition: width 0.16s linear;
 }
 
+.chip-bar[data-indeterminate="true"] {
+  overflow: hidden;
+}
+
+.chip-bar[data-indeterminate="true"] > i {
+  width: 42%;
+  transform: translateX(-100%);
+  animation: chip-pack 1.2s ease-in-out infinite;
+}
+
+@keyframes chip-pack {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip-bar[data-indeterminate="true"] > i {
+    width: 100%;
+    transform: none;
+    animation: none;
+  }
+}
+
+.say .note {
+  display: grid;
+  gap: 2px;
+  max-height: min(96px, 18dvh);
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--dim);
+  scrollbar-width: thin;
+}
+
+.say .note-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Keep the tray comfortable even when an on-screen keyboard leaves little viewport height. */
 @media (max-height: 480px) {
   .say {
@@ -357,5 +397,9 @@ button.chip-retry:focus-visible {
   .chip-odd,
   .chip-foot-error {
     padding: 4px 7px;
+  }
+
+  .say .note {
+    max-height: 44px;
   }
 }

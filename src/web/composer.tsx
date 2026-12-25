@@ -1,13 +1,14 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { hide } from "../secret.ts"
+import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { fromOutboxFiles, inspectHead, parseTrayFiles, parseUploadResponse, planIncoming, serializeTrayFiles, toStoredFiles, Tray, type TrayFile } from "./chip.tsx"
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { Icon } from "./ui.tsx"
 
-type Box = { text: string; files: TrayFile[]; re?: DraftReply; queued: boolean; note: string }
+type Box = { text: string; files: TrayFile[]; re?: DraftReply; queued: boolean; notes: string[] }
 export type { DraftReply, Target }
 
 // One box for each chat. It lives outside of the page, so uploads go on when somebody looks elsewhere.
@@ -23,7 +24,7 @@ function box(chat: string): Box {
     try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]"), makeId) } catch {}
     try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
     try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${chat}`) ?? "null")) } catch {}
-    boxes.set(chat, b = { text, files, re, queued: false, note: "" })
+    boxes.set(chat, b = { text, files, re, queued: false, notes: [] })
   }
   return b
 }
@@ -57,6 +58,10 @@ export function focusComposer(chat: string): boolean {
 let recording = false
 holds.add(() => recording || [...boxes.values()].some(b => b.files.some(f => !f.id && !f.error)))
 const patch = (chat: string, key: string, x: Partial<TrayFile>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
+const addNotes = (chat: string, incoming: string[]) => {
+  const cur = box(chat).notes, next = mergeNotes(cur, incoming)
+  if (next !== cur) change(chat, { notes: next })
+}
 
 function sendFile(chat: string, key: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void) {
   const x = new XMLHttpRequest()
@@ -79,11 +84,9 @@ function sendFile(chat: string, key: string, target: Target, file: Blob, name: s
   x.send(file)
 }
 
-/** Sends one file. First 4 KB decide any local preview; the server answer decides final kind, odd and macros. */
-function upload(chat: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void, rawName = name, stem = "file") {
-  const key = makeId(), type = file.type || "application/octet-stream"
+function startUpload(chat: string, key: string, target: Target, file: Blob, rawName: string, stem: string, heard?: (text?: string) => void) {
   let cancelled = false
-  change(chat, { files: [...box(chat).files, { key, name, type, size: file.size, part: 0, file, target, heard, stop: () => { cancelled = true } }] })
+  patch(chat, key, { stop: () => { cancelled = true } })
   void inspectHead(file, rawName, stem).then(info => {
     if (cancelled || !box(chat).files.some(f => f.key === key)) { if (info.preview) URL.revokeObjectURL(info.preview); return }
     patch(chat, key, info)
@@ -95,23 +98,51 @@ function upload(chat: string, target: Target, file: Blob, name: string, heard?: 
   })
 }
 
+/** Sends one file. First 4 KB decide any local preview; the server answer decides final kind, odd and macros. */
+function upload(chat: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void, rawName = name, stem = "file") {
+  const key = makeId(), type = file.type || "application/octet-stream"
+  change(chat, { files: [...box(chat).files, { key, name, type, size: file.size, part: 0, file, target, heard }] })
+  startUpload(chat, key, target, file, rawName, stem, heard)
+}
+
 function retry(chat: string, f: TrayFile) {
   const cur = box(chat).files.find(x => x.key === f.key)
   if (!cur || !cur.file || !cur.target || cur.id) return
-  change(chat, { note: "" })
+  change(chat, { notes: [] })
   sendFile(chat, cur.key, cur.target, cur.file, cur.name, cur.heard)
 }
 
 function drop(chat: string, f: TrayFile) {
   f.stop?.()
   if (f.preview) URL.revokeObjectURL(f.preview)
-  change(chat, { files: box(chat).files.filter(x => x.key !== f.key) })
+  change(chat, { files: box(chat).files.filter(x => x.key !== f.key), queued: false })
 }
 
 function take(chat: string, target: Target, incoming: Iterable<File>, fallbackStem: string) {
   const plan = planIncoming(box(chat).files.length, incoming, fallbackStem)
-  change(chat, { note: plan.note })
+  if (plan.note) addNotes(chat, [plan.note])
   for (const item of plan.accepted) upload(chat, target, item.file, item.name, undefined, item.rawName, item.stem)
+}
+
+function folderHooks(chat: string, target: Target): FolderHooks {
+  return {
+    count: () => box(chat).files.length,
+    addPacking(name, onStop) {
+      const key = makeId()
+      change(chat, { files: [...box(chat).files, { key, name, type: "application/zip", size: 0, kind: "zip", part: 0, packing: true, target, stop: onStop }] })
+      return key
+    },
+    finishPacking(key, zip) {
+      if (!box(chat).files.some(f => f.key === key)) return
+      patch(chat, key, { name: zip.name, type: zip.type || "application/zip", size: zip.size, kind: "zip", part: 0, packing: false, file: zip, target })
+      startUpload(chat, key, target, zip, zip.name, "folder")
+    },
+    dropPacking(key, cancelQueued) {
+      change(chat, { files: box(chat).files.filter(x => x.key !== key), ...(cancelQueued ? { queued: false } : {}) })
+    },
+    takeLoose: (files, stem) => take(chat, target, files, stem),
+    addNotes: notes => addNotes(chat, notes),
+  }
 }
 
 export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; onEdit?: (m: OutboxItem) => void }) {
@@ -162,19 +193,24 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
   const b = useSyncExternalStore(subscribe, () => box(chat))
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
+  const targetRef = useRef(target)
+  targetRef.current = target
   const [dragging, setDragging] = useState(false)
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const live = useLive()
 
   const add = (files: Iterable<File>, stem = "file") => {
-    take(chat, target(box(chat).text), files, stem)
+    take(chat, targetRef.current(box(chat).text), files, stem)
     field.current?.focus()
   }
   const send = () => {
     const now = box(chat), text = now.text.trim()
     if (!text && !now.files.length) return
-    if (now.files.some(f => f.error)) return change(chat, { queued: false, note: "Try again or remove the file that failed, then send." })
+    if (now.files.some(f => f.error)) {
+      addNotes(chat, ["Try again or remove the file that failed, then send."])
+      return change(chat, { queued: false })
+    }
     if (now.files.some(f => !f.id)) return change(chat, { queued: true })
     const res = enqueue({
       person: live.me?.id,
@@ -184,23 +220,26 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       files: toStoredFiles(now.files),
       re: now.re,
     })
-    if (!res.ok) return change(chat, { queued: false, note: res.note })
+    if (!res.ok) {
+      addNotes(chat, [res.note])
+      return change(chat, { queued: false })
+    }
     // The previews of the browser end here; a file that comes back shows from the server.
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)
-    change(chat, { text: "", files: [], re: undefined, queued: false, note: "" })
+    change(chat, { text: "", files: [], re: undefined, queued: false, notes: [] })
   }
   sends.set(chat, send)
 
   const editQueued = (m: OutboxItem) => {
     const cur = box(chat)
     if (cur.text.trim() || cur.files.length) {
-      change(chat, { note: "Clear what you are writing first to edit that message." })
+      addNotes(chat, ["Clear what you are writing first to edit that message."])
       field.current?.focus()
       return
     }
     removeQueued(m.id)
     const files = fromOutboxFiles(m.media, m.files, live.media, makeId)
-    change(chat, { text: m.text, files, re: m.re, queued: false, note: "" })
+    change(chat, { text: m.text, files, re: m.re, queued: false, notes: [] })
     field.current?.focus()
   }
 
@@ -211,7 +250,14 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     const enter = (e: DragEvent) => { if (files(e)) { deep++; setDragging(true) } }
     const leave = (e: DragEvent) => { if (files(e) && --deep <= 0) { deep = 0; setDragging(false) } }
     const over = (e: DragEvent) => { if (files(e)) e.preventDefault() }
-    const dropped = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); deep = 0; setDragging(false); add(e.dataTransfer!.files, "file") }
+    const onDrop = (e: DragEvent) => {
+      if (!files(e)) return
+      e.preventDefault()
+      deep = 0
+      setDragging(false)
+      attachDropped(e.dataTransfer, folderHooks(chat, targetRef.current(box(chat).text)))
+      field.current?.focus()
+    }
     const paste = (e: ClipboardEvent) => {
       const direct = e.clipboardData?.files
       const got = direct?.length
@@ -223,10 +269,10 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       if (e.key !== "/" || e.ctrlKey || e.metaKey || (e.target as Element).closest?.("input, textarea, select")) return
       e.preventDefault(); field.current?.focus()
     }
-    addEventListener("dragenter", enter); addEventListener("dragleave", leave); addEventListener("dragover", over); addEventListener("drop", dropped)
+    addEventListener("dragenter", enter); addEventListener("dragleave", leave); addEventListener("dragover", over); addEventListener("drop", onDrop)
     addEventListener("paste", paste); addEventListener("keydown", slash)
     return () => {
-      removeEventListener("dragenter", enter); removeEventListener("dragleave", leave); removeEventListener("dragover", over); removeEventListener("drop", dropped)
+      removeEventListener("dragenter", enter); removeEventListener("dragleave", leave); removeEventListener("dragover", over); removeEventListener("drop", onDrop)
       removeEventListener("paste", paste); removeEventListener("keydown", slash)
     }
   }, [chat])
@@ -267,8 +313,9 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     <div className="write">
       <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
       <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
+      <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
       <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint="send"
-        onChange={e => { change(chat, { text: e.target.value, note: "", queued: false }); look(e.target); onTyping?.() }}
+        onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
         onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing) return
@@ -280,14 +327,14 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
           if (e.key === "Escape") e.currentTarget.blur()
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
         }} />
-      {speech && <Mic onRecorded={(blob, name) => upload(chat, target(box(chat).text), blob, name, text => {
+      {speech && <Mic onRecorded={(blob, name) => upload(chat, targetRef.current(box(chat).text), blob, name, text => {
         if (text?.trim()) change(chat, { text: `${box(chat).text ? `${box(chat).text.trimEnd()} ` : ""}${text.trim()}` })
-        else change(chat, { note: "The recording is attached. It could not be turned into text." })
+        else addNotes(chat, ["The recording is attached. It could not be turned into text."])
         field.current?.focus()
-      })} onWrong={note => change(chat, { note })} />}
+      })} onWrong={note => addNotes(chat, [note])} />}
       <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length}><Icon name="send" /></button>
     </div>
-    {(b.note || b.queued || !open) && <small className="note" role="status">{b.note || (b.queued ? "Sends when the files are through." : "No connection. Messages you send wait here and go out by themselves.")}</small>}
+    <ComposerNotes notes={b.notes} queued={b.queued} open={open} />
   </form>
 }
 
