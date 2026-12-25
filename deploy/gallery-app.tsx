@@ -234,11 +234,6 @@ function GalleryApp() {
                   parts={{ done: 3, active: 1, repair: 1, total: 7 }}
                   working
                   back={{ label: "Atlas", onClick: () => pushToast("Returned to Atlas", { tone: "calm" }) }}
-                  extra={
-                    <Button kind="quiet" size="sm" shortcut="s" onClick={() => openQuestSheet(featured)}>
-                      Inspect
-                    </Button>
-                  }
                 />
                 <You
                   text={featured.you?.text}
@@ -356,18 +351,18 @@ function GalleryApp() {
       {tab === "primitives" && (
         <main className="gal-sec">
           <div className="gal-sec-head">
-            <h2>Forged Art: Quest Sigils, Beings, Citadel, Judge, Relics &amp; Glyphs</h2>
+            <h2>Forged Art: Quest Sigils, Beings, Citadel, Angel, Relics &amp; Glyphs</h2>
             <small>Pure SVG functions rendered through SigilFrame &amp; Glyph — zero corner red bobbles</small>
           </div>
           <div className="gal-grid-2">
             <Plate tone="calm" cut="md">
               <div style={{ display: "grid", gap: 10 }}>
-                <strong style={{ fontSize: 13 }}>Quest Sigil States (planned · building · judge · live)</strong>
+                <strong style={{ fontSize: 13 }}>Quest Sigil States (planned · building · angel · live)</strong>
                 <div className="gal-row">
                   {QUEST_STATES.map(st => (
                     <div key={st} style={{ display: "grid", justifyItems: "center", gap: 4 }}>
                       <SigilFrame kind="quest" size={52} tone={st === "live" ? "done" : st === "planned" ? "calm" : "run"} quest={{ subject: "map", act: "forge", ground: "shield", sigilState: st }} />
-                      <span style={{ fontSize: 11, color: "var(--dim)" }}>{st}</span>
+                      <span style={{ fontSize: 11, color: "var(--dim)" }}>{st === "judge" ? "angel" : st}</span>
                     </div>
                   ))}
                   {QUEST_STATES.map(st => (
@@ -389,18 +384,18 @@ function GalleryApp() {
 
             <Plate tone="calm" cut="md">
               <div style={{ display: "grid", gap: 10 }}>
-                <strong style={{ fontSize: 13 }}>World Assets: Citadel · Judge · Relics</strong>
+                <strong style={{ fontSize: 13 }}>World Assets: Citadel · Angel · Relics</strong>
                 <div className="gal-row">
                   <SigilFrame kind="citadel" citadelStage={1} citadelHealth="whole" size={48} label="Outpost" />
                   <SigilFrame kind="citadel" citadelStage={4} citadelHealth="cracked" tone="bad" size={48} label="Cracked Bastion" />
                   <SigilFrame kind="citadel" citadelStage={8} citadelHealth="whole" tone="done" size={48} label="Sovereign Citadel" />
-                  <SigilFrame kind="judge-emblem" judgeState="fighting" size={48} label="Judge fighting" />
+                  <SigilFrame kind="judge-emblem" judgeState="fighting" size={48} label="Angel fighting" />
                   <SigilFrame kind="relic" relic="sovereign" size={48} label="Sovereign relic" />
                 </div>
 
                 <strong style={{ fontSize: 13 }}>Forged Glyphs (icons.ts)</strong>
                 <div className="gal-row">
-                  {(["back", "plus", "close", "down", "send", "quests", "map", "heroes", "trophy", "search", "voice", "server", "settings"] as const).map(n => (
+                  {(["back", "plus", "close", "down", "send", "quests", "map", "heroes", "trophy", "search", "voice", "server", "gear"] as const).map(n => (
                     <span key={n} title={n} style={{ display: "inline-grid", placeItems: "center", width: 32, height: 32, border: "1px solid var(--seam)", borderRadius: 2 }}>
                       <Glyph name={n} size={18} />
                     </span>
@@ -664,7 +659,7 @@ function GalleryApp() {
           <div className="gal-grid-2">
             <Empty
               title="No quests waiting on you"
-              scene="quests"
+              scene="no-quests"
               text="Everything assigned to Lantern is running on its own. Tell Lantern what you want next whenever you are ready."
               action={<Button kind="main" onClick={() => pushToast("Ready for a new wish", { tone: "run" })}>New quest</Button>}
             />
