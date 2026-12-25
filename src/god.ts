@@ -1377,7 +1377,7 @@ async function reading(p: Kept) {
     setTurn(now, room, run, pending.notes, { lane, turn: clearedTurn })
     l = look
   } else {
-    l = await patient(run)
+    l = await patient(run, false)
   }
 
   if (changed()) { addLeaving(p.id, run); return }

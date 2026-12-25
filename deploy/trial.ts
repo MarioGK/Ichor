@@ -348,6 +348,8 @@ const cleanupMod = await import("../src/cleanup.ts")
 const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
+// An end without an answer counts after a quiet minute; here that is short.
+quests.pauseTiming.ms = 300
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
