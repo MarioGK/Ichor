@@ -45,7 +45,7 @@ const modelGuide = (p: Project) => {
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"the plan in one or two sentences","field":"","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"the plan in one or two sentences","field":"","hard":1,"tasks":[{"n":1,"title":"short","plain":"what it is for, one plain sentence","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string }) =>
   `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
@@ -56,7 +56,9 @@ Quest: ${q.title}
 ${q.goal}
 ${part("The person's own words:", bullets(q.words))}${part("What the God remembers (check before you rely on it; the request of today counts more):", x.remembered)}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files sent with it:", x.files)}
 Cut the quest into as few tasks as make sense, and let them run side by side where they touch different files. A small quest is one task. Each task goes to one agent on some server, in a fresh checkout: its brief must say everything it needs.
+Ichor runs tasks with a shared file one after the other, so name every file a task changes; small tasks on the same file are better as one task.
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
+"plain": what the task is for, one sentence for somebody who knows no code, in the language of the person's words.
 "done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
 "field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
@@ -85,8 +87,10 @@ Quest: ${q.title}
 ${q.goal}
 ${part("The person's own words:", bullets(q.words))}${part("What the God remembers (check before you rely on it; the request of today counts more):", x.remembered)}${part("Finished tasks (already on the quest branch; keep their work and numbers):", doneText)}${part("What failed and why:", failedText)}${part("What was still left unfinished:", leftText)}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files sent with it:", x.files)}
 Plan ONLY what is left, by another way that avoids what failed above. Do not redo finished tasks.
+Ichor runs tasks with a shared file one after the other, so name every file a task changes; small tasks on the same file are better as one task.
 Finished tasks stay with their numbers (${x.done.map(t => t.n).join(", ") || "none"}); you may name them in "after". Number the new tasks starting from ${x.startAt}.
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
+"plain": what the task is for, one sentence for somebody who knows no code, in the language of the person's words.
 "done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
 "field": your lasting field of work in one or two words, such as Quest page or Notifications, not a word of this quest's title; keep the present one when it is still right.
@@ -106,8 +110,8 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
   const shots = t.role === "scout" ? ""
     : `\nIf you changed something visible, you may save up to 3 pictures under $HOME/ichor/shots/ (never commit them) and name them in "shots" as {"file":"/absolute/path.png","what":"what it shows"}. Leave "shots" empty when nothing visible changed.`
   const shape = t.role === "scout"
-    ? `{"done":true,"summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}]}`
-    : `{"done":true,"summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"shots":[]}`
+    ? `{"done":true,"result":"one plain sentence of what is there now, at most 160 characters","summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}]}`
+    : `{"done":true,"result":"one plain sentence of what is there now, at most 160 characters","summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"shots":[]}`
   return `Do task ${t.n} of quest ${q.n} in the project "${p.name}" as its ${t.role ?? "builder"}. You are on the branch ${x.branch}, made from ${x.base}.
 
 Quest: ${q.title}
@@ -137,7 +141,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     ? `${x.merge.other ? `- The other change: ${x.merge.other}\n` : ""}- This quest: ${x.merge.ours}`
     : undefined
   const files = t.files?.slice(0, 40)
-  const shape = `{"done":true,"summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"shots":[]}`
+  const shape = `{"done":true,"result":"one plain sentence of what is there now, at most 160 characters","summary":"what you did, or what stops you when done is false","checks":[{"what":"the command you ran or what you looked at","passed":true,"saw":"what came out"}],"shots":[]}`
   return `Do repair task ${t.n} of quest ${q.n} (${q.title}) in the project "${p.name}". You are on the branch ${x.branch}, made from ${x.base} (quest branch origin/${x.questBranch}).
 
 Task: ${t.title}
