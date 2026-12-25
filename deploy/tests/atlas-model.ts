@@ -87,7 +87,6 @@ function need(ok: unknown, what: string): asserts ok {
       now: angelCopy(rawSay.now),
       next: angelCopy(rawSay.next),
       you: angelCopy(rawSay.you),
-      ...(rawSay.why ? { why: angelCopy(rawSay.why) } : {}),
     }
     need(JSON.stringify(d.status) === JSON.stringify(expectedSay), `${key}: say() mismatch`)
   }

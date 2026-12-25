@@ -129,12 +129,16 @@ const proc = Bun.spawn(
 let wsUrl = ""
 {
   const dec = new TextDecoder()
+  const reader = proc.stderr.getReader()
   let buf = ""
-  for await (const chunk of proc.stderr) {
-    buf += dec.decode(chunk)
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += dec.decode(value)
     const m = buf.match(/ws:\/\/\S+/)
     if (m) { wsUrl = m[0]; break }
   }
+  reader.releaseLock()
 }
 need(wsUrl, "Chromium did not expose CDP websocket")
 

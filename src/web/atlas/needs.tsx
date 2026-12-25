@@ -46,7 +46,6 @@ export function needsEntries(project: Project, quests: Quest[], tasks: Task[], n
       now: angelCopy(raw.now),
       next: angelCopy(raw.next),
       you: angelCopy(raw.you),
-      ...(raw.why ? { why: angelCopy(raw.why) } : {}),
     }
     out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: status.you, act: status.act, status })
   }

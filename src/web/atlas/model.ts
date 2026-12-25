@@ -318,7 +318,6 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
       now: angelCopy(rawStatus.now),
       next: angelCopy(rawStatus.next),
       you: angelCopy(rawStatus.you),
-      ...(rawStatus.why ? { why: angelCopy(rawStatus.why) } : {}),
     }
 
     const glance = questGlance(q, {
