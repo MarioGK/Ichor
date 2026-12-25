@@ -51,6 +51,23 @@ t3_wt="\${T3CODE_HOME:-$HOME/.t3}/worktrees"
 real_root=$(realpath -e "$t3_wt" 2>/dev/null || true)
 [ -n "$real_root" ] && real_root="\${real_root%/}/"
 
+is_readonly_branch() {
+  case "$1" in
+    "ichor/q\${QN}-plan-"?*) return 0 ;;
+    "ichor/q\${QN}-judge-"?*) return 0 ;;
+    "ichor/q\${QN}-check-"?*) return 0 ;;
+    "ichor/q\${QN}-"*"-check-"?*)
+      mid="\${1#"ichor/q\${QN}-"}"
+      mid="\${mid%%-check-*}"
+      case "$mid" in
+        ''|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  return 1
+}
+
 check_wt() {
   w="$1"; branch="$2"; locked="$3"
   [ -n "$w" ] || return 0
@@ -110,11 +127,42 @@ check_wt() {
   fi
 
   # Rule 4: commit must be contained in a branch of origin after fetch --prune.
+  # Exception: untouched plan/judge/check worktrees whose HEAD log starts at HEAD
+  # and holds only HEAD or commits on an origin branch.
   head=$(git -C "$w" rev-parse -q --verify HEAD 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not read HEAD" "$w"; return 0; }
   in_origin=$(git -C "$d" for-each-ref --contains "$head" --format='%(refname)' 'refs/remotes/origin/' | grep -vx 'refs/remotes/origin/HEAD' || true)
   if [ -z "$in_origin" ]; then
-    printf '@kept %s\\t%s\\n' "commit is not on origin" "$w"
-    return 0
+    unchanged=0
+    if is_readonly_branch "$short_b" && git -C "$w" reflog exists HEAD 2>/dev/null; then
+      hlog_file=$(git -C "$w" rev-parse --path-format=absolute --git-path logs/HEAD 2>/dev/null || true)
+      if [ -z "$hlog_file" ] || [ ! -e "$hlog_file" ] || { [ -r "$hlog_file" ] && [ -s "$hlog_file" ] && grep -qE '^[0-9a-f]{40,64} [0-9a-f]{40,64} ' "$hlog_file" 2>/dev/null; }; then
+        hlog=$(git -C "$w" log -g --format=%H HEAD 2>/dev/null) || hlog=""
+      else
+        hlog=""
+      fi
+      if [ -n "$hlog" ]; then
+        oldest=""
+        all_ok=1
+        while IFS= read -r c; do
+          [ -n "$c" ] || continue
+          oldest="$c"
+          if [ "$c" != "$head" ]; then
+            c_in=$(git -C "$d" for-each-ref --contains "$c" --format='%(refname)' 'refs/remotes/origin/' 2>/dev/null | grep -vx 'refs/remotes/origin/HEAD' || true)
+            if [ -z "$c_in" ]; then
+              all_ok=0
+              break
+            fi
+          fi
+        done <<< "$hlog"
+        if [ "$all_ok" = "1" ] && [ -n "$oldest" ] && [ "$oldest" = "$head" ]; then
+          unchanged=1
+        fi
+      fi
+    fi
+    if [ "$unchanged" != "1" ]; then
+      printf '@kept %s\\t%s\\n' "commit is not on origin" "$w"
+      return 0
+    fi
   fi
 
   if out=$(git -C "$d" worktree remove -- "$w" 2>&1 9>&-); then
@@ -157,7 +205,7 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
  * Settles all unsettled [Q<n>] threads and removes safe worktrees across own servers that are on.
  * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
  */
-export async function cleanQuest(q: Quest, opts: { once?: boolean } = {}): Promise<void> {
+export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () => Promise<void> } = {}): Promise<void> {
   const start = stillOver(q.id, q.state, q.ended)
   if (!start) return
   const p = get("project", start.project)
@@ -274,10 +322,16 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean } = {}): Promi
   if (latest.cleaned) return
   const tries = (latest.cleanup?.tries ?? 0) + 1
   const waitMs = hasRetryable ? cleanupTiming.waits[tries - 1] : undefined
+  if (waitMs === undefined && opts.after) {
+    if (!stillOver(start.id, start.state, start.ended)) return
+    await opts.after()
+  }
+  const done = stillOver(start.id, start.state, start.ended)
+  if (!done || done.cleaned) return
   const cleanup: Cleanup = waitMs !== undefined
     ? { tries, at: now, next: now + waitMs, left: keptLeft }
     : { tries, at: now, left: keptLeft }
-  save("quest", { ...latest, cleaned: waitMs === undefined, cleanup })
+  save("quest", { ...done, cleaned: waitMs === undefined, cleanup })
 }
 
 /** One-time cleanup pass for an older quest that was already cleaned before cleanup records existed. */
