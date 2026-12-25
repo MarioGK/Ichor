@@ -296,16 +296,6 @@
   transition: transform 65ms ease-out, border-color 110ms ease, background-color 110ms ease, box-shadow 65ms ease-out;
 }
 
-:root[data-theme="light"] .gk-btn {
-  --gk-btn-lip: rgba(18, 21, 29, 0.2);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .gk-btn {
-    --gk-btn-lip: rgba(18, 21, 29, 0.2);
-  }
-}
-
 .gk-btn[data-size="sm"] {
   min-height: 36px;
   padding: 0 11px;
@@ -2070,6 +2060,3 @@ button.gk-stat:focus-visible {
 /* Icons have one colour. On red they are white in both themes, on gold as dark as the words beside them. */
 .gk-btn[data-kind="main"] img.gk-art-img { filter: brightness(0) invert(1) }
 .gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) }
-@media (prefers-color-scheme: light) {
-  .gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) invert(1) }
-}
