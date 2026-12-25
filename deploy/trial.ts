@@ -10137,7 +10137,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
     // Part A: pause during a running proof takes effect immediately, holds off Judge until resumed, then delivers.
     const q1 = c.post(p, { title: "Pause during proof", goal: "pause.txt exists" })
-    await c.waitUntil("q1 proof is running", () => c.tasks(q1.id)[0]?.proofs?.[0]?.state === "runs")
+    await c.waitUntil("q1 proof is running", () => c.store.get("quest", q1.id)?.proofs?.[0]?.state === "runs")
     const tPause = Date.now()
     c.act(c.store.get("quest", q1.id)!, "pause")
     need(c.store.get("quest", q1.id)?.state === "paused" && Date.now() - tPause < 200, "Pause during proof must work at once.")
@@ -10150,7 +10150,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     // Part B: stop during a running proof takes effect immediately and never pushes to main.
     const p2 = c.project({ push: "alone" })
     const q2 = c.post(p2, { title: "Stop during proof", goal: "pause.txt exists" })
-    await c.waitUntil("q2 proof is running", () => c.tasks(q2.id)[0]?.proofs?.[0]?.state === "runs")
+    await c.waitUntil("q2 proof is running", () => c.store.get("quest", q2.id)?.proofs?.[0]?.state === "runs")
     const tStop = Date.now()
     c.act(c.store.get("quest", q2.id)!, "stop")
     need(c.store.get("quest", q2.id)?.state === "stopped" && Date.now() - tStop < 200, "Stop during proof must work at once.")
@@ -12033,14 +12033,12 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     // 3. File exists ONLY on a task branch of A (not yet joined to origin/ichor/qA).
     {
       const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
-      let releaseCheck!: () => void
-      const checkGate = new Promise<void>(r => { releaseCheck = r })
-      let aCheckEntered = false, bLeaderSawUpload = false
+      let pushed: Turn | undefined, bLeaderSawUpload = false
       c.agent(byRole({
         leader: t => {
           if (t.message.includes("Task branch A")) {
             return json({
-              summary: "Two tasks so helper check gates join.",
+              summary: "Two tasks.",
               hard: 1,
               tasks: [
                 { n: 1, title: "TB1", brief: "Write upload", role: "builder", done_means: "ok", files: ["src/web/upload.ts"], after: [] },
@@ -12063,7 +12061,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
           if (t.title.includes("TB1")) {
             t.write("src/web/upload.ts", "export const fromTaskBranch = 1\n")
             t.ship("TB1 upload on task branch only")
-            return json({ done: true, summary: "TB1 done" })
+            pushed = t
+            return { status: "running", text: "" }
           }
           if (t.title.includes("TB2")) {
             t.write("tb2.txt", "ok\n")
@@ -12074,17 +12073,10 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
           t.ship("B edit upload")
           return json({ done: true, summary: "B done" })
         },
-        check: async t => {
-          if (t.title.includes("[T1][CHECK]") && t.message.includes("TB1")) {
-            aCheckEntered = true
-            await checkGate
-          }
-          return passCheck
-        },
         judge: json({ passed: true, evidence: ["ok"], problems: [] }),
       }))
       const qA = c.post(p, { title: "Task branch A", goal: "Task branch A" })
-      await c.waitUntil("A T1 helper check running (task branch pushed, not joined yet)", () => aCheckEntered)
+      await c.waitUntil("A T1 pushed its branch and still works", () => pushed && c.tasks(qA.id)[0]?.run)
       // Confirm src/web/upload.ts is NOT on origin/ichor/qA yet.
       let onQuestBranch = false
       try { gitCmd(["--git-dir", p.url, "show", `ichor/q${qA.n}:src/web/upload.ts`]); onQuestBranch = true } catch {}
@@ -12093,7 +12085,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       const qB = c.post(p, { title: "Task branch B", goal: "Task branch B" })
       await c.waitFor(qB.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
       need(c.tasks(qB.id).length === 0, "B must wait for A when file is only on A's task branch.")
-      releaseCheck()
+      finishFakeThread(pushed!.thread, json({ done: true, summary: "TB1 done" }))
       await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned)
       await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned)
       need(bLeaderSawUpload, "B's new Leader must see upload.ts after A delivers.")

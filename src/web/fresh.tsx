@@ -1,7 +1,7 @@
 /** Start fresh controls: head actions (with phone menu), confirmation dialog, divider line with Undo, and settings section. */
 import { useEffect, useId, useRef, useState } from "react"
 import type { Fresh, Message, Project, Room, Routine } from "../types.ts"
-import { holds, order } from "./live.ts"
+import { holds, order, useOwner } from "./live.ts"
 import { clock, day, go, Icon, short } from "./ui.tsx"
 
 /** Formats the time shown on a Fresh start line: always includes the clock time. */
@@ -153,7 +153,8 @@ export function FreshHeadActions({
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
 
-  const canFresh = !guest && !archived && !!(room || project)
+  const owner = useOwner()
+  const canFresh = owner && !guest && !archived && !!(room || project)
   const settingsTo = `${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`
   const settingsAria = room ? "Settings of the room" : "Settings of the workspace"
   const settingsTitle = room ? "Room" : "Workspace settings"
@@ -255,7 +256,8 @@ export function FreshHeadActions({
 
 /** The "Fresh start" divider line in the stream. Guests see only the line and its time. */
 export function FreshLine({ line, routine, guest }: { line: Fresh; routine?: Routine; guest: boolean }) {
-  const canUndo = !guest && routine?.state === "done" && !!routine.undo?.length
+  const owner = useOwner()
+  const canUndo = owner && !guest && routine?.state === "done" && !!routine.undo?.length
   const undone = !guest && routine?.state === "undone"
   const kept = !guest && line.kept && line.kept > 0 ? line.kept : 0
   const showMeta = canUndo || undone || kept > 0
