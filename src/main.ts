@@ -7,6 +7,7 @@ import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
+import { history } from "./history.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
@@ -267,6 +268,11 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
   if (asked && !p) return wrong(404, "There is no such workspace.")
   if (r.method === "GET") {
     if (what === "state" && !ref) return Response.json(stateOf(p))
+    if (what === "history" && !ref) {
+      const qs = all("quest"), ts = all("task")
+      if (p) return Response.json({ project: p, history: history(qs, ts, p.id) })
+      return Response.json(all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
+    }
     if (what === "events" && !ref) { s.timeout(r, 0); return events(p) }
     if (what === "message") { const m = get("message", ref); return m ? Response.json(m) : missing() }
     if (what === "quest") { const q = find(ref, p); return q ? Response.json(withTasks(q)) : missing() }

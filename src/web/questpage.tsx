@@ -53,12 +53,21 @@ function buildTimeline(q: Quest, tasks: Task[], leaders: Leader[], users: User[]
       switch (e.what) {
         case "posted": text = "Quest posted"; break
         case "taken": text = name ? `${name} took the quest` : "A Leader took the quest"; break
+        case "leader": text = name ? `${name} started planning` : "Leader started planning"; break
         case "planned": text = "Plan ready"; break
         case "go": text = "You gave the Go"; break
         case "added": text = "You added a note"; whyPlain = true; break
         case "begun": text = `${taskLabel(e.n)} began`; break
+        case "check": text = e.n !== undefined ? `Helper checked task ${e.n}` : "Helper check began"; break
         case "done": text = `${taskLabel(e.n)} is done`; break
         case "again": text = `${taskLabel(e.n)} tries again`; break
+        case "lost":
+          text = e.who === "leader" ? "Leader run ended without a result"
+            : e.who === "judge" ? "Judge run ended without a result"
+            : e.who === "check" ? (e.n !== undefined ? `Check of task ${e.n} ended without a result` : "Helper check ended without a result")
+            : e.who === "task" ? `${taskLabel(e.n)} ended without a result`
+            : "A run ended without a result"
+          break
         case "judge": text = e.n ? `Trial by the Judge began, round ${e.n}` : "Trial by the Judge began"; break
         case "back": text = e.n ? `The Judge sent it back, round ${e.n}` : "The Judge sent it back"; break
         case "passed": text = e.n ? `The Judge passed it, round ${e.n}` : "The Judge passed it"; break
@@ -68,6 +77,16 @@ function buildTimeline(q: Quest, tasks: Task[], leaders: Leader[], users: User[]
         case "paused": text = "Paused"; break
         case "resumed": text = "Resumed"; break
         case "stopped": text = "Stopped"; break
+        case "waits":
+          text = e.cause === "room" ? "Waiting for a server"
+            : e.cause === "quest" ? "Waiting for another quest"
+            : e.cause === "owner" ? "Waiting for you"
+            : e.cause === "limit" ? "Waiting for a model limit"
+            : e.cause === "git" ? "Waiting for Git"
+            : "Waiting"
+          break
+        case "on": text = "Wait is over"; break
+        default: text = "Quest updated"; break
       }
       if (!why) why = undefined
       return { key: `ev-${i}-${e.at}`, at: e.at, order: i, kind: e.what, text, why, whyPlain, server: e.server }
