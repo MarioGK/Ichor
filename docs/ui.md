@@ -49,6 +49,8 @@ Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`)
 
 One truth for each thing: words, time left and "first try" from `glance.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
 
+Waiting quests offer "This one first" on the board, in chat, on the quest page and in the map sheet; "Start anyway" lives only inside the closed Details of the quest page.
+
 ## Rules for the code
 
 - New parts live in `src/web/game/`. `types.ts` is the contract: change it only together with whoever owns `glance.ts`.

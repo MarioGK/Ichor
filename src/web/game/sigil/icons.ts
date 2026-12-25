@@ -91,10 +91,10 @@ export type UiIconName =
   // 7 new primary destinations & media (settings = gear)
   | "inbox" | "map" | "heroes" | "trophy"
   | "search" | "voice" | "picture"
-  // 10 game-kit Glyphs (from origin/ui/game-kit kit.tsx)
+  // 10 game-kit Glyphs (from origin/ui/game-kit kit.tsx) + first
   | "check" | "bolt" | "clock" | "repair"
   | "next" | "now" | "you" | "keys"
-  | "info" | "empty"
+  | "info" | "empty" | "first"
 
 const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
   // --- QUIET MOVES & CHROME (pure cut silver, ZERO red) ---
@@ -322,6 +322,11 @@ const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
   empty: [
     ["s2", "M12 2.5L21.5 12L12 21.5L2.5 12ZM12 6.5L6.5 12L12 17.5L17.5 12Z", 1],
     ["s1", "M12 2.5L2.5 12H6.5L12 6.5Z"],
+  ],
+
+  // First: horizontal front-of-line bar + forged upward arrow (one colour)
+  first: [
+    ["s1", "M4 3.5H20V6.5H4Z M12 8.5L5.5 15H9.5V21H14.5V15H18.5Z"],
   ],
 }
 
