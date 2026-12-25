@@ -2,6 +2,7 @@
  * All obey prefs().strength (none/calm/strong/wild), prefs().sound, reducedMotion(), and document.hidden.
  * Coalesced per kind so ten simultaneous triggers sound and feel like one.
  */
+import { metMove } from "./met.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
 import { noteUserGesture, playMoveSound } from "./sound.ts"
 import type { MomentName, MoveFeel, Strength } from "./types.ts"
@@ -78,7 +79,7 @@ export function vibrateMoment(name: MomentName): boolean {
 /** Trigger a small tactile answer for a UI move: coalesced per kind so ten at once feel like one. */
 export function feel(
   kind: MoveFeel,
-  opts?: { el?: HTMLElement | null; silent?: boolean; vibrate?: boolean; gesture?: boolean },
+  opts?: { el?: HTMLElement | null; silent?: boolean; vibrate?: boolean; gesture?: boolean; /** Played from the list of effects: not counted as met. */ sample?: boolean },
 ): boolean {
   if (typeof document !== "undefined" && document.hidden) return false
   if (opts?.gesture !== false) noteUserGesture()
@@ -91,6 +92,7 @@ export function feel(
   }
   lastFeelAt.set(kind, now)
   feelCount++
+  if (!opts?.sample) metMove(kind)
 
   const p = prefs()
   const power = POWER[p.strength]

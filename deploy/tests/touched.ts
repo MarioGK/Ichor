@@ -85,7 +85,7 @@ try {
   const noticeMod = await import("../../src/notice.ts")
   const prompts = await import("../../src/prompts.ts")
   const quests = await import("../../src/quests.ts")
-  const rooms = await import("../../src/rooms.ts")
+  const { member } = await import("../../src/member.ts")
   const store = await import("../../src/store.ts")
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
@@ -530,15 +530,11 @@ try {
   }
 
   {
-    const room = store.save("room", {
-      id: "room-guest-check", name: "Hall", owner: "owner-1", members: ["owner-1", "guest-1"], gods: ["p-pay"], at: Date.now(),
-    })
     const qGuest: Quest = {
       id: "q-guest-secret",
       n: 50,
       project: "p-pay",
-      room: room.id,
-      title: "Room quest",
+      title: "Shared quest",
       goal: "Secret goal",
       state: "push?",
       round: 1,
@@ -552,13 +548,14 @@ try {
       ],
       notice: touched.analyzeChanges({ commit: "1234567", files: [{ path: "src/billing/secret.ts", status: "M", added: ["stripe"] }] }),
     }
-    const gScope = rooms.scope({ id: "guest-1", owner: false, session: "s1" })
-    const seen = rooms.guest(gScope, "quest", qGuest) as Record<string, unknown> | undefined
-    need(seen && seen.id === qGuest.id, "Guest should see basic room quest.")
-    need(!("notice" in seen) && !("customers" in seen) && !("shots" in seen),
-      `Guest view leaked new fields: ${JSON.stringify(seen)}`)
+    const seen = member({ me: { id: "guest-1" }, gods: new Set(["p-pay"]), people: new Set() }, "quest", qGuest) as Record<string, unknown> | undefined
+    need(seen && seen.id === qGuest.id, "Member should see basic quest of their God.")
+    need(!("notice" in seen) && !("customers" in seen),
+      `Member view leaked new fields: ${JSON.stringify(seen)}`)
     need(!JSON.stringify(seen).includes("SECRET_CUSTOMERS_LINE") && !JSON.stringify(seen).includes("src/billing/secret.ts"),
-      `Guest view leaked notice/customers content: ${JSON.stringify(seen)}`)
+      `Member view leaked notice/customers content: ${JSON.stringify(seen)}`)
+    const stranger = member({ me: { id: "stranger-1" }, gods: new Set(), people: new Set() }, "quest", qGuest)
+    need(stranger === undefined, `Guest outside the God should see nothing: ${JSON.stringify(stranger)}`)
   }
 
   console.log(`All touched checks passed (${allOutputs.length} outputs checked, zero "safe" wording, real Git repos + guest isolation verified).`)

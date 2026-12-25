@@ -7,7 +7,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 | Module | Contents | Load boundary |
 |---|---|---|
 | `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
-| `src/web/game/sigil/icons-more.ts` | **78 extended UI icons** (`anyUiIcon`, total **111 UI icons**) | Lazy: Settings, History, Servers, Rooms, Composer menus |
+| `src/web/game/sigil/icons-more.ts` | **78 extended UI icons** (`anyUiIcon`, total **111 UI icons**) | Lazy: Settings, History, Servers, Composer menus |
 | `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
 | `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
 | `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Angel encounter page, empty views |
@@ -39,14 +39,14 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
 | `back` | Return one screen up | Board→God, Quest→Board, Settings→Menu | Undo edit (`undo`), collapse drawer (`down`) |
-| `plus` | Create or add | Add workspace, room, server, note, routine, invite | Positive diff (`diff`), healer crest |
+| `plus` | Create or add | Add workspace, server, note, routine, person | Positive diff (`diff`), healer crest |
 | `close` | Dismiss or remove chip | Close modal/notice/search/lightbox, remove chip | Delete permanent record (`trash`), halt agent (`stop`) |
 | `down` | Expand or jump down | Fold toggle, jump to newest messages | Download file (`download`), sort descending (`sort`) |
-| `list` | Menu / list view | Switch to Gods/Rooms menu or list layout | Ordered tasks (`queue`), sort (`sort`) |
+| `list` | Menu / list view | Switch to the menu of Gods or list layout | Ordered tasks (`queue`), sort (`sort`) |
 | `stop` | Hard halt | Stop quest, stop recording, stop all rented servers | Pause temporarily (`pause`), dismiss (`close`) |
 | `clip` | Attach files | Attach files in composer | Copy link (`link`), pin item (`pin`) |
 | `out` | Open externally | External URL or T3 Code thread link | Export bundle (`export`), upload (`upload`) |
-| `tune` | Workspace/room calibration | Workspace or room setup sliders & model tuning | Global app settings (`gear`), search filter (`filter`) |
+| `tune` | Workspace calibration | Workspace setup sliders & model tuning | Global app settings (`gear`), search filter (`filter`) |
 | `file` | Generic document | Attached file, log, or non-image artifact | Screenshot/image (`picture`), note (`note`) |
 | `send` | Submit wish or message | Primary send button in composer/wish bar | Deploy live (`launch`), external link (`out`) |
 | `mic` | Record audio | Start voice recording from microphone | Audio playback wave (`voice`), mute speakers (`sound-off`) |
@@ -54,10 +54,10 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `server` | Compute machines | Servers page & host status | Database store (`store`), repository (`repo`) |
 | `gear` | Global Settings | Canonical Settings entry & automated rules | Workspace-only sliders (`tune`), bug repair (`repair`) |
 | `quests` | Quests board | Navigate to quest list / board | Single step (`next`), campaign banner |
-| `chat` | God or Room thread | Open primary conversation view | Open notes (`note`), notifications (`bell`) |
+| `chat` | The chat of a God | Open primary conversation view | Open notes (`note`), notifications (`bell`) |
 | `inbox` | Needs-you queue | Pending asks waiting across workspaces | Archive (`archive`), file download (`download`) |
 | `map` | Blood Atlas view | Open main Atlas map tab | Pin waypoint (`pin`), workspace container (`workspace`) |
-| `heroes` | Leaders roster | Open Heroes & skill tree tab | Single user (`person`), room invite (`user-add`) |
+| `heroes` | Leaders roster | Open Heroes & skill tree tab | Single user (`person`), letting a person in (`user-add`) |
 | `trophy` | Trophy Hall | Open delivered relics hall | Leader rank (`rank`), live star (`live`) |
 | `search` | Search overlay | Open or run search across workspaces | Filter pills (`filter`), info tooltip (`info`) |
 | `picture` | Image or screenshot | Pick/upload/view screenshot or custom logo | Generic file (`file`), workspace hex (`workspace`) |
@@ -84,7 +84,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `citadel` | Focus Citadel | Center Atlas on the Citadel landmark | Home page (`home`) |
 | `judge` | Angel / judgement log | Open Angel encounter log or round summary | Full Angel boss art (`angel()`) |
 | `history` | Past quest log | Open quest times, retries & changelog | Undo typing (`undo`), ETA (`clock`) |
-| `room` | Shared Room | Multi-person room destination | Private God (`chat`), Heroes (`heroes`) |
+| `room` | Shared space | What several people share | Private God (`chat`), Heroes (`heroes`) |
 | `workspace` | Project container | Workspace / project tile icon | Server host (`server`), file (`file`) |
 | `mention` | `@` reference | Insert Leader, member, or quest mention | Link (`link`) |
 | `reply` | Inline reply | Reply to a specific message or problem | Navigate back (`back`), undo (`undo`) |
@@ -107,27 +107,27 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `queue` | Waiting outbox | Queued wishes or stacked promises | Main menu (`list`) |
 | `edit` | Inline rename/edit | Edit queued message, Leader name, routine | Redirect quest (`change-scope`) |
 | `trash` | Permanent delete | Remove server, delete routine/queued msg | Recoverable archive (`archive`), close (`close`) |
-| `archive` | Recoverable stow | Archive workspace, room, or Leader | Permanent delete (`trash`), inbox (`inbox`) |
+| `archive` | Recoverable stow | Archive workspace or Leader | Permanent delete (`trash`), inbox (`inbox`) |
 | `restore` | Unarchive | `Bring it back` from archive | Undo typing (`undo`), retry (`retry`) |
 | `undo` | Revert edit/action | Undo typing limits or revert routine | Go back (`back`), restore archive (`restore`) |
 | `save` | Persist form | `Save limits` or save routine | Download (`download`) |
-| `copy` | Copy to clipboard | Copy invite link, hash, or command | Duplicate workspace |
+| `copy` | Copy to clipboard | Copy link, hash, or command | Duplicate workspace |
 | `forget` | Erase memory | `Forget` item in `Known` memory list | Archive (`archive`), clear search (`close`) |
 | `note` | Open note | Add or read God note (`settings.tsx`) | Chat (`chat`), file (`file`) |
 | `pin` | Pin to top | Keep workspace/quest pinned | Map (`map`), attach (`clip`) |
 | `tag` | Area filter | Filter by area (e.g. Reading & Print) | Mention (`mention`) |
-| `link` | Deep/invite link | Room invitation URL or deep link | External window (`out`), attach (`clip`) |
+| `link` | Deep link | Link to a place in Ichor | External window (`out`), attach (`clip`) |
 | `export` | Export data | Export highlights or proof bundle | External link (`out`) |
 | `filter` | Narrow subset | Filter quests/trophies by state or area | Calibration sliders (`tune`), sort (`sort`) |
 | `sort` | Reorder list | Sort by time, rounds, or recency | Filter (`filter`) |
 | `scope-one` | Single workspace | Search current workspace only | Person (`person`) |
 | `scope-all` | All workspaces | Search across every workspace | Atlas map (`map`) |
 | `calendar` | Weekday picker | Choose days in routines (`habits.tsx`) | ETA (`clock`), history (`history`) |
-| `person` | User / guest | Account identity or room member | Heroes roster (`heroes`) |
-| `user-add` | Invite person | Generate room invitation link | Add workspace (`plus`) |
-| `user-remove` | Kick member | Remove someone from a room | Leave yourself (`sign-out`) |
+| `person` | User / guest | Account identity or member of a God | Heroes roster (`heroes`) |
+| `user-add` | Invite person | Let a person into a God | Add workspace (`plus`) |
+| `user-remove` | Kick member | Take somebody out of a God | Leave yourself (`sign-out`) |
 | `sign-in` | Authenticate | `Sign in with TerraScale` | External link (`out`) |
-| `sign-out` | Leave / log out | Sign out or `Leave the room` | Close modal (`close`) |
+| `sign-out` | Leave / log out | Sign out | Close modal (`close`) |
 | `lock` | Access boundary | Signed-out or read-only guest lock | Stuck quest (`stuck`) |
 | `shield` | Safety / proof | Permission guard or security check | Warden crest (`classCrest("warden")`) |
 | `bell` | Push alerts | Enable or test push notifications | Game SFX (`sound-on`) |
@@ -249,7 +249,7 @@ Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` 
 | `pictures` | Blood Glass Mirror | Use when a quest delivers artwork, icons, logos, or media handling. | Screen layout (`pages`), audio (`sound`) |
 | `sound` | Forged War-Horn | Use when a quest adds audio effects, voice messages, or sound craft. | Notifications (`people`), speed (`speed`) |
 | `data` | Hourglass of Bone | Use when a quest shapes storage, indexing, sync, search, or state. | Runtime engine (`engine`), auth (`safety`) |
-| `people` | Twin Masks | Use when a quest serves shared rooms, invites, roles, or team workflows. | Auth locks (`safety`), copy (`words`) |
+| `people` | Twin Masks | Use when a quest serves shared work, invites, roles, or team workflows. | Auth locks (`safety`), copy (`words`) |
 | `repair` | Broken & Mended Slim Sword | Use when a quest fixes a bug, heals a broken flow, or closes an Angel wound. | Brand-new features (`pages`/`engine`) |
 
 ---
@@ -283,5 +283,5 @@ Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` 
 | `no-connection` | Severed forged bridge + break bolt | Offline / store unreachable screen | Empty search (`no-result`) |
 | `first-start` | Unlit young outpost keep + ignition flare | First-ever onboarding before any workspace/wish | Returning user with archived items (`archive`) |
 | `no-result` | Octagonal search lens over blank rows | Search or filter returned 0 matches | Empty quest board (`no-quests`) |
-| `archive` | Sealed beveled iron coffer with clasp | Viewing archived workspaces, rooms, or Leaders | Permanent deletion or error |
+| `archive` | Sealed beveled iron coffer with clasp | Viewing archived workspaces or Leaders | Permanent deletion or error |
 | `no-heroes` | Three hall shield alcoves, center waiting | Heroes page before any Leader is assigned | Active roster |

@@ -9,7 +9,7 @@
  *   quest sigil lit up large, one sentence of what is new, big "Try it", inline proof, small beaten Judge.
  */
 import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react"
-import type { Finding, Project, Quest, Room, Run, Shot, Task } from "../../types.ts"
+import type { Finding, Project, Quest, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
@@ -704,7 +704,6 @@ export type VictoryHeroProps = {
   q: Quest
   tasks: Task[]
   project?: Project
-  room?: Room
   laterQuest?: Quest
   laterHref?: string
   summary: string
@@ -867,7 +866,6 @@ export type JudgeFightProps = {
   q: Quest
   tasks: Task[]
   project?: Project
-  room?: Room
   laterQuest?: Quest
   laterHref?: string
   guest?: boolean

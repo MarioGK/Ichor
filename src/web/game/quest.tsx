@@ -23,7 +23,7 @@ import {
 import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
-import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
+import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
@@ -1445,7 +1445,6 @@ export type QuestPageViewProps = {
   servers?: Server[]
   hero?: Leader
   project?: Project
-  room?: Room
   leaders: Leader[]
   users: User[]
   media: Media[]
@@ -1476,7 +1475,6 @@ export function QuestPageView({
   servers,
   hero,
   project,
-  room,
   leaders,
   users,
   media,
@@ -1501,7 +1499,7 @@ export function QuestPageView({
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)
-  const scopeName = room ? room.name : project?.name ?? ""
+  const scopeName = project?.name ?? ""
   const goBack = onBack ?? (() => go(backTo))
 
   const initialTaskTarget = parseTaskTarget(target)
@@ -2119,7 +2117,7 @@ export function QuestPageView({
                   tell={tell}
                   linkOf={n => {
                     const made = allQuests?.find(x => x.project === q.project && x.n === n)
-                    return made && `#${questPath(made, room)}`
+                    return made && `#${questPath(made)}`
                   }}
                 />
               </Plate>
@@ -2127,9 +2125,9 @@ export function QuestPageView({
               q={q}
               tasks={tasks}
               project={project}
-              room={room}
+             
               laterQuest={laterQuest}
-              laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+              laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
               summary={q.built?.trim() || glance.gets}
               guest={guest}
               canAct={canAct}
@@ -2471,9 +2469,9 @@ export function QuestPageView({
                     q={q}
                     tasks={tasks}
                     project={project}
-                    room={room}
+                   
                     laterQuest={laterQuest}
-                    laterHref={laterQuest ? `#${questPath(laterQuest, room)}` : undefined}
+                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
                     guest={guest}
                     canAct={canAct}
                     flashed={flashed}
@@ -2526,9 +2524,8 @@ export function QuestPageView({
 }
 
 /** Connected drop-in QuestPage matching src/web/questpage.tsx's exact props. */
-export function QuestPage({ project, room, questId, target, backTo, backLabel, backShort }: {
+export function QuestPage({ project, questId, target, backTo, backLabel, backShort }: {
   project?: Project
-  room?: Room
   questId: string
   target?: string
   backTo: string
@@ -2540,7 +2537,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
   const guest = role === "guest"
   const jumpSeq = useJumpSeq()
   const allTasks = useAllTasks()
-  const q = live.quest.find(x => x.id === questId && (room ? x.room === room.id : x.project === project?.id))
+  const q = live.quest.find(x => x.id === questId && x.project === project?.id)
   const locked = useProjectArchived(q?.project)
   const tasks = useTasks(questId)
   const hero = useLeader(q?.hero)
@@ -2576,7 +2573,7 @@ export function QuestPage({ project, room, questId, target, backTo, backLabel, b
       servers={live.server}
       hero={hero}
       project={questProject}
-      room={room}
+     
       leaders={live.leader}
       users={live.user}
       media={live.media}

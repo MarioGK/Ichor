@@ -133,15 +133,6 @@ async function seedIchorDb(ichorHome: string, guestToken: string) {
     models,
   }))
 
-  put.run("room", "r-hall", JSON.stringify({
-    id: "r-hall",
-    name: "Guild Hall",
-    owner: "owner",
-    members: ["owner", "u-guest"],
-    gods: ["w-demo"],
-    at: NOW - 7200_000,
-  }))
-
   put.run("user", "u-guest", JSON.stringify({
     id: "u-guest",
     name: "Guest",
@@ -870,7 +861,7 @@ async function run() {
     await cdp.setViewport(1440, 900, false, "dark")
     await cdp.send("Page.navigate", { url: "about:blank" })
     await Bun.sleep(100)
-    await cdp.send("Page.navigate", { url: `${baseUrl}/#r/r-hall` })
+    await cdp.send("Page.navigate", { url: `${baseUrl}/` })
     await cdp.waitFor(`document.querySelector(".rail footer")?.textContent?.includes("Settings")`, "guest app loaded")
     const guestCheck = await cdp.eval<{ hasQuota: boolean; hasServers: boolean; hasSettings: boolean; apiStatus: number }>(`(async () => {
       const btns = [...document.querySelectorAll(".rail footer .row-page")].map(b => b.textContent.trim());

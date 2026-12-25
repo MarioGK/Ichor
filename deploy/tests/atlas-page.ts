@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
-import type { Message, Project, Room } from "../../src/types.ts"
+import type { Message, Project } from "../../src/types.ts"
 import { AtlasFallback, AtlasPlaceholder } from "../../src/web/atlas/host.tsx"
 import { layoutAtlas } from "../../src/web/atlas/layout.ts"
 import { AtlasMapView } from "../../src/web/atlas/map.tsx"
@@ -18,6 +18,7 @@ import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
 import { QuestsView } from "../../src/web/game/board.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
+import { oldLink } from "../../src/web/routes.ts"
 import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -35,14 +36,6 @@ function escapeHtml(s: string): string {
 
 const hasText = (html: string, text: string) => html.includes(text) || html.includes(escapeHtml(text))
 
-const room: Room = {
-  id: "r1",
-  name: "Hall",
-  owner: "owner",
-  members: ["owner", "guest-1"],
-  gods: [project.id],
-  at: NOW,
-}
 
 const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forge", archived: NOW - 10_000 }
 
@@ -69,10 +62,6 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vHome = resolveView({ route: rHome, seen: true, guest: false, project, lastViews })
   need(vHome.view === "atlas" && vHome.showAtlas && !vHome.showBoard, "Empty hash with workspace must show Atlas.")
 
-  // Start without address (#) when chosen is room -> Chat
-  const vHomeRoom = resolveView({ route: rHome, seen: true, guest: false, room, lastViews })
-  need(vHomeRoom.view === "chat" && !vHomeRoom.showAtlas && vHomeRoom.showBoard, "Empty hash with room must show Chat.")
-
   // #w/ID/chat -> Chat
   const rChat = parseRoute(`#w/${project.id}/chat`)
   need(rChat.at === "w" && rChat.view === "chat" && rChat.quest === "", `Wrong #w/ID/chat route: ${JSON.stringify(rChat)}`)
@@ -85,16 +74,14 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vChatMsg = resolveView({ route: rChatMsg, seen: true, guest: false, project, lastViews })
   need(vChatMsg.view === "chat" && !vChatMsg.showAtlas && vChatMsg.showBoard, "#w/ID/chat/MSG must show Chat.")
 
-  // Rooms keep chat as start page
-  const rRoom = parseRoute(`#r/${room.id}`)
-  need(rRoom.at === "r" && rRoom.view === "chat", `Room default view must be chat: ${JSON.stringify(rRoom)}`)
-  const vRoom = resolveView({ route: rRoom, seen: true, guest: false, room, lastViews })
-  need(vRoom.view === "chat" && !vRoom.showAtlas && vRoom.showBoard, "Room #r/ID must show Chat.")
+  // A link to a room of before leads to the God that has taken it in
+  need(oldLink("#r/r1/board", [{ id: project.id, was: ["r1"] }]) === `w/${project.id}/board`, "An old link to a room must lead to its God.")
+  need(!parseRoute("#r/r1").matched, "There is no page for rooms any more.")
 
   // Guests keep chat as start page even if hash is #w/ID or #
-  const vGuestW = resolveView({ route: rAtlas, seen: true, guest: true, room, lastViews })
+  const vGuestW = resolveView({ route: rAtlas, seen: true, guest: true, lastViews })
   need(vGuestW.view === "chat" && !vGuestW.showAtlas, "Guest must never see Atlas.")
-  const vGuestHome = resolveView({ route: rHome, seen: true, guest: true, room, lastViews })
+  const vGuestHome = resolveView({ route: rHome, seen: true, guest: true, lastViews })
   need(vGuestHome.view === "chat" && !vGuestHome.showAtlas, "Guest at # must see Chat.")
 
   // #w/ID/board, /board/QUEST, /leaders, /tavern, /quest/..., /history, /setup stay unchanged
@@ -136,18 +123,12 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   need(backFromBoard.backTo === `w/${project.id}/board` && backFromBoard.backLabel === "Back to the quest board" && backFromBoard.backShort === "Board",
     `Wrong back from Board: ${JSON.stringify(backFromBoard)}`)
 
-  resolveView({ route: parseRoute(`#r/${room.id}`), seen: true, guest: false, room, lastViews: lv })
-  const backFromRoom = resolveView({ route: parseRoute(`#r/${room.id}/quest/q1`), seen: true, guest: false, room, lastViews: lv })
-  need(backFromRoom.backTo === `r/${room.id}` && backFromRoom.backLabel === "Back to the room" && backFromRoom.backShort === "Room",
-    `Wrong back from Room: ${JSON.stringify(backFromRoom)}`)
-
   // Escape leads to Atlas from workspace views
   for (const view of ["chat", "board", "leaders", "tavern", "history", "setup"]) {
     const dest = escapeTarget(parseRoute(`#w/${project.id}/${view}`), false, `w/${project.id}`)
     need(dest === `w/${project.id}`, `Escape from #w/ID/${view} should go to Atlas, got ${dest}`)
   }
   need(escapeTarget(parseRoute(`#w/${project.id}`), false, `w/${project.id}`) === undefined, "Escape on Atlas should be a no-op.")
-  need(escapeTarget(parseRoute(`#r/${room.id}/board`), false, `r/${room.id}`) === `r/${room.id}`, "Escape from room board should go to room chat.")
   need(escapeTarget(parseRoute(`#w/${project.id}/quest/q1`), true, `w/${project.id}/chat`) === `w/${project.id}/chat`, "Escape on quest page should go to backTo.")
 }
 
@@ -163,7 +144,6 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     leaders,
     projects: [project],
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     project,
@@ -283,7 +263,6 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const msgs: Message[] = [
     { id: "m1", project: project.id, from: "god", text: "Older answer", at: 1000 },
     { id: "done-q1-0-0-abc", project: project.id, from: "god", quest: "q1", text: "Quest delivered", at: 3000 },
-    { id: "m-room", project: project.id, room: room.id, from: "god", text: "Room reply", at: 4000 },
     { id: "m2", project: project.id, from: "god", text: "**Newest** answer\non two lines", at: 2000 },
   ]
   const pick = latestUnseenReply(project.id, msgs, 1500)

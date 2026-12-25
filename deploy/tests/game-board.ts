@@ -314,7 +314,6 @@ for (const q of quests) {
     project,
     notes: [openNote],
     suggestions: [openSuggestion],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -340,7 +339,6 @@ for (const q of quests) {
     project,
     notes: [],
     suggestions: [openSuggestion],
-    inRoom: true,
     chosen: "",
     guest: true,
     now: NOW,
@@ -383,7 +381,6 @@ for (const q of quests) {
     servers: sampleServers,
     project,
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -686,7 +683,6 @@ function Harness() {
           project={project}
           notes={data.notes}
           suggestions={data.suggestions}
-          inRoom={guest}
           chosen=""
           guest={guest}
           now={NOW}

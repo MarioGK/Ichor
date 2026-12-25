@@ -936,10 +936,12 @@ button.gq-line:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gq-fold-chev,
-  .gq-node,
-  .gq-vein-fill {
-    transition: none !important;
+  :root:not([data-motion="anyway"]) {
+    .gq-fold-chev,
+    .gq-node,
+    .gq-vein-fill {
+      transition: none !important;
+    }
   }
 }
 
