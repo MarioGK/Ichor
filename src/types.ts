@@ -280,6 +280,8 @@ export type Quest = {
   ready?: number
   /** Numbers of the quests it waits for. */
   behind?: number[]
+  /** Numbers in `behind` that are stuck. */
+  behindStuck?: number[]
   anyway?: boolean
   pushed?: number
   /** What was tried before the new plan. */
