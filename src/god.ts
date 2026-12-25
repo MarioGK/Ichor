@@ -3,6 +3,7 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
+import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
 import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
@@ -13,16 +14,36 @@ import { allowed, place } from "./servers.ts"
 import { line as statusLine, say } from "./status.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { Message, Project, Quest, ReplyRef, Run } from "./types.ts"
+import type { AbilityKey, FollowUp, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
-if (process.env.ICHOR_DEV && prompts.GOD.length > 1_200) throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than 1200.`)
+if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
+  throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than ${prompts.GOD_LIMIT}.`)
+}
+if (process.env.ICHOR_DEV && prompts.abilitiesText(prompts.ABILITIES_ORDER).length > prompts.ABILITIES_LIMIT) {
+  throw new Error(`The ability lines have ${prompts.abilitiesText(prompts.ABILITIES_ORDER).length} characters, more than ${prompts.ABILITIES_LIMIT}.`)
+}
 
 const MISSES = 3
 const HOPS = 3
+const MAX_READ_TURNS = 2
+const MAX_SAVE_RETRIES = 1
 /** A turn of the God is short. One that hangs would hold up every later message. */
 const TURN_MS = 20 * 60_000
 const NOTES_CHARS = 50_000
+
+const STRAY_SKILL_PATH = /^god\/(?:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/)?skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
+const SKILL_CASE_PATH = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
+
+/** Maps common model mistakes like god/<ws>/skills/<k>/SKILL.md to skills/<k>/SKILL.md while leaving bad paths (e.g. ../) untouched. */
+export function normalizeSavePath(raw: string): string {
+  const trimmed = raw.trim().replace(/^(?:\.\/|\/)+/, "")
+  const stray = STRAY_SKILL_PATH.exec(trimmed)
+  if (stray) return `skills/${stray[1]!.toLowerCase()}/SKILL.md`
+  const sc = SKILL_CASE_PATH.exec(trimmed)
+  if (sc) return `skills/${sc[1]!.toLowerCase()}/SKILL.md`
+  return trimmed
+}
 
 /** `halls` are the God's threads of the rooms, so that nothing of the owner's chat is in a thread that guests read. */
 type Kept = Project & { halls?: Record<string, Run> }
@@ -33,7 +54,43 @@ const project = (id: string) => get("project", id) as Kept | undefined
 /** The short name of a note, which the God says back. */
 const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
+const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
+/** Outside rooms, owner notes get a turn of their own and never share a turn with another God or a routine. */
+const noteLane = (m: Note) => m.room ? `room:${m.room}` : otherGodNote(m) ? "god" : m.habit ? "habit" : guest(m) ? "guest" : "owner"
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
+const shortHash = (s: string) => Bun.hash(s).toString(36)
+
+function saveForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
+  if (room) return "saving is not allowed in rooms"
+  if (notes.some(guest)) return "guests cannot save"
+  if (notes.some(otherGodNote)) return "notes from another God cannot save"
+  if (notes.some(m => !!m.habit)) return "routine notes cannot save"
+  if (folderOn === false) return "the folder is turned off"
+  return undefined
+}
+
+function readForbiddenWhy(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
+  if (room) return "reading the folder is not allowed in rooms"
+  if (notes.some(guest)) return "guests cannot read the folder"
+  if (notes.some(otherGodNote)) return "notes from another God cannot read the folder"
+  if (folderOn === false) return "the folder is turned off"
+  return undefined
+}
+
+function noSavePromptLine(room: string | undefined, notes: Note[], folderOn?: boolean): string | undefined {
+  const why = saveForbiddenWhy(room, notes, folderOn)
+  if (!why) return undefined
+  const canRead = !readForbiddenWhy(room, notes, folderOn)
+  const canRemember = !notes.some(guest)
+  const action = canRead ? "save files in the folder" : "read or save files in the folder"
+  const rememberHint = canRemember ? ' Plain lasting facts still go into "remember".' : ""
+  const questHint = folderOn === false
+    ? " If asked to save a file or skill to the folder, answer that the folder is turned off, not by posting a quest."
+    : room
+      ? " If asked to save a file or skill to the folder, answer that the owner must ask outside a room, not by posting a quest."
+      : " If asked to save a file or skill to the folder, answer that the owner must ask for it, not by posting a quest."
+  return `Folder files only: this turn may not ${action} (${why}).${rememberHint}${questHint}`
+}
 
 export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; re?: ReplyRef; hops?: number; back?: boolean; habit?: string }): Message {
   const old = m.id ? get("message", m.id) : undefined
@@ -55,14 +112,23 @@ function settleNotes(p: Project) {
   }
 }
 
-const setTurn = (p: Project, room: string | undefined, run: Run | undefined, reading: string[] | undefined) => {
+type TurnUpdate = { lane: string; turn: RunTurn | undefined }
+
+const setTurn = (p: Project, room: string | undefined, run: Run | undefined, reading: string[] | undefined, carry?: TurnUpdate) => {
   const now = project(p.id)
   if (!now) return
-  if (!room) return void save("project", { ...now, god: run, reading })
+  let turns = now.turns
+  if (carry) {
+    const next = { ...now.turns }
+    if (carry.turn) next[carry.lane] = carry.turn
+    else delete next[carry.lane]
+    turns = Object.keys(next).length ? next : undefined
+  }
+  if (!room) return void save("project", { ...now, god: run, reading, turns })
   const halls = { ...now.halls }
   if (run) halls[room] = run
   else delete halls[room]
-  save("project", { ...now, halls, reading } as Kept)
+  save("project", { ...now, halls, reading, turns } as Kept)
 }
 
 // --- What the God is told ---
@@ -148,13 +214,15 @@ export function formatNotes(p: Project, room: string | undefined, notes: Note[])
   return notes.map(m => formatNote(p, room, m))
 }
 
-function quests(p: Project, room?: string) {
+function questEntries(p: Project, room?: string) {
   const mine = all("quest").filter(q => q.project === p.id && (!room || q.room === room)).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
+  const open = mine.filter(q => !ended(q))
+  const hasOpen = open.length > 0
   const byN = new Map(mine.map(q => [q.n, q.title]))
   const tasks = all("task")
-  return [...mine.filter(q => !ended(q)).slice(0, 30), ...mine.filter(ended).slice(0, 6)]
+  const list = [...open.slice(0, 30), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const status = statusLine(say(q, tasks, {
         guest: !!room,
@@ -165,24 +233,9 @@ function quests(p: Project, room?: string) {
       }))
       const detail = q.state === "asking" ? oneLine(q.plan?.summary)
         : ["push?", "going", "delivered"].includes(q.state) ? oneLine(q.built) : ""
-      return `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}`
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${q.state} (${status})${detail ? ` — ${detail}` : ""}` }
     })
-}
-
-function stateOf(p: Project, room: string | undefined, notes: Note[], files: string): prompts.GodState {
-  return {
-    name: p.name, url: p.url, branch: p.branch,
-    notes: formatNotes(p, room, notes),
-    quests: quests(p, room),
-    // What Ichor knows about the owner stays out of rooms.
-    memory: room ? [] : (p.memory ?? []).map(m => m.text),
-    routines: room ? [] : all("habit").filter(h => h.project === p.id).map(h => `${sayWhen(h.when)} (${h.tz}${h.on ? "" : ", off"}): ${h.text.slice(0, 200)}`),
-    routing: room ? undefined : p.routing,
-    leaders: all("leader").filter(l => l.project === p.id && !l.archived).map(l => `${l.name} (${l.field})`),
-    gods: all("project").filter(x => x.id !== p.id && !x.archived).map(x => x.name),
-    room: room ? get("room", room)?.name ?? "a room" : undefined,
-    files: files || undefined,
-  }
+  return { hasOpen, open, list }
 }
 
 function reHint(p: Project, room: string | undefined, m: Message): string {
@@ -201,8 +254,228 @@ function reHint(p: Project, room: string | undefined, m: Message): string {
 }
 
 const chatOf = (p: Project, room: string | undefined, notes: Note[]) => all("message")
-  .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && !notes.some(n => n.id === m.id))
+  .filter(m => (room ? m.room === room : m.project === p.id && !m.room) && m.note !== "open" && !notes.some(n => n.id === m.id))
   .sort(inOrder).slice(-30).map(m => `${who(m)}${reHint(p, room, m)}: ${m.text.slice(0, 1_000)}`)
+
+export type BuiltTurn = {
+  full: boolean
+  message: string
+  told: RunTold
+}
+
+export type TurnCarry = {
+  done?: string
+  refused?: { path: string; error: string }[]
+  readContents?: string
+  readLast?: boolean
+  readStopped?: string
+  saveStopped?: boolean
+  fixableSave?: boolean
+  allClosed?: boolean
+}
+
+function formatTurnCarry(carry: TurnCarry | undefined): string {
+  if (!carry) return ""
+  const parts: string[] = []
+  if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
+  if (carry.refused?.length) {
+    parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
+  }
+  if (carry.readContents !== undefined) {
+    const head = carry.readLast
+      ? "Requested files from the folder (last read for these notes; now answer and close every open note):"
+      : "Requested files from the folder:"
+    parts.push(`${head}\n${carry.readContents}`)
+  }
+  if (carry.readStopped) {
+    parts.push(`No more folder reads are left for these notes (${carry.readStopped}). Answer from what you already have.`)
+  }
+  if (carry.saveStopped) {
+    parts.push('No more folder saves are allowed for these notes. Do not include "save".')
+  } else if (carry.fixableSave) {
+    parts.push('Fix only what was not saved (add "replaces":"<old path>" when moving a refused path) or reply without claiming it was saved.')
+  }
+  if (carry.allClosed) {
+    parts.push("The quest or steer for these notes is already done. Answer any remaining question without repeating it.")
+  }
+  return parts.length ? `\n${parts.join("\n\n")}\n` : ""
+}
+
+/** Builds either a full prompt (new thread, legacy thread, or after miss) or a delta prompt for a later turn. */
+export function buildTurn(
+  p: Project,
+  room: string | undefined,
+  notes: Note[],
+  files: string,
+  folder: home.FolderSnapshot,
+  prevTold: RunTold | undefined,
+  carry?: TurnCarry,
+): BuiltTurn {
+  const inRoom = !!room
+  const roomName = inRoom ? get("room", room)?.name ?? "a room" : undefined
+  const qInfo = questEntries(p, room)
+  const questMap: Record<string, string> = {}
+  for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
+
+  // What Ichor knows about the owner stays out of rooms.
+  const memMap: Record<string, string> = {}
+  if (!inRoom) for (const m of p.memory ?? []) memMap[m.id] = m.text
+
+  const routineMap: Record<string, string> = {}
+  if (!inRoom) {
+    for (const h of all("habit").filter(h => h.project === p.id)) {
+      routineMap[h.id] = `${sayWhen(h.when)} (${h.tz}${h.on ? "" : ", off"}): ${h.text.slice(0, 200)}`
+    }
+  }
+
+  const routing = inRoom ? "" : (p.routing ?? "").trim()
+  const routingHash = routing ? shortHash(routing) : ""
+
+  const activeLeaders = all("leader").filter(l => l.project === p.id && !l.archived)
+  const leaderMap: Record<string, string> = {}
+  for (const l of activeLeaders) {
+    leaderMap[l.id] = `${l.name} (${l.field})`
+  }
+
+  const godMap: Record<string, string> = {}
+  for (const o of all("project").filter(x => x.id !== p.id && !x.archived)) {
+    godMap[o.id] = o.name
+  }
+
+  const folderOn = !inRoom && folder.on
+  const instructions = folderOn ? prompts.formatFolder(folder) : ""
+  const folderHash = instructions ? shortHash(instructions) : ""
+
+  // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
+  const trusted = !notes.some(guest)
+  const noSave = noSavePromptLine(room, notes, folder.on)
+  const maySave = !noSave
+  const possible: AbilityKey[] = []
+  if (qInfo.hasOpen) possible.push("steer")
+  if (activeLeaders.length > 0) possible.push("leader")
+  if (Object.keys(godMap).length > 0) possible.push("tell")
+  if (trusted && !inRoom && !notes.some(m => !!m.habit)) possible.push("routines")
+  if (trusted) possible.push("remember")
+  if (maySave) possible.push("folder")
+  if (inRoom) possible.push("room")
+
+  const noteLines = formatNotes(p, room, notes)
+
+  if (!prevTold) {
+    const told: RunTold = {
+      abilities: [...possible],
+      quests: questMap,
+      memory: memMap,
+      routines: routineMap,
+      leaders: leaderMap,
+      gods: godMap,
+      routing: routingHash,
+      folder: folderHash,
+      ...(roomName !== undefined && { room: roomName }),
+    }
+    const message = prompts.god({
+      name: p.name, url: p.url, branch: p.branch,
+      folder: folderOn ? folder.folder : undefined,
+      abilities: possible,
+      instructions: instructions || undefined,
+      notes: noteLines,
+      quests: qInfo.list.map(e => e.line),
+      memory: Object.values(memMap),
+      routines: Object.values(routineMap),
+      routing: routing || undefined,
+      leaders: Object.values(leaderMap),
+      gods: Object.values(godMap),
+      room: roomName,
+      noSave,
+      files: files || undefined,
+    }, chatOf(p, room, notes)) + formatTurnCarry(carry)
+    return { full: true, message, told }
+  }
+
+  const prevAbilities = new Set(prevTold.abilities)
+  const newAbilities = possible.filter(k => !prevAbilities.has(k))
+  const nextAbilities: AbilityKey[] = [...prevTold.abilities, ...newAbilities]
+
+  const changedQuests: string[] = []
+  for (const e of qInfo.list) {
+    if (prevTold.quests[e.n] !== questMap[e.n]) changedQuests.push(e.line)
+  }
+  for (const n of Object.keys(prevTold.quests)) {
+    if (!(n in questMap)) changedQuests.push(`${n}. (no longer on the board)`)
+  }
+
+  const changedMemory: string[] = []
+  if (!inRoom) {
+    for (const [id, text] of Object.entries(memMap)) {
+      if (prevTold.memory[id] !== text) changedMemory.push(text)
+    }
+    for (const [id, oldText] of Object.entries(prevTold.memory)) {
+      if (!(id in memMap)) changedMemory.push(`Forgotten: ${oldText}`)
+    }
+  }
+
+  const changedRoutines: string[] = []
+  if (!inRoom) {
+    for (const [id, line] of Object.entries(routineMap)) {
+      if (prevTold.routines[id] !== line) changedRoutines.push(line)
+    }
+    for (const [id, oldLine] of Object.entries(prevTold.routines)) {
+      if (!(id in routineMap)) changedRoutines.push(`Removed: ${oldLine}`)
+    }
+  }
+
+  const changedRouting = !inRoom && routingHash !== prevTold.routing ? (routing || "(cleared)") : undefined
+
+  const changedLeaders: string[] = []
+  for (const [id, label] of Object.entries(leaderMap)) {
+    if (prevTold.leaders[id] !== label) changedLeaders.push(label)
+  }
+  for (const [id, oldLabel] of Object.entries(prevTold.leaders)) {
+    if (!(id in leaderMap)) changedLeaders.push(`Removed: ${oldLabel}`)
+  }
+
+  const changedGods: string[] = []
+  for (const [id, name] of Object.entries(godMap)) {
+    if (prevTold.gods[id] !== name) changedGods.push(name)
+  }
+  for (const [id, oldName] of Object.entries(prevTold.gods)) {
+    if (!(id in godMap)) changedGods.push(`Removed: ${oldName}`)
+  }
+
+  const changedInstructions = !inRoom && folderHash !== prevTold.folder
+    ? (instructions || "(none — instructions cleared or folder turned off)")
+    : undefined
+
+  const changedRoom = inRoom && roomName !== prevTold.room ? roomName : undefined
+
+  const told: RunTold = {
+    abilities: nextAbilities,
+    quests: questMap,
+    memory: memMap,
+    routines: routineMap,
+    leaders: leaderMap,
+    gods: godMap,
+    routing: routingHash,
+    folder: folderHash,
+    ...(roomName !== undefined && { room: roomName }),
+  }
+
+  const message = prompts.godOn({
+    abilities: newAbilities.length ? newAbilities : undefined,
+    instructions: changedInstructions,
+    quests: changedQuests.length ? changedQuests : undefined,
+    memory: changedMemory.length ? changedMemory : undefined,
+    routines: changedRoutines.length ? changedRoutines : undefined,
+    routing: changedRouting,
+    leaders: changedLeaders.length ? changedLeaders : undefined,
+    gods: changedGods.length ? changedGods : undefined,
+    room: changedRoom,
+    noSave,
+    notes: noteLines,
+    files: files || undefined,
+  }) + formatTurnCarry(carry)
+  return { full: false, message, told }
+}
 
 // --- A turn ---
 
@@ -218,30 +491,107 @@ function waits(p: Project, m: Note, why: string) {
 }
 
 export function godFailed(p: Project, why: string) {
-  if (project(p.id)?.archived) return
-  const m = openNotes(p).find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
-  if (m) waits(p, m, why)
+  const cur = project(p.id)
+  if (!cur || cur.archived) return
+  const m = openNotes(cur).find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
+    ?? nextCarried(cur)?.notes[0]
+  if (m) waits(cur, m, why)
 }
 
 class Archived extends Error {}
 
+const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
+const threadGone = (why?: string) => !!why && /\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why)
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; room: string | undefined; allClosed: boolean } | undefined {
+  const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
+  for (const [lane, turn] of entries) {
+    const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+    if (!allNotes.length) continue
+    const room = allNotes[0]!.room
+    if (room && get("room", room)?.archived) continue
+    if ((turn.missed ?? 0) >= MISSES) continue
+    const open = allNotes.filter(m => m.note === "open")
+    if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
+    return { lane, turn, notes: open.length ? open : allNotes, allNotes, room, allClosed: open.length === 0 }
+  }
+  return undefined
+}
+
+async function buildCarry(
+  room: string | undefined,
+  allNotes: Note[],
+  folder: home.FolderSnapshot,
+  carriedTurn: RunTurn | undefined,
+  allClosed: boolean,
+  noteGuard: TurnDone | undefined,
+): Promise<TurnCarry | undefined> {
+  if (carriedTurn) {
+    const doneText = formatTurnDone(carriedTurn.done)
+    const refusedList = carriedTurn.refused.map(r => ({ path: r.path, error: r.error }))
+    const readFollow = !room && carriedTurn.follow?.kind === "read" && !readForbiddenWhy(room, allNotes, folder.on) ? carriedTurn.follow : undefined
+    const readContents = readFollow ? await home.readForGod(readFollow.targets, prompts.READ_LIMIT) : undefined
+    const fixableSave = !carriedTurn.saveStopped && carriedTurn.follow?.kind === "save-refused" && carriedTurn.follow.fixable
+    return {
+      ...(doneText && { done: doneText }),
+      ...(refusedList.length && { refused: refusedList }),
+      ...(readContents !== undefined && { readContents, readLast: readFollow?.last }),
+      ...(carriedTurn.readStopped && { readStopped: carriedTurn.readStopped }),
+      ...(carriedTurn.saveStopped && { saveStopped: true }),
+      ...(fixableSave && { fixableSave: true }),
+      ...(allClosed && { allClosed: true }),
+    }
+  }
+  if (noteGuard) {
+    const doneText = formatTurnDone(noteGuard)
+    if (doneText) return { done: doneText }
+  }
+  return undefined
+}
+
 async function starting(p: Kept) {
   if (project(p.id)?.archived) return
   settleNotes(p)
-  const open = openNotes(p)
-  const first = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
-  if (!first) return
-  const room = first.room
-  // All open notes of one place, the ones given up too: a later turn may well understand them.
-  let size = 0
-  const notes: Note[] = []
-  for (const m of [first, ...open.filter(m => m.room === room && m !== first)]) {
-    const len = formatNote(p, room, m).length + 1
-    if (notes.length && size + len >= NOTES_CHARS) continue
-    size += len
-    notes.push(m)
+  const carried = nextCarried(project(p.id) ?? p)
+  let room: string | undefined
+  let lane: string
+  let notes: Note[]
+  let allNotes: Note[]
+  let first: Note
+  let carriedTurn: RunTurn | undefined
+  let allClosed = false
+  let noteGuard: TurnDone | undefined
+
+  if (carried) {
+    room = carried.room
+    lane = carried.lane
+    notes = carried.notes
+    allNotes = carried.allNotes
+    first = notes[0]!
+    allClosed = carried.allClosed
+    carriedTurn = { ...carried.turn, pending: undefined }
+  } else {
+    const open = openNotes(p)
+    const candidate = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
+    if (!candidate) return
+    first = candidate
+    room = first.room
+    lane = noteLane(first)
+    // All open notes of one place and lane (owner's notes get a turn of their own; rooms as today), the ones given up too.
+    let size = 0
+    notes = []
+    for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane)]) {
+      const len = formatNote(p, room, m).length + 1
+      if (notes.length && size + len >= NOTES_CHARS) continue
+      size += len
+      notes.push(m)
+    }
+    notes.sort(inOrder)
+    allNotes = notes
+    for (const m of notes) if (m.done) noteGuard = mergeTurnDone(noteGuard, m.done)
   }
-  notes.sort(inOrder)
+
   const ids = notes.map(m => m.id), media = noteMedia(p, room, notes)
   const chosen = pick(p, "god")
   if ("wait" in chosen) return waits(p, first, chosen.wait)
@@ -252,16 +602,23 @@ async function starting(p: Kept) {
   if (old && server?.on && server.load?.online && allowed(p, server) && old.model === chosen.model) {
     let stopped: Run | undefined
     try {
+      let nextTold: RunTold | undefined
       await tellRun(old, async () => {
         const cur = project(p.id)
         if (!cur || cur.archived || (room && get("room", room)?.archived)) throw new Archived()
-        const files = await bring(server, media)
+        const [files, folder] = await Promise.all([
+          bring(server, media),
+          room ? Promise.resolve(emptyFolder()) : home.snapshotFor(cur),
+        ])
+        const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
         const after = project(p.id)
         if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
-        return prompts.godOn(stateOf(after, room, notes, files))
+        const built = buildTurn(after, room, notes, files, folder, old.told, carry)
+        nextTold = built.told
+        return built.message
       }, r => {
         if (project(p.id)?.archived) { stopped = r; return }
-        setTurn(p, room, r, ids)
+        setTurn(p, room, { ...r, told: nextTold, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
       if (stopped) await t3.stop(stopped).catch(() => {})
       return
@@ -273,17 +630,22 @@ async function starting(p: Kept) {
   }
   const s = place(p)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full))
-  const files = await bring(s, media)
+  const [files, folder] = await Promise.all([
+    bring(s, media),
+    room ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
+  ])
+  const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
   const now = project(p.id)
   if (!now || now.archived || (room && get("room", room)?.archived)) return
+  const built = buildTurn(now, room, notes, files, folder, undefined, carry)
   const title = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
   try {
-    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: prompts.god(stateOf(now, room, notes, files), chatOf(now, room, notes)) })
+    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message })
     if (project(p.id)?.archived) {
       await t3.stop(run).catch(() => {})
       return
     }
-    setTurn(p, room, run, ids)
+    setTurn(p, room, { ...run, told: built.told, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
   } catch (e) {
     if (project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
@@ -291,16 +653,428 @@ async function starting(p: Kept) {
   }
 }
 
-type Answer = { reply?: unknown; asks?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown; routines?: unknown }
+type Answer = {
+  reply?: unknown
+  asks?: unknown
+  notes?: unknown
+  quests?: unknown
+  steer?: unknown
+  remember?: unknown
+  tell?: unknown
+  routines?: unknown
+  save?: unknown
+  read?: unknown
+}
+
+function parseReadTargets(raw: unknown): string[] {
+  return list(raw, 12)
+    .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    .map(x => x.trim().slice(0, 240))
+}
+
+type ParsedSave = {
+  rawFile: string
+  filePath: string
+  why: string
+  replaces?: string
+  rawReplaces?: string
+  op?: home.ChangeOp
+  opErr?: string
+}
+
+function hasSaveAttempt(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === false || raw === "") return false
+  if (Array.isArray(raw)) return raw.length > 0
+  return true
+}
+
+function parseGodSaves(raw: unknown): ParsedSave[] {
+  if (!hasSaveAttempt(raw)) return []
+  if (!Array.isArray(raw)) {
+    return [{ rawFile: "", filePath: "", why: "Update God's folder", opErr: "Save must be a list of file changes." }]
+  }
+  const out: ParsedSave[] = []
+  for (const x of raw.slice(0, 10)) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) {
+      out.push({ rawFile: "", filePath: "", why: "Update God's folder", opErr: "Save entry could not be read." })
+      continue
+    }
+    const rawFile = typeof x.file === "string" ? x.file.trim() : typeof x.path === "string" ? x.path.trim() : ""
+    const filePath = normalizeSavePath(rawFile)
+    const rawWhy = typeof x.why === "string" ? x.why.trim() : ""
+    const why = rawWhy || (filePath ? `Update ${filePath}` : "Update God's folder")
+    const rawReplaces = typeof x.replaces === "string" ? x.replaces.trim() : ""
+    const replaces = rawReplaces ? normalizeSavePath(rawReplaces) : undefined
+
+    let op: home.ChangeOp | undefined
+    let opErr: string | undefined
+    if (typeof x.old === "string" && x.old.length > 0 && (typeof x.new === "string" || typeof x.text === "string")) {
+      const replacement = typeof x.new === "string" ? x.new : (x.text as string)
+      op = { op: "replace", path: filePath, old: x.old, text: replacement }
+    } else if (typeof x.add === "string" && x.add.length > 0) {
+      op = { op: "append", path: filePath, text: x.add }
+    } else if (typeof x.text === "string") {
+      op = { op: "write", path: filePath, text: x.text }
+    } else {
+      opErr = "Save needs add, text, or old and new."
+    }
+    out.push({ rawFile, filePath, why, ...(replaces && { replaces }), ...(rawReplaces && { rawReplaces }), op, opErr })
+  }
+  if (raw.length > 10) {
+    out.push({ rawFile: "", filePath: "", why: "Update God's folder", opErr: "At most 10 files can be saved in one turn." })
+  }
+  return out
+}
+
+function stripFrontMatter(text: string): string {
+  const norm = text.replace(/\r\n/g, "\n")
+  if (!norm.startsWith("---\n")) return norm
+  const rest = norm.slice(4)
+  const endIdx = rest.search(/^---[ \t]*(?:\n|$)/m)
+  if (endIdx < 0) return norm
+  return rest.slice(endIdx).replace(/^---[ \t]*\n?/, "")
+}
+
+function bodyHashes(op: home.ChangeOp): { textHash?: string; lineHashes?: string[] } {
+  if (!("text" in op)) return {}
+  const body = stripFrontMatter(op.text)
+  const norm = body.replace(/\s+/g, " ").trim().toLowerCase()
+  if (!norm) return {}
+  const lines = [...new Set(
+    body.split("\n")
+      .map(l => l.replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(l => l.length > 0)
+  )].slice(0, 20)
+  return {
+    textHash: shortHash(norm),
+    ...(lines.length && { lineHashes: lines.map(shortHash) }),
+  }
+}
+
+function pathKey(p: string): string {
+  const cleaned = p.trim().replace(/^\/+|\/+$/g, "").toLowerCase()
+  if (!cleaned) return ""
+  const skill = /^skills\/([^/]+)\/skill\.md$/.exec(cleaned)
+  if (skill) return skill[1]!
+  if (cleaned === "god/instructions.md") return "instructions"
+  const wsInst = /^god\/([^/]+)\/instructions\.md$/.exec(cleaned)
+  if (wsInst) return `instructions:${wsInst[1]!}`
+  const parts = cleaned.split("/")
+  const base = (parts.at(-1) ?? "").replace(/\.[^.]+$/, "")
+  if (base === "instructions") {
+    return parts.length >= 3 ? `instructions:${parts[parts.length - 2]!}` : "instructions"
+  }
+  if (!base || base === "skill" || base === "readme" || base === "index") {
+    return parts.length >= 2 ? parts[parts.length - 2]! : base
+  }
+  return base
+}
+
+function formatRefusedLine(r: RefusedSave, room?: string): string {
+  if (r.forbidden) return room ? `Not saved: ${r.error}.` : `Not saved to the folder: ${r.error}.`
+  return r.path ? `Not saved (${r.path}): ${r.error}` : `Not saved to the folder: ${r.error}`
+}
+
+function formatTurnDone(done: TurnDone): string {
+  const lines: string[] = []
+  for (const q of done.quests ?? []) lines.push(`- Quest ${q.n}: ${q.title}`)
+  for (const s of done.steers ?? []) lines.push(`- Steered quest ${s.quest} (${s.do})`)
+  for (const f of done.saved ?? []) lines.push(`- Saved: ${f.path}`)
+  for (const r of done.remember ?? []) lines.push(`- Remembered: ${r}`)
+  for (const h of done.routines ?? []) lines.push(`- Routine: ${h}`)
+  for (const t of done.tell ?? []) lines.push(`- Told ${t.god}: ${t.text.slice(0, 120)}`)
+  return lines.join("\n")
+}
+
+function saveOpKey(op: home.ChangeOp): string {
+  const norm = op.op === "replace"
+    ? { op: op.op, path: op.path, old: op.old.trim(), text: op.text.trim() }
+    : op.op === "remove"
+      ? { op: op.op, path: op.path }
+      : { op: op.op, path: op.path, text: op.text.trim() }
+  return shortHash(JSON.stringify(norm))
+}
+
+function dedupGuard(done: TurnDone): TurnDone | undefined {
+  const out: TurnDone = {
+    ...(done.quests?.length && { quests: [...done.quests] }),
+    ...(done.steers?.length && { steers: [...done.steers] }),
+    ...(done.saveKeys?.length && { saveKeys: [...done.saveKeys] }),
+    ...(done.remember?.length && { remember: [...done.remember] }),
+    ...(done.routines?.length && { routines: [...done.routines] }),
+    ...(done.tell?.length && { tell: [...done.tell] }),
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+function mergeTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): TurnDone {
+  const out: TurnDone = {}
+  const quests = [...(a?.quests ?? [])]
+  for (const q of b?.quests ?? []) if (!quests.some(x => x.n === q.n)) quests.push(q)
+  if (quests.length) out.quests = quests
+
+  const steers = [...(a?.steers ?? [])]
+  for (const s of b?.steers ?? []) if (!steers.some(x => x.quest === s.quest && x.do === s.do && x.text === s.text)) steers.push(s)
+  if (steers.length) out.steers = steers
+
+  const saved = [...(a?.saved ?? [])]
+  for (const s of b?.saved ?? []) if (!saved.some(x => x.id === s.id && x.path === s.path)) saved.push(s)
+  if (saved.length) out.saved = saved
+
+  const saveKeys = [...new Set([...(a?.saveKeys ?? []), ...(b?.saveKeys ?? [])])]
+  if (saveKeys.length) out.saveKeys = saveKeys
+
+  const remember = [...(a?.remember ?? [])]
+  for (const r of b?.remember ?? []) if (!remember.some(x => alike(x, r))) remember.push(r)
+  if (remember.length) out.remember = remember
+
+  const routines = [...new Set([...(a?.routines ?? []), ...(b?.routines ?? [])])]
+  if (routines.length) out.routines = routines
+
+  const tell = [...(a?.tell ?? [])]
+  for (const t of b?.tell ?? []) {
+    if (!tell.some(x => x.god.toLowerCase() === t.god.toLowerCase() && (x.text === t.text || alike(x.text, t.text)))) tell.push(t)
+  }
+  if (tell.length) out.tell = tell
+
+  return out
+}
+
+function saveNoteGuards(notes: Note[], done: TurnDone) {
+  const guard = dedupGuard(done)
+  if (!guard) return
+  for (const m of notes) {
+    const cur = get("message", m.id) as Note | undefined
+    if (!cur || cur.note !== "open") continue
+    save("message", { ...cur, done: mergeTurnDone(cur.done, guard) } as Note)
+  }
+}
+
+function cloneTurn(run: Run, notes: Note[]): RunTurn {
+  const base: RunTurn = !run.turn
+    ? { notes: notes.map(m => m.id), started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [] }
+    : {
+        notes: [...run.turn.notes],
+        started: run.turn.started,
+        reads: run.turn.reads ?? 0,
+        ...(run.turn.readStopped && { readStopped: run.turn.readStopped }),
+        saveRetries: run.turn.saveRetries ?? 0,
+        ...(run.turn.saveStopped && { saveStopped: run.turn.saveStopped }),
+        done: mergeTurnDone(undefined, run.turn.done),
+        refused: [...(run.turn.refused ?? [])],
+        ...(run.turn.follow && { follow: run.turn.follow }),
+        ...(run.turn.missed !== undefined && { missed: run.turn.missed }),
+      }
+  for (const id of base.notes) {
+    const m = get("message", id) as Note | undefined
+    if (m?.done) base.done = mergeTurnDone(base.done, dedupGuard(m.done))
+  }
+  return base
+}
+
+function flushTurnNotices(p: Project, room: string | undefined, turn: RunTurn, notes: Note[]) {
+  const first = get("message", turn.notes[0]!) ?? notes[0]!
+  const saved = (turn.done.saved ?? []).map(s => ({ ...s, ...home.saveState(s.id) }))
+  if (saved.length && !room) {
+    const id = `reply-${first.id}-${turn.started}`
+    if (!get("message", id)) {
+      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, saved, at: Date.now() })
+    }
+  }
+  for (let i = 0; i < turn.refused.length; i++) {
+    const r = turn.refused[i]!
+    const prefix = r.malformed ? "save-bad" : "save-refused"
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, formatRefusedLine(r, room), { room })
+  }
+  if (turn.readStopped) {
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, `Could not read from the folder (${turn.readStopped}).`, { room })
+  }
+}
+
+function failTurn(
+  p: Kept,
+  room: string | undefined,
+  lane: string,
+  turn: RunTurn,
+  notes: Note[],
+  why: string,
+  nextRun: Run | undefined,
+) {
+  const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
+  if (openLeft.length) miss(p, openLeft, why)
+  const nextMissed = (turn.missed ?? 0) + 1
+  const openStillActive = openLeft.some(m => ((get("message", m.id) as Note | undefined)?.missed ?? 0) < MISSES)
+  const givenUp = nextMissed >= MISSES || (openLeft.length > 0 && !openStillActive)
+  const cleanTurn: RunTurn = { ...turn, pending: undefined, missed: nextMissed }
+
+  if (givenUp) {
+    flushTurnNotices(p, room, cleanTurn, notes)
+    if (openLeft.length) {
+      saveNoteGuards(openLeft, cleanTurn.done)
+    } else {
+      const first = (get("message", cleanTurn.notes[0]!) as Note | undefined) ?? notes[0]
+      if (first) {
+        tellChat(
+          `unanswered-${first.id}-${cleanTurn.started}`,
+          p.id,
+          `I could not answer the question in "${oneLine(first.text).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
+          { room },
+        )
+      }
+    }
+    setTurn(p, room, nextRun, undefined, { lane, turn: undefined })
+    return
+  }
+
+  // Keep the turn record with the open/waiting notes so the next try continues from it.
+  setTurn(p, room, nextRun, undefined, { lane, turn: cleanTurn })
+}
+
+async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, link: string): Promise<void> {
+  const turn = run.turn
+  const pending = turn?.pending
+  if (!turn || !pending) return
+  const follow = pending.follow
+  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const nextNotes = pending.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const notesForPrompt = nextNotes.length ? nextNotes : allTurnNotes
+  const lane = noteLane(allTurnNotes[0] ?? notesForPrompt[0]!)
+  const folderReady = home.status().state !== "off"
+  const noSaveNow = noSavePromptLine(room, allTurnNotes, folderReady)
+  const doneText = formatTurnDone(turn.done)
+  const contents = follow.kind === "read" ? await home.readForGod(follow.targets, prompts.READ_LIMIT) : ""
+  const afterRead = project(p.id)
+  const stillSame = afterRead && (room ? afterRead.halls?.[room] : afterRead.god)
+  if (!afterRead || afterRead.archived || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
+  const refusedList = turn.refused.map(r => ({ path: r.path, error: r.error }))
+  const canRemember = !allTurnNotes.some(guest)
+  let stopped: Run | undefined
+  try {
+    await tellRun(run, () => {
+      const promptNotes = formatNotes(afterRead, room, notesForPrompt)
+      if (follow.kind === "read") {
+        return prompts.godRead(contents, promptNotes, follow.last, noSaveNow, {
+          ...(doneText && { done: doneText }),
+          ...(refusedList.length && { refused: refusedList }),
+        })
+      }
+      if (follow.kind === "read-refused") {
+        return prompts.godReadRefused(follow.why, promptNotes, noSaveNow, {
+          ...(doneText && { done: doneText }),
+          ...(refusedList.length && { refused: refusedList }),
+          usedUp: follow.usedUp,
+        })
+      }
+      if (follow.kind === "answer-only") {
+        return prompts.godAnswerOnly(refusedList, promptNotes, {
+          ...(doneText && { done: doneText }),
+        })
+      }
+      return prompts.godSaveRefused(refusedList, promptNotes, follow.forbidden ? undefined : home.workspaceFolder(afterRead), {
+        forbidden: follow.forbidden,
+        secret: follow.secret,
+        fixable: follow.fixable,
+        canRemember,
+        ...(doneText && { done: doneText }),
+      })
+    }, r => {
+      if (project(p.id)?.archived) { stopped = r; return }
+      const clearedTurn: RunTurn = { ...turn, follow, pending: undefined }
+      setTurn(afterRead, room, { ...r, link: link || r.link, told: run.told, turn: clearedTurn }, notesForPrompt.map(m => m.id), { lane, turn: clearedTurn })
+    })
+    if (stopped) await t3.stop(stopped).catch(() => {})
+  } catch (e) {
+    if (project(p.id)?.archived) return
+    const errMsg = e instanceof Error ? e.message : String(e)
+    console.error(`The God of ${p.name} could not send follow-up turn:`, errMsg)
+    const cur = project(p.id)
+    const curRun = cur && (room ? cur.halls?.[room] : cur.god)
+    if (!cur || cur.archived || curRun?.thread !== run.thread || curRun.started !== run.started) return
+    const serverGone = !get("server", run.server) || /\bserver\b[^\r\n]*is gone/i.test(errMsg)
+    if (serverGone) {
+      if (notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
+      const carried: RunTurn = { ...turn, follow, pending: undefined }
+      setTurn(cur, room, undefined, undefined, { lane, turn: carried })
+      return
+    }
+    const gone = threadGone(errMsg)
+    const timedOut = Date.now() - (pending.at ?? run.started) > TURN_MS
+    if (gone || timedOut) {
+      failTurn(cur, room, lane, { ...turn, follow }, notesForPrompt, errMsg, undefined)
+      return
+    }
+    const tries = (pending.tries ?? 0) + 1
+    const nextPending: PendingFollow = { ...pending, tries, retryAt: Date.now() + Math.min(15_000, tries * 1_500) }
+    const turnWithPending: RunTurn = { ...turn, follow, pending: nextPending }
+    setTurn(cur, room, { ...run, link: link || run.link, turn: turnWithPending }, notesForPrompt.map(m => m.id), { lane, turn: turnWithPending })
+    if (tries >= MISSES && notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
+  }
+}
 
 async function reading(p: Kept) {
   if (p.archived) return
-  const notes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m && m.note === "open")
-  if (!notes.length) return void save("project", { ...p, reading: undefined })
-  const room = notes[0]!.room
-  const run = (room ? p.halls?.[room] : p.god) as KeptRun | undefined
+  const rawNotes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m)
+  if (!rawNotes.length) return void save("project", { ...p, reading: undefined })
+  const room = rawNotes[0]!.room
+  let run = (room ? p.halls?.[room] : p.god) as KeptRun | undefined
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
-  const l = await patient(run)
+  // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
+  const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
+  if (!notes.length) return void save("project", { ...p, reading: undefined })
+  const lane = noteLane((run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
+
+  let l: t3.Look & { lost?: boolean }
+  if (run.turn?.pending) {
+    const pending = run.turn.pending
+    const pendingAt = pending.at ?? run.started
+    if (pending.retryAt && Date.now() < pending.retryAt && Date.now() - pendingAt <= TURN_MS) return
+    let look: t3.Look & { lost?: boolean }
+    try {
+      look = await t3.look(run)
+    } catch (e) {
+      look = { state: "failed", text: "", link: run.link, why: e instanceof Error ? e.message : String(e), lost: true }
+    }
+    const now = project(p.id)
+    const same = now && (room ? now.halls?.[room] : now.god)
+    if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
+    if (look.state === "unknown") {
+      if (Date.now() - pendingAt > TURN_MS) {
+        failTurn(now, room, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
+      }
+      return
+    }
+    if (look.state === "busy") {
+      // Follow-up already reached T3 before restart and is currently running; clear pending without sending again.
+      const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
+      setTurn(now, room, { ...run, link: look.link || run.link, started: Date.now(), ended: undefined, seen: pending.seen, seenCount: pending.runCount, turn: clearedTurn }, pending.notes, { lane, turn: clearedTurn })
+      return
+    }
+    const sentAlready = (pending.runCount !== undefined && look.runCount !== undefined && look.runCount > pending.runCount)
+      || (look.state === "done" && !!look.text && (!pending.seen || shortHash(look.text) !== pending.seen))
+    if (look.state === "done" && !sentAlready) {
+      // Previous answer is still the latest in T3: send the persisted follow-up without applying the first answer again.
+      await sendFollowUp(now, room, run, look.link || run.link)
+      return
+    }
+    if (look.state === "failed" && !sentAlready) {
+      if (look.lost) {
+        if (notes[0]) waits(now, notes[0], look.why ?? "The server is gone.")
+        const carried: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
+        setTurn(now, room, undefined, undefined, { lane, turn: carried })
+        return
+      }
+      failTurn(now, room, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the follow-up thread is gone", undefined)
+      return
+    }
+    // Follow-up already ran and finished before restart: clear pending and process its answer directly.
+    const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
+    run = { ...run, link: look.link || run.link, turn: clearedTurn }
+    setTurn(now, room, run, pending.notes, { lane, turn: clearedTurn })
+    l = look
+  } else {
+    l = await patient(run)
+  }
+
   const now = project(p.id)
   const same = now && (room ? now.halls?.[room] : now.god)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
@@ -308,19 +1082,78 @@ async function reading(p: Kept) {
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
+      if (run.turn) {
+        failTurn(now, room, lane, run.turn, notes, "the turn took too long", undefined)
+        return
+      }
       setTurn(now, room, undefined, undefined)
-      return miss(now, notes, "the turn took too long")
+      return miss(now, notes.filter(m => (get("message", m.id) ?? m).note === "open"), "the turn took too long")
     }
     if (l.link && l.link !== run.link) setTurn(now, room, { ...run, link: l.link }, now.reading)
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) { spent(run.model); return setTurn(now, room, done, undefined) }
-  if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
+  if (limitHit(l)) {
+    spent(run.model)
+    const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
+    return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
+  }
+  if (l.lost) {
+    waits(now, notes[0]!, l.why ?? "The server is gone.")
+    const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
+    return setTurn(now, room, undefined, undefined, carried ? { lane, turn: carried } : undefined)
+  }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
-  const left = a ? apply(now, room, notes, a, run) : notes
-  setTurn(now, room, done, undefined)
-  if (left.length) miss(now, left, a ? "I did not deal with it" : l.why ?? "my answer could not be read")
+  if (!a) {
+    const why = l.why ?? "my answer could not be read"
+    const gone = l.state === "failed" && threadGone(l.why)
+    const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
+    if (run.turn) {
+      failTurn(now, room, lane, run.turn, notes, why, nextRun)
+      return
+    }
+    const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
+    setTurn(now, room, nextRun, undefined)
+    if (openLeft.length) miss(now, openLeft, why)
+    return
+  }
+
+  const res = applyStep(now, room, notes, a, run, true)
+  if (res.follow) {
+    // Store the turn and pending follow-up synchronously with the applied actions before anything is awaited.
+    const pending: PendingFollow = {
+      follow: res.follow,
+      notes: res.nextNotes.map(m => m.id),
+      seen: l.text ? shortHash(l.text) : undefined,
+      runCount: l.runCount,
+      at: Date.now(),
+    }
+    const turnWithPending: RunTurn = { ...res.turn, follow: res.follow, pending }
+    const runWithPending: KeptRun = { ...run, link: l.link || run.link, turn: turnWithPending }
+    setTurn(now, room, runWithPending, pending.notes, { lane, turn: turnWithPending })
+    if (res.newlySaved) home.homeTick()
+    const fresh = project(p.id)
+    if (fresh && !fresh.archived) await sendFollowUp(fresh, room, runWithPending, l.link || run.link)
+    return
+  }
+
+  if (res.unhandled) {
+    if (res.newlySaved) home.homeTick()
+    const why = res.missWhy ?? "I did not deal with it"
+    if (run.turn) {
+      failTurn(now, room, lane, res.turn, notes, why, { ...done, told: undefined, turn: undefined })
+      return
+    }
+    setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined)
+    if (res.left.length) miss(now, res.left, why)
+    return
+  }
+
+  // After a left-out note, keep dedup guards on open notes and clear `told` so the next turn sends everything in full again.
+  if (res.left.length) saveNoteGuards(res.left, res.turn.done)
+  const nextRun: Run = res.left.length ? { ...done, told: undefined, turn: undefined } : { ...done, turn: undefined }
+  setTurn(now, room, nextRun, undefined, { lane, turn: undefined })
+  if (res.left.length) miss(now, res.left, res.missWhy ?? "I did not deal with it")
 }
 
 function miss(p: Project, notes: Note[], why: string) {
@@ -335,7 +1168,21 @@ function miss(p: Project, notes: Note[], why: string) {
 
 /** Does what the God answered, and gives back the notes that it left out. Its answer is untrusted text. */
 export function apply(p: Project, room: string | undefined, notes: Note[], a: Answer, run: Run): Note[] {
-  const byTag = new Map(notes.map(m => [tag(m.id), m]))
+  return applyStep(p, room, notes, a, run, false).left
+}
+
+function applyStep(
+  p: Project,
+  room: string | undefined,
+  notes: Note[],
+  a: Answer,
+  run: Run,
+  followCapable: boolean,
+): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
+  const turn = cloneTurn(run, notes)
+  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const notePool = allTurnNotes.length ? allTurnNotes : notes
+  const byTag = new Map(notePool.map(m => [tag(m.id), m]))
   const noteOf = (x: unknown) => typeof x === "string" ? byTag.get(x.replace(/[^0-9a-f]/gi, "").slice(-6)) : undefined
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id && (!room || q.room === room))
   const reQuestOf = (m: Note) => {
@@ -368,13 +1215,27 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
   })
   const wanted = list(a.quests, 10)
-  // An answer that names none of these notes is not the answer to them.
-  if (!said.length && !wanted.some(q => list(q?.notes, 100).some(noteOf))) return notes
+  const readTargets = parseReadTargets(a.read)
+  const hasSave = hasSaveAttempt(a.save)
+  const reply = hide(clean(a.reply, 8_000))
+  const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
+  const namesNote = said.length > 0 || wanted.some(q => list(q?.notes, 100).some(noteOf))
+  const afterRead = turn.follow?.kind === "read" || turn.follow?.kind === "read-refused"
+  // An answer with a save or read (or a final reply for already-closed notes) is still applied.
+  if (!namesNote && !hasSave && !readTargets.length && (hasOpenNow || !reply)) {
+    return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
+  }
 
-  const closed = new Set<string>()
-  const done = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => { closed.add(m.id); close(m, kind, q, why, linkQuest) }
-  const reply = clean(a.reply, 8_000)
+  const first = notePool[0] ?? notes[0]!
+  const closed = new Set<string>(notePool.filter(m => (get("message", m.id) ?? m).note === "done").map(m => m.id))
+  const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
+    closed.add(m.id)
+    const cur = get("message", m.id) as Note | undefined
+    if (cur?.note === "done") return
+    close(m, kind, q, why, linkQuest)
+  }
 
+  // 1. Apply quests at once and guard against duplicates across steps.
   const claimed = new Set(wanted.flatMap(x => list(x?.notes, 100).flatMap(id => noteOf(id)?.id ?? [])))
   for (const x of wanted) {
     const title = clean(x?.title, 120), goal = clean(x?.goal, 6_000)
@@ -383,12 +1244,21 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     if (!from.length) from = notes.length === 1 ? notes : said.filter(s => s.kind === "quest" && !claimed.has(s.m.id)).map(s => s.m)
     if (!title || !goal || !from.length) continue
     for (const m of from) claimed.add(m.id)
+    const dup = (turn.done.quests ?? []).find(dq =>
+      dq.notes.some(id => from.some(m => m.id === id)) && (dq.title.toLowerCase() === title.toLowerCase() || alike(dq.title, title))
+    )
+    const existing = dup
+      ? all("quest").find(q => q.project === p.id && q.n === dup.n)
+      : all("quest").find(q => q.project === p.id && (q.title === title || alike(q.title, title)) && (q as Quest & { notes?: string[] }).notes?.some(id => from.some(m => m.id === id)))
     const by = from.find(m => m.by)?.by
-    const q = all("quest").find(q => q.project === p.id && q.title === title && (q as Quest & { notes?: string[] }).notes?.some(id => from.some(m => m.id === id)))
-      ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
-    for (const m of from) done(m, "quest", q)
+    const q = existing ?? post(p, { title, goal, words: from.map(questWords).filter(Boolean), media: noteMedia(p, room, from), room, by, hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined, notes: from.map(m => m.id) })
+    if (!existing) {
+      turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: from.map(m => m.id) }]
+    }
+    for (const m of from) doneNote(m, "quest", q)
   }
 
+  // 2. Apply steers at once and guard against duplicates across steps.
   const singleFallback = fallbackQuests.size === 1 ? [...fallbackQuests][0] : undefined
   const steers = list(a.steer, 20).map(x => {
     let n = Number(x?.quest)
@@ -403,26 +1273,200 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     if (!todo.length) todo.push({ n, do: "add", text: "" })
     let now: Quest = q
     for (const s of todo) {
-      if (s.do === "pause" || s.do === "resume" || s.do === "stop") act(now, s.do)
-      // The person's exact words travel with the quest, and the God's only when there are none.
-      else if (s.do === "add") { const text = from.map(questWords).filter(Boolean).join("\n") || s.text; if (text) now = add(now, text, noteMedia(p, room, from)) }
+      const steerText = s.do === "add" ? (from.map(questWords).filter(Boolean).join("\n") || s.text) : undefined
+      const already = (turn.done.steers ?? []).some(ds =>
+        ds.quest === n && ds.do === s.do && (
+          s.do !== "add"
+          || ds.text === steerText
+          || (!!ds.text && !!steerText && alike(ds.text, steerText))
+          || (from.length === 0 && ds.notes.some(id => notePool.some(m => m.id === id)))
+        )
+      )
+      if (already) continue
+      if (s.do === "pause" || s.do === "resume" || s.do === "stop") {
+        act(now, s.do)
+        turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
+      } else if (s.do === "add" && steerText) {
+        // The person's exact words travel with the quest, and the God's only when there are none.
+        now = add(now, steerText, noteMedia(p, room, from))
+        turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "add", text: steerText, notes: from.map(m => m.id) }]
+      }
     }
-    for (const m of from) done(m, "steer", now)
+    for (const m of from) doneNote(m, "steer", now)
   }
 
+  // 3. Apply dropped notes at once.
   for (const s of said) {
     if (closed.has(s.m.id)) continue
-    if (s.kind === "answer" && reply) done(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
-    else if (s.kind === "dropped" && s.why) done(s.m, "dropped", undefined, s.why)
+    if (s.kind === "dropped" && s.why) doneNote(s.m, "dropped", undefined, s.why)
   }
 
-  const first = notes[0]!
-  const fromPerson = notes.some(m => !(m.by && project(m.by)) && !m.back)
-  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
-  if (reply) save("message", { id: `reply-${first.id}-${run.started}`, project: p.id, room, from: "god", text: reply, ...(asks !== undefined && { asks }), at: Date.now() })
+  // Guests do not teach the God about the owner, do not touch the folder, and do not send it to other workspaces.
+  const trusted = !notePool.some(guest)
+  const folderReady = home.status().state !== "off"
+  const forbiddenWhy = saveForbiddenWhy(room, notePool)
 
-  // Guests do not teach the God about the owner, and do not send it to other workspaces.
-  const trusted = !notes.some(guest)
+  // 4. Apply good folder saves at once (one refused file never holds back the good files).
+  type NewlySavedInfo = { file: SavedFile; replaces?: string; rawReplaces?: string; textHash?: string; lineHashes?: string[] }
+  const newlySaved: SavedFile[] = []
+  const newlySavedInfo: NewlySavedInfo[] = []
+  const newlyRefused: RefusedSave[] = []
+  const savedTexts: string[] = []
+  let replyText = reply
+  if (hasSave) {
+    if (forbiddenWhy) {
+      newlyRefused.push({ path: "", error: forbiddenWhy, forbidden: true })
+    } else {
+      for (const entry of parseGodSaves(a.save)) {
+        const whoName = `the God of ${p.name}`
+        const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
+        const badPath = !entry.filePath || !home.validWritePath(entry.filePath)
+
+        if (entry.op && !entry.opErr && folderReady) {
+          const key = saveOpKey(entry.op)
+          if ((turn.done.saveKeys ?? []).includes(key)) {
+            if (entry.rawFile && entry.rawFile !== entry.filePath && replyText.includes(entry.rawFile)) {
+              replyText = replyText.replaceAll(entry.rawFile, entry.filePath)
+            }
+            if ("text" in entry.op) savedTexts.push(entry.op.text)
+            continue
+          }
+        }
+        if (turn.saveStopped) {
+          newlyRefused.push({ path: safePath, error: "no more saves are allowed for this turn", forbidden: true })
+          continue
+        }
+        if (entry.opErr || !entry.op) {
+          newlyRefused.push({ path: safePath, error: entry.opErr ?? "Invalid save.", malformed: true, ...(badPath && { badPath: true }) })
+          continue
+        }
+        if (!folderReady) {
+          newlyRefused.push({ path: "", error: "the folder is turned off", forbidden: true })
+          continue
+        }
+        const key = saveOpKey(entry.op)
+        const rawSaveId = `god-${first.id}-${key}`
+        const saveId = rawSaveId.length > 100 ? `god-${shortHash(first.id)}-${key}` : rawSaveId
+        const res = home.queueSave([entry.op], entry.why, whoName, saveId)
+        if (!res.ok) {
+          const hashes = !res.secret && badPath ? bodyHashes(entry.op) : {}
+          newlyRefused.push({
+            path: safePath,
+            error: hide(res.error),
+            ...(res.secret && { secret: true }),
+            ...(!res.secret && badPath && { badPath: true }),
+            ...hashes,
+          })
+          continue
+        }
+        if (entry.rawFile && entry.rawFile !== entry.filePath && replyText.includes(entry.rawFile)) {
+          replyText = replyText.replaceAll(entry.rawFile, entry.filePath)
+        }
+        const sf: SavedFile = { path: entry.filePath, id: res.id }
+        newlySaved.push(sf)
+        newlySavedInfo.push({
+          file: sf,
+          ...(entry.replaces && { replaces: entry.replaces }),
+          ...(entry.rawReplaces && { rawReplaces: entry.rawReplaces }),
+          ...bodyHashes(entry.op),
+        })
+        turn.done.saved = [...(turn.done.saved ?? []), sf]
+        turn.done.saveKeys = [...(turn.done.saveKeys ?? []), key]
+        if ("text" in entry.op) savedTexts.push(entry.op.text)
+      }
+    }
+  }
+
+  // Resolve earlier refusals against files genuinely saved on THIS step (never by order).
+  if (turn.refused.length && newlySavedInfo.length) {
+    const used = new Set<number>()
+    const resolved = new Set<number>()
+    const take = (refIdx: number, saveIdx: number) => { resolved.add(refIdx); used.add(saveIdx) }
+
+    // Pass 1: exact same path (resolves non-badPath refusals including secret:true once really saved cleanly).
+    for (let ri = 0; ri < turn.refused.length; ri++) {
+      const r = turn.refused[ri]!
+      if (r.forbidden || r.badPath || !r.path || r.path === "(hidden)") continue
+      const si = newlySavedInfo.findIndex((s, i) => !used.has(i) && s.file.path === r.path)
+      if (si >= 0) take(ri, si)
+    }
+
+    // Pass 2: badPath refusals matched explicitly via "replaces".
+    for (let ri = 0; ri < turn.refused.length; ri++) {
+      if (resolved.has(ri)) continue
+      const r = turn.refused[ri]!
+      if (r.forbidden || !r.badPath || !r.path) continue
+      const si = newlySavedInfo.findIndex((s, i) => !used.has(i) && (s.replaces === r.path || s.rawReplaces === r.path))
+      if (si >= 0) take(ri, si)
+    }
+
+    // Pass 3: badPath refusals matched by body textHash (ignoring YAML front matter).
+    for (let si = 0; si < newlySavedInfo.length; si++) {
+      if (used.has(si)) continue
+      const s = newlySavedInfo[si]!
+      if (!s.textHash) continue
+      const cands: number[] = []
+      for (let ri = 0; ri < turn.refused.length; ri++) {
+        if (resolved.has(ri)) continue
+        const r = turn.refused[ri]!
+        if (!r.forbidden && r.badPath && r.textHash && r.textHash === s.textHash) cands.push(ri)
+      }
+      if (cands.length === 1) {
+        take(cands[0]!, si)
+      } else if (cands.length > 1) {
+        const sk = pathKey(s.file.path)
+        const byKey = sk ? cands.filter(ri => pathKey(turn.refused[ri]!.path) === sk) : []
+        if (byKey.length === 1) take(byKey[0]!, si)
+      }
+    }
+
+    // Pass 4: badPath refusals matched by unique normalized path stem (e.g. docs/beta.md -> skills/beta/SKILL.md).
+    for (let si = 0; si < newlySavedInfo.length; si++) {
+      if (used.has(si)) continue
+      const s = newlySavedInfo[si]!
+      const sk = pathKey(s.file.path)
+      if (!sk) continue
+      const cands: number[] = []
+      for (let ri = 0; ri < turn.refused.length; ri++) {
+        if (resolved.has(ri)) continue
+        const r = turn.refused[ri]!
+        if (!r.forbidden && r.badPath && r.path && pathKey(r.path) === sk) cands.push(ri)
+      }
+      if (cands.length === 1) take(cands[0]!, si)
+    }
+
+    // Pass 5: badPath refusals matched by unique strongest body line-hash overlap (>= 50% of refused lines).
+    for (let si = 0; si < newlySavedInfo.length; si++) {
+      if (used.has(si)) continue
+      const s = newlySavedInfo[si]!
+      if (!s.lineHashes?.length) continue
+      const savedLines = new Set(s.lineHashes)
+      let bestRi = -1
+      let bestScore = 0
+      let tied = false
+      for (let ri = 0; ri < turn.refused.length; ri++) {
+        if (resolved.has(ri)) continue
+        const r = turn.refused[ri]!
+        if (r.forbidden || !r.badPath || !r.lineHashes?.length) continue
+        const hits = r.lineHashes.filter(h => savedLines.has(h)).length
+        const ratio = hits / r.lineHashes.length
+        if (hits > 0 && ratio >= 0.5) {
+          if (ratio > bestScore) { bestScore = ratio; bestRi = ri; tied = false }
+          else if (ratio === bestScore) { tied = true }
+        }
+      }
+      if (bestRi >= 0 && !tied) take(bestRi, si)
+    }
+
+    turn.refused = turn.refused.filter((_, ri) => !resolved.has(ri))
+  }
+  for (const r of newlyRefused) {
+    if (!turn.refused.some(e => e.path === r.path && e.error === r.error && !!e.forbidden === !!r.forbidden)) {
+      turn.refused.push(r)
+    }
+  }
+
+  // 5. Apply remember at once (deduplicated via alike()).
   if (trusted) {
     const now = project(p.id)!
     const memory = [...(now.memory ?? [])]
@@ -430,16 +1474,25 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
     for (const raw of list(a.remember, 5)) {
       const text = clean(raw, 300)
       if (!text || looksSecret(text)) continue
+      // One truth for each kind: do not store the same thing in both the folder and database memory.
+      const low = text.toLowerCase()
+      if (savedTexts.some(st => alike(st, text) || st.toLowerCase().includes(low) || st.split("\n").some(l => l.trim().length > 12 && alike(l.trim(), text)))) continue
       const i = memory.findIndex(m => alike(m.text, text))
-      if (i < 0) { memory.push({ id: newId(), text, from: "the owner", at: Date.now() }); changed = true }
-      else if (text.length > memory[i]!.text.length) { memory[i] = { ...memory[i]!, text }; changed = true }
+      if (i < 0) {
+        memory.push({ id: newId(), text, from: "the owner", at: Date.now() })
+        changed = true
+        if (!(turn.done.remember ?? []).some(r => alike(r, text))) turn.done.remember = [...(turn.done.remember ?? []), text]
+      } else if (text.length > memory[i]!.text.length) {
+        memory[i] = { ...memory[i]!, text }
+        changed = true
+      }
     }
     if (changed) save("project", { ...now, memory: memory.slice(-60) })
   }
 
-  // Routines are made only for the owner, outside of rooms, and never from a message that itself came from a routine.
-  if (trusted && !room && !notes.some(m => m.habit)) {
-    const ownerId = notes.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id ?? "owner"
+  // 6. Apply routines at once (owner outside rooms, never from a routine, deduplicated).
+  if (trusted && !room && !notePool.some(m => m.habit)) {
+    const ownerId = notePool.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id ?? "owner"
     const tz = defaultZone(ownerId)
     let idx = 0
     for (const x of list(a.routines, 5)) {
@@ -458,30 +1511,160 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
         continue
       }
       if (!wishText || looksSecret(wishText)) continue
+      const whenLabel = sayWhen(parsed.when)
+      const routineLabel = `${whenLabel}: ${wishText}`
+      if ((turn.done.routines ?? []).some(r => r === routineLabel)) continue
       const existing = all("habit").filter(h => h.project === p.id)
-      if (existing.some(h => h.text.toLowerCase() === wishText.toLowerCase() && sayWhen(h.when) === sayWhen(parsed.when))) continue
+      if (existing.some(h => sayWhen(h.when) === whenLabel && (h.text.toLowerCase() === wishText.toLowerCase() || alike(h.text, wishText)))) continue
       if (existing.length >= MAX_HABITS) {
         tellChat(`habit-limit-${first.id}-${idx}`, p.id, `This workspace already has ${MAX_HABITS} routines. Remove one in settings before adding another.`)
         continue
       }
       setHabit({ project: p.id, text: wishText, tz, when: parsed.when, on: true }, ownerId)
+      turn.done.routines = [...(turn.done.routines ?? []), routineLabel]
     }
   }
 
-  const hops = 1 + Math.max(0, ...notes.map(m => m.hops ?? 0))
+  // 7. Apply tell to other Gods at once (deduplicated across steps).
+  const hops = 1 + Math.max(0, ...notePool.map(m => m.hops ?? 0))
   if (trusted) for (const x of list(a.tell, 4)) {
     const other = all("project").find(o => o.id !== p.id && !o.archived && o.name.toLowerCase() === clean(x?.god, 100).toLowerCase())
     const text = clean(x?.text, 4_000)
     if (!other || !text) continue
+    if ((turn.done.tell ?? []).some(dt => dt.god.toLowerCase() === other.name.toLowerCase() && (dt.text === text || alike(dt.text, text)))) continue
     if (hops > HOPS) { tellChat(`hops-${first.id}-${other.id}`, p.id, `I did not send this to ${other.name} again, so that we do not talk in circles: ${text}`, { room }); continue }
     tellChat(`tell-${first.id}-${other.id}`, p.id, `To ${other.name}: ${text}`, { room })
-    wish(other, { text, by: p.id, hops })
-  }
-  // What another God asked gets one answer back.
-  for (const id of new Set(notes.filter(m => closed.has(m.id) && !m.back && m.by).map(m => m.by!))) {
-    const asker = project(id)
-    if (asker && !asker.archived && reply && hops <= HOPS && !list(a.tell, 4).some(x => clean(x?.god, 100).toLowerCase() === asker.name.toLowerCase())) wish(asker, { text: reply, by: p.id, hops, back: true })
+    const tellNoteId = `tell-${Bun.hash(`${first.id}:${other.id}:${text}`).toString(16).padStart(16, "0")}`
+    wish(other, { id: tellNoteId, text, by: p.id, hops })
+    turn.done.tell = [...(turn.done.tell ?? []), { god: other.name, text }]
   }
 
-  return notes.filter(m => !closed.has(m.id))
+  // 8. Decide whether a follow-up turn in the same thread must follow.
+  const noReadNow = readForbiddenWhy(room, notePool, folderReady)
+  let follow: FollowUp | undefined
+  let readFailedWhy: string | undefined
+
+  if (followCapable) {
+    if (readTargets.length > 0) {
+      if (!noReadNow && turn.reads < MAX_READ_TURNS) {
+        turn.reads += 1
+        if (newlyRefused.length > 0) turn.saveRetries += 1
+        follow = { kind: "read", targets: readTargets, last: turn.reads >= MAX_READ_TURNS }
+      } else if (!turn.readStopped) {
+        const why = noReadNow ?? `limit of ${MAX_READ_TURNS} reads reached`
+        turn.readStopped = why
+        if (newlyRefused.length > 0) turn.saveRetries += 1
+        follow = {
+          kind: "read-refused",
+          why,
+          usedUp: !noReadNow,
+        }
+      } else {
+        readFailedWhy = turn.readStopped
+      }
+    } else if (newlyRefused.length > 0 && turn.saveRetries < MAX_SAVE_RETRIES) {
+      turn.saveRetries += 1
+      const allForbidden = newlyRefused.every(r => r.forbidden)
+      if (allForbidden) turn.saveStopped = true
+      const hasSecret = newlyRefused.some(r => r.secret)
+      const hasFixable = !allForbidden && newlyRefused.some(r => !r.secret && !r.forbidden)
+      follow = { kind: "save-refused", forbidden: allForbidden, secret: hasSecret, fixable: hasFixable }
+    } else if (newlyRefused.length > 0 && !turn.saveStopped) {
+      turn.saveStopped = true
+      follow = { kind: "answer-only" }
+    }
+  }
+
+  if (follow) {
+    // Hold back "answer" closure, in-between replies, and Not saved lines until the last turn.
+    const openAfter = notes.filter(m => !closed.has(m.id))
+    const nextNotes = openAfter.length ? openAfter : notes
+    return { left: openAfter, turn, follow, nextNotes, newlySaved: newlySaved.length > 0 }
+  }
+
+  // An answer after a granted or refused read without a reply did not deal with the question yet.
+  if (followCapable && afterRead && !reply && !readFailedWhy) {
+    const openAfter = notes.filter(m => !closed.has(m.id))
+    return {
+      left: openAfter,
+      turn,
+      nextNotes: openAfter.length ? openAfter : notes,
+      newlySaved: newlySaved.length > 0,
+      unhandled: true,
+      missWhy: turn.follow?.kind === "read-refused"
+        ? "I did not reply after the folder read was refused"
+        : "I did not reply after reading the folder",
+    }
+  }
+
+  // 9. Final turn: close "answer" notes (never close as answered when a refused save stripped the reply), emit final reply, Not saved lines, read failure notice, and answer back.
+  const saveStrippedReply = followCapable && newlyRefused.length > 0
+  if (!saveStrippedReply) {
+    for (const s of said) {
+      if (closed.has(s.m.id)) continue
+      if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy)) {
+        doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
+      }
+    }
+  }
+
+  const fromPerson = notePool.some(m => !otherGodNote(m))
+  const asks = !fromPerson ? false : typeof a.asks === "boolean" ? a.asks : undefined
+  const allSaved = turn.done.saved ?? []
+  const newlySavedIds = new Set(newlySaved.map(s => s.id))
+  const savedWithState = allSaved.map(s => newlySavedIds.has(s.id) ? s : { ...s, ...home.saveState(s.id) })
+
+  // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
+  const finalReply = readFailedWhy
+    ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
+    : newlyRefused.length > 0
+      ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
+      : replyText
+
+  if (finalReply || savedWithState.length) {
+    save("message", {
+      id: `reply-${first.id}-${turn.started}`,
+      project: p.id,
+      room,
+      from: "god",
+      text: finalReply,
+      ...(asks !== undefined && { asks }),
+      ...(savedWithState.length && !room && { saved: savedWithState }),
+      at: Date.now(),
+    })
+  }
+  const refusalLines = turn.refused.map(r => formatRefusedLine(r, room))
+  for (let i = 0; i < refusalLines.length; i++) {
+    const r = turn.refused[i]!
+    const prefix = r.malformed ? "save-bad" : "save-refused"
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, refusalLines[i]!, { room })
+  }
+  const readFailedLine = readFailedWhy ? `Could not read from the folder (${readFailedWhy}).` : undefined
+  if (readFailedLine) {
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, readFailedLine, { room })
+  }
+  // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
+  if (newlySaved.length) home.homeTick()
+
+  // What another God asked gets one answer back at the end of the turn.
+  const extraLines = [...refusalLines, ...(readFailedLine ? [readFailedLine] : [])]
+  const answerBack = extraLines.length > 0
+    ? [finalReply, ...extraLines].filter(Boolean).join("\n")
+    : finalReply
+  for (const id of new Set(notePool.filter(m => closed.has(m.id) && !m.back && m.by).map(m => m.by!))) {
+    const asker = project(id)
+    if (asker && !asker.archived && answerBack && hops <= HOPS && !(turn.done.tell ?? []).some(t => t.god.toLowerCase() === asker.name.toLowerCase())) {
+      wish(asker, { text: answerBack, by: p.id, hops, back: true })
+    }
+  }
+
+  const left = notes.filter(m => !closed.has(m.id))
+  return {
+    left,
+    turn,
+    nextNotes: left,
+    newlySaved: newlySaved.length > 0,
+    ...(readFailedWhy && { missWhy: noReadNow ? "I asked to read the folder when this turn may not read it" : "I asked to read too many times without dealing with it" }),
+    ...(saveStrippedReply && !readFailedWhy && { missWhy: "I tried to save again after saves were stopped" }),
+  }
 }
