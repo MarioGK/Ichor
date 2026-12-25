@@ -440,7 +440,8 @@ function questEntries(p: Project, room?: string) {
       const proof = ["delivered", "going", "push?", "judging"].includes(q.state)
         ? proofLine(q, tasks.filter(t => t.quest === q.id), !!room)
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${proof ? ` — ${proof}` : ""}` }
+      const suggests = q.report?.suggests.map((s, i) => `${i + 1}. ${s.title.slice(0, 60)}${s.quest ? ` (quest ${s.quest})` : ""}`).join("; ")
+      return { n: String(q.n), line: `${q.n}. ${q.title}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }
@@ -839,9 +840,11 @@ async function starting(p: Kept) {
         if (changed()) throw new FreshChanged()
         const after = project(p.id)
         if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
+        const current = await t3.refresh(server, after, old.branch)
+        if (changed()) throw new FreshChanged()
         const built = buildTurn(after, room, notes, files, folder, old.told, carry)
         nextTold = built.told
-        return built.message
+        return current ? built.message : built.message + t3.OLD_COPY
       }, r => {
         if (changed()) { leftRun = r; return }
         if (project(p.id)?.archived || (room && get("room", room)?.archived)) { stopped = r; return }
