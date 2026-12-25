@@ -12,6 +12,7 @@
     "ship": "bun deploy/ship.ts"
   },
   "dependencies": {
+    "@pierre/diffs": "1.7.3",
     "@terrascale/sdk": "./vendor/terrascale-sdk-46f4d2440f1666fb.tgz",
     "pdfjs-dist": "6.4.299",
     "react": "^19.0.0",
