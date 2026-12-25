@@ -387,7 +387,7 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
     if (status === 401 || status === 403) {
       throw new UploadError(deniedMessage(status, serverWrong, target), { retry: false })
     }
-    throw new UploadError(serverWrong || `Ichor did not take the file (${status}).`, { retry: false })
+    throw new UploadError(serverWrong || `Ichor did not take the file (${status}).`, { retry: status >= 500 })
   }
 
   async function runOneShot(): Promise<Uploaded> {

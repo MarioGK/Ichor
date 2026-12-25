@@ -461,6 +461,7 @@ export class Page {
   private chromeProc: ReturnType<typeof Bun.spawn>
   private profileDir: string
   private closed = false
+  private touchEmulated = false
 
   constructor(cdp: CDP, chromeProc: ReturnType<typeof Bun.spawn>, profileDir: string) {
     this.cdpClient = cdp
@@ -484,10 +485,13 @@ export class Page {
       deviceScaleFactor: cfg.scale,
       mobile: cfg.mobile,
     })
-    await this.cdp("Emulation.setTouchEmulationEnabled", {
-      enabled: cfg.touch,
-      maxTouchPoints: cfg.touch ? 5 : 1,
-    })
+    if (cfg.touch || this.touchEmulated) {
+      this.touchEmulated = cfg.touch
+      await this.cdp("Emulation.setTouchEmulationEnabled", {
+        enabled: cfg.touch,
+        maxTouchPoints: cfg.touch ? 5 : 1,
+      })
+    }
   }
 
   async setTheme(theme: Theme) {
@@ -772,6 +776,7 @@ export async function launchPage(opts: LaunchOpts = {}): Promise<Page> {
     "--disable-sync",
     "--mute-audio",
     "--autoplay-policy=no-user-gesture-required",
+    "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2",
     `--remote-debugging-port=${cdpPort}`,
     `--user-data-dir=${profileDir}`,
     "about:blank",

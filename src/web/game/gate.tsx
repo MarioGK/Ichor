@@ -3,12 +3,13 @@
  * Uses the night Citadel and empty scenes from src/web/game/sigil/world.ts and icons from icons.ts.
  */
 import { useEffect, useRef, useState } from "react"
+import type { Kind } from "../../kinds.ts"
 import type { Project } from "../../types.ts"
 import type { Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
+import { FileName, nameFor } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
-import { useTheme } from "../plate.ts"
-import { go, mark, short, Tile } from "../ui.tsx"
+import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
 import { SvgArt } from "./art.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
@@ -17,22 +18,8 @@ import "./gate.css"
 
 const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and live."
 
-export function useArtTone(): SigilTone {
-  const mediaTheme = useTheme()
-  const [explicit, setExplicit] = useState<string | undefined>(() =>
-    typeof document !== "undefined" ? document.documentElement.dataset.theme : undefined,
-  )
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
-    const sync = () => setExplicit(document.documentElement.dataset.theme)
-    sync()
-    const obs = new MutationObserver(sync)
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
-    return () => obs.disconnect()
-  }, [])
-  const theme = explicit === "light" || explicit === "dark" ? explicit : mediaTheme
-  return theme === "light" ? "light" : "dark"
-}
+/** Ichor is always dark. */
+export const useArtTone = (): SigilTone => "dark"
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
   return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
@@ -388,28 +375,65 @@ export function Notices({
 }
 
 // ==========================================================================
-// 6. SHARE — Phone share-target picker (100% parity with src/web/share.tsx)
+// 6. SHARE — Phone share-target picker
 // ==========================================================================
 
 const SHARE_CACHE = "ichor-share"
 const DAY = 24 * 60 * 60 * 1000
 
+type ShareErr = "full" | "form" | "store"
 type Skipped = { name: string; why: string }
 type Stored = {
   at?: unknown
   title?: unknown
   text?: unknown
   url?: unknown
+  error?: unknown
   files?: { key?: unknown; name?: unknown; type?: unknown; size?: unknown }[]
   skipped?: { name?: unknown; why?: unknown }[]
+}
+type PendingFile = {
+  file: File
+  kind: Kind
+  kindLabel: string
+  odd?: string
+  preview?: string
 }
 type Pending = {
   at: number
   text: string
-  files: { file: File; preview?: string }[]
+  files: PendingFile[]
   skipped: Skipped[]
+  error?: string
 }
 type Choice = { kind: "w" | "r"; id: string; name: string; gods: string[] }
+
+function isQuotaError(err: unknown): boolean {
+  const e = err as { name?: unknown; message?: unknown } | null
+  return e?.name === "QuotaExceededError" || /quota|storage|space|full/i.test(String(e?.message ?? ""))
+}
+
+function shareErrorText(code: ShareErr): string {
+  if (code === "full") return "Browser storage is full, so the share could not be kept — attach it with the clip instead."
+  if (code === "form") return "The shared data could not be read — attach it with the clip instead."
+  return "The share could not be kept — attach it with the clip instead."
+}
+
+function takeUrlShareError(): ShareErr | undefined {
+  if (typeof location === "undefined") return undefined
+  try {
+    const url = new URL(location.href)
+    const raw = url.searchParams.get("share_err")
+    if (!raw) return undefined
+    url.searchParams.delete("share_err")
+    const query = url.searchParams.toString()
+    const clean = `${url.pathname}${query ? `?${query}` : ""}${url.hash}`
+    try { history.replaceState(history.state, "", clean) } catch {}
+    return raw === "full" || raw === "form" ? raw : "store"
+  } catch {
+    return undefined
+  }
+}
 
 function combine(title: string, text: string, url: string) {
   const parts = [title.trim(), text.trim(), url.trim()].filter(Boolean)
@@ -425,29 +449,57 @@ function combine(title: string, text: string, url: string) {
 async function readPending(): Promise<Pending | undefined> {
   if (typeof caches === "undefined") return
   if (!(await caches.has(SHARE_CACHE).catch(() => false))) return
-  const cache = await caches.open(SHARE_CACHE)
-  const metaRes = await cache.match("/__share/meta")
-  if (!metaRes) { await caches.delete(SHARE_CACHE); return }
-  let meta: Stored
-  try { meta = await metaRes.json() as Stored } catch { await caches.delete(SHARE_CACHE); return }
-  if (typeof meta.at !== "number" || Date.now() - meta.at > DAY) { await caches.delete(SHARE_CACHE); return }
-  const text = combine(typeof meta.title === "string" ? meta.title : "", typeof meta.text === "string" ? meta.text : "", typeof meta.url === "string" ? meta.url : "")
-  const files: Pending["files"] = []
-  for (const item of Array.isArray(meta.files) ? meta.files : []) {
-    if (typeof item?.key !== "string") continue
-    const res = await cache.match(item.key)
-    if (!res) continue
-    const blob = await res.blob()
-    const type = typeof item.type === "string" && item.type ? item.type : blob.type || "application/octet-stream"
-    const name = typeof item.name === "string" && item.name ? item.name : "picture"
-    const file = new File([blob], name, { type })
-    files.push({ file, preview: /^image\/(?!svg)/.test(type) ? URL.createObjectURL(file) : undefined })
+  try {
+    const cache = await caches.open(SHARE_CACHE)
+    const metaRes = await cache.match("/__share/meta")
+    if (!metaRes) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
+    let meta: Stored
+    try { meta = await metaRes.json() as Stored } catch { await caches.delete(SHARE_CACHE).catch(() => {}); return }
+    if (typeof meta.at !== "number" || Date.now() - meta.at > DAY) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
+    const { kindOf, label } = await import("../../kinds.ts")
+    const text = combine(typeof meta.title === "string" ? meta.title : "", typeof meta.text === "string" ? meta.text : "", typeof meta.url === "string" ? meta.url : "")
+    const files: PendingFile[] = []
+    let unnamedFile = 0
+    let unnamedPic = 0
+    for (const item of Array.isArray(meta.files) ? meta.files : []) {
+      if (typeof item?.key !== "string") continue
+      const res = await cache.match(item.key)
+      if (!res) continue
+      const blob = await res.blob()
+      const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
+      const saidType = typeof item.type === "string" && item.type ? item.type : blob.type || "application/octet-stream"
+      const rawName = typeof item.name === "string" ? item.name.trim() : ""
+      const initial = kindOf({ head, name: rawName || "file", type: saidType })
+      let name = rawName
+      if (!name) {
+        const isPic = head.length > 0 && initial.kind === "picture"
+        const n = isPic ? ++unnamedPic : ++unnamedFile
+        const stem = isPic ? (n === 1 ? "picture" : `picture-${n}`) : (n === 1 ? "file" : `file-${n}`)
+        name = nameFor(initial.kind !== "unknown" ? initial.type : saidType, stem)
+      }
+      const detected = rawName ? initial : kindOf({ head, name, type: saidType })
+      // Only preview what is genuinely a raster picture by its first bytes, never SVG or HTML.
+      const isRealPicture = head.length > 0 && detected.kind === "picture"
+      const file = new File([blob], name, { type: detected.type })
+      files.push({
+        file,
+        kind: detected.kind,
+        kindLabel: label(detected.kind, name),
+        odd: detected.odd,
+        preview: isRealPicture ? URL.createObjectURL(file) : undefined,
+      })
+    }
+    const skipped: Skipped[] = (Array.isArray(meta.skipped) ? meta.skipped : [])
+      .filter(s => typeof s?.name === "string" && typeof s?.why === "string")
+      .map(s => ({ name: s.name as string, why: s.why as string }))
+    const metaErr: ShareErr | undefined = meta.error === "full" || meta.error === "form" || meta.error === "store" ? meta.error : undefined
+    const error = metaErr ? shareErrorText(metaErr) : undefined
+    if (!text && !files.length && !skipped.length && !error) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
+    return { at: meta.at, text, files, skipped, error }
+  } catch (err) {
+    await caches.delete(SHARE_CACHE).catch(() => {})
+    return { at: Date.now(), text: "", files: [], skipped: [], error: shareErrorText(isQuotaError(err) ? "full" : "store") }
   }
-  const skipped: Skipped[] = (Array.isArray(meta.skipped) ? meta.skipped : [])
-    .filter(s => typeof s?.name === "string" && typeof s?.why === "string")
-    .map(s => ({ name: s.name as string, why: s.why as string }))
-  if (!text && !files.length && !skipped.length) { await caches.delete(SHARE_CACHE); return }
-  return { at: meta.at, text, files, skipped }
 }
 
 const revoke = (p?: Pending) => { for (const f of p?.files ?? []) if (f.preview) URL.revokeObjectURL(f.preview) }
@@ -467,8 +519,13 @@ export function Share({ live }: { live: State }) {
       if (checking) return
       checking = true
       try {
-        const next = await readPending()
+        const urlErr = takeUrlShareError()
+        let next = await readPending()
         if (!alive) { revoke(next); return }
+        if (urlErr) {
+          const msg = shareErrorText(urlErr)
+          next = next ? { ...next, error: next.error ?? msg } : { at: Date.now(), text: "", files: [], skipped: [], error: msg }
+        }
         if (!next) return
         if (shown.current === next.at) { revoke(next); return }
         shown.current = next.at
@@ -501,6 +558,7 @@ export function Share({ live }: { live: State }) {
 
   if (!signedIn || !pending) return null
 
+  const hasContent = Boolean(pending.text || pending.files.length > 0)
   const guest = live.me?.role === "guest"
   const choices: Choice[] = [
     ...(guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name)).map(p => ({ kind: "w" as const, id: p.id, name: p.name, gods: [] as string[] }))),
@@ -537,7 +595,7 @@ export function Share({ live }: { live: State }) {
       setBusy(false)
       return
     }
-    go(`${c.kind}/${c.id}`)
+    go(c.kind === "w" ? `w/${c.id}/chat` : `r/${c.id}`)
     await caches.delete(SHARE_CACHE).catch(() => {})
     shown.current = undefined
     setPending(undefined)
@@ -559,26 +617,41 @@ export function Share({ live }: { live: State }) {
       <div ref={dialog} className="gt-share" role="dialog" aria-modal="true" aria-labelledby="share-title" tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="gt-share-head">
           <h2 id="share-title">Share into Ichor</h2>
-          <Tag tone="calm">Draft only</Tag>
+          {hasContent && <Tag tone="calm">Draft only</Tag>}
         </div>
+        {pending.error && (
+          <p className="gt-share-err" role="alert">{pending.error}</p>
+        )}
         {(pending.text || pending.files.length > 0 || pending.skipped.length > 0) && (
           <div className="gt-share-preview">
-            {pending.text && <p>{pending.text}</p>}
+            {pending.text && <p className="gt-share-text">{pending.text}</p>}
             {pending.files.length > 0 && (
-              <ul className="gt-share-pics">
+              <ul className="gt-share-files" aria-label="Shared files">
                 {pending.files.map((f, i) => (
-                  <li key={i}>{f.preview ? <img src={f.preview} alt={f.file.name} /> : <small>{f.file.name}</small>}</li>
+                  <li key={i} className="gt-share-file" data-kind={f.kind} title={f.odd}>
+                    {f.preview ? (
+                      <img className="gt-share-thumb" src={f.preview} alt="" />
+                    ) : (
+                      <span className="gt-share-icon" aria-hidden="true">
+                        <Icon name={f.kind === "sound" ? "mic" : "file"} size={18} />
+                      </span>
+                    )}
+                    <span className="gt-share-file-info">
+                      <FileName name={f.file.name} className="gt-share-name" />
+                      <small className="gt-share-meta gk-num">{f.kindLabel} · {size(f.file.size)}</small>
+                    </span>
+                  </li>
                 ))}
               </ul>
             )}
             {pending.skipped.length > 0 && (
-              <p className="gt-dim" style={{ color: "var(--gold)" }}>
+              <p className="gt-share-skip" role="status">
                 Left out: {pending.skipped.map(s => `${s.name} (${s.why})`).join(", ")}.
               </p>
             )}
           </div>
         )}
-        {choices.length > 0 ? (
+        {hasContent && (choices.length > 0 ? (
           <ul className="gt-share-list">
             {choices.map((c, i) => (
               <li key={`${c.kind}/${c.id}`}>
@@ -595,9 +668,9 @@ export function Share({ live }: { live: State }) {
           </ul>
         ) : (
           <p className="gt-dim">No workspace or room to share into yet.</p>
-        )}
+        ))}
         <div className="gt-share-foot">
-          <Button kind="quiet" disabled={busy} onClick={() => void cancel()}>Cancel</Button>
+          <Button kind="quiet" disabled={busy} onClick={() => void cancel()}>{hasContent ? "Cancel" : "Close"}</Button>
         </div>
       </div>
     </div>

@@ -1,18 +1,23 @@
-/** Composer attachment tray with plain progress, retry, cancel and Mark on every attached picture. */
+/** Composer attachment tray: unified file kind chips, plain progress, phone upload visibility, retry, cancel, viewer, and Mark. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { label } from "../kinds.ts"
 import { isDisplayableImage, progressText, type AttachFile } from "./attach.ts"
-import { holds } from "./live.ts"
+import { ChipIcon } from "./chip.tsx"
+import { openViewer, resolveKind, svgOrHtmlKind } from "./filecard.tsx"
+import { FileName } from "./filename.tsx"
 import { quiet } from "./game/later.tsx"
+import { holds } from "./live.ts"
 import { openPicture } from "./picture-open.ts"
 import { Icon, size } from "./ui.tsx"
 
-type Phase = "ready" | "error" | "wait" | "queued" | "prepare" | "stills" | "words" | "finishing" | "up"
+type Phase = "ready" | "error" | "wait" | "queued" | "packing" | "prepare" | "stills" | "words" | "finishing" | "up"
 
 const WAIT_LABEL = "Waits for the connection, then goes on"
 
 function filePhase(f: AttachFile): Phase {
   if (f.error) return "error"
   if (f.ready) return "ready"
+  if (f.packing) return "packing"
   if (f.label === WAIT_LABEL) return "wait"
   if (f.label === "Waiting…") return "queued"
   if (f.label === "Making the photo smaller") return "prepare"
@@ -22,14 +27,26 @@ function filePhase(f: AttachFile): Phase {
   return "up"
 }
 
+function inProgressStatus(f: AttachFile, pct: number): string {
+  if (f.packing) return "Making zip…"
+  if (f.label === WAIT_LABEL) return WAIT_LABEL
+  if (
+    f.label === "Waiting…"
+    || f.label === "Making the photo smaller"
+    || f.label === "Looking at the video"
+    || f.label === "Listening to the words"
+  ) {
+    return f.label
+  }
+  if (f.label) return `Uploading · ${f.label}`
+  if (f.part >= 1) return "Finishing…"
+  if (f.size > 0) return `Uploading · ${progressText(Math.round(f.part * f.size), f.size)}`
+  return `Uploading, ${pct}%`
+}
+
 function fileStatus(f: AttachFile): string {
   if (f.error) return f.error
-  if (!f.ready) {
-    if (f.label) return f.label
-    if (f.part >= 1) return "Finishing…"
-    if (f.size > 0) return `Uploading · ${progressText(Math.round(f.part * f.size), f.size)}`
-    return "Uploading…"
-  }
+  if (!f.ready) return inProgressStatus(f, Math.max(0, Math.min(100, Math.round(f.part * 100))))
   return f.quiet ? `${size(f.size)} · ${f.quiet}` : size(f.size)
 }
 
@@ -37,6 +54,7 @@ function phaseAnnouncement(f: AttachFile, phase: Phase): string {
   switch (phase) {
     case "error": return `${f.name}: ${f.error}`
     case "wait": return `${f.name}: ${WAIT_LABEL}.`
+    case "packing": return `${f.name}: Making zip.`
     case "prepare": return `${f.name}: Making the photo smaller.`
     case "stills": return `${f.name}: Looking at the video.`
     case "words": return `${f.name}: Listening to the words.`
@@ -50,7 +68,7 @@ function phaseAnnouncement(f: AttachFile, phase: Phase): string {
 function phasePriority(phase: Phase): number {
   if (phase === "wait") return 4
   if (phase === "error") return 3
-  if (phase === "prepare" || phase === "up" || phase === "stills" || phase === "words" || phase === "finishing") return 2
+  if (phase === "packing" || phase === "prepare" || phase === "up" || phase === "stills" || phase === "words" || phase === "finishing") return 2
   if (phase === "queued") return 1
   return 0
 }
@@ -71,26 +89,27 @@ function pickActive(files: AttachFile[]): AttachFile | undefined {
 function isCardVisible(ul: HTMLElement, li: HTMLElement): boolean {
   const ur = ul.getBoundingClientRect()
   const lr = li.getBoundingClientRect()
-  if (ur.width <= 0 || lr.width <= 0) return true
-  return lr.left >= ur.left - 1 && lr.right <= ur.right + 1
+  if (ur.width <= 0 || lr.width <= 0 || ur.height <= 0 || lr.height <= 0) return true
+  return (
+    lr.top >= ur.top - 1
+    && lr.bottom <= ur.bottom + 1
+    && lr.left >= ur.left - 1
+    && lr.right <= ur.right + 1
+  )
 }
 
 function revealCard(ul: HTMLElement, li: HTMLElement): boolean {
   const ur = ul.getBoundingClientRect()
   const lr = li.getBoundingClientRect()
-  if (ur.width <= 0 || lr.width <= 0) return false
-  const pad = ul.scrollWidth > ul.clientWidth + 1 ? 28 : 0
-  const maxPad = Math.max(0, (ur.width - lr.width) / 2)
-  const padL = li === ul.firstElementChild ? 0 : Math.min(pad, maxPad)
-  const padR = li === ul.lastElementChild ? 0 : Math.min(pad, maxPad)
-  let next = ul.scrollLeft
-  if (lr.left < ur.left + padL) {
-    next = Math.max(0, ul.scrollLeft + (lr.left - ur.left) - padL)
-  } else if (lr.right > ur.right - padR) {
-    next = Math.min(ul.scrollWidth - ul.clientWidth, ul.scrollLeft + (lr.right - ur.right) + padR)
+  if (ur.height <= 0 || lr.height <= 0) return false
+  let nextY = ul.scrollTop
+  if (lr.top < ur.top) {
+    nextY = Math.max(0, ul.scrollTop + (lr.top - ur.top) - 4)
+  } else if (lr.bottom > ur.bottom) {
+    nextY = Math.min(ul.scrollHeight - ul.clientHeight, ul.scrollTop + (lr.bottom - ur.bottom) + 4)
   }
-  if (Math.abs(next - ul.scrollLeft) < 1) return false
-  ul.scrollLeft = next
+  if (Math.abs(nextY - ul.scrollTop) < 1) return false
+  ul.scrollTop = nextY
   return true
 }
 
@@ -110,7 +129,7 @@ export function Tray({
 }) {
   const [marking, setMarking] = useState<{ src: string; name: string; type: string; blob?: File } | null>(null)
   const [announcement, setAnnouncement] = useState("")
-  const [edge, setEdge] = useState<{ left: boolean; right: boolean; offKey?: string }>({ left: false, right: false })
+  const [offKey, setOffKey] = useState<string | undefined>(undefined)
 
   const listRef = useRef<HTMLUListElement>(null)
   const itemRefs = useRef(new Map<string, HTMLLIElement>())
@@ -118,7 +137,7 @@ export function Tray({
   const touchingRef = useRef(false)
   const userScrolledRef = useRef(false)
   const ignoreScrollUntilRef = useRef(0)
-  const lastWidthRef = useRef(0)
+  const lastHeightRef = useRef(0)
   const followKeyRef = useRef<string | undefined>(undefined)
   const filesRef = useRef(files)
   filesRef.current = files
@@ -126,14 +145,12 @@ export function Tray({
   const active = pickActive(files)
   const activeKey = active?.key
 
-  const syncEdge = useCallback(() => {
+  const syncOffscreen = useCallback(() => {
     const ul = listRef.current
     if (!ul) {
-      setEdge(prev => (prev.left || prev.right || prev.offKey) ? { left: false, right: false } : prev)
+      setOffKey(prev => prev === undefined ? prev : undefined)
       return
     }
-    const left = ul.scrollLeft > 2
-    const right = ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2
     const curFiles = filesRef.current
     const curActive = pickActive(curFiles)
     const ordered: AttachFile[] = []
@@ -143,15 +160,15 @@ export function Tray({
       const p = filePhase(f)
       if (p === "wait" || p === "error") ordered.push(f)
     }
-    let offKey: string | undefined
+    let nextOff: string | undefined
     for (const f of ordered) {
       const li = itemRefs.current.get(f.key)
       if (li && !isCardVisible(ul, li)) {
-        offKey = f.key
+        nextOff = f.key
         break
       }
     }
-    setEdge(prev => (prev.left === left && prev.right === right && prev.offKey === offKey) ? prev : { left, right, offKey })
+    setOffKey(prev => prev === nextOff ? prev : nextOff)
   }, [])
 
   const revealKey = useCallback((key: string | undefined) => {
@@ -217,44 +234,30 @@ export function Tray({
       }
     }
 
-    syncEdge()
-  }, [files, activeKey, revealKey, syncEdge])
+    syncOffscreen()
+  }, [files, activeKey, revealKey, syncOffscreen])
 
   // Keep the followed active/waiting/failed card in view across viewport/keyboard resizes when the user hasn't scrolled away.
   useEffect(() => {
     const ul = listRef.current
     if (!ul) return
-    lastWidthRef.current = ul.clientWidth
-    const onWheel = (e: WheelEvent) => {
-      if (ul.scrollWidth <= ul.clientWidth + 1) return
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        userScrolledRef.current = true
-        ul.scrollLeft += e.deltaY
-        e.preventDefault()
-      }
-    }
-    ul.addEventListener("wheel", onWheel, { passive: false })
-    if (typeof ResizeObserver === "undefined") {
-      return () => ul.removeEventListener("wheel", onWheel)
-    }
+    lastHeightRef.current = ul.clientHeight
+    if (typeof ResizeObserver === "undefined") return
     const ro = new ResizeObserver(() => {
-      const w = ul.clientWidth
-      if (w !== lastWidthRef.current) {
-        lastWidthRef.current = w
+      const h = ul.clientHeight
+      if (h !== lastHeightRef.current) {
+        lastHeightRef.current = h
         ignoreScrollUntilRef.current = Date.now() + 250
       }
       if (!touchingRef.current && !userScrolledRef.current) {
         const target = followKeyRef.current ?? pickActive(filesRef.current)?.key
         if (target) revealKey(target)
       }
-      syncEdge()
+      syncOffscreen()
     })
     ro.observe(ul)
-    return () => {
-      ul.removeEventListener("wheel", onWheel)
-      ro.disconnect()
-    }
-  }, [files.length > 0, revealKey, syncEdge])
+    return () => { ro.disconnect() }
+  }, [files.length > 0, revealKey, syncOffscreen])
 
   const beginTouch = useCallback(() => {
     if (touchingRef.current) return
@@ -274,16 +277,13 @@ export function Tray({
 
   if (!files.length && !marking) return null
 
-  const canMark = (f: AttachFile) =>
-    !f.error && isDisplayableImage(f.type) && !!(f.preview || f.id)
-
   const openMark = (f: AttachFile) => {
     const src = f.preview ?? (f.id ? `/media/${encodeURIComponent(f.id)}` : "")
     if (!src) return
     setMarking({ src, name: f.name, type: f.type, blob: f.blob })
   }
 
-  const offscreenFile = edge.offKey ? files.find(f => f.key === edge.offKey) : undefined
+  const offscreenFile = offKey ? files.find(f => f.key === offKey) : undefined
   const offPhase = offscreenFile ? filePhase(offscreenFile) : undefined
 
   return <>
@@ -300,7 +300,7 @@ export function Tray({
             userScrolledRef.current = false
             followKeyRef.current = offscreenFile.key
             revealKey(offscreenFile.key)
-            syncEdge()
+            syncOffscreen()
           }}
         >
           <b className="tray-status-name">{offscreenFile.name}</b>
@@ -310,73 +310,198 @@ export function Tray({
 
       <ul
         ref={listRef}
-        className="tray"
+        className="tray chip-tray"
         aria-label="Attached"
-        data-single={files.length === 1 ? true : undefined}
-        data-more-left={edge.left ? true : undefined}
-        data-more-right={edge.right ? true : undefined}
         onPointerDown={beginTouch}
         onTouchStart={beginTouch}
         onScroll={() => {
           const ul = listRef.current
-          if (ul && ul.clientWidth !== lastWidthRef.current) {
-            lastWidthRef.current = ul.clientWidth
+          if (ul && ul.clientHeight !== lastHeightRef.current) {
+            lastHeightRef.current = ul.clientHeight
             ignoreScrollUntilRef.current = Date.now() + 250
           } else if (touchingRef.current || Date.now() > ignoreScrollUntilRef.current) {
             userScrolledRef.current = true
           }
-          syncEdge()
+          syncOffscreen()
         }}
       >
         {files.map(f => {
           const phase = filePhase(f)
-          const markable = canMark(f)
-          const canRetry = !!(f.error && f.retry && f.source)
-          const imgSrc = !f.error && isDisplayableImage(f.type) ? (f.preview ?? (f.id ? `/media/${encodeURIComponent(f.id)}` : undefined)) : undefined
-          const statusText = fileStatus(f)
+          const blocked = svgOrHtmlKind({ name: f.name, type: f.type, kind: f.kind })
+          const kind = resolveKind({ name: f.name, type: f.type, kind: f.kind })
+          const kindWord = label(kind, f.name)
+          const isReady = Boolean(f.ready && f.id && !f.error)
+          const isPacking = Boolean(f.packing && !f.ready && !f.error)
+          const isUploading = !f.ready && !f.error && !isPacking
+          const isProgram = kind === "program"
+          const hasWarn = isProgram || Boolean(f.macros) || Boolean(f.odd)
           const busy = phase === "prepare" || phase === "stills" || phase === "words" || phase === "finishing"
           const waiting = phase === "wait"
+          const pct = Math.max(0, Math.min(100, Math.round(f.part * 100)))
 
-          return <li
-            key={f.key}
-            ref={el => {
-              if (el) itemRefs.current.set(f.key, el)
-              else itemRefs.current.delete(f.key)
-            }}
-            data-wrong={f.error ? true : undefined}
-            data-retry={canRetry ? true : undefined}
-            data-busy={busy || undefined}
-            data-wait={waiting || undefined}
-          >
-            {imgSrc ? (
-              <button type="button" className="tray-thumb" aria-label={`Open ${f.name}`} onClick={() => openPicture({ src: imgSrc, name: f.name, type: f.type, blob: f.blob, onMark: onAttachMarked })}>
-                <img src={imgSrc} alt="" />
-              </button>
-            ) : f.preview && f.type.startsWith("video/") ? (
-              <video src={f.preview} muted playsInline preload="metadata" />
-            ) : (
-              <span className="kind"><Icon name={f.type.startsWith("audio/") ? "mic" : "file"} /></span>
-            )}
+          const mediaUrl = isReady ? `/media/${encodeURIComponent(f.id!)}` : undefined
+          const displayablePic = !f.error && !blocked && kind === "picture" && isDisplayableImage(f.type)
+          const imgSrc = displayablePic
+            ? (f.preview && f.previewKind !== "video" ? f.preview : mediaUrl)
+            : undefined
+          const videoSrc = !f.error && !blocked && kind === "video"
+            ? (f.preview && f.previewKind === "video" ? f.preview : mediaUrl)
+            : undefined
 
-            <span className="what">
-              <b title={f.name}>{f.name}</b>
-              <small className={f.quiet && f.ready && !f.error ? "tray-quiet" : undefined}>{statusText}</small>
+          // Any ready file that is not picture, sound or video opens in the in-chat viewer on tap.
+          const canOpen = Boolean(isReady && (blocked || (kind !== "picture" && kind !== "sound" && kind !== "video")))
+          const markable = Boolean(displayablePic && imgSrc)
+          const canRetry = Boolean(f.error && f.retry !== false && f.source && f.target)
+
+          const open = () => {
+            if (!canOpen || !f.id) return
+            openViewer({
+              id: f.id,
+              name: f.name,
+              type: f.type,
+              size: f.size,
+              kind: blocked && f.kind && f.kind !== "svg" && f.kind !== "html" ? f.kind : kind,
+              ...(f.odd ? { odd: f.odd } : {}),
+              ...(f.macros ? { macros: true } : {}),
+            })
+          }
+
+          const thumb = isPacking ? (
+            <span className="chip-icon" data-kind="folder" aria-hidden="true">
+              <Icon name="folder" size={18} />
             </span>
-
-            <span className="tray-actions">
-              {canRetry && (
-                <button type="button" className="tray-btn tray-retry" onClick={() => onRetry(f)}>Try again</button>
-              )}
-              {markable && (
-                <button type="button" className="tray-btn" aria-label={`Mark ${f.name}`} onClick={() => openMark(f)}>Mark</button>
-              )}
-              <button type="button" className="icon-button tray-remove" aria-label={`Remove ${f.name}`} onClick={() => onDrop(f)}>
-                <Icon name="close" size={16} />
-              </button>
+          ) : imgSrc ? (
+            <button
+              type="button"
+              className="tray-thumb"
+              aria-label={`Open ${f.name}`}
+              onClick={() => openPicture({ src: imgSrc, name: f.name, type: f.type, blob: f.blob, onMark: onAttachMarked })}
+            >
+              <img className="chip-thumb" src={imgSrc} alt="" />
+            </button>
+          ) : videoSrc ? (
+            <video className="chip-thumb" src={videoSrc} muted preload="metadata" playsInline />
+          ) : (
+            <span className="chip-icon" data-kind={kind} data-warn={isProgram ? "true" : undefined} aria-hidden="true">
+              <ChipIcon kind={kind} />
             </span>
+          )
 
-            {!f.ready && !f.error && <i style={{ width: `${Math.max(4, Math.min(100, Math.round(f.part * 100)))}%` }} />}
-          </li>
+          const info = (
+            <span className="chip-info">
+              <span className="chip-name">
+                <FileName name={f.name} />
+              </span>
+              <span className="chip-meta">
+                <span className="chip-kind" data-warn={isProgram ? "true" : undefined}>{isPacking ? "Folder" : kindWord}</span>
+                <span className="chip-sep" aria-hidden="true">·</span>
+                {isPacking ? (
+                  <small className="chip-prog">Making zip…</small>
+                ) : (
+                  <>
+                    <span className="chip-size">{size(f.size)}</span>
+                    {isUploading ? <small className="chip-prog">{inProgressStatus(f, pct)}</small> : null}
+                    {isReady && f.quiet ? <small className="chip-quiet tray-quiet">{f.quiet}</small> : null}
+                    {isProgram ? <span className="chip-mark" data-mark="program">Not run</span> : null}
+                    {f.macros ? <span className="chip-mark" data-mark="macros">Macros</span> : null}
+                  </>
+                )}
+              </span>
+            </span>
+          )
+
+          return (
+            <li
+              key={f.key}
+              ref={el => {
+                if (el) itemRefs.current.set(f.key, el)
+                else itemRefs.current.delete(f.key)
+              }}
+              className="chip"
+              data-kind={kind}
+              data-state={f.error ? "error" : isReady ? "ready" : isPacking ? "packing" : "uploading"}
+              data-warn={hasWarn ? "true" : undefined}
+              data-wrong={f.error ? "true" : undefined}
+              data-wait={waiting ? "true" : undefined}
+              data-busy={busy ? "true" : undefined}
+              data-retry={canRetry ? "true" : undefined}
+              data-media-id={f.id || undefined}
+            >
+              <b className="sr-only" aria-hidden="true">{f.name}</b>
+              <div className="chip-row">
+                {canOpen ? (
+                  <button type="button" className="chip-main chip-open" onClick={open} aria-label={`Open ${f.name}`}>
+                    {thumb}
+                    {info}
+                  </button>
+                ) : (
+                  <div className="chip-main">
+                    {thumb}
+                    {info}
+                  </div>
+                )}
+                {markable ? (
+                  <button
+                    type="button"
+                    className="tray-btn chip-mark-btn"
+                    aria-label={`Mark ${f.name}`}
+                    onClick={() => openMark(f)}
+                  >
+                    Mark
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="chip-remove tray-remove"
+                  aria-label={`Remove ${f.name}`}
+                  title={`Remove ${f.name}`}
+                  onClick={() => onDrop(f)}
+                >
+                  <Icon name="close" size={15} />
+                </button>
+              </div>
+              {f.error ? (
+                <div className="chip-foot chip-foot-error" role="status">
+                  <small className="chip-error">{f.error}</small>
+                  {canRetry ? (
+                    <button
+                      type="button"
+                      className="chip-retry tray-retry"
+                      onClick={() => onRetry(f)}
+                      aria-label={`Try again ${f.name}`}
+                    >
+                      <Icon name="fresh" size={15} />
+                      <span>Try again</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : f.odd ? (
+                <p className="chip-odd" role="note">{f.odd}</p>
+              ) : null}
+              {isPacking ? (
+                <span
+                  className="chip-bar"
+                  data-indeterminate="true"
+                  role="progressbar"
+                  aria-label={`Making zip for ${f.name}`}
+                >
+                  <i />
+                </span>
+              ) : isUploading ? (
+                <span
+                  className="chip-bar"
+                  data-indeterminate={busy ? "true" : undefined}
+                  role="progressbar"
+                  aria-label={`Uploading ${f.name}`}
+                  aria-valuenow={pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <i style={busy ? undefined : { width: `${Math.max(4, Math.min(100, pct))}%` }} />
+                </span>
+              ) : null}
+            </li>
+          )
         })}
       </ul>
     </div>}

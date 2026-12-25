@@ -108,14 +108,7 @@ export function nextVisualMilestone(level: number): { target: number; label: str
   return null
 }
 
-function useSvgTheme(): BeingTheme {
-  const mediaTheme = useTheme()
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.getAttribute("data-theme")
-    if (attr === "light" || attr === "dark") return attr
-  }
-  return mediaTheme
-}
+const useSvgTheme = (): BeingTheme => useTheme()
 
 // ==========================================================================
 // REAL HERO RECORD (strictly from stored Leader, Quest, Task & glance.ts)

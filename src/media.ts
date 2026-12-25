@@ -1,6 +1,7 @@
 /** Files people send: kept at TerraScale Files, or in a folder without it. */
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
+import { kindOfFile } from "./file-kind.ts"
 import { MOST } from "./limits.ts"
 import { get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
@@ -55,14 +56,29 @@ type Meta = { name: string; by: string; project?: string; room?: string; of?: st
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
-  const type = sniff(await Bun.file(part).slice(0, 4096).bytes(), said)
-  if (!type) throw new Error("Ichor takes pictures, sound, video, plain text and PDF files.")
+  const name = x.name.replace(/^.*[/\\]/, "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200).toWellFormed() || "file"
+  const file = Bun.file(part)
+  const head = await file.slice(0, 4096).bytes()
+  const sniffed = sniff(head, said)
+  const detected = await kindOfFile(
+    head,
+    name,
+    sniffed ?? said,
+    (start, length) => file.slice(start, Math.min(size, start + length)).bytes(),
+    size,
+  )
+  const type = detected.type
   if (terrascale) {
-    const put = await (await bucket()).put(id, Bun.file(part), { contentType: type })
+    const put = await (await bucket()).put(id, file, { contentType: type })
     if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
   } else await rename(part, `${dir}/${id}`)
-  const name = x.name.replace(/^.*[/\\]/, "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200).toWellFormed() || "file"
-  return save("media", { id, name, type, size, by: x.by, at: Date.now(), project: x.project, room: x.room, ...(x.of && { of: x.of }) }) as Media
+  return save("media", {
+    id, name, type, size, by: x.by, at: Date.now(), project: x.project, room: x.room,
+    kind: detected.kind,
+    ...(detected.odd !== undefined && { odd: detected.odd }),
+    ...(detected.macros && { macros: true }),
+    ...(x.of && { of: x.of }),
+  }) as Media
 }
 
 /** Takes the body of a request. It goes to a file first, so the size holds and the type is known before anything keeps it. */
@@ -110,7 +126,7 @@ async function bytes(m: Media, range?: { start: number; end: number }): Promise<
 }
 
 /** Answers a download. It is sent so that a browser never runs anything in it. */
-export async function serve(m: Media, asked: string | null): Promise<Response> {
+export async function serve(m: Media, asked: string | null, download = false): Promise<Response> {
   const part = asked?.match(/^bytes=(\d*)-(\d*)$/)
   let range: { start: number; end: number } | undefined
   if (part && (part[1] || part[2])) {
@@ -121,12 +137,13 @@ export async function serve(m: Media, asked: string | null): Promise<Response> {
   }
   const body = await bytes(m, range)
   if (body === undefined) return new Response("This file is gone.", { status: 404 })
-  const inline = shown.test(m.type)
+  const safeType = shown.test(m.type)
+  const inline = safeType && !download
   const name = encodeURIComponent(m.name.toWellFormed()).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)
   return new Response(body, {
     status: range ? 206 : 200,
     headers: {
-      "content-type": inline ? (m.type === "text/plain" ? "text/plain; charset=utf-8" : m.type) : m.type === "application/pdf" ? m.type : "application/octet-stream",
+      "content-type": safeType ? (m.type === "text/plain" ? "text/plain; charset=utf-8" : m.type) : m.type === "application/pdf" ? m.type : "application/octet-stream",
       // A sandboxed PDF does not open in a browser, so it is saved instead.
       "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
       "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",

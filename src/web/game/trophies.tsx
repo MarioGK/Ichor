@@ -235,14 +235,7 @@ export function buildRelics(opts: {
   })
 }
 
-function useRelicTone(): "dark" | "light" {
-  const mediaTheme = useTheme()
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.getAttribute("data-theme")
-    if (attr === "light" || attr === "dark") return attr
-  }
-  return mediaTheme
-}
+const useRelicTone = useTheme
 
 const relicUrlCache = new Map<string, string>()
 function svgUrl(svg: string): string {

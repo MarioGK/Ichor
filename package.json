@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@terrascale/sdk": "./vendor/terrascale-sdk-46f4d2440f1666fb.tgz",
+    "pdfjs-dist": "6.4.299",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

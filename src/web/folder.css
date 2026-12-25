@@ -9,17 +9,6 @@
   --folder-del-bg: color-mix(in srgb, var(--blood) 16%, var(--plate));
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --folder-offline-bg: color-mix(in srgb, var(--ask) 11%, var(--plate));
-    --folder-offline-seam: color-mix(in srgb, var(--ask) 48%, var(--seam));
-    --folder-alert-bg: color-mix(in srgb, var(--blood) 8%, var(--plate));
-    --folder-alert-seam: color-mix(in srgb, var(--bright) 55%, var(--seam));
-    --folder-add-bg: color-mix(in srgb, var(--done) 14%, var(--plate));
-    --folder-del-bg: color-mix(in srgb, var(--blood) 11%, var(--plate));
-  }
-}
-
 .folder-column {
   max-width: 820px;
   margin: 0 auto;

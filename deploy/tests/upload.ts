@@ -18,7 +18,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { Me } from "../../src/auth.ts"
 import { MAX_OPEN, MAX_OPEN_BYTES, MOST as LIMIT_MOST, OPEN_TTL_MS, PART } from "../../src/limits.ts"
-import { MOST as MEDIA_MOST, read as readMedia, TooBig, upload as oldUpload } from "../../src/media.ts"
+import { MOST as MEDIA_MOST, read as readMedia, serve, TooBig, upload as oldUpload } from "../../src/media.ts"
 import { parts, sweep } from "../../src/parts.ts"
 import * as rooms from "../../src/rooms.ts"
 import { all, home, newId, save } from "../../src/store.ts"
@@ -239,23 +239,28 @@ const upDir = join(home, "media", "up")
   need(after.status === 404, "GET after cancel must be 404")
 }
 
-// 2e. SVG and HTML disguised with image names are refused as today
+// 2e. SVG and HTML disguised with image names are safely classified by bytes and served only as attachment
 {
   const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
   const html = new TextEncoder().encode("<!doctype html><html><body><script>alert(1)</script></body></html>")
-  for (const [name, payload] of [["photo.png", svg], ["pic.jpg", html]] as const) {
-    const before = all("media").length
+  for (const [name, payload, wantKind] of [["photo.png", svg, "svg"], ["pic.jpg", html, "html"]] as const) {
     const b = await parts(req(`/media/up?name=${name}&size=${payload.byteLength}&type=image/png&project=${project.id}`, "POST"), owner)
     need(b.status === 200, `begin failed for ${name}`)
     const { key } = (await b.json()) as { key: string }
     const p = await parts(req(`/media/up/${key}?at=0`, "PUT", payload), owner)
     need(p.status === 200, `put failed for ${name}`)
     const f = await parts(req(`/media/up/${key}`, "POST"), owner)
-    need(f.status === 400, `expected 400 for disguised ${name}, got ${f.status}`)
-    const body = (await f.json()) as { wrong: string }
-    need(body.wrong.includes("Ichor takes pictures"), `unexpected sniff error: ${body.wrong}`)
-    need(all("media").length === before, `disguised ${name} must not store media`)
-    need(!existsSync(join(upDir, `${key}.part`)) && !existsSync(join(upDir, `${key}.json`)), `disguised ${name} must clean up temp files`)
+    need(f.status === 200, `expected 200 for safely stored ${name}, got ${f.status}`)
+    const doc = (await f.json()) as { id: string; name: string; type: string; size: number; by: string; at: number; kind?: string; odd?: string }
+    need(doc.kind === wantKind, `expected kind=${wantKind} for disguised ${name}, got ${JSON.stringify(doc)}`)
+    need(typeof doc.odd === "string" && doc.odd.includes("Named as a picture"), `expected disguise warning for ${name}, got ${JSON.stringify(doc)}`)
+    need(!doc.type.startsWith("image/png") && !doc.type.startsWith("image/jpeg"), `disguised ${name} kept fake raster type ${doc.type}`)
+    need(!existsSync(join(upDir, `${key}.part`)), `disguised ${name} must clean up .part file`)
+    const served = await serve(doc as any, null)
+    const ct = served.headers.get("content-type") ?? ""
+    need(ct === "text/plain; charset=utf-8" || ct === "application/octet-stream", `disguised ${name} served with unsafe content-type ${ct}`)
+    need(served.headers.get("x-content-type-options") === "nosniff", `disguised ${name} missing nosniff`)
+    need((served.headers.get("content-security-policy") ?? "").includes("sandbox"), `disguised ${name} missing sandbox CSP`)
   }
 }
 
@@ -925,12 +930,12 @@ try {
       const svgRes = await page.eval<any>(
         `window.__up.uploadRaw('<svg xmlns="http://www.w3.org/2000/svg"></svg>', "image/png", { project: ${JSON.stringify(project.id)}, name: "fake.png" })`,
       )
-      need(!svgRes.ok && svgRes.error.retry === false && svgRes.error.message.includes("Ichor takes pictures"), `SVG not refused cleanly: ${JSON.stringify(svgRes)}`)
+      need(svgRes.ok && svgRes.media?.kind === "svg" && /Named as a picture/i.test(svgRes.media?.odd ?? ""), `SVG not safely classified: ${JSON.stringify(svgRes)}`)
 
       const htmlRes = await page.eval<any>(
         `window.__up.uploadRaw('<!doctype html><html><script>alert(1)</script></html>', "image/jpeg", { project: ${JSON.stringify(project.id)}, name: "fake.jpg" })`,
       )
-      need(!htmlRes.ok && htmlRes.error.retry === false && htmlRes.error.message.includes("Ichor takes pictures"), `HTML not refused cleanly: ${JSON.stringify(htmlRes)}`)
+      need(htmlRes.ok && htmlRes.media?.kind === "html" && /Named as a picture/i.test(htmlRes.media?.odd ?? ""), `HTML not safely classified: ${JSON.stringify(htmlRes)}`)
 
       resetFaults()
       faults.force401 = true

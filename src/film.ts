@@ -409,7 +409,7 @@ function shortenPromptWords(words: string): string {
  * Copies a video (when within `maxBytes`), its ordered stills, and its transcript text file
  * to `s` in ONE `run()` call, and returns the formatted lines for the agent prompt.
  */
-export async function bringFilm(s: Server, doc: Media, maxBytes: number): Promise<string> {
+export async function bringFilm(s: Server, doc: Media, maxBytes: number, runFn: typeof run = run): Promise<string> {
   const name = safeFilename(doc.name)
   const film = doc.film
   const batch: { fname: string; bytes: Uint8Array }[] = []
@@ -464,7 +464,7 @@ export async function bringFilm(s: Server, doc: Media, maxBytes: number): Promis
       const b64 = Buffer.from(item.bytes).toString("base64")
       payload += `${item.fname}\n${b64.length}\n${b64}\n`
     }
-    const r = await run(s, COPY_MANY, { ID: doc.id }, payload, 180_000)
+    const r = await runFn(s, COPY_MANY, { ID: doc.id }, payload, 180_000)
     if (r.ok) {
       for (const line of r.out.split("\n")) {
         if (line.startsWith("@dir ")) dir = line.slice(5).trim()

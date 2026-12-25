@@ -194,13 +194,6 @@
   -webkit-user-select: none;
 }
 
-@media (prefers-color-scheme: light) {
-  .mark-stage,
-  .pic-stage {
-    background: var(--plate, #f5f6f8);
-  }
-}
-
 .mark-stage[data-tool="pen"],
 .mark-stage[data-tool="arrow"] {
   cursor: crosshair;

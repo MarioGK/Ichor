@@ -1,4 +1,5 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
+import type { Kind as FileKind } from "./kinds.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 import type { Word } from "./words.ts"
 
@@ -462,7 +463,7 @@ export type Room = { id: string; name: string; owner: string; members: string[];
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[] }
 export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; film?: Film; of?: string }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; room?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }

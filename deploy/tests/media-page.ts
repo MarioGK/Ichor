@@ -153,7 +153,7 @@ async function checkWaitingTrayVisible(page: Page, label: string, opts?: { deskt
       const rect = { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) };
       if (!waitRect) waitRect = rect;
       const inViewport = r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= iw + 1 && r.top >= -1 && r.bottom <= ih + 1;
-      const insideTray = !el.closest(".tray") || (!!tr && r.left >= tr.left - 1 && r.right <= tr.right + 1);
+      const insideTray = !el.closest(".tray") || (!!tr && r.left >= tr.left - 1 && r.right <= tr.right + 1 && r.top >= tr.top - 1 && r.bottom <= tr.bottom + 1);
       if (inViewport && insideTray) {
         waitInScreen = true;
         waitRect = rect;
@@ -454,7 +454,7 @@ async function main() {
     await drawOnOpenMark(page, { touch: true })
     await clickCenter(page, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
     await page.waitFor(`!document.querySelector(".mark-dialog[open]") && !document.querySelector(".pic-dialog[open]")`, { timeout: 10_000, label: "Viewer & Mark closed after message mark" })
-    await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li > i")`, { timeout: 10_000, label: "Marked message copy uploaded in tray" })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar")`, { timeout: 10_000, label: "Marked message copy uploaded in tray" })
     const markedMsgName = await page.eval<string>(`document.querySelector(".tray li b")?.textContent ?? ""`)
     need(markedMsgName.includes("marked"), `Expected marked copy name in tray, got "${markedMsgName}"`)
 
@@ -482,7 +482,7 @@ async function main() {
     // Wait for all 6 files to finish (all ready, no progress bars left).
     await page.waitFor(`(() => {
       const items = [...document.querySelectorAll(".tray li")];
-      return items.length === 6 && items.every(li => !li.querySelector(":scope > i") && !li.hasAttribute("data-wrong"));
+      return items.length === 6 && items.every(li => !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong"));
     })()`, { timeout: 45_000, label: "6 real samples prepared and uploaded" })
 
     const heifAfter = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("heif-1.23.7")).length`)
@@ -525,7 +525,7 @@ async function main() {
     await page.waitFor(`!document.querySelector(".mark-dialog[open]")`, { timeout: 10_000, label: "Tray Mark closed" })
     await page.waitFor(`(() => {
       const items = [...document.querySelectorAll(".tray li")];
-      return items.length === 7 && items.every(li => !li.querySelector(":scope > i") && !li.hasAttribute("data-wrong"));
+      return items.length === 7 && items.every(li => !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong"));
     })()`, { timeout: 15_000, label: "Marked tray copy added alongside original" })
 
     // Verify 10-file limit keeps drawing open and says so!
@@ -534,7 +534,7 @@ async function main() {
       join(SAMPLES, "small-gps.jpg"),
       join(SAMPLES, "small-gps.jpg"),
     ])
-    await page.waitFor(`document.querySelectorAll(".tray li").length === 10 && !document.querySelector(".tray li > i")`, { timeout: 20_000, label: "10 files in tray" })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 10 && !document.querySelector(".tray li .chip-bar")`, { timeout: 20_000, label: "10 files in tray" })
     await clickCenter(page, 'button.tray-btn[aria-label="Mark screen.png"]', { touch: true })
     await drawOnOpenMark(page, { touch: true })
     await clickCenter(page, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
@@ -619,16 +619,34 @@ async function main() {
     ])
     await page.waitFor(`(() => {
       const items = [...document.querySelectorAll(".tray li")];
-      return items.length === 4 && items.every(li => li.hasAttribute("data-wrong"));
-    })()`, { timeout: 15_000, label: "Broken photos & SVG/HTML rejected" })
+      if (items.length !== 4) return false;
+      const byName = new Map(items.map(li => [li.querySelector("b")?.textContent ?? "", li]));
+      const bJpg = byName.get("broken.jpg");
+      const bHeic = byName.get("broken.heic");
+      const eSvg = byName.get("evil.png");
+      const eHtml = byName.get("evil.jpg");
+      return !!bJpg?.hasAttribute("data-wrong")
+        && !!bHeic?.hasAttribute("data-wrong")
+        && eSvg?.getAttribute("data-state") === "ready" && eSvg?.getAttribute("data-warn") === "true"
+        && eHtml?.getAttribute("data-state") === "ready" && eHtml?.getAttribute("data-warn") === "true";
+    })()`, { timeout: 15_000, label: "Broken photos rejected & SVG/HTML safely warned" })
 
-    const xssCheck = await page.eval<{ xss: unknown; imgs: number }>(`({
-      xss: window.__xss ?? null,
-      imgs: document.querySelectorAll('.tray img').length,
-    })`)
-    need(xssCheck.xss === null && xssCheck.imgs === 0, `SVG/HTML or broken photo rendered as image or ran script: ${JSON.stringify(xssCheck)}`)
+    const xssCheck = await page.eval<{ xss: unknown; imgs: number; svgOdd: string; htmlOdd: string }>(`(() => {
+      const items = [...document.querySelectorAll(".tray li")];
+      const byName = new Map(items.map(li => [li.querySelector("b")?.textContent ?? "", li]));
+      return {
+        xss: window.__xss ?? null,
+        imgs: document.querySelectorAll('.tray img').length,
+        svgOdd: byName.get("evil.png")?.querySelector(".chip-odd")?.textContent ?? "",
+        htmlOdd: byName.get("evil.jpg")?.querySelector(".chip-odd")?.textContent ?? "",
+      };
+    })()`)
+    need(
+      xssCheck.xss === null && xssCheck.imgs === 0 && /SVG/i.test(xssCheck.svgOdd) && /web page/i.test(xssCheck.htmlOdd),
+      `SVG/HTML or broken photo rendered as image, ran script, or missed odd warning: ${JSON.stringify(xssCheck)}`,
+    )
 
-    // Remove all 4 error items.
+    // Remove all 4 items.
     while ((await page.eval<number>(`document.querySelectorAll(".tray li").length`)) > 0) {
       await clickCenter(page, ".tray li .tray-remove", { touch: true })
       await Bun.sleep(40)
@@ -637,16 +655,16 @@ async function main() {
     // >50 MB file must be refused BEFORE any upload request is made.
     const upBeforeBig = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media")).length`)
     await page.chooseFiles('.say input[type="file"]', [big52Path])
-    await page.waitFor(`document.querySelectorAll(".tray li[data-wrong]").length === 1`, { timeout: 8_000, label: ">50 MB refused in tray" })
-    const bigText = await page.eval<string>(`document.querySelector(".tray li[data-wrong] small")?.textContent ?? ""`)
+    await page.waitFor(`(document.querySelector(".say .note")?.textContent ?? "").includes("huge-video.mp4")`, { timeout: 8_000, label: ">50 MB refused in composer note" })
+    const bigText = await page.eval<string>(`document.querySelector(".say .note")?.textContent ?? ""`)
     const upAfterBig = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media")).length`)
-    need(bigText.includes("50 MB") && upAfterBig === upBeforeBig, `>50 MB refusal sent requests or wrong text: "${bigText}" (${upBeforeBig}->${upAfterBig})`)
-    await clickCenter(page, ".tray li .tray-remove", { touch: true })
+    const bigTrayCount = await page.eval<number>(`document.querySelectorAll(".tray li").length`)
+    need(bigText.includes("50 MB") && bigTrayCount === 0 && upAfterBig === upBeforeBig, `>50 MB refusal sent requests or wrong text: "${bigText}" (tray=${bigTrayCount}, ${upBeforeBig}->${upAfterBig})`)
 
     // --- 7. Cancel an upload mid-flight ---
     await page.setNetwork({ offline: false, latency: 120, download: 256 * 1024, upload: 120 * 1024 })
     await page.chooseFiles('.say input[type="file"]', [cancel4MbPath])
-    await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !!document.querySelector(".tray li > i")`, { timeout: 8_000, label: "4 MB upload started" })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !!document.querySelector(".tray li .chip-bar")`, { timeout: 8_000, label: "4 MB upload started" })
     await Bun.sleep(300)
     await clickCenter(page, ".tray li .tray-remove", { touch: true })
     await page.waitFor(`document.querySelectorAll(".tray li").length === 0`, { timeout: 5_000, label: "Upload cancelled and removed" })
@@ -655,19 +673,19 @@ async function main() {
     // --- 8. Go offline mid-upload, capture tray screenshot, go back online and resume ---
     // Attach a ready photo and video first so the tray screenshot shows a photo, a video, and a waiting upload together!
     await page.chooseFiles('.say input[type="file"]', [join(SAMPLES, "small-gps.jpg"), join(SAMPLES, "silent.mp4")])
-    await page.waitFor(`document.querySelectorAll(".tray li").length === 2 && !document.querySelector(".tray li > i")`, { timeout: 20_000, label: "Photo + video ready in tray" })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 2 && !document.querySelector(".tray li .chip-bar")`, { timeout: 20_000, label: "Photo + video ready in tray" })
 
     await page.setNetwork({ offline: false, latency: 80, download: 512 * 1024, upload: 400 * 1024 })
     await page.chooseFiles('.say input[type="file"]', [chunked5MbPath])
     await page.waitFor(`(() => {
-      const sub = document.querySelectorAll(".tray li small")[2]?.textContent ?? "";
+      const sub = document.querySelectorAll(".tray li")[2]?.querySelector("small")?.textContent ?? "";
       return /of 5 MB/.test(sub);
     })()`, { timeout: 12_000, label: "5 MB upload showing byte progress" })
 
     // Drop connection mid-upload!
     await page.setNetwork("offline")
     await page.waitFor(`(() => {
-      const sub = document.querySelectorAll(".tray li small")[2]?.textContent ?? "";
+      const sub = document.querySelectorAll(".tray li")[2]?.querySelector("small")?.textContent ?? "";
       return sub.includes("Waits for the connection");
     })()`, { timeout: 15_000, label: "Waiting for connection label" })
     await Bun.sleep(120)
@@ -707,7 +725,7 @@ async function main() {
     await page.setNetwork("online")
     await page.waitFor(`(() => {
       const items = [...document.querySelectorAll(".tray li")];
-      return items.length === 3 && items.every(li => !li.querySelector(":scope > i") && !li.hasAttribute("data-wrong"));
+      return items.length === 3 && items.every(li => !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong"));
     })()`, { timeout: 30_000, label: "5 MB upload resumed and finished" })
 
     const st5mb = readDbDocs<Media>(server.home, "media").find(m => m.name === "notes-5mb.txt")
@@ -725,19 +743,19 @@ async function main() {
     ])
     await page.waitFor(`(() => {
       const items = [...document.querySelectorAll(".tray li")];
-      return items.length === 9 && items.every(li => !li.querySelector(":scope > i") && !li.hasAttribute("data-wrong"));
+      return items.length === 9 && items.every(li => !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong"));
     })()`, { timeout: 25_000, label: "9 ready files in tray" })
 
     await page.setNetwork({ offline: false, latency: 80, download: 512 * 1024, upload: 400 * 1024 })
     await page.chooseFiles('.say input[type="file"]', [cancel4MbPath])
     await page.waitFor(`(() => {
-      const sub = document.querySelectorAll(".tray li small")[9]?.textContent ?? "";
+      const sub = document.querySelectorAll(".tray li")[9]?.querySelector("small")?.textContent ?? "";
       return /of 4 MB/.test(sub);
     })()`, { timeout: 12_000, label: "10th file showing byte progress" })
 
     await page.setNetwork("offline")
     await page.waitFor(`(() => {
-      const sub = document.querySelectorAll(".tray li small")[9]?.textContent ?? "";
+      const sub = document.querySelectorAll(".tray li")[9]?.querySelector("small")?.textContent ?? "";
       return sub.includes("Waits for the connection");
     })()`, { timeout: 15_000, label: "10th file waiting offline" })
     await Bun.sleep(120)
@@ -763,7 +781,7 @@ async function main() {
     // and tapping the status bar jumps straight back to card 10.
     await page.eval(`(() => {
       const ul = document.querySelector(".tray");
-      if (ul) { ul.scrollLeft = 0; ul.dispatchEvent(new Event("scroll")); }
+      if (ul) { ul.scrollTop = 0; ul.scrollLeft = 0; ul.dispatchEvent(new Event("scroll")); }
     })()`)
     await Bun.sleep(100)
     await checkWaitingTrayVisible(page, "390x844 tray with 10 files after scrolling to start")
@@ -784,7 +802,7 @@ async function main() {
     // --- 9. Reload survival: ready files survive, in-flight file says plainly choose it again ---
     await page.setNetwork({ offline: false, latency: 20, download: -1, upload: 50 * 1024 })
     await page.chooseFiles('.say input[type="file"]', [cancel4MbPath])
-    await page.waitFor(`document.querySelectorAll(".tray li").length === 4 && !!document.querySelectorAll(".tray li")[3]?.querySelector(":scope > i")`, { timeout: 12_000, label: "4th file uploading" })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 4 && !!document.querySelectorAll(".tray li")[3]?.querySelector(".chip-bar")`, { timeout: 12_000, label: "4th file uploading" })
     await page.reload()
     await page.setNetwork("online")
     await page.waitFor(`document.querySelectorAll(".tray li").length === 4`, { timeout: 20_000, label: "Reload restored ready + interrupted files" })
@@ -872,7 +890,7 @@ async function main() {
 
     await clickCenter(page, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
     await page.waitFor(`location.hash === "#w/proj-1/chat" && !!document.querySelector(".say textarea")`, { timeout: 10_000, label: "Proof mark opened God workspace" })
-    await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li > i")`, { timeout: 12_000, label: "Marked proof copy uploaded in God tray" })
+    await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar")`, { timeout: 12_000, label: "Marked proof copy uploaded in God tray" })
 
     const proofDraft = await page.eval<string>(`document.querySelector(".say textarea")?.value ?? ""`)
     need(proofDraft.startsWith(`About quest 12, "Fix harbor status card": `), `Proof prefix missing: "${proofDraft}"`)
@@ -899,7 +917,7 @@ async function main() {
     await clickCenter(guestPage, '.pic-dialog[open] button[aria-label="Mark picture"]', { touch: true })
     await drawOnOpenMark(guestPage, { touch: true })
     await clickCenter(guestPage, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
-    await guestPage.waitFor(`!document.querySelector(".mark-dialog[open]") && document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li > i")`, { timeout: 12_000, label: "Guest marked copy uploaded to room" })
+    await guestPage.waitFor(`!document.querySelector(".mark-dialog[open]") && document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar")`, { timeout: 12_000, label: "Guest marked copy uploaded to room" })
 
     // Verify the guest's marked copy belongs to room-1 (not proj-1) and can be sent by the guest.
     await clickCenter(guestPage, ".say .send", { touch: true })

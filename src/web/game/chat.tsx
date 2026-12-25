@@ -25,13 +25,12 @@ import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Room, Run, SavedFile, Task, User } from "../../types.ts"
 import { MessageBlocks } from "../blocks.tsx"
-import { isDisplayableImage } from "../attach.ts"
 import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
+import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
-import { openPicture } from "../picture-open.ts"
 import { isBehind, shortModel } from "../promises.tsx"
 import { CopyNotice, copyTextForMessage, copyTextForQuest, copyToClipboard, draftReplyForMessage, draftReplyForQuest, HoldBar, ItemActions, JumpNotice, messageAuthor, ReplyQuote, useTouchHold, type CopyFeedback, type JumpFeedback } from "../reply.tsx"
 import {
@@ -1294,27 +1293,7 @@ export const DayMark = memo(function DayMark({ at, count, className }: DayMarkPr
 // ==========================================================================
 
 export function Attachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
-  const [broken, setBroken] = useState(false)
-  const url = `/media/${encodeURIComponent(id)}`
-  const type = media?.type ?? ""
-  if (!broken && isDisplayableImage(type)) {
-    return (
-      <button type="button" className="shot" aria-label={`Open ${media!.name}`} onClick={() => openPicture({ src: url, name: media!.name, type: media!.type, onMark })}>
-        <img src={url} alt={media!.name} loading="lazy" onError={() => setBroken(true)} />
-      </button>
-    )
-  }
-  if (type.startsWith("audio/")) return <audio src={url} controls preload="metadata" aria-label={media!.name} />
-  if (type.startsWith("video/")) return <video src={url} controls preload="metadata" playsInline aria-label={media!.name} />
-  return (
-    <a className="attached" href={url} download={media?.name} rel="noreferrer">
-      <Icon name="file" />
-      <span>
-        <b>{media?.name ?? "Attached file"}</b>
-        {media && <small>{size(media.size)}</small>}
-      </span>
-    </a>
-  )
+  return <FileAttachment id={id} media={media} onMark={onMark} />
 }
 
 // ==========================================================================

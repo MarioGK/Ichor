@@ -651,7 +651,7 @@ export function buildAuditScript(opts: {
     }
 
     // --- (e) Contrast >= 4.5:1 (or 3:1 for large text) with stacked backgrounds & opacity ---
-    const rootBg = theme === "light" ? [1, 1, 1, 1] : [0, 0, 0, 1];
+    const rootBg = [0, 0, 0, 1]; // Always dark, also on a phone that is set to light.
     let ctx = null;
     const parseColor = str => {
       if (!str || str === "transparent" || str === "none") return [0, 0, 0, 0];

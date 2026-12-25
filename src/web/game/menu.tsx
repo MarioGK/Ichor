@@ -3,7 +3,7 @@
  * Drop-in replacement for src/web/rail.tsx and app.tsx's phone tabbar.
  *
  * Round 2 discipline:
- * - Entries stay calmly on the dark/light ground (no gold plates on rows).
+ * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota (dedicated slot between Servers and Settings), Settings.
  * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
@@ -15,7 +15,6 @@ import type { Need } from "../../needs.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Room, Task } from "../../types.ts"
 import dark from "../brand/wordmark.svg"
-import light from "../brand/wordmark-light.svg"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
 import { liveNeeds, useOpenNeeds } from "../notify.tsx"
@@ -82,7 +81,6 @@ export const snippet = (m: State["message"][number], live: Pick<State, "quest" |
 function Wordmark() {
   return (
     <picture className="mn-wordmark">
-      <source srcSet={light} media="(prefers-color-scheme: light)" />
       <img src={dark} alt="Ichor" width={104} height={30} />
     </picture>
   )

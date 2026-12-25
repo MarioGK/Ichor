@@ -1,12 +1,15 @@
 /**
  * One attachment pipeline for every file entering a composer:
- * look (magic bytes + size) -> prepare photo -> resumable upload -> video stills & words.
+ * look (4 KB magic bytes + kind + size) -> prepare photo -> resumable upload -> video stills & words.
  * Files run one after the other per chat, cancel cleanly at every step, and hold reloads while active.
  */
+import { kindOf, type Kind } from "../kinds.ts"
 import { MOST } from "../limits.ts"
 import type { Film } from "../types.ts"
+import { svgOrHtmlKind } from "./filecard.tsx"
+import { nameFor } from "./filename.tsx"
 import { DIRECT_AUDIO_LIMIT, prepareFilm, sendFilm, type PreparedFilm } from "./film.ts"
-import type { Target } from "./outbox.ts"
+import { parseKind, type Target } from "./outbox.ts"
 import { preparePhoto, sniffPhoto } from "./photo.ts"
 import { active as uploadActive, send as uploadSend, tooLargeMessage, UploadError, type UploadState, type UploadTarget } from "./upload.ts"
 import "./attach.css"
@@ -17,15 +20,21 @@ export type AttachFile = {
   type: string
   size: number
   id?: string
+  kind?: Kind
+  odd?: string
+  macros?: boolean
   /** True only once prepare, upload, and (for videos) stills/words are finished. */
   ready: boolean
   part: number
+  /** True while a dropped or picked folder is still being zipped in the browser. */
+  packing?: boolean
   /** Plain human status while in progress. */
   label?: string
   /** Quiet note on a ready video when stills or words are missing. */
   quiet?: string
   /** Object URL for a prepared displayable picture or video. Never HEIC before conversion, never SVG/HTML. */
   preview?: string
+  previewKind?: "picture" | "video"
   /** Plain error sentence when a step failed. */
   error?: string
   /** Whether a "Try again" button can help. */
@@ -38,6 +47,9 @@ export type AttachFile = {
   target?: Target
   /** Marked copies are already rendered upright at full quality and skip photo preparation. */
   skipPrepare?: boolean
+  /** Raw filename and fallback stem for nameless pasted/shared files. */
+  rawName?: string
+  stem?: string
   /** Callback for audio recordings to deliver transcribed text. */
   heard?: (text?: string) => void
   /** Cancels any active or queued step for this file. */
@@ -59,6 +71,23 @@ function ascii(b: Uint8Array, at: number, len: number): string {
   let s = ""
   for (let i = 0; i < len; i++) s += String.fromCharCode(b[at + i]!)
   return s
+}
+
+function mimeForNameless(initial: { kind: Kind; type: string }, said: string): string {
+  if (initial.kind === "html") return "text/html"
+  if (initial.kind === "svg") return "image/svg+xml"
+  const cleanSaid = (said || "").toLowerCase().split(";", 1)[0]!.trim()
+  if (
+    (initial.kind === "text" || initial.kind === "zip" || initial.kind === "unknown")
+    && cleanSaid
+    && cleanSaid !== "application/octet-stream"
+    && !cleanSaid.startsWith("image/")
+    && !cleanSaid.startsWith("video/")
+    && !cleanSaid.startsWith("audio/")
+  ) {
+    return cleanSaid
+  }
+  return initial.kind !== "unknown" ? initial.type : cleanSaid
 }
 
 /** Matches video containers by magic bytes (with audio/ excluded so voice recordings stay audio). */
@@ -123,6 +152,8 @@ export type RunAttachArgs = {
   target: Target
   file: Blob
   name: string
+  rawName?: string
+  stem?: string
   skipPrepare?: boolean
   speechEnabled: () => boolean
   patch: (x: Partial<AttachFile>) => void
@@ -132,7 +163,7 @@ export type RunAttachArgs = {
 
 /** Starts one file through the serialized pipeline and returns a `stop()` function that cancels any step. */
 export function startAttach(args: RunAttachArgs): () => void {
-  const { chat, target, name, skipPrepare, speechEnabled, patch, onError, heard } = args
+  const { chat, target, name, rawName, stem, skipPrepare, speechEnabled, patch, onError, heard } = args
   const source = args.file instanceof File
     ? args.file
     : new File([args.file], name, { type: args.file.type || "application/octet-stream" })
@@ -160,7 +191,7 @@ export function startAttach(args: RunAttachArgs): () => void {
     }
 
     try {
-      // 1. Look: sniff magic bytes and judge size before sending anything.
+      // 1. Look: sniff magic bytes (first 4 KB) for file kind, photo/video detection, and size check.
       if (source.size === 0) {
         onError("That file is empty.", false)
         return
@@ -168,7 +199,7 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       let head: Uint8Array
       try {
-        head = new Uint8Array(await source.slice(0, 512).arrayBuffer())
+        head = new Uint8Array(await source.slice(0, 4096).arrayBuffer())
       } catch {
         if (cancelled) return
         onError("This file could not be read. Pick it again.", false)
@@ -176,23 +207,39 @@ export function startAttach(args: RunAttachArgs): () => void {
       }
       if (cancelled) return
 
-      const photoMime = sniffPhoto(head)
-      const video = !photoMime && isVideoFile(head, source)
+      const said = source.type || "application/octet-stream"
+      const trimmedRaw = (rawName !== undefined ? rawName : name).trim()
+      const initial = kindOf({ head, name: trimmedRaw || "file", type: said })
+      const resolvedName = trimmedRaw || nameFor(mimeForNameless(initial, said), stem ?? "file")
+      const detected = trimmedRaw ? initial : kindOf({ head, name: resolvedName, type: said })
+      const initialBlocked = svgOrHtmlKind({ name: resolvedName, type: detected.type, kind: detected.kind })
+
+      patch({
+        name: resolvedName,
+        type: detected.type || said,
+        kind: detected.kind,
+        ...(detected.odd ? { odd: detected.odd } : {}),
+        ...(detected.macros ? { macros: true } : {}),
+      })
+
+      const photoMime = initialBlocked ? undefined : sniffPhoto(head)
+      const video = !initialBlocked && !photoMime && isVideoFile(head, source)
 
       // Videos and other non-photo files (and marked copies) are judged before any work or upload.
       if (!photoMime || skipPrepare) {
         if (source.size > MOST) {
-          onError(tooLargeMessage(source.size, source.type, name), false)
+          onError(tooLargeMessage(source.size, source.type, resolvedName), false)
           return
         }
       }
 
       let workFile = source
+      let uploadName = resolvedName
 
       if (skipPrepare && photoMime && photoMime !== "image/heic") {
-        patch({ preview: setPreview(workFile), blob: workFile, type: photoMime })
+        patch({ kind: "picture", preview: setPreview(workFile), previewKind: "picture", blob: workFile, type: photoMime })
       } else if (video) {
-        patch({ preview: setPreview(workFile) })
+        patch({ kind: "video", preview: setPreview(workFile), previewKind: "video" })
       }
 
       // 2. Prepare photo: resize upright, strip location, convert HEIC on demand.
@@ -214,22 +261,25 @@ export function startAttach(args: RunAttachArgs): () => void {
         }
 
         workFile = prepared.file
+        uploadName = workFile.name || resolvedName
         const preparedMime = workFile.type || photoMime
         if (workFile.size > MOST) {
-          onError(tooLargeMessage(workFile.size, preparedMime, workFile.name), false)
+          onError(tooLargeMessage(workFile.size, preparedMime, uploadName), false)
           return
         }
 
         if (isDisplayableImage(preparedMime)) {
           patch({
-            name: workFile.name,
+            name: uploadName,
             type: preparedMime,
             size: workFile.size,
+            kind: "picture",
             preview: setPreview(workFile),
+            previewKind: "picture",
             blob: workFile,
           })
         } else {
-          patch({ name: workFile.name, type: preparedMime, size: workFile.size })
+          patch({ name: uploadName, type: preparedMime, size: workFile.size, kind: "picture" })
         }
       }
 
@@ -237,8 +287,8 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       // 3. Upload via resumable /media/up. A room upload sends only `room` so guests are never rejected on `project`.
       const uploadTarget: UploadTarget = target.room
-        ? { room: target.room, name: workFile.name }
-        : { project: target.project, name: workFile.name }
+        ? { room: target.room, name: uploadName }
+        : { project: target.project, name: uploadName }
 
       patch({ label: progressText(0, workFile.size), part: 0 })
 
@@ -277,6 +327,17 @@ export function startAttach(args: RunAttachArgs): () => void {
       stopUpload = undefined
       if (cancelled) return
 
+      // Let server-detected kind, odd, and macros win; never keep a preview for SVG, HTML, or non-picture/video.
+      const finalKind = parseKind(media.kind) ?? detected.kind
+      const finalOdd = typeof media.odd === "string" && media.odd.trim() ? media.odd : undefined
+      const finalMacros = media.macros === true ? true : undefined
+      const finalBlocked = svgOrHtmlKind({ name: media.name, type: media.type, kind: finalKind })
+      const keepPreview = !finalBlocked && (finalKind === "picture" || finalKind === "video")
+      if (!keepPreview && previewUrl) {
+        URL.revokeObjectURL(previewUrl)
+        previewUrl = undefined
+      }
+
       // A voice recording through /media/up still delivers its transcribed text.
       if (media.type.startsWith("audio/") && heard) {
         heard(media.text)
@@ -288,12 +349,20 @@ export function startAttach(args: RunAttachArgs): () => void {
           name: media.name,
           type: media.type,
           size: media.size,
+          kind: finalKind,
+          odd: finalOdd,
+          macros: finalMacros,
           part: 1,
           ready: true,
           label: undefined,
           quiet: undefined,
           error: undefined,
           retry: undefined,
+          stop: undefined,
+          source: undefined,
+          target: undefined,
+          heard: undefined,
+          ...(!keepPreview ? { preview: undefined, previewKind: undefined, blob: undefined } : {}),
         })
         return
       }
@@ -304,6 +373,9 @@ export function startAttach(args: RunAttachArgs): () => void {
         name: media.name,
         type: media.type,
         size: media.size,
+        kind: finalKind ?? "video",
+        odd: finalOdd,
+        macros: finalMacros,
         part: 0.35,
         label: "Looking at the video",
       })
@@ -311,7 +383,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       let preparedFilm: PreparedFilm
       try {
         preparedFilm = await prepareFilm(workFile, ac.signal)
-      } catch (e) {
+      } catch {
         if (cancelled || ac.signal.aborted) return
         preparedFilm = {
           stills: [],
@@ -395,12 +467,19 @@ export function startAttach(args: RunAttachArgs): () => void {
         name: finalMedia.name,
         type: finalMedia.type,
         size: finalMedia.size,
+        kind: parseKind(finalMedia.kind) ?? finalKind ?? "video",
+        odd: typeof finalMedia.odd === "string" && finalMedia.odd.trim() ? finalMedia.odd : finalOdd,
+        macros: finalMedia.macros === true ? true : finalMacros,
         part: 1,
         ready: true,
         label: undefined,
         quiet,
         error: undefined,
         retry: undefined,
+        stop: undefined,
+        source: undefined,
+        target: undefined,
+        heard: undefined,
       })
     } finally {
       runningCount = Math.max(0, runningCount - 1)
