@@ -121,6 +121,8 @@ while IFS= read -r hdr; do
 
   if [ -z "$b64" ]; then
     : > "$dest"
+  elif [ "\${#b64}" -lt 65536 ]; then
+    base64 -d <<< "$b64" > "$dest"
   else
     printf '%s' "$b64" | base64 -d > "$dest"
   fi

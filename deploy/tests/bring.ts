@@ -61,6 +61,7 @@ type RawZipSpec = {
   flags?: number
   versionMadeBy?: number
   extAttr?: number
+  level?: number
 }
 
 function buildZip(specs: RawZipSpec[]): Uint8Array {
@@ -72,7 +73,7 @@ function buildZip(specs: RawZipSpec[]): Uint8Array {
     const nameBytes = typeof s.name === "string" ? enc.encode(s.name) : s.name
     const method = s.method ?? 8
     const flags = s.flags ?? (typeof s.name === "string" ? 0x0800 : 0)
-    const comp = method === 8 ? new Uint8Array(deflateRawSync(s.data)) : s.data
+    const comp = method === 8 ? new Uint8Array(deflateRawSync(s.data, s.level !== undefined ? { level: s.level } : undefined)) : s.data
     const crc = (Bun.hash.crc32(s.data) >>> 0)
     const versionMadeBy = s.versionMadeBy ?? ((3 << 8) | 20)
     const extAttr = s.extAttr ?? (0o100644 << 16)
@@ -358,9 +359,9 @@ try {
   ])
   const badZipId = putMedia("mixed.zip", badZipBytes, "application/zip")
 
-  // Zip bomb: 25 MB of zeros compresses to ~25 KB
+  // Zip bomb: 21 MB of zeros compresses to ~21 KB (over 20 MB unpacked limit)
   const bombZipBytes = buildZip([
-    { name: "bomb.txt", data: new Uint8Array(25 * 1024 * 1024) },
+    { name: "bomb.txt", data: new Uint8Array(21 * 1024 * 1024), level: 1 },
   ])
   const bombZipId = putMedia("bomb.zip", bombZipBytes, "application/zip")
 
