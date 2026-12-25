@@ -9,7 +9,7 @@ const S = items({
   on: { name: "Notify this device when Ichor is closed", what: "A short message reaches you when something waits for you.", help: "Your phone or browser asks once whether it may. Each device has its own choice.", words: "push alert bell message phone" },
   needs: { name: "When something needs me", what: "Such as a question, or a quest that waits for your yes.", help: "Without it, work may stand still until you look by yourself.", words: "question waiting ask" },
   live: { name: "When something is live", what: "Tells you each time a quest is done.", help: "On a busy day that can be many.", words: "delivered finished done" },
-  called: { name: "When somebody calls me by name", what: "With @ and your name in one of your rooms.", help: "Other messages in your rooms stay silent.", words: "mention at" },
+  called: { name: "When somebody answers me or calls me by name", what: "In a chat that you share with others.", help: "Everything else that others write stays silent.", words: "mention at" },
   quiet: { name: "Quiet hours", what: "Nothing disturbs you in this time.", help: "What comes meanwhile is kept and told once at the end.", words: "night sleep silent do not disturb" },
   from: { name: "From", what: "The quiet begins.", help: "In the time zone of this device.", words: "quiet hours begin night" },
   to: { name: "To", what: "The quiet ends, and you get what you missed.", help: "In the time zone of this device.", words: "quiet hours end morning" },
@@ -25,12 +25,12 @@ export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onTogg
     : s.permission === "unsupported" ? "This browser cannot show push notifications."
     : s.permission === "denied" ? "Notifications are blocked in this browser. Change that in the browser’s settings for this site." : ""
   if (no) return <Section><Own s={S.on}><p className="st-note">{no}</p></Own></Section>
-  const row = <K extends "needs" | "live" | "called" | "quiet">(k: K, usual: boolean) => <Switch s={S[k]} value={s.prefs[k]} usual={usual} save={async v => await onPrefs({ [k]: v }) ?? fine} />
+  const row = <K extends "needs" | "live" | "called" | "quiet">(k: K, usual: boolean) => <Switch s={k === "live" && !owner ? { ...S.live, name: "When what I wished for is live" } : S[k]} value={s.prefs[k]} usual={usual} save={async v => await onPrefs({ [k]: v }) ?? fine} />
   return <>
     <Section>
       <Switch s={S.on} value={s.on} save={async v => await onToggle(v) ?? fine} />
       {s.error && <p className="why" role="alert">{s.error}</p>}
-      {s.on && (owner ? <>{row("needs", true)}{row("live", false)}</> : row("called", true))}
+      {s.on && <>{row("needs", true)}{owner ? row("live", false) : row("live", true)}{!owner && row("called", true)}</>}
     </Section>
     {s.on && <Section title="Rest" note={s.prefs.quiet ? tz : undefined}>
       {row("quiet", true)}

@@ -6,7 +6,7 @@ import { Own, Section, useRole } from "../row.tsx"
 import { items, type Tab, type ViewProps } from "../tab.ts"
 
 const S = items({
-  add: { name: "Tell it something to remember", what: "It keeps this for all quests from now on.", help: "One fact in one sentence works best. The agents of its quests read it too, but not those of quests from rooms.", words: "note fact remember add", who: "owner" },
+  add: { name: "Tell it something to remember", what: "It keeps this for all quests from now on.", help: "One fact in one sentence works best. The agents of its quests read it too.", words: "note fact remember add", who: "owner" },
   known: { name: "What it remembers", what: "The newest first.", help: "The God adds to it by itself. Forget what is wrong or no longer true.", words: "memory notes facts forget delete" },
   fresh: { name: "Start fresh", what: "A new conversation, when the God is stuck in an old thought.", help: "Older messages stay and can be shown. Quests, routines and settings go on.", words: "reset new conversation clear restart", who: "owner" },
 })
@@ -29,7 +29,7 @@ function View({ p }: ViewProps) {
       </Own>
     </Section>
     {!p.archived && <Section who="owner"><Own s={S.fresh}><div className="fresh-section"><button onClick={() => setOpen(true)}>Start fresh</button></div>
-      <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={live.message.filter(m => m.project === p.id && !m.room && m.note === "open" && !m.wake)} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
+      <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={live.message.filter(m => m.project === p.id && m.note === "open" && !m.wake)} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
   </>
 }
 export const memory: Tab = { id: "memory", place: "god", name: "Memory", what: "What this God knows about you and the project.", icon: "note", who: "member", items: S, now: ({ p }) => `${p?.memory?.length ?? 0} notes`, View }

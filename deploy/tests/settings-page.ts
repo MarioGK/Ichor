@@ -53,6 +53,8 @@ const everything = () => withPage({}, async page => {
   need(await page.eval(`document.querySelector(".who small").innerText.startsWith("Ember")`), "The new name does not show at once.")
   for (const [k, v] of [["url", "git@github.com:made-up/ember.git"], ["branch", "trunk"]] as const) { await write(page, k, v); await click(page, k, "Yes"); await until(k, () => P()[k] === v) }
   await click(page, "logo", "No picture"); await until("the picture", () => P().logo?.pick === "none")
+  await open(page, "w/cinder/setup/people"); await write(page, "add", "new@example.invalid", false); await click(page, "add", "Add"); await until("somebody let in", () => P().expected?.includes("new@example.invalid"))
+  await click(page, "people", "Take back"); await click(page, "people", "Take the"); await until("the invitation taken back", () => !P().expected?.length)
   await open(page, "w/cinder/setup/live"); await click(page, "push", "Go live"); await until("by itself", () => P().push === "alone"); await write(page, "site", "https://ember.example.com/health"); await until("the address", () => P().live === "https://ember.example.com/health")
   await write(page, "site", "http://not-safe.example.com"); await page.waitFor(`${row("site")}.innerText.includes("Not saved. Only https")`, { label: "a refusal at its place" })
   need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")

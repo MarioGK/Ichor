@@ -2,7 +2,7 @@
 import { isOwner } from "../rights.ts"
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { openNeeds, type Need } from "../needs.ts"
-import type { Project, Quest, Room } from "../types.ts"
+import type { Project, Quest } from "../types.ts"
 import { order, type Answer, type State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 import { worker } from "./worker.ts"
@@ -35,8 +35,8 @@ const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const SW_VERSION = 2
 
 export const defaultPushPrefs = (owner = true): PushPrefs => ({
-  needs: owner,
-  live: false,
+  needs: true,
+  live: !owner,
   called: true,
   quiet: true,
   from: "22:00",
@@ -56,29 +56,27 @@ function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): Pu
   }
 }
 
-/** Open items that currently need the owner from live documents; always empty for guests. */
+/** What waits for the one who looks: for the owner all of it, for a member their own wishes and what the God asks them. */
 export function liveNeeds(
-  live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "room" | "user" | "settings">,
+  live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "user" | "settings">,
 ): Need[] {
   if (live.me?.role === "guest") return []
-  const all = openNeeds({
+  return openNeeds({
     quests: live.quest,
     tasks: live.task,
     messages: live.message,
     projects: live.project,
-    rooms: live.room,
     users: live.user,
     settings: live.settings[0],
+    ...(!isOwner(live.me) && { member: live.me?.id }),
   })
-  // Questions and money wait for the owner; a member has what a quest waits for them with.
-  return isOwner(live.me) ? all : all.filter(n => !!n.quest && n.kind !== "question" && n.kind !== "unread")
 }
 
 /** Memoized list of open needs from live documents, computed once per document change. */
 export function useOpenNeeds(live: State): Need[] {
   return useMemo(
     () => liveNeeds(live),
-    [live.me?.role, live.quest, live.task, live.message, live.project, live.room, live.user, live.settings],
+    [live.me?.id, live.me?.role, live.quest, live.task, live.message, live.project, live.user, live.settings],
   )
 }
 
@@ -427,14 +425,14 @@ export async function sendTest() {
 
 // --- Closing settled notifications ---
 
-export type OpenView = { project?: string; room?: string; quest?: string; chat?: string; servers?: boolean }
+export type OpenView = { project?: string; quest?: string; chat?: string; servers?: boolean }
 export type NotificationLike = { tag?: string; data?: unknown }
 
 function matchesUrlSpace(url: string | undefined, open: OpenView) {
   if (!url) return false
   const hash = url.includes("#") ? url.slice(url.indexOf("#") + 1) : ""
   const [at, id] = hash.split("/")
-  return (at === "w" && !!open.project && id === open.project) || (at === "r" && !!open.room && id === open.room)
+  return at === "w" && !!open.project && id === open.project
 }
 
 function placeIsOpen(url: string | undefined, open: OpenView): boolean {
@@ -482,15 +480,15 @@ export function shouldCloseNotification(
     const qid = tag.startsWith("live-") ? tag.slice(5) : ""
     const q = qid ? ctx.quests.find(x => x.id === qid) : undefined
     if (qid && ctx.open.quest === qid) return true
-    if (q) return (!!ctx.open.project && q.project === ctx.open.project) || (!!ctx.open.room && q.room === ctx.open.room)
+    if (q) return !!ctx.open.project && q.project === ctx.open.project
     return matchesUrlSpace(data.url, ctx.open)
   }
 
-  // Call notifications: close when its room is opened and visible.
+  // Call notifications: close when its chat is opened and visible.
   if (tag.startsWith("call-") || data.kind === "called") {
     if (!ctx.visible) return false
-    const rid = tag.startsWith("call-") ? tag.slice(5) : ""
-    if (rid && (ctx.open.room === rid || ctx.open.chat === rid)) return true
+    const id = tag.startsWith("call-") ? tag.slice(5) : ""
+    if (id && ctx.open.chat === id) return true
     return matchesUrlSpace(data.url, ctx.open)
   }
 
@@ -511,13 +509,12 @@ async function clearSettled(needsList: readonly Need[], quests: readonly Quest[]
 }
 
 /** Runs in App: background refresh after hello, visibility heartbeats, app badge, and closing settled notifications. */
-export function useNotify({ live, route, page, view, project, room, asks }: {
+export function useNotify({ live, route, page, view, project, asks }: {
   live: State
   route: Route
   page: string
   view: string
   project?: Project
-  room?: Room
   asks: number
 }) {
   const push = useSyncExternalStore(subscribe, snapshot, snapshot)
@@ -527,7 +524,7 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
 
   // 1. Refresh subscription after every socket `hello`, never asking for permission.
   useEffect(() => {
-    if (live.state === "locked" || live.state === "noroom") {
+    if (live.state === "locked" || live.state === "nogod") {
       syncSeq++
       set({ checked: false, busy: false, on: false, endpoint: "", error: "", testMsg: "", testWrong: false })
       return
@@ -558,8 +555,8 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
 
   // 3. App badge while the page is open.
   useEffect(() => {
-    if (!live.seen && live.state !== "locked" && live.state !== "noroom") return
-    const count = live.state === "locked" || live.state === "noroom" ? 0 : asks
+    if (!live.seen && live.state !== "locked" && live.state !== "nogod") return
+    const count = live.state === "locked" || live.state === "nogod" ? 0 : asks
     try {
       const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
       if (count > 0) void nav.setAppBadge?.(count)?.catch(() => {})
@@ -572,10 +569,9 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
     ? { servers: true }
     : page === "chat" && view !== "menu"
       ? {
-        project: !room ? project?.id : undefined,
-        room: room?.id,
+        project: project?.id,
         quest: (route.view === "board" || route.view === "quest") && route.quest ? route.quest : undefined,
-        chat: view === "chat" || (view !== "atlas" && typeof innerWidth === "number" && innerWidth >= 1180) ? (room?.id ?? project?.id) : undefined,
+        chat: view === "chat" || (view !== "atlas" && typeof innerWidth === "number" && innerWidth >= 1180) ? project?.id : undefined,
       }
       : {}
   const latest = useRef({ needs: openNeedList, quests: live.quest, open, active: signedIn })
@@ -584,7 +580,7 @@ export function useNotify({ live, route, page, view, project, room, asks }: {
   useEffect(() => {
     if (!signedIn) return
     void clearSettled(openNeedList, live.quest, open)
-  }, [signedIn, openNeedList, live.quest, open.project, open.room, open.quest, open.chat, open.servers])
+  }, [signedIn, openNeedList, live.quest, open.project, open.quest, open.chat, open.servers])
 
   useEffect(() => {
     const onShow = () => {

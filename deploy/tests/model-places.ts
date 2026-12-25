@@ -1,12 +1,11 @@
 /**
- * Checks for the model selectors in the God's chat head, rooms, quest page, and at a limit
+ * Checks for the model selectors in the God's chat head, quest page, and at a limit
  * (src/web/model-places.tsx, src/web/models.css, and minimal integrations in game/chat.tsx, game/quest.tsx, game/board.tsx, now.tsx):
  * 1. Static audit: no "T3 Code" in UI text, no unsafe HTML injection, minimal shared-file diffs,
  *    legacy display functions (shortModel, formatModelName, formatModel) left untouched.
  * 2. SSR checks (in the way of deploy/tests/questpage.ts):
  *    - Workspace chat head: owner sees model button, reading notice while God turn active, archived workspace static
- *    - Room chat head: owner sees single-God and multi-God entries with God name prefix and "everywhere" notice;
- *      guest renders empty string (no name, no button, no empty space)
+ *      somebody without a God renders empty string (no name, no button, no empty space)
  *    - Quest's own models: pre-plan shows Leader/Party/Judge/Helpers; post-plan hides Leader; own override shows
  *      "As in the workspace"; finished quests (delivered/stopped), archived workspaces and guests hide it
  *    - Waiting quest at a limit: MainButton keeps say().act and adds "Other models" ModelPick with allowed models
@@ -17,9 +16,7 @@
  *    - Workspace chat head: changing God model persists, server posts one chat line, no duplicate client notice;
  *      while God is reading, selector says "The answer under way still comes from ..."
  *    - Archived workspace: model name shows without a button
- *    - Multi-God room (owner): both Gods shown with names, selector says "This changes the God of ... everywhere,
- *      not only in this room.", changing shows notice() for owner alone and persists
- *    - Room (guest): sees no model name, no button, no empty space, and makes ZERO requests to /models
+ *    - Member: sees the model of their God in the chat head, and nothing of the other God
  *    - Quest page: closed "Models for this quest" near Threads, hides Leader after plan, sets and takes back
  *      ("As in the workspace") a quest's own model, absent on finished quest
  *    - Waiting quest at a limit (in small card & quest page): "Other models" opens without triggering a card behind
@@ -37,7 +34,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ModelList } from "../../src/model-list.ts"
 import { say } from "../../src/status.ts"
-import type { Project, Quest, Room, Settings } from "../../src/types.ts"
+import type { Project, Quest, Settings } from "../../src/types.ts"
 import { ChatModels, LimitModels, QuestModels } from "../../src/web/model-places.tsx"
 import { mergeModels, type ModelsHook } from "../../src/web/models.tsx"
 import { MainButton } from "../../src/web/now.tsx"
@@ -198,14 +195,10 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
     },
   }
 
-  const roomOne: Room = { id: "r-one", name: "Quiet Room", owner: "owner", members: ["owner", "u-guest"], gods: [forge.id], at: NOW }
-  const roomMulti: Room = { id: "r-multi", name: "Hall of Lanterns", owner: "owner", members: ["owner", "u-guest"], gods: [forge.id, lantern.id], at: NOW }
-
   // 2a. Workspace chat head (idle, reading, custom typed, archived)
-  const wsHtml = renderToStaticMarkup(createElement(ChatModels, { project: forge, gods: [forge], owner: true, catalog: cat }))
+  const wsHtml = renderToStaticMarkup(createElement(ChatModels, { project: forge, owner: true, catalog: cat }))
   need(wsHtml.includes("Gemini Neon, high") && wsHtml.includes('aria-haspopup="dialog"') && wsHtml.includes("mp-head-btn"),
     `Workspace chat head missing model button: ${wsHtml}`)
-  need(!wsHtml.includes("mp-trigger-prefix"), "Workspace chat head must not show a God name prefix")
 
   const readingForge: Project = {
     ...forge,
@@ -213,10 +206,9 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
   }
   const readingHtml = renderToStaticMarkup(createElement(ChatModels, {
     project: readingForge,
-    gods: [readingForge],
     owner: true,
     catalog: cat,
-    defaultOpenId: readingForge.id,
+    defaultOpen: true,
   }))
   need(readingHtml.includes("The answer under way still comes from Claude Opus 5.6, medium."),
     `Reading God selector must mention old running model: ${readingHtml}`)
@@ -227,17 +219,15 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
   }
   const doneReadingHtml = renderToStaticMarkup(createElement(ChatModels, {
     project: doneReadingForge,
-    gods: [doneReadingForge],
     owner: true,
     catalog: cat,
-    defaultOpenId: doneReadingForge.id,
+    defaultOpen: true,
   }))
   need(!doneReadingHtml.includes("The answer under way still comes from"),
     "Ended God turn must not show 'answer under way' notice")
 
   const archivedHtml = renderToStaticMarkup(createElement(ChatModels, {
     project: { ...forge, archived: NOW - 10_000 },
-    gods: [{ ...forge, archived: NOW - 10_000 }],
     archived: true,
     owner: true,
     catalog: cat,
@@ -245,43 +235,8 @@ function makeCatalog(list: ModelList = sampleList): ModelsHook {
   need(archivedHtml.includes("Gemini Neon, high") && archivedHtml.includes("mp-head-static") && !archivedHtml.includes("<button"),
     `Archived workspace must show model name without a button: ${archivedHtml}`)
 
-  // 2b. Room head (owner single-God, owner multi-God with reading, guest)
-  const roomSingleHtml = renderToStaticMarkup(createElement(ChatModels, {
-    room: roomOne,
-    gods: [forge],
-    owner: true,
-    catalog: cat,
-    defaultOpenId: forge.id,
-  }))
-  need(roomSingleHtml.includes("Gemini Neon, high") && !roomSingleHtml.includes("mp-trigger-prefix"),
-    "Single-God room must not show prefix")
-  need(roomSingleHtml.includes("This changes the God of Forge everywhere, not only in this room."),
-    "Room selector must warn that it changes the God everywhere")
-
-  const forgeInRoomReading: Project = {
-    ...forge,
-    halls: { [roomMulti.id]: { server: "gamma", thread: "th-r1", link: "", model: "claudeAgent/claude-sonnet-5-6:medium", started: NOW - 3_000 } },
-  }
-  const roomMultiHtml = renderToStaticMarkup(createElement(ChatModels, {
-    room: roomMulti,
-    gods: [forgeInRoomReading, lantern],
-    owner: true,
-    catalog: cat,
-    defaultOpenId: forgeInRoomReading.id,
-  }))
-  need(roomMultiHtml.includes("Forge:") && roomMultiHtml.includes("Lantern:"),
-    `Multi-God room must prefix each God's name: ${roomMultiHtml}`)
-  need(roomMultiHtml.includes("This changes the God of Forge everywhere, not only in this room.")
-    && roomMultiHtml.includes("The answer under way still comes from Claude Sonnet 5.6, medium."),
-    "Multi-God room reading selector must show both notices")
-
-  const guestRoomHtml = renderToStaticMarkup(createElement(ChatModels, {
-    room: roomMulti,
-    gods: [forge, lantern],
-    owner: false,
-    catalog: cat,
-  }))
-  need(guestRoomHtml === "", `Guest in a room must see nothing at all, got: ${guestRoomHtml}`)
+  // 2b. Somebody without a God
+  need(renderToStaticMarkup(createElement(ChatModels, { project: forge, owner: false, catalog: cat })) === "", "Without a God there is nothing to see.")
 
   // 2c. Quest's own models (pre-plan, post-plan, with own override, finished, archived, guest)
   const qPrePlan: Quest = {
@@ -735,7 +690,7 @@ async function startLiveServer() {
     r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
   const stay = (path: string, init: RequestInit = {}) => fetch(baseUrl + path, { redirect: "manual", ...init })
 
-  // Create multi-God room and sign in a guest via invite + fake OAuth.
+  // Let somebody into Forge, who then signs in through a fake OAuth.
   const ownerCookie = cookieOf(await stay(`/open/${key}`), "ichor")
   need(ownerCookie, "Owner sign-in failed")
 
@@ -749,24 +704,21 @@ async function startLiveServer() {
     throw new Error(what)
   }
   await until("owner hello", m => m.hello)
-  ws.send(JSON.stringify({ order: "room", name: "Hall of Lanterns", gods: ["w-forge", "w-lantern"] }))
-  const room = await until("room created", m => m.kind === "room" && m.doc?.name === "Hall of Lanterns" && m.doc)
-  ws.send(JSON.stringify({ order: "room.invite", id: room.id }))
-  const invUrl = await until("room invite", m => m.invite?.url)
+  ws.send(JSON.stringify({ order: "people.add", project: "w-forge", email: "guest@example.com" }))
+  await until("person let in", m => m.kind === "project" && m.doc?.id === "w-forge" && m.doc.expected?.length)
   ws.close()
 
-  const j1 = await stay(new URL(invUrl).pathname)
+  const j1 = await stay("/auth/login")
   const oauthCookie = cookieOf(j1, "ichor-login")
   asked = new URL(j1.headers.get("location")!).searchParams
   const cb = await stay(`/auth/callback?code=ok&state=${asked.get("state")}`, { headers: { cookie: oauthCookie } })
-  const guestCookie = cookieOf(cb, "ichor")
-  need(guestCookie, "Guest sign-in failed")
+  const memberCookie = cookieOf(cb, "ichor")
+  need(memberCookie, "Sign-in of the member failed")
 
   return {
     baseUrl,
     key,
-    roomId: room.id as string,
-    guestCookie,
+    memberCookie,
     cleanup() {
       try { proc.kill() } catch {}
       try { fakeOAuth.stop(true) } catch {}
@@ -988,26 +940,7 @@ async function runBrowserChecks(writeShots: boolean) {
     const archHasBtn = await cdp.eval<boolean>(`Boolean(document.querySelector(".mp-head-btn"))`)
     need(!archHasBtn, "Archived workspace must not show a clickable model button")
 
-    // --- E. Multi-God Room as owner (desktop + 360px phone + 390px phone, dark & light) ---
-    await cdp.eval(`location.hash = "r/${srv.roomId}"`)
-    await waitFor(cdp, `document.querySelectorAll(".mp-head-btn").length === 2`, "Multi-God room shows 2 model buttons for owner")
-    const roomBtnsText = await cdp.eval<string[]>(`[...document.querySelectorAll(".mp-head-btn")].map(b => b.textContent)`)
-    need(roomBtnsText.some(t => t.includes("Forge:")) && roomBtnsText.some(t => t.includes("Lantern:")),
-      `Multi-God room must label both Gods: ${JSON.stringify(roomBtnsText)}`)
-
-    // Open Forge's selector in room -> verify "everywhere" notice, pick Claude Haiku 5.5 -> owner gets notice()!
-    await cdp.eval(`document.querySelector('[aria-label^="Model of the God of Forge"]').click()`)
-    await waitFor(cdp, `document.querySelector(".mp-popover")`, "Room Forge popover open")
-    const roomWarn = await cdp.eval<boolean>(`document.querySelector(".mp-popover").textContent.includes("This changes the God of Forge everywhere, not only in this room.")`)
-    need(roomWarn, "Room selector must state it changes the God everywhere")
-    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => r.textContent.includes("Claude Haiku 5.5")).click()`)
-    await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Claude Haiku 5.5")`, "Haiku levels shown")
-    await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("Low")).click()`)
-    await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Room popover closed")
-    await waitFor(cdp, `document.querySelector(".gt-notices")?.textContent?.includes("God of Forge thinks with Claude Haiku 5.5, low")`,
-      "Room model change must show short notice() to owner")
-
-    // --- F. Phone 360px & 390px (dark & light) with long model name (w-lantern and multi-God room) ---
+    // --- F. Phone 360px & 390px (dark & light) with long model name (w-lantern) ---
     for (const width of [360, 390] as const) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 3, mobile: true })
       for (const scheme of ["dark", "light"] as const) {
@@ -1060,56 +993,16 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `!document.querySelector(".mp-sheet")`, "Phone sheet closed")
     await waitFor(cdp, `document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon, high")`, "Lantern God changed on 360px phone")
 
-    // Check 360px multi-God room (no wrap, no overflow, bar-top does not grow taller than 44px phone icons)
-    await cdp.eval(`location.hash = "r/${srv.roomId}"`)
-    await waitFor(cdp, `document.querySelectorAll(".mp-head-btn").length === 2`, "360px multi-God room loaded")
-    const roomPhone = await cdp.eval<{ barH: number; noHoriz: boolean; minBtnH: number; minBtnW: number }>(`(() => {
-      const bar = document.querySelector(".gchat-head");
-      const btns = [...bar.querySelectorAll(".mp-head-btn")].map(b => b.getBoundingClientRect());
-      return {
-        barH: Math.round(bar.getBoundingClientRect().height),
-        noHoriz: document.documentElement.scrollWidth <= window.innerWidth && bar.scrollWidth <= window.innerWidth,
-        minBtnH: Math.min(...btns.map(r => Math.round(r.height))),
-        minBtnW: Math.min(...btns.map(r => Math.round(r.width))),
-      };
-    })()`)
-    // Two Gods take one row of their own under the name.
-    need(roomPhone.barH <= 106 && roomPhone.noHoriz && roomPhone.minBtnH >= 44 && roomPhone.minBtnW >= 140,
-      `360px multi-God room layout failed: ${JSON.stringify(roomPhone)}`)
-
-    // --- G. Guest in the room: ZERO model UI, ZERO empty space, ZERO /models requests! ---
+    // --- G. A member chooses the model of their God too, and hears nothing of the other one ---
     await cdp.send("Page.navigate", { url: "about:blank" })
     await Bun.sleep(100)
     await cdp.send("Network.clearBrowserCookies")
-    const eq = srv.guestCookie.indexOf("=")
-    const cookieName = srv.guestCookie.slice(0, eq)
-    const cookieVal = srv.guestCookie.slice(eq + 1)
-    await cdp.send("Network.setCookie", {
-      name: cookieName,
-      value: cookieVal,
-      url: srv.baseUrl,
-      httpOnly: true,
-    })
-    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
-    await cdp.send("Page.navigate", { url: `${srv.baseUrl}/#r/${srv.roomId}` })
-    await waitFor(cdp, `document.querySelector(".gchat-head h1")?.textContent?.includes("Hall of Lanterns")`, "Guest room mounted")
-    await waitFor(cdp, `document.querySelector('[aria-label="All rooms"]')`, "Confirmed signed in as guest")
-    await Bun.sleep(250)
-
-    const guestCheck = await cdp.eval<{ hasModelsEl: boolean; hasBtn: boolean; hasModelText: boolean; modelFetches: number }>(`(() => {
-      const head = document.querySelector(".gchat-head");
-      const text = head.textContent || "";
-      return {
-        hasModelsEl: Boolean(document.querySelector(".mp-head-models, .mp-head-btn, .mp-head-static")),
-        hasBtn: Boolean(document.querySelector(".mp-trigger")),
-        hasModelText: /Gemini Neon|Claude Opus|Claude Haiku/i.test(text),
-        modelFetches: (window.__modelFetches || []).length,
-      };
-    })()`)
-    need(!guestCheck.hasModelsEl && !guestCheck.hasBtn && !guestCheck.hasModelText,
-      `Guest must see nothing of model selectors: ${JSON.stringify(guestCheck)}`)
-    need(guestCheck.modelFetches === 0,
-      `Guest must make ZERO requests to /models, saw ${guestCheck.modelFetches}`)
+    const eq = srv.memberCookie.indexOf("=")
+    await cdp.send("Network.setCookie", { name: srv.memberCookie.slice(0, eq), value: srv.memberCookie.slice(eq + 1), url: srv.baseUrl, httpOnly: true })
+    await cdp.send("Page.navigate", { url: `${srv.baseUrl}/#w/w-forge/chat` })
+    await waitFor(cdp, `document.querySelector(".gchat-head h1")?.textContent?.includes("Forge")`, "Chat of the member")
+    await waitFor(cdp, `document.querySelector('.mp-head-btn[aria-label^="Model of the God of Forge"]')`, "Model of their God")
+    need(!(await cdp.eval<boolean>(`document.body.textContent.includes("Lantern")`)), "A member hears of the other God")
   } finally {
     cdp?.close()
     try { chromeProc?.kill() } catch {}

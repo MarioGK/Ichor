@@ -12,11 +12,10 @@ const project = (id: string, name: string, more: object = {}) => ({ id, name, ur
 export const made: Record<string, { id: string }[]> = {
   user: [{ id: "owner", name: "Olive", email: "o@example.invalid", role: "owner", at: 1 }, { id: "mem", name: "Mika", email: "mika@example.invalid", role: "guest", at: 1 }] as never,
   project: [
-    project("harbor", "Harbor", { members: ["mem"], allowed: { party: ["codex/gpt-5.5:medium"] }, memory: Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, text: words[i % 3], from: "the owner", at: now - i * H })) }),
+    project("harbor", "Harbor", { members: ["mem"], expected: ["later@example.invalid"], allowed: { party: ["codex/gpt-5.5:medium"] }, memory: Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, text: words[i % 3], from: "the owner", at: now - i * H })) }),
     project("long", "A workspace with a very long name that somebody gave it one evening", { rule: "only", servers: ["delta"], push: "alone" }),
     project("cinder", "Cinder"), project("rest", "Old lighthouse", { archived: now - 90 * H }),
   ],
-  room: [{ id: "pier", name: "Pier", owner: "owner", members: ["owner", "mem"], gods: ["harbor"], at: 1, expected: ["later@example.invalid"] }] as never,
   server: [{ id: "delta", ssh: "me@delta", on: true, load: load(40) }, { id: "gamma", ssh: "me@gamma", on: true, load: load(22) }] as never,
   habit: [{ id: "h1", project: "harbor", text: "Tell me what is open", by: "owner", on: true, tz: "America/Sao_Paulo", when: { days: [1, 2, 3, 4, 5], at: "08:00" }, at: now, next: now + 9 * H }] as never,
   routine: [{ id: "r1", project: "harbor", kind: "tidy", state: "done", at: now - 9 * H, ended: now - 9 * H + 60_000, changes: ["Two notes said the same and are one now."], undo: [{ kind: "project", doc: {} }] }] as never,

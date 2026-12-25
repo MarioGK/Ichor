@@ -11,8 +11,8 @@ import { goLive } from "./tabs/live.tsx"
 import { look } from "./tabs/look.tsx"
 import { memory } from "./tabs/memory.tsx"
 import { models } from "./tabs/models.tsx"
+import { people } from "./tabs/people.tsx"
 import { rent } from "./tabs/rent.tsx"
-import { room } from "./tabs/room.tsx"
 import { routines } from "./tabs/routines.tsx"
 import { servers } from "./tabs/servers.tsx"
 import { where } from "./tabs/where.tsx"
@@ -31,12 +31,11 @@ export const tabs: readonly Tab[] = [
   archived,
   // A God
   general,
+  people,
   goLive,
   models,
   where,
   memory,
   routines,
   end,
-  // A room
-  room,
 ]

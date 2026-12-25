@@ -1,6 +1,6 @@
 /** The settings: at the side whose they are and their tabs, beside it one tab. On the phone first the list, then the tab. */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import type { Project, Room } from "../../types.ts"
+import type { Project } from "../../types.ts"
 import { ArtIcon } from "../game/world.tsx"
 import { useLive } from "../live.ts"
 import { usePush } from "../notify.tsx"
@@ -17,11 +17,11 @@ const wideQuery = typeof matchMedia === "function" ? matchMedia("(min-width: 100
 const useWide = () => useSyncExternalStore(f => { wideQuery?.addEventListener("change", f); return () => wideQuery?.removeEventListener("change", f) }, () => !!wideQuery?.matches, () => true)
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
 
-type Whose = { place: Place; p?: Project; room?: Room }
-const spaceOf = (w: Whose) => w.p?.id ?? w.room?.id
-const Picture = ({ w, size }: { w: Whose; size: number }) => w.p ? <Tile kind="workspace" id={w.p.id} size={size} /> : w.room ? <Tile kind="room" id={w.room.id} size={size} /> : <img src={mark} alt="" width={size} height={size} />
-const nameOf = (w: Whose) => w.p?.name ?? w.room?.name ?? "Ichor"
-const saysWhose = (w: Whose) => w.p ? "Only this God" : w.room ? "Only this room" : "You, your devices and all of Ichor"
+type Whose = { place: Place; p?: Project }
+const spaceOf = (w: Whose) => w.p?.id
+const Picture = ({ w, size }: { w: Whose; size: number }) => w.p ? <Tile kind="workspace" id={w.p.id} size={size} /> : <img src={mark} alt="" width={size} height={size} />
+const nameOf = (w: Whose) => w.p?.name ?? "Ichor"
+const saysWhose = (w: Whose) => w.p ? "Only this God" : "You, your devices and all of Ichor"
 
 function TabLink({ t, w, seen, open }: { t: Tab; w: Whose; seen: Seen; open: boolean }) {
   const now = t.now?.({ ...seen, ...w })
@@ -43,7 +43,7 @@ function Group({ w, seen, tab, open, wide }: { w: Whose; seen: Seen; tab?: strin
 }
 
 function Hits({ query, seen, all, here, done }: { query: string; seen: Seen; all: Whose[]; here: Whose; done: () => void }) {
-  const hits = find(tabs, query, { ...seen, p: seen.p ?? all.find(w => w.p)?.p, room: seen.room ?? all.find(w => w.room)?.room })
+  const hits = find(tabs, query, { ...seen, p: seen.p ?? all.find(w => w.p)?.p })
   // A setting that every God has shows for the open one, else once with all of them to choose from.
   const whose = (place: Place) => here.place === place ? [here] : all.filter(w => w.place === place)
   const rows = hits.map(h => ({ h, w: whose(h.tab.place) })).filter(x => x.w.length).slice(0, 30)
@@ -53,7 +53,7 @@ function Hits({ query, seen, all, here, done }: { query: string; seen: Seen; all
     const body = <><b>{h.item?.name ?? h.tab.name}</b><small>{h.item?.what ?? h.tab.what}</small></>
     return <li key={`${h.tab.place} ${h.tab.id} ${h.item?.id}`}>
       {w.length === 1 ? <a className="st-hit" href={to(w[0]!)} onClick={done}><em><Picture w={w[0]!} size={16} />{nameOf(w[0]!)} › {h.tab.name}</em>{body}</a>
-        : <div className="st-hit"><em>Each {h.tab.place === "god" ? "God" : "room"} › {h.tab.name}</em>{body}<div className="orders">{w.map(x => <a key={spaceOf(x)} className="button" href={to(x)} onClick={done}><Picture w={x} size={18} />{nameOf(x)}</a>)}</div></div>}
+        : <div className="st-hit"><em>Each God › {h.tab.name}</em>{body}<div className="orders">{w.map(x => <a key={spaceOf(x)} className="button" href={to(x)} onClick={done}><Picture w={x} size={18} />{nameOf(x)}</a>)}</div></div>}
     </li>
   })}</ul>
 }
@@ -79,23 +79,22 @@ function useTarget(box: { current: HTMLElement | null }, key: string, target?: s
   }, [key, target])
 }
 
-export function Settings({ place, p, room, tab, target }: Whose & { tab?: string; target?: string }) {
+export function Settings({ place, p, tab, target }: Whose & { tab?: string; target?: string }) {
   const live = useLive(), wide = useWide(), role = roleOf(live)
   useKept(); usePush()
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
-  const seen: Seen = { live, role, p, room }, here: Whose = { place, p, room }
+  const seen: Seen = { live, role, p }, here: Whose = { place, p }
   const own = tabs.filter(t => t.place === place && seesTab(t, seen))
   const chosen = own.find(t => t.id === tab) ?? (wide ? own[0] : undefined)
   const all: Whose[] = [{ place: "ichor" },
-    ...live.project.filter(x => !x.archived || x.id === p?.id).sort(byName).map(x => ({ place: "god" as const, p: x })),
-    ...live.room.filter(x => !x.archived || x.id === room?.id).sort(byName).map(x => ({ place: "room" as const, room: x }))]
+    ...live.project.filter(x => !x.archived || x.id === p?.id).sort(byName).map(x => ({ place: "god" as const, p: x }))]
   const space = spaceOf(here), key = `${place}/${space}/${chosen?.id}`
   useTarget(box, key, chosen?.id === tab ? target : undefined)
   useEffect(() => { if (!target) box.current?.scrollTo?.(0, 0) }, [key])
 
   const listed = !wide && !chosen
-  const back = !wide && chosen ? addressOf(place, space) : place === "ichor" ? "menu" : `${place === "god" ? "w" : "r"}/${space}`
-  const backSays = !wide && chosen ? "Back to the list" : place === "ichor" ? "Back to the menu" : place === "god" ? "Back to the God" : "Back to the room"
+  const back = !wide && chosen ? addressOf(place, space) : place === "ichor" ? "menu" : `w/${space}`
+  const backSays = !wide && chosen ? "Back to the list" : place === "ichor" ? "Back to the menu" : "Back to the God"
   const first = () => list.current?.querySelector<HTMLAnchorElement>(".st-hits a")
   const side = (wide || listed) && <nav className="st-side" ref={list} aria-label="Settings">
     <div className="st-search"><ArtIcon name="search" size={16} /><input type="search" value={query} placeholder="Find a setting" aria-label="Find a setting" enterKeyHint="search" autoComplete="off"
@@ -119,7 +118,7 @@ export function Settings({ place, p, room, tab, target }: Whose & { tab?: string
       {chosen && View && <div className="page st-main" ref={box} key={key} data-tab={chosen.id}>
         <Space.Provider value={`${place}/${space ?? ""}`}>
           <p className="st-lead">{chosen.what}</p>
-          <div className="st-grid"><View p={p} room={room} /></div>
+          <div className="st-grid"><View p={p} /></div>
         </Space.Provider>
       </div>}
     </div>

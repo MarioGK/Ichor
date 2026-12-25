@@ -653,7 +653,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
       const end = Date.now() + 10000;
       let toggle = null;
       while (Date.now() < end) {
-        toggle = document.querySelector(".notify-section input[role=switch]");
+        toggle = document.querySelector(".st-main[data-tab=notifications] input[role=switch]");
         if (toggle && !toggle.disabled) break;
         await new Promise(r => setTimeout(r, 100));
       }
@@ -662,11 +662,11 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
       // Wait for subscription to complete or an error alert to show (cold GCM check-in can take ~30s).
       const subEnd = Date.now() + 60000;
       while (Date.now() < subEnd) {
-        const errEl = document.querySelector(".notify-section .why[role=alert]");
+        const errEl = document.querySelector(".st-main[data-tab=notifications] .why[role=alert]");
         if (errEl && errEl.textContent.trim()) {
           return { ok: false, err: errEl.textContent.trim(), perm: Notification.permission };
         }
-        const switches = [...document.querySelectorAll(".notify-section input[role=switch]")];
+        const switches = [...document.querySelectorAll(".st-main[data-tab=notifications] input[role=switch]")];
         if (switches.length >= 4 && switches[0].checked) {
           // Turn off Quiet hours (last switch) so night time never delays the trial.
           const quiet = switches[switches.length - 1];
@@ -682,7 +682,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
       }
       return {
         ok: false,
-        err: "Timed out waiting for browser push subscription (checked=" + toggle.checked + ", disabled=" + toggle.disabled + ", switches=" + document.querySelectorAll(".notify-section input[role=switch]").length + ")",
+        err: "Timed out waiting for browser push subscription (checked=" + toggle.checked + ", disabled=" + toggle.disabled + ", switches=" + document.querySelectorAll(".st-main[data-tab=notifications] input[role=switch]").length + ")",
         perm: Notification.permission,
       };
     `)
@@ -699,12 +699,12 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
 
     // 2. Test message via the real "Send a test" button in #settings.
     const testClicked = await drv.evalJson<{ ok: boolean; status: string }>(`
-      const btn = [...document.querySelectorAll(".notify-section button")].find(b => b.textContent.includes("Send a test"));
+      const btn = [...document.querySelectorAll(".st-main[data-tab=notifications] button")].find(b => b.textContent.includes("Send a test"));
       if (!btn) return { ok: false, status: "Send a test button missing" };
       btn.click();
       const end = Date.now() + 15000;
       while (Date.now() < end) {
-        const st = document.querySelector(".notify-section [role=status]")?.textContent?.trim() || "";
+        const st = document.querySelector(".st-main[data-tab=notifications] [role=status]")?.textContent?.trim() || "";
         if (st && st !== "Sending...") return { ok: st === "Sent.", status: st };
         await new Promise(r => setTimeout(r, 150));
       }

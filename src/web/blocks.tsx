@@ -2,7 +2,7 @@
 import { Fragment } from "react"
 import type { BracketBlock } from "../blocks.ts"
 import { badge } from "../status.ts"
-import type { Project, Quest, Room } from "../types.ts"
+import type { Project, Quest } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { Shots } from "./promises.tsx"
 import { QuestLine } from "./game/chat.tsx"
@@ -17,13 +17,12 @@ export type MessageBlocksProps = {
   projectId?: string
   projects?: Project[]
   quests?: Quest[]
-  room?: Room
   guest?: boolean
   /** Quest IDs that already have a full QuestCard elsewhere in the stream. */
   compactQuests?: readonly string[]
 }
 
-function QuestRef({ q, room, guest }: { q: Quest; room?: Room; guest?: boolean }) {
+function QuestRef({ q, guest }: { q: Quest; guest?: boolean }) {
   const inner = <>
     <StateIcon state={q.state} size={14} />
     <span className="md-quest-ref-n">{q.n !== undefined ? `Quest ${q.n}` : "Quest"}</span>
@@ -31,7 +30,7 @@ function QuestRef({ q, room, guest }: { q: Quest; room?: Room; guest?: boolean }
     <span className="md-quest-ref-state">{badge(q, { guest })}</span>
   </>
   if (guest) return <div className="md-quest-ref" data-state={q.state}>{inner}</div>
-  return <a className="md-quest-ref" data-state={q.state} href={`#${questPath(q, room)}`}>{inner}</a>
+  return <a className="md-quest-ref" data-state={q.state} href={`#${questPath(q)}`}>{inner}</a>
 }
 
 export function MessageBlocks({
@@ -41,7 +40,6 @@ export function MessageBlocks({
   projectId,
   projects = [],
   quests = [],
-  room,
   guest = false,
   compactQuests,
 }: MessageBlocksProps) {
@@ -56,10 +54,9 @@ export function MessageBlocks({
     if (b.kind === "quest") {
       const q = findQuest(b.n)
       if (!q) return <p key={key}>{b.raw}</p>
-      const questRoom = room && q.room === room.id ? room : undefined
-      if (seen.has(q.id)) return <QuestRef key={key} q={q} room={questRoom} guest={guest} />
+      if (seen.has(q.id)) return <QuestRef key={key} q={q} guest={guest} />
       seen.add(q.id)
-      return <div key={key} className="md-quest-card"><QuestLine q={q} room={questRoom} guest={guest} /></div>
+      return <div key={key} className="md-quest-card"><QuestLine q={q} guest={guest} /></div>
     }
     if (b.kind === "pictures") {
       const q = findQuest(b.n)

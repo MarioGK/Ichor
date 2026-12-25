@@ -1,14 +1,14 @@
 /** What a tab of the settings is. How to add one stands in docs/ui.md, "Settings". */
 import type { ComponentType } from "react"
-import type { Project, Room } from "../../types.ts"
+import type { Project } from "../../types.ts"
 import type { State } from "../live.ts"
 import type { AnyUiIconName } from "../game/sigil/icons-more.ts"
 
 export type Role = "owner" | "member" | "guest"
 /** Who may see it: everybody, whoever belongs to a God, or only the owner. */
 export type Who = "all" | "member" | "owner"
-/** Whose settings: of all of Ichor, of one God, or of one room. */
-export type Place = "ichor" | "god" | "room"
+/** Whose settings: of all of Ichor, or of one God. */
+export type Place = "ichor" | "god"
 
 export type Item = {
   name: string
@@ -21,8 +21,8 @@ export type Item = {
   who?: Who
 }
 export type Named = Item & { id: string }
-export type Seen = { live: State; role: Role; p?: Project; room?: Room }
-export type ViewProps = { p?: Project; room?: Room }
+export type Seen = { live: State; role: Role; p?: Project }
+export type ViewProps = { p?: Project }
 export type Tab = {
   id: string
   place: Place
@@ -51,4 +51,4 @@ export const roleOf = (live: Pick<State, "me">): Role => live.me?.role ?? "owner
 
 const seg = encodeURIComponent
 export const addressOf = (place: Place, space?: string, tab?: string, item?: string) =>
-  [place === "ichor" ? "settings" : `${place === "god" ? "w" : "r"}/${space}/setup`, tab && seg(tab), tab && item && seg(item)].filter(Boolean).join("/")
+  [place === "ichor" ? "settings" : `w/${space}/setup`, tab && seg(tab), tab && item && seg(item)].filter(Boolean).join("/")
