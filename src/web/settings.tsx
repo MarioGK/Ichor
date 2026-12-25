@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEv
 import { hide } from "../secret.ts"
 import type { LogoFile, Project, Room, Routine, Tier } from "../types.ts"
 import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
+import { FreshSection } from "./fresh.tsx"
 import { Habits } from "./habits.tsx"
 import { forgetInvite, holds, order, useLive } from "./live.ts"
 import { Notifications } from "./notify.tsx"
@@ -18,6 +19,7 @@ export function Workspace({ p }: { p: Project }) {
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
   const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
   const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
+  const openNotes = live.message.filter(m => m.project === p.id && !m.room && m.note === "open")
   const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
   const addMemory = (e: FormEvent) => {
     e.preventDefault()
@@ -68,6 +70,7 @@ export function Workspace({ p }: { p: Project }) {
         {!routines.length && <p><small>Nothing has been done yet.</small></p>}
         <ul className="routines">{routines.map(r => <RoutineRow key={r.id} r={r} />)}</ul>
       </section>
+      <FreshSection project={p} openNotes={openNotes} />
       <section><h2>Archive</h2>
         {p.archived ? <>
           <p className="dim">This workspace is archived. Nothing runs for it, and everything goes on when it is brought back.</p>
@@ -243,8 +246,9 @@ function Models({ name, what, model, allowed, setModel, setAllowed }: { name: st
 }
 
 function RoutineRow({ r }: { r: Routine }) {
+  const label = r.kind === "tidy" ? "Tidy up" : r.kind === "fresh" ? "Fresh start" : "Improve"
   return <li data-state={r.state}>
-    <div><b>{r.kind === "tidy" ? "Tidy up" : "Improve"}</b><small>{short(r.at)}{r.state === "running" ? ", under way" : r.state === "failed" ? ", failed" : r.state === "undone" ? ", taken back" : r.ended ? `, took ${span(r.ended - r.at)}` : ""}</small>
+    <div><b>{label}</b><small>{short(r.at)}{r.state === "running" ? ", under way" : r.state === "failed" ? ", failed" : r.state === "undone" ? ", taken back" : r.ended && r.kind !== "fresh" ? `, took ${span(r.ended - r.at)}` : ""}</small>
       {r.state === "done" && !!r.undo?.length && <button className="quiet" onClick={() => order("routine.undo", { id: r.id })}>Undo</button>}</div>
     {r.changes?.length ? <ul>{r.changes.map((c, i) => <li key={i}>{c}</li>)}</ul> : r.state === "done" && <small>Nothing had to change.</small>}
     {r.why && <p className="why">{r.why}</p>}
