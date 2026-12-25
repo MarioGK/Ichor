@@ -60,6 +60,8 @@ export type Project = {
   halls?: Record<string, Run>
   /** The notes that the God's present turn has in front of it. */
   reading?: string[]
+  /** Carried multi-step God turns keyed by lane, kept across thread/model/server failures until finished or given up. */
+  turns?: Record<string, RunTurn>
   /** The repository's logo, found by itself or chosen by the owner. */
   logo?: Logo
   /** When the workspace was archived. Nothing runs while this is set. */
@@ -113,6 +115,8 @@ export type PendingFollow = {
   tries?: number
   /** Earliest timestamp to retry sending after a failed send. */
   retryAt?: number
+  /** When this pending follow-up was queued, for timeout checks independent of turn.started. */
+  at?: number
 }
 
 export type TurnDone = {
@@ -145,6 +149,10 @@ export type RunTurn = {
   refused: RefusedSave[]
   /** Follow-up persisted together with applied actions before anything is awaited, cleared once sent. */
   pending?: PendingFollow
+  /** Active follow-up being answered (or to resume after a failed turn), so retries keep read targets and mode. */
+  follow?: FollowUp
+  /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
+  missed?: number
 }
 
 /** Work of one agent: a thread of T3 Code on one server. */
@@ -202,6 +210,8 @@ export type Message = {
   suggest?: Suggest
   /** Files saved to the God's folder in this reply. Never sent to guests or placed in rooms. */
   saved?: SavedFile[]
+  /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
+  done?: TurnDone
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"

@@ -111,14 +111,23 @@ function settleNotes(p: Project) {
   }
 }
 
-const setTurn = (p: Project, room: string | undefined, run: Run | undefined, reading: string[] | undefined) => {
+type TurnUpdate = { lane: string; turn: RunTurn | undefined }
+
+const setTurn = (p: Project, room: string | undefined, run: Run | undefined, reading: string[] | undefined, carry?: TurnUpdate) => {
   const now = project(p.id)
   if (!now) return
-  if (!room) return void save("project", { ...now, god: run, reading })
+  let turns = now.turns
+  if (carry) {
+    const next = { ...now.turns }
+    if (carry.turn) next[carry.lane] = carry.turn
+    else delete next[carry.lane]
+    turns = Object.keys(next).length ? next : undefined
+  }
+  if (!room) return void save("project", { ...now, god: run, reading, turns })
   const halls = { ...now.halls }
   if (run) halls[room] = run
   else delete halls[room]
-  save("project", { ...now, halls, reading } as Kept)
+  save("project", { ...now, halls, reading, turns } as Kept)
 }
 
 // --- What the God is told ---
@@ -162,6 +171,44 @@ export type BuiltTurn = {
   told: RunTold
 }
 
+export type TurnCarry = {
+  done?: string
+  refused?: { path: string; error: string }[]
+  readContents?: string
+  readLast?: boolean
+  readStopped?: string
+  saveStopped?: boolean
+  fixableSave?: boolean
+  allClosed?: boolean
+}
+
+function formatTurnCarry(carry: TurnCarry | undefined): string {
+  if (!carry) return ""
+  const parts: string[] = []
+  if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
+  if (carry.refused?.length) {
+    parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
+  }
+  if (carry.readContents !== undefined) {
+    const head = carry.readLast
+      ? "Requested files from the folder (last read for these notes; now answer and close every open note):"
+      : "Requested files from the folder:"
+    parts.push(`${head}\n${carry.readContents}`)
+  }
+  if (carry.readStopped) {
+    parts.push(`No more folder reads are left for these notes (${carry.readStopped}). Answer from what you already have.`)
+  }
+  if (carry.saveStopped) {
+    parts.push('No more folder saves are allowed for these notes. Do not include "save".')
+  } else if (carry.fixableSave) {
+    parts.push('Fix only what was not saved (add "replaces":"<old path>" when moving a refused path) or reply without claiming it was saved.')
+  }
+  if (carry.allClosed) {
+    parts.push("The quest or steer for these notes is already done. Answer any remaining question without repeating it.")
+  }
+  return parts.length ? `\n${parts.join("\n\n")}\n` : ""
+}
+
 /** Builds either a full prompt (new thread, legacy thread, or after miss) or a delta prompt for a later turn. */
 export function buildTurn(
   p: Project,
@@ -170,6 +217,7 @@ export function buildTurn(
   files: string,
   folder: home.FolderSnapshot,
   prevTold: RunTold | undefined,
+  carry?: TurnCarry,
 ): BuiltTurn {
   const inRoom = !!room
   const roomName = inRoom ? get("room", room)?.name ?? "a room" : undefined
@@ -248,7 +296,7 @@ export function buildTurn(
       room: roomName,
       noSave,
       files: files || undefined,
-    }, chatOf(p, room, notes))
+    }, chatOf(p, room, notes)) + formatTurnCarry(carry)
     return { full: true, message, told }
   }
 
@@ -333,7 +381,7 @@ export function buildTurn(
     noSave,
     notes: noteLines,
     files: files || undefined,
-  })
+  }) + formatTurnCarry(carry)
   return { full: false, message, told }
 }
 
@@ -351,26 +399,100 @@ function waits(p: Project, m: Note, why: string) {
 }
 
 export function godFailed(p: Project, why: string) {
-  if (project(p.id)?.archived) return
-  const m = openNotes(p).find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
-  if (m) waits(p, m, why)
+  const cur = project(p.id)
+  if (!cur || cur.archived) return
+  const m = openNotes(cur).find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
+    ?? nextCarried(cur)?.notes[0]
+  if (m) waits(cur, m, why)
 }
 
 class Archived extends Error {}
 
 const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
+const threadGone = (why?: string) => !!why && /\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why)
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; room: string | undefined; allClosed: boolean } | undefined {
+  const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
+  for (const [lane, turn] of entries) {
+    const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+    if (!allNotes.length) continue
+    const room = allNotes[0]!.room
+    if (room && get("room", room)?.archived) continue
+    if ((turn.missed ?? 0) >= MISSES) continue
+    const open = allNotes.filter(m => m.note === "open")
+    if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
+    return { lane, turn, notes: open.length ? open : allNotes, allNotes, room, allClosed: open.length === 0 }
+  }
+  return undefined
+}
+
+async function buildCarry(
+  room: string | undefined,
+  allNotes: Note[],
+  folder: home.FolderSnapshot,
+  carriedTurn: RunTurn | undefined,
+  allClosed: boolean,
+  noteGuard: TurnDone | undefined,
+): Promise<TurnCarry | undefined> {
+  if (carriedTurn) {
+    const doneText = formatTurnDone(carriedTurn.done)
+    const refusedList = carriedTurn.refused.map(r => ({ path: r.path, error: r.error }))
+    const readFollow = !room && carriedTurn.follow?.kind === "read" && !readForbiddenWhy(room, allNotes, folder.on) ? carriedTurn.follow : undefined
+    const readContents = readFollow ? await home.readForGod(readFollow.targets, prompts.READ_LIMIT) : undefined
+    const fixableSave = !carriedTurn.saveStopped && carriedTurn.follow?.kind === "save-refused" && carriedTurn.follow.fixable
+    return {
+      ...(doneText && { done: doneText }),
+      ...(refusedList.length && { refused: refusedList }),
+      ...(readContents !== undefined && { readContents, readLast: readFollow?.last }),
+      ...(carriedTurn.readStopped && { readStopped: carriedTurn.readStopped }),
+      ...(carriedTurn.saveStopped && { saveStopped: true }),
+      ...(fixableSave && { fixableSave: true }),
+      ...(allClosed && { allClosed: true }),
+    }
+  }
+  if (noteGuard) {
+    const doneText = formatTurnDone(noteGuard)
+    if (doneText) return { done: doneText }
+  }
+  return undefined
+}
 
 async function starting(p: Kept) {
   if (project(p.id)?.archived) return
   settleNotes(p)
-  const open = openNotes(p)
-  const first = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
-  if (!first) return
-  const room = first.room
-  const lane = noteLane(first)
-  // All open notes of one place and lane (owner's notes get a turn of their own; rooms as today), the ones given up too.
-  let size = 0
-  const notes = [first, ...open.filter(m => m !== first && noteLane(m) === lane)].filter(m => (size += Math.min(8_000, m.text.length) + 100) < NOTES_CHARS).sort(inOrder)
+  const carried = nextCarried(project(p.id) ?? p)
+  let room: string | undefined
+  let lane: string
+  let notes: Note[]
+  let allNotes: Note[]
+  let first: Note
+  let carriedTurn: RunTurn | undefined
+  let allClosed = false
+  let noteGuard: TurnDone | undefined
+
+  if (carried) {
+    room = carried.room
+    lane = carried.lane
+    notes = carried.notes
+    allNotes = carried.allNotes
+    first = notes[0]!
+    allClosed = carried.allClosed
+    carriedTurn = { ...carried.turn, pending: undefined }
+  } else {
+    const open = openNotes(p)
+    const candidate = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
+    if (!candidate) return
+    first = candidate
+    room = first.room
+    lane = noteLane(first)
+    // All open notes of one place and lane (owner's notes get a turn of their own; rooms as today), the ones given up too.
+    let size = 0
+    notes = [first, ...open.filter(m => m !== first && noteLane(m) === lane)].filter(m => (size += Math.min(8_000, m.text.length) + 100) < NOTES_CHARS).sort(inOrder)
+    allNotes = notes
+    for (const m of notes) if (m.done) noteGuard = mergeTurnDone(noteGuard, m.done)
+  }
+
   const ids = notes.map(m => m.id), media = notes.flatMap(m => m.media ?? [])
   const chosen = pick(p, "god")
   if ("wait" in chosen) return waits(p, first, chosen.wait)
@@ -389,14 +511,15 @@ async function starting(p: Kept) {
           bring(server, media),
           room ? Promise.resolve(emptyFolder()) : home.snapshotFor(cur),
         ])
+        const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
         const after = project(p.id)
         if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
-        const built = buildTurn(after, room, notes, files, folder, old.told)
+        const built = buildTurn(after, room, notes, files, folder, old.told, carry)
         nextTold = built.told
         return built.message
       }, r => {
         if (project(p.id)?.archived) { stopped = r; return }
-        setTurn(p, room, { ...r, told: nextTold, turn: undefined }, ids)
+        setTurn(p, room, { ...r, told: nextTold, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
       if (stopped) await t3.stop(stopped).catch(() => {})
       return
@@ -412,9 +535,10 @@ async function starting(p: Kept) {
     bring(s, media),
     room ? Promise.resolve(emptyFolder()) : home.snapshotFor(p),
   ])
+  const carry = await buildCarry(room, allNotes, folder, carriedTurn, allClosed, noteGuard)
   const now = project(p.id)
   if (!now || now.archived || (room && get("room", room)?.archived)) return
-  const built = buildTurn(now, room, notes, files, folder, undefined)
+  const built = buildTurn(now, room, notes, files, folder, undefined, carry)
   const title = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
   try {
     const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message })
@@ -422,7 +546,7 @@ async function starting(p: Kept) {
       await t3.stop(run).catch(() => {})
       return
     }
-    setTurn(p, room, { ...run, told: built.told, turn: undefined }, ids)
+    setTurn(p, room, { ...run, told: built.told, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
   } catch (e) {
     if (project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
@@ -572,29 +696,81 @@ function saveOpKey(op: home.ChangeOp): string {
   return shortHash(JSON.stringify(norm))
 }
 
+function dedupGuard(done: TurnDone): TurnDone | undefined {
+  const out: TurnDone = {
+    ...(done.quests?.length && { quests: [...done.quests] }),
+    ...(done.steers?.length && { steers: [...done.steers] }),
+    ...(done.saveKeys?.length && { saveKeys: [...done.saveKeys] }),
+    ...(done.remember?.length && { remember: [...done.remember] }),
+    ...(done.routines?.length && { routines: [...done.routines] }),
+    ...(done.tell?.length && { tell: [...done.tell] }),
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+function mergeTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): TurnDone {
+  const out: TurnDone = {}
+  const quests = [...(a?.quests ?? [])]
+  for (const q of b?.quests ?? []) if (!quests.some(x => x.n === q.n)) quests.push(q)
+  if (quests.length) out.quests = quests
+
+  const steers = [...(a?.steers ?? [])]
+  for (const s of b?.steers ?? []) if (!steers.some(x => x.quest === s.quest && x.do === s.do && x.text === s.text)) steers.push(s)
+  if (steers.length) out.steers = steers
+
+  const saved = [...(a?.saved ?? [])]
+  for (const s of b?.saved ?? []) if (!saved.some(x => x.id === s.id && x.path === s.path)) saved.push(s)
+  if (saved.length) out.saved = saved
+
+  const saveKeys = [...new Set([...(a?.saveKeys ?? []), ...(b?.saveKeys ?? [])])]
+  if (saveKeys.length) out.saveKeys = saveKeys
+
+  const remember = [...(a?.remember ?? [])]
+  for (const r of b?.remember ?? []) if (!remember.some(x => alike(x, r))) remember.push(r)
+  if (remember.length) out.remember = remember
+
+  const routines = [...new Set([...(a?.routines ?? []), ...(b?.routines ?? [])])]
+  if (routines.length) out.routines = routines
+
+  const tell = [...(a?.tell ?? [])]
+  for (const t of b?.tell ?? []) {
+    if (!tell.some(x => x.god.toLowerCase() === t.god.toLowerCase() && (x.text === t.text || alike(x.text, t.text)))) tell.push(t)
+  }
+  if (tell.length) out.tell = tell
+
+  return out
+}
+
+function saveNoteGuards(notes: Note[], done: TurnDone) {
+  const guard = dedupGuard(done)
+  if (!guard) return
+  for (const m of notes) {
+    const cur = get("message", m.id) as Note | undefined
+    if (!cur || cur.note !== "open") continue
+    save("message", { ...cur, done: mergeTurnDone(cur.done, guard) } as Note)
+  }
+}
+
 function cloneTurn(run: Run, notes: Note[]): RunTurn {
-  if (!run.turn) {
-    return { notes: notes.map(m => m.id), started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [] }
+  const base: RunTurn = !run.turn
+    ? { notes: notes.map(m => m.id), started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [] }
+    : {
+        notes: [...run.turn.notes],
+        started: run.turn.started,
+        reads: run.turn.reads ?? 0,
+        ...(run.turn.readStopped && { readStopped: run.turn.readStopped }),
+        saveRetries: run.turn.saveRetries ?? 0,
+        ...(run.turn.saveStopped && { saveStopped: run.turn.saveStopped }),
+        done: mergeTurnDone(undefined, run.turn.done),
+        refused: [...(run.turn.refused ?? [])],
+        ...(run.turn.follow && { follow: run.turn.follow }),
+        ...(run.turn.missed !== undefined && { missed: run.turn.missed }),
+      }
+  for (const id of base.notes) {
+    const m = get("message", id) as Note | undefined
+    if (m?.done) base.done = mergeTurnDone(base.done, dedupGuard(m.done))
   }
-  const d = run.turn.done ?? {}
-  return {
-    notes: [...run.turn.notes],
-    started: run.turn.started,
-    reads: run.turn.reads ?? 0,
-    ...(run.turn.readStopped && { readStopped: run.turn.readStopped }),
-    saveRetries: run.turn.saveRetries ?? 0,
-    ...(run.turn.saveStopped && { saveStopped: run.turn.saveStopped }),
-    done: {
-      ...(d.quests?.length && { quests: [...d.quests] }),
-      ...(d.steers?.length && { steers: [...d.steers] }),
-      ...(d.saved?.length && { saved: [...d.saved] }),
-      ...(d.saveKeys?.length && { saveKeys: [...d.saveKeys] }),
-      ...(d.remember?.length && { remember: [...d.remember] }),
-      ...(d.routines?.length && { routines: [...d.routines] }),
-      ...(d.tell?.length && { tell: [...d.tell] }),
-    },
-    refused: [...(run.turn.refused ?? [])],
-  }
+  return base
 }
 
 function flushTurnNotices(p: Project, room: string | undefined, turn: RunTurn, notes: Note[]) {
@@ -616,6 +792,45 @@ function flushTurnNotices(p: Project, room: string | undefined, turn: RunTurn, n
   }
 }
 
+function failTurn(
+  p: Kept,
+  room: string | undefined,
+  lane: string,
+  turn: RunTurn,
+  notes: Note[],
+  why: string,
+  nextRun: Run | undefined,
+) {
+  const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
+  if (openLeft.length) miss(p, openLeft, why)
+  const nextMissed = (turn.missed ?? 0) + 1
+  const openStillActive = openLeft.some(m => ((get("message", m.id) as Note | undefined)?.missed ?? 0) < MISSES)
+  const givenUp = nextMissed >= MISSES || (openLeft.length > 0 && !openStillActive)
+  const cleanTurn: RunTurn = { ...turn, pending: undefined, missed: nextMissed }
+
+  if (givenUp) {
+    flushTurnNotices(p, room, cleanTurn, notes)
+    if (openLeft.length) {
+      saveNoteGuards(openLeft, cleanTurn.done)
+    } else {
+      const first = (get("message", cleanTurn.notes[0]!) as Note | undefined) ?? notes[0]
+      if (first) {
+        tellChat(
+          `unanswered-${first.id}-${cleanTurn.started}`,
+          p.id,
+          `I could not answer the question in "${oneLine(first.text).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
+          { room },
+        )
+      }
+    }
+    setTurn(p, room, nextRun, undefined, { lane, turn: undefined })
+    return
+  }
+
+  // Keep the turn record with the open/waiting notes so the next try continues from it.
+  setTurn(p, room, nextRun, undefined, { lane, turn: cleanTurn })
+}
+
 async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, link: string): Promise<void> {
   const turn = run.turn
   const pending = turn?.pending
@@ -624,6 +839,7 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const nextNotes = pending.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const notesForPrompt = nextNotes.length ? nextNotes : allTurnNotes
+  const lane = noteLane(allTurnNotes[0] ?? notesForPrompt[0]!)
   const folderReady = home.status().state !== "off"
   const noSaveNow = noSavePromptLine(room, allTurnNotes, folderReady)
   const doneText = formatTurnDone(turn.done)
@@ -663,8 +879,8 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
       })
     }, r => {
       if (project(p.id)?.archived) { stopped = r; return }
-      const clearedTurn: RunTurn = { ...turn, pending: undefined }
-      setTurn(afterRead, room, { ...r, link: link || r.link, told: run.told, turn: clearedTurn }, notesForPrompt.map(m => m.id))
+      const clearedTurn: RunTurn = { ...turn, follow, pending: undefined }
+      setTurn(afterRead, room, { ...r, link: link || r.link, told: run.told, turn: clearedTurn }, notesForPrompt.map(m => m.id), { lane, turn: clearedTurn })
     })
     if (stopped) await t3.stop(stopped).catch(() => {})
   } catch (e) {
@@ -674,17 +890,23 @@ async function sendFollowUp(p: Kept, room: string | undefined, run: KeptRun, lin
     const cur = project(p.id)
     const curRun = cur && (room ? cur.halls?.[room] : cur.god)
     if (!cur || cur.archived || curRun?.thread !== run.thread || curRun.started !== run.started) return
-    const gone = /\bthread\b[^\r\n]*no longer available/i.test(errMsg)
-    if (gone || Date.now() - turn.started > TURN_MS) {
-      flushTurnNotices(cur, room, turn, notesForPrompt)
-      setTurn(cur, room, undefined, undefined)
-      const openLeft = notesForPrompt.filter(m => (get("message", m.id) ?? m).note === "open")
-      if (openLeft.length) miss(cur, openLeft, errMsg)
+    const serverGone = !get("server", run.server) || /\bserver\b[^\r\n]*is gone/i.test(errMsg)
+    if (serverGone) {
+      if (notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
+      const carried: RunTurn = { ...turn, follow, pending: undefined }
+      setTurn(cur, room, undefined, undefined, { lane, turn: carried })
+      return
+    }
+    const gone = threadGone(errMsg)
+    const timedOut = Date.now() - (pending.at ?? run.started) > TURN_MS
+    if (gone || timedOut) {
+      failTurn(cur, room, lane, { ...turn, follow }, notesForPrompt, errMsg, undefined)
       return
     }
     const tries = (pending.tries ?? 0) + 1
     const nextPending: PendingFollow = { ...pending, tries, retryAt: Date.now() + Math.min(15_000, tries * 1_500) }
-    setTurn(cur, room, { ...run, link: link || run.link, turn: { ...turn, pending: nextPending } }, notesForPrompt.map(m => m.id))
+    const turnWithPending: RunTurn = { ...turn, follow, pending: nextPending }
+    setTurn(cur, room, { ...run, link: link || run.link, turn: turnWithPending }, notesForPrompt.map(m => m.id), { lane, turn: turnWithPending })
     if (tries >= MISSES && notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
   }
 }
@@ -699,11 +921,13 @@ async function reading(p: Kept) {
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
   const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
   if (!notes.length) return void save("project", { ...p, reading: undefined })
+  const lane = noteLane((run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
 
   let l: t3.Look & { lost?: boolean }
   if (run.turn?.pending) {
     const pending = run.turn.pending
-    if (pending.retryAt && Date.now() < pending.retryAt && Date.now() - run.turn.started <= TURN_MS) return
+    const pendingAt = pending.at ?? run.started
+    if (pending.retryAt && Date.now() < pending.retryAt && Date.now() - pendingAt <= TURN_MS) return
     let look: t3.Look & { lost?: boolean }
     try {
       look = await t3.look(run)
@@ -714,18 +938,15 @@ async function reading(p: Kept) {
     const same = now && (room ? now.halls?.[room] : now.god)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
     if (look.state === "unknown") {
-      if (Date.now() - run.turn.started > TURN_MS) {
-        flushTurnNotices(now, room, run.turn, notes)
-        setTurn(now, room, undefined, undefined)
-        const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
-        if (openLeft.length) miss(now, openLeft, look.why ?? "the turn took too long")
+      if (Date.now() - pendingAt > TURN_MS) {
+        failTurn(now, room, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
       }
       return
     }
     if (look.state === "busy") {
       // Follow-up already reached T3 before restart and is currently running; clear pending without sending again.
-      const clearedTurn: RunTurn = { ...run.turn, pending: undefined }
-      setTurn(now, room, { ...run, link: look.link || run.link, started: Date.now(), ended: undefined, seen: pending.seen, seenCount: pending.runCount, turn: clearedTurn }, pending.notes)
+      const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
+      setTurn(now, room, { ...run, link: look.link || run.link, started: Date.now(), ended: undefined, seen: pending.seen, seenCount: pending.runCount, turn: clearedTurn }, pending.notes, { lane, turn: clearedTurn })
       return
     }
     const sentAlready = (pending.runCount !== undefined && look.runCount !== undefined && look.runCount > pending.runCount)
@@ -736,23 +957,19 @@ async function reading(p: Kept) {
       return
     }
     if (look.state === "failed" && !sentAlready) {
-      if (look.lost && Date.now() - run.turn.started <= TURN_MS) {
-        const tries = (pending.tries ?? 0) + 1
-        const nextPending: PendingFollow = { ...pending, tries, retryAt: Date.now() + Math.min(15_000, tries * 1_500) }
-        setTurn(now, room, { ...run, link: look.link || run.link, turn: { ...run.turn, pending: nextPending } }, pending.notes)
+      if (look.lost) {
         if (notes[0]) waits(now, notes[0], look.why ?? "The server is gone.")
+        const carried: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
+        setTurn(now, room, undefined, undefined, { lane, turn: carried })
         return
       }
-      flushTurnNotices(now, room, run.turn, notes)
-      setTurn(now, room, undefined, undefined)
-      const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
-      if (openLeft.length) miss(now, openLeft, look.why ?? "the follow-up thread is gone")
+      failTurn(now, room, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the follow-up thread is gone", undefined)
       return
     }
     // Follow-up already ran and finished before restart: clear pending and process its answer directly.
-    const clearedTurn: RunTurn = { ...run.turn, pending: undefined }
+    const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
     run = { ...run, link: look.link || run.link, turn: clearedTurn }
-    setTurn(now, room, run, pending.notes)
+    setTurn(now, room, run, pending.notes, { lane, turn: clearedTurn })
     l = look
   } else {
     l = await patient(run)
@@ -765,7 +982,10 @@ async function reading(p: Kept) {
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
-      if (run.turn) flushTurnNotices(now, room, run.turn, notes)
+      if (run.turn) {
+        failTurn(now, room, lane, run.turn, notes, "the turn took too long", undefined)
+        return
+      }
       setTurn(now, room, undefined, undefined)
       return miss(now, notes.filter(m => (get("message", m.id) ?? m).note === "open"), "the turn took too long")
     }
@@ -773,14 +993,28 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) { spent(run.model); return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined) }
-  if (l.lost) { waits(now, notes[0]!, l.why ?? "The server is gone."); return setTurn(now, room, undefined, undefined) }
+  if (limitHit(l)) {
+    spent(run.model)
+    const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
+    return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
+  }
+  if (l.lost) {
+    waits(now, notes[0]!, l.why ?? "The server is gone.")
+    const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
+    return setTurn(now, room, undefined, undefined, carried ? { lane, turn: carried } : undefined)
+  }
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
   if (!a) {
+    const why = l.why ?? "my answer could not be read"
+    const gone = l.state === "failed" && threadGone(l.why)
+    const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
+    if (run.turn) {
+      failTurn(now, room, lane, run.turn, notes, why, nextRun)
+      return
+    }
     const openLeft = notes.filter(m => (get("message", m.id) ?? m).note === "open")
-    if (run.turn) flushTurnNotices(now, room, run.turn, notes)
-    setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined)
-    if (openLeft.length) miss(now, openLeft, l.why ?? "my answer could not be read")
+    setTurn(now, room, nextRun, undefined)
+    if (openLeft.length) miss(now, openLeft, why)
     return
   }
 
@@ -792,19 +1026,32 @@ async function reading(p: Kept) {
       notes: res.nextNotes.map(m => m.id),
       seen: l.text ? shortHash(l.text) : undefined,
       runCount: l.runCount,
+      at: Date.now(),
     }
-    const turnWithPending: RunTurn = { ...res.turn, pending }
+    const turnWithPending: RunTurn = { ...res.turn, follow: res.follow, pending }
     const runWithPending: KeptRun = { ...run, link: l.link || run.link, turn: turnWithPending }
-    setTurn(now, room, runWithPending, pending.notes)
+    setTurn(now, room, runWithPending, pending.notes, { lane, turn: turnWithPending })
     if (res.newlySaved) home.homeTick()
     const fresh = project(p.id)
     if (fresh && !fresh.archived) await sendFollowUp(fresh, room, runWithPending, l.link || run.link)
     return
   }
 
-  // After a left-out note or unreadable answer, clear `told` so the next turn sends everything in full again.
+  if (res.unhandled) {
+    const why = res.missWhy ?? "I did not deal with it"
+    if (run.turn) {
+      failTurn(now, room, lane, res.turn, notes, why, { ...done, told: undefined, turn: undefined })
+      return
+    }
+    setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined)
+    if (res.left.length) miss(now, res.left, why)
+    return
+  }
+
+  // After a left-out note, keep dedup guards on open notes and clear `told` so the next turn sends everything in full again.
+  if (res.left.length) saveNoteGuards(res.left, res.turn.done)
   const nextRun: Run = res.left.length ? { ...done, told: undefined, turn: undefined } : { ...done, turn: undefined }
-  setTurn(now, room, nextRun, undefined)
+  setTurn(now, room, nextRun, undefined, { lane, turn: undefined })
   if (res.left.length) miss(now, res.left, res.missWhy ?? "I did not deal with it")
 }
 
@@ -830,7 +1077,7 @@ function applyStep(
   a: Answer,
   run: Run,
   followCapable: boolean,
-): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string } {
+): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const notePool = allTurnNotes.length ? allTurnNotes : notes
@@ -845,7 +1092,7 @@ function applyStep(
   const namesNote = said.length > 0 || wanted.some(q => list(q?.notes, 100).some(noteOf))
   // An answer with a save or read (or a final reply/readStopped follow-up) is still applied.
   if (!namesNote && !hasSave && !readTargets.length && !turn.readStopped && (hasOpenNow || !reply)) {
-    return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false }
+    return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
   }
 
   const first = notePool[0] ?? notes[0]!
@@ -893,7 +1140,12 @@ function applyStep(
     for (const s of todo) {
       const steerText = s.do === "add" ? (from.map(m => m.text).filter(Boolean).join("\n") || s.text) : undefined
       const already = (turn.done.steers ?? []).some(ds =>
-        ds.quest === n && ds.do === s.do && (s.do !== "add" || ds.text === steerText)
+        ds.quest === n && ds.do === s.do && (
+          s.do !== "add"
+          || ds.text === steerText
+          || (!!ds.text && !!steerText && alike(ds.text, steerText))
+          || (from.length === 0 && ds.notes.some(id => notePool.some(m => m.id === id)))
+        )
       )
       if (already) continue
       if (s.do === "pause" || s.do === "resume" || s.do === "stop") {
@@ -930,11 +1182,8 @@ function applyStep(
     if (forbiddenWhy) {
       newlyRefused.push({ path: "", error: forbiddenWhy, forbidden: true })
     } else {
-      let saveIdx = 0
       for (const entry of parseGodSaves(a.save)) {
-        saveIdx++
         const whoName = `the God of ${p.name}`
-        const saveId = `god-${first.id}-${run.started}-${turn.reads}-${turn.saveRetries}-${saveIdx}`
         const safePath = looksSecret(entry.filePath) ? "(hidden)" : hide(entry.filePath).slice(0, 120)
         const badPath = !entry.filePath || !home.validWritePath(entry.filePath)
 
@@ -961,6 +1210,8 @@ function applyStep(
           continue
         }
         const key = saveOpKey(entry.op)
+        const rawSaveId = `god-${first.id}-${key}`
+        const saveId = rawSaveId.length > 100 ? `god-${shortHash(first.id)}-${key}` : rawSaveId
         const res = home.queueSave([entry.op], entry.why, whoName, saveId)
         if (!res.ok) {
           const hashes = !res.secret && badPath ? bodyHashes(entry.op) : {}
@@ -1126,6 +1377,8 @@ function applyStep(
       }
       if (!wishText || looksSecret(wishText)) continue
       const whenLabel = sayWhen(parsed.when)
+      const routineLabel = `${whenLabel}: ${wishText}`
+      if ((turn.done.routines ?? []).some(r => r === routineLabel)) continue
       const existing = all("habit").filter(h => h.project === p.id)
       if (existing.some(h => sayWhen(h.when) === whenLabel && (h.text.toLowerCase() === wishText.toLowerCase() || alike(h.text, wishText)))) continue
       if (existing.length >= MAX_HABITS) {
@@ -1133,7 +1386,7 @@ function applyStep(
         continue
       }
       setHabit({ project: p.id, text: wishText, tz, when: parsed.when, on: true }, ownerId)
-      turn.done.routines = [...(turn.done.routines ?? []), `${whenLabel}: ${wishText}`]
+      turn.done.routines = [...(turn.done.routines ?? []), routineLabel]
     }
   }
 
@@ -1146,7 +1399,7 @@ function applyStep(
     if ((turn.done.tell ?? []).some(dt => dt.god.toLowerCase() === other.name.toLowerCase() && (dt.text === text || alike(dt.text, text)))) continue
     if (hops > HOPS) { tellChat(`hops-${first.id}-${other.id}`, p.id, `I did not send this to ${other.name} again, so that we do not talk in circles: ${text}`, { room }); continue }
     tellChat(`tell-${first.id}-${other.id}`, p.id, `To ${other.name}: ${text}`, { room })
-    const tellNoteId = `tell-${Bun.hash(`${first.id}:${turn.started}:${other.id}:${text}`).toString(16).padStart(16, "0")}`
+    const tellNoteId = `tell-${Bun.hash(`${first.id}:${other.id}:${text}`).toString(16).padStart(16, "0")}`
     wish(other, { id: tellNoteId, text, by: p.id, hops })
     turn.done.tell = [...(turn.done.tell ?? []), { god: other.name, text }]
   }
