@@ -9,11 +9,11 @@ import type { MomentName, MoveFeel } from "./types.ts"
 /** `event`: what a quest writes down when this happens, so that one can count how often it really did. */
 export type MomentFact = { tells: string; where: string; event?: Happened["what"] }
 
-const CARD = "On its card and its page"
+const CARD = "On its card, its page and the map"
 export const MOMENT_FACTS: Record<MomentName, MomentFact> = {
   posted: { tells: "A new quest is on the board", where: CARD, event: "posted" },
   taken: { tells: "A Leader takes a quest", where: CARD, event: "taken" },
-  task: { tells: "A part of a quest is done", where: CARD, event: "done" },
+  task: { tells: "The last part of a quest is built", where: CARD },
   judge: { tells: "The Angel comes to look at the work", where: CARD, event: "judge" },
   back: { tells: "The Angel sends the work back", where: CARD, event: "back" },
   asks: { tells: "A quest needs your answer", where: CARD },
@@ -21,22 +21,22 @@ export const MOMENT_FACTS: Record<MomentName, MomentFact> = {
   delivered: { tells: "A quest went live", where: `${CARD}, else in the middle`, event: "delivered" },
   level: { tells: "A Leader rises a level", where: "On the Leader or the card of the quest" },
   stuck: { tells: "A quest cannot go on", where: CARD, event: "stuck" },
-  wound: { tells: "The Angel finds a fault", where: "Only on its page" },
-  healed: { tells: "A fault is repaired", where: "Only on its page" },
-  vein: { tells: "A part fills its vein", where: "Only on its page", event: "done" },
+  wound: { tells: "The Angel finds a fault", where: CARD },
+  healed: { tells: "A fault is repaired", where: CARD },
+  vein: { tells: "A part fills its vein", where: CARD, event: "done" },
   live: { tells: "The quest you look at goes live", where: "Only on its page", event: "delivered" },
-  streak: { tells: "Three quests in a row passed at once", where: "" },
+  streak: { tells: "Three quests in a row passed at once", where: `${CARD}, else in the middle` },
 }
 
-export const MOVE_FACTS: Record<MoveFeel, { label: string; tells: string; moves: boolean }> = {
-  press: { label: "Press", tells: "A button is pressed", moves: true },
-  switch: { label: "Switch", tells: "Another page, tab or filter", moves: false },
-  open: { label: "Open", tells: "Something opens", moves: false },
-  close: { label: "Close", tells: "Something closes", moves: false },
-  tick: { label: "Tick", tells: "Something is chosen or done", moves: true },
-  send: { label: "Send", tells: "An order or a message goes out", moves: true },
-  count: { label: "Count", tells: "A number counts up", moves: false },
-  arm: { label: "Sure?", tells: "It asks for a second tap", moves: true },
+export const MOVE_FACTS: Record<MoveFeel, { label: string; tells: string }> = {
+  press: { label: "Press", tells: "A button is pressed" },
+  switch: { label: "Switch", tells: "Another page, tab or filter" },
+  open: { label: "Open", tells: "Something opens" },
+  close: { label: "Close", tells: "Something closes" },
+  tick: { label: "Tick", tells: "Something is chosen or done" },
+  send: { label: "Send", tells: "An order or a message goes out" },
+  count: { label: "Count", tells: "A number counts up" },
+  arm: { label: "Sure?", tells: "It asks for a second tap" },
 }
 
 /** `look`: which piece of the real page is shown (see effects-page.tsx). `once`: it moves one time, else as long as something goes on. */

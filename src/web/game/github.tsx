@@ -1,7 +1,6 @@
 /** Ichor as a GitHub App: make it with one tap, install it on each account, and see for each workspace whether it works. */
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Account, Row, State } from "../../github-app.ts"
-import { go, Icon } from "../ui.tsx"
 import { Button } from "./kit.tsx"
 import "./github.css"
 import { Icon as MarkIcon } from "../icons.tsx"
@@ -97,10 +96,9 @@ export function GithubPage() {
     return () => clearInterval(t)
   }, [done, why, load])
   return <>
-    <header className="bar-top"><button className="icon-button back always" aria-label="Back to the settings" title="Back to the settings" onClick={() => go("settings")}><Icon name="back" /></button><h1>GitHub</h1></header>
-    <div className="page"><div className="column gh-page" aria-busy={!state && !why}>
+    <div className="gh-page" aria-busy={!state && !why}>
       {why && <p className="why" role="alert">{why} <button onClick={() => void load()}>Try again</button></p>}
       {state ? <GithubView state={state} look={() => void load(true)} looking={looking} /> : !why && <p className="dim" role="status">Asking GitHub…</p>}
-    </div></div>
+    </div>
   </>
 }

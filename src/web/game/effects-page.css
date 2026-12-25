@@ -3,7 +3,6 @@
 .fx-notice[data-anyway] { border-color: var(--seam-2) }
 .fx-notice p { margin: 0; line-height: 1.45 }
 .fx-notice .dim { font-size: 13px }
-.effects-section a.button { display: inline-flex; align-items: center; min-height: 44px }
 
 /* What is scrolled to stops below the stage. */
 .page:has(.fx-stage) { scroll-padding-top: 176px }

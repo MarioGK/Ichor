@@ -59,13 +59,16 @@ import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { LimitModels } from "../model-places.tsx"
+import { changesHref } from "../places.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
+import { useGlide } from "./glide.ts"
 import {
   Button,
+  CountUp,
   Empty,
   formatMs,
   formatSince,
@@ -1206,6 +1209,7 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
   if (!hasWhy && !hasCommit) return null
+  const scope = { at: "w" as const, id: q.project }
 
   return (
     <details className="gb-details quest-details">
@@ -1218,7 +1222,9 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: readonly Task[] }) {
         {hasCommit && (
           <div className="gb-details-commit">
             <span>Commit </span>
-            <code>{q.commit!.slice(0, 7)}</code>
+            {q.may ? <code>{q.commit!.slice(0, 7)}</code> : <a className="qp-commit-link" href={changesHref(scope, q.id, "quest")}>
+              <code>{q.commit!.slice(0, 7)}</code>
+            </a>}
           </div>
         )}
       </div>
@@ -1903,15 +1909,12 @@ export const QuestsView = memo(function QuestsView({
     prevStateRef.current = next
 
     if (newlyLive.length) {
-      playMomentSound("live")
-      vibrateMoment("live")
       setJustLiveIds(cur => {
         const copy = { ...cur }
         for (const id of newlyLive) copy[id] = true
         return copy
       })
     } else if (newlyPartDone.length) {
-      feel("tick", { gesture: false })
       setPartDoneIds(cur => {
         const copy = { ...cur }
         for (const id of newlyPartDone) copy[id] = true
@@ -2057,6 +2060,10 @@ export const QuestsView = memo(function QuestsView({
       done: pick("done"),
     }
   }, [allGrouped.buckets, matchesFilter])
+
+  const deckRef = useRef<HTMLDivElement>(null)
+  const groupOf = useMemo(() => new Map(Object.entries(allGrouped.buckets).flatMap(([g, list]) => list.map(q => [q.id, g] as const))), [allGrouped.buckets])
+  useGlide(deckRef, groupOf)
 
   const waitGroups = useMemo(
     () => buildChainGroups(filtered.wait, allQuests ?? quests),
@@ -2331,7 +2338,7 @@ export const QuestsView = memo(function QuestsView({
               >
                 <span>{t.label}</span>
                 {t.count !== undefined && t.count > 0 && (
-                  <span className="gb-ftab-n" data-tone={t.tone}>{t.count}</span>
+                  <span className="gb-ftab-n" data-tone={t.tone}><CountUp value={t.count} /></span>
                 )}
               </button>
             ))}
@@ -2432,7 +2439,7 @@ export const QuestsView = memo(function QuestsView({
           }
         />
       ) : (
-        <div className="gb-deck" data-split={splitDesktop || undefined}>
+        <div className="gb-deck" ref={deckRef} data-split={splitDesktop || undefined}>
           {/* PRIMARY COMMAND COLUMN: Needs you (+ suggestions), Running (the heart!), Open notes */}
           {hasMainCol && (
             <div className="gb-col-main">
@@ -2472,7 +2479,7 @@ export const QuestsView = memo(function QuestsView({
                   <div className="gb-section-head">
                     <h2 className="gb-section-title group-head" data-group="run">
                       <span>Running</span>
-                      <span className="gb-ftab-n" data-tone="run">{filtered.run.length}</span>
+                      <span className="gb-ftab-n" data-tone="run"><CountUp value={filtered.run.length} /></span>
                     </h2>
                   </div>
                   <div className="gb-rows" data-cols={filtered.run.length >= 2 ? "2" : undefined}>
@@ -2501,7 +2508,7 @@ export const QuestsView = memo(function QuestsView({
                   <div className="gb-section-head">
                     <h2 className="gb-section-title group-head" data-group="wait">
                       <span>Waiting</span>
-                      <span className="gb-ftab-n">{filtered.wait.length}</span>
+                      <span className="gb-ftab-n"><CountUp value={filtered.wait.length} /></span>
                     </h2>
                   </div>
                   <div className="gb-rows">
@@ -2534,7 +2541,7 @@ export const QuestsView = memo(function QuestsView({
                     <h2 className="gb-section-title" data-group="live">
                       <span className="gk-live-pulse" aria-hidden="true" />
                       <span>Live today</span>
-                      <span className="gb-ftab-n" data-tone="run">{todayWins.length}</span>
+                      <span className="gb-ftab-n" data-tone="run"><CountUp value={todayWins.length} /></span>
                     </h2>
                   </div>
                   <div className="gb-wins-row">

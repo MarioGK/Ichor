@@ -1,5 +1,8 @@
 /** Pure helpers for replies and unread marks. Shared by the server and the page (no server or React imports). */
 
+/** Storage key in `User.looked` for the "Since you left" mark. */
+export const NEWS_KEY = "news"
+
 /** Storage key in `User.looked` for the chat of a workspace. */
 export const lookKey = (project: string): string => `w:${project}`
 

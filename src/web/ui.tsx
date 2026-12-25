@@ -43,7 +43,7 @@ export function day(at: number) {
 export const short = (at: number) => new Date(at).toDateString() === new Date().toDateString() ? clock(at) : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })
 export const money = (n?: number) => n === undefined ? "unknown" : `$${n.toFixed(2)}`
 export const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
-export const safeLink = (url?: string) => url && /^(https?|t3|t3code):/i.test(url) ? url : undefined
+export const safeLink = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 
 // One clock for every running time on the page.
 let tick = Date.now(), timer: ReturnType<typeof setInterval> | undefined

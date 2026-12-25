@@ -11,6 +11,8 @@ export type ResolvedView = {
   page: AppPage
   base: string
   questOpen: boolean
+  agentOpen: boolean
+  godOpen: boolean
   atlas: boolean
   view: AppView
   showAtlas: boolean
@@ -49,12 +51,14 @@ export function resolveView({
   if (seen && base) {
     if (route.at === "home" && page !== "world") {
       lastViews.set(base, "atlas")
-    } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup") {
+    } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
       lastViews.set(base, route.view || "atlas")
     }
   }
 
   const questOpen = seen && activeRoute === "workspace-quest"
+  const agentOpen = seen && activeRoute === "workspace-agent"
+  const godOpen = seen && activeRoute === "workspace-god"
   const prevView = base ? lastViews.get(base) : undefined
   const backTo = prevView === "board" || prevView === "leaders" || prevView === "tavern" || prevView === "trophies" || prevView === "history" || prevView === "chat"
     ? `${base}/${prevView}`
@@ -77,7 +81,7 @@ export function resolveView({
   const atlas = !guest && !!project && page === "chat" && (activeRoute === "workspace-atlas" || activeRoute === "home" || activeRoute === "menu")
   const view: AppView = activeRoute === "menu" ? "menu"
     : page !== "chat" ? "page"
-    : def.view === "quest" && !questOpen ? "chat"
+    : def.view === "quest" && !questOpen && !agentOpen ? "chat"
     : activeRoute === "home" && atlas ? "atlas"
     : def.view
 
@@ -87,10 +91,12 @@ export function resolveView({
     page,
     base,
     questOpen,
+    agentOpen,
+    godOpen,
     atlas,
     view,
     showAtlas: view === "atlas",
-    showBoard: page === "chat" && !!project && !atlas && !questOpen,
+    showBoard: page === "chat" && !!project && !atlas && !questOpen && !agentOpen && !godOpen,
     backTo,
     backLabel,
     backShort,
@@ -101,6 +107,9 @@ export function resolveView({
 export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
   if (questOpen) return backTo
   if (route.at === "folder") return route.id ? "folder" : ""
+  // From a tab of the settings to their list, and from there away.
+  if (route.view === "setup" && route.quest) return `w/${route.id}/setup`
+  if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w") {
     if (route.view && route.view !== "atlas") return `w/${route.id}`
     return undefined

@@ -68,6 +68,13 @@ function keep<K extends Kind>(kind: K, doc: Docs[K]) {
   return doc
 }
 
+/** Stores a document locally and queues it for TerraScale without waking live listeners (for fields stripped from sockets). */
+export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
+  maps[kind].set(doc.id, doc)
+  write(kind, doc.id, JSON.stringify(doc))
+  return doc
+}
+
 /** For what is worthless a moment later, such as the load of a server: it is told, but not stored. */
 export function show<K extends Kind>(kind: K, doc: Docs[K]) {
   maps[kind].set(doc.id, doc)

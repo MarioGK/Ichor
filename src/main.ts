@@ -1,15 +1,17 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
-import { fileURLToPath } from "node:url"
 import type { Server as Listener } from "bun"
 import * as access from "./access.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
+import { bundleWeb } from "./bundle.ts"
 import { care, careNow, undo } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
-import { defaults, elastic, go, stopAll } from "./elastic.ts"
-import { TYPES } from "./rent-sizes.ts"
+import { changesRoute } from "./changes.ts"
+import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import * as githubApp from "./github-app.ts"
@@ -26,11 +28,12 @@ import { BALANCED } from "./model-sets.ts"
 import { modelsFor } from "./model-view.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
+import { sayToAgent } from "./agent-say.ts"
 import * as quota from "./quota.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
 import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
-import { lookKey } from "./reply.ts"
+import { lookKey, NEWS_KEY } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import * as shared from "./shared.ts"
@@ -44,10 +47,11 @@ import { all, get, listen, openStore, remove, save, settled, state, newId } from
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
-import html from "./web/index.html"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
 const dev = !!process.env.ICHOR_DEV
+const devHtmlPath = "./web/index.html"
+const devHtml = dev ? (await import(devHtmlPath)).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 let ready = false, stopping = false
 
@@ -58,14 +62,8 @@ const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
-if (!dev) {
-  const built = await Bun.build({ entrypoints: [fileURLToPath(new URL("./web/index.html", import.meta.url))], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
-  for (const o of built.outputs) {
-    const path = o.path.replace(/^\./, "")
-    if (path.endsWith(".html")) files.set("/", { body: o, cache: "no-cache" })
-    else files.set(path, { body: o, cache: "public, max-age=31536000, immutable" })
-  }
-}
+// The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.
+for (const [path, file] of await bundleWeb({ dev })) files.set(path, file)
 
 const safety = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -141,7 +139,8 @@ function setProject(x: Record<string, unknown>) {
   if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
-  if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
+  // Only the named ones change, so that two people who each change another one keep both.
+  if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
@@ -156,24 +155,6 @@ function setProject(x: Record<string, unknown>) {
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
   return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
-}
-
-function setRent(x: Record<string, unknown>) {
-  const old = get("settings", "main")?.rent ?? defaults
-  const whole = (v: unknown, least: number, most: number) => Math.round(num(v, least, most))
-  const rent: Settings["rent"] = {
-    on: opt(x.on, flag) ?? old.on,
-    most: opt(x.most, v => whole(v, 0, 20)) ?? old.most,
-    day_usd: opt(x.day_usd, v => num(v, 0, 1_000)) ?? old.day_usd,
-    month_usd: opt(x.month_usd, v => num(v, 0, 10_000)) ?? old.month_usd,
-    type: opt(x.type, v => one(v, TYPES)) ?? old.type,
-    cpu: opt(x.cpu, v => whole(v, 1, 64)) ?? old.cpu,
-    memory_gb: opt(x.memory_gb, v => whole(v, 1, 256)) ?? old.memory_gb,
-    disk_gb: opt(x.disk_gb, v => whole(v, 1, 2_000)) ?? old.disk_gb,
-    idle_min: opt(x.idle_min, v => whole(v, 1, 10_080)) ?? old.idle_min,
-    delete_days: opt(x.delete_days, v => whole(v, 0, 365)) ?? old.delete_days,
-  }
-  save("settings", { ...get("settings", "main"), id: "main", rent })
 }
 
 const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
@@ -226,6 +207,15 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   },
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
+  async "agent.say"(x) {
+    const q = quest(x.quest)
+    const thread = match(x.thread, /^[\w.:-]{1,120}$/, "That is no agent.")
+    const words = text(x.text, 20_000).trim()
+    if (!words) no("Say something.")
+    const mid = opt(x.id, id)
+    await sayToAgent(q, thread, words, mid)
+    return mid ? { got: mid } : undefined
+  },
   project(x) { setProject(x) },
   logo(x) {
     const p = workspace(x.project)
@@ -244,7 +234,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "server.gone"(x) {
     const name = id(x.id)
     // Without its document nobody would end the machine, and it would go on costing money.
-    if (get("server", name)?.rented) no("This server is rented. Stop renting, and Ichor ends it itself.")
+    if (get("server", name)?.rented) return forgetMachine(name)
     remove("server", name)
   },
   leader(x) {
@@ -290,9 +280,45 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   feast(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
+    let seedNews: number | undefined
+    if (me.owner) {
+      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
+      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
+      if (!hasNews) {
+        let bestFeast: number | undefined
+        for (const u of owners) {
+          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
+        }
+        seedNews = bestFeast ?? at
+      }
+    }
     const feast = Math.max(old?.feast ?? 0, at)
-    if (old && old.feast === feast) return
-    save("user", old ? { ...old, feast } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast })
+    if (seedNews === undefined && old && old.feast === feast) return
+    const looked = seedNews !== undefined ? { ...old?.looked, [NEWS_KEY]: seedNews } : old?.looked
+    save(
+      "user",
+      old
+        ? { ...old, feast, ...(looked !== undefined && { looked }) }
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+    )
+  },
+  news(x, me) {
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const old = get("user", me.id)
+    let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
+    for (const u of all("user")) {
+      if (u.role !== "owner" && u.id !== me.id) continue
+      const v = u.looked?.[NEWS_KEY]
+      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    }
+    if (prev !== undefined && at <= prev) return
+    const looked = { ...old?.looked, [NEWS_KEY]: at }
+    save(
+      "user",
+      old
+        ? { ...old, looked }
+        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+    )
   },
   look(x, me) {
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
@@ -303,7 +329,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const prev = old?.looked?.[key] ?? 0
     const next = Math.max(prev, at)
     if (next <= prev) return
-    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && k.startsWith("w:") && get("project", k.slice(2))))
+    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && (k === NEWS_KEY || (k.startsWith("w:") && get("project", k.slice(2))))))
     looked[key] = next
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },
@@ -318,6 +344,9 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   },
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
+  "rent.of": setRentOf,
+  "rent.key": x => setRentKey(x),
+  "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
@@ -635,6 +664,17 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     s.timeout(r, 120)
     return Response.json(await refreshModels())
   }
+  if (first === "agents") {
+    if (r.method !== "GET") return missing()
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return agentsRoute(r, url, me)
+  }
+  if (first === "changes") {
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return changesRoute(r, url, me)
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -645,7 +685,7 @@ const server = Bun.serve<Socket>({
   // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
   maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
   // In development Bun serves the page itself, with hot reload.
-  routes: dev ? { "/": html } : {},
+  routes: devHtml ? { "/": devHtml } : {},
   async fetch(r, s) {
     try {
       const answer = await handle(r, s)
@@ -686,10 +726,12 @@ const server = Bun.serve<Socket>({
       if (!me) return ws.close(4001, "Sign in again.")
       // Asks whether the connection still lives, which a phone that slept does not know.
       if (data === "?") return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
-      let sayId: string | undefined
+      let sayId: string | undefined, ack: string | undefined
       try {
         const x = JSON.parse(String(data))
-        const { order, ...rest } = x ?? {}
+        const { order, ack: asked, ...rest } = x ?? {}
+        // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
+        if (typeof asked === "string" && /^[\w-]{1,40}$/.test(asked)) ack = asked
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
@@ -698,11 +740,12 @@ const server = Bun.serve<Socket>({
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const answer = await orders[order as OrderName](rest, me, ws)
         if (answer) ws.send(JSON.stringify(answer))
+        if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
         const plain = retry || (e instanceof Error && e.constructor === Error)
         if (!plain) console.error(e)
-        ws.send(JSON.stringify({ wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
+        ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
     close(ws) { ws.data.off?.(); push.unlook(ws) },
@@ -739,6 +782,7 @@ async function stop() {
   if (stopping) return
   stopping = true
   push.stop()
+  stopAgents()
   setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
   server.stop(true)
@@ -751,6 +795,7 @@ await openStore()
 checkOwner()
 moveRooms()
 await push.start()
+startAgents()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
 else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
@@ -769,5 +814,5 @@ listenToGods()
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog, agentsLoop]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }
