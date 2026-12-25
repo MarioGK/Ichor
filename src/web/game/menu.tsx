@@ -16,16 +16,16 @@ import { spaceLine } from "../../status.ts"
 import type { Project, Room, Task } from "../../types.ts"
 import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
+import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
-import { liveNeeds, useOpenNeeds } from "../notify.tsx"
 import { projectSummary, roomSummary, useRailOrder } from "../order.ts"
-import { busy, go, needs, short, WorkspaceLogo, type Route } from "../ui.tsx"
+import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
 import { Button, SigilFrame, Tag } from "./kit.tsx"
 import { QuotaEntry } from "../quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
-import { activeDoingAll, ArtIcon, godSigilNumber } from "./world.tsx"
+import { ArtIcon, godSigilNumber } from "./world.tsx"
 import "./menu.css"
 
 /** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
@@ -65,9 +65,9 @@ export const needCountLabel = (count: number) => count > 1 ? `${count} things ne
 
 /** Kept exported with identical signature to src/web/rail.tsx for drop-in compatibility. */
 export const status = (p: Project, live: State) => {
-  const quests = live.quest.filter(q => q.project === p.id)
+  const sc = liveCounts(live).forProject(p.id)
   const reading = (p.god && !p.god.ended ? 1 : 0) + Object.values(p.halls ?? {}).filter(r => !r.ended).length
-  return { ask: liveNeeds(live).filter(n => n.project === p.id).length, work: quests.filter(busy).length + reading }
+  return { ask: sc.needsYou, work: sc.running + reading }
 }
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
@@ -131,17 +131,15 @@ export function Menu({
   const archivedRooms = useMemo(() => new Set(live.room.filter(r => r.archived).map(r => r.id)), [live.room])
   const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
 
-  const openNeedList = useOpenNeeds(live)
-  const { byProject, byRoom, hasMoney } = useMemo(() => groupNeeds(openNeedList), [openNeedList])
+  const allCounts = liveCounts(live, tasks, now)
+  const totalAsks = allCounts.all.needsYou
+  const totalRunning = allCounts.all.running
+  const hasMoney = allCounts.hasMoney
+  const activeAgents = allCounts.all.agentsCount
+  const worldSummary = formatCountLine(allCounts.all)
 
-  const totalAsks = openNeedList.length
-  const totalRunning = useMemo(
-    () => live.quest.filter(q => !archivedProjects.has(q.project) && busy(q) && !needs(q)).length,
-    [live.quest, archivedProjects],
-  )
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
-  const activeAgents = useMemo(() => activeDoingAll(live, tasks, now).length, [live, tasks, now])
 
   const isWorldPage = route.at === "home" && !current
 
@@ -182,11 +180,7 @@ export function Menu({
             <span className="mn-world-body">
               <span>All Gods</span>
               <span className="mn-world-sub">
-                {totalAsks > 0
-                  ? `${needCountLabel(totalAsks)} · ${totalRunning} building`
-                  : totalRunning > 0
-                    ? `${totalRunning} building across ${orderedProjects.length} Gods`
-                    : `${orderedProjects.length} Gods ready`}
+                {worldSummary || `${orderedProjects.length} Gods ready`}
               </span>
             </span>
             {totalAsks > 0 ? (
@@ -207,22 +201,35 @@ export function Menu({
             <ul className="mn-list" data-list="gods">
               {orderedProjects.map((p, i) => {
                 const s = projectSummary(p, live, archivedRooms)
+                const pc = allCounts.forProject(p.id)
                 const sl = spaceLine({
                   quests: s.quests,
+                  tasks,
+                  counts: pc,
                   live: !!p.live,
                   reading: s.reading,
                   lastWroteAt: s.lastWroteAt,
                   now,
                   guest,
                   archived: !!p.archived,
+                  archivedRooms,
                 })
                 const fallback = s.lastMessage
                   ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || "Attached a file"}`
                   : "No messages yet"
-                const second = sl?.text ?? fallback
                 const askLine = !!sl?.ask
-                const ask = byProject.get(p.id) ?? s.ask
-                const runningQuests = s.quests.filter(q => busy(q) && !needs(q)).length
+                const ask = pc.needsYou
+                const runningQuests = pc.running
+                const waitingQuests = pc.waiting
+                const countSub = formatCountLine(pc)
+                const second = !askLine && runningQuests > 1 && waitingQuests > 0
+                  ? countSub
+                  : (sl?.text ?? fallback)
+                const extraCounts = ask > 0 && countSub !== second
+                  ? countSub
+                  : !askLine && runningQuests === 1 && waitingQuests > 0
+                    ? `${waitingQuests} waiting`
+                    : ""
                 const isSelected = current === p.id
                 const isRunning = runningQuests > 0 || s.reading
                 const lastAt = s.lastAt || undefined
@@ -232,6 +239,7 @@ export function Menu({
                     <button
                       type="button"
                       className="mn-row"
+                      data-god={p.id}
                       aria-current={isSelected ? "page" : undefined}
                       aria-keyshortcuts={shortcut !== undefined ? `Alt+${shortcut}` : undefined}
                       onClick={() => {
@@ -251,13 +259,14 @@ export function Menu({
                         <span className="mn-row-bottom">
                           <span className="mn-row-line" data-ask={askLine || undefined} title={second}>{second}</span>
                           {ask > 0 ? (
-                            <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
+                            <span className="mn-badge" data-tone="you" aria-label={needsLabel(ask)}>{ask}</span>
                           ) : runningQuests > 0 ? (
                             <span className="mn-badge" data-tone="run" aria-label={`${runningQuests} running`}>{runningQuests}</span>
                           ) : s.reading ? (
                             <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
                           ) : null}
                         </span>
+                        {extraCounts && <span className="mn-row-counts">{extraCounts}</span>}
                       </span>
                     </button>
                   </li>
@@ -303,8 +312,11 @@ export function Menu({
             <ul className="mn-list" data-list="rooms">
               {orderedRooms.map(r => {
                 const s = roomSummary(r, live, archivedProjects, projectById)
+                const rc = allCounts.forRoom(r.id)
                 const sl = spaceLine({
                   quests: s.quests,
+                  tasks,
+                  counts: guest ? { running: rc.running, waiting: rc.waiting } : rc,
                   live: pid => !!projectById.get(pid)?.live,
                   reading: s.reading,
                   lastWroteAt: s.lastWroteAt,
@@ -312,27 +324,39 @@ export function Menu({
                   guest,
                   archived: !!r.archived,
                   archivedProjects,
+                  archivedRooms,
                 })
                 const m = s.lastMessage
                 const who = m && (m.from === "god" ? "God" : m.by === live.me?.id ? "You" : live.user.find(u => u.id === m.by)?.name)
                 const fallback = m ? `${who ? `${who}: ` : ""}${snippet(m, live) || "Attached a file"}` : "No messages yet"
-                const second = sl?.text ?? fallback
                 const askLine = !guest && !!sl?.ask
-                const ask = guest ? 0 : (byRoom.get(r.id) ?? s.ask)
-                const runningQuests = s.quests.filter(q => busy(q) && (guest || !needs(q))).length
+                const ask = guest ? 0 : rc.needsYou
+                const runningQuests = rc.running
+                const waitingQuests = rc.waiting
+                const countSub = guest ? "" : formatCountLine(rc)
+                const second = !askLine && runningQuests > 1 && waitingQuests > 0
+                  ? (guest ? `${runningQuests} running · ${waitingQuests} waiting` : countSub)
+                  : (sl?.text ?? fallback)
+                const extraCounts = ask > 0 && countSub !== second
+                  ? countSub
+                  : !askLine && runningQuests === 1 && waitingQuests > 0
+                    ? `${waitingQuests} waiting`
+                    : ""
                 const isSelected = current === r.id
+                const isActive = runningQuests > 0 || s.reading
                 return (
                   <li key={r.id}>
                     <button
                       type="button"
                       className="mn-row"
+                      data-room={r.id}
                       aria-current={isSelected ? "page" : undefined}
                       onClick={() => {
                         feel("switch")
                         nav(`r/${r.id}`)
                       }}
                     >
-                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={s.work > 0 ? "run" : "calm"} size={36} active={s.work > 0} />
+                      <SigilFrame sigil={godSigilNumber(r.id)} kind="room" tone={isActive ? "run" : "calm"} size={36} active={isActive} />
                       <span className="mn-row-body">
                         <span className="mn-row-top">
                           <span className="mn-row-name">{r.name}</span>
@@ -341,13 +365,14 @@ export function Menu({
                         <span className="mn-row-bottom">
                           <span className="mn-row-line" data-ask={askLine || undefined} title={second}>{second}</span>
                           {ask > 0 ? (
-                            <span className="mn-badge" data-tone="you" aria-label={needCountLabel(ask)}>{ask}</span>
+                            <span className="mn-badge" data-tone="you" aria-label={needsLabel(ask)}>{ask}</span>
                           ) : runningQuests > 0 ? (
                             <span className="mn-badge" data-tone="run" aria-label={`${runningQuests} running`}>{runningQuests}</span>
                           ) : s.reading ? (
                             <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
                           ) : null}
                         </span>
+                        {extraCounts && <span className="mn-row-counts">{extraCounts}</span>}
                       </span>
                     </button>
                   </li>
@@ -377,14 +402,14 @@ export function Menu({
               data-tone={awayServers > 0 ? "bad" : hasMoney ? "you" : activeAgents > 0 ? "run" : undefined}
             >
               {awayServers > 0
-                ? `${awayServers} away`
+                ? `${awayServers} away${activeAgents > 0 ? ` · ${agentsLabel(activeAgents)}` : ""}`
                 : hasMoney
                   ? "Needs you"
                   : activeAgents > 0
-                  ? `${awakeServers} up · ${activeAgents} active`
-                  : awakeServers > 0
-                    ? `${awakeServers} awake`
-                    : ""}
+                    ? (awakeServers > 0 ? `${awakeServers} up · ${agentsLabel(activeAgents)}` : agentsLabel(activeAgents))
+                    : awakeServers > 0
+                      ? `${awakeServers} awake`
+                      : ""}
             </span>
           </button>
         )}
@@ -483,6 +508,7 @@ export type PhoneBarProps = {
   project?: Project
   room?: Room
   live?: State
+  tasks?: Task[]
   /** Plugged in by Quest 17 when the Inbox page lands; omitted until then so there are 3 tabs (max 4). */
   onOpenInbox?: () => void
   inboxCount?: number
@@ -496,34 +522,30 @@ export function PhoneBar({
   project,
   room,
   live: propLive,
+  tasks: propTasks,
   onOpenInbox,
   inboxCount = 0,
   inboxActive,
   onGo,
 }: PhoneBarProps) {
   const liveStore = useLive()
+  const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
+  const tasks = propTasks ?? tasksStore
   const tone = useArtTone()
   const nav = onGo ?? go
   const guest = live.me?.role === "guest"
 
   const id = room?.id ?? project?.id
-  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
-  const totalAsks = useOpenNeeds(live).length
-  const hereAsks =
-    guest || (!room && project?.archived)
-      ? 0
-      : room
-        ? live.quest.filter(q => q.room === room.id && needs(q) && !archivedProjects.has(q.project)).length
-        : project
-          ? live.quest.filter(q => q.project === project.id && needs(q)).length
-          : 0
-  const hereRunning =
-    room
-      ? live.quest.filter(q => q.room === room.id && busy(q) && !archivedProjects.has(q.project)).length
-      : project
-        ? live.quest.filter(q => q.project === project.id && busy(q)).length
-        : 0
+  const allCounts = liveCounts(live, tasks)
+  const totalAsks = allCounts.all.needsYou
+  const hereScope = room
+    ? allCounts.forRoom(room.id)
+    : project
+      ? allCounts.forProject(project.id)
+      : undefined
+  const hereAsks = guest ? 0 : (hereScope?.needsYou ?? 0)
+  const hereRunning = hereScope?.running ?? 0
 
   const inSpace = route.at === "w" || route.at === "r"
   const elsewhereAsks = Math.max(0, totalAsks - hereAsks)
@@ -593,7 +615,7 @@ export function PhoneBar({
           <span
             className="mn-ptab-badge"
             data-tone="you"
-            aria-label={`${worldBadge} waiting`}
+            aria-label={needsLabel(worldBadge)}
           >
             {worldBadge}
           </span>
@@ -635,7 +657,7 @@ export function PhoneBar({
         <ArtIcon name="quests" size={18} tone={tone} />
         <span className="mn-ptab-label">Quests</span>
         {hereAsks > 0 ? (
-          <span className="mn-ptab-badge" data-tone="you" aria-label={`${hereAsks} need you`}>{hereAsks}</span>
+          <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(hereAsks)}>{hereAsks}</span>
         ) : hereRunning > 0 ? (
           <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />
         ) : null}

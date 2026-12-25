@@ -46,17 +46,20 @@ import type {
   Project,
   Quest,
   Room,
-  Run,
+  Routine,
+  Settings,
   Server,
   Suggest,
   Task,
   Tier,
   User,
 } from "../../types.ts"
+import type { Need } from "../../needs.ts"
+import { counts, liveCounts, needsLabel, type AgentEntry, type Counts } from "../counts.ts"
 import { feel, vibrateMoment } from "../effects/feel.ts"
 import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
-import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
+import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks, type State } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
@@ -486,6 +489,9 @@ export function computeBoardTelemetry({
   notes,
   usualMap,
   model,
+  agents,
+  routines,
+  rooms,
   now,
 }: {
   quests: readonly Quest[]
@@ -495,32 +501,33 @@ export function computeBoardTelemetry({
   notes: readonly Message[]
   usualMap?: Usual
   model?: EtaModel
+  agents?: readonly AgentEntry[]
+  routines?: readonly Routine[]
+  rooms?: readonly Room[]
   now: number
 }): BoardTelemetry {
-  // 1. Active agents by server & model
+  // 1. Active agents by server & model (taken from src/web/counts.ts)
+  const fallbackCounts = agents
+    ? undefined
+    : counts({
+        projects: project ? [project] : [],
+        rooms,
+        quests,
+        tasks: [...tasksByQuest.values()].flat(),
+        routines,
+        now,
+      })
+  const activeAgentList = agents ?? (project ? fallbackCounts!.forProject(project.id).agents : fallbackCounts!.all.agents)
   const byServer = new Map<string, { count: number; models: Map<string, number> }>()
-  let activeAgents = 0
-  const recordRun = (run: Run | undefined) => {
-    if (!run || run.ended !== undefined) return
-    activeAgents++
-    const srv = run.server || "local"
+  for (const a of activeAgentList) {
+    const srv = a.server || "local"
     let entry = byServer.get(srv)
     if (!entry) byServer.set(srv, entry = { count: 0, models: new Map() })
     entry.count++
-    const m = shortModel(run.model || "") || "default"
+    const m = a.model || "default"
     entry.models.set(m, (entry.models.get(m) ?? 0) + 1)
   }
-
-  for (const q of quests) {
-    if (over(q) || q.state === "paused" || q.state === "stuck") continue
-    recordRun(q.leader)
-    recordRun(q.judge)
-    if (q.short?.by && q.short.by.thread !== q.judge?.thread) recordRun(q.short.by)
-    for (const t of tasksByQuest.get(q.id) ?? []) {
-      recordRun(t.run)
-      recordRun(t.check)
-    }
-  }
+  const activeAgents = activeAgentList.length
 
   const serverPairs = [...byServer.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
   const agentsText = activeAgents === 0
@@ -654,42 +661,33 @@ function buildSummarySentence({
   youCount,
   runCount,
   waitCount,
-  chains,
   todayCount,
   nextLive,
   guest,
-  openSuggestions,
-  limitWaits = 0,
 }: {
   youCount: number
   runCount: number
   waitCount: number
-  chains: readonly WaitChainGroup[]
+  chains?: readonly WaitChainGroup[]
   todayCount: number
   nextLive?: { eta: Eta; quest: Quest }
   guest?: boolean
-  openSuggestions: number
-  /** Quests that stand still because a model has nothing left. */
+  openSuggestions?: number
   limitWaits?: number
 }): string {
   const parts: string[] = []
-  const totalNeeds = youCount + (guest ? 0 : openSuggestions)
-  if (totalNeeds > 0) {
-    parts.push(guest ? `${totalNeeds} for the owner` : `${totalNeeds} ${totalNeeds === 1 ? "needs" : "need"} you`)
+  if (youCount > 0) {
+    parts.push(guest ? `${youCount} for the owner` : needsLabel(youCount))
   }
   if (runCount > 0) parts.push(`${runCount} running`)
-  if (!runCount && limitWaits > 0) {
-    parts.push(`${limitWaits} ${limitWaits === 1 ? "waits" : "wait"} until a model has its limit back`)
-  } else if (!guest && nextLive) {
+  if (waitCount > 0) parts.push(`${waitCount} waiting`)
+  if (!guest && nextLive && runCount > 0) {
     parts.push(`next live in ${formatAboutEta(nextLive.eta)}`)
-  } else {
-    const biggestChain = chains.find((c): c is Extract<WaitChainGroup, { kind: "chain" }> => c.kind === "chain")
-    if (biggestChain) parts.push(`${biggestChain.quests.length} wait for Quest ${biggestChain.blockerN}`)
-    else if (waitCount > 0) parts.push(`${waitCount} ${guest ? "queued" : "waiting"}`)
+  } else if (parts.length < 3 && todayCount > 0) {
+    parts.push(`${todayCount} live today`)
   }
-  if (parts.length < 3 && todayCount > 0) parts.push(`${todayCount} live today`)
   if (!parts.length) return "All quiet on this board."
-  if (!guest && !totalNeeds) parts.push("nothing for you to do")
+  if (!guest && !youCount) parts.push("nothing for you to do")
   const joined = parts.join(", ")
   return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
 }
@@ -790,14 +788,14 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
   return (
     <article
       className="gb-row suggest-card"
-      data-row={s.state === "open" ? "you" : "done"}
+      data-row={s.state === "open" ? "wait" : "done"}
       data-state={s.state}
       data-kind={s.kind}
       data-expanded={open || undefined}
       aria-label={`${suggestStateLabel(s.state)}: ${suggestTitleOf(s)}`}
     >
       <div className="gb-row-top">
-        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: s.state === "open" ? "var(--gold)" : "var(--dim)" }}>
+        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: s.state === "open" ? "var(--silver)" : "var(--dim)" }}>
           <Glyph name="bolt" size={18} />
         </span>
 
@@ -819,7 +817,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
         {s.state === "open" && (
           <div className="gb-row-act">
             <Button
-              kind="you"
+              kind="main"
               size="sm"
               loading={busyAct === "do"}
               disabled={!connected || !!busyAct}
@@ -1292,6 +1290,8 @@ export type QuestCardViewProps = {
   titleOf?: (n: number) => string | undefined
   owner: boolean
   locked?: boolean
+  /** Overrides say().group when counts.ts classifies an archived-room quest as waiting. */
+  groupOverride?: StatusGroup
   full?: boolean
   chosen?: boolean
   selected?: boolean
@@ -1319,6 +1319,7 @@ export const QuestCardView = memo(function QuestCardView({
   titleOf,
   owner,
   locked,
+  groupOverride,
   full,
   chosen,
   selected,
@@ -1362,10 +1363,10 @@ export const QuestCardView = memo(function QuestCardView({
   )
 
   const href = `#${questPath(q, room)}`
-  const showNeeds = canAct && status.needs
-  const rowKind: StatusGroup = status.group
+  const rowKind: StatusGroup = groupOverride ?? status.group
+  const showNeeds = canAct && status.needs && rowKind === "you"
   const isOpen = !expandable || expanded
-  const primaryAct = canAct ? status.act : undefined
+  const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
   const showPrimaryOnRow = expandable && !!primaryAct
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
@@ -1833,6 +1834,59 @@ export function OpenNotesSection({
   )
 }
 
+function BoardNeedRow({
+  need,
+  projectName,
+  roomName,
+  onGo,
+}: {
+  need: Need
+  projectName?: string
+  roomName?: string
+  onGo?: (to: string) => void
+}) {
+  const hash = need.url.indexOf("#")
+  const routePath = hash >= 0 ? need.url.slice(hash + 1) : need.url.replace(/^\/+/, "")
+  const prefix = projectName ? `${projectName}: ` : ""
+  const title = prefix && need.title.startsWith(prefix) ? need.title.slice(prefix.length) : need.title
+  const actionLabel = need.kind === "question" ? "Answer" : "Open"
+  const open = () => {
+    feel("open")
+    if (onGo) onGo(routePath)
+    else go(routePath)
+  }
+
+  return (
+    <article
+      className="gb-row gb-need-item"
+      data-row="you"
+      data-needs="true"
+      data-need={need.key}
+      data-need-kind={need.kind}
+    >
+      <div className="gb-row-top">
+        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: "var(--silver)" }}>
+          <Glyph name="bolt" size={18} />
+        </span>
+
+        <button type="button" className="gb-row-main" onClick={open}>
+          <span className="gb-row-head">
+            {roomName && <Tag tone="calm">{roomName}</Tag>}
+            <span className="gb-row-title">{title}</span>
+          </span>
+          {need.body && <span className="gb-row-why">{need.body}</span>}
+        </button>
+
+        <div className="gb-row-act">
+          <Button kind="you" size="sm" tip={need.body || need.title} onClick={open}>
+            {actionLabel}
+          </Button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
 // ==========================================================================
 // 9. PURE QUESTS BOARD VIEW (QuestsView)
 // ==========================================================================
@@ -1845,7 +1899,11 @@ export type QuestsViewProps = {
   projects?: Project[]
   servers?: Server[]
   notes: Message[]
+  messages?: Message[]
   suggestions?: Message[]
+  routines?: Routine[]
+  settings?: Settings
+  counts?: Counts
   users?: User[]
   rooms?: Room[]
   me?: User
@@ -1860,6 +1918,7 @@ export type QuestsViewProps = {
   now?: number
   onHistory?: () => void
   onOpenQuest?: (q: Quest) => void
+  onGo?: (to: string) => void
   onSuggest?: (id: string, what: "do" | "no") => boolean
   tell?: (id: string, what: string, text?: string) => boolean
   renderCard?: (q: Quest, ctx: { project?: Project; usualMap?: Usual; titleOf: (n: number) => string | undefined }) => ReactNode
@@ -1873,7 +1932,11 @@ export const QuestsView = memo(function QuestsView({
   projects,
   servers = [],
   notes,
+  messages,
   suggestions = [],
+  routines,
+  settings,
+  counts: countsProp,
   users,
   rooms,
   me,
@@ -1888,6 +1951,7 @@ export const QuestsView = memo(function QuestsView({
   now: overrideNow,
   onHistory,
   onOpenQuest,
+  onGo,
   onSuggest,
   tell,
   renderCard,
@@ -2033,6 +2097,44 @@ export const QuestsView = memo(function QuestsView({
     [guest, inRoom, suggestions],
   )
 
+  const allCounts = useMemo(() => {
+    if (countsProp) return countsProp
+    const projList = projects ?? (project ? [project] : [])
+    const roomList = rooms ?? (room ? [room] : [])
+    return counts({
+      projects: projList,
+      rooms: roomList,
+      quests: allQuests ?? quests,
+      tasks,
+      messages: messages ?? notes,
+      users: users ?? (me ? [me] : []),
+      leaders,
+      routines,
+      settings,
+      guest,
+      now: refNow,
+    })
+  }, [countsProp, projects, project, rooms, room, allQuests, quests, tasks, messages, notes, users, me, leaders, routines, settings, guest, refNow])
+
+  const scope = useMemo(() => {
+    if (inRoom && room) return allCounts.forRoom(room.id)
+    if (project) return allCounts.forProject(project.id)
+    return allCounts.all
+  }, [allCounts, inRoom, room, project])
+
+  const otherNeeds = useMemo(() => (guest ? [] : scope.otherNeeds), [guest, scope.otherNeeds])
+
+  const remainingNotes = useMemo(() => {
+    if (!otherNeeds.length) return notes
+    const unreadIds = new Set(
+      otherNeeds
+        .filter(n => n.kind === "unread" && n.key.startsWith("note:"))
+        .map(n => n.key.slice(5)),
+    )
+    if (!unreadIds.size) return notes
+    return notes.filter(m => !unreadIds.has(m.id))
+  }, [notes, otherNeeds])
+
   const allGrouped = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const doneNewest = (a: Quest, b: Quest) =>
@@ -2040,6 +2142,7 @@ export const QuestsView = memo(function QuestsView({
 
     const buckets: Record<StatusGroup, Quest[]> = { you: [], run: [], wait: [], done: [] }
     const statusById = new Map<string, Status>()
+    const groupById = new Map<string, StatusGroup>()
     for (const q of quests) {
       const p = projectById.get(q.project)
       const tMap = titleByProject.get(q.project)
@@ -2051,15 +2154,17 @@ export const QuestsView = memo(function QuestsView({
         title: tMap ? n => tMap.get(n) : undefined,
         now: overrideNow,
       })
+      const group: StatusGroup = allCounts.questGroup.get(q.id) ?? (q.state === "delivered" || q.state === "stopped" ? "done" : "wait")
       statusById.set(q.id, st)
-      buckets[st.group].push(q)
+      groupById.set(q.id, group)
+      buckets[group].push(q)
     }
     buckets.you.sort(latest)
     buckets.run.sort(latest)
     buckets.wait.sort(latest)
     buckets.done.sort(doneNewest)
-    return { buckets, statusById }
-  }, [quests, projectById, titleByProject, tasksByQuest, guest, overrideNow])
+    return { buckets, statusById, groupById }
+  }, [quests, projectById, titleByProject, tasksByQuest, guest, overrideNow, allCounts.questGroup])
 
   const telemetry = useMemo(() => {
     if (guest) return undefined
@@ -2071,9 +2176,12 @@ export const QuestsView = memo(function QuestsView({
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
       model: project ? etaModelByProject.get(project.id) : undefined,
+      agents: scope.agents,
+      routines,
+      rooms,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, refNow])
+  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, routines, rooms, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []
@@ -2241,20 +2349,23 @@ export const QuestsView = memo(function QuestsView({
     quests.length > 0,
   )
 
+  const filteredOtherNeeds = useMemo(() => {
+    if (guest || (stateFilter !== "all" && stateFilter !== "you") || leaderFilter !== "all") return []
+    if (!qNorm) return otherNeeds
+    return otherNeeds.filter(n => `${n.title} ${n.body}`.toLowerCase().includes(qNorm))
+  }, [guest, stateFilter, leaderFilter, qNorm, otherNeeds])
+
   const summaryLine = useMemo(
     () =>
       buildSummarySentence({
-        youCount: allGrouped.buckets.you.length,
-        runCount: allGrouped.buckets.run.length,
-        waitCount: allGrouped.buckets.wait.length,
-        chains: allWaitGroups,
+        youCount: guest ? scope.forOwner : scope.needsYou,
+        runCount: scope.running,
+        waitCount: scope.waiting,
         todayCount: allTodayWins.length,
         nextLive: telemetry?.nextLive,
         guest,
-        openSuggestions: openSuggestions.length,
-        limitWaits: allGrouped.buckets.wait.filter(q => openWait(q).cause === "limit").length,
       }),
-    [allGrouped.buckets, allWaitGroups, allTodayWins.length, telemetry?.nextLive, guest, openSuggestions.length],
+    [scope.forOwner, scope.needsYou, scope.running, scope.waiting, allTodayWins.length, telemetry?.nextLive, guest],
   )
 
   const handleTell = useCallback(
@@ -2289,6 +2400,7 @@ export const QuestsView = memo(function QuestsView({
         titleOf={titleOf}
         owner={owner}
         locked={!!p?.archived}
+        groupOverride={allGrouped.groupById.get(q.id)}
         full
         expandable
         defaultExpanded={q.id === chosen}
@@ -2305,7 +2417,7 @@ export const QuestsView = memo(function QuestsView({
   }
 
   // Empty board state
-  if (!quests.length && !notes.length && !openSuggestions.length) {
+  if (!quests.length && !notes.length && !otherNeeds.length && !openSuggestions.length) {
     return (
       <div className="gb-root board-quests">
         {owner && telemetry && (
@@ -2332,17 +2444,17 @@ export const QuestsView = memo(function QuestsView({
   }
 
   const youTitle = guest ? "Waits for the owner" : "Needs you"
-  const youTotal = allGrouped.buckets.you.length + openSuggestions.length
-  const totalMatches = filtered.you.length + filtered.run.length + filtered.wait.length + filtered.done.length
-  const hasMainCol = filtered.you.length > 0 || openSuggestions.length > 0 || notes.length > 0 || filtered.run.length > 0
+  const youTotal = guest ? scope.forOwner : scope.needsYou
+  const totalMatches = filtered.you.length + filteredOtherNeeds.length + filtered.run.length + filtered.wait.length + filtered.done.length
+  const hasMainCol = filtered.you.length > 0 || filteredOtherNeeds.length > 0 || openSuggestions.length > 0 || remainingNotes.length > 0 || filtered.run.length > 0
   const hasSideCol = waitGroups.length > 0 || todayWins.length > 0 || olderDone.length > 0
   const splitDesktop = hasMainCol && hasSideCol
 
   const filterTabs: { id: StateFilter; label: string; count?: number; tone?: Tone }[] = [
-    { id: "all", label: "All", count: quests.length + openSuggestions.length },
+    { id: "all", label: "All", count: quests.length + otherNeeds.length },
     { id: "you", label: guest ? "For owner" : "Needs you", count: youTotal, tone: youTotal > 0 ? "you" : undefined },
-    { id: "run", label: "Running", count: allGrouped.buckets.run.length, tone: allGrouped.buckets.run.length > 0 ? "run" : undefined },
-    { id: "wait", label: "Waiting", count: allGrouped.buckets.wait.length },
+    { id: "run", label: "Running", count: scope.running, tone: scope.running > 0 ? "run" : undefined },
+    { id: "wait", label: "Waiting", count: scope.waiting },
     { id: "done", label: "Done", count: allGrouped.buckets.done.length },
   ]
 
@@ -2508,10 +2620,10 @@ export const QuestsView = memo(function QuestsView({
         />
       ) : (
         <div className="gb-deck" data-split={splitDesktop || undefined}>
-          {/* PRIMARY COMMAND COLUMN: Needs you (+ suggestions), Running (the heart!), Open notes */}
+          {/* PRIMARY COMMAND COLUMN: Needs you, Suggestions (own section), Running, Open notes */}
           {hasMainCol && (
             <div className="gb-col-main">
-              {(filtered.you.length > 0 || (openSuggestions.length > 0 && (stateFilter === "all" || stateFilter === "you"))) && (
+              {(filtered.you.length > 0 || filteredOtherNeeds.length > 0) && (
                 <section className="gb-section" aria-label={youTitle}>
                   <div className="gb-section-head">
                     <h2
@@ -2521,23 +2633,44 @@ export const QuestsView = memo(function QuestsView({
                     >
                       <span>{youTitle}</span>
                       <span className="gb-ftab-n" data-tone="you">
-                        {filtered.you.length + (stateFilter === "all" || stateFilter === "you" ? openSuggestions.length : 0)}
+                        {filtered.you.length + filteredOtherNeeds.length}
                       </span>
                     </h2>
                   </div>
                   <div className="gb-rows">
                     {filtered.you.map(q => rowNode(q))}
-                    {(stateFilter === "all" || stateFilter === "you")
-                      && openSuggestions.map(m => (
-                        <SuggestionCardView
-                          key={m.id}
-                          m={m}
-                          project={projectById.get(m.project)}
-                          connected={connected}
-                          compact
-                          onAct={onSuggest}
-                        />
-                      ))}
+                    {filteredOtherNeeds.map(n => (
+                      <BoardNeedRow
+                        key={n.key}
+                        need={n}
+                        projectName={n.project ? projectById.get(n.project)?.name : project?.name}
+                        roomName={!inRoom && n.room ? rooms?.find(r => r.id === n.room)?.name : undefined}
+                        onGo={onGo}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {openSuggestions.length > 0 && stateFilter === "all" && !qNorm && (
+                <section className="gb-section" aria-label="Suggestions">
+                  <div className="gb-section-head">
+                    <h2 className="gb-section-title group-head" data-group="suggestions">
+                      <span>Suggestions</span>
+                      <span className="gb-ftab-n">{openSuggestions.length}</span>
+                    </h2>
+                  </div>
+                  <div className="gb-rows">
+                    {openSuggestions.map(m => (
+                      <SuggestionCardView
+                        key={m.id}
+                        m={m}
+                        project={projectById.get(m.project)}
+                        connected={connected}
+                        compact
+                        onAct={onSuggest}
+                      />
+                    ))}
                   </div>
                 </section>
               )}
@@ -2556,9 +2689,9 @@ export const QuestsView = memo(function QuestsView({
                 </section>
               )}
 
-              {notes.length > 0 && stateFilter === "all" && !qNorm && (
+              {remainingNotes.length > 0 && stateFilter === "all" && !qNorm && (
                 <OpenNotesSection
-                  notes={notes}
+                  notes={remainingNotes}
                   inRoom={inRoom}
                   projects={projects ?? (project ? [project] : undefined)}
                   rooms={rooms ?? (room ? [room] : undefined)}
@@ -2707,19 +2840,32 @@ export const QuestsView = memo(function QuestsView({
 // 10. BOARD SHELL (Drop-in replacement for src/web/board.tsx's Board)
 // ==========================================================================
 
+export type BoardProps = {
+  project?: Project
+  room?: Room
+  view: string
+  quest: string
+  live?: State
+  tasks?: Task[]
+  now?: number
+  onGo?: (to: string) => void
+}
+
 export function Board({
   project,
   room,
   view,
   quest,
-}: {
-  project?: Project
-  room?: Room
-  view: string
-  quest: string
-}) {
-  const live = useLive()
-  const allTasks = useAllTasks()
+  live: propLive,
+  tasks: propTasks,
+  now: propNow,
+  onGo,
+}: BoardProps) {
+  const liveStore = useLive()
+  const allTasksStore = useAllTasks()
+  const live = propLive ?? liveStore
+  const allTasks = propTasks ?? allTasksStore
+  const nav = onGo ?? go
   const guest = live.me?.role === "guest"
   const archived = !!(room ? room.archived : project?.archived)
   const tab = !guest && project && !room && BOARD_TABS.some(t => t.id === view) ? view : "board"
@@ -2727,12 +2873,25 @@ export function Board({
   const roomId = room?.id
   const projectId = project?.id
 
+  const archivedProjects = useMemo(
+    () => new Set(live.project.filter(p => p.archived).map(p => p.id)),
+    [live.project],
+  )
+
+  const allCounts = liveCounts(live, allTasks, propNow)
+
   const notes = useMemo(
     () =>
       live.message
-        .filter(m => m.from === "you" && m.note === "open" && !m.wake && (roomId ? m.room === roomId : m.project === projectId))
+        .filter(m =>
+          m.from === "you"
+          && m.note === "open"
+          && !m.wake
+          && !archivedProjects.has(m.project)
+          && (roomId ? m.room === roomId : m.project === projectId),
+        )
         .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
-    [live.message, roomId, projectId],
+    [live.message, archivedProjects, roomId, projectId],
   )
 
   const suggestions = useMemo(
@@ -2746,8 +2905,13 @@ export function Board({
   )
 
   const boardQuests = useMemo(
-    () => live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId)),
-    [live.quest, roomId, projectId],
+    () =>
+      live.quest.filter(q =>
+        roomId
+          ? q.room === roomId && !archivedProjects.has(q.project)
+          : q.project === projectId,
+      ),
+    [live.quest, archivedProjects, roomId, projectId],
   )
 
   const boardLeaders = useMemo(
@@ -2764,7 +2928,7 @@ export function Board({
           className="back"
           aria-label={room ? "Back to the room" : "Back to the map"}
           icon={<Glyph name="back" size={16} />}
-          onClick={() => go(base)}
+          onClick={() => nav(base)}
         >
           {room ? "Room" : "Map"}
         </Button>
@@ -2780,7 +2944,7 @@ export function Board({
             <Tabs
               items={BOARD_TABS}
               value={tab}
-              onChange={id => go(`${base}/${id}`)}
+              onChange={id => nav(`${base}/${id}`)}
               label="Board sections"
             />
           </div>
@@ -2818,7 +2982,11 @@ export function Board({
           projects={live.project}
           servers={live.server}
           notes={notes}
+          messages={live.message}
           suggestions={suggestions}
+          routines={live.routine}
+          settings={live.settings[0]}
+          counts={allCounts}
           users={live.user}
           rooms={live.room}
           me={live.me}
@@ -2828,8 +2996,10 @@ export function Board({
           room={room}
           project={project}
           connected={live.state === "open"}
-          onHistory={project ? () => go(`w/${project.id}/history`) : undefined}
-          onOpenQuest={q => go(questPath(q, room))}
+          now={propNow}
+          onGo={nav}
+          onHistory={project ? () => nav(`w/${project.id}/history`) : undefined}
+          onOpenQuest={q => nav(questPath(q, room))}
         />}
       </div>
 
@@ -2838,3 +3008,5 @@ export function Board({
     </div>
   )
 }
+
+export const BoardView = Board

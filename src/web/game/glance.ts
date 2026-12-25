@@ -11,15 +11,21 @@ import type {
   Finding,
   Happened,
   Leader,
+  Message,
   Project,
   Quest,
   QuestState,
+  Room,
+  Routine,
   Run,
   Server,
+  Settings,
   StuckCause,
   Task,
+  User,
   WaitCause,
 } from "../../types.ts"
+import { counts, formatCountLine, type ScopeCounts } from "../counts.ts"
 import type {
   Doing,
   Eta,
@@ -66,8 +72,14 @@ export type QuestGlanceCtx = {
 export type GodGlanceCtx = {
   quests: readonly Quest[]
   tasks: readonly Task[]
+  projects?: readonly Project[]
+  rooms?: readonly Room[]
+  messages?: readonly Message[]
+  users?: readonly User[]
   leaders?: readonly Leader[]
   servers?: readonly Server[]
+  routines?: readonly Routine[]
+  settings?: Settings
   now?: number
   guest?: boolean
 }
@@ -2771,11 +2783,22 @@ export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
 
 // --- GodGlance ---
 
+const EMPTY_ROOMS: readonly Room[] = []
+const EMPTY_MESSAGES: readonly Message[] = []
+const EMPTY_USERS: readonly User[] = []
+const EMPTY_ROUTINES: readonly Routine[] = []
+
 type GodCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
+  projects: readonly Project[] | undefined
+  rooms: readonly Room[]
+  messages: readonly Message[]
+  users: readonly User[]
   leaders: readonly Leader[]
   servers: readonly Server[]
+  routines: readonly Routine[]
+  settings: Settings | undefined
   guest: boolean
   bucket: number
   value: GodGlance
@@ -2784,26 +2807,13 @@ const godCache = new WeakMap<Project, GodCacheEntry>()
 
 function buildGodLine(
   project: Project,
-  youCount: number,
-  runCount: number,
-  waitCount: number,
+  scope: ScopeCounts,
   deliveredCount: number,
   guest: boolean,
 ): string {
   if (project.archived) return "This workspace is archived."
-  const parts: string[] = []
-  if (runCount > 0) parts.push(`${plural(runCount, "quest")} ${runCount === 1 ? "is" : "are"} running`)
-  if (youCount > 0) {
-    const label = guest
-      ? `${youCount} ${youCount === 1 ? "waits" : "wait"} for the owner`
-      : `${youCount} ${youCount === 1 ? "needs" : "need"} you`
-    parts.push(label)
-  }
-  if (waitCount > 0) parts.push(`${waitCount} ${waitCount === 1 ? "is" : "are"} waiting`)
-  if (parts.length) {
-    const raw = `${parts.join(", ")}.`
-    return raw[0]!.toUpperCase() + raw.slice(1)
-  }
+  const summary = formatCountLine(scope, { guest })
+  if (summary) return summary
   if (deliveredCount > 0) return `All quiet. ${plural(deliveredCount, "quest")} delivered.`
   return "All quiet. No quests yet."
 }
@@ -2814,6 +2824,11 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const guest = !!ctx.guest
   const leaders = ctx.leaders ?? []
   const servers = ctx.servers ?? []
+  const rooms = ctx.rooms ?? EMPTY_ROOMS
+  const messages = ctx.messages ?? EMPTY_MESSAGES
+  const users = ctx.users ?? EMPTY_USERS
+  const routines = ctx.routines ?? EMPTY_ROUTINES
+  const settings = ctx.settings
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
   const hit = godCache.get(project)
@@ -2821,13 +2836,34 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     hit
     && hit.guest === guest
     && hit.bucket === bucket
+    && hit.settings === settings
+    && (hit.projects === ctx.projects || (!!hit.projects && !!ctx.projects && sameArray(hit.projects, ctx.projects)))
     && sameArray(hit.quests, ctx.quests)
     && sameArray(hit.tasks, ctx.tasks)
+    && sameArray(hit.rooms, rooms)
+    && sameArray(hit.messages, messages)
+    && sameArray(hit.users, users)
     && sameArray(hit.leaders, leaders)
     && sameArray(hit.servers, servers)
+    && sameArray(hit.routines, routines)
   ) {
     return hit.value
   }
+
+  const allCounts = counts({
+    projects: ctx.projects ?? [project],
+    rooms,
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    messages,
+    users,
+    leaders,
+    routines,
+    settings,
+    guest,
+    now,
+  })
+  const scope = allCounts.forProject(project.id)
 
   const pQuests: Quest[] = []
   const questByN = new Map<number, Quest>()
@@ -2867,7 +2903,6 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const waiting: QuestGlance[] = []
   const lately: QuestGlance[] = []
 
-  let activeAgents = project.god && !project.god.ended ? 1 : 0
   let deliveredCount = 0
 
   for (let i = 0; i < pQuests.length; i++) {
@@ -2875,26 +2910,31 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const g = questGlanceInternal(q, qTasks, project, leader, questByN, tasksByQuest, model, slots, now, guest)
-    for (let j = 0; j < g.now.length; j++) if (g.now[j]!.kind !== "ichor") activeAgents++
+    const group = allCounts.questGroup.get(q.id)
 
-    if (q.state === "delivered" || q.state === "stopped") {
+    if (q.state === "delivered" || q.state === "stopped" || group === "done") {
       if (q.state === "delivered") deliveredCount++
       lately.push(g)
-    } else if (g.you || (guest && (q.state === "asking" || q.state === "push?" || q.state === "stuck"))) {
+    } else if (group === "you") {
       you.push(g)
-    } else if (g.tone === "run") {
+    } else if (group === "run") {
       running.push(g)
     } else {
       waiting.push(g)
     }
   }
 
+  const youCount = guest ? scope.forOwner : scope.needsYou
+  const runCount = scope.running
+  const waitCount = scope.waiting
+  const activeAgents = scope.agentsCount
+
   let tone: Tone
   if (project.archived) tone = "calm"
   else if (you.some(g => g.tone === "bad")) tone = "bad"
-  else if (you.length > 0) tone = "you"
-  else if (running.length > 0) tone = "run"
-  else if (waiting.length > 0) tone = "wait"
+  else if (youCount > 0) tone = "you"
+  else if (runCount > 0) tone = "run"
+  else if (waitCount > 0) tone = "wait"
   else if (deliveredCount > 0) tone = "done"
   else tone = "calm"
 
@@ -2905,15 +2945,17 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
       name: "Open",
       value: String(openTotal),
       tip: `${plural(openTotal, "open quest")} in ${project.name}.`,
-      ...(openTotal > 0 && { tone: you.length ? "you" : "run" }),
+      ...(openTotal > 0 && { tone: youCount ? "you" : runCount ? "run" : "wait" }),
     },
-    {
-      key: "agents",
-      name: "Agents",
-      value: String(activeAgents),
-      tip: `${plural(activeAgents, "agent")} working in ${project.name} right now.`,
-      ...(activeAgents > 0 && { tone: "run" }),
-    },
+    ...(!guest
+      ? [{
+          key: "agents",
+          name: "Agents",
+          value: String(activeAgents),
+          tip: `${plural(activeAgents, "agent")} working in ${project.name} right now.`,
+          ...(activeAgents > 0 && { tone: "run" as Tone }),
+        }]
+      : []),
     {
       key: "delivered",
       name: "Delivered",
@@ -2955,7 +2997,7 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     id: project.id,
     name: project.name,
     tone,
-    line: buildGodLine(project, you.length, running.length, waiting.length, deliveredCount, guest),
+    line: buildGodLine(project, scope, deliveredCount, guest),
     you,
     running,
     waiting,
@@ -2963,7 +3005,21 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     stats,
   }
 
-  godCache.set(project, { quests: ctx.quests, tasks: ctx.tasks, leaders, servers, guest, bucket, value })
+  godCache.set(project, {
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    projects: ctx.projects,
+    rooms,
+    messages,
+    users,
+    leaders,
+    servers,
+    routines,
+    settings,
+    guest,
+    bucket,
+    value,
+  })
   return value
 }
 
