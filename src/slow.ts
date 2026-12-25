@@ -306,16 +306,19 @@ type Streak = {
   hits: { at: number; cause: SilentCause; why: string }[]
 }
 
+export const endedStepKey = (step: EndedStep, n?: number) => (n === undefined ? step : `${step}:${n}`)
+
 /**
  * Steps where an agent ended twice in a row with cause 'answer' or 'server'
- * since that step's last real result or since resumed/stopped.
+ * since that step's last real result or since resumed/stopped (or a God restart of that step).
  */
 export function endedTwice(quest: Quest, _tasks: readonly Task[] = []): EndedTwiceCase[] {
   const streaks = new Map<string, Streak>()
-  const stepKey = (step: EndedStep, n?: number) => (n === undefined ? step : `${step}:${n}`)
-  const reset = (step: EndedStep, n?: number) => { streaks.delete(stepKey(step, n)) }
+  const resetAt = quest.twiceReset
+  const reset = (step: EndedStep, n?: number) => { streaks.delete(endedStepKey(step, n)) }
   const push = (step: EndedStep, n: number | undefined, at: number, cause: SilentCause, why: string) => {
-    const k = stepKey(step, n)
+    const k = endedStepKey(step, n)
+    if (resetAt && resetAt[k] !== undefined && at <= resetAt[k]!) return
     let cur = streaks.get(k)
     if (!cur) {
       cur = { step, ...(n !== undefined && { n }), hits: [] }
@@ -400,6 +403,41 @@ export function endedTwice(quest: Quest, _tasks: readonly Task[] = []): EndedTwi
 /** True when a silent-end case should hold the next automatic retry until the God decides or 10 minutes pass. */
 export function held(c: EndedTwiceCase, now = Date.now()): boolean {
   return c.causes[1] === "answer" && c.step !== "check" && now - c.at < slowTiming.holdMs
+}
+
+/**
+ * True when an ended-twice case currently holds its step, worked out purely from stored data:
+ * - While the God's question for this key is still open, or a stored `smaller` decision for this key
+ *   waits for other running tasks, it stays held even after 10 minutes.
+ * - Otherwise it is held iff `held(c, now)` is true and the God has not decided this key yet
+ *   (not in `quest.looked`, or still active in `quest.help.case` with this key).
+ */
+export function isCaseHeld(
+  quest: Pick<Quest, "help" | "looked">,
+  c: EndedTwiceCase,
+  now = Date.now(),
+): boolean {
+  if (c.causes[1] !== "answer" || c.step === "check") return false
+  const active = quest.help?.case?.what === "twice" && quest.help.case.key === c.key
+  if (active && (quest.help?.state === "asked" || quest.help?.pending?.do === "smaller")) return true
+  if (!held(c, now)) return false
+  if (active) return true
+  return !(quest.looked ?? []).includes(c.key)
+}
+
+/** Returns the ended-twice case currently holding `(step, n)` on `quest`, if any. */
+export function heldStep(
+  quest: Quest,
+  step: EndedStep,
+  n?: number,
+  now = Date.now(),
+): EndedTwiceCase | undefined {
+  if (!OPEN_STATES.has(quest.state)) return undefined
+  for (const c of endedTwice(quest)) {
+    if (c.step !== step || c.n !== n) continue
+    if (isCaseHeld(quest, c, now)) return c
+  }
+  return undefined
 }
 
 function fmtMinutes(ms: number): string {

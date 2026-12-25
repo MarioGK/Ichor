@@ -34,8 +34,11 @@ const {
   OWNER_ENDED_TWICE,
   OWNER_SLOW_FIXED,
   OWNER_SLOW_USUAL,
+  endedStepKey,
   endedTwice,
   held,
+  heldStep,
+  isCaseHeld,
   limitOf,
   limitWords,
   ownerSlowLine,
@@ -492,6 +495,115 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
     need(!held(cCheck, cCheck.at + 1 * MIN), "held must be false for check even when cause is answer")
     const taskAnswer = { ...cTask, causes: ["server", "answer"] as ["server", "answer"] }
     need(held(taskAnswer, taskAnswer.at + 9 * MIN), "held must be true for task when second end is answer < 10m")
+
+    // 6b. Pure stored-data hold (isCaseHeld / heldStep): without decision, with decision, with open question, after 10m, and twiceReset.
+    const twiceEvents: Happened[] = [
+      { at: T0 + 1 * MIN, what: "again", n: 1, cause: "answer", why: "It ended without a result." },
+      { at: T0 + 2 * MIN, what: "again", n: 1, cause: "answer", why: "It ended without a result." },
+    ]
+    const qNoDecision = mkQuest("q-hold-raw", { state: "working", events: twiceEvents })
+    const cNoDecision = endedTwice(qNoDecision)[0]!
+    need(cNoDecision.key === `task:1:${T0 + 1 * MIN}`, `Unexpected twice key: ${cNoDecision.key}`)
+
+    // Without a decision (not yet in looked): held < 10m, released at >= 10m.
+    need(isCaseHeld(qNoDecision, cNoDecision, cNoDecision.at + 5 * MIN), "Unseen key must be held before 10m")
+    need(heldStep(qNoDecision, "task", 1, cNoDecision.at + 5 * MIN)?.key === cNoDecision.key, "heldStep must find unseen held task")
+    need(!isCaseHeld(qNoDecision, cNoDecision, cNoDecision.at + 10 * MIN), "Unseen key must not be held after 10m")
+    need(heldStep(qNoDecision, "task", 1, cNoDecision.at + 10 * MIN) === undefined, "heldStep must release after 10m")
+
+    // While God is looking (key in looked AND active help.case): held < 10m, released at >= 10m.
+    const twiceCase = {
+      what: "twice" as const,
+      key: cNoDecision.key,
+      step: "task" as const,
+      n: 1,
+      since: cNoDecision.at,
+      line: "stopped twice without a result (answer, answer)",
+      reasons: cNoDecision.reasons,
+      causes: cNoDecision.causes,
+    }
+    const qLooking = mkQuest("q-hold-look", {
+      state: "working",
+      events: twiceEvents,
+      looked: [cNoDecision.key],
+      help: { state: "looking", n: 1, reasons: [], total: 0, case: twiceCase },
+    })
+    need(isCaseHeld(qLooking, cNoDecision, cNoDecision.at + 5 * MIN), "Active looking case must stay held before 10m")
+    need(!isCaseHeld(qLooking, cNoDecision, cNoDecision.at + 10 * MIN), "Active looking case must release at 10m")
+
+    // With a decision (key in looked, help.case cleared): NOT held even right away.
+    const qDecided = mkQuest("q-hold-decided", {
+      state: "working",
+      events: twiceEvents,
+      looked: [cNoDecision.key],
+      help: { state: "looking", n: 1, reasons: [], total: 0 },
+    })
+    need(!isCaseHeld(qDecided, cNoDecision, cNoDecision.at + 1 * MIN), "Decided key must not be held")
+    need(heldStep(qDecided, "task", 1, cNoDecision.at + 1 * MIN) === undefined, "heldStep must be undefined after decision")
+
+    // With an open question for this key: stays held BEFORE 10m AND AFTER 10m!
+    const qOpenQuestion = mkQuest("q-hold-asked", {
+      state: "working",
+      events: twiceEvents,
+      looked: [cNoDecision.key],
+      help: { state: "asked", n: 1, reasons: [], total: 0, question: "Try with smaller scope? Yes or no.", case: twiceCase },
+    })
+    need(isCaseHeld(qOpenQuestion, cNoDecision, cNoDecision.at + 5 * MIN), "Open question must stay held before 10m")
+    need(isCaseHeld(qOpenQuestion, cNoDecision, cNoDecision.at + 60 * MIN), "Open question must stay held even after 10m")
+    need(heldStep(qOpenQuestion, "task", 1, cNoDecision.at + 60 * MIN)?.key === cNoDecision.key, "heldStep must keep open question held after 10m")
+
+    // With pending 'smaller' waiting for other tasks: stays held even after 10m.
+    const qPendingSmaller = mkQuest("q-hold-smaller", {
+      state: "working",
+      events: twiceEvents,
+      looked: [cNoDecision.key],
+      help: {
+        state: "looking",
+        n: 1,
+        reasons: [],
+        total: 0,
+        case: twiceCase,
+        pending: { n: 1, do: "smaller", text: "Split task 1" },
+      },
+    })
+    need(isCaseHeld(qPendingSmaller, cNoDecision, cNoDecision.at + 60 * MIN), "Pending smaller must stay held until other tasks finish")
+
+    // Non-held cases (server cause, check step) are never held by isCaseHeld.
+    need(!isCaseHeld(qNoDecision, cLeader, cLeader.at + 1 * MIN), "server second end must not be held by isCaseHeld")
+    need(!isCaseHeld(qNoDecision, cCheck, cCheck.at + 1 * MIN), "check step must not be held by isCaseHeld")
+
+    // twiceReset resets ONLY that step's streak without 'resumed'; two new ends form a new case with a new key.
+    const multiEvents: Happened[] = [
+      { at: T0 + 1 * MIN, what: "again", n: 1, cause: "answer", why: "e1" },
+      { at: T0 + 1 * MIN, what: "again", n: 2, cause: "answer", why: "t2-e1" },
+      { at: T0 + 2 * MIN, what: "again", n: 1, cause: "answer", why: "e2" },
+    ]
+    const qResetOne = mkQuest("q-twice-reset", {
+      state: "working",
+      events: multiEvents,
+      twiceReset: { [endedStepKey("task", 1)]: T0 + 2 * MIN },
+    })
+    need(endedTwice(qResetOne).length === 0, "twiceReset for task:1 must clear task 1 streak")
+    const qResetTask2Second = mkQuest("q-twice-reset-2", {
+      state: "working",
+      events: [...multiEvents, { at: T0 + 3 * MIN, what: "again", n: 2, cause: "answer", why: "t2-e2" }],
+      twiceReset: { [endedStepKey("task", 1)]: T0 + 2 * MIN },
+    })
+    const afterT2 = endedTwice(qResetTask2Second)
+    need(afterT2.length === 1 && afterT2[0]!.step === "task" && afterT2[0]!.n === 2,
+      `Resetting task:1 must leave task:2 streak intact: ${JSON.stringify(afterT2)}`)
+    const qResetNewPair = mkQuest("q-twice-reset-new", {
+      state: "working",
+      events: [
+        ...multiEvents,
+        { at: T0 + 4 * MIN, what: "again", n: 1, cause: "answer", why: "e3" },
+        { at: T0 + 5 * MIN, what: "again", n: 1, cause: "answer", why: "e4" },
+      ],
+      twiceReset: { [endedStepKey("task", 1)]: T0 + 2 * MIN },
+    })
+    const newPair = endedTwice(qResetNewPair).find(x => x.step === "task" && x.n === 1)
+    need(!!newPair && newPair.key === `task:1:${T0 + 4 * MIN}` && newPair.reasons[0] === "e3" && newPair.reasons[1] === "e4",
+      `Two new ends after twiceReset must form a new case with a new key: ${JSON.stringify(newPair)}`)
   }
 
   // 7. limitWords & owner sentences (no digits in any owner sentence).
@@ -930,6 +1042,182 @@ esac
     })
     need(!stuck.applyWakeAnswer(proj, wnLim, { fix: { do: "wait" }, reply: "wait" }).ok, "mustAsk must reject non-ask actions")
     need(stuck.applyWakeAnswer(proj, wnLim, { fix: { do: "ask", text: "Keep waiting for the Angel? Yes or no." }, reply: "Keep waiting?" }).ok, "mustAsk must accept ask")
+
+    // 11. Ended-twice case: owner sentence, guest isolation, now.md, applyWakeAnswer (wait, repair, smaller, model, fallbackAsk, mustAsk, moved-on).
+    {
+      const qTwiceLook = store.save("quest", mkQuest("q-twice-look", {
+        n: 46,
+        project: proj.id,
+        room: room.id,
+        state: "working",
+        events: [
+          { at: T0 + 1 * MIN, what: "again", n: 1, cause: "answer", why: "First missing JSON" },
+          { at: T0 + 2 * MIN, what: "again", n: 1, cause: "answer", why: "Second missing JSON" },
+        ],
+        looked: [`task:1:${T0 + 1 * MIN}`],
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: {
+            what: "twice",
+            key: `task:1:${T0 + 1 * MIN}`,
+            step: "task",
+            n: 1,
+            since: T0 + 2 * MIN,
+            line: "stopped twice without a result (answer, answer)",
+            reasons: ["First missing JSON", "Second missing JSON"],
+            causes: ["answer", "answer"],
+          },
+        },
+      }))
+      store.save("task", mkTask("t-twice-look-1", qTwiceLook.id, 1, {
+        state: "stuck",
+        tries: 2,
+        run: mkRun("thr-tw-1", T0 + 1 * MIN, T0 + 2 * MIN, { branch: "ichor/q46-1-abc" }),
+      }))
+
+      // Owner sees OWNER_ENDED_TWICE, nothing to do, 0 needs; guest sees nothing.
+      const stTw = status.say(qTwiceLook, [store.get("task", "t-twice-look-1")!])
+      need(stTw.now === OWNER_ENDED_TWICE && !stTw.needs && stTw.group === "run" && stTw.you === "You have nothing to do." && !stTw.act,
+        `Twice looking status mismatch: ${JSON.stringify(stTw)}`)
+      const glTw = glance.questGlance(qTwiceLook, { tasks: [store.get("task", "t-twice-look-1")!], project: proj, now: T0 + 3 * MIN })
+      need(glTw.why === OWNER_ENDED_TWICE && glTw.tone === "run" && !glTw.you,
+        `Twice looking glance mismatch: ${JSON.stringify({ why: glTw.why, tone: glTw.tone, you: glTw.you })}`)
+      need(!needs.needsYou(qTwiceLook), "needsYou must be false while looking into ended-twice")
+      need(status.say(qTwiceLook, [], { guest: true }).now !== OWNER_ENDED_TWICE, "Guest must not see ended-twice sentence")
+      need(!glance.questGlance(qTwiceLook, { tasks: [], project: proj, now: T0 + 3 * MIN, guest: true }).why, "Guest glance must hide twice case")
+
+      // Switch off -> nothing held.
+      const prevSlowHelp = stuck.slowHelp.on
+      stuck.slowHelp.on = false
+      need(!stuck.stepIsHeld(qTwiceLook, "task", 1, T0 + 3 * MIN), "With switch off, stepIsHeld must be false")
+      stuck.slowHelp.on = true
+      need(stuck.stepIsHeld(qTwiceLook, "task", 1, T0 + 3 * MIN), "With switch on, stepIsHeld must be true")
+      stuck.slowHelp.on = prevSlowHelp
+
+      // Wake note & buildWakeFiles for twice task: offers smaller, now.md gives step + reasons + causes.
+      const wnTw = store.save("message", {
+        id: stuck.wakeNoteId(qTwiceLook.id, 1),
+        project: proj.id,
+        from: "you",
+        text: "twice",
+        at: T0 + 2 * MIN,
+        note: "open",
+        wake: { quest: qTwiceLook.id, n: 1 },
+      })
+      const fmtTw = stuck.formatWakeNote(wnTw, "/tmp/tw-dir")
+      need(fmtTw.split("\n").length === 2 && fmtTw.includes("stopped twice") && fmtTw.includes("smaller") && !fmtTw.includes("First missing JSON"),
+        `Twice task wake note mismatch: ${fmtTw}`)
+      const twFiles = await stuck.buildWakeFiles(proj, qTwiceLook, wnTw.id, { skipRemote: true })
+      const twNow = twFiles.find(f => f.rel === "now.md")?.content ?? ""
+      need(twNow.includes("task 1") && twNow.includes("First missing JSON") && twNow.includes("Second missing JSON") && twNow.includes("Cause: answer"),
+        `Twice now.md must include step, reasons and causes:\n${twNow}`)
+
+      // Repair on twice task resets tries to 0, parks pushed branch, adds OVERRIDE_LINE, sets twiceReset, bumps reasons/total.
+      const rRepTask = stuck.applyWakeAnswer(proj, wnTw, {
+        fix: { do: "repair", text: "End with one JSON block." },
+        reply: "Task 1 ended twice without JSON.\nRestarting from its branch.",
+      })
+      need(rRepTask.ok, `Twice task repair should succeed: ${JSON.stringify(rRepTask)}`)
+      const tRepAfter = store.get("task", "t-twice-look-1") as import("../../src/quests.ts").KeptTask
+      const qRepAfter = store.get("quest", qTwiceLook.id)!
+      need(tRepAfter.state === "waiting" && tRepAfter.tries === 0 && tRepAfter.parked?.branch === "ichor/q46-1-abc"
+        && tRepAfter.brief.includes(stuck.OVERRIDE_LINE) && tRepAfter.brief.includes("End with one JSON block."),
+        `Twice task repair must reset task via shared reset: ${JSON.stringify(tRepAfter)}`)
+      need(!qRepAfter.help?.case && qRepAfter.help?.total === 1
+        && qRepAfter.twiceReset?.[endedStepKey("task", 1)] === T0 + 2 * MIN,
+        `Twice task repair must clear case, bump total, and set twiceReset: ${JSON.stringify({ help: qRepAfter.help, twiceReset: qRepAfter.twiceReset })}`)
+      need(endedTwice(qRepAfter).length === 0, "twiceReset must clear endedTwice streak without resumed event")
+
+      // Leader twice case: smaller rejected, Angel/Leader wake note omits smaller, fallbackAsk posts 1 non-asking line.
+      const qTwiceLeader = store.save("quest", mkQuest("q-twice-leader", {
+        n: 47,
+        project: proj.id,
+        state: "planning",
+        tries: 2,
+        events: [
+          { at: T0 + 1 * MIN, what: "lost", who: "leader", cause: "answer", why: "Empty leader 1" },
+          { at: T0 + 2 * MIN, what: "lost", who: "leader", cause: "answer", why: "Empty leader 2" },
+        ],
+        looked: [`leader:${T0 + 1 * MIN}`],
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: {
+            what: "twice",
+            key: `leader:${T0 + 1 * MIN}`,
+            step: "leader",
+            since: T0 + 2 * MIN,
+            line: "stopped twice without a result (answer, answer)",
+            reasons: ["Empty leader 1", "Empty leader 2"],
+            causes: ["answer", "answer"],
+          },
+        },
+      }))
+      const wnLead = store.save("message", {
+        id: stuck.wakeNoteId(qTwiceLeader.id, 1),
+        project: proj.id,
+        from: "you",
+        text: "lead",
+        at: T0 + 2 * MIN,
+        note: "open",
+        wake: { quest: qTwiceLeader.id, n: 1 },
+      })
+      need(!stuck.formatWakeNote(wnLead, "/tmp/ld").includes("smaller"), "Leader twice wake note must not offer smaller")
+      need(!stuck.applyWakeAnswer(proj, wnLead, { fix: { do: "smaller", text: "split" }, reply: "r" }).ok,
+        "smaller must be rejected for leader twice case")
+      stuck.fallbackAsk(qTwiceLeader.id, 1)
+      const qLeadAfter = store.get("quest", qTwiceLeader.id)!
+      const leadMissMsg = store.get("message", stuck.fixChatId(qTwiceLeader.id, 1))
+      need(!qLeadAfter.help?.case && !qLeadAfter.help?.question && qLeadAfter.help?.state !== "asked",
+        `After last miss on twice case, no question may be asked: ${JSON.stringify(qLeadAfter.help)}`)
+      need(!!leadMissMsg && !leadMissMsg.asks && !leadMissMsg.text.includes("\n") && /could not find out why the agent stopped/i.test(leadMissMsg.text),
+        `After last miss on twice case, one non-asking line must be posted: ${JSON.stringify(leadMissMsg)}`)
+      need(heldStep(qLeadAfter, "leader", undefined, T0 + 3 * MIN) === undefined, "Hold must end after last miss")
+
+      // Non-held check case that already moved on: applyWakeAnswer closes note, drops case, writes no chat line.
+      const qCheckMoved = store.save("quest", mkQuest("q-twice-check-moved", {
+        n: 48,
+        project: proj.id,
+        state: "judging",
+        looked: [`check:1:${T0 + 1 * MIN}`],
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: {
+            what: "twice",
+            key: `check:1:${T0 + 1 * MIN}`,
+            step: "check",
+            n: 1,
+            since: T0 + 2 * MIN,
+            line: "stopped twice without a result (answer, answer)",
+            reasons: ["No JSON", "No JSON"],
+            causes: ["answer", "answer"],
+          },
+        },
+      }))
+      const wnChk = store.save("message", {
+        id: stuck.wakeNoteId(qCheckMoved.id, 1),
+        project: proj.id,
+        from: "you",
+        text: "chk",
+        at: T0 + 2 * MIN,
+        note: "open",
+        wake: { quest: qCheckMoved.id, n: 1 },
+      })
+      need(stuck.isWakeActive(wnChk), "Non-held check wake note must stay active so God is woken once")
+      const rMoved = stuck.applyWakeAnswer(proj, wnChk, { fix: { do: "repair", text: "retry check" }, reply: "Retrying check." })
+      need(rMoved.ok, "applyWakeAnswer on moved-on check must return ok")
+      need(store.get("message", wnChk.id)?.note === "done", "Moved-on wake note must be closed")
+      need(!store.get("quest", qCheckMoved.id)?.help?.case, "Moved-on case must be cleared")
+      need(!store.get("message", stuck.fixChatId(qCheckMoved.id, 1)), "Moved-on step must do nothing and post no chat line")
+    }
   }
 
   console.log("All slowness, silent-end, and signs-of-life checks passed.")

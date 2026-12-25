@@ -350,11 +350,17 @@ export type QuestHelpCase = {
   /** limitWords() for a slow step, or summary line for ended-twice. */
   line: string
   fromHistory?: boolean
+  /** Reasons of both ends for an ended-twice case. */
+  reasons?: [string, string]
+  /** Causes of both ends for an ended-twice case. */
+  causes?: ["answer" | "server", "answer" | "server"]
+  /** Last ended run for an ended-twice case, so said/ has its last words even after leader/judge is cleared. */
+  run?: Run
 }
 
 export type QuestHelpPending = {
   n: number
-  do: "repair" | "model" | "owner"
+  do: "repair" | "model" | "owner" | "smaller"
   text: string
   tier?: Tier
   model?: string
@@ -446,6 +452,8 @@ export type Quest = {
   help?: QuestHelp
   /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
   looked?: string[]
+  /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
+  twiceReset?: Record<string, number>
   /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
   godNote?: QuestGodNote
   /** The God's words for the next Leader when replanning smaller. */

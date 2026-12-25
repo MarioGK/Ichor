@@ -873,7 +873,9 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   if (hCase && q.help!.state === "asked") {
     return {
       now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
-      next: "Work goes on while it waits for your answer.",
+      next: hCase.what === "twice"
+        ? "It waits for your answer before going on."
+        : "Work goes on while it waits for your answer.",
       you: "Answer in chat.",
       needs: true,
       group: "you",

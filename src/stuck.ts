@@ -7,10 +7,10 @@ import { git } from "./git.ts"
 import { inferCause } from "./history.ts"
 import { alike } from "./leaders.ts"
 import { allow, allowedFor } from "./models.ts"
-import { act, clean, post, reopenQuest, tasksOf, type Kept, type KeptTask } from "./quests.ts"
+import { act, clean, post, reopenQuest, resetTaskForRetry, tasksOf, type Kept, type KeptTask } from "./quests.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
-import { limitWords, quietFor, readLife, slowSteps, slowTiming, usualOf, type Life, type SlowKind, type UsualSample } from "./slow.ts"
+import { endedStepKey, endedTwice, heldStep, limitWords, quietFor, readLife, slowSteps, slowTiming, usualOf, type EndedStep, type Life, type SlowKind, type UsualSample } from "./slow.ts"
 import { inferStuckCause, openWait } from "./status.ts"
 import { all, get, save } from "./store.ts"
 import { ichorWorkspace } from "./suggest.ts"
@@ -290,11 +290,75 @@ function runForCase(q: Quest, c: QuestHelpCase): Run | undefined {
   return undefined
 }
 
+/** True when `(step, n)` on `q` is held for an ended-twice case (always false when `slowHelp.on` is off). */
+export function stepIsHeld(q: Quest, step: EndedStep, n?: number, now = Date.now()): boolean {
+  if (!slowHelp.on) return false
+  return !!heldStep(q, step, n, now)
+}
+
+export const twiceStepKey = endedStepKey
+
+/** Timestamp to store in `quest.twiceReset[stepKey]` so all ends up to this restart are cleared without `resumed`. */
+export function twiceResetMark(q: Quest, step: EndedStep, n: number | undefined, fallbackAt: number): number {
+  let best = fallbackAt
+  for (const e of q.events ?? []) {
+    if (e.what !== "lost" && e.what !== "again") continue
+    const matches =
+      step === "leader" ? e.who === "leader"
+      : step === "judge" ? e.who === "judge"
+      : step === "check" ? e.who === "check" && e.n === n
+      : (e.what === "lost" ? e.who === "task" && e.n === n : !e.who && e.n === n)
+    if (matches && e.at > best) best = e.at
+  }
+  return best
+}
+
+function endedRunForStep(q: Quest, tasks: readonly Task[], step: EndedStep, n?: number): Run | undefined {
+  if (step === "task" && n !== undefined) return tasks.find(t => t.n === n)?.run
+  if (step === "check" && n !== undefined) return tasks.find(t => t.n === n)?.check
+  if (step === "leader") return q.leader
+  if (step === "judge") return q.judge ?? q.short?.by
+  return undefined
+}
+
+function endedRunForCase(q: Quest, tasks: readonly Task[], c: QuestHelpCase): Run | undefined {
+  if (c.run) return c.run
+  if (c.step === "leader" || c.step === "judge" || c.step === "task" || c.step === "check") {
+    return endedRunForStep(q, tasks, c.step, c.n)
+  }
+  return undefined
+}
+
+function hasTwiceStepMovedOn(q: Quest, c: QuestHelpCase): boolean {
+  if (!OPEN_CASE_STATES.has(q.state)) return true
+  if (get("project", q.project)?.archived) return true
+  if (c.step === "leader") return q.state !== "planning" || !!q.leader
+  if (c.step === "judge") return q.state !== "judging" || !!q.judge
+  if (c.step === "task") {
+    if (q.state !== "working" || c.n === undefined) return true
+    const t = tasksOf(q).find(x => x.n === c.n)
+    return !t || (t.state !== "stuck" && t.state !== "waiting")
+  }
+  if (c.step === "check") {
+    if (q.state !== "working" || c.n === undefined) return true
+    const t = tasksOf(q).find(x => x.n === c.n)
+    if (!t || t.state !== "running" || !t.commit || !!t.checked) return true
+    return !!(t.check && !t.check.ended)
+  }
+  return true
+}
+
 /** True iff a non-stuck case's step is still running/open unchanged on this quest. */
 export function isCaseStillActive(q: Quest, c: QuestHelpCase): boolean {
   if (!OPEN_CASE_STATES.has(q.state)) return false
   if (get("project", q.project)?.archived) return false
-  if (c.what === "twice") return true
+  if (c.what === "twice") {
+    if (!hasTwiceStepMovedOn(q, c)) return true
+    // Non-held cases (lost server or helper check) still wake the God once even if the engine moved on;
+    // applyWakeAnswer closes the note and does nothing when the step has already moved on.
+    const isHeldKind = c.causes?.[1] === "answer" && c.step !== "check"
+    return !isHeldKind && q.help?.state === "looking" && !q.help.pending
+  }
   if (c.step === "plan") return q.state === "planning" && !!runForCase(q, c)
   if (c.step === "judge") return q.state === "judging" && !!runForCase(q, c)
   if (c.step === "build" || c.step === "repair" || c.step === "check") return q.state === "working" && !!runForCase(q, c)
@@ -406,12 +470,18 @@ function wakeSummaryText(q: Pick<Quest, "n" | "title">, cause: StuckCause, mustA
 function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: QuestHelpCase, mustAsk: boolean, folderPath: string): string {
   const title = cutWord(q.title, 90)
   const step = stepLabel(q, c)
-  const line1 = `Quest ${q.n} "${title}" (${step}) takes long.`
+  const line1 = c.what === "twice"
+    ? `Quest ${q.n} "${title}" (${step}) stopped twice without a result.`
+    : `Quest ${q.n} "${title}" (${step}) takes long.`
   const decisions = mustAsk
     ? 'Only "ask" is allowed.'
-    : c.step === "prepare"
-      ? 'Possible: wait, ichor, ask ("wait" means let it go on and say why in one line).'
-      : 'Possible: wait, repair, model, ichor, ask ("wait" means let it go on and say why in one line).'
+    : c.what === "twice"
+      ? (c.step === "task"
+          ? 'Possible: wait, repair, smaller, model, ichor, ask ("wait" lets it go on as usual and says why in one line).'
+          : 'Possible: wait, repair, model, ichor, ask ("wait" lets it go on as usual and says why in one line).')
+      : c.step === "prepare"
+        ? 'Possible: wait, ichor, ask ("wait" means let it go on and say why in one line).'
+        : 'Possible: wait, repair, model, ichor, ask ("wait" means let it go on and say why in one line).'
   const line2 = `Files: ${folderPath} — read 00-start.md first. ${decisions}`
   return `${line1}\n${line2}`
 }
@@ -507,12 +577,14 @@ export function fallbackAsk(questId: string, wakeN: number) {
   const hCase = activeCaseOf(q)
   if (hCase) {
     if (q.help.pending) return
-    if (!isCaseStillActive(q, hCase)) {
+    if (!isCaseStillActive(q, hCase) || (hCase.what === "twice" && hasTwiceStepMovedOn(q, hCase))) {
       dropQuestCase(q, "The step moved on")
       return
     }
     const line = cutWord(
-      `Quest ${q.n}: the God could not find out why ${stepSubject(q, hCase)} takes so long, so it goes on.`,
+      hCase.what === "twice"
+        ? `Quest ${q.n}: the God could not find out why the agent stopped (${stepSubject(q, hCase)}), so it goes on.`
+        : `Quest ${q.n}: the God could not find out why ${stepSubject(q, hCase)} takes so long, so it goes on.`,
       FIX_LINE_MAX,
     )
     saveFixChat(p, q, wakeN, line, false)
@@ -889,8 +961,85 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
 }
 
 /**
- * Lightweight tick hook for slow-step watching:
+ * Immediately opens a `what: "twice"` case in one write with `quest.looked` when `endedTwice()` finds
+ * an unseen key on an open quest that has no active case yet.
+ */
+export function maybeOpenTwiceCase(
+  questId: string,
+  hint?: { step: EndedStep; n?: number; run?: Run },
+): boolean {
+  if (!slowHelp.on) return false
+  const cur = get("quest", questId) as Kept | undefined
+  if (!cur || !OPEN_CASE_STATES.has(cur.state) || cur.help?.case) return false
+  const p = get("project", cur.project)
+  if (!p || p.archived) return false
+  const cases = endedTwice(cur)
+  if (!cases.length) return false
+  const lookedSet = new Set(cur.looked ?? [])
+  const picked = cases.find(c => !lookedSet.has(c.key))
+  if (!picked) return false
+
+  const runRef = (hint && hint.step === picked.step && hint.n === picked.n ? hint.run : undefined)
+    ?? endedRunForStep(cur, tasksOf(cur), picked.step, picked.n)
+  const hCase: QuestHelpCase = {
+    what: "twice",
+    key: picked.key,
+    step: picked.step,
+    ...(picked.n !== undefined && { n: picked.n }),
+    ...(runRef?.thread && { thread: runRef.thread }),
+    ...(runRef?.server && { server: runRef.server }),
+    since: picked.at,
+    line: `stopped twice without a result (${picked.causes[0]}, ${picked.causes[1]})`,
+    reasons: picked.reasons,
+    causes: picked.causes,
+    ...(runRef && { run: runRef }),
+  }
+  const nextHelp = onQuestCase(cur, hCase)
+  const nextLooked = [...(cur.looked ?? []), picked.key].slice(-50)
+  // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
+  const saved = save("quest", { ...cur, help: nextHelp, looked: nextLooked }) as Kept
+  ensureCaseWakeNote(p, saved, nextHelp, hCase)
+  return true
+}
+
+function executeTwiceSmaller(questId: string) {
+  const cur = get("quest", questId) as Kept | undefined
+  const p = cur && get("project", cur.project)
+  if (!cur || !p || p.archived || cur.state === "stuck") return
+  const hCase = activeCaseOf(cur)
+  const pending = cur.help?.pending
+  if (!hCase || hCase.what !== "twice" || hCase.step !== "task" || !pending || pending.do !== "smaller") return
+  if (hasTwiceStepMovedOn(cur, hCase)) {
+    dropQuestCase(cur, "The step moved on")
+    return
+  }
+  // Wait until no other task of the quest is running.
+  if (tasksOf(cur).some(t => t.state === "running")) return
+  const rKey = caseReasonKey(hCase)
+  const base = clearedCaseHelp(cur.help)!
+  const nextHelp: QuestHelp = {
+    ...base,
+    reasons: bumpExactReason(base.reasons, rKey),
+    total: base.total + 1,
+    tried: [...(base.tried ?? []), { n: pending.n, do: "smaller", text: cutWord(pending.text, 200), at: Date.now() }].slice(-12),
+  }
+  const chat = formatTwoLines(
+    pending.reply,
+    `Quest ${cur.n}: ${stepSubject(cur, hCase)} stopped twice without a result.`,
+    "Replanning the remaining work in a smaller cut.",
+  )
+  saveFixChat(p, cur, pending.n, chat, false)
+  reopenQuest(p, cur, {
+    keepReplanned: true,
+    forSmaller: pending.text,
+    help: nextHelp,
+  })
+}
+
+/**
+ * Lightweight tick hook for slow-step and silent-end watching:
  * - Always advances existing active cases (drop moved-on, run stored pending decisions, ensure wake note).
+ * - Immediately opens unseen ended-twice cases without waiting for the 60s slow-watch interval.
  * - Scans open quests for new slow steps at most once every `slowTiming.lookMs` (60s), caching usual times for `slowTiming.cacheMs` (10m).
  */
 export function slowWatchTick(
@@ -913,7 +1062,11 @@ export function slowWatchTick(
       continue
     }
     if (q.help.pending) {
-      runAsync(`slow-act ${q.id}`, () => executeSlowPending(q.id, forwardLive))
+      if (hCase.what === "twice" && q.help.pending.do === "smaller") {
+        executeTwiceSmaller(q.id)
+      } else {
+        runAsync(`slow-act ${q.id}`, () => executeSlowPending(q.id, forwardLive))
+      }
       continue
     }
     if (q.help.state === "looking") {
@@ -927,8 +1080,15 @@ export function slowWatchTick(
     }
   }
 
-  // 2. Scan open quests for new slow steps at most once every slowTiming.lookMs.
   if (!slowHelp.on) return
+
+  // 2. Check open quests for unseen ended-twice cases immediately (no 60s wait).
+  for (const q of allQuests) {
+    if (!OPEN_CASE_STATES.has(q.state)) continue
+    maybeOpenTwiceCase(q.id)
+  }
+
+  // 3. Scan open quests for new slow steps at most once every slowTiming.lookMs.
   const now = Date.now()
   if (now - lastSlowLookAt < slowTiming.lookMs) return
   lastSlowLookAt = now
@@ -1055,7 +1215,9 @@ export async function buildWakeFiles(
   const tasks = tasksOf(q)
   const hCase = activeCaseOf(q)
   const cause = hCase ? undefined : inferStuckCause(q)
-  const caseRun = hCase ? runForCase(q, hCase) : undefined
+  const caseRun = hCase
+    ? (hCase.what === "twice" ? endedRunForCase(q, tasks, hCase) : runForCase(q, hCase))
+    : undefined
 
   // Read agent answers side by side (at most 10s each), life signs for a case, and git diff concurrently.
   const saidJobs: Promise<{ rel: string; content: string } | undefined>[] = []
@@ -1089,7 +1251,7 @@ export async function buildWakeFiles(
   }
 
   const extraBranches = caseRun?.branch ? [caseRun.branch] : []
-  const lifeJob: Promise<Life | undefined> = hCase && caseRun && !opts?.skipRemote
+  const lifeJob: Promise<Life | undefined> = hCase && hCase.what === "slow" && caseRun && !opts?.skipRemote
     ? readLife(caseRun, p).catch((): Life => ({ state: "unknown" }))
     : Promise.resolve(undefined)
 
@@ -1100,44 +1262,72 @@ export async function buildWakeFiles(
   ])
   const saidFiles = saidResults.filter((x): x is { rel: string; content: string } => !!x)
 
-  // now.md (for non-stuck cases such as a slow step)
+  // now.md (for non-stuck cases such as a slow step or agent ended twice)
   let nowMd: string | undefined
   if (hCase) {
     const taskObj = hCase.n !== undefined ? tasks.find(t => t.n === hCase.n) : undefined
-    const nowParts: string[] = [
-      `# Current step: ${stepLabel(q, hCase)}`,
-      `- Quest: ${q.n} "${q.title}"`,
-      `- Step: ${hCase.step}${hCase.n !== undefined ? ` (task ${hCase.n}${taskObj ? `: "${taskObj.title}"` : ""})` : ""}`,
-      `- Since: ${new Date(hCase.since).toISOString()}`,
-      `- Timing: ${hCase.line}`,
-    ]
-    if (caseRun) {
-      nowParts.push(
-        `- Server: ${caseRun.server}`,
-        `- Thread: ${caseRun.thread}`,
-        `- Model: ${caseRun.model}`,
-        "",
-        "## Signs of life",
-      )
-      if (opts?.skipRemote) {
-        nowParts.push("- Signs of life: skipped (local test mode)")
-      } else if (!life) {
-        nowParts.push("- Signs of life: unreadable")
-      } else {
+    if (hCase.what === "twice") {
+      const reasons = hCase.reasons ?? ["", ""]
+      const causes = hCase.causes ?? ["answer", "answer"]
+      const isHeldNow = causes[1] === "answer" && hCase.step !== "check"
+      const nowParts: string[] = [
+        `# Current step: ${stepLabel(q, hCase)}`,
+        `- Quest: ${q.n} "${q.title}"`,
+        `- Case: agent stopped twice without a result`,
+        `- Step: ${stepLabel(q, hCase)}${taskObj ? ` ("${taskObj.title}")` : ""}`,
+        `- Second end at: ${new Date(hCase.since).toISOString()}`,
+        `- Held until your decision: ${isHeldNow ? "yes" : "no (the engine already goes on)"}`,
+      ]
+      if (caseRun) {
         nowParts.push(
-          `- Thread status: ${life.state === "unknown" ? "unreadable (unknown)" : life.state}`,
-          `- Thread last moved: ${life.threadAt !== undefined ? new Date(life.threadAt).toISOString() : "unreadable"}`,
-          `- Newest commit: ${life.commitAt !== undefined ? new Date(life.commitAt).toISOString() : "unreadable"}`,
-          `- Newest changed file: ${life.fileAt !== undefined ? `${life.file ?? "(unknown)"} at ${new Date(life.fileAt).toISOString()}` : "unreadable"}`,
-          `- Quiet check: ${quietFor(life)} (Ichor re-reads signs of life at the moment of acting and never stops work that still shows life.)`,
+          `- Last server: ${caseRun.server}`,
+          `- Last thread: ${caseRun.thread}`,
+          `- Last model: ${caseRun.model}`,
         )
       }
-    } else if (hCase.step === "prepare") {
-      nowParts.push("", "No agent is running right now (preparing step). Only wait, ichor or ask are possible.")
+      nowParts.push(
+        "",
+        "## Both ends",
+        `1. Cause: ${causes[0]} — ${reasons[0] || "(no reason recorded)"}`,
+        `2. Cause: ${causes[1]} — ${reasons[1] || "(no reason recorded)"}`,
+      )
+      nowMd = hide(nowParts.join("\n") + "\n")
     } else {
-      nowParts.push("", "## Signs of life", "- Unreadable (no active run found).")
+      const nowParts: string[] = [
+        `# Current step: ${stepLabel(q, hCase)}`,
+        `- Quest: ${q.n} "${q.title}"`,
+        `- Step: ${hCase.step}${hCase.n !== undefined ? ` (task ${hCase.n}${taskObj ? `: "${taskObj.title}"` : ""})` : ""}`,
+        `- Since: ${new Date(hCase.since).toISOString()}`,
+        `- Timing: ${hCase.line}`,
+      ]
+      if (caseRun) {
+        nowParts.push(
+          `- Server: ${caseRun.server}`,
+          `- Thread: ${caseRun.thread}`,
+          `- Model: ${caseRun.model}`,
+          "",
+          "## Signs of life",
+        )
+        if (opts?.skipRemote) {
+          nowParts.push("- Signs of life: skipped (local test mode)")
+        } else if (!life) {
+          nowParts.push("- Signs of life: unreadable")
+        } else {
+          nowParts.push(
+            `- Thread status: ${life.state === "unknown" ? "unreadable (unknown)" : life.state}`,
+            `- Thread last moved: ${life.threadAt !== undefined ? new Date(life.threadAt).toISOString() : "unreadable"}`,
+            `- Newest commit: ${life.commitAt !== undefined ? new Date(life.commitAt).toISOString() : "unreadable"}`,
+            `- Newest changed file: ${life.fileAt !== undefined ? `${life.file ?? "(unknown)"} at ${new Date(life.fileAt).toISOString()}` : "unreadable"}`,
+            `- Quiet check: ${quietFor(life)} (Ichor re-reads signs of life at the moment of acting and never stops work that still shows life.)`,
+          )
+        }
+      } else if (hCase.step === "prepare") {
+        nowParts.push("", "No agent is running right now (preparing step). Only wait, ichor or ask are possible.")
+      } else {
+        nowParts.push("", "## Signs of life", "- Unreadable (no active run found).")
+      }
+      nowMd = hide(nowParts.join("\n") + "\n")
     }
-    nowMd = hide(nowParts.join("\n") + "\n")
   }
 
   // goal.md
@@ -1307,13 +1497,17 @@ export async function buildWakeFiles(
         `- State: ${q.state}`,
         `- Case: ${hCase.what}`,
         `- Step: ${stepLabel(q, hCase)}`,
-        `- Timing: ${hCase.line}`,
+        hCase.what === "twice" ? `- Summary: ${hCase.line}` : `- Timing: ${hCase.line}`,
         `- Rounds: ${q.round}`,
         ...(q.help?.mustAsk
           ? ['- LIMIT REACHED: Only "ask" is allowed in this turn.']
-          : hCase.step === "prepare"
-            ? ['- Allowed decisions: wait, ichor, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
-            : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
+          : hCase.what === "twice"
+            ? (hCase.step === "task"
+                ? ['- Allowed decisions: wait, repair, smaller, model, ichor, ask ("wait" lets it go on as usual and says why in one line).']
+                : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on as usual and says why in one line; "smaller" is only for a task).'])
+            : hCase.step === "prepare"
+              ? ['- Allowed decisions: wait, ichor, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
+              : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
       ]
     : [
         `- Note: ${noteId}`,
@@ -1619,6 +1813,282 @@ function applySlowCaseAnswer(
   return { ok: false, why: "Unhandled fix action." }
 }
 
+function applyTwiceCaseAnswer(
+  p: Project,
+  q: Kept,
+  m: Message,
+  hCase: QuestHelpCase,
+  fix: RawFix,
+  replyRaw: string,
+): { ok: true } | { ok: false; why: string } {
+  if (q.help?.pending || hasTwiceStepMovedOn(q, hCase)) {
+    closeWakeNote(m.id, q.id, "dropped", "The step already moved on")
+    if (!q.help?.pending) dropQuestCase(q, "The step already moved on")
+    return { ok: true }
+  }
+
+  const action = typeof fix.do === "string" ? fix.do.trim() : ""
+  if (!["repair", "smaller", "model", "wait", "ichor", "ask"].includes(action)) {
+    return { ok: false, why: `Unknown fix action "${action}".` }
+  }
+  if (q.help!.mustAsk && action !== "ask") {
+    return { ok: false, why: 'Restart limit reached; only "ask" is allowed.' }
+  }
+  if (action === "smaller" && hCase.step !== "task") {
+    return { ok: false, why: 'Action "smaller" is only possible for a task.' }
+  }
+
+  const fixText = hide(clean(fix.text, 10_000))
+  const wakeN = m.wake!.n
+
+  // 1. wait: nothing changes, the held step goes on as the engine would do it today, one line in the chat.
+  if (action === "wait") {
+    const firstLine = hide(replyRaw).split(/\r?\n/).map(oneLine).find(Boolean)
+    const fallback = `Quest ${q.n}: ${stepSubject(q, hCase)} stopped twice, letting it go on as usual.`
+    const chat = cutWord(firstLine || fallback, FIX_LINE_MAX)
+    saveFixChat(p, q, wakeN, chat, false)
+    const base = clearedCaseHelp(q.help)!
+    const tried = [...(base.tried ?? []), { n: wakeN, do: "wait", text: chat, at: Date.now() }].slice(-12)
+    save("quest", { ...q, help: { ...base, tried } })
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  // 2. ask: question stays open and step stays held until the owner's answer reaches add().
+  if (action === "ask") {
+    const qText = fixText || oneLine(hide(replyRaw))
+    if (!qText) return { ok: false, why: 'Action "ask" needs a question in fix.text.' }
+    const question = cutWord(hide(qText), 160)
+    const cleanReply = hide(replyRaw).trim()
+    const firstReplyLine = cleanReply.split(/\r?\n/).map(oneLine).find(Boolean)
+    const fallback1 = `Quest ${q.n} needs your decision.`
+    const rawChat = cleanReply.includes("?") ? cleanReply : `${firstReplyLine || fallback1}\n${question}`
+    const chat = formatTwoLines(rawChat, fallback1, question, { questN: q.n, ensureQuest: true })
+    saveFixChat(p, q, wakeN, chat, true)
+    const nextHelp: QuestHelp = {
+      ...q.help!,
+      state: "asked",
+      question,
+      case: hCase,
+      pending: undefined,
+      after: undefined,
+      afterId: undefined,
+      forIchor: undefined,
+      until: undefined,
+      then: undefined,
+    }
+    save("quest", { ...q, help: nextHelp })
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  // 3. ichor: urgent quest once; the held step goes on.
+  if (action === "ichor") {
+    if (q.fault) {
+      return { ok: false, why: 'This quest is already an Ichor fault quest and may not choose "ichor".' }
+    }
+    const target = ichorWorkspace()
+    if (!target) {
+      return { ok: false, why: 'No Ichor workspace is configured for "ichor".' }
+    }
+    if (!fixText) return { ok: false, why: 'Action "ichor" needs what was seen in fix.text.' }
+
+    const title = urgentTitle(q, fixText)
+    const existing = all("quest").find(o =>
+      o.project === target.id
+      && o.state !== "delivered"
+      && o.state !== "stopped"
+      && !!o.fault
+      && (o.fault === q.id || alike(o.title, title)),
+    )
+    let urgent: Quest
+    if (existing) {
+      urgent = existing
+    } else {
+      const goal = buildIchorGoal(p, q, undefined, fixText, hCase)
+      urgent = post(target, {
+        title,
+        goal,
+        words: [fixText],
+        ...(target.id !== p.id && { by: p.id }),
+        fault: q.id,
+      })
+      act(urgent, "anyway")
+    }
+    const chat = formatTwoLines(
+      replyRaw,
+      `Quest ${q.n} hit a fault of Ichor itself.`,
+      `Opened urgent quest ${urgent.n} in ${target.name}; quest ${q.n} goes on.`,
+    )
+    saveFixChat(p, q, wakeN, chat, false)
+    const base = clearedCaseHelp(q.help)!
+    const tried = [...(base.tried ?? []), { n: wakeN, do: "ichor", text: cutWord(`quest ${urgent.n}: ${fixText}`, 200), at: Date.now() }].slice(-12)
+    save("quest", { ...q, help: { ...base, tried } })
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  // 4. smaller: only for a task, quest 51's way, once no other task of the quest runs; until then stored and held.
+  if (action === "smaller") {
+    if (!fixText) return { ok: false, why: 'Action "smaller" needs guidance in fix.text.' }
+    const pending: QuestHelpPending = {
+      n: wakeN,
+      do: "smaller",
+      text: fixText,
+      reply: hide(replyRaw).trim().slice(0, 1_000),
+    }
+    save("quest", { ...q, help: { ...q.help!, pending } })
+    closeWakeNote(m.id, q.id, "answer")
+    executeTwiceSmaller(q.id)
+    return { ok: true }
+  }
+
+  // 5. repair or model: restart the held step immediately and reset its streak without 'resumed'.
+  let tier: Tier | undefined
+  let chosen: string | undefined
+  if (action === "repair") {
+    if (!fixText) return { ok: false, why: 'Action "repair" needs instructions in fix.text.' }
+  } else if (action === "model") {
+    tier = stepTier(q, hCase)
+    if (!tier) return { ok: false, why: "This step has no model to switch." }
+    const rawTier = typeof fix.tier === "string" ? fix.tier.trim() : ""
+    if (rawTier && rawTier !== tier) {
+      return { ok: false, why: `Tier "${rawTier}" does not match this step's tier "${tier}".` }
+    }
+    const rawModel = typeof fix.model === "string" ? hide(fix.model.trim()).slice(0, 120) : ""
+    chosen = allow(p, tier, rawModel)
+    if (!chosen) {
+      return { ok: false, why: `Model "${rawModel}" is not allowed for tier "${tier}".` }
+    }
+  } else {
+    return { ok: false, why: "Unhandled fix action." }
+  }
+
+  const rKey = caseReasonKey(hCase)
+  const logText = chosen ? `${tier}=${chosen}${fixText ? `: ${fixText}` : ""}` : fixText
+  const base = clearedCaseHelp(q.help)!
+  const nextHelp: QuestHelp = {
+    ...base,
+    reasons: bumpExactReason(base.reasons, rKey),
+    total: base.total + 1,
+    tried: [...(base.tried ?? []), { n: wakeN, do: action, ...(logText && { text: cutWord(logText, 200) }), at: Date.now() }].slice(-12),
+  }
+  const step = hCase.step as EndedStep
+  const nextReset = {
+    ...q.twiceReset,
+    [endedStepKey(step, hCase.n)]: twiceResetMark(q, step, hCase.n, hCase.since),
+  }
+
+  if (step === "task") {
+    const t = hCase.n !== undefined ? tasksOf(q).find(x => x.n === hCase.n) as KeptTask | undefined : undefined
+    if (!t || (t.state !== "stuck" && t.state !== "waiting")) {
+      closeWakeNote(m.id, q.id, "dropped", "The step already moved on")
+      dropQuestCase(q, "The step already moved on")
+      return { ok: true }
+    }
+    resetTaskForRetry(t, {
+      parkWork: true,
+      repairText: fixText || undefined,
+      model: chosen && tier === "party" ? chosen : undefined,
+    })
+    save("quest", { ...q, help: nextHelp, twiceReset: nextReset })
+    const chat = formatTwoLines(
+      replyRaw,
+      `Quest ${q.n}: ${cutWord(t.title, 80)} stopped twice without a result.`,
+      chosen ? `Restarting with ${chosen} from its saved work.` : "Restarting from its saved work.",
+    )
+    saveFixChat(p, q, wakeN, chat, false)
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  if (step === "leader") {
+    const nextInstead = chosen && tier === "leader" ? { ...q.instead, leader: chosen } : q.instead
+    const nextGodNote = fixText
+      ? { step: "plan" as const, text: fixText }
+      : (q.godNote?.step === "plan" ? undefined : q.godNote)
+    save("quest", {
+      ...q,
+      leader: undefined,
+      tries: 0,
+      ...(nextInstead && { instead: nextInstead }),
+      godNote: nextGodNote,
+      help: nextHelp,
+      twiceReset: nextReset,
+    })
+    const chat = formatTwoLines(
+      replyRaw,
+      `Quest ${q.n}: planning stopped twice without a result.`,
+      chosen ? `Restarting planning with ${chosen}.` : "Restarting planning now.",
+    )
+    saveFixChat(p, q, wakeN, chat, false)
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  if (step === "judge") {
+    const nextPlan = chosen && tier === "judge" && q.plan ? { ...q.plan, judge: chosen } : q.plan
+    const nextInstead = chosen && (tier === "judge" || tier === "helper")
+      ? { ...q.instead, [tier]: chosen }
+      : q.instead
+    const nextShort = q.short ? { ...q.short, tries: 0 } : undefined
+    const nextGodNote = fixText
+      ? { step: "judge" as const, text: fixText }
+      : (q.godNote?.step === "judge" ? undefined : q.godNote)
+    save("quest", {
+      ...q,
+      judge: undefined,
+      tries: 0,
+      ...(nextShort && { short: nextShort }),
+      ...(nextPlan && { plan: nextPlan }),
+      ...(nextInstead && { instead: nextInstead }),
+      godNote: nextGodNote,
+      help: nextHelp,
+      twiceReset: nextReset,
+    })
+    const who = q.short ? "the short check" : "the Angel"
+    const chat = formatTwoLines(
+      replyRaw,
+      `Quest ${q.n}: ${who} stopped twice without a result.`,
+      chosen ? `Restarting ${who} with ${chosen}.` : `Restarting ${who} now.`,
+    )
+    saveFixChat(p, q, wakeN, chat, false)
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  if (step === "check") {
+    const t = hCase.n !== undefined ? tasksOf(q).find(x => x.n === hCase.n) as KeptTask | undefined : undefined
+    if (!t || t.state !== "running" || !t.commit || !!t.checked || (t.check && !t.check.ended)) {
+      closeWakeNote(m.id, q.id, "dropped", "The step already moved on")
+      dropQuestCase(q, "The step already moved on")
+      return { ok: true }
+    }
+    save("task", { ...t, check: undefined, checkTries: 0 } as KeptTask)
+    const nextInstead = chosen && tier === "helper" ? { ...q.instead, helper: chosen } : q.instead
+    const nextGodNote = fixText
+      ? { step: "check" as const, n: t.n, text: fixText }
+      : (q.godNote?.step === "check" && q.godNote.n === t.n ? undefined : q.godNote)
+    save("quest", {
+      ...q,
+      ...(nextInstead && { instead: nextInstead }),
+      godNote: nextGodNote,
+      help: nextHelp,
+      twiceReset: nextReset,
+    })
+    const chat = formatTwoLines(
+      replyRaw,
+      `Quest ${q.n}: checking ${cutWord(t.title, 70)} stopped twice without a result.`,
+      chosen ? `Restarting the check with ${chosen}.` : "Restarting the check now.",
+    )
+    saveFixChat(p, q, wakeN, chat, false)
+    closeWakeNote(m.id, q.id, "answer")
+    return { ok: true }
+  }
+
+  return { ok: false, why: "Unhandled step." }
+}
+
 /**
  * Applies the God's decision for a wake note. Reads ONLY `a.fix` and `a.reply`.
  * All mutations are synchronous and idempotent so a restart between answer and action never repeats anything.
@@ -1640,7 +2110,7 @@ export function applyWakeAnswer(
     closeWakeNote(m.id, m.wake.quest, "dropped", "Quest is no longer stuck or wake expired")
     return { ok: true }
   }
-  if (hCase && (q.help.pending || !isCaseStillActive(q, hCase))) {
+  if (hCase && (q.help.pending || !isCaseStillActive(q, hCase) || (hCase.what === "twice" && hasTwiceStepMovedOn(q, hCase)))) {
     closeWakeNote(m.id, q.id, "dropped", "The step already moved on")
     if (!q.help.pending) dropQuestCase(q, "The step already moved on")
     return { ok: true }
@@ -1654,7 +2124,9 @@ export function applyWakeAnswer(
   const replyRaw = typeof a.reply === "string" ? a.reply : ""
 
   if (hCase) {
-    return applySlowCaseAnswer(p, q, m, hCase, fix, replyRaw)
+    return hCase.what === "twice"
+      ? applyTwiceCaseAnswer(p, q, m, hCase, fix, replyRaw)
+      : applySlowCaseAnswer(p, q, m, hCase, fix, replyRaw)
   }
 
   const action = typeof fix.do === "string" ? fix.do.trim() : ""

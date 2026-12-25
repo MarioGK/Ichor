@@ -14247,6 +14247,522 @@ process.exit(0)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered" && c.mainFile(p, "after51.txt") === "ok\n", "Quest must deliver.")
   })
+
+  await scenario("god looks twice: a builder ends twice without json, held until god repairs from pushed work", async c => {
+    stuckMod.slowHelp.on = true
+    c.rawAnswers(true)
+    const p = c.project({ name: "TwiceBuilder", push: "alone" })
+
+    let leaderStarts = 0
+    let builderStarts = 0
+    let thirdSawPushed = false
+    let thirdSawGodText = false
+    let godWakes = 0
+    let wakePrompt = ""
+    let startMd = ""
+    let nowMd = ""
+    let saidMd = ""
+    let godEntered = false
+    let releaseGod!: () => void
+    const godGate = new Promise<void>(r => { releaseGod = r })
+
+    c.agent(byRole({
+      leader: () => {
+        leaderStarts++
+        return json({
+          summary: "Write wip.txt with part-one and part-two.",
+          hard: 1,
+          tasks: [{
+            n: 1, title: "Build feature file", brief: "Write part-one and part-two to wip.txt", role: "builder",
+            done_means: "wip.txt has both parts",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["wip.txt"], after: [],
+          }],
+          tests: ["wip.txt has both parts"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        builderStarts++
+        if (builderStarts === 1) {
+          return "Looked at the workspace, forgot the JSON block on try one."
+        }
+        if (builderStarts === 2) {
+          t.write("wip.txt", "part-one\n")
+          t.ship("Push part-one before silent end")
+          return "Pushed part-one to the branch, forgot the JSON block on try two."
+        }
+        thirdSawPushed = existsSync(join(t.worktree, "wip.txt")) && readFileSync(join(t.worktree, "wip.txt"), "utf8") === "part-one\n"
+        thirdSawGodText = t.message.includes(stuckMod.OVERRIDE_LINE) && t.message.includes("Continue from wip.txt, add part-two, and end with the JSON block.")
+        t.write("wip.txt", "part-one\npart-two\n")
+        t.ship("Finish part-two")
+        return json({ done: true, result: "Finished wip.txt.", summary: "Added part-two to wip.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered wip.txt with both parts.", evidence: ["wip.txt verified"], problems: [] }),
+      god: async t => {
+        godWakes++
+        wakePrompt = t.message
+        const m = /Files:\s+(\S+)/.exec(t.message)
+        if (m) {
+          const dir = m[1]!
+          startMd = existsSync(join(dir, "00-start.md")) ? readFileSync(join(dir, "00-start.md"), "utf8") : ""
+          nowMd = existsSync(join(dir, "now.md")) ? readFileSync(join(dir, "now.md"), "utf8") : ""
+          saidMd = existsSync(join(dir, "said", "task-1.md")) ? readFileSync(join(dir, "said", "task-1.md"), "utf8") : ""
+        }
+        godEntered = true
+        await godGate
+        return json({
+          reply: "Task 1 stopped twice without JSON after pushing part-one.\nRestarting from its pushed branch now.",
+          fix: { do: "repair", text: "Continue from wip.txt, add part-two, and end with the JSON block." },
+        })
+      },
+    }))
+
+    const q = c.post(p, { title: "Builder twice silent end", goal: "wip.txt has part-one and part-two" })
+    await c.waitUntil("god enters twice wake", () => godEntered)
+
+    // Hold check: run several ticks before God answers — no new plan and no 3rd builder may start.
+    for (let i = 0; i < 6; i++) {
+      quests.tick()
+      await Bun.sleep(30)
+    }
+    const qHeld = c.store.get("quest", q.id)!
+    const curTasks = c.tasks(q.id)
+    need(qHeld.state === "working", `Quest must stay working while task 1 is held, got ${qHeld.state}`)
+    need(leaderStarts === 1, `No new plan may start while task 1 is held, got leaderStarts=${leaderStarts}`)
+    need(builderStarts === 2, `No third builder may start before God answers, got builderStarts=${builderStarts}`)
+    need(curTasks[0]?.state === "stuck", `Held task after 2 ends must be stuck as a task, got ${curTasks[0]?.state}`)
+    need(statusMod.say(qHeld, curTasks).now === slowMod.OWNER_ENDED_TWICE, `Unexpected owner status: ${statusMod.say(qHeld, curTasks).now}`)
+    need(glanceMod.questGlance(qHeld, { tasks: curTasks, project: p, now: Date.now() }).why === slowMod.OWNER_ENDED_TWICE, "Glance must show ended-twice sentence.")
+    need(!needsMod.needsYou(qHeld), "No notification/need while God is looking.")
+
+    releaseGod()
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered", "Quest must deliver after God repairs held builder.")
+    need(godWakes === 1, `Expected God woken exactly once, got ${godWakes}`)
+    need(leaderStarts === 1, `No replan should have happened, got leaderStarts=${leaderStarts}`)
+    need(builderStarts === 3, `Expected 3 builder starts total, got ${builderStarts}`)
+    need(wakePrompt.includes("read 00-start.md first") && !wakePrompt.includes("It ended without a result."),
+      `Wake prompt must point to files and keep reasons out of prompt:\n${wakePrompt}`)
+    need(startMd.includes("- now.md") && nowMd.includes("Cause: answer") && nowMd.includes("It ended without a result."),
+      `now.md must give step, causes and reasons:\n${nowMd}`)
+    need(saidMd.includes("Pushed part-one to the branch, forgot the JSON block on try two."),
+      `said/task-1.md must hold last words:\n${saidMd}`)
+    need(thirdSawPushed, "Third builder must continue from the pushed wip.txt work.")
+    need(thirdSawGodText, "Third builder must receive God's repair text under OVERRIDE_LINE.")
+    need(c.mainFile(p, "wip.txt") === "part-one\npart-two\n", "Combined pushed + repaired work must land on main.")
+  })
+
+  await scenario("god looks twice: b leader ends twice without json, held until god repairs with text", async c => {
+    stuckMod.slowHelp.on = true
+    c.rawAnswers(true)
+    const p = c.project({ name: "TwiceLeader", push: "alone" })
+
+    let leaderStarts = 0
+    let thirdLeaderSawText = false
+    let godWakes = 0
+    let nowMd = ""
+    let saidMd = ""
+    let godEntered = false
+    let releaseGod!: () => void
+    const godGate = new Promise<void>(r => { releaseGod = r })
+
+    c.agent(byRole({
+      leader: t => {
+        leaderStarts++
+        if (leaderStarts === 1) return "Read the repository on try one, forgot JSON."
+        if (leaderStarts === 2) return "Still drafting the plan on try two, forgot JSON again."
+        thirdLeaderSawText = t.message.includes("The God says:") && t.message.includes("End your plan with one valid JSON block.")
+        return json({
+          summary: "Write leader-ok.txt.",
+          hard: 1,
+          tasks: [{
+            n: 1, title: "Write leader file", brief: "Write ok to leader-ok.txt", role: "builder",
+            done_means: "leader-ok.txt says ok",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["leader-ok.txt"], after: [],
+          }],
+          tests: ["leader-ok.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        t.write("leader-ok.txt", "ok\n")
+        t.ship("Write leader-ok.txt")
+        return json({ done: true, result: "Wrote leader-ok.txt.", summary: "Wrote leader-ok.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered leader-ok.txt.", evidence: ["leader-ok.txt verified"], problems: [] }),
+      god: async t => {
+        godWakes++
+        const m = /Files:\s+(\S+)/.exec(t.message)
+        if (m) {
+          const dir = m[1]!
+          nowMd = existsSync(join(dir, "now.md")) ? readFileSync(join(dir, "now.md"), "utf8") : ""
+          saidMd = existsSync(join(dir, "said", "leader.md")) ? readFileSync(join(dir, "said", "leader.md"), "utf8") : ""
+        }
+        godEntered = true
+        await godGate
+        return json({
+          reply: "The Leader stopped twice without a plan JSON.\nRestarting planning with guidance.",
+          fix: { do: "repair", text: "End your plan with one valid JSON block." },
+        })
+      },
+    }))
+
+    const q = c.post(p, { title: "Leader twice silent end", goal: "leader-ok.txt says ok" })
+    await c.waitUntil("god enters leader twice wake", () => godEntered)
+
+    for (let i = 0; i < 6; i++) {
+      quests.tick()
+      await Bun.sleep(30)
+    }
+    const qHeld = c.store.get("quest", q.id)!
+    need(qHeld.state === "planning" && !qHeld.leader, `Leader must remain held in planning, got state=${qHeld.state} leader=${!!qHeld.leader}`)
+    need(leaderStarts === 2, `No third Leader may start before God answers, got leaderStarts=${leaderStarts}`)
+    need(statusMod.say(qHeld, []).now === slowMod.OWNER_ENDED_TWICE, `Unexpected owner status: ${statusMod.say(qHeld, []).now}`)
+
+    releaseGod()
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered", "Quest must deliver after God repairs held Leader.")
+    need(godWakes === 1, `Expected 1 God wake, got ${godWakes}`)
+    need(leaderStarts === 3, `Expected 3 Leader starts total, got ${leaderStarts}`)
+    need(thirdLeaderSawText, "Third Leader must receive the God's text under 'The God says:'.")
+    need(nowMd.includes("Cause: answer") && nowMd.includes("The Leader made no plan"), `now.md must name causes and reasons:\n${nowMd}`)
+    need(saidMd.includes("Still drafting the plan on try two, forgot JSON again."), `said/leader.md must hold last words:\n${saidMd}`)
+    need(c.mainFile(p, "leader-ok.txt") === "ok\n", "Delivered file must land on main.")
+  })
+
+  await scenario("god looks twice: c god never answers usably, replan goes on with one line and no notification", async c => {
+    stuckMod.slowHelp.on = true
+    c.rawAnswers(true)
+    const owner = c.store.save("user", { id: "u-tw-c", name: "Owner", email: "o@test.invalid", role: "owner", at: 1 })
+    const p = c.project({ name: "TwiceBadGod", push: "alone" })
+
+    let leaderStarts = 0
+    let godCalls = 0
+
+    c.agent(byRole({
+      leader: t => {
+        leaderStarts++
+        if (leaderStarts === 1) {
+          return json({
+            summary: "First plan.",
+            hard: 1,
+            tasks: [{
+              n: 1, title: "First plan task", brief: "Write first.txt", role: "builder",
+              done_means: "first.txt exists",
+              proof: [{ run: "true", why: "trial mock" }],
+              files: ["first.txt"], after: [],
+            }],
+            tests: ["first.txt exists"],
+            ask: false,
+          })
+        }
+        need(t.message.includes("Plan ONLY what is left"), `Second Leader should be a replan:\n${t.message.slice(0, 300)}`)
+        return json({
+          summary: "Second plan after God missed.",
+          hard: 1,
+          tasks: [{
+            n: 1, title: "Second plan task", brief: "Write second.txt", role: "builder",
+            done_means: "second.txt exists",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["second.txt"], after: [],
+          }],
+          tests: ["second.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("First plan task")) {
+          return `Builder for task 1 ended without JSON on branch ${t.branch}.`
+        }
+        t.write("second.txt", "replanned\n")
+        t.ship("Ship second plan")
+        return json({ done: true, result: "Wrote second.txt.", summary: "Wrote second.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered second plan.", evidence: ["second.txt ok"], problems: [] }),
+      god: () => {
+        godCalls++
+        if (godCalls === 2) return json({ reply: "Bad action", fix: { do: "bogus" } })
+        return `God gave no usable JSON on try ${godCalls}.`
+      },
+    }))
+
+    const q = c.post(p, { title: "Unusable God on twice", goal: "Deliver via replan when God misses" })
+    const fixMsg = await c.waitUntil("fallback line after 3 misses", () =>
+      c.store.all("message").find(m => m.id.startsWith(`fix-${q.id}-`)),
+    )
+    const qAfterMiss = c.store.get("quest", q.id)!
+    const needsAfterMiss = needsMod.openNeeds({
+      quests: [qAfterMiss],
+      tasks: c.tasks(q.id),
+      messages: c.store.all("message"),
+      projects: [p],
+      users: [owner],
+    })
+    need(needsAfterMiss.length === 0, `Expected 0 needs/notifications after last miss, got ${JSON.stringify(needsAfterMiss)}`)
+    need(!fixMsg.asks && !fixMsg.room && !fixMsg.text.includes("\n") && /could not find out why the agent stopped/i.test(fixMsg.text),
+      `Expected one non-asking line in owner chat after last miss, got: ${JSON.stringify(fixMsg)}`)
+    need(!qAfterMiss.help?.question && qAfterMiss.help?.state !== "asked",
+      `No question may be asked after last miss: ${JSON.stringify(qAfterMiss.help)}`)
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered", "Today's way (replan) must continue and deliver after God's last miss.")
+    need(godCalls === 3, `Expected 3 God attempts (misses), got ${godCalls}`)
+    need(leaderStarts === 2, `Expected a new plan after hold ended, got leaderStarts=${leaderStarts}`)
+    need(c.mainFile(p, "second.txt") === "replanned\n", "Second plan's work must land on main.")
+  })
+
+  await scenario("god looks twice: d another task of the same quest goes on and finishes while one is held", async c => {
+    stuckMod.slowHelp.on = true
+    c.rawAnswers(true)
+    const p = c.project({ name: "TwiceParallel", push: "alone" })
+
+    let t1Starts = 0
+    let t2Starts = 0
+    let godEntered = false
+    let releaseTask2!: () => void
+    const task2Gate = new Promise<void>(r => { releaseTask2 = r })
+    let releaseGod!: () => void
+    const godGate = new Promise<void>(r => { releaseGod = r })
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Two independent files a.txt and b.txt.",
+        hard: 1,
+        tasks: [
+          {
+            n: 1, title: "Write a.txt", brief: "Write from-a to a.txt", role: "builder",
+            done_means: "a.txt has from-a",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["a.txt"], after: [],
+          },
+          {
+            n: 2, title: "Write b.txt", brief: "Write from-b to b.txt", role: "builder",
+            done_means: "b.txt has from-b",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["b.txt"], after: [],
+          },
+        ],
+        tests: ["a.txt and b.txt exist"],
+        ask: false,
+      }),
+      builder: async t => {
+        if (t.title.includes("[T1]")) {
+          t1Starts++
+          if (t1Starts <= 2) return `Task 1 ended without JSON on try ${t1Starts}.`
+          t.write("a.txt", "from-a\n")
+          t.ship("Ship a.txt")
+          return json({ done: true, result: "Wrote a.txt.", summary: "Wrote a.txt." })
+        }
+        t2Starts++
+        await task2Gate
+        t.write("b.txt", "from-b\n")
+        t.ship("Ship b.txt")
+        return json({ done: true, result: "Wrote b.txt.", summary: "Wrote b.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered a.txt and b.txt.", evidence: ["both files ok"], problems: [] }),
+      god: async () => {
+        godEntered = true
+        await godGate
+        return json({
+          reply: "Task 1 stopped twice without JSON.\nRestarting task 1 now.",
+          fix: { do: "repair", text: "Write a.txt and end with the JSON block." },
+        })
+      },
+    }))
+
+    const q = c.post(p, { title: "Parallel task finishes while one held", goal: "a.txt and b.txt exist" })
+    await c.waitUntil("god enters wake for task 1", () => godEntered)
+
+    // Let task 2 finish while task 1 is still held waiting on the God!
+    releaseTask2()
+    await c.waitUntil("task 2 done while task 1 held", () =>
+      c.tasks(q.id).find(t => t.n === 2)?.state === "done",
+    )
+
+    for (let i = 0; i < 4; i++) {
+      quests.tick()
+      await Bun.sleep(30)
+    }
+    const qMid = c.store.get("quest", q.id)!
+    const t1Mid = c.tasks(q.id).find(t => t.n === 1)!
+    const t2Mid = c.tasks(q.id).find(t => t.n === 2)!
+    need(qMid.state === "working", `Quest must stay working while task 1 is held, got ${qMid.state}`)
+    need(t1Mid.state === "stuck" && t1Starts === 2, `Task 1 must stay held at 2 tries, got state=${t1Mid.state} starts=${t1Starts}`)
+    need(t2Mid.state === "done" && t2Starts === 1, `Task 2 must have gone on and finished while task 1 was held`)
+
+    releaseGod()
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered", "Quest must deliver once task 1 is repaired.")
+    need(c.mainFile(p, "a.txt") === "from-a\n" && c.mainFile(p, "b.txt") === "from-b\n", "Both files must land on main.")
+  })
+
+  await scenario("god looks twice: e ask holds until owner answers through add, one need, next try gets question and answer", async c => {
+    stuckMod.slowHelp.on = true
+    c.rawAnswers(true)
+    const owner = c.store.save("user", { id: "u-tw-e-o", name: "Owner", email: "o@test.invalid", role: "owner", at: 1 })
+    const guestUser = c.store.save("user", { id: "u-tw-e-g", name: "Guest", email: "g@test.invalid", role: "guest", at: 2 })
+    const guestMe = { id: guestUser.id, owner: false, session: "s-tw-g" } as const
+    const p = c.project({ name: "TwiceAsk", push: "alone" })
+    const room = c.store.save("room", { id: "room-tw-e", name: "Team", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: 1 })
+
+    let leaderStarts = 0
+    let builderStarts = 0
+    let thirdSawQA = false
+    const question = "Should task 1 skip the optional cache? Yes or no."
+
+    c.agent(byRole({
+      leader: () => {
+        leaderStarts++
+        return json({
+          summary: "Write asked.txt.",
+          hard: 1,
+          tasks: [{
+            n: 1, title: "Build cache config", brief: "Write asked.txt", role: "builder",
+            done_means: "asked.txt exists",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["asked.txt"], after: [],
+          }],
+          tests: ["asked.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        builderStarts++
+        if (builderStarts <= 2) return `Builder stopped without JSON on try ${builderStarts}.`
+        thirdSawQA = t.message.includes(question) && t.message.includes('The owner answered: "Yes"')
+        t.write("asked.txt", "skip-cache\n")
+        t.ship("Ship after owner answer")
+        return json({ done: true, result: "Wrote asked.txt.", summary: "Wrote asked.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered asked.txt.", evidence: ["asked.txt ok"], problems: [] }),
+      god: () => json({
+        reply: `Task 1 stopped twice without a result.\n${question}`,
+        fix: { do: "ask", text: question },
+      }),
+    }))
+
+    const q = c.post(p, { title: "Twice ask owner", goal: "asked.txt reflects owner decision", room: room.id, by: guestUser.id })
+    const qAsked = await c.waitFor(q.id, x => x.help?.case?.what === "twice" && x.help.state === "asked")
+
+    // Must stay held while waiting for owner's answer (even across ticks).
+    for (let i = 0; i < 6; i++) {
+      quests.tick()
+      await Bun.sleep(30)
+    }
+    need(c.store.get("quest", q.id)?.state === "working", "Quest must stay working while waiting for owner answer.")
+    need(builderStarts === 2 && leaderStarts === 1, `Held task must not restart or replan before owner answers (b=${builderStarts}, l=${leaderStarts})`)
+
+    const fixMsg = c.store.all("message").find(m => m.id.startsWith(`fix-${q.id}-`))!
+    need(!!fixMsg && !fixMsg.room, "Question line must go only into owner's own chat, also for a room quest.")
+    need(roomsMod.view(guestMe, "message", fixMsg) === undefined, "Guest must never see the fix question message.")
+
+    const ownerNeeds = needsMod.openNeeds({
+      quests: [qAsked],
+      tasks: c.tasks(q.id),
+      messages: c.store.all("message"),
+      projects: [p],
+      rooms: [room],
+      users: [owner, guestUser],
+    }).filter(n => n.quest === q.id || n.message === fixMsg.id)
+    need(ownerNeeds.length === 1, `Expected exactly 1 need when God asks, got ${ownerNeeds.length}: ${JSON.stringify(ownerNeeds)}`)
+    need(ownerNeeds[0]!.body.includes(question), `Need body must hold the question: ${ownerNeeds[0]!.body}`)
+    need(!ownerNeeds[0]!.answers.some(a => a.do === "again" || /try again/i.test(a.label)), "Ask need must not offer Try again.")
+
+    // Owner answers through add() -> held step restarts with question and answer in its words.
+    quests.add(qAsked, "Yes")
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered", "Quest must deliver after owner answers via add().")
+    need(builderStarts === 3 && leaderStarts === 1, `Expected 3 builder starts and no replan, got b=${builderStarts} l=${leaderStarts}`)
+    need(thirdSawQA, "Next try after owner answer must receive both question and answer in its words.")
+    need(c.mainFile(p, "asked.txt") === "skip-cache\n", "Delivered file must land on main.")
+  })
+
+  await scenario("god looks twice: f restart while a step is held keeps it held and wakes god once", async c => {
+    stuckMod.slowHelp.on = true
+    c.rawAnswers(true)
+    const p = c.project({ name: "TwiceRestart", push: "alone" })
+
+    let leaderStarts = 0
+    let builderStarts = 0
+    let thirdSawText = false
+    let godWakes = 0
+    let godThread = ""
+
+    c.agent(byRole({
+      leader: () => {
+        leaderStarts++
+        return json({
+          summary: "Write resumed.txt.",
+          hard: 1,
+          tasks: [{
+            n: 1, title: "Restart held task", brief: "Write resumed.txt", role: "builder",
+            done_means: "resumed.txt exists",
+            proof: [{ run: "true", why: "trial mock" }],
+            files: ["resumed.txt"], after: [],
+          }],
+          tests: ["resumed.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        builderStarts++
+        if (builderStarts <= 2) return `Silent end try ${builderStarts} without JSON.`
+        thirdSawText = t.message.includes(stuckMod.OVERRIDE_LINE) && t.message.includes("Return the final JSON block.")
+        t.write("resumed.txt", "after-restart\n")
+        t.ship("Finish after restart")
+        return json({ done: true, result: "Wrote resumed.txt.", summary: "Wrote resumed.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered resumed.txt.", evidence: ["resumed.txt ok"], problems: [] }),
+      god: t => {
+        godWakes++
+        godThread = t.thread
+        return { text: "", status: "running" }
+      },
+    }))
+
+    const q = c.post(p, { title: "Restart while held", goal: "resumed.txt says after-restart" })
+    await c.waitUntil("god woken once and running", () => godWakes === 1 && !!godThread)
+
+    // Simulate a restart: reset in-memory watch state and verify hold purely from JSON-cloned stored quest data.
+    const storedQ = JSON.parse(JSON.stringify(c.store.get("quest", q.id)!)) as Quest
+    need(storedQ.help?.case?.what === "twice", `Expected persisted twice case, got ${JSON.stringify(storedQ.help)}`)
+    need(!!slowMod.heldStep(storedQ, "task", 1), "Pure heldStep on JSON-reloaded quest must remain true across restart.")
+    need(stuckMod.stepIsHeld(storedQ, "task", 1), "stepIsHeld on JSON-reloaded quest must remain true across restart.")
+
+    stuckMod.resetSlowWatch()
+    stuckMod.slowWatchTick(() => {})
+    stuckMod.resetSlowWatch()
+    stuckMod.slowWatchTick(() => {})
+    for (let i = 0; i < 6; i++) {
+      quests.tick()
+      await Bun.sleep(30)
+    }
+
+    const wakes = c.store.all("message").filter(m => m.wake?.quest === q.id)
+    need(wakes.length === 1, `Expected exactly 1 wake note across restart, got ${wakes.length}`)
+    need(godWakes === 1, `Expected God woken exactly once across restart, got ${godWakes}`)
+    need(builderStarts === 2 && leaderStarts === 1, `Step must remain held across restart (b=${builderStarts}, l=${leaderStarts})`)
+    need(c.store.get("quest", q.id)?.state === "working", "Quest must remain working while held across restart.")
+
+    // Now the God finishes answering -> held step restarts and delivers.
+    finishFakeThread(godThread, json({
+      reply: "Task 1 ended twice without JSON.\nRestarting with reminder.",
+      fix: { do: "repair", text: "Return the final JSON block." },
+    }))
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered", "Quest must deliver after God answers post-restart.")
+    need(godWakes === 1, `God must still have been woken only once, got ${godWakes}`)
+    need(builderStarts === 3 && thirdSawText, "Third builder must run with God's repair text after restart.")
+    need(c.mainFile(p, "resumed.txt") === "after-restart\n", "Delivered file must land on main.")
+  })
 } finally {
   cleanup()
 }
