@@ -76,6 +76,13 @@ export const REMIND_MIN_MS = 8 * 3_600_000
 export const CLOSE_PER_DAY = 4
 export const CLEANUP_MS = 30 * 86_400_000
 
+/** Two minutes in normal operation; may be shortened only together with ICHOR_EMPTY for live browser trials. */
+export function effectiveWaitMs(): number {
+  if (!process.env.ICHOR_EMPTY) return WAIT_MS
+  const raw = Number(process.env.ICHOR_PUSH_WAIT_MS)
+  return Number.isFinite(raw) && raw >= 500 && raw < WAIT_MS ? Math.floor(raw) : WAIT_MS
+}
+
 const MAX_DEVICES = 20
 const MAX_TRIES = 6
 const LOOK_MS = 90_000
@@ -386,8 +393,9 @@ export function decide(input: {
   told: readonly ToldRow[]
   lives?: readonly LiveItem[]
   iconOf?: (projectId: string) => string | undefined
+  waitMs?: number
 }): Decision {
-  const { now, device, needs, seen, told, lives = [], iconOf } = input
+  const { now, device, needs, seen, told, lives = [], iconOf, waitMs = WAIT_MS } = input
   if (!device.owner) return { clearTags: [] }
 
   const openSet = new Set(needs.map(n => n.key))
@@ -436,7 +444,7 @@ export function decide(input: {
       if (!r) {
         untold.push(n)
         const firstSeen = seen.get(n.key) ?? now
-        if (now - firstSeen >= WAIT_MS) mature.push(n)
+        if (now - firstSeen >= waitMs) mature.push(n)
       } else if (r.told > 0 && r.reminded === 0) {
         const remindAt = nextMorning(r.told + REMIND_MIN_MS, device.tz, device.prefs.to)
         if (now >= remindAt) dueReminders.push(n)
@@ -1064,6 +1072,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         told,
         lives,
         iconOf: iconOfProject,
+        waitMs: effectiveWaitMs(),
       })
 
       let removed = false

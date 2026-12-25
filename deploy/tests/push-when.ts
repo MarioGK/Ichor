@@ -611,6 +611,31 @@ try {
     need(!!auth.db.query("SELECT 1 FROM push_seen WHERE key = ?").get(openNeed.key), "Still-open need must NOT be cleared from push_seen after 30 days")
   }
 
+  // Scenario 15: ICHOR_PUSH_WAIT_MS only works with ICHOR_EMPTY and never changes normal WAIT_MS
+  {
+    const prevEmpty = process.env.ICHOR_EMPTY
+    const prevWait = process.env.ICHOR_PUSH_WAIT_MS
+    try {
+      delete process.env.ICHOR_EMPTY
+      process.env.ICHOR_PUSH_WAIT_MS = "3000"
+      eq(push.WAIT_MS, 120_000, "WAIT_MS stays 2 minutes")
+      eq(push.effectiveWaitMs(), 120_000, "ICHOR_PUSH_WAIT_MS must be ignored without ICHOR_EMPTY")
+      process.env.ICHOR_EMPTY = "1"
+      eq(push.effectiveWaitMs(), 3000, "ICHOR_PUSH_WAIT_MS works with ICHOR_EMPTY")
+      process.env.ICHOR_PUSH_WAIT_MS = "100"
+      eq(push.effectiveWaitMs(), 120_000, "Too-small ICHOR_PUSH_WAIT_MS falls back to WAIT_MS")
+      process.env.ICHOR_PUSH_WAIT_MS = "999999"
+      eq(push.effectiveWaitMs(), 120_000, "Too-large ICHOR_PUSH_WAIT_MS falls back to WAIT_MS")
+      process.env.ICHOR_PUSH_WAIT_MS = "abc"
+      eq(push.effectiveWaitMs(), 120_000, "Non-numeric ICHOR_PUSH_WAIT_MS falls back to WAIT_MS")
+    } finally {
+      if (prevEmpty === undefined) delete process.env.ICHOR_EMPTY
+      else process.env.ICHOR_EMPTY = prevEmpty
+      if (prevWait === undefined) delete process.env.ICHOR_PUSH_WAIT_MS
+      else process.env.ICHOR_PUSH_WAIT_MS = prevWait
+    }
+  }
+
   push.stop()
   console.log("All push-when tests passed: 2m settle, bundling, sequential, reminders, quiet night summary, DST clock change, two devices, 30m model limit, close + Apple/cap limits, v1->v2 migration, guests, /push/answer, and 30-day cleanup.")
 } catch (e) {
