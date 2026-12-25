@@ -611,3 +611,8 @@
     overflow: hidden;
   }
 }
+
+/* A long God's name shortens instead of widening the page. */
+.wd-relic-chip { min-width: 0 }
+.wd-relic-body { grid-template-columns: minmax(0, 1fr) }
+.wd-relic-meta { overflow: hidden; text-overflow: ellipsis }
