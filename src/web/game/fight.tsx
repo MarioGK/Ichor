@@ -13,6 +13,8 @@ import type { Finding, Project, Quest, Room, Run, Shot, Task } from "../../types
 import { feel } from "../effects/feel.ts"
 import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
+import { snippet } from "../../reply.ts"
+import { questCiteAttr } from "../cite.tsx"
 import { Markdown } from "../markdown.tsx"
 import { proofShotIds } from "../proof.tsx"
 import { isShortCheck, safeLink, span } from "../ui.tsx"
@@ -58,6 +60,13 @@ export type TryTarget = {
   url?: string
   host?: string
   place?: string
+}
+
+export type FightCiteOpen = {
+  seq: number
+  round?: number
+  openProof?: boolean
+  openHealed?: boolean
 }
 
 const SHOT_URL = (id: string) => `/media/${encodeURIComponent(id)}`
@@ -414,11 +423,19 @@ export function otherShots(q: Quest, tasks: Task[]): Shot[] {
 
 /** Short row of Judge round faces (judgeSign from sigil/world.ts) with inline verdict & proof. */
 function JudgeRoundFaces({
+  q,
+  room,
+  citeDisabled,
+  citeOpen,
   rounds,
   proven,
   guest,
   now,
 }: {
+  q: Quest
+  room?: Room
+  citeDisabled?: boolean
+  citeOpen?: FightCiteOpen
   rounds: JudgeRound[]
   proven: boolean
   guest?: boolean
@@ -429,10 +446,19 @@ function JudgeRoundFaces({
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const refs = useRef(new Map<string, HTMLButtonElement>())
   const panelId = useId()
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
 
   useEffect(() => {
     if (selectedKey && !rounds.some(r => r.key === selectedKey)) setSelectedKey(null)
   }, [rounds, selectedKey])
+
+  useEffect(() => {
+    if (!citeOpen || !rounds.length) return
+    if (citeOpen.round !== undefined) {
+      const match = [...rounds].reverse().find(r => r.n === citeOpen.round)
+      if (match) setSelectedKey(match.key)
+    }
+  }, [citeOpen?.seq, citeOpen?.round, rounds])
 
   if (!rounds.length) return null
   // Other work that goes live first makes the Angel try the same round again. Then every try has its own number.
@@ -531,12 +557,18 @@ function JudgeRoundFaces({
             </Button>
           </header>
           {active.why && (
-            <div className="jf-round-why">
+            <div
+              className="jf-round-why"
+              {...questCiteAttr(q, { room, part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}
+            >
               <Markdown text={active.why} />
             </div>
           )}
           {active.verdict === "passed" && active.evidence?.length ? (
-            <div className="jf-proof-list">
+            <div
+              className="jf-proof-list"
+              {...questCiteAttr(q, { room, part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}
+            >
               {active.evidence.map((ev, i) => (
                 <ProofEntry key={i} text={ev} passed={proven} />
               ))}
@@ -710,6 +742,8 @@ export type VictoryHeroProps = {
   summary: string
   guest?: boolean
   canAct: boolean
+  citeDisabled?: boolean
+  citeOpen?: FightCiteOpen
   flashed?: string
   now?: number
   headingRef?: RefObject<HTMLHeadingElement | null>
@@ -721,11 +755,14 @@ export const VictoryHero = memo(function VictoryHero({
   q,
   tasks,
   project,
+  room,
   laterQuest,
   laterHref,
   summary,
   guest,
   canAct,
+  citeDisabled,
+  citeOpen,
   flashed,
   now,
   headingRef,
@@ -738,6 +775,7 @@ export const VictoryHero = memo(function VictoryHero({
   const rounds = useMemo(() => extractJudgeRounds(q), [q])
   const wounds = useMemo(() => buildWounds(q, tasks), [q, tasks])
   const laterWounds = useMemo(() => wounds.filter(w => w.weight === "later" && w.state !== "healed"), [wounds])
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
 
   const bowedSvg = useMemo(
     () => judge("beaten", { size: 54, tone: sigilTone, label: "The Angel bows and lets it pass" }),
@@ -765,9 +803,34 @@ export const VictoryHero = memo(function VictoryHero({
         </div>
 
         <div className="jf-v-copy">
-          <h1 ref={headingRef} tabIndex={-1} className="jf-v-title">{q.title}</h1>
-          <p className="jf-v-new">{summary}</p>
-          {q.look && <p className="jf-v-look">{q.look}</p>}
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            className="jf-v-title"
+            {...questCiteAttr(q, { room, roomAllowed: true, disabled: citeDisabled })}
+          >
+            {q.title}
+          </h1>
+          <p
+            className="jf-v-new"
+            {...questCiteAttr(q, {
+              room,
+              part: "built",
+              where: `${qBase}, what was built`,
+              roomAllowed: Boolean(q.built?.trim()),
+              disabled: citeDisabled,
+            })}
+          >
+            {summary}
+          </p>
+          {q.look && (
+            <p
+              className="jf-v-look"
+              {...questCiteAttr(q, { room, part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })}
+            >
+              {q.look}
+            </p>
+          )}
         </div>
 
         <div className="jf-v-beaten" title="The Angel bows and lets the quest pass">
@@ -809,7 +872,10 @@ export const VictoryHero = memo(function VictoryHero({
         <div className="jf-v-proof" data-target="evidence">
           {shotList.length > 0 && <ProofShots shots={shotList} label="" />}
           {evidenceList.length > 0 && (
-            <div className="jf-proof-list">
+            <div
+              className="jf-proof-list"
+              {...questCiteAttr(q, { room, part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+            >
               {evidenceList.map((ev, i) => (
                 <ProofEntry key={i} text={ev} passed={proven} />
               ))}
@@ -821,7 +887,7 @@ export const VictoryHero = memo(function VictoryHero({
       {/* Short row of Judge round faces */}
       {rounds.length > 0 && (
         <div className="jf-v-rounds" data-target="rounds">
-          <JudgeRoundFaces rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />
+          <JudgeRoundFaces q={q} room={room} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />
         </div>
       )}
 
@@ -832,9 +898,12 @@ export const VictoryHero = memo(function VictoryHero({
             <span>Small things left</span>
             <span className="gk-num">{laterWounds.length}</span>
           </div>
-          <ul className="jf-later-list">
+          <ul
+            className="jf-later-list"
+            {...questCiteAttr(q, { room, part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+          >
             {laterWounds.map(w => (
-              <li key={w.key}><Markdown text={w.text} /></li>
+              <li key={w.key} data-finding={w.n}><Markdown text={w.text} /></li>
             ))}
           </ul>
           {canAct && q.laterQuest === undefined && (
@@ -872,6 +941,8 @@ export type JudgeFightProps = {
   laterHref?: string
   guest?: boolean
   canAct: boolean
+  citeDisabled?: boolean
+  citeOpen?: FightCiteOpen
   flashed?: string
   now?: number
   tell: (what: string, text?: string) => boolean
@@ -883,10 +954,13 @@ export const JudgeFight = memo(function JudgeFight({
   q,
   tasks,
   project,
+  room,
   laterQuest,
   laterHref,
   guest,
   canAct,
+  citeDisabled,
+  citeOpen,
   flashed,
   now,
   tell,
@@ -896,6 +970,7 @@ export const JudgeFight = memo(function JudgeFight({
   const rounds = useMemo(() => extractJudgeRounds(q), [q])
   const wounds = useMemo(() => buildWounds(q, tasks), [q, tasks])
   const tryTarget = useMemo(() => liveTryTarget(q, project), [q.look, project?.live])
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
 
   const mustWounds = useMemo(() => wounds.filter(w => w.weight === "must"), [wounds])
   const laterWounds = useMemo(() => wounds.filter(w => w.weight === "later" && w.state !== "healed"), [wounds])
@@ -916,6 +991,12 @@ export const JudgeFight = memo(function JudgeFight({
       setProofOpen(true)
     }
   }, [flashed])
+
+  useEffect(() => {
+    if (!citeOpen) return
+    if (citeOpen.openProof) setProofOpen(true)
+    if (citeOpen.openHealed) setHealedOpen(true)
+  }, [citeOpen?.seq, citeOpen?.openProof, citeOpen?.openHealed])
 
   // Real-event moments & sounds: round begins, round ends (back or passed), wound opens/heals, goes live
   const prevRef = useRef<{
@@ -1046,11 +1127,16 @@ export const JudgeFight = memo(function JudgeFight({
           <h2 className="jf-headline">{headline}</h2>
           <p className="jf-subline">{subline}</p>
 
-          {rounds.length > 0 && <JudgeRoundFaces rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />}
+          {rounds.length > 0 && <JudgeRoundFaces q={q} room={room} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} />}
 
           {passed && q.look && (
             <div className="jf-moment" data-target="built">
-              <p className="jf-moment-v">{q.look}</p>
+              <p
+                className="jf-moment-v"
+                {...questCiteAttr(q, { room, part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })}
+              >
+                {q.look}
+              </p>
               {q.state === "going" && tryTarget.url && (
                 <a
                   className="gk-btn jf-try-link"
@@ -1078,8 +1164,14 @@ export const JudgeFight = memo(function JudgeFight({
       {mustWounds.length > 0 && (
         <div className="jf-wounds-section" aria-label="Angel wounds">
           <ol className="jf-wounds">
-            {visibleMustWounds.map(w => (
-              <li key={w.key} className="jf-wound" data-wound={w.state}>
+            {visibleMustWounds.map(w => {
+              const rNum = w.rounds.at(-1)
+              const woundPart = q.findings?.length ? `finding-${w.n}` : rNum !== undefined ? `round-${rNum}` : "rounds"
+              const woundWhere = rNum !== undefined
+                ? `${qBase}, finding of the Angel in round ${rNum}`
+                : `${qBase}, finding of the Angel`
+              return (
+              <li key={w.key} className="jf-wound" data-wound={w.state} data-finding={w.n} data-rounds={w.rounds.join(",")}>
                 <div className="jf-wound-head">
                   <span className="jf-wound-num gk-mono">#{w.n}</span>
                   {w.state === "repairing" ? (
@@ -1116,11 +1208,15 @@ export const JudgeFight = memo(function JudgeFight({
                     </button>
                   )}
                 </div>
-                <div className="jf-wound-text">
+                <div
+                  className="jf-wound-text"
+                  {...questCiteAttr(q, { room, part: woundPart, where: woundWhere, disabled: citeDisabled })}
+                >
                   <Markdown text={w.text} />
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ol>
 
           {foldHealed && (
@@ -1171,7 +1267,10 @@ export const JudgeFight = memo(function JudgeFight({
           {proofOpen && (
             <div className="jf-proof-body">
               {evidenceList.length > 0 && (
-                <div className="jf-proof-list">
+                <div
+                  className="jf-proof-list"
+                  {...questCiteAttr(q, { room, part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+                >
                   {evidenceList.map((ev, i) => (
                     <ProofEntry key={i} text={ev} passed={proven} />
                   ))}
@@ -1190,9 +1289,12 @@ export const JudgeFight = memo(function JudgeFight({
             <span>Small things left</span>
             <span className="gk-num">{laterWounds.length}</span>
           </div>
-          <ul className="jf-later-list">
+          <ul
+            className="jf-later-list"
+            {...questCiteAttr(q, { room, part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+          >
             {laterWounds.map(w => (
-              <li key={w.key}><Markdown text={w.text} /></li>
+              <li key={w.key} data-finding={w.n}><Markdown text={w.text} /></li>
             ))}
           </ul>
           {canAct && q.state === "going" && q.laterQuest === undefined && (

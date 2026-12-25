@@ -3900,6 +3900,15 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
         : c.part === "plan" ? q.plan?.summary
         : c.part === "built" ? q.built
         : [q.title, q.plan?.summary, q.built].filter(Boolean).join("\n")
+      if (q && !roomId && !passageStillInText(c.text, targetText)) {
+        // Plan lists (assumed/risks/tests) and `look` live on the quest page, not the chat card.
+        const questPageText = c.part === "plan"
+          ? [...(q.plan?.assumed ?? []), ...(q.plan?.risks ?? []), ...(q.plan?.tests ?? [])].join("\n")
+          : c.part === "built"
+            ? q.look
+            : undefined
+        if (passageStillInText(c.text, questPageText)) return false
+      }
       if (!q || !passageStillInText(c.text, targetText)) {
         req.resolve("gone")
         return true

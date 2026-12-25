@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyn
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
 import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
-import type { Cite, CiteChange } from "../types.ts"
+import type { Cite, CiteChange, Quest, Room, Task } from "../types.ts"
 import { makeId, parseDraftCite, parseDraftCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
 import { go, Icon } from "./ui.tsx"
 
@@ -29,6 +29,40 @@ export type CiteSource = {
 }
 
 const ROOM_QUEST_PARTS = new Set(["plan", "built"])
+
+/** Builds the `data-cite` attribute object for a citable element on a quest page, enforcing room visibility rules. */
+export function questCiteAttr(
+  q: Pick<Quest, "id" | "n" | "title" | "project">,
+  opts?: {
+    room?: Pick<Room, "id">
+    part?: string
+    task?: Pick<Task, "id" | "n" | "title">
+    where?: string
+    /** True ONLY for title, plan summary, and what was built (the only quest fields a room allows). */
+    roomAllowed?: boolean
+    disabled?: boolean
+  },
+): { "data-cite"?: string } {
+  if (opts?.disabled) return {}
+  if (opts?.room && !opts.roomAllowed) return {}
+  const base = `Quest ${q.n}: ${snippet(q.title, 60)}`
+  const where = opts?.where ?? (
+    opts?.task
+      ? `${base}, task ${opts.task.n}${opts.task.title ? `: ${snippet(opts.task.title, 40)}` : ""}`
+      : opts?.part
+        ? `${base}, ${opts.part}`
+        : base
+  )
+  return citeAttr({
+    quest: q.id,
+    project: q.project,
+    ...(opts?.room ? { room: opts.room.id } : {}),
+    ...(opts?.part ? { part: opts.part } : {}),
+    ...(opts?.task ? { task: opts.task.id } : {}),
+    from: "quest",
+    where,
+  })
+}
 
 /** Builds the `data-cite` attribute object for a citable element. */
 export function citeAttr(source: CiteSource | undefined): { "data-cite"?: string } {
@@ -141,6 +175,50 @@ const citeStoreListeners = new Set<() => void>()
 const subscribeCiteStore = (f: () => void) => (citeStoreListeners.add(f), () => void citeStoreListeners.delete(f))
 const emitCiteStore = () => { for (const f of citeStoreListeners) f() }
 
+// Quiet bottom bar shown after citing from a page whose writing box is not on screen.
+type AwayBarState = { chat: string; key: string; focusComment: boolean; seq: number }
+let awayBarState: AwayBarState | undefined
+let awayBarSeq = 0
+
+function setAwayBar(next: AwayBarState | undefined) {
+  awayBarState = next
+  emitCiteStore()
+}
+
+export function dismissAwayBar() {
+  if (!awayBarState) return
+  setAwayBar(undefined)
+}
+
+function useAwayBar(): AwayBarState | undefined {
+  return useSyncExternalStore(subscribeCiteStore, () => awayBarState, () => undefined)
+}
+
+// Pending focus handoff so "Write to the God / room" lands with focus inside the chat composer textarea.
+const composerFocusers = new Map<string, () => void>()
+let pendingComposerFocus: string | undefined
+
+export function registerComposerFocus(chat: string, fn: () => void): () => void {
+  composerFocusers.set(chat, fn)
+  if (pendingComposerFocus === chat) {
+    pendingComposerFocus = undefined
+    fn()
+  }
+  return () => {
+    if (composerFocusers.get(chat) === fn) composerFocusers.delete(chat)
+  }
+}
+
+export function requestComposerFocus(chat: string) {
+  const fn = composerFocusers.get(chat)
+  if (fn) {
+    pendingComposerFocus = undefined
+    fn()
+  } else {
+    pendingComposerFocus = chat
+  }
+}
+
 const EMPTY_CITES: DraftCite[] = []
 
 function readCiteBox(chat: string): DraftCite[] {
@@ -234,9 +312,16 @@ export function addCite(
   const list = readCiteBox(chat)
   const ptr = citePointerKey(parsed)
   const wantedText = normText(parsed.text)
+  const composerHere = activeChatScope?.chat === chat && !activeChatScope.archived
   const existing = list.find(c => citePointerKey(c) === ptr && normText(c.text) === wantedText)
   if (existing) {
-    editingKeys.set(chat, existing.key)
+    if (composerHere) {
+      awayBarState = undefined
+      editingKeys.set(chat, existing.key)
+    } else {
+      editingKeys.delete(chat)
+      awayBarState = { chat, key: existing.key, focusComment: opts?.openComment !== false && isFinePointer(), seq: ++awayBarSeq }
+    }
     emitCiteStore()
     if (opts?.announce !== false) announceCite("Already cited. Opened its comment.")
     return { status: "duplicate", key: existing.key, cite: existing }
@@ -248,7 +333,13 @@ export function addCite(
   }
 
   const next = [...list, parsed]
-  if (opts?.openComment) editingKeys.set(chat, parsed.key)
+  if (composerHere) {
+    awayBarState = undefined
+    if (opts?.openComment) editingKeys.set(chat, parsed.key)
+  } else {
+    editingKeys.delete(chat)
+    awayBarState = { chat, key: parsed.key, focusComment: Boolean(opts?.openComment) && isFinePointer(), seq: ++awayBarSeq }
+  }
   writeCiteBox(chat, next)
   if (opts?.announce !== false) {
     announceCite(parsed.where ? `Cited passage from ${parsed.where}.` : "Cited passage.")
@@ -276,11 +367,16 @@ export function removeCite(chat: string, key: string) {
   const next = list.filter(c => c.key !== key)
   if (next.length === list.length) return
   if (editingKeys.get(chat) === key) editingKeys.delete(chat)
+  if (awayBarState?.chat === chat) {
+    if (!next.length) awayBarState = undefined
+    else if (awayBarState.key === key) awayBarState = { ...awayBarState, key: next[next.length - 1]!.key }
+  }
   writeCiteBox(chat, next)
 }
 
 export function clearCites(chat: string) {
   editingKeys.delete(chat)
+  if (awayBarState?.chat === chat) awayBarState = undefined
   writeCiteBox(chat, [])
 }
 
@@ -324,6 +420,10 @@ export function useRegisterChatScope(chat: string, archived: boolean) {
   useEffect(() => {
     const scope: ChatScope = { chat, archived, ownsTouchBar: !archived }
     activeChatScope = scope
+    if (awayBarState) {
+      awayBarState = undefined
+      emitCiteStore()
+    }
     emitScope()
     return () => {
       if (activeChatScope === scope) {
@@ -635,8 +735,12 @@ export const CiteIcon = ({ size = 14 }: { size?: number }) => (
 export function CiteLayer() {
   const sel = useCiteSelection()
   const scope = useSyncExternalStore(subscribeScope, () => activeChatScope, () => undefined)
+  const away = useAwayBar()
+  const awayCites = useDraftCites(away?.chat ?? "")
   const ann = useSyncExternalStore(subscribeAnnounce, () => liveAnnouncement, () => liveAnnouncement)
   const floatRef = useRef<HTMLButtonElement>(null)
+  const touchBarRef = useRef<HTMLDivElement>(null)
+  const awayInputRef = useRef<HTMLInputElement>(null)
   const [floatPos, setFloatPos] = useState<{ left: number; top: number } | undefined>()
 
   // Track visualViewport for open phone keyboards (especially iOS Safari).
@@ -771,6 +875,15 @@ export function CiteLayer() {
       // Never carry a selection from one chat (e.g. owner's chat) into another (e.g. a room).
       clearSelectionState()
       try { window.getSelection()?.removeAllRanges() } catch {}
+      // Clear the away bar if navigation enters a different workspace or room.
+      if (awayBarState) {
+        const raw = (location.hash || "").replace(/^#/, "")
+        const [at, id] = raw.split("/")
+        const routeChat = at === "r" && id ? `r:${id}` : at === "w" && id ? id : undefined
+        if (!routeChat || routeChat !== awayBarState.chat) {
+          setAwayBar(undefined)
+        }
+      }
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -854,6 +967,30 @@ export function CiteLayer() {
 
   const showFloat = !!sel && sel.mode === "mouse" && !(scope?.archived && scope.chat === sel.chat)
   const showStandaloneTouch = !!sel && sel.mode === "touch" && !scope?.ownsTouchBar && !(scope?.archived && scope.chat === sel.chat)
+  const awayCite = away && awayCites.length > 0
+    ? (awayCites.find(c => c.key === away.key) ?? awayCites[awayCites.length - 1])
+    : undefined
+  const showAwayBar = !!away && !!awayCite && !scope && !showStandaloneTouch
+
+  // Scroll the selected text clear of the standalone touch bar when it would otherwise overlap.
+  useLayoutEffect(() => {
+    if (!showStandaloneTouch || !sel) return
+    const bar = touchBarRef.current
+    if (!bar) return
+    const barRect = bar.getBoundingClientRect()
+    if (sel.rect.bottom <= barRect.top - 4) return
+    const scroller = sel.sourceEl.closest<HTMLElement>(".gq-scroll, .scroller, main")
+    if (scroller) scroller.scrollTop += Math.ceil(sel.rect.bottom - barRect.top + 16)
+  }, [showStandaloneTouch, sel?.sourceEl, sel?.rect.bottom])
+
+  // Focus the away bar comment input ONLY on fine-pointer desktop (never auto-focus on touch).
+  useEffect(() => {
+    if (!showAwayBar || !away?.focusComment || !isFinePointer()) return
+    const input = awayInputRef.current
+    if (!input) return
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
+  }, [showAwayBar, away?.seq, away?.focusComment])
 
   useLayoutEffect(() => {
     if (!showFloat || !sel) {
@@ -896,7 +1033,7 @@ export function CiteLayer() {
       )}
 
       {showStandaloneTouch && sel && (
-        <div className="cite-touch-bar" role="region" aria-label="Cite selected passage">
+        <div ref={touchBarRef} className="cite-touch-bar" role="region" aria-label="Cite selected passage">
           <div className="cite-touch-head">
             <span className="cite-touch-who">{sel.source.where || "Selected passage"}</span>
             <span className="cite-touch-preview">{snippet(sel.text, 70)}</span>
@@ -914,6 +1051,68 @@ export function CiteLayer() {
           </button>
         </div>
       )}
+
+      {showAwayBar && away && awayCite && (() => {
+        const isRoom = away.chat.startsWith("r:")
+        const isCut = awayCite.of !== undefined && awayCite.of > awayCite.text.length
+        const goLabel = isRoom ? "Write to the room" : "Write to the God"
+        return (
+          <aside className="cite-away-bar" role="region" aria-label="Cited passage">
+            <div className="cite-away-head">
+              <CiteIcon size={13} />
+              <span className="cite-away-passage" title={awayCite.where || undefined}>
+                {snippet(awayCite.text, 120)}
+              </span>
+              {isCut && <span className="cite-cut-tag">cut</span>}
+              <button
+                type="button"
+                className="icon-button cite-away-close"
+                aria-label="Close citation bar"
+                title="Close"
+                onClick={dismissAwayBar}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            <div className="cite-away-controls">
+              <input
+                ref={awayInputRef}
+                type="text"
+                className="cite-away-note"
+                maxLength={MAX_CITE_NOTE}
+                value={awayCite.note ?? ""}
+                placeholder="Add a short comment…"
+                aria-label="Comment on cited passage"
+                enterKeyHint="done"
+                onChange={e => updateCiteNote(away.chat, awayCite.key, e.target.value)}
+                onKeyDown={e => {
+                  if (e.nativeEvent.isComposing) return
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    e.currentTarget.blur()
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="cite-away-go"
+                aria-label={`${goLabel} (${awayCites.length})`}
+                onClick={() => {
+                  const targetChat = away.chat
+                  setEditingCiteKey(targetChat, undefined)
+                  dismissAwayBar()
+                  requestComposerFocus(targetChat)
+                  go(targetChat.startsWith("r:") ? `r/${targetChat.slice(2)}` : `w/${targetChat}/chat`)
+                }}
+              >
+                <span>{goLabel}</span>
+                <span className="cite-away-count">{awayCites.length}</span>
+              </button>
+            </div>
+          </aside>
+        )
+      })()}
     </>
   )
 }
@@ -932,6 +1131,8 @@ export type CiteTarget = {
   agent?: string
   turn?: number
   change?: Partial<CiteChange>
+  where?: string
+  note?: string
   text: string
 }
 
@@ -996,8 +1197,17 @@ export function openCite(
       if (target.room) dest = `r/${target.room}/chat/${target.message}`
       else if (target.project) dest = `w/${target.project}/chat/${target.message}`
     } else if (target.quest) {
-      if (isQuestPageTarget) {
-        dest = target.room ? `r/${target.room}/quest/${target.quest}` : target.project ? `w/${target.project}/quest/${target.quest}` : undefined
+      const questSub = target.task
+        ? `/task/${encodeURIComponent(target.task)}`
+        : target.part
+          ? `/${encodeURIComponent(target.part)}`
+          : ""
+      if (isQuestPageTarget || (!target.room && !!target.project && activeChatScope?.chat === target.project)) {
+        dest = target.room
+          ? `r/${target.room}/quest/${target.quest}${questSub}`
+          : target.project
+            ? `w/${target.project}/quest/${target.quest}${questSub}`
+            : undefined
       } else if (target.room) {
         dest = `r/${target.room}`
       } else if (target.project) {
@@ -1145,6 +1355,9 @@ export function highlightPassageInElement(
   passage: string,
   onFallbackFlash?: () => void,
 ): boolean {
+  for (let p = container.parentElement; p; p = p.parentElement) {
+    if (p instanceof HTMLDetailsElement && !p.open) p.open = true
+  }
   for (const d of container.querySelectorAll("details")) d.open = true
   const ranges = findPassageRanges(container, passage)
   if (!ranges.length) return false
@@ -1191,6 +1404,36 @@ export function highlightPassageInElement(
 // ==========================================================================
 
 const GONE_LINE = "This place is gone. This is what was cited."
+export const GONE_OR_CHANGED_LINE = "This place is gone or has changed. This is what was cited."
+
+/** Banner shown at the nearest surviving place (e.g. quest page) when a cited task, finding or passage is gone or has changed. */
+export function CiteGoneBanner({
+  cite,
+  onClose,
+}: {
+  cite: CiteTarget
+  onClose: () => void
+}) {
+  return (
+    <aside className="cite-gone-banner" role="status" aria-label="Cited passage is gone or has changed">
+      <div className="cite-gone-banner-head">
+        <CiteIcon size={14} />
+        <span className="cite-gone-banner-line">{GONE_OR_CHANGED_LINE}</span>
+        <button
+          type="button"
+          className="icon-button cite-gone-banner-close"
+          aria-label="Close cited passage notice"
+          onClick={onClose}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+      {cite.where && <p className="cite-gone-banner-where">{cite.where}</p>}
+      <blockquote className="cite-gone-banner-text">{cite.text}</blockquote>
+      {cite.note && <p className="cite-gone-banner-note">{cite.note}</p>}
+    </aside>
+  )
+}
 
 /** Chips above the writing box: where, first words, `cut`, inline comment field (16px, <=500 chars), and >=44px cross. */
 export function ComposerCites({

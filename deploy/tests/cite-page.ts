@@ -22,28 +22,16 @@
  *
  * Pass `--shots DIR` to write desktop and phone screenshots into DIR.
  */
-import { mkdirSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Message, Project, Quest, Room, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, toWireCite } from "../../src/web/outbox.ts"
+import { contrastScript, eq, need, parseShotsDir, selectSubstring } from "../cite-helpers.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
-import { findChromium, startBrowser, startIchor, type BrowserPage, type SeedDoc } from "../page.ts"
+import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
 
-function need(ok: unknown, what: string): asserts ok {
-  if (!ok) throw new Error(what)
-}
-
-function eq<T>(actual: T, expected: T, what: string) {
-  if (actual !== expected) {
-    throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
-  }
-}
-
-const shotsIdx = process.argv.indexOf("--shots")
-const shotsDir = shotsIdx >= 0 && process.argv[shotsIdx + 1] ? resolve(process.argv[shotsIdx + 1]!) : undefined
-if (shotsDir) mkdirSync(shotsDir, { recursive: true })
+const shotsDir = parseShotsDir()
 
 // --- 1. Pure unit checks ---
 {
@@ -288,75 +276,6 @@ function makeMainDocs(): SeedDoc[] {
     { kind: "server", doc: { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.2, freeGb: 8, totalGb: 16, diskGb: 50 } } },
     { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
   ]
-}
-
-const contrastScript = (selector: string) => `(() => {
-  const rootBg = [0,0,0,1];
-  let ctx = null;
-  function parse(s) {
-    if (!s || s === "transparent" || s === "none") return [0,0,0,0];
-    const m = s.match(/^color\\(\\s*srgb\\s+([^\\s/]+)\\s+([^\\s/]+)\\s+([^\\s/]+)(?:\\s*\\/\\s*([^\\s)]+))?\\s*\\)$/i);
-    if (m) { const ch = v => v.endsWith("%") ? parseFloat(v)/100 : parseFloat(v); return [ch(m[1]), ch(m[2]), ch(m[3]), m[4] !== undefined ? ch(m[4]) : 1]; }
-    if (!ctx) { const c = document.createElement("canvas"); c.width = 1; c.height = 1; ctx = c.getContext("2d", { willReadFrequently: true }); }
-    ctx.clearRect(0,0,1,1); ctx.fillStyle = s; ctx.fillRect(0,0,1,1);
-    const d = ctx.getImageData(0,0,1,1).data; return [d[0]/255, d[1]/255, d[2]/255, d[3]/255];
-  }
-  function over(fg, bg) {
-    const a = Math.max(0, Math.min(1, fg[3])), o = a + bg[3]*(1-a);
-    if (o <= 0) return [0,0,0,0];
-    return [(fg[0]*a + bg[0]*bg[3]*(1-a))/o, (fg[1]*a + bg[1]*bg[3]*(1-a))/o, (fg[2]*a + bg[2]*bg[3]*(1-a))/o, o];
-  }
-  const lin = c => { const v = Math.max(0, Math.min(1, c)); return v <= 0.04045 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); };
-  const lum = rgb => 0.2126*lin(rgb[0]) + 0.7152*lin(rgb[1]) + 0.0722*lin(rgb[2]);
-  const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05); };
-  function effBg(el) {
-    const chain = []; for (let c = el; c && c.nodeType === 1; c = c.parentElement) chain.push(c);
-    chain.reverse(); let bg = rootBg;
-    for (const n of chain) { const c = parse(getComputedStyle(n).backgroundColor); if (c[3] > 0) bg = over(c, bg); }
-    return bg;
-  }
-  const fails = [];
-  for (const root of document.querySelectorAll(${JSON.stringify(selector)})) {
-    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = w.nextNode())) {
-      const txt = (n.nodeValue || "").trim();
-      if (!txt) continue;
-      const el = n.parentElement;
-      if (!el || getComputedStyle(el).display === "none") continue;
-      const bg = effBg(el), fg = over(parse(getComputedStyle(el).color), bg), cr = ratio(fg, bg);
-      if (cr < 4.5) fails.push({ text: txt.slice(0, 32), ratio: Number(cr.toFixed(2)) });
-    }
-  }
-  return fails;
-})()`
-
-/** Selects a substring inside `selector` via DOM Range (fires real selectionchange). */
-async function selectSubstring(page: BrowserPage, selector: string, needle: string) {
-  const ok = await page.eval<boolean>(`(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
-    if (!el) return false;
-    if (document.activeElement && document.activeElement.matches?.("input, textarea, select") && !el.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
-    el.scrollIntoView({ block: "center" });
-    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = w.nextNode())) {
-      const idx = n.data.indexOf(${JSON.stringify(needle)});
-      if (idx >= 0) {
-        const r = document.createRange();
-        r.setStart(n, idx);
-        r.setEnd(n, idx + ${needle.length});
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(r);
-        return true;
-      }
-    }
-    return false;
-  })()`)
-  need(ok, `Could not select ${JSON.stringify(needle)} inside ${selector}`)
 }
 
 const ichorMain = await startIchor({

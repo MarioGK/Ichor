@@ -1,7 +1,9 @@
 /** Proof of work UI: rows from provenRows(), lazy real output from /media/ID, task proof line, card count line, and plan proofs. */
 import { memo, useCallback, useEffect, useState } from "react"
 import { provenCount, provenRows, type Row } from "../proven.ts"
-import type { Proof, ProofRun, Quest, Task } from "../types.ts"
+import { snippet } from "../reply.ts"
+import type { Proof, ProofRun, Quest, Room, Task } from "../types.ts"
+import { questCiteAttr } from "./cite.tsx"
 import { Shots } from "./promises.tsx"
 import { Icon } from "./ui.tsx"
 
@@ -219,18 +221,25 @@ function pickSummaryProof(row: Row): Proof | undefined {
 function ProofRowItem({
   row,
   defaultOpen,
+  forceOpenSeq,
   outputs,
+  cite,
 }: {
   row: Row
   defaultOpen?: boolean
+  forceOpenSeq?: number
   outputs?: Readonly<Record<string, string>>
+  cite?: { "data-cite"?: string }
 }) {
   const [open, setOpen] = useState(!!defaultOpen)
+  useEffect(() => {
+    if (forceOpenSeq) setOpen(true)
+  }, [forceOpenSeq])
   const lead = pickSummaryProof(row)
   const summaryText = lead ? runSummary(lead) : undefined
   const pics = row.state === "picture" ? row.proofs.filter(p => !!p.shot) : []
 
-  return <li className="proof-item">
+  return <li className="proof-item" {...cite}>
     <details
       className="proof-row"
       data-proof={row.state}
@@ -360,6 +369,9 @@ function ProofRowItem({
 export type ProofListProps = {
   q: Quest
   tasks: Task[]
+  room?: Pick<Room, "id">
+  citeDisabled?: boolean
+  citeRevealSeq?: number
   now?: number
   initialOpenKeys?: ReadonlySet<string>
   outputs?: Readonly<Record<string, string>>
@@ -369,14 +381,26 @@ export type ProofListProps = {
 export const ProofList = memo(function ProofList({
   q,
   tasks,
+  room,
+  citeDisabled,
+  citeRevealSeq,
   now: _now,
   initialOpenKeys,
   outputs,
 }: ProofListProps) {
   const [showAll, setShowAll] = useState(false)
+  useEffect(() => {
+    if (citeRevealSeq) setShowAll(true)
+  }, [citeRevealSeq])
   const rows = provenRows(q, tasks)
   const { proven, all } = provenCount(rows)
   const allProven = all > 0 && proven === all
+  const rowCite = questCiteAttr(q, {
+    room,
+    part: "proof",
+    where: `Quest ${q.n}: ${snippet(q.title, 60)}, proof`,
+    disabled: citeDisabled,
+  })
 
   const many = rows.length > MAX_INITIAL_ROWS
   const ordered = many
@@ -406,7 +430,9 @@ export const ProofList = memo(function ProofList({
               key={row.key}
               row={row}
               defaultOpen={initialOpenKeys?.has(row.key)}
+              forceOpenSeq={citeRevealSeq}
               outputs={outputs}
+              cite={rowCite}
             />
           ))}
         </ol>
@@ -426,13 +452,24 @@ export const ProofList = memo(function ProofList({
 })
 
 /** One-line proof status shown under each non-scout task on the quest page. Uses provenRows() directly. */
-export const TaskProofLine = memo(function TaskProofLine({ q, task }: { q: Quest; task: Task }) {
+export const TaskProofLine = memo(function TaskProofLine({
+  q,
+  task,
+  room,
+  citeDisabled,
+}: {
+  q: Quest
+  task: Task
+  room?: Pick<Room, "id">
+  citeDisabled?: boolean
+}) {
   const row = provenRows({ ...q, asked: undefined }, [task])[0]
   if (!row) return null
   const lead = pickSummaryProof(row)
   const summaryText = lead ? runSummary(lead) : undefined
+  const cite = questCiteAttr(q, { room, task, disabled: citeDisabled })
 
-  return <p className="task-proof" data-proof={row.state}>
+  return <p className="task-proof" data-proof={row.state} {...cite}>
     <ProofMark state={row.state} size={14} />
     {row.state === "proven" && <>
       <span className="proof-badge" data-proof="proven">Proven</span>
@@ -490,13 +527,26 @@ export const CardProofLine = memo(function CardProofLine({ q, tasks, href }: { q
 })
 
 /** Shown inside the Plan while asking so the owner sees how each task will be proven before pressing Go. */
-export const PlanProofs = memo(function PlanProofs({ tasks }: { tasks: Task[] }) {
+export const PlanProofs = memo(function PlanProofs({
+  q,
+  tasks,
+  room,
+  citeDisabled,
+}: {
+  q?: Quest
+  tasks: Task[]
+  room?: Pick<Room, "id">
+  citeDisabled?: boolean
+}) {
   const planned = [...tasks].filter(t => t.role !== "scout").sort((a, b) => a.n - b.n)
   if (!planned.length) return null
+  const cite = q
+    ? questCiteAttr(q, { room, part: "plan", where: `Quest ${q.n}: ${snippet(q.title, 60)}, plan`, disabled: citeDisabled })
+    : undefined
 
   return <div className="qp-sub proof-plan">
     <h3>How each task will be proven</h3>
-    <ul className="proof-plan-list">
+    <ul className="proof-plan-list" {...cite}>
       {planned.map(t => (
         <li key={t.id} className="proof-plan-row">
           <span className="proof-plan-task">{t.n}. {t.plain || t.title}</span>

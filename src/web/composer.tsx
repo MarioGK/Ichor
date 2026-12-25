@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { fromOutboxFiles, inspectHead, parseTrayFiles, parseUploadResponse, planIncoming, serializeTrayFiles, toStoredFiles, Tray, type TrayFile } from "./chip.tsx"
-import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, replaceCites, useDraftCites } from "./cite.tsx"
+import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
@@ -296,7 +296,11 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     const t = field.current
     if (!t) return
     fields.set(chat, t)
-    return () => { if (fields.get(chat) === t) fields.delete(chat) }
+    const offFocus = registerComposerFocus(chat, () => t.focus())
+    return () => {
+      offFocus()
+      if (fields.get(chat) === t) fields.delete(chat)
+    }
   }, [chat])
 
   useLayoutEffect(() => {

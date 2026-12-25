@@ -1,7 +1,8 @@
 /** Tasks as a plain-language checklist: shape mark, what it is for, who does it, state, result, and everything raw under Details. */
 import { memo } from "react"
 import { taskSay } from "../status.ts"
-import type { Quest, Role, Run, Task } from "../types.ts"
+import type { Quest, Role, Room, Run, Task } from "../types.ts"
+import { questCiteAttr } from "./cite.tsx"
 import { Markdown } from "./markdown.tsx"
 import { taskModel } from "./promises.tsx"
 import { TaskProofLine } from "./proof.tsx"
@@ -62,6 +63,8 @@ function TaskMark({ state }: { state: TaskVisualState }) {
 export type TaskListProps = {
   q: Quest
   tasks: Task[]
+  room?: Pick<Room, "id">
+  citeDisabled?: boolean
   now?: number
   openDetails?: ReadonlySet<string>
   onToggleDetails?: (taskId: string, open: boolean) => void
@@ -71,6 +74,8 @@ export type TaskListProps = {
 export const TaskList = memo(function TaskList({
   q,
   tasks,
+  room,
+  citeDisabled,
   now,
   openDetails,
   onToggleDetails,
@@ -93,6 +98,8 @@ export const TaskList = memo(function TaskList({
       const hasCheckLink = !!t.check && !!safeLink(t.check.link)
       const hasBuilderLink = !!t.run && !!safeLink(t.run.link)
 
+      const taskCite = questCiteAttr(q, { room, task: t, disabled: citeDisabled })
+
       return <li
         key={t.id}
         className="task-row"
@@ -101,6 +108,7 @@ export const TaskList = memo(function TaskList({
         data-target={`task:${t.id}`}
         data-task={st}
         data-flash={flashedTaskId === t.id || undefined}
+        {...taskCite}
       >
         <div className="task-lead">
           <TaskMark state={st} />
@@ -128,7 +136,7 @@ export const TaskList = memo(function TaskList({
             <p className="task-again">{ts.again}</p>
           )}
 
-          <TaskProofLine q={q} task={t} />
+          <TaskProofLine q={q} task={t} room={room} citeDisabled={citeDisabled} />
 
           <details
             className="task-details"

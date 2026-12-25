@@ -459,6 +459,10 @@ function questPartLabel(q: Quest, part: string): string {
     const round = f?.rounds.at(-1)
     return round ? `finding of the Angel in round ${round}` : "finding of the Angel"
   }
+  const roundM = /^round[:-](\d+)$/.exec(part)
+  if (roundM) return `Angel round ${roundM[1]}`
+  const evM = /^evidence[:-](\d+)$/.exec(part)
+  if (evM) return `evidence of the Angel, round ${evM[1]}`
   switch (part) {
     case "plan": return "plan"
     case "asked": return "what was asked"

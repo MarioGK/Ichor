@@ -1,7 +1,9 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
+import { snippet } from "../reply.ts"
 import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import { questCiteAttr } from "./cite.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
@@ -478,13 +480,14 @@ export function extractRounds(q: Quest): RoundMark[] {
   return legacy
 }
 
-export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, showEvidence, now }: { q: Quest; large?: boolean; showReasons?: boolean; showEvidence?: boolean; now?: number }) {
+export const JudgeRounds = memo(function JudgeRounds({ q, room, citeDisabled, large, showReasons, showEvidence, now }: { q: Quest; room?: Pick<Room, "id">; citeDisabled?: boolean; large?: boolean; showReasons?: boolean; showEvidence?: boolean; now?: number }) {
   const rounds = useMemo(() => extractRounds(q), [q])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
   const refs = useRef(new Map<string, HTMLButtonElement>())
   const panelId = useId()
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
 
   useEffect(() => {
     if (pinnedKey && !rounds.some(r => r.key === pinnedKey)) setPinnedKey(null)
@@ -561,8 +564,8 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
         {active.run && <Thread run={active.run} />}
         <button type="button" className="icon-button way-close" aria-label="Close round details" onClick={() => close(active.key)}><Icon name="close" size={14} /></button>
       </header>
-      {active.why && <div className="why"><Markdown text={active.why} /></div>}
-      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list">
+      {active.why && <div className="why" {...questCiteAttr(q, { room, part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}><Markdown text={active.why} /></div>}
+      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list" {...questCiteAttr(q, { room, part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}>
         {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
       </ul>}
       {active.verdict === "passed" && !active.evidence?.length && <p className="dim">The Angel passed it.</p>}
@@ -570,12 +573,12 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
     {inlineReasons.length > 0 && <ul className="round-reasons">
       {inlineReasons.map(r => <li key={r.key} data-verdict={r.verdict}>
         <b>Round {r.n} — {r.verdict === "back" ? "Sent back" : r.verdict === "passed" ? "Passed" : "In trial"}</b>
-        <div className="why"><Markdown text={r.why!} /></div>
+        <div className="why" {...questCiteAttr(q, { room, part: `round-${r.n}`, where: `${qBase}, Angel round ${r.n}`, disabled: citeDisabled })}><Markdown text={r.why!} /></div>
       </li>)}
     </ul>}
     {inlineEvidence.map(r => <div key={`ev-${r.key}`} className="round-evidence" data-target="evidence">
       <h3>What the Angel saw (Round {r.n})</h3>
-      <ul className="qp-list">{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
+      <ul className="qp-list" {...questCiteAttr(q, { room, part: `evidence-${r.n}`, where: `${qBase}, evidence of the Angel, round ${r.n}`, disabled: citeDisabled })}>{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
     </div>)}
   </section>
 })
