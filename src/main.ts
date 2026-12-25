@@ -19,6 +19,7 @@ import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import * as quota from "./quota.ts"
+import { hearQuota, quotas } from "./quota-live.ts"
 import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey } from "./reply.ts"
@@ -690,7 +691,8 @@ const server = Bun.serve<Socket>({
       ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, docs: joined.docs, store, ...(home && { home }), speech: speech() }))
       joined.greet()
       const deaf = hearGods(me, t => { ws.send(t) })
-      ws.data.off = () => { deaf(); joined.off() }
+      const blind = hearQuota(me, t => { ws.send(t) })
+      ws.data.off = () => { deaf(); blind(); joined.off() }
     },
     async message(ws, data) {
       // Signed out or expired meanwhile: nothing more is taken.
@@ -777,5 +779,5 @@ console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
   listenToGods()
-  for (const loop of [watchServers, hearing, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, care, elastic, habits, logos]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

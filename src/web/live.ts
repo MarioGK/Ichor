@@ -6,6 +6,8 @@ import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
+import type { MemberQuota } from "../quota-member.ts"
+import type { QuotaView } from "../quota-math.ts"
 import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
 
@@ -54,7 +56,7 @@ export type FolderReply = {
   home?: HomeStatus
 }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece }
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -250,6 +252,13 @@ export const onOlder = (f: (reply: OlderReply) => void) => {
   return () => { olderListeners.delete(f) }
 }
 
+const quotaListeners = new Set<(q: { quota: QuotaView } | { left: MemberQuota }) => void>()
+/** The quota, each time it is read anew. The first numbers come from `GET /quota`. */
+export const onQuota = (f: (q: { quota: QuotaView } | { left: MemberQuota }) => void) => {
+  quotaListeners.add(f)
+  return () => { quotaListeners.delete(f) }
+}
+
 function emitOlder(reply: OlderReply) {
   for (const f of olderListeners) f(reply)
 }
@@ -403,7 +412,8 @@ attach(payload => {
 function take(m: Incoming) {
   if ("saying" in m) {
     if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
-  } else if ("hello" in m) {
+  } else if ("quota" in m || "left" in m) { for (const f of quotaListeners) f(m) }
+  else if ("hello" in m) {
     silent = []; forgetSaying()
     // A new version is live: take it.
     if (version && version !== m.hello) {

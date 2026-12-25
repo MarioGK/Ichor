@@ -56,8 +56,13 @@ export function resetAt(said: string, now = Date.now()): number | undefined {
 
 const strikes = new Map<string, { n: number; at: number }>()
 
+const spenders = new Set<() => void>()
+/** Told when a model has reported its limit. */
+export const onSpent = (f: () => void) => void spenders.add(f)
+
 /** Notes that a model has nothing left, until the time that it says itself. */
 export function spent(model: string, said = "") {
+  for (const f of spenders) f()
   const now = Date.now(), known = resetAt(said, now)
   if (known) {
     strikes.delete(model)
