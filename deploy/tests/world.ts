@@ -479,7 +479,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const gateOpening = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "opening" } }))
   need(gateOpening.includes("Waking your Gods"), "Opening gate must feel like a title screen")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
-  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes("Add the workspace"), "Empty welcome must guide first repository")
+  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes("Add a workspace") && !welcomeEmpty.includes("<form"), "Empty welcome must guide first repository with Add a workspace button and no form")
   const welcomeArch = renderToStaticMarkup(createElement(Welcome, { archived: [live.project[3]!] }))
   need(welcomeArch.includes("Legacy Docs") && welcomeArch.includes("Bring back"), "Archived welcome must list archived workspaces")
   const notFound = renderToStaticMarkup(createElement(NotFound, { kind: "quest", name: "#999" }))

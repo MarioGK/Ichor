@@ -14,6 +14,7 @@ import { plain } from "../../blocks.ts"
 import type { Need } from "../../needs.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Room, Task } from "../../types.ts"
+import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
@@ -268,7 +269,7 @@ export function Menu({
               className="mn-add"
               onClick={() => {
                 feel("open")
-                nav("settings/add")
+                openAdd()
               }}
             >
               <ArtIcon name="plus" size={14} tone={tone} />

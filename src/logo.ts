@@ -1451,7 +1451,7 @@ export async function uploadOwn(r: Request, projectId: string): Promise<LogoFile
 
 // --- 6. Reading the repository on an own server (at most two `git` calls) ---
 
-const LIST_SCRIPT = `
+export const LIST_SCRIPT = `
 COMMIT=$(git rev-parse --verify "origin/$MAIN^{commit}" 2>/dev/null) || exit 1
 printf '@commit %s\\n' "$COMMIT"
 printf '@tree\\n'
@@ -1499,7 +1499,7 @@ printf '%s\\n' "$LIST" | awk -F '\\t' '
 done
 `
 
-const BLOB_SCRIPT = `
+export const BLOB_SCRIPT = `
 while IFS= read -r sha; do
   [ -n "$sha" ] || continue
   [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || continue
@@ -1509,7 +1509,7 @@ while IFS= read -r sha; do
 done <<< "$SHAS"
 `
 
-function parseListOutput(out: string): { commit: string; tree: TreeEntry[]; texts: Map<string, string> } | undefined {
+export function parseListOutput(out: string): { commit: string; tree: TreeEntry[]; texts: Map<string, string> } | undefined {
   const lines = out.split("\n")
   let commit = ""
   const treeLines: string[] = []
@@ -1543,7 +1543,7 @@ function parseListOutput(out: string): { commit: string; tree: TreeEntry[]; text
   return { commit, tree: parseTree(treeLines.join("\n")), texts }
 }
 
-function parseBlobsOutput(out: string): Map<string, Uint8Array> {
+export function parseBlobsOutput(out: string): Map<string, Uint8Array> {
   const map = new Map<string, Uint8Array>()
   let curSha: string | undefined
   let curB64 = ""
@@ -1560,6 +1560,54 @@ function parseBlobsOutput(out: string): Map<string, Uint8Array> {
     }
   }
   return map
+}
+
+/** Picks up to MAX_SCAN_FILES candidates within per-file and per-search byte limits, loads their bytes and validates them. */
+export async function loadCandidates(
+  cands: readonly Candidate[],
+  load: (picked: readonly Candidate[]) => Promise<Map<string, Uint8Array> | undefined>,
+): Promise<{ valid: CandidateFile[]; bytesById: Map<string, { bytes: Uint8Array; type: string }> } | undefined> {
+  const toFetch: Candidate[] = []
+  const shas = new Set<string>()
+  let totalBytes = 0
+  for (const c of cands) {
+    if (toFetch.length >= MAX_SCAN_FILES) break
+    if (c.size <= 0 || c.size > MAX_FILE) continue
+    if (!shas.has(c.sha)) {
+      if (totalBytes + c.size > MAX_SCAN_BYTES) continue
+      totalBytes += c.size
+      shas.add(c.sha)
+    }
+    toFetch.push(c)
+  }
+
+  let blobs = new Map<string, Uint8Array>()
+  if (shas.size) {
+    const loaded = await load(toFetch)
+    if (!loaded) return
+    blobs = loaded
+  }
+
+  const valid: CandidateFile[] = []
+  const bytesById = new Map<string, { bytes: Uint8Array; type: string }>()
+  for (const cand of toFetch) {
+    const raw = blobs.get(cand.sha)
+    if (!raw) continue
+    const meta = inspect(raw)
+    if (!meta) continue
+    const id = sha256(raw)
+    const file: LogoFile = {
+      id,
+      type: meta.type,
+      size: meta.size,
+      ...(meta.w !== undefined && { w: meta.w }),
+      ...(meta.h !== undefined && { h: meta.h }),
+      path: cand.path,
+    }
+    valid.push({ cand, file })
+    if (!bytesById.has(id)) bytesById.set(id, { bytes: raw, type: meta.type })
+  }
+  return { valid, bytesById }
 }
 
 const scanning = new Set<string>()
@@ -1582,48 +1630,15 @@ export async function scan(p: Project): Promise<Logo | undefined> {
     // No candidate file changed: leave the project document completely untouched.
     if (cur.logo?.mark === mark) return cur.logo
 
-    // Pick up to MAX_SCAN_FILES candidates within per-file and per-search byte limits.
-    const toFetch: Candidate[] = []
-    const shas = new Set<string>()
-    let totalBytes = 0
-    for (const c of cands) {
-      if (toFetch.length >= MAX_SCAN_FILES) break
-      if (c.size <= 0 || c.size > MAX_FILE) continue
-      if (!shas.has(c.sha)) {
-        if (totalBytes + c.size > MAX_SCAN_BYTES) continue
-        totalBytes += c.size
-        shas.add(c.sha)
-      }
-      toFetch.push(c)
-    }
-
-    let blobs = new Map<string, Uint8Array>()
-    if (shas.size) {
-      const listShas = [...shas].filter(s => GIT_SHA_RE.test(s))
+    const loaded = await loadCandidates(cands, async picked => {
+      const listShas = [...new Set(picked.map(c => c.sha))].filter(s => GIT_SHA_RE.test(s))
+      if (!listShas.length) return new Map()
       const r2 = await git(p, BLOB_SCRIPT, { SHAS: listShas.join("\n") })
       if (!r2.ok || !r2.ready) return
-      blobs = parseBlobsOutput(r2.out)
-    }
-
-    const valid: CandidateFile[] = []
-    const bytesById = new Map<string, { bytes: Uint8Array; type: string }>()
-    for (const cand of toFetch) {
-      const raw = blobs.get(cand.sha)
-      if (!raw) continue
-      const meta = inspect(raw)
-      if (!meta) continue
-      const id = sha256(raw)
-      const file: LogoFile = {
-        id,
-        type: meta.type,
-        size: meta.size,
-        ...(meta.w !== undefined && { w: meta.w }),
-        ...(meta.h !== undefined && { h: meta.h }),
-        path: cand.path,
-      }
-      valid.push({ cand, file })
-      if (!bytesById.has(id)) bytesById.set(id, { bytes: raw, type: meta.type })
-    }
+      return parseBlobsOutput(r2.out)
+    })
+    if (!loaded) return
+    const { valid, bytesById } = loaded
 
     const picked = choice(valid, { repo })
     const keepIds = new Set<string>()

@@ -28,6 +28,7 @@ import {
 } from "../../src/web/folder.tsx"
 import { folderHref, parseRoute } from "../../src/web/ui.tsx"
 import { findChromium } from "../logo-shots.ts"
+import { started } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -394,11 +395,7 @@ fi
   let chrome: ReturnType<typeof Bun.spawn> | undefined
   let ws: WebSocket | undefined
   try {
-    for (let i = 0; i < 200; i++) {
-      if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) break
-      need(app.exitCode === null, "Ichor exited before becoming ready.")
-      await Bun.sleep(25)
-    }
+    await started(`${baseUrl}/health`, app.exited)
     const key = readFileSync(join(homeDir, "key"), "utf8").trim()
     const profileDir = join(tmp, "chrome-profile")
     mkdirSync(profileDir, { recursive: true })

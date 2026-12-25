@@ -48,6 +48,7 @@ import {
 import { buildRealGlances, startGallery } from "../gallery.ts"
 import { ALL_TONES, BASE_NOW, longWordQuest, sampleGods, sampleQuests } from "../gallery-data.ts"
 import { findChromium } from "../logo-shots.ts"
+import { within } from "../pace.ts"
 
 function need(ok: unknown, msg: string): asserts ok {
   if (!ok) throw new Error(msg)
@@ -881,45 +882,55 @@ try {
   // ------------------------------------------------------------------------
   {
     const p = await cdp.openPage({ url: `${gallery.url}/?theme=dark&tab=stress`, width: 390, height: 844, theme: "dark" })
-    const count = await cdp.eval<number>(p.sessionId, `document.querySelectorAll("[data-quest^='stress-']").length`)
-    need(count === 60, `Expected 60 stress cards, got ${count}`)
+    try {
+      const count = await cdp.eval<number>(p.sessionId, `document.querySelectorAll("[data-quest^='stress-']").length`)
+      need(count === 60, `Expected 60 stress cards, got ${count}`)
 
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }, p.sessionId)
-    await Bun.sleep(120)
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }, p.sessionId)
+      await Bun.sleep(120)
 
-    const perf = await cdp.eval<{ frames: number; ms: number; fps: number }>(
-      p.sessionId,
-      `new Promise(resolve => {
-        let warm = 0;
-        let frames = 0;
-        let t0 = 0;
-        let y = 0;
-        const maxScroll = Math.max(400, document.documentElement.scrollHeight - window.innerHeight);
-        const step = (now) => {
-          y = (y + 24) % maxScroll;
-          window.scrollTo(0, y);
-          if (warm < 4) {
-            warm++;
-            t0 = now;
-            requestAnimationFrame(step);
-            return;
-          }
-          frames++;
-          if (now - t0 >= 1200) {
-            const ms = now - t0;
-            resolve({ frames, ms: Math.round(ms), fps: Math.round((frames * 1000 / ms) * 10) / 10 });
-          } else {
-            requestAnimationFrame(step);
-          }
-        };
-        requestAnimationFrame(step);
-      })`,
-    )
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }, p.sessionId)
-    await cdp.closePage(p.targetId)
-    // Other checks hold the machine at the same time. ICHOR_PERF=1 asks for the strict limit.
-    need(perf.fps >= (process.env.ICHOR_PERF ? 55 : 35), `60 cards at 4x CPU throttle are not smooth: ${perf.fps} fps (${perf.frames} frames in ${perf.ms}ms)`)
-    console.log(`PASS perf: 60 cards @ 4x CPU throttle = ${perf.fps} fps (${perf.frames} frames in ${perf.ms}ms)`)
+      let lastPerf = { frames: 0, ms: 0, fps: 0 }
+      await within(
+        "60 cards at 4x CPU throttle",
+        55,
+        async () => {
+          lastPerf = await cdp.eval<{ frames: number; ms: number; fps: number }>(
+            p.sessionId,
+            `new Promise(resolve => {
+              let warm = 0;
+              let frames = 0;
+              let t0 = 0;
+              let y = 0;
+              const maxScroll = Math.max(400, document.documentElement.scrollHeight - window.innerHeight);
+              const step = (now) => {
+                y = (y + 24) % maxScroll;
+                window.scrollTo(0, y);
+                if (warm < 4) {
+                  warm++;
+                  t0 = now;
+                  requestAnimationFrame(step);
+                  return;
+                }
+                frames++;
+                if (now - t0 >= 1200) {
+                  const ms = now - t0;
+                  resolve({ frames, ms: Math.round(ms), fps: Math.round((frames * 1000 / ms) * 10) / 10 });
+                } else {
+                  requestAnimationFrame(step);
+                }
+              };
+              requestAnimationFrame(step);
+            })`,
+          )
+          return lastPerf.fps
+        },
+        { mode: "at least", tries: 6, maxMs: 15_000, unit: "fps" },
+      )
+      console.log(`PASS perf: 60 cards @ 4x CPU throttle = ${lastPerf.fps} fps (${lastPerf.frames} frames in ${lastPerf.ms}ms)`)
+    } finally {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }, p.sessionId).catch(() => {})
+      await cdp.closePage(p.targetId)
+    }
   }
 
   if (savedShots.length) {
