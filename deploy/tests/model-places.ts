@@ -876,6 +876,7 @@ async function runBrowserChecks(writeShots: boolean) {
     }
 
     // Change Forge's God model to Gemini Neon, high -> server writes one chat line, NO second client .notices toast!
+    await waitFor(cdp, `[...document.querySelectorAll(".mp-popover .mp-row")].some(r => r.textContent.includes("Gemini Neon"))`, "the list has Gemini Neon")
     await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => r.textContent.includes("Gemini Neon")).click()`)
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Neon")`, "Neon levels shown")
     await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("High")).click()`)
