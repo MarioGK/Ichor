@@ -20,6 +20,8 @@ import {
   useRef,
   useState,
 } from "react"
+import { LimitModels, QuestModels } from "../model-places.tsx"
+import { can } from "../../rights.ts"
 import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Room, Run, Server, Task, User } from "../../types.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
@@ -1266,24 +1268,19 @@ function QuestOrders({
 
   const youIds = new Set((youMoves ?? []).map(m => m.id))
   const mainAction = status.act?.what
-  const showAnyway = isBehind(q) && mainAction !== "anyway"
-  const showResume = q.state === "paused" && mainAction !== "resume"
-  const showAgain = (q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped"
+  const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
+  const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume"
+  const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped")
   const showChanges = (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
   const showAdds = busy(q) || q.state === "posted" || q.state === "paused"
-  const showPause = ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
-  const showStop = q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
-  const showModels = !!(q.wants && !over(q))
-
-  const shownModelIds = new Set((youMoves ?? []).filter(m => m.id.startsWith("model:")).map(m => m.id.slice(6)))
-  const otherModels = showModels && q.wants
-    ? q.wants.models.filter(m => !shownModelIds.has(m.model))
-    : []
+  const showPause = can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
+  const showStop = can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
+  const showModels = can(q, "model") && !!(q.wants && !over(q))
 
   const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
 
   const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
-  if (!hasRow && !composerMode && !otherModels.length) return null
+  if (!hasRow && !composerMode && !showModels) return null
 
   return (
     <div className="gq-orders-wrap">
@@ -1371,36 +1368,7 @@ function QuestOrders({
         </div>
       )}
 
-      {otherModels.length > 0 && (
-        <details className="gq-other-models" open={!status.act || undefined}>
-          <summary>
-            <Glyph name="down" size={13} />
-            <span>Other models ({otherModels.length})</span>
-          </summary>
-          <div className="gq-model-grid">
-            {otherModels.map(m => {
-              const limited = m.until !== undefined
-              const until = limited ? clock(m.until!) : undefined
-              return (
-                <button
-                  key={m.model}
-                  type="button"
-                  className="gq-model-pick"
-                  disabled={limited}
-                  title={limited ? `${m.model} — at its limit until ${until}` : m.model}
-                  onClick={e => {
-                    feel("send", { el: e.currentTarget })
-                    if (tell("model", m.model)) pushToast(`Switched to ${shortModel(m.model)}.`, { tone: "run" })
-                  }}
-                >
-                  <span className="gq-model-name gk-mono">{shortModel(m.model)}</span>
-                  {limited && <small className="gq-model-until">at limit until {until}</small>}
-                </button>
-              )
-            })}
-          </div>
-        </details>
-      )}
+      <LimitModels q={q} hasMain={!!status.act} />
 
       {composerMode && (
         <form
@@ -1458,7 +1426,7 @@ function QuestOrders({
 // ==========================================================================
 
 const DETAIL_TARGETS = new Set([
-  "details", "why", "party", "threads", "commit", "leftover", "learned", "hardness", "timeline",
+  "details", "why", "party", "threads", "models", "commit", "leftover", "learned", "hardness", "timeline",
 ])
 
 function parseTaskTarget(target?: string): string | undefined {
@@ -1791,8 +1759,9 @@ export function QuestPageView({
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
   const hasTimeline = timeline.items.length > 0 || timeline.undatedFound.length > 0 || timeline.partial
+  const canPickModels = !locked && q.state !== "delivered" && q.state !== "stopped"
   const hasDevDetails = !guest && !!(
-    q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline
+    canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline
   )
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance) : []
@@ -1861,7 +1830,7 @@ export function QuestPageView({
         <span className="gq-fold-left">
           <Glyph name="down" size={14} className="gq-fold-chev" />
           <span className="gq-fold-title">Plan</span>
-          {q.state === "asking" && <Tag tone="you" shape="bolt">Review</Tag>}
+          {q.state === "asking" && canAct && status.needs && <Tag tone="you" shape="bolt">Review</Tag>}
         </span>
         {q.plan.hard !== undefined && <Hardness value={q.plan.hard} />}
       </summary>
@@ -1916,7 +1885,7 @@ export function QuestPageView({
       {q.goal && <div className="gq-goal"><FoldText text={q.wish ?? q.goal} limit={320} /></div>}
       {!!q.words?.length && (
         <div className="gq-sub">
-          <h3>Your words</h3>
+          <h3>{q.may && !can(q, "go") ? "The words" : "Your words"}</h3>
           <FoldWords words={q.words} />
         </div>
       )}
@@ -1994,6 +1963,8 @@ export function QuestPageView({
               </ul>
             </div>
           )}
+
+          <QuestModels q={q} project={project} locked={locked} owner={!guest} />
 
           {q.commit && (
             <div className="gq-dev-block gq-commit-row" data-target="commit" data-flash={flashed === "commit" || undefined}>

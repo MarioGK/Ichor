@@ -8,7 +8,7 @@ import { levelOf, memoryRoom } from "../../level.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLive } from "../live.ts"
+import { order, useAllTasks, useLive, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "./search.tsx"
@@ -782,6 +782,7 @@ function HeroStage({
   const l = r.leader
   const isLit = r.beingState === "working" || r.beingState === "fighting"
   const milestone = nextVisualMilestone(r.level)
+  const owner = useOwner()
   const levelMarkUrl = useMemo(
     () => svgUrl(levelMark(r.level, { tone: theme === "light" ? "light" : "dark", size: 24 })),
     [r.level, theme],
@@ -951,10 +952,10 @@ function HeroStage({
                     </div>
                     <Markdown text={s.text} />
                   </div>
-                  <QuietForget
+                  {owner && <QuietForget
                     label={`Forget skill ${s.name}`}
                     onConfirm={() => (onForgetSkill ? onForgetSkill(l.id, s.id) : order("leader.forget", { id: l.id, skill: s.id }))}
-                  />
+                  />}
                 </li>
               ))}
             </ul>
@@ -983,10 +984,10 @@ function HeroStage({
                       )}
                     </div>
                   </div>
-                  <QuietForget
+                  {owner && <QuietForget
                     label="Forget memory note"
                     onConfirm={() => (onForgetMemory ? onForgetMemory(l.id, m.id) : order("leader.forget", { id: l.id, memory: m.id }))}
-                  />
+                  />}
                 </li>
               ))}
             </ul>
@@ -995,7 +996,7 @@ function HeroStage({
       </div>
 
       {/* Quiet Archive / Bring back footer on hairline */}
-      <div className="gh-archive-row">
+      {owner && <div className="gh-archive-row">
         <p className="gh-archive-note">
           {l.archived ? "Gets no new quest." : "Gets no new quest, and finishes the one it has."}
         </p>
@@ -1019,7 +1020,7 @@ function HeroStage({
             Archive
           </Button>
         )}
-      </div>
+      </div>}
     </section>
   )
 }

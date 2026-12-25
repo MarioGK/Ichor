@@ -32,6 +32,7 @@ import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
+import { useWithMine } from "../mine.ts"
 import type { Target } from "../outbox.ts"
 import { useSaying, wasSaid } from "../saying.ts"
 import { isBehind, shortModel } from "../promises.tsx"
@@ -58,6 +59,7 @@ import {
 } from "../seen.ts"
 import { questPath } from "../ui.tsx"
 import { useJumpSeq } from "./search.tsx"
+import { ChatModels, LimitModels } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {
   busy,
@@ -806,8 +808,6 @@ export const GodHead = memo(function GodHead({
   const devChips = useMemo(() => {
     if (guest) return []
     const primary = project ?? gods[0]
-    const modelRaw = activeRun?.model || primary?.models?.god || ""
-    const modelShort = modelRaw ? shortModel(modelRaw) : "Default"
     const srv = serverSummary(primary, activeRun)
 
     let eta: Eta | undefined
@@ -817,6 +817,8 @@ export const GodHead = memo(function GodHead({
       }
     }
 
+    const modelRaw = activeRun?.model || primary?.models?.god || ""
+    const modelShort = modelRaw ? shortModel(modelRaw) : "Default"
     const chips: (Stat & { mono?: boolean; action?: () => void })[] = [
       {
         key: "model",
@@ -930,6 +932,8 @@ export const GodHead = memo(function GodHead({
           </span>
         </button>
 
+        {!guest && <ChatModels project={project} room={room} gods={gods} archived={archived} />}
+
         {!guest && devChips.length > 0 && (
           <div className="gchat-devbar" role="group" aria-label="God status numbers">
             {devChips.map(c => (
@@ -939,6 +943,7 @@ export const GodHead = memo(function GodHead({
                   className="gchat-hud-chip"
                   data-tone={c.tone}
                   data-mono={c.mono || undefined}
+                  data-key={c.key}
                   onClick={e => {
                     feel("open", { el: e.currentTarget })
                     if (onSelectStat) onSelectStat(c)
@@ -1669,7 +1674,6 @@ export const QuestLineView = memo(function QuestLineView({
   const [unfolded, setUnfolded] = useState(hasFocusedHistory)
   const [writeMode, setWriteMode] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
-  const [modelsOpen, setModelsOpen] = useState(false)
 
   useEffect(() => {
     if (hasFocusedHistory) setUnfolded(true)
@@ -1966,7 +1970,6 @@ export const QuestLineView = memo(function QuestLineView({
   // --- TIER 3: NEEDS THE OWNER -> Forged Gold Card with Buttons ---
   const showChangeBtn = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
-  const otherModels = q.wants && !over(q) ? q.wants.models.filter(m => !status?.act || m.model !== status.act.text) : []
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
   return (
@@ -2048,32 +2051,7 @@ export const QuestLineView = memo(function QuestLineView({
             </Button>
           )}
 
-          {otherModels.length > 0 && (
-            <Button kind="quiet" size="md" aria-expanded={modelsOpen} onClick={() => setModelsOpen(v => !v)}>
-              Other models ({otherModels.length})
-            </Button>
-          )}
-
-          {modelsOpen && otherModels.length > 0 && (
-            <div className="gchat-other-models">
-              {otherModels.map(m => {
-                const limited = m.until !== undefined
-                const until = limited ? clock(m.until!) : undefined
-                return (
-                  <Button
-                    key={m.model}
-                    kind="quiet"
-                    size="sm"
-                    disabled={limited}
-                    tip={limited ? `${m.model} — at its limit until ${until}` : `Switch this quest to ${m.model}`}
-                    onClick={() => handleAction("model", m.model)}
-                  >
-                    {shortModel(m.model)}{limited ? ` (until ${until})` : ""}
-                  </Button>
-                )
-              })}
-            </div>
-          )}
+          <LimitModels q={q} hasMain={!!status?.act} />
         </div>
 
         {writeMode && (
@@ -2768,8 +2746,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     }
   }, [latestFreshId])
 
+  const shownMessages = useWithMine(live)
   const { messages, openNotes, quests, full, stream, gold, hiddenBefore, localBefore } = useMemo(() => {
-    const msgs = live.message.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
+    const msgs = shownMessages.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
     const qs = live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId))
     const projects = room ? room.gods : [projectId!]
     const fullIds = guest
@@ -2822,7 +2801,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       localBefore: before,
     }
   }, [
-    live.message,
+    shownMessages,
     live.quest,
     live.project,
     live.first,

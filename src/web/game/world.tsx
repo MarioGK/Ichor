@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { needsYou } from "../../status.ts"
 import type { Project, Quest, Room, Task } from "../../types.ts"
+import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
@@ -439,7 +440,7 @@ export function World({
           >
             Servers
           </Button>
-          <Button
+          {isOwner(live.me) && <Button
             kind="main"
             size="sm"
             icon={<ArtIcon name="plus" size={14} tone="dark" />}
@@ -447,7 +448,7 @@ export function World({
             onClick={() => (onAddWorkspace ? onAddWorkspace() : openAdd())}
           >
             Add God
-          </Button>
+          </Button>}
         </div>
       </header>
 
