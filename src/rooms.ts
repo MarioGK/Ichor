@@ -58,23 +58,25 @@ function stripRun(r?: Run): Run | undefined {
 }
 
 /**
- * Browser border for the owner: strips Run.link, cleanup.left[].link, Quest.agents, Project.turns and Project.godTurns,
- * and scrubs legacy engine-written mentions of T3 Code without mutating stored documents or a person's words.
- * Server documents stay untouched so server settings keep their T3 Code diagnostics.
+ * Browser border for the owner: strips Run.link (including Project.leaving), cleanup.left[].link, Quest.agents,
+ * Project.turns and Project.godTurns, and scrubs legacy engine-written mentions of T3 Code without mutating stored
+ * documents or a person's words. Server documents stay untouched so server settings keep their T3 Code diagnostics.
  */
 export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   switch (kind) {
     case "project": {
       const p = doc as Docs["project"]
-      if (!p.god && !p.halls && !p.turns && !p.godTurns) return doc
+      if (!p.god && !p.halls && !p.turns && !p.godTurns && !p.leaving) return doc
       const { turns: _t, godTurns: _gt, ...rest } = p
       const halls = p.halls
         ? Object.fromEntries(Object.entries(p.halls).map(([r, run]) => [r, stripRun(run)!]))
         : undefined
+      const leaving = p.leaving ? p.leaving.map(run => stripRun(run)!) : undefined
       return {
         ...rest,
         ...(p.god && { god: stripRun(p.god) }),
         ...(halls && { halls }),
+        ...(leaving && { leaving }),
       } as Docs[K]
     }
     case "quest": {
@@ -152,8 +154,9 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
   const inRoom = (room?: string) => !!room && s.rooms.has(room)
   switch (kind) {
     case "room": {
-      const { id, name, owner, members, gods, at } = doc as Docs["room"]
-      return s.rooms.has(id) ? { id, name, owner, members, gods, at } as Room : undefined
+      const { id, name, owner, members, gods, at, fresh } = doc as Docs["room"]
+      const lines = fresh?.length ? fresh.map(f => ({ id: f.id, at: f.at })) : undefined
+      return s.rooms.has(id) ? { id, name, owner, members, gods, at, ...(lines && { fresh: lines }) } as Room : undefined
     }
     case "message": {
       const { id, project, room, from, by, text, media, at, note, became, quest, state, asks } = doc as Docs["message"]
@@ -423,5 +426,5 @@ export function say(me: Me, x: { id?: string; room: string; project?: string; te
     // Derived ids go first and the page's own id last, so a resend after a crash completes what is missing.
     for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media })
     wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media })
-  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, at: Date.now() })
+  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, at: Math.max(Date.now(), room.fresh?.at(-1)?.at ?? 0) })
 }

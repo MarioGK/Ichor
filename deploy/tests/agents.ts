@@ -297,6 +297,7 @@ try {
   const pDoc = JSON.parse(pRow.json) as Project
   pDoc.god = { server: "gamma", thread: "thr-god", link: "https://t3.codes/t/god", model: "claude/opus", started: 1000, ended: 2000 }
   pDoc.halls = { [room.id]: { server: "gamma", thread: "thr-hall", link: "https://t3.codes/t/hall", model: "claude/opus", started: 3000, ended: 4000 } }
+  pDoc.leaving = [{ server: "gamma", thread: "thr-leaving", link: "https://t3.codes/t/leaving", model: "claude/opus", started: 500, ended: 900 }]
   pDoc.godTurns = [{ started: 1000, ended: 2000, thread: "thr-god", server: "gamma", model: "claude/opus", state: "done", transcript: "tr-god-1", size: 200 }]
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), proj.id])
 
@@ -369,7 +370,7 @@ try {
   const hGodMsg = hello.docs.message.find((m: any) => m.id === "aaaaaaaaaaaaaaaaaaaa1001")
   const hYouMsg = hello.docs.message.find((m: any) => m.id === "aaaaaaaaaaaaaaaaaaaa1002")
 
-  need(hProj && !("turns" in hProj) && !("godTurns" in hProj) && !("link" in hProj.god) && !("link" in hProj.halls[room.id]), `Project leaked link/turns: ${JSON.stringify(hProj)}`)
+  need(hProj && !("turns" in hProj) && !("godTurns" in hProj) && !("link" in hProj.god) && !("link" in hProj.halls[room.id]) && !("link" in hProj.leaving[0]), `Project leaked link/turns: ${JSON.stringify(hProj)}`)
   need(hQ1 && !("agents" in hQ1) && !("link" in hQ1.leader) && !("link" in hQ1.judge) && !("link" in hQ1.short.by) && !("link" in hQ1.cleanup.left[0]), `Quest leaked link/agents: ${JSON.stringify(hQ1)}`)
   need(hT1 && !("link" in hT1.run) && !("link" in hT1.check), `Task leaked link: ${JSON.stringify(hT1)}`)
   need(hR1 && !("link" in hR1.run), `Routine leaked link: ${JSON.stringify(hR1)}`)
