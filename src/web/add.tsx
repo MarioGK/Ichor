@@ -1,8 +1,9 @@
-/** Add a workspace dialog (centered on desktop, bottom sheet on phone) and first-wish buttons for a new God's hello. */
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+/** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Look, NewReply, Repo, ReposReply, SeeReply } from "../add.ts"
 import { hide } from "../secret.ts"
 import type { Project } from "../types.ts"
+import { Button, Sheet, Tip } from "./game/kit.tsx"
 import { holds, notice, order, useLive } from "./live.ts"
 import { enqueue, useOutbox, type Target } from "./outbox.ts"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind } from "./plate.ts"
@@ -297,9 +298,7 @@ export function AddWorkspace() {
   const open = useSyncExternalStore(subscribeOpen, () => isOpen)
   const d = useSyncExternalStore(subscribeDraft, () => draft)
 
-  const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const startedInsideRef = useRef(false)
   const pastedRef = useRef(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lookAbortRef = useRef<AbortController | undefined>(undefined)
@@ -314,50 +313,32 @@ export function AddWorkspace() {
   const [active, setActive] = useState(-1)
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState("")
-  const [vvStyle, setVvStyle] = useState<{ vh?: number; kb?: number }>({})
 
-  const titleId = useId()
   const inputId = useId()
+  const pushId = useId()
   const listboxId = useId()
   const baseOptId = useId()
+
+  const handleClose = useCallback(() => {
+    closeAdd({ restoreFocus: true })
+  }, [])
 
   // Close immediately if a guest somehow reached open state.
   useEffect(() => {
     if (!owner && open) closeAdd({ restoreFocus: false })
   }, [owner, open])
 
-  // Sync native <dialog> showModal / close.
-  useLayoutEffect(() => {
-    const el = dialogRef.current
-    if (!el) return
-    if (open && owner) {
-      if (!el.open) {
-        try { el.showModal() } catch {}
-      }
-      const raf = requestAnimationFrame(() => {
-        inputRef.current?.focus()
-      })
-      return () => cancelAnimationFrame(raf)
-    } else if (el.open) {
-      el.close()
-    }
+  // Focus the repository field when the shared Sheet opens.
+  useEffect(() => {
+    if (!open || !owner) return
+    inputRef.current?.focus({ preventScroll: true })
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
   }, [open, owner])
 
-  // Escape capture listener so Escape never leaks to app.tsx.
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        e.stopPropagation()
-        closeAdd({ restoreFocus: true })
-      }
-    }
-    addEventListener("keydown", onKey, true)
-    return () => removeEventListener("keydown", onKey, true)
-  }, [open])
-
-  // Browser back button / gesture closes the dialog only and keeps the hash.
+  // Browser back button / gesture closes the sheet only and keeps the hash.
   useEffect(() => {
     if (!open) return
     const onPop = () => {
@@ -365,25 +346,6 @@ export function AddWorkspace() {
     }
     addEventListener("popstate", onPop)
     return () => removeEventListener("popstate", onPop)
-  }, [open])
-
-  // Follow visualViewport on mobile so the open keyboard covers neither the field nor the button.
-  useEffect(() => {
-    if (!open) { setVvStyle({}); return }
-    const vv = window.visualViewport
-    if (!vv) return
-    const sync = () => {
-      const vh = Math.round(vv.height)
-      const kb = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)))
-      setVvStyle({ vh, kb })
-    }
-    sync()
-    vv.addEventListener("resize", sync)
-    vv.addEventListener("scroll", sync)
-    return () => {
-      vv.removeEventListener("resize", sync)
-      vv.removeEventListener("scroll", sync)
-    }
   }, [open])
 
   // Fetch /add/repos when opened.
@@ -408,7 +370,7 @@ export function AddWorkspace() {
   }, [])
 
   // Look at a repository via POST /add/look, then POST /add/see.
-  const runLook = useCallback(async (raw: string) => {
+  const runLook = useCallback(async (raw: string, fresh = false) => {
     const query = raw.trim()
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
@@ -430,7 +392,7 @@ export function AddWorkspace() {
       const res = await fetch("/add/look", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: query }),
+        body: JSON.stringify(fresh ? { text: query, fresh: true } : { text: query }),
         signal: ac.signal,
       })
       if (seq !== lookSeqRef.current || ac.signal.aborted) return
@@ -613,10 +575,6 @@ export function AddWorkspace() {
       } else if (d.text.trim()) {
         void runLook(d.text)
       }
-    } else if (e.key === "Escape") {
-      e.preventDefault()
-      e.stopPropagation()
-      closeAdd({ restoreFocus: true })
     }
   }
 
@@ -724,303 +682,299 @@ export function AddWorkspace() {
 
   const sizeLabel = formatSizeKb(foundLook?.sizeKb)
 
-  return <dialog
-    ref={dialogRef}
-    className="add-dialog"
-    aria-labelledby={titleId}
-    style={vvStyle.vh ? { ["--add-vh" as string]: `${vvStyle.vh}px`, ["--add-kb" as string]: `${vvStyle.kb ?? 0}px` } : undefined}
-    onCancel={e => {
-      e.preventDefault()
-      closeAdd({ restoreFocus: true })
-    }}
-    onPointerDown={e => {
-      startedInsideRef.current = e.target !== dialogRef.current
-    }}
-    onClick={e => {
-      const wasInside = startedInsideRef.current
-      startedInsideRef.current = false
-      if (e.target === dialogRef.current && !wasInside) {
-        closeAdd({ restoreFocus: true })
-      }
-    }}
-  >
-    {open && <div className="add-sheet">
-      <header className="add-head">
-        <div className="add-head-text">
-          <h2 id={titleId}>Add a workspace</h2>
-        </div>
-        <button type="button" className="icon-button add-close" aria-label="Close" onClick={() => closeAdd({ restoreFocus: true })}>
-          <Icon name="close" size={18} />
-        </button>
-      </header>
-
-      <div className="add-body">
-        <div className="add-field">
-          <label htmlFor={inputId}>Repository</label>
-          <div className="add-input-wrap">
-            <input
-              ref={inputRef}
-              id={inputId}
-              className="add-input"
-              type="text"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={visibleRepos.length > 0}
-              aria-controls={listboxId}
-              aria-activedescendant={activeOptionId}
-              placeholder="owner/name or paste a link"
-              autoCapitalize="none"
-              autoCorrect="off"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={500}
-              value={d.text}
-              onPaste={e => {
-                const pasted = e.clipboardData?.getData("text") ?? ""
-                pastedRef.current = true
-                if (pasted.trim()) {
-                  setTimeout(() => {
-                    if (pastedRef.current) {
-                      pastedRef.current = false
-                      const val = inputRef.current?.value ?? pasted
-                      if (val.trim()) void runLook(val)
-                    }
-                  }, 0)
-                }
-              }}
-              onChange={e => handleTextChange(e.target.value)}
-              onKeyDown={onInputKey}
-            />
-            {d.text && <button
-              type="button"
-              className="icon-button add-clear"
-              aria-label="Clear repository"
-              onClick={() => { handleTextChange(""); inputRef.current?.focus() }}
-            >
-              <Icon name="close" size={15} />
-            </button>}
-          </div>
-        </div>
-
-        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
-
-        {lookState.kind === "looking" && (
-          <div className="add-card add-card-looking" data-state="looking">
-            <span className="add-logo-slot"><Sigil kind="workspace" src={workspaceSigil(lookState.query)} size={44} /></span>
-            <div className="add-card-main">
-              <b>Looking at repository…</b>
-              <small>Checking whether Ichor can reach it.</small>
-            </div>
-          </div>
+  const sheetFooter = (
+    <div className="add-foot-inner">
+      {addError && <p className="add-error" role="alert">{addError}</p>}
+      <div className="add-actions">
+        <Button kind="quiet" className="add-cancel" onClick={handleClose}>Cancel</Button>
+        {existingHit ? (
+          existingHit.archived
+            ? <Button kind="main" className="add-submit" onClick={() => bringBackExisting(existingHit.id)}>Bring it back</Button>
+            : <Button kind="main" className="add-submit" onClick={() => openExisting(existingHit.id)}>Open {existingHit.name}</Button>
+        ) : (
+          <Button
+            kind="main"
+            className="add-submit"
+            disabled={!canAdd}
+            loading={adding}
+            tip={!canAdd && !adding ? "Enter a repository Ichor can reach first." : undefined}
+            onClick={() => void submitAdd()}
+          >
+            {adding ? "Adding…" : "Add"}
+          </Button>
         )}
-
-        {lookState.kind === "found" && foundLook && (
-          <div className="add-card add-card-found" data-state="found">
-            <LookLogo look={foundLook} seeLogo={seeData?.logo} fallbackSeed={foundLook.url ?? foundLook.name ?? lookState.query} />
-            <div className="add-card-main">
-              <div className="add-card-top">
-                <b>{effectiveName || foundLook.name || "Workspace"}</b>
-                <span className="add-ok">{existingHit ? (existingHit.archived ? "Archived here" : "Already here") : "Ichor can reach it"}</span>
-              </div>
-              <div className="add-facts">
-                <span>Branch {foundLook.branch ?? "main"}</span>
-                {sizeLabel && <span>{sizeLabel}</span>}
-                {foundLook.private !== undefined && <span>{foundLook.private ? "Private" : "Public"}</span>}
-                {seeData?.files !== undefined && <span>{seeData.files} {seeData.files === 1 ? "file" : "files"}</span>}
-              </div>
-              {foundLook.about && <p className="add-about">{foundLook.about}</p>}
-              {!!foundLook.notes?.length && (
-                <ul className="add-notes">
-                  {foundLook.notes.map((n, i) => <li key={i}>{n}</li>)}
-                </ul>
-              )}
-            </div>
-          </div>
-        )}
-
-        {lookState.kind === "fault" && (
-          <div className="add-card add-card-fault" data-state="fault">
-            <div className="add-card-main">
-              <p className="add-fault-text">{lookState.text}</p>
-              <div className="orders">
-                <button type="button" className="add-retry" onClick={() => void runLook(d.text)}>Look again</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {reposState.loading && !reposState.data && (
-          <p className="add-hint" role="status">Loading your repositories…</p>
-        )}
-
-        {reposState.error && !reposState.data && (
-          <div className="add-repos-err">
-            <p className="add-hint">{reposState.error}</p>
-            <button type="button" className="quiet" onClick={() => void loadRepos()}>Try again</button>
-          </div>
-        )}
-
-        {reposState.data?.key && reposState.data.why && !reposState.data.repos.length && (
-          <div className="add-repos-err">
-            <p className="add-hint">{reposState.data.why}</p>
-            <button type="button" className="quiet" onClick={() => void loadRepos()}>Try again</button>
-          </div>
-        )}
-
-        {reposState.data?.key && reposState.data.repos.length > 0 && (
-          <div className="add-repos-wrap">
-            {visibleRepos.length > 0 ? <>
-              <div id={listboxId} className="add-repos" role="listbox" aria-label="Your repositories">
-                {visibleRepos.map((repo, index) => {
-                  const selected = index === safeActive
-                  const thereId = projectByRepoKey.get(normRepoKey(repo.url))?.id ?? repo.there
-                  return <div
-                    key={repo.name}
-                    id={`${baseOptId}-${index}`}
-                    className="add-repo"
-                    role="option"
-                    aria-selected={selected}
-                    data-active={selected || undefined}
-                    onMouseMove={() => { if (active !== index) setActive(index) }}
-                    onClick={() => pickRepo(repo)}
-                  >
-                    <span className="add-repo-main">
-                      <b className="add-repo-name">{repo.name}</b>
-                      {repo.private && <span className="add-tag">Private</span>}
-                      {thereId && <span className="add-tag add-tag-there">Already here</span>}
-                    </span>
-                    {repo.pushed > 0 && <time className="add-repo-time">{short(repo.pushed)}</time>}
-                  </div>
-                })}
-              </div>
-              {extraCount > 0 && <p className="add-more-count">{extraCount} more match — keep typing to narrow it down.</p>}
-            </> : d.text.trim() ? (
-              <p className="add-hint">No matching repository in your GitHub list. You can still paste any address above.</p>
-            ) : null}
-          </div>
-        )}
-
-        {reposState.data && !reposState.data.key && (
-          <div className="add-nokey">
-            <p className="add-hint">A GitHub key in Ichor lists your repositories here.</p>
-            <details className="add-key-fold">
-              <summary>How to add a GitHub key</summary>
-              <ol>
-                <li>Create a key at GitHub that may read and write the contents of your repositories.</li>
-                <li>Put it in the file <code>github</code> in Ichor’s secrets folder (or set <code>GITHUB_TOKEN</code>).</li>
-                <li>Start Ichor again.</li>
-              </ol>
-            </details>
-          </div>
-        )}
-
-        <details className="add-more">
-          <summary>
-            <span className="add-more-title">More choices</span>
-            <span className="add-more-summary">{moreSummary}</span>
-          </summary>
-          <div className="add-more-body">
-            <label>
-              Name
-              <input
-                type="text"
-                maxLength={80}
-                placeholder="From the repository"
-                value={effectiveName}
-                onChange={e => setDraft({ name: e.target.value, nameTouched: e.target.value.trim().length > 0 })}
-              />
-            </label>
-            <label>
-              Main branch
-              <input
-                type="text"
-                maxLength={200}
-                placeholder="main"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={effectiveBranch}
-                onChange={e => setDraft({ branch: e.target.value, branchTouched: e.target.value.trim().length > 0 })}
-              />
-            </label>
-            <label>
-              Servers
-              <select
-                value={d.rule}
-                onChange={e => setDraft({ rule: e.target.value as Project["rule"] })}
-              >
-                <option value="any">Any</option>
-                <option value="only">Only</option>
-                <option value="but">Any but</option>
-              </select>
-            </label>
-            {d.rule !== "any" && (
-              <fieldset className="add-servers">
-                <legend>{d.rule === "only" ? "Only these servers" : "Not these servers"}</legend>
-                {ownServers.length > 0 ? ownServers.map(s => (
-                  <label key={s.id} className="check">
-                    <input
-                      type="checkbox"
-                      checked={d.servers.includes(s.id)}
-                      onChange={e => setDraft({
-                        servers: e.target.checked
-                          ? [...d.servers, s.id]
-                          : d.servers.filter(x => x !== s.id),
-                      })}
-                    />
-                    <span>{s.id}</span>
-                  </label>
-                )) : <p className="add-hint">No own servers set up yet.</p>}
-              </fieldset>
-            )}
-            <label>
-              Models
-              <select
-                value={d.modelsFrom}
-                onChange={e => setDraft({ modelsFrom: e.target.value })}
-              >
-                <option value="">Balanced</option>
-                {existingWorkspaces.map(p => (
-                  <option key={p.id} value={p.id}>Same as {p.name}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              When a quest is done
-              <select
-                value={d.push}
-                onChange={e => setDraft({ push: e.target.value as Project["push"] })}
-              >
-                <option value="ask">Ask me first</option>
-                <option value="alone">Goes live by itself</option>
-              </select>
-            </label>
-          </div>
-        </details>
-
-        <p className="add-new-note">
-          A project without a repository is not possible yet.{" "}
-          <a href="https://github.com/new" target="_blank" rel="noreferrer">Make one with a README at GitHub</a>, then paste its address here.
-        </p>
       </div>
+    </div>
+  )
 
-      <footer className="add-foot">
-        {addError && <p className="add-error" role="alert">{addError}</p>}
-        <div className="add-actions">
-          <button type="button" className="quiet add-cancel" onClick={() => closeAdd({ restoreFocus: true })}>Cancel</button>
-          {existingHit ? (
-            existingHit.archived
-              ? <button type="button" className="go add-submit" onClick={() => bringBackExisting(existingHit.id)}>Bring it back</button>
-              : <button type="button" className="go add-submit" onClick={() => openExisting(existingHit.id)}>Open {existingHit.name}</button>
-          ) : (
-            <button type="button" className="go add-submit" disabled={!canAdd} onClick={() => void submitAdd()}>
-              {adding ? "Adding…" : "Add"}
-            </button>
+  return <Sheet
+    open={open}
+    onClose={handleClose}
+    title="Add a workspace"
+    tone={lookState.kind === "found" ? "done" : "calm"}
+    footer={sheetFooter}
+  >
+    <div className="add-field">
+      <div className="add-field-head">
+        <label htmlFor={inputId}>Repository</label>
+        <Tip
+          title="Repository address"
+          text="Paste any GitHub or Git link, or type owner/name. Never put a key or password in the address."
+        />
+      </div>
+      <div className="add-input-wrap">
+        <input
+          ref={inputRef}
+          id={inputId}
+          className="add-input"
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={visibleRepos.length > 0}
+          aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
+          placeholder="owner/name or paste a link"
+          autoCapitalize="none"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={500}
+          value={d.text}
+          onPaste={e => {
+            const pasted = e.clipboardData?.getData("text") ?? ""
+            pastedRef.current = true
+            if (pasted.trim()) {
+              setTimeout(() => {
+                if (pastedRef.current) {
+                  pastedRef.current = false
+                  const val = inputRef.current?.value ?? pasted
+                  if (val.trim()) void runLook(val)
+                }
+              }, 0)
+            }
+          }}
+          onChange={e => handleTextChange(e.target.value)}
+          onKeyDown={onInputKey}
+        />
+        {d.text && <button
+          type="button"
+          className="icon-button add-clear"
+          aria-label="Clear repository"
+          onClick={() => { handleTextChange(""); inputRef.current?.focus() }}
+        >
+          <Icon name="close" size={15} />
+        </button>}
+      </div>
+    </div>
+
+    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
+
+    {lookState.kind === "looking" && (
+      <div className="add-card add-card-looking" data-state="looking">
+        <span className="add-logo-slot"><Sigil kind="workspace" src={workspaceSigil(lookState.query)} size={44} /></span>
+        <div className="add-card-main">
+          <b>Looking at repository…</b>
+          <small>Checking whether Ichor can reach it.</small>
+        </div>
+      </div>
+    )}
+
+    {lookState.kind === "found" && foundLook && (
+      <div className="add-card add-card-found" data-state="found">
+        <LookLogo look={foundLook} seeLogo={seeData?.logo} fallbackSeed={foundLook.url ?? foundLook.name ?? lookState.query} />
+        <div className="add-card-main">
+          <div className="add-card-top">
+            <b>{effectiveName || foundLook.name || "Workspace"}</b>
+            <span className="add-ok">{existingHit ? (existingHit.archived ? "Archived here" : "Already here") : "Ichor can reach it"}</span>
+          </div>
+          <div className="add-facts">
+            <span>Branch {foundLook.branch ?? "main"}</span>
+            {sizeLabel && <span>{sizeLabel}</span>}
+            {foundLook.private !== undefined && <span>{foundLook.private ? "Private" : "Public"}</span>}
+            {seeData?.files !== undefined && <span>{seeData.files} {seeData.files === 1 ? "file" : "files"}</span>}
+          </div>
+          {foundLook.about && <p className="add-about">{foundLook.about}</p>}
+          {!!foundLook.notes?.length && (
+            <ul className="add-notes">
+              {foundLook.notes.map((n, i) => <li key={i}>{n}</li>)}
+            </ul>
           )}
         </div>
-      </footer>
-    </div>}
-  </dialog>
+      </div>
+    )}
+
+    {lookState.kind === "fault" && (
+      <div className="add-card add-card-fault" data-state="fault">
+        <div className="add-card-main">
+          <p className="add-fault-text">{lookState.text}</p>
+          <div className="orders">
+            <Button kind="quiet" size="sm" className="add-retry" onClick={() => void runLook(d.text, true)}>Look again</Button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {reposState.loading && !reposState.data && (
+      <p className="add-hint" role="status">Loading your repositories…</p>
+    )}
+
+    {reposState.error && !reposState.data && (
+      <div className="add-repos-err">
+        <p className="add-hint">{reposState.error}</p>
+        <Button kind="quiet" size="sm" onClick={() => void loadRepos()}>Try again</Button>
+      </div>
+    )}
+
+    {reposState.data?.key && reposState.data.why && !reposState.data.repos.length && (
+      <div className="add-repos-err">
+        <p className="add-hint">{reposState.data.why}</p>
+        <Button kind="quiet" size="sm" onClick={() => void loadRepos()}>Try again</Button>
+      </div>
+    )}
+
+    {reposState.data?.key && reposState.data.repos.length > 0 && (
+      <div className="add-repos-wrap">
+        {visibleRepos.length > 0 ? <>
+          <div id={listboxId} className="add-repos" role="listbox" aria-label="Your repositories">
+            {visibleRepos.map((repo, index) => {
+              const selected = index === safeActive
+              const thereId = projectByRepoKey.get(normRepoKey(repo.url))?.id ?? repo.there
+              return <div
+                key={repo.name}
+                id={`${baseOptId}-${index}`}
+                className="add-repo"
+                role="option"
+                aria-selected={selected}
+                data-active={selected || undefined}
+                onMouseMove={() => { if (active !== index) setActive(index) }}
+                onClick={() => pickRepo(repo)}
+              >
+                <span className="add-repo-main">
+                  <b className="add-repo-name">{repo.name}</b>
+                  {repo.private && <span className="add-tag">Private</span>}
+                  {thereId && <span className="add-tag add-tag-there">Already here</span>}
+                </span>
+                {repo.pushed > 0 && <time className="add-repo-time">{short(repo.pushed)}</time>}
+              </div>
+            })}
+          </div>
+          {extraCount > 0 && <p className="add-more-count">{extraCount} more match — keep typing to narrow it down.</p>}
+        </> : d.text.trim() ? (
+          <p className="add-hint">No matching repository in your GitHub list. You can still paste any address above.</p>
+        ) : null}
+      </div>
+    )}
+
+    {reposState.data && !reposState.data.key && (
+      <div className="add-nokey">
+        <p className="add-hint">A GitHub key in Ichor lists your repositories here.</p>
+        <details className="add-key-fold">
+          <summary>How to add a GitHub key</summary>
+          <ol>
+            <li>Create a key at GitHub that may read and write the contents of your repositories.</li>
+            <li>Put it in the file <code>github</code> in Ichor’s secrets folder (or set <code>GITHUB_TOKEN</code>).</li>
+            <li>Start Ichor again.</li>
+          </ol>
+        </details>
+      </div>
+    )}
+
+    <details className="add-more">
+      <summary>
+        <span className="add-more-title">More choices</span>
+        <span className="add-more-summary">{moreSummary}</span>
+      </summary>
+      <div className="add-more-body">
+        <label>
+          Name
+          <input
+            type="text"
+            maxLength={80}
+            placeholder="From the repository"
+            value={effectiveName}
+            onChange={e => setDraft({ name: e.target.value, nameTouched: e.target.value.trim().length > 0 })}
+          />
+        </label>
+        <label>
+          Main branch
+          <input
+            type="text"
+            maxLength={200}
+            placeholder="main"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={effectiveBranch}
+            onChange={e => setDraft({ branch: e.target.value, branchTouched: e.target.value.trim().length > 0 })}
+          />
+        </label>
+        <label>
+          Servers
+          <select
+            value={d.rule}
+            onChange={e => setDraft({ rule: e.target.value as Project["rule"] })}
+          >
+            <option value="any">Any</option>
+            <option value="only">Only</option>
+            <option value="but">Any but</option>
+          </select>
+        </label>
+        {d.rule !== "any" && (
+          <fieldset className="add-servers">
+            <legend>{d.rule === "only" ? "Only these servers" : "Not these servers"}</legend>
+            {ownServers.length > 0 ? ownServers.map(s => (
+              <label key={s.id} className="check">
+                <input
+                  type="checkbox"
+                  checked={d.servers.includes(s.id)}
+                  onChange={e => setDraft({
+                    servers: e.target.checked
+                      ? [...d.servers, s.id]
+                      : d.servers.filter(x => x !== s.id),
+                  })}
+                />
+                <span>{s.id}</span>
+              </label>
+            )) : <p className="add-hint">No own servers set up yet.</p>}
+          </fieldset>
+        )}
+        <label>
+          Models
+          <select
+            value={d.modelsFrom}
+            onChange={e => setDraft({ modelsFrom: e.target.value })}
+          >
+            <option value="">Balanced</option>
+            {existingWorkspaces.map(p => (
+              <option key={p.id} value={p.id}>Same as {p.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="add-choice-field">
+          <div className="add-field-head">
+            <label htmlFor={pushId}>When a quest is done</label>
+            <Tip
+              title="When a quest is done"
+              text="Ask me first waits for your approval before going live. Goes live by itself pushes to main once the Judge passes."
+            />
+          </div>
+          <select
+            id={pushId}
+            value={d.push}
+            onChange={e => setDraft({ push: e.target.value as Project["push"] })}
+          >
+            <option value="ask">Ask me first</option>
+            <option value="alone">Goes live by itself</option>
+          </select>
+        </div>
+      </div>
+    </details>
+
+    <p className="add-new-note">
+      A project without a repository is not possible yet.{" "}
+      <a href="https://github.com/new" target="_blank" rel="noreferrer">Make one with a README at GitHub</a>, then paste its address here.
+    </p>
+  </Sheet>
 }
 
 // --- First wishes under a new workspace's hello message ---

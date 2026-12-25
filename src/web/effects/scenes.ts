@@ -1414,4 +1414,306 @@ export const SCENES: Record<MomentName, Scene> = {
       c.restore()
     },
   },
+
+  /** 11. wound: jagged arterial fracture splitting the frame with sharp ember sparks. */
+  wound: {
+    length: 0.95,
+    still: 0.34,
+    tick(s) {
+      s.once("crack", 0.04, () => {
+        s.shake(3.6)
+        s.burst("shard", 0, 0, 12, 46, 155, { g: 92, drag: 0.95, life: 0.72, size: 3.1 })
+        s.burst("spark", 0, 0, 10, 52, 175, { g: 40, drag: 0.94, life: 0.65, size: 2.2 })
+      })
+    },
+    seedStill(s) {
+      s.seedParticles([
+        makeStill(-34, s.up - 14, "shard", 3.1, 0.4, 0.2),
+        makeStill(38, s.up + 12, "shard", 2.8, -0.6, 0.7),
+        makeStill(16, s.up - 24, "spark", 2.2, 0.2, 0.5),
+      ])
+    },
+    draw(s, c) {
+      const t = s.t
+      const fade = span(t, 0, 0.08) * (1 - span(t, 0.58, 0.92))
+      if (fade <= 0) return
+      const y = s.up
+      const cut = out3(span(t, 0, 0.24))
+      cardVeil(c, s, fade * 0.34, "crimson")
+
+      // Jagged diagonal wound fracture across center.
+      const pts: [number, number][] = [
+        [-64, y - 24],
+        [-22, y - 6],
+        [-6, y + 10],
+        [24, y - 8],
+        [64, y + 22],
+      ]
+      c.save()
+      c.globalAlpha = fade
+      c.lineCap = "square"
+      c.lineJoin = "miter"
+      c.beginPath()
+      const segs = pts.length - 1
+      const total = cut * segs
+      c.moveTo(pts[0]![0], pts[0]![1])
+      for (let i = 0; i < segs; i++) {
+        const f = clamp(total - i)
+        if (f <= 0) break
+        const [x0, y0] = pts[i]!
+        const [x1, y1] = pts[i + 1]!
+        c.lineTo(lerp(x0, x1, f), lerp(y0, y1, f))
+      }
+      c.lineWidth = 6.5
+      c.strokeStyle = s.light ? "rgba(184,15,36,0.45)" : "rgba(212,19,40,0.68)"
+      c.stroke()
+      c.lineWidth = 2.4
+      c.strokeStyle = s.light ? "#8c0818" : "#ff6675"
+      c.stroke()
+      c.restore()
+
+      const r = span(t, 0.04, 0.62)
+      if (r > 0) {
+        ring(c, 0, y, 14 + 62 * out3(r), 2.2 * (1 - r), s.light ? `rgba(184,15,36,${0.65 * (1 - r)})` : `rgba(255,85,101,${0.75 * (1 - r)})`)
+      }
+    },
+  },
+
+  /** 12. healed: crimson scar drawing closed with forged silver sutures and emerald seal pulse. */
+  healed: {
+    length: 1.15,
+    still: 0.48,
+    tick(s) {
+      s.once("knit", 0.14, () => {
+        s.burst("spark", 0, 0, 12, 34, 120, { g: -20, drag: 0.96, life: 0.75, size: 2.2, white: true })
+      })
+    },
+    seedStill(s) {
+      s.seedParticles([
+        makeStill(-26, s.up - 16, "spark", 2.2, 0, 0.3),
+        makeStill(28, s.up + 14, "spark", 2.0, 0, 0.7),
+      ])
+    },
+    draw(s, c) {
+      const t = s.t
+      const fade = span(t, 0, 0.1) * (1 - span(t, 0.76, 1.12))
+      if (fade <= 0) return
+      const y = s.up
+      const close = out3(span(t, 0.06, 0.56))
+      cardVeil(c, s, fade * 0.28, "silver")
+
+      c.save()
+      c.globalAlpha = fade
+      // Closing scar narrows from 6px crimson to 1.5px forged silver seam.
+      c.beginPath()
+      c.moveTo(-54, y - 16)
+      c.lineTo(0, y + 4 * (1 - close))
+      c.lineTo(54, y + 16)
+      c.lineWidth = lerp(5.5, 1.8, close)
+      c.strokeStyle = close > 0.5
+        ? (s.light ? "#0a6840" : "#5ecb98")
+        : (s.light ? "#be0f23" : "#ff5565")
+      c.stroke()
+
+      // Four silver suture staples locking across the seam.
+      const stitches = [-32, -11, 11, 32]
+      for (const [i, sx] of stitches.entries()) {
+        const k = out3(span(t, 0.12 + i * 0.07, 0.34 + i * 0.07))
+        if (k <= 0) continue
+        const sy = y + (sx / 54) * 16
+        const h = 11 * k
+        c.beginPath()
+        c.moveTo(sx - 3, sy - h)
+        c.lineTo(sx + 3, sy + h)
+        c.lineWidth = 2.2
+        c.strokeStyle = s.light ? "#2c3342" : "#edf0f7"
+        c.stroke()
+      }
+      c.restore()
+
+      const q = span(t, 0.34, 0.98)
+      if (q > 0) {
+        ring(c, 0, y, 16 + 78 * out3(q), 2.2 * (1 - q), s.light ? `rgba(10,104,64,${0.65 * (1 - q)})` : `rgba(94,203,152,${0.75 * (1 - q)})`)
+      }
+    },
+  },
+
+  /** 13. vein: arterial crimson stream surging from wayStart to wayEnd and lighting the goal diamond. */
+  vein: {
+    length: 0.92,
+    still: 0.46,
+    tick(s) {
+      s.once("surge", 0.22, () => {
+        const [gx, gy] = s.landmarks.goal
+        s.burst("ember", gx, gy, 12, 32, 118, { g: 18, drag: 0.96, life: 0.65, size: 2.3, raw: true })
+      })
+    },
+    seedStill(s) {
+      const [gx, gy] = s.landmarks.goal
+      s.seedParticles([
+        makeStill(gx - 18, gy - 12, "ember", 2.4, 0, 0.2),
+        makeStill(gx + 16, gy + 10, "ember", 2.2, 0, 0.6),
+      ])
+    },
+    draw(s, c) {
+      const t = s.t
+      const fade = span(t, 0, 0.08) * (1 - span(t, 0.62, 0.9))
+      if (fade <= 0) return
+      const [x0, y0] = s.landmarks.wayStart
+      const [x1, y1] = s.landmarks.wayEnd
+      const flow = out3(span(t, 0.02, 0.42))
+      const hx = lerp(x0, x1, flow)
+      const hy = lerp(y0, y1, flow)
+
+      c.save()
+      c.globalAlpha = fade
+      c.lineCap = "round"
+      c.beginPath()
+      c.moveTo(x0, y0)
+      c.lineTo(hx, hy)
+      c.lineWidth = 7
+      c.strokeStyle = s.light ? "rgba(190,15,35,0.28)" : "rgba(212,19,40,0.45)"
+      c.stroke()
+      c.lineWidth = 3
+      c.strokeStyle = s.light ? "#be0f23" : "#ff5565"
+      c.stroke()
+      halo(c, hx, hy, 22, s.light ? "rgba(190,15,35,0.34)" : "rgba(255,85,101,0.68)")
+      c.restore()
+
+      const q = span(t, 0.3, 0.85)
+      if (q > 0) {
+        ring(c, x1, y1, 10 + 54 * out3(q), 2.2 * (1 - q), s.light ? `rgba(190,15,35,${0.65 * (1 - q)})` : `rgba(255,85,101,${0.78 * (1 - q)})`)
+      }
+    },
+  },
+
+  /** 14. live: quest going live — forged beacon ignites in arterial crimson and stays lit. */
+  live: {
+    length: 2.15,
+    still: 0.92,
+    tick(s) {
+      s.once("ignite", 0.24, () => {
+        s.shake(3.2)
+        s.burst("ember", 0, 0, 22, 42, 168, { g: -32, drag: 0.96, life: 1.35, size: 2.6 })
+        s.burst("spark", 0, 0, 18, 56, 200, { g: 24, drag: 0.95, life: 1.1, size: 2.2, white: true })
+      })
+    },
+    seedStill(s) {
+      s.seedParticles([
+        makeStill(-48, s.up - 22, "ember", 2.6, 0, 0.2),
+        makeStill(52, s.up - 18, "spark", 2.3, 0, 0.5),
+        makeStill(-30, s.up + 26, "spark", 2.1, 0, 0.8),
+        makeStill(34, s.up + 24, "ember", 2.5, 0, 0.4),
+      ])
+    },
+    draw(s, c) {
+      const t = s.t
+      const fade = span(t, 0, 0.14) * (1 - span(t, 1.65, 2.1))
+      if (fade <= 0) return
+      const y = s.up
+      const pop = back(span(t, 0.16, 0.56))
+      cardVeil(c, s, fade * 0.46, "crimson")
+
+      // Twin forged rings expanding from the beacon.
+      for (const [delay, maxR] of [[0.22, 118], [0.42, 146]] as const) {
+        const q = span(t, delay, delay + 1.05)
+        if (q > 0) {
+          ring(c, 0, y, 22 + maxR * out3(q), 2.5 * (1 - q), s.light ? `rgba(190,15,35,${0.7 * (1 - q)})` : `rgba(255,90,106,${0.8 * (1 - q)})`)
+        }
+      }
+
+      // Beacon diamond stays lit with crisp silver checkmark core.
+      const r = 30 * pop
+      if (r > 1) {
+        c.save()
+        c.translate(0, y)
+        c.globalAlpha = fade
+        halo(c, 0, 0, r * 2.8, s.light ? "rgba(190,15,35,0.28)" : "rgba(212,19,40,0.56)")
+        c.beginPath()
+        c.moveTo(0, -r)
+        c.lineTo(r, 0)
+        c.lineTo(0, r)
+        c.lineTo(-r, 0)
+        c.closePath()
+        c.fillStyle = s.light ? "#be0f23" : "#d41328"
+        c.fill()
+        c.lineWidth = 2.6
+        c.strokeStyle = s.light ? "#141822" : "#edf0f7"
+        c.stroke()
+
+        // Crisp geometric check inside beacon.
+        c.beginPath()
+        c.moveTo(-r * 0.34, 0)
+        c.lineTo(-r * 0.08, r * 0.28)
+        c.lineTo(r * 0.38, -r * 0.26)
+        c.lineWidth = 3.2
+        c.lineCap = "square"
+        c.lineJoin = "miter"
+        c.strokeStyle = "#ffffff"
+        c.stroke()
+        c.restore()
+      }
+    },
+  },
+
+  /** 15. streak: chained forged chevrons igniting in sequence for first-try Judge passes. */
+  streak: {
+    length: 1.75,
+    still: 0.78,
+    tick(s) {
+      s.once("s1", 0.08, () => s.burst("spark", -42, 0, 8, 30, 110, { g: -15, drag: 0.96, life: 0.85, size: 2.1, white: true }))
+      s.once("s2", 0.22, () => s.burst("gold", 0, 0, 12, 36, 130, { g: -18, drag: 0.96, life: 0.95, size: 2.4 }))
+      s.once("s3", 0.36, () => {
+        s.shake(2.6)
+        s.burst("ember", 42, 0, 14, 40, 145, { g: -20, drag: 0.96, life: 1.0, size: 2.4 })
+      })
+    },
+    seedStill(s) {
+      s.seedParticles([
+        makeStill(-46, s.up - 16, "spark", 2.2, 0, 0.2),
+        makeStill(0, s.up - 22, "gold", 2.5, 0, 0.5),
+        makeStill(46, s.up - 16, "ember", 2.4, 0, 0.8),
+      ])
+    },
+    draw(s, c) {
+      const t = s.t
+      const fade = span(t, 0, 0.12) * (1 - span(t, 1.32, 1.72))
+      if (fade <= 0) return
+      const y = s.up
+      cardVeil(c, s, fade * 0.4, "amber")
+
+      const count = Math.min(5, Math.max(3, s.detail.count ?? 3))
+      const spacing = 34
+      const startX = -((count - 1) * spacing) / 2
+      for (let i = 0; i < count; i++) {
+        const k = back(span(t, 0.06 + i * 0.11, 0.36 + i * 0.11))
+        if (k <= 0) continue
+        const cx = startX + i * spacing
+        const r = 13 * k
+        c.save()
+        c.translate(cx, y)
+        c.globalAlpha = fade
+        halo(c, 0, 0, r * 2.2, s.light ? "rgba(190,15,35,0.22)" : "rgba(242,182,50,0.42)")
+        c.beginPath()
+        c.moveTo(0, -r)
+        c.lineTo(r, 0)
+        c.lineTo(0, r)
+        c.lineTo(-r, 0)
+        c.closePath()
+        c.fillStyle = i === count - 1
+          ? (s.light ? "#be0f23" : "#d41328")
+          : (s.light ? "#814d00" : "#f2b632")
+        c.fill()
+        c.lineWidth = 2
+        c.strokeStyle = s.light ? "#141822" : "#edf0f7"
+        c.stroke()
+        c.restore()
+      }
+
+      const q = span(t, 0.36, 1.2)
+      if (q > 0) {
+        ring(c, 0, y, 26 + 98 * out3(q), 2.2 * (1 - q), s.light ? `rgba(129,77,0,${0.7 * (1 - q)})` : `rgba(242,182,50,${0.78 * (1 - q)})`)
+      }
+    },
+  },
 }

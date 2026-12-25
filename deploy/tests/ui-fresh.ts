@@ -457,9 +457,9 @@ try {
     await evalPage(`location.hash = "#w/lantern"`)
     await waitFor(`document.querySelector(".rail .add")`, "rail add workspace button")
     await evalPage(`document.querySelector(".rail .add").click()`)
-    await waitFor(`Boolean(document.querySelector("dialog.add-dialog[open]")) && document.activeElement === document.querySelector("dialog.add-dialog input[role=combobox]") && location.hash === "#w/lantern"`, "Add workspace dialog open and focused with unchanged hash")
+    await waitFor(`Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.activeElement === document.querySelector(".gk-sheet[role=dialog] input[role=combobox]") && location.hash === "#w/lantern"`, "Add workspace sheet open and focused with unchanged hash")
     await pressEscape()
-    await waitFor(`!document.querySelector("dialog.add-dialog[open]") && location.hash === "#w/lantern"`, "Add workspace dialog closed on Escape")
+    await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.hash === "#w/lantern"`, "Add workspace sheet closed on Escape")
     // Desktop Settings should NOT show a phone-only "< Back to the menu" button
     await evalPage(`location.hash = "#settings"`)
     await waitFor(`document.querySelector(".sample-plate")`, "desktop device settings")

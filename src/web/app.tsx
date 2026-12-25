@@ -6,6 +6,7 @@ import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./
 import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
+import { TipAnnouncer } from "./game/kit.tsx"
 import { FolderPage } from "./folder.tsx"
 import { HistoryPage } from "./history.tsx"
 import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from "./live.ts"
@@ -134,6 +135,7 @@ function App() {
     <Share live={live} />
     <SearchPanel project={project} room={room} />
     <AddWorkspace />
+    <TipAnnouncer />
     <Feast />
   </div>
 }

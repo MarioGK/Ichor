@@ -1,4 +1,5 @@
 /** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+import { vibrateMoment } from "./feel.ts"
 import { findPlace, middlePlace, readLandmarks, visibleBox, writingRects } from "./places.ts"
 import { isLightTheme, POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
@@ -422,6 +423,7 @@ class Stage implements StageView {
   start() {
     if (this.ended) return
     this.sound = playMomentSound(this.name, this.place.small ? 0.65 : 1)
+    vibrateMoment(this.name)
     if (this.stands) {
       this.showStill()
     } else {
@@ -640,9 +642,16 @@ function clearSoundOnly(fade = false) {
 }
 
 function enqueue(detail: MomentDetail) {
-  // Coalesce multiple queued deliveries into one with a count.
-  if (detail.name === "delivered") {
-    const existing = queue.find(q => q.name === "delivered")
+  // Coalesce multiple queued moments of the same kind into one with a count so ten at once feel like one.
+  if (
+    detail.name === "delivered" ||
+    detail.name === "live" ||
+    detail.name === "wound" ||
+    detail.name === "healed" ||
+    detail.name === "vein" ||
+    detail.name === "streak"
+  ) {
+    const existing = queue.find(q => q.name === detail.name)
     if (existing) {
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
@@ -767,8 +776,8 @@ function pump() {
       pendingLookup = setTimeout(poll, 45)
       return
     }
-    // After 1 s: a delivery without a visible card blooms in the middle; every other moment is dropped (sound too).
-    if (next.name === "delivered") {
+    // After 1 s: a delivery, live, or streak without a visible card blooms in the middle; every other moment is dropped (sound too).
+    if (next.name === "delivered" || next.name === "live" || next.name === "streak") {
       launch(next, middlePlace())
     } else {
       busy = false

@@ -1,0 +1,2049 @@
+/* ==========================================================================
+   ICHOR GAME KIT — Forged Strategy-Game HUD, Plates, Bridge & Glance Cards
+   True black, forged silver, arterial crimson (active & lit-live), and pure
+   gold reserved solely for "You". Green is used ONLY on a small proof check.
+   One surface with engraved lines for Now, Left, Done, and Stats; cut-corner
+   frames ONLY for Hud, You, and pickable cards.
+   ========================================================================== */
+
+.gk-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-mono {
+  font-family: var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.gk-icon {
+  flex: none;
+  display: inline-block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.gk-art-img {
+  display: block;
+  flex: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Small green check ONLY for verified proof that passed */
+.gk-proof-check {
+  color: var(--done-ink, var(--done));
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* ==========================================================================
+   PLATE — Cut-corner forged frame (ONLY for Hud, You, and pickable cards)
+   Defaults come BEFORE [data-tone] rules so semantic tones always win.
+   ========================================================================== */
+
+.gk-plate {
+  --gk-cut: var(--cut-md, 10px);
+  --gk-bg: var(--plate);
+  --gk-border: var(--seam-2);
+  --gk-accent: var(--silver-mid);
+  --gk-accent-text: var(--text);
+  --gk-tint: var(--plate-2);
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  padding: 12px 14px;
+}
+
+/* ==========================================================================
+   TONE TOKENS — Live ("done") is LIT ARTERIAL RED, not green!
+   Gold is reserved strictly for "you".
+   ========================================================================== */
+
+[data-tone="calm"] {
+  --gk-accent: var(--silver);
+  --gk-accent-text: var(--text);
+  --gk-bg: var(--plate);
+  --gk-border: var(--seam-2);
+  --gk-tint: var(--calm-soft);
+}
+
+[data-tone="run"] {
+  --gk-accent: var(--blood);
+  --gk-accent-text: var(--blood-bright);
+  --gk-bg: var(--plate);
+  --gk-border: var(--blood-border);
+  --gk-tint: var(--blood-soft);
+}
+
+[data-tone="you"] {
+  --gk-accent: var(--gold);
+  --gk-accent-text: var(--gold);
+  --gk-bg: var(--gold-soft);
+  --gk-border: var(--gold-border);
+  --gk-tint: var(--gold-soft);
+}
+
+[data-tone="wait"] {
+  --gk-accent: var(--wait);
+  --gk-accent-text: var(--wait);
+  --gk-bg: var(--plate);
+  --gk-border: var(--wait-border);
+  --gk-tint: var(--wait-soft);
+}
+
+/* Live / delivered: lit arterial red + bright forged silver (never traffic-light green) */
+[data-tone="done"] {
+  --gk-accent: var(--blood);
+  --gk-accent-text: var(--blood-bright);
+  --gk-bg: var(--plate);
+  --gk-border: var(--blood);
+  --gk-tint: var(--blood-soft);
+}
+
+[data-tone="bad"] {
+  --gk-accent: var(--bad);
+  --gk-accent-text: var(--bad-bright);
+  --gk-bg: var(--bad-soft);
+  --gk-border: var(--bad-border);
+  --gk-tint: var(--bad-soft);
+}
+
+.gk-plate[data-cut="sm"] { --gk-cut: var(--cut-sm, 6px); }
+.gk-plate[data-cut="md"] { --gk-cut: var(--cut-md, 10px); }
+.gk-plate[data-cut="lg"] { --gk-cut: var(--cut-lg, 14px); }
+.gk-plate[data-flush="true"] { padding: 0; }
+.gk-plate[data-pad="sm"] { padding: 9px 11px; }
+.gk-plate[data-pad="lg"] { padding: 16px 18px; }
+
+.gk-plate::before,
+.gk-plate::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Outer 1px chamfered border */
+.gk-plate::before {
+  inset: 0;
+  z-index: -2;
+  background: var(--gk-border);
+  clip-path: polygon(
+    var(--gk-cut) 0,
+    100% 0,
+    100% calc(100% - var(--gk-cut)),
+    calc(100% - var(--gk-cut)) 100%,
+    0 100%,
+    0 var(--gk-cut)
+  );
+}
+
+/* Inner chamfered surface */
+.gk-plate::after {
+  inset: 1px;
+  z-index: -1;
+  background: var(--gk-bg);
+  clip-path: polygon(
+    calc(var(--gk-cut) - 0.5px) 0,
+    100% 0,
+    100% calc(100% - var(--gk-cut) + 0.5px),
+    calc(100% - var(--gk-cut) + 0.5px) 100%,
+    0 100%,
+    0 calc(var(--gk-cut) - 0.5px)
+  );
+}
+
+.gk-plate[data-tone="you"]::before {
+  background: var(--gold);
+}
+
+/* Lit arterial top hairline on active & live plates */
+.gk-plate[data-tone="run"]::after {
+  box-shadow: inset 0 2px 0 var(--blood);
+}
+
+.gk-plate[data-tone="done"]::after {
+  box-shadow: inset 0 2px 0 var(--blood-bright), inset 0 0 0 1px color-mix(in srgb, var(--blood) 32%, transparent);
+}
+
+/* Engraved top-right & bottom-left corner ticks */
+.gk-plate-tick {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.gk-plate-tick::before,
+.gk-plate-tick::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-color: var(--gk-accent);
+  border-style: solid;
+  opacity: 0.72;
+}
+
+.gk-plate-tick::before {
+  top: 0;
+  right: 0;
+  border-width: 1.5px 1.5px 0 0;
+}
+
+.gk-plate-tick::after {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 1.5px 1.5px;
+}
+
+.gk-plate[data-tone="you"] .gk-plate-tick::before,
+.gk-plate[data-tone="you"] .gk-plate-tick::after,
+.gk-plate[data-tone="run"] .gk-plate-tick::before,
+.gk-plate[data-tone="run"] .gk-plate-tick::after,
+.gk-plate[data-tone="done"] .gk-plate-tick::before,
+.gk-plate[data-tone="done"] .gk-plate-tick::after {
+  opacity: 1;
+}
+
+.gk-plate[data-interactive="true"] {
+  cursor: pointer;
+  transition: transform 80ms ease-out;
+}
+
+.gk-plate[data-interactive="true"]:active {
+  transform: translateY(1px);
+}
+
+.gk-plate[data-interactive="true"]:hover::before {
+  background: var(--silver);
+}
+
+.gk-plate[data-tone="you"][data-interactive="true"]:hover::before {
+  background: var(--gold);
+}
+
+.gk-plate[data-tone="run"][data-interactive="true"]:hover::before,
+.gk-plate[data-tone="done"][data-interactive="true"]:hover::before {
+  background: var(--blood-bright);
+}
+
+.gk-plate[data-selected="true"]::before {
+  background: var(--silver-bright);
+}
+
+.gk-plate[data-tone="you"][data-selected="true"]::before {
+  background: var(--gold);
+}
+
+.gk-plate[data-tone="run"][data-selected="true"]::before,
+.gk-plate[data-tone="done"][data-selected="true"]::before {
+  background: var(--blood-bright);
+}
+
+.gk-plate:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.gk-plate[data-tone="you"]:focus-visible {
+  outline-color: var(--gold);
+}
+
+/* ==========================================================================
+   BUTTON — Forged weight: proud bevel at rest, physically gives way on press
+   ========================================================================== */
+
+.gk-btn {
+  --gk-btn-lip: rgba(0, 0, 0, 0.55);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 15px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+  font: 640 14px/1.15 inherit;
+  letter-spacing: 0.005em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 0 var(--gk-btn-lip);
+  transition: transform 65ms ease-out, border-color 110ms ease, background-color 110ms ease, box-shadow 65ms ease-out;
+}
+
+:root[data-theme="light"] .gk-btn {
+  --gk-btn-lip: rgba(18, 21, 29, 0.2);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .gk-btn {
+    --gk-btn-lip: rgba(18, 21, 29, 0.2);
+  }
+}
+
+.gk-btn[data-size="sm"] {
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+.gk-btn[data-size="lg"] {
+  min-height: 48px;
+  padding: 0 20px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.gk-btn[data-full="true"] {
+  width: 100%;
+}
+
+/* Physical keycap give-way on press */
+.gk-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.45), 0 0 0 transparent;
+}
+
+.gk-btn:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+/* Main: arterial crimson forged action */
+.gk-btn[data-kind="main"] {
+  --gk-btn-lip: #5f0712;
+  background: var(--blood);
+  border-color: var(--blood);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 0 var(--gk-btn-lip);
+}
+
+.gk-btn[data-kind="main"]:hover:not(:disabled) {
+  background: var(--blood-mid);
+  border-color: var(--blood-bright);
+}
+
+/* You: pure gold, exclusively for owner actions */
+.gk-btn[data-kind="you"] {
+  --gk-btn-lip: #7a5204;
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--gold-ink);
+  font-weight: 760;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 2px 0 var(--gk-btn-lip);
+}
+
+.gk-btn[data-kind="you"]:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.gk-btn[data-kind="you"]:focus-visible {
+  outline-color: var(--gold);
+}
+
+/* Quiet: engraved secondary control */
+.gk-btn[data-kind="quiet"] {
+  background: var(--plate-2);
+  border-color: var(--seam-2);
+  color: var(--text);
+}
+
+.gk-btn[data-kind="quiet"]:hover:not(:disabled) {
+  border-color: var(--silver);
+  background: var(--raise);
+}
+
+/* Danger: subtle crimson border at rest, full scarlet warning when armed on first tap */
+.gk-btn[data-kind="danger"] {
+  --gk-btn-lip: #4c0610;
+  background: var(--bad-soft);
+  border-color: var(--bad-border);
+  color: var(--bad-bright);
+  font-weight: 660;
+}
+
+.gk-btn[data-kind="danger"]:hover:not(:disabled) {
+  border-color: var(--bad-bright);
+}
+
+.gk-btn[data-armed="true"] {
+  background: var(--bad);
+  border-color: var(--bad-bright);
+  color: #ffffff;
+  font-weight: 740;
+}
+
+.gk-btn:disabled {
+  background: var(--raise);
+  border-color: var(--seam);
+  color: var(--dim);
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.gk-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gk-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+  font: 650 11px/1 var(--mono, ui-monospace, monospace);
+  opacity: 0.78;
+}
+
+.gk-btn-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: gkSpin 0.75s linear infinite;
+}
+
+/* ==========================================================================
+   TAG — Sharp engraved status badge (Live glows in lit arterial crimson)
+   ========================================================================== */
+
+.gk-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 23px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--gk-border, var(--seam-2));
+  background: var(--gk-tint, var(--raise));
+  color: var(--gk-accent-text, var(--text));
+  font-size: 12px;
+  font-weight: 680;
+  line-height: 1.15;
+  white-space: nowrap;
+  max-width: 100%;
+  letter-spacing: 0.01em;
+}
+
+.gk-tag[data-size="md"] {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: 12px;
+}
+
+/* Lit crimson Live seal */
+.gk-tag[data-tone="done"] {
+  background: var(--blood);
+  border-color: var(--blood-bright);
+  color: #ffffff;
+  box-shadow: 0 0 10px -2px color-mix(in srgb, var(--blood) 75%, transparent);
+}
+
+.gk-tag-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gk-tag-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: currentColor;
+  rotate: 45deg;
+}
+
+.gk-tag[data-pulse="true"] .gk-tag-dot {
+  animation: gkPulse 1.8s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   SIGIL FRAME — Unified art slot (quest sigils, beings, citadel, relics)
+   No red corner bobble dot: the being itself shows working/fighting/won.
+   ========================================================================== */
+
+.gk-sigil {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.gk-sigil svg,
+.gk-sigil img {
+  display: block;
+}
+
+/* Lit arterial red glow ONLY on live sigils/seals */
+.gk-sigil[data-glow="true"] {
+  border-radius: 4px;
+  box-shadow: 0 0 14px -2px color-mix(in srgb, var(--blood) 78%, transparent);
+}
+
+.gk-sigil-lv {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--ground);
+  border: 1px solid var(--gk-border, var(--silver));
+  color: var(--text);
+  font: 750 10px/15px var(--mono, ui-monospace, monospace);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   METER & RING — Real-parts progress visuals (arterial red, never green)
+   ========================================================================== */
+
+.gk-meter {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gk-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.gk-meter-pct {
+  color: var(--text);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-meter-track {
+  position: relative;
+  height: 5px;
+  background: var(--seam);
+  overflow: hidden;
+  border-radius: 1px;
+}
+
+.gk-meter[data-size="sm"] .gk-meter-track {
+  height: 4px;
+}
+
+.gk-meter-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--gk-accent, var(--blood));
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.gk-meter-active {
+  position: absolute;
+  inset: 0;
+  background: var(--blood-bright);
+  opacity: 0.45;
+  transform-origin: left center;
+}
+
+.gk-meter-repair {
+  position: absolute;
+  inset: 0;
+  background: var(--hist-repairing, #ff7052);
+  opacity: 0.85;
+  transform-origin: left center;
+}
+
+.gk-meter-segs {
+  display: flex;
+  gap: 3px;
+  height: 5px;
+}
+
+.gk-meter[data-size="sm"] .gk-meter-segs {
+  height: 4px;
+}
+
+.gk-meter-seg {
+  flex: 1;
+  background: var(--seam);
+  border-radius: 1px;
+}
+
+.gk-meter-seg[data-s="done"] { background: var(--gk-accent, var(--blood)); }
+.gk-meter-seg[data-s="active"] { background: var(--blood-bright); animation: gkPulse 1.6s ease-in-out infinite; }
+.gk-meter-seg[data-s="repair"] { background: var(--hist-repairing, #ff7052); }
+
+/* Ring (standalone primitive — never doubled beside a bar in Hud) */
+.gk-ring {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.gk-ring svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+
+.gk-ring-track {
+  fill: none;
+  stroke: var(--seam);
+}
+
+.gk-ring-fill {
+  fill: none;
+  stroke: var(--gk-accent, var(--blood));
+  stroke-linecap: butt;
+  transition: stroke-dashoffset 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.gk-ring-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.gk-ring-val {
+  font-size: 13px;
+  font-weight: 740;
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-ring-sub {
+  font-size: 10px;
+  color: var(--dim);
+  line-height: 1.1;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   TABS — Forged engraved tab strip on one surface
+   ========================================================================== */
+
+.gk-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--seam);
+  padding: 0;
+}
+
+.gk-tabs::-webkit-scrollbar { display: none; }
+
+.gk-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 13px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  font: 620 13.5px/1.1 inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: color 110ms ease, background-color 110ms ease;
+}
+
+.gk-tab:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--plate-2);
+}
+
+.gk-tab[aria-selected="true"] {
+  color: var(--text);
+  background: var(--plate);
+}
+
+.gk-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--gk-accent, var(--blood));
+}
+
+.gk-tab:disabled {
+  color: var(--dim);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gk-tab:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.gk-tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 2px;
+  background: var(--seam);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-tab-count[data-tone="you"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
+
+.gk-tab-count[data-tone="run"],
+.gk-tab-count[data-tone="done"] {
+  background: var(--blood);
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   TIP — Tooltip (hover, focus, AND tap on phone; viewport-clamped portal)
+   ========================================================================== */
+
+.gk-tip-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gk-tip-wrap[data-block="true"] {
+  display: flex;
+  width: 100%;
+}
+
+.gk-tip-wrap[data-block="true"] > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.gk-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.gk-tip-btn:hover { color: var(--text); }
+.gk-tip-btn:focus-visible { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
+
+.gk-tip-pop {
+  position: fixed;
+  z-index: 90;
+  max-width: min(300px, calc(100vw - 20px));
+  padding: 8px 11px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+  font: 500 12.5px/1.4 inherit;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+}
+
+.gk-tip-pop[data-tone="you"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.gk-tip-pop[data-tone="bad"] {
+  border-color: var(--bad-border);
+}
+
+.gk-tip-title {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 2px;
+  color: var(--text);
+}
+
+/* ==========================================================================
+   SHEET — Bottom drawer on phone (swipe down + keyboard safe), side drawer desktop
+   ========================================================================== */
+
+.gk-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  animation: gkFadeIn 140ms ease-out;
+}
+
+.gk-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, 100vw);
+  max-width: 100vw;
+  height: 100%;
+  background: var(--plate);
+  border-left: 1px solid var(--seam-2);
+  color: var(--text);
+  outline: none;
+  animation: gkSlideLeft 180ms cubic-bezier(0.2, 0.85, 0.25, 1);
+  will-change: transform;
+}
+
+.gk-sheet[data-tone="you"] { border-left-color: var(--gold-border); }
+.gk-sheet[data-tone="run"],
+.gk-sheet[data-tone="done"] { border-left-color: var(--blood-border); }
+
+.gk-sheet-grab-bar { display: none; }
+
+.gk-sheet-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.gk-sheet-titles {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.gk-sheet-title {
+  font-size: 17px;
+  font-weight: 720;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.gk-sheet-sub {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gk-sheet-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid var(--seam);
+  background: var(--plate-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.gk-sheet-close:hover { border-color: var(--silver); }
+.gk-sheet-close:focus-visible { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
+
+.gk-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gk-sheet-foot {
+  flex: none;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--seam);
+  background: var(--plate-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+@media (max-width: 760px) {
+  .gk-sheet-backdrop {
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  .gk-sheet {
+    width: 100%;
+    height: auto;
+    max-height: calc(var(--gk-vv-h, 100dvh) - 24px);
+    margin-bottom: var(--gk-kb, 0px);
+    border-left: 0;
+    border-top: 1.5px solid var(--seam-2);
+    border-radius: 10px 10px 0 0;
+    animation: gkSlideUp 180ms cubic-bezier(0.2, 0.85, 0.25, 1);
+  }
+
+  .gk-sheet[data-tone="you"] { border-top-color: var(--gold-border); }
+  .gk-sheet[data-tone="run"],
+  .gk-sheet[data-tone="done"] { border-top-color: var(--blood-border); }
+
+  .gk-sheet-grab-bar {
+    display: flex;
+    justify-content: center;
+    padding: 8px 16px 2px;
+    touch-action: none;
+    cursor: grab;
+  }
+
+  .gk-sheet-grab {
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--seam-2);
+  }
+
+  .gk-sheet-head {
+    padding: 8px 14px 10px;
+    touch-action: none;
+  }
+
+  .gk-sheet-body {
+    padding: 12px 14px 16px;
+  }
+}
+
+/* ==========================================================================
+   EMPTY, SKELETON, TOAST, LIST
+   ========================================================================== */
+
+.gk-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--seam);
+  border-bottom: 1px solid var(--seam);
+}
+
+.gk-empty-body {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.gk-empty-head {
+  font-weight: 680;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.gk-empty-text {
+  color: var(--dim);
+  font-size: 13.5px;
+  max-width: 52ch;
+  overflow-wrap: anywhere;
+}
+
+.gk-skel {
+  display: block;
+  border-radius: 2px;
+  background: var(--raise);
+  border: 1px solid var(--seam);
+  animation: gkSkel 1.4s ease-in-out infinite;
+}
+
+.gk-skel-stack {
+  display: grid;
+  gap: 8px;
+}
+
+.gk-toast-stack {
+  position: fixed;
+  z-index: 85;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(440px, calc(100vw - 24px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.gk-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--gk-border, var(--seam-2));
+  border-left: 3px solid var(--gk-accent, var(--blood));
+  background: var(--plate);
+  color: var(--text);
+  font-size: 13.5px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  animation: gkFadeIn 150ms ease-out;
+}
+
+.gk-toast-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gk-toast-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.gk-toast-close:hover { color: var(--text); }
+
+.gk-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gk-list[data-dense="true"] {
+  gap: 4px;
+}
+
+.gk-list-item {
+  min-width: 0;
+  border-radius: 3px;
+  outline: none;
+}
+
+.gk-list-item:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   BRIDGE — Desktop 3-column tactical HUD (1440x900) / Phone 5s stack (390x844)
+   Left: Hud + You | Middle: Now + Left | Right: Stats + Done
+   ========================================================================== */
+
+.gk-bridge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  align-items: start;
+}
+
+.gk-bridge-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  align-content: start;
+}
+
+@media (min-width: 1080px) {
+  .gk-bridge {
+    grid-template-columns: minmax(340px, 1.08fr) minmax(360px, 1.18fr) minmax(270px, 0.84fr);
+    gap: 0;
+    border-top: 1px solid var(--seam);
+    padding-top: 14px;
+  }
+
+  .gk-bridge-col {
+    padding: 0 18px;
+  }
+
+  .gk-bridge-col:first-child {
+    padding-left: 0;
+  }
+
+  .gk-bridge-col:last-child {
+    padding-right: 0;
+  }
+
+  .gk-bridge-col + .gk-bridge-col {
+    border-left: 1px solid var(--seam);
+  }
+}
+
+/* ==========================================================================
+   1. HUD — Compact forged head (<= 230px at 390px) with engraved map ground
+      and lit edge when agents work on it. No ring beside the progress bar.
+   ========================================================================== */
+
+.gk-hud {
+  display: grid;
+  gap: 7px;
+  padding: 10px 13px;
+  overflow: hidden;
+}
+
+/* Quiet engraved map grid + compass hairlines behind HUD content */
+.gk-hud-map {
+  position: absolute;
+  inset: 1px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.08;
+  background-image:
+    linear-gradient(var(--silver) 1px, transparent 1px),
+    linear-gradient(90deg, var(--silver) 1px, transparent 1px),
+    radial-gradient(circle at 92% 18%, transparent 38px, var(--silver) 38.5px, transparent 39.5px),
+    radial-gradient(circle at 92% 18%, transparent 72px, var(--silver) 72.5px, transparent 73.5px);
+  background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%;
+}
+
+/* Lit arterial filament along top edge when agents are actively working */
+.gk-hud-edge {
+  position: absolute;
+  top: 0;
+  left: var(--cut-lg, 14px);
+  right: 0;
+  height: 2px;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--blood);
+}
+
+.gk-hud-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -30%;
+  width: 34%;
+  height: 100%;
+  background: var(--blood-bright);
+  animation: gkEdgeRun 2.8s linear infinite;
+}
+
+.gk-hud > *:not(.gk-plate-tick):not(.gk-hud-map):not(.gk-hud-edge) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Row 1: single compact row (back, sigil, state, time, optional extra) */
+.gk-hud-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.gk-hud-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px 0 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--dim);
+  font: 620 13px/1 inherit;
+  cursor: pointer;
+}
+
+.gk-hud-back:hover { color: var(--text); background: var(--plate-2); }
+.gk-hud-back:focus-visible { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
+
+.gk-hud-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.gk-hud-extra {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gk-hud-title {
+  font-size: 18px;
+  font-weight: 740;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gk-hud-gets {
+  font-size: 13.5px;
+  line-height: 1.36;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gk-eta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gk-eta-max {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+/* ==========================================================================
+   2. YOU — Gold cut-corner plate, above all else, nothing there when empty
+   ========================================================================== */
+
+.gk-you {
+  display: grid;
+  gap: 8px;
+  padding: 10px 13px;
+}
+
+.gk-you-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 780;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.gk-you-text {
+  font-size: 14px;
+  font-weight: 620;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gk-you-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ==========================================================================
+   3, 4, 5, 6. FLAT ON THE GROUND WITH ENGRAVED LINES
+   Now · Left · Done · Stats — NO individual box frames!
+   ========================================================================== */
+
+.gk-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--seam-2);
+  font-size: 11px;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+/* NOW — flat engraved rows directly on the ground */
+.gk-now {
+  display: grid;
+  min-width: 0;
+}
+
+.gk-now-list {
+  display: grid;
+}
+
+.gk-now-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px 8px 10px;
+  min-height: 48px;
+  border: 0;
+  border-bottom: 1px solid var(--seam);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  min-width: 0;
+  text-align: left;
+}
+
+.gk-now-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--blood);
+}
+
+button.gk-now-row {
+  width: 100%;
+  cursor: pointer;
+}
+
+button.gk-now-row:hover {
+  background: var(--plate-2);
+}
+
+button.gk-now-row:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.gk-now-body {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.gk-now-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 680;
+  color: var(--text);
+  min-width: 0;
+}
+
+.gk-now-who-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gk-now-kind {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dim);
+  text-transform: capitalize;
+  flex: none;
+}
+
+.gk-now-does {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  line-height: 1.32;
+}
+
+.gk-now-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--blood-bright);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gk-live-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blood);
+  flex: none;
+  animation: gkPulse 1.5s ease-in-out infinite;
+}
+
+/* LEFT — flat checklist rows directly on the ground + why */
+.gk-left {
+  display: grid;
+  min-width: 0;
+}
+
+.gk-left-why {
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--seam);
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--silver);
+  overflow-wrap: anywhere;
+}
+
+.gk-lines {
+  display: grid;
+}
+
+.gk-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 4px 8px 8px;
+  min-height: 44px;
+  border: 0;
+  border-bottom: 1px solid var(--seam);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: left;
+  min-width: 0;
+}
+
+button.gk-line {
+  width: 100%;
+  cursor: pointer;
+}
+
+button.gk-line:hover {
+  background: var(--plate-2);
+}
+
+button.gk-line:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.gk-line[data-state="now"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--blood);
+}
+
+.gk-line[data-state="repair"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--hist-repairing, #ff7052);
+}
+
+.gk-line[data-state="done"] {
+  color: var(--dim);
+}
+
+.gk-line-mark {
+  display: inline-grid;
+  place-items: center;
+  color: var(--dim);
+}
+
+.gk-line[data-state="now"] .gk-line-mark { color: var(--blood-bright); }
+.gk-line[data-state="repair"] .gk-line-mark { color: var(--hist-repairing, #ff7052); }
+
+.gk-line-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.34;
+}
+
+.gk-line-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* DONE — folded single engraved line on the ground with tabular count */
+.gk-done-toggle {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px;
+  border: 0;
+  border-top: 1px solid var(--seam);
+  border-bottom: 1px solid var(--seam);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 640 13px/1.2 inherit;
+  cursor: pointer;
+}
+
+.gk-done-toggle:hover {
+  background: var(--plate-2);
+}
+
+.gk-done-toggle:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.gk-done-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gk-done-chev {
+  transition: transform 150ms ease;
+}
+
+.gk-done-toggle[aria-expanded="true"] .gk-done-chev {
+  transform: rotate(180deg);
+}
+
+/* STATS — flat engraved developer ledger on the ground (NO boxes!) */
+.gk-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  border-top: 1px solid var(--seam);
+}
+
+.gk-stats[data-dense="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+}
+
+.gk-stat {
+  display: grid;
+  gap: 1px;
+  align-content: center;
+  min-height: 44px;
+  min-width: 0;
+  padding: 6px 8px 6px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--seam);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  width: 100%;
+}
+
+.gk-stats[data-dense="true"] .gk-stat {
+  width: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px 2px;
+  border-bottom: 0;
+}
+
+button.gk-stat {
+  cursor: pointer;
+}
+
+button.gk-stat:hover {
+  background: var(--plate-2);
+}
+
+button.gk-stat:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.gk-stat-name {
+  font-size: 11px;
+  font-weight: 640;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gk-stat-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+
+.gk-stat[data-tone="run"] .gk-stat-val { color: var(--blood-bright); }
+.gk-stat[data-tone="you"] .gk-stat-val { color: var(--gold); }
+.gk-stat[data-tone="bad"] .gk-stat-val { color: var(--bad-bright); }
+
+/* ==========================================================================
+   QUEST CARD (line | card | large) & GOD CARD
+   Quest sigil in front, title up to 2 lines, small #n behind title!
+   ========================================================================== */
+
+.gk-qcard {
+  contain: layout style paint;
+  content-visibility: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gk-qcard[data-size="line"] {
+  contain-intrinsic-size: auto 66px;
+}
+
+.gk-qcard[data-size="card"] {
+  contain-intrinsic-size: auto 186px;
+}
+
+.gk-qcard[data-size="large"] {
+  contain-intrinsic-size: auto 440px;
+}
+
+/* Line size: quest sigil in front, 2-line title + #n behind, compact action/ETA */
+.gk-qline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  min-width: 0;
+}
+
+.gk-qnum {
+  font: 660 11.5px/1 var(--mono, ui-monospace, monospace);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.gk-qline-main {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.gk-qline-title {
+  font-size: 14px;
+  font-weight: 680;
+  line-height: 1.25;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gk-qline-sub {
+  font-size: 12px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gk-qline-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.gk-qline-bar {
+  width: 56px;
+  flex: none;
+}
+
+.gk-qcard .gk-qline-right .gk-btn,
+.gk-qcard .gk-qline-right .gk-tag {
+  max-width: 138px;
+}
+
+/* Card size: pickable tactical quest card */
+.gk-qbody {
+  display: grid;
+  gap: 9px;
+}
+
+.gk-qhead {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gk-qtitle-wrap {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.gk-qtitle {
+  font-size: 15px;
+  font-weight: 720;
+  line-height: 1.24;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gk-qgets {
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gk-qcard-you {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--gold-border);
+  border-bottom: 1px solid var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.gk-qcard-you-text {
+  font-size: 13px;
+  font-weight: 640;
+  color: var(--gold);
+  flex: 1;
+  min-width: 140px;
+  overflow-wrap: anywhere;
+}
+
+.gk-qcard-now {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.gk-qcard-now-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.gk-qcard-now-does {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-weight: 450;
+}
+
+/* GodCard */
+.gk-gcard {
+  display: grid;
+  gap: 11px;
+  contain: layout style;
+}
+
+.gk-ghead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gk-gwho {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gk-gname {
+  font-size: 17px;
+  font-weight: 740;
+  line-height: 1.2;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gk-gline {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gk-gcounts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--seam);
+  border-bottom: 1px solid var(--seam);
+}
+
+.gk-gcount {
+  display: grid;
+  gap: 1px;
+  padding: 7px 8px;
+  text-align: left;
+  min-width: 0;
+}
+
+.gk-gcount + .gk-gcount {
+  border-left: 1px solid var(--seam);
+}
+
+.gk-gcount-n {
+  font-size: 17px;
+  font-weight: 760;
+  line-height: 1.1;
+  color: var(--gk-accent-text, var(--text));
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-gcount-l {
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Shortcut help table */
+.gk-keys-grid {
+  display: grid;
+}
+
+.gk-keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--seam);
+  font-size: 13.5px;
+}
+
+.gk-keys-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* ==========================================================================
+   KEYFRAMES & REDUCED MOTION & PHONE TARGET GUARANTEES
+   ========================================================================== */
+
+@keyframes gkSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes gkPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.38; }
+}
+
+@keyframes gkEdgeRun {
+  from { transform: translateX(0); }
+  to { transform: translateX(420%); }
+}
+
+@keyframes gkSkel {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.88; }
+}
+
+@keyframes gkFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes gkSlideLeft {
+  from { transform: translateX(18px); opacity: 0.4; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes gkSlideUp {
+  from { transform: translateY(24px); opacity: 0.5; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* Touch / Phone guarantees (>= 44px tap targets, compact Hud <= 230px, zero sideways scroll) */
+@media (max-width: 760px), (pointer: coarse) {
+  .gk-btn[data-size="sm"],
+  .gk-stats[data-dense="true"] .gk-stat,
+  .gk-toast-close {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .gk-hud {
+    padding: 8px 11px;
+    gap: 5px;
+  }
+
+  .gk-hud-title {
+    font-size: 16.5px;
+  }
+
+  .gk-hud-gets {
+    font-size: 13px;
+  }
+
+  .gk-hud-back-text {
+    display: none;
+  }
+
+  .gk-qline-bar {
+    display: none;
+  }
+
+  .gk-plate {
+    padding: 10px 12px;
+  }
+
+  .gk-gcounts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gk-gcount:nth-child(3) {
+    border-left: 0;
+  }
+
+  .gk-gcount:nth-child(n+3) {
+    border-top: 1px solid var(--seam);
+  }
+}
+
+/* Strict reduced motion: nothing moves, nothing is lost */
+@media (prefers-reduced-motion: reduce) {
+  .gk-plate,
+  .gk-btn,
+  .gk-tab,
+  .gk-meter-fill,
+  .gk-ring-fill,
+  .gk-done-chev,
+  .gk-sheet,
+  .gk-sheet-backdrop,
+  .gk-toast,
+  .gk-skel,
+  .gk-btn-spin,
+  .gk-live-pulse,
+  .gk-tag-dot,
+  .gk-meter-seg,
+  .gk-hud-edge::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .gk-hud-edge::after {
+    display: none;
+  }
+}

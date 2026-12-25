@@ -140,6 +140,7 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
     "/owner/lantern-web/main/README.md": LANTERN_README,
     "/owner/lantern-web/main/logo.svg": VALID_SVG_BYTES,
     "/owner/tiny-cli/trunk/main.py": "print('hi')\n",
+    "/owner/blank-repo/main/README.md": "# Blank Repo\n\nNow with a README.\n",
   }
   const rawPort = freePort()
   const rawUrl = `http://127.0.0.1:${rawPort}`
@@ -161,6 +162,8 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
   const apiPort = freePort()
   const apiUrl = `http://127.0.0.1:${apiPort}`
   const apiCalls: { path: string; hasAuth: boolean }[] = []
+  let blankReady = false
+  let lockedAccessible = false
 
   const apiServer = Bun.serve({
     hostname: "127.0.0.1",
@@ -286,11 +289,41 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
           full_name: "owner/blank-repo",
           default_branch: "main",
           private: false,
-          size: 0,
+          size: blankReady ? 4 : 0,
         })
       }
       if (u.pathname === "/repos/owner/blank-repo/branches") {
-        return Response.json([])
+        return Response.json(blankReady ? [{ name: "main" }] : [])
+      }
+      if (u.pathname === "/repos/owner/blank-repo/git/trees/main") {
+        if (!blankReady) return Response.json({ message: "Git Repository is empty." }, { status: 409 })
+        return Response.json({
+          sha: "tree-blank",
+          tree: [
+            { path: "README.md", mode: "100644", type: "blob", sha: SHA_SEC_README, size: 32 },
+          ],
+        })
+      }
+      if (u.pathname === "/repos/owner/secret-locked") {
+        if (!lockedAccessible) return Response.json({ message: "Not Found" }, { status: 404 })
+        return Response.json({
+          name: "secret-locked",
+          full_name: "owner/secret-locked",
+          default_branch: "main",
+          private: authed,
+          size: 10,
+          description: "Accessible after granting access",
+          ...(authed ? { permissions: { push: true, pull: true } } : {}),
+        })
+      }
+      if (u.pathname === "/repos/owner/secret-locked/git/trees/main") {
+        if (!lockedAccessible) return Response.json({ message: "Not Found" }, { status: 404 })
+        return Response.json({
+          sha: "tree-locked",
+          tree: [
+            { path: "README.md", mode: "100644", type: "blob", sha: SHA_SEC_README, size: 13 },
+          ],
+        })
       }
       if (u.pathname === "/repos/owner/existing-active") {
         return Response.json({ name: "existing-active", full_name: "owner/existing-active", default_branch: "main", private: false, size: 12 })
@@ -316,6 +349,12 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
     apiCalls,
     rawCalls,
     evilHits,
+    setBlankReady(ready: boolean) {
+      blankReady = ready
+    },
+    setLockedAccessible(accessible: boolean) {
+      lockedAccessible = accessible
+    },
     stop() {
       apiServer.stop(true)
       rawServer.stop(true)
