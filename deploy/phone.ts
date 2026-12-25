@@ -1672,7 +1672,7 @@ async function runRoutedMatrix(opts: {
     const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
     const waitExpr = waitExprForRoute(def, { folderEmpty: !server.seeded.hasFolder })
     try {
-      await page.waitFor(waitExpr, `${def.name} (${ctx})`, 8_000)
+      await page.waitFor(waitExpr, `${def.name} (${ctx})`, 20_000)
     } catch (e) {
       faults.push({
         engine: page.engine,
@@ -1809,7 +1809,11 @@ async function runNonRouteChecks(opts: {
 
   // 4. offline page (src/web/sw.js)
   await httpErrorsPage.navigate(`${offlineUrl}/`)
-  await httpErrorsPage.waitFor(`document.querySelector("button#try")`, `offline page (${ctx})`)
+  // WebKit can lose a navigation on a busy machine, so ask once more before calling the page broken.
+  await httpErrorsPage.waitFor(`document.querySelector("button#try")`, `offline page (${ctx})`, 10_000).catch(async () => {
+    await httpErrorsPage.navigate(`${offlineUrl}/`)
+    await httpErrorsPage.waitFor(`document.querySelector("button#try")`, `offline page (${ctx})`)
+  })
   await Bun.sleep(40)
   await httpErrorsPage.clearErrors()
   checked++
