@@ -1,0 +1,42 @@
+/** All tabs, in the order in which they show: what one needs often first, the rare and dangerous last. A new tab needs one line here. */
+import type { Tab } from "./tab.ts"
+import { about } from "./tabs/about.tsx"
+import { alerts } from "./tabs/alerts.tsx"
+import { archived } from "./tabs/away.tsx"
+import { end } from "./tabs/end.tsx"
+import { folder } from "./tabs/folder.tsx"
+import { general } from "./tabs/general.tsx"
+import { github } from "./tabs/github.tsx"
+import { goLive } from "./tabs/live.tsx"
+import { look } from "./tabs/look.tsx"
+import { memory } from "./tabs/memory.tsx"
+import { models } from "./tabs/models.tsx"
+import { rent } from "./tabs/rent.tsx"
+import { room } from "./tabs/room.tsx"
+import { routines } from "./tabs/routines.tsx"
+import { servers } from "./tabs/servers.tsx"
+import { where } from "./tabs/where.tsx"
+import { you } from "./tabs/you.tsx"
+
+export const tabs: readonly Tab[] = [
+  // Ichor
+  you,
+  alerts,
+  look,
+  servers,
+  rent,
+  github,
+  folder,
+  about,
+  archived,
+  // A God
+  general,
+  goLive,
+  models,
+  where,
+  memory,
+  routines,
+  end,
+  // A room
+  room,
+]
