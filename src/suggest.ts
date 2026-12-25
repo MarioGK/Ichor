@@ -1,6 +1,6 @@
 /**
  * Suggestions from nightly care: proposed model changes, server rules, and wishes for Ichor itself.
- * No new collection: each suggestion is a God message in the workspace's own chat (never a room) with `asks: false`.
+ * No new collection: each suggestion is a God message in the workspace's chat, for the owner only, with `asks: false`.
  * Suggestions never apply by themselves, are checked again when approved, and refused ones never come back.
  */
 import { godModelChanged, wish } from "./god.ts"
@@ -139,7 +139,7 @@ export function sameWish(aText: string, bText: string): boolean {
 /** Existing suggestion messages relevant to a workspace (its own suggestions, plus any Ichor-wide wishes). */
 export function existingSuggestions(projectId: string): Message[] {
   return all("message")
-    .filter(m => !m.room && !!m.suggest && (m.project === projectId || m.suggest.kind === "wish"))
+    .filter(m => !!m.suggest && (m.project === projectId || m.suggest.kind === "wish"))
     .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
 }
 

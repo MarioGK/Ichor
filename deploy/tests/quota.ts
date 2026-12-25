@@ -341,16 +341,18 @@ try {
   const ownerHeaders = { cookie: ownerCookie, origin: url, "content-type": "application/json" }
   const bearerHeaders = { authorization: `Bearer ${key}`, origin: url, "content-type": "application/json" }
 
-  // --- Invite a guest into a room so the guest has a real active session ---
+  // --- Somebody who may sign in, but whose only God is archived, has a real session and belongs to nothing that is open ---
   const ownerWs = openWs(ownerCookie)
   const ownerHello = await ownerWs.until("Owner WS hello did not arrive.", m => m.docs && m)
   need(!JSON.stringify(ownerHello).toLowerCase().includes("quota"), "Owner WS hello should not contain quota data.")
-  ownerWs.order("room", { name: "Lounge", gods: [] })
-  const room = await ownerWs.until("Room was not created.", m => m.kind === "room" && m.doc)
-  ownerWs.order("room.invite", { id: room.id })
-  const invite = await ownerWs.until("Room invite did not arrive.", m => m.invite)
+  ownerWs.order("project", { name: "Lounge", url: "https://example.invalid/lounge.git" })
+  const lounge = await ownerWs.until("A God was not created.", m => m.kind === "project" && m.doc)
+  ownerWs.order("people.add", { project: lounge.id, email: "guest@example.com" })
+  await ownerWs.until("Nobody was let in.", m => m.kind === "project" && m.doc?.expected?.length === 1)
+  ownerWs.order("project", { id: lounge.id, archived: true })
+  await ownerWs.until("The God was not archived.", m => m.kind === "project" && m.doc?.archived)
 
-  const invStart = await fetch(url + new URL(invite.url).pathname, { redirect: "manual" })
+  const invStart = await fetch(`${url}/auth/login`, { redirect: "manual" })
   const loginCookie = cookieOf(invStart, "ichor-login")
   asked = new URL(invStart.headers.get("location") ?? url).searchParams
   const cb = await fetch(`${url}/auth/callback?code=1&state=${asked.get("state")}`, {
@@ -384,7 +386,7 @@ try {
     })
     need(withBearer.res.status === 401, `Bearer key on ${method} ${path} gave ${withBearer.res.status}, want 401`)
 
-    // Guest in a room -> 403 with exact plain message
+    // Somebody without an open God -> 403 with exact plain message
     const asGuest = await fetchText(path, {
       method,
       headers: { cookie: guestCookie, origin: url, "content-type": "application/json" },

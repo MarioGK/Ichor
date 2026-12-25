@@ -229,8 +229,7 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
       { kind: "user", doc: { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: T_OLD, feast: T_OLD, looked: { "w:p1": T_OLD, "w:stale-proj": T_OLD, "r:stale-room": T_OLD, "junk": T_OLD } } },
       { kind: "user", doc: { id: "ts-owner", name: "Mario", email: "owner@example.com", role: "owner", at: T_OLD, feast: T_MID } },
       { kind: "user", doc: { id: "guest-1", name: "Maya", email: "maya@example.com", role: "guest", at: T_OLD } },
-      { kind: "project", doc: { ...baseProject, id: "p1", name: "Lantern", url: "https://example.invalid/p1.git", archived: undefined } },
-      { kind: "room", doc: { id: "r1", name: "Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["p1"], at: T_OLD } },
+      { kind: "project", doc: { ...baseProject, id: "p1", name: "Lantern", url: "https://example.invalid/p1.git", archived: undefined, members: ["guest-1"] } },
       { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
     ],
     sessions: [

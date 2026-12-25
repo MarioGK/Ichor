@@ -16,8 +16,8 @@ type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
 export type Here = { users: string[]; typing: string[] }
 export type State = All & {
-  /** "noroom" is a guest who is signed in but whom no room lets in. */
-  state: "opening" | "open" | "closed" | "locked" | "noroom"
+  /** "nogod" is somebody who is signed in but belongs to no God. */
+  state: "opening" | "open" | "closed" | "locked" | "nogod"
   /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
   wrong: string
@@ -27,7 +27,6 @@ export type State = All & {
   home?: HomeStatus
   speech: boolean
   here: Record<string, Here>
-  invite?: { room: string; url: string }
   /** A new version is live and the page waits for a good moment to load it. */
   update: boolean
   /** Workspaces that have no older messages than the ones here. */
@@ -60,7 +59,7 @@ export type FolderReply = {
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
+type Incoming = Hello | Change | FolderReply | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -379,7 +378,7 @@ function update() {
 /** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
-// Which workspaces, or rooms, were asked for older messages, in the order of the answers.
+// Which workspaces were asked for older messages, in the order of the answers.
 type AskedOlder = { key: string; to?: string; since?: number }
 let asked: AskedOlder[] = []
 function dropAsked() {
@@ -475,8 +474,7 @@ function take(m: Incoming) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
     else wrong(m.wrong)
   }
-  else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
-  else if ("invite" in m) set({ invite: m.invite })
+  else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
   else if ("store" in m) set({ store: m.store })
   else if ("role" in m) { if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } }) }
   else if ("found" in m) { for (const f of foundListeners) f(m.found) }
@@ -592,7 +590,7 @@ function open() {
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
     void fetch("/live").then(r => {
-      if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "noroom" })
+      if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "nogod" })
     }).catch(() => {})
     clearTimeout(again)
     again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
@@ -636,13 +634,12 @@ export function order(name: string, x: object = {}) {
   }
   ws.send(JSON.stringify({ order: name, ...body }))
   if (name === "older") {
-    const o = body as { project?: string; room?: string; to?: string; since?: number }
+    const o = body as { project?: string; to?: string; since?: number }
     asked.push({
-      key: o.room ?? o.project ?? "",
+      key: o.project ?? "",
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
     })
   }
   return true
 }
-export const forgetInvite = () => set({ invite: undefined })

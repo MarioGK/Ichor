@@ -1,7 +1,7 @@
 /** Pages get only what changed, and a page that comes back only what it missed; in the end it holds the same as a fresh one. */
 import { startLive } from "../live-kit.ts"
 const big = { plan: { summary: "s".repeat(8_000), tests: [], risks: [], assumed: [] }, goal: "g".repeat(4_000) }
-const quests = Array.from({ length: 30 }, (_, n) => ({ id: `q${n}`, n: n + 1, project: "harbor", room: "r1", title: `Quest ${n}`, words: [], state: "paused", at: n + 1, round: 0, by: "mem", ...big }))
+const quests = Array.from({ length: 30 }, (_, n) => ({ id: `q${n}`, n: n + 1, project: "harbor", title: `Quest ${n}`, words: [], state: "paused", at: n + 1, round: 0, by: "mem", ...big }))
 const x = await startLive({ quest: quests })
 if (!x) { console.log("SKIPPED: there is no Python here, so nothing can be heard on this machine."); process.exit(0) }
 let bad = 0
@@ -36,7 +36,7 @@ function page() {
 const fresh = async (user: string) => { const s = x.socket(user); await s.until("a start", m => m.hello); const p = page(), t = p.take(s); s.close(); return t }
 /** Everything that was on its way is there when the answer to a question is. */
 const settle = async (s: Sock) => { const n = s.told.length; s.raw("?"); for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(2)) if (s.told.slice(n).some(t => t.m.mark && !t.m.hello)) return; throw new Error("No answer to a question") }
-const say = (s: Sock, n: number) => s.send("say", { id: Date.now().toString(16).padStart(12, "0") + String(n).padStart(12, "0"), room: "r1", text: `Note ${n}`, media: [] })
+const say = (s: Sock, n: number) => s.send("say", { id: Date.now().toString(16).padStart(12, "0") + String(n).padStart(12, "0"), project: "harbor", text: `Note ${n}`, media: [] })
 try {
   const boss = x.socket("owner", "")
   await boss.until("a start", m => m.hello)
@@ -45,7 +45,7 @@ try {
     const p = page(), whole = (await s.until("a start", m => m.hello)).size
     const change = async (n: number) => {
       boss.send("quest", { id: `q${n}`, what: "resume" }); boss.send("quest", { id: `q${n}`, what: "pause" })
-      boss.send("room", { id: "r1", name: `Harbor ${user} ${n}` }); say(boss, n)
+      boss.send("project", { id: "harbor", name: `Harbor ${user} ${n}` }); say(boss, n)
       await settle(boss)
     }
     for (let n = 0; n < 5; n++) await change(n)
@@ -66,11 +66,11 @@ try {
     // What it may see is different now: everything anew.
     if (user === "mem") {
       s.close()
-      boss.send("room.kick", { id: "r1", user: "mem" })
+      boss.send("people.remove", { project: "harbor", user: "mem" })
       await settle(boss)
       s = x.socket(user, encodeURIComponent(p.mark())); p.begin()
       const again = await s.until("a start", m => m.hello)
-      ok("mem: taken out of the room, the page gets everything anew, without the room", !again.m.more && !JSON.stringify(again.m).includes("Note 8"))
+      ok("mem: taken out of a God, the page gets everything anew, without it", !again.m.more && !JSON.stringify(again.m).includes("Note 8"))
       ok("mem: and holds the same as a fresh one", p.take(s) === await fresh(user))
     }
     s.close()
@@ -78,8 +78,8 @@ try {
   const wrong = x.socket("owner", "000000000000.5.abc")
   ok("a mark from before a restart brings everything", !(await wrong.until("a start", m => m.hello)).m.more)
   const old = x.socket("owner"); await old.until("a start", m => m.hello)
-  boss.send("room", { id: "r1", name: "For old pages" })
-  ok("a page of an older version gets whole documents", (await old.until("a room", m => m.kind === "room")).m.doc?.name === "For old pages")
+  boss.send("project", { id: "harbor", name: "For old pages" })
+  ok("a page of an older version gets whole documents", (await old.until("a God", m => m.kind === "project" && m.doc?.id === "harbor")).m.doc?.name === "For old pages")
 } catch (e) { console.error(e); bad++ } finally { await x.close() }
 console.log(bad ? `FAIL: ${bad} wrong` : "The feed is lean and right.")
 process.exit(bad ? 1 : 0)

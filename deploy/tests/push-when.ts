@@ -202,7 +202,7 @@ try {
   store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: clock })
   store.save("user", { id: "owner2", name: "Mario", email: "owner@example.com", role: "owner", at: clock })
   store.save("user", { id: "guest1", name: "Ann", email: "ann@example.com", role: "guest", at: clock })
-  const room = store.save("room", { id: "r1", name: "Hall", owner: "owner", members: ["owner", "owner2", "guest1"], gods: [p1.id], at: clock })
+  store.savePeople(p1.id, ["guest1"], [])
 
   const sOwner1 = mkSession("owner", "", byKey)
   const sOwner2 = mkSession("owner2", "owner@example.com", "ts")
@@ -503,24 +503,31 @@ try {
   // Scenario 12: Guests get ONLY @name calls (never needs, never live), owners get NO @name calls
   {
     clock = Date.UTC(2026, 5, 21, 12, 0, 0)
-    // Quest waiting in guest's room + delivered in guest's room -> guest gets NOTHING
-    const qRoom = store.save("quest", { id: "q-room-g", n: 14, project: p1.id, room: room.id, title: "Room work", goal: "g", state: "asking", round: 1, at: clock })
+    // A quest that waits for the owner, and one that went live -> a member gets NOTHING
+    const qShared = store.save("quest", { id: "q-shared-g", n: 14, project: p1.id, title: "Shared work", goal: "g", state: "asking", round: 1, at: clock })
     await push.flushOnce(clock, recordSend)
     await push.flushOnce(clock + 120_000, recordSend)
     eq(sent.filter(s => s.endpoint === epGuest).length, 0, "Guest must never get needs notification")
-    store.save("quest", { ...qRoom, state: "delivered", built: "Done" })
+    store.save("quest", { ...qShared, state: "delivered", built: "Done" })
     await push.flushOnce(clock + 125_000, recordSend)
     eq(sent.filter(s => s.endpoint === epGuest).length, 0, "Guest must never get live notification")
     sent.length = 0
 
     // Owner mentions @Ann and @Mario -> ONLY guest Ann gets called, owner Mario gets NOTHING!
-    store.save("message", { id: "m-g-call", project: p1.id, room: room.id, from: "you", by: "owner", text: "Hi @Ann and @Mario", at: clock + 130_000 })
+    store.save("message", { id: "m-g-call", project: p1.id, from: "you", by: "owner", text: "Hi @Ann and @Mario", at: clock + 130_000 })
     await push.flushOnce(clock + 131_000, recordSend)
     eq(sent.length, 1, "Only guest should get @name call")
     eq(sent[0]!.endpoint, epGuest, "Guest device gets call")
     eq(sent[0]!.payload.kind, "called", "Call kind")
-    eq(sent[0]!.payload.tag, `call-${room.id}`, "Call tag")
+    eq(sent[0]!.payload.tag, `call-${p1.id}`, "Call tag")
     eq(sent[0]!.payload.badge, 0, "Guest badge is always 0")
+    sent.length = 0
+    // The God asks the member something -> they are told, and the owner is not.
+    store.save("message", { id: "m-g-asks", project: p1.id, from: "god", asks: true, to: "guest1", text: "Round or square?", at: clock + 140_000 })
+    await push.flushOnce(clock + 141_000, recordSend)
+    await push.flushOnce(clock + 141_000 + 120_000, recordSend)
+    eq(sent.map(s => s.endpoint).join(), epGuest, "A question to a member goes to the member alone")
+    need(sent[0]!.payload.title === `${p1.name} asks you`, `Title of a question to a member: ${sent[0]!.payload.title}`)
     sent.length = 0
   }
 

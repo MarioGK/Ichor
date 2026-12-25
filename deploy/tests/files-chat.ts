@@ -1,5 +1,5 @@
 /**
- * End-to-end real-browser test for opening and downloading files in God, Room, and Quest pages.
+ * End-to-end real-browser test for opening and downloading files in God and Quest pages.
  *
  * - Without `ICHOR_PAGE=1` (as in `bun run check`), prints plainly that browser checks were skipped and exits 0.
  * - With `ICHOR_PAGE=1`, starts real Ichor (`src/main.ts`) via `startIchor()` with throwaway data,
@@ -11,8 +11,8 @@
  *   - Downloading via the card / picture / sound Download button (`?download=1`) returns identical bytes (SHA-256).
  *   - Scripts in HTML and SVG never execute in the card, in the viewer, or when opened directly;
  *     HTML named `photo.png` and SVG files are never drawn as `<img>` and show `odd` when mismatched.
- *   - Guests can view and download files in their room (signed in via OAuth like `deploy/smoke.ts`)
- *     and get 404 for files outside their room.
+ *   - Guests can view and download files of their God (signed in via OAuth like `deploy/smoke.ts`)
+ *     and get 404 for files of another God.
  *   - `pdf.js` is requested only when a PDF is opened.
  *   - Escape and browser Back close only the viewer and leave the page route untouched (chat and quest page).
  *   - At 360px and 390px (touch) and 1440px, in dark and light themes: no horizontal scroll,
@@ -318,16 +318,9 @@ try {
         },
       },
       {
-        kind: "room",
-        id: "r1",
-        doc: {
-          id: "r1",
-          name: "Hall",
-          owner: "owner",
-          members: ["owner", "guest-1"],
-          gods: ["p1"],
-          at: now - 60_000,
-        },
+        kind: "project",
+        id: "hall",
+        doc: { id: "hall", name: "Hall", url: "https://example.invalid/hall.git", branch: "main", rule: "any", servers: [], push: "alone", models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" }, members: ["guest-1"] },
       },
       // Legacy files stored without `kind`
       {
@@ -414,13 +407,12 @@ try {
   const uploadFile = async (
     name: string,
     bytes: Uint8Array,
-    scope: { project?: string; room?: string },
+    scope: { project?: string },
     contentType = "application/octet-stream",
     codeWord?: string,
   ): Promise<Uploaded> => {
     const qs = new URLSearchParams({ name })
     if (scope.project) qs.set("project", scope.project)
-    if (scope.room) qs.set("room", scope.room)
     const r = await fetch(`${ichor!.url}/media?${qs.toString()}`, {
       method: "POST",
       body: bytes as unknown as BodyInit,
@@ -448,16 +440,16 @@ try {
   const upSvg = await uploadFile("evil.svg", EVIL_SVG_BYTES, { project: "p1" }, "image/svg+xml", "SVG-SAFE-CODE-77")
   const upLong = await uploadFile(NAME_200, LONG_NAME_BYTES, { project: "p1" }, "text/plain", "LONG-NAME-CODE-200")
 
-  // Room files for guest test
+  // Files of a shared God
   const briefBytes = new Uint8Array(readFileSync(join(SAMPLES_DIR, "brief.docx")))
-  const roomDoc = await uploadFile("room-brief.docx", briefBytes, { room: "r1" }, "application/octet-stream", "AMBER-LANTERN-41")
-  const roomPic = await uploadFile("room-pic.png", PNG_BYTES, { room: "r1" }, "image/png")
+  const hallDoc = await uploadFile("room-brief.docx", briefBytes, { project: "hall" }, "application/octet-stream", "AMBER-LANTERN-41")
+  const hallPic = await uploadFile("room-pic.png", PNG_BYTES, { project: "hall" }, "image/png")
 
   // Send messages via real WS `say` order + invite guest
   const ownerWs = connectLive(ichor.port, ownerCookie, ichor.url)
   await ownerWs.until("Owner WS hello", m => m.docs && m)
 
-  const sendMsg = async (id: string, payload: { project?: string; room?: string; text: string; media: string[] }) => {
+  const sendMsg = async (id: string, payload: { project?: string; text: string; media: string[] }) => {
     ownerWs.order("say", { id, ...payload })
     await ownerWs.until(`Message ${id} saved`, m => m.kind === "message" && m.doc?.id === id && m.doc)
   }
@@ -494,9 +486,9 @@ try {
     ],
   })
   await sendMsg("aaaaaaaaaaaaaaaaaaaa0005", {
-    room: "r1",
-    text: "Shared room files.",
-    media: [roomDoc.id, roomPic.id],
+    project: "hall",
+    text: "Shared files.",
+    media: [hallDoc.id, hallPic.id],
   })
 
   ownerWs.close()
@@ -589,6 +581,7 @@ try {
   bCheck(forbiddenImgs.length === 0, `HTML/SVG must never be drawn as <img>, found: ${JSON.stringify(forbiddenImgs)}`)
 
   // Verify real picture (pic.png) and sound (tone.wav) stay inline with quiet >=44px Download not overlapping controls
+  await page.waitFor(`(() => { const i = document.querySelector('[data-media-id=${JSON.stringify(upPic.id)}] img'); return !!i && i.complete && i.naturalWidth > 0 })()`, { timeout: 10_000, label: "picture loaded" })
   const mediaCheck = await page.eval<{
     picImg: boolean
     picDlH: number
@@ -877,7 +870,7 @@ try {
   }
 
   // ---------------------------------------------------------------------------
-  // 8. Guest in their room (#r/r1): can view & download room files, gets 404 outside room
+  // 8. A member in their God: can view and download its files, gets 404 for those of another
   // ---------------------------------------------------------------------------
   guestPage = await launchPage({ chromeBin, viewport: { width: 390, height: 844, scale: 2, mobile: true, touch: true }, theme: "dark" })
   const [gName, ...gRest] = guestCookie.split("=")
@@ -888,26 +881,26 @@ try {
     httpOnly: true,
     sameSite: "Lax",
   })
-  await guestPage.goto(`${ichor.url}/#r/r1`)
+  await guestPage.goto(`${ichor.url}/#w/hall/chat`)
   await guestPage.waitFor(
-    `!!document.querySelector('.fc-card[data-media-id=${JSON.stringify(roomDoc.id)}]') && !!document.querySelector('[data-media-id=${JSON.stringify(roomPic.id)}] img')`,
-    { timeout: 12_000, label: "guest room attachments rendered" },
+    `!!document.querySelector('.fc-card[data-media-id=${JSON.stringify(hallDoc.id)}]') && !!document.querySelector('[data-media-id=${JSON.stringify(hallPic.id)}] img')`,
+    { timeout: 12_000, label: "guest attachments rendered" },
   )
 
-  // Guest opens room Word document in viewer
-  await openCard(guestPage, roomDoc.id, true)
+  // Guest opens Word document in viewer
+  await openCard(guestPage, hallDoc.id, true)
   await guestPage.waitFor(`(document.querySelector('[role="dialog"].vf-sheet')?.textContent || '').includes('AMBER-LANTERN-41')`, { timeout: 8_000, label: "guest viewer shows AMBER-LANTERN-41" })
   await guestPage.press("Escape")
   await guestPage.waitFor(`!document.querySelector('[role="dialog"].vf-sheet')`, { timeout: 6_000, label: "guest Escape closes viewer" })
-  bCheck((await guestPage.eval<string>(`location.hash`)) === "#r/r1", "Guest Escape must leave room route untouched")
+  bCheck((await guestPage.eval<string>(`location.hash`)) === "#w/hall/chat", "Guest Escape must leave the route untouched")
 
-  // Guest downloads room files with matching bytes
-  const gDocDl = await fetchDownloadViaLink(guestPage, roomDoc.id)
-  const gPicDl = await fetchDownloadViaLink(guestPage, roomPic.id)
-  bCheck(gDocDl.status === 200 && gDocDl.hash === roomDoc.hash, `Guest room doc download mismatch: ${JSON.stringify(gDocDl)}`)
-  bCheck(gPicDl.status === 200 && gPicDl.hash === roomPic.hash, `Guest room pic download mismatch: ${JSON.stringify(gPicDl)}`)
+  // Guest downloads files with matching bytes
+  const gDocDl = await fetchDownloadViaLink(guestPage, hallDoc.id)
+  const gPicDl = await fetchDownloadViaLink(guestPage, hallPic.id)
+  bCheck(gDocDl.status === 200 && gDocDl.hash === hallDoc.hash, `Guest doc download mismatch: ${JSON.stringify(gDocDl)}`)
+  bCheck(gPicDl.status === 200 && gPicDl.hash === hallPic.hash, `Guest pic download mismatch: ${JSON.stringify(gPicDl)}`)
 
-  // Guest gets 404 for owner's workspace file outside the room
+  // Guest gets 404 for owner's workspace file of another God
   const ownerBriefId = samplesByFile.get("brief.docx")!.id
   const guestBlocked = await guestPage.eval<{ raw: number; dl: number; view: number }>(`(async () => {
     const a = await fetch('/media/${ownerBriefId}');
@@ -917,12 +910,12 @@ try {
   })()`)
   bCheck(
     guestBlocked.raw === 404 && guestBlocked.dl === 404 && guestBlocked.view === 404,
-    `Guest must get 404 for file outside room, got: ${JSON.stringify(guestBlocked)}`,
+    `Guest must get 404 for a file of another God, got: ${JSON.stringify(guestBlocked)}`,
   )
 
-  // Guest room layout at 390px has no horizontal overflow
+  // Guest layout at 390px has no horizontal overflow
   const guestOverflow = await guestPage.eval<boolean>(`document.documentElement.scrollWidth > window.innerWidth + 1`)
-  bCheck(!guestOverflow, "Guest room page scrolled sideways at 390px")
+  bCheck(!guestOverflow, "Guest page scrolled sideways at 390px")
 
   const secs = ((Date.now() - tStart) / 1000).toFixed(1)
   console.log(`All ${browserChecks} browser checks in deploy/tests/files-chat.ts passed in ${secs}s.`)

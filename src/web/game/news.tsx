@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { NEWS_KEY } from "../../reply.ts"
+import { isOwner } from "../../rights.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useMark, type State } from "../live.ts"
@@ -97,12 +98,12 @@ export function SinceYouLeft({
   const mark = fromPropLive ? chatMark(live.me, live.user, NEWS_KEY) : storeMark
   const [expanded, setExpanded] = useState(false)
 
-  const isGuest = live.me?.role === "guest"
+  const notOwner = !isOwner(live.me)
   const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
 
   const items = useMemo(
-    () => (isGuest ? [] : pickNewsQuests(live.quest, live.project, mark)),
-    [isGuest, live.quest, live.project, mark],
+    () => (notOwner ? [] : pickNewsQuests(live.quest, live.project, mark)),
+    [notOwner, live.quest, live.project, mark],
   )
 
   useEffect(() => {
@@ -150,7 +151,7 @@ export function SinceYouLeft({
     [visible, projectById, tasksByQuest, live.quest, live.leader, live.server, now],
   )
 
-  if (isGuest || !items.length) return null
+  if (notOwner || !items.length) return null
 
   const newestAt = newestNewsAt(items)
   const hasMore = items.length > MAX_COLLAPSED

@@ -3,7 +3,7 @@
 import type { ActionWhat } from "./status.ts"
 import type { Project, Quest, User } from "./types.ts"
 
-/** "all": whoever is signed in and in some God or room; the order itself looks at what they name.
+/** "all": whoever is signed in and in some God; the order itself looks at what they name.
  *  "member": only for a God of theirs, and only with the fields that are named here. "owner": nobody else. */
 export type Right = { who: "all" } | { who: "owner" } | { who: "member"; of: "project" | "quest" | "leader" | "habit" | "server"; fields: readonly string[] }
 const all = { who: "all" } as const, owner = { who: "owner" } as const
@@ -36,7 +36,6 @@ export const ORDERS = {
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
   // People and access.
   "people.add": owner, "people.unadd": owner, "people.remove": owner,
-  room: owner, "room.leave": all, "room.invite": owner, "room.add": owner, "room.unadd": owner, "room.kick": owner,
 } as const satisfies Record<string, Right>
 export type OrderName = keyof typeof ORDERS
 

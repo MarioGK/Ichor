@@ -17,13 +17,12 @@ import { join } from "node:path"
 import { lastTextEndsWithQuestion } from "../src/blocks.ts"
 import { openNeeds, RULE, type Need, type NeedKind } from "../src/needs.ts"
 import type { DeviceView, PushPrefs, ToldRow } from "../src/push.ts"
-import type { Happened, Message, Project, Quest, QuestState, Room, Settings, Task, User } from "../src/types.ts"
+import type { Happened, Message, Project, Quest, QuestState, Settings, Task, User } from "../src/types.ts"
 
 export type CountInput = {
   projects: Project[]
   quests: Quest[]
   messages?: Message[]
-  rooms?: Room[]
   users?: User[]
   tasks?: Task[]
   settings?: Settings
@@ -425,9 +424,8 @@ export async function countHistory(input: CountInput, opts: CountOptions = {}): 
     if (sp.max > maxAt) maxAt = sp.max
   }
 
-  const archivedRooms = new Set((input.rooms ?? []).filter(r => r.archived).map(r => r.id))
   const allProjMessages = (input.messages ?? [])
-    .filter(m => m.project === project.id && (!m.room || !archivedRooms.has(m.room)))
+    .filter(m => m.project === project.id)
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 
   const messages = allProjMessages.filter(m => {
@@ -491,7 +489,6 @@ export async function countHistory(input: CountInput, opts: CountOptions = {}): 
   }
 
   const projects = input.projects
-  const rooms = input.rooms ?? []
   const users = input.users ?? []
   const tasks = input.tasks ?? []
 
@@ -529,7 +526,6 @@ export async function countHistory(input: CountInput, opts: CountOptions = {}): 
       tasks,
       messages: simMessages,
       projects,
-      rooms,
       users,
     })
 
@@ -714,7 +710,6 @@ async function fetchLiveInput(baseUrl: string, key: string, workspace?: string):
   const wsUrl = `${url.replace(/^http/, "ws")}/live`
 
   const messagesById = new Map<string, Message>()
-  let rooms: Room[] = []
   let users: User[] = []
   let tasks: Task[] = []
   let settings: Settings | undefined
@@ -733,7 +728,7 @@ async function fetchLiveInput(baseUrl: string, key: string, workspace?: string):
       else resolve()
     }
 
-    type QueueTarget = { project?: string; room?: string; before: number }
+    type QueueTarget = { project?: string; before: number }
     const queue: QueueTarget[] = []
     let activeTarget: QueueTarget | undefined
 
@@ -743,9 +738,7 @@ async function fetchLiveInput(baseUrl: string, key: string, workspace?: string):
         return
       }
       activeTarget = queue.shift()!
-      const order = activeTarget.room
-        ? { order: "older", room: activeTarget.room, before: activeTarget.before }
-        : { order: "older", project: activeTarget.project, before: activeTarget.before }
+      const order = { order: "older", project: activeTarget.project, before: activeTarget.before }
       ws.send(JSON.stringify(order))
     }
 
@@ -754,12 +747,11 @@ async function fetchLiveInput(baseUrl: string, key: string, workspace?: string):
       try {
         const msg = JSON.parse(String(ev.data)) as {
           hello?: string
-          docs?: { message?: Message[]; room?: Room[]; user?: User[]; task?: Task[]; settings?: Settings[] }
+          docs?: { message?: Message[]; user?: User[]; task?: Task[]; settings?: Settings[] }
           older?: Message[]
           wrong?: string
         }
         if (msg.hello && msg.docs) {
-          rooms = msg.docs.room ?? []
           users = msg.docs.user ?? []
           tasks = msg.docs.task ?? []
           settings = msg.docs.settings?.[0]
@@ -802,7 +794,6 @@ async function fetchLiveInput(baseUrl: string, key: string, workspace?: string):
     projects: state.projects,
     quests: state.quests,
     messages: [...messagesById.values()],
-    rooms,
     users,
     tasks,
     settings,
