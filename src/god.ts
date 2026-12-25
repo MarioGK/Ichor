@@ -797,7 +797,7 @@ async function starting(p: Kept) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
+    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
     throw e
   }
 }
@@ -1256,7 +1256,7 @@ async function reading(p: Kept) {
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
   if (limitHit(l)) {
-    spent(run.model)
+    spent(run.model, `${l.why ?? ""} ${l.text}`)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, room, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }

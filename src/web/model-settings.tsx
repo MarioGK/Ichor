@@ -336,7 +336,7 @@ export function ModelSettings({
           placeholder="For example: Opus plans. Haiku writes small tests."
         />
       </label>
-      <p className="dim">The God and the Leaders read this. Only allowed models are used.</p>
+      <p className="dim">The God and the Leaders read this. They name only allowed models.</p>
       <div className="ms-routing-bar">
         {confirmReplace ? (
           <div className="notice ms-confirm" role="region" aria-label="Confirm replacing text">
@@ -393,8 +393,9 @@ export function ModelSettings({
       When a model has reached its limit
       <select value={p.fallback ?? "ask"} onChange={e => send({ fallback: e.target.value as Project["fallback"] })}>
         <option value="ask">Ask me</option>
-        <option value="auto">Go on with the next allowed model</option>
+        <option value="auto">Go on with another model</option>
       </select>
     </label>
+      <p className="dim">At a limit the allowed models follow. If none is allowed, "Go on with another model" borrows the model of another role, so that the work never stands still.</p>
   </section>
 }
