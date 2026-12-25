@@ -104,6 +104,28 @@ function need(ok: unknown, what: string): asserts ok {
     `waitExprForRoute must return a data-page/data-view wait for unknown routes, got: ${customWait}`,
   )
 
+  // waitExprForRoute waits for folder content and excludes loading states.
+  const folderWait = waitExprForRoute({ name: "folder", page: "folder", view: "page" })
+  need(
+    folderWait.includes(".folder-loading") && folderWait.includes(".folder-group") && !folderWait.includes(".folder-empty"),
+    `folder wait must require .folder-group without .folder-loading or .folder-empty, got: ${folderWait}`,
+  )
+  const folderFileWait = waitExprForRoute({ name: "folder-file", page: "folder", view: "page" })
+  need(
+    folderFileWait.includes(".folder-loading") && folderFileWait.includes(".folder-card") && !folderFileWait.includes(".folder-read") && !folderFileWait.includes(".folder-empty"),
+    `folder-file wait must require .folder-card without .folder-loading, .folder-read, or .folder-empty, got: ${folderFileWait}`,
+  )
+  const folderEmptyWait = waitExprForRoute({ name: "folder", page: "folder", view: "page" }, { folderEmpty: true })
+  need(
+    folderEmptyWait.includes(".folder-loading") && folderEmptyWait.includes(".folder-empty"),
+    `empty folder wait must wait until .folder-loading is gone, got: ${folderEmptyWait}`,
+  )
+  const folderFileEmptyWait = waitExprForRoute({ name: "folder-file", page: "folder", view: "page" }, { folderEmpty: true })
+  need(
+    folderFileEmptyWait.includes(".folder-loading") && folderFileEmptyWait.includes(".folder-empty") && !folderFileEmptyWait.includes(".folder-read"),
+    `empty folder-file wait must wait until .folder-loading is gone and never accept bare .folder-read, got: ${folderFileEmptyWait}`,
+  )
+
   // Judge prompt, AGENTS.md and README.md tell Judges and builders about `bun run phone` and the proof sheet.
   const sampleProj: Project = {
     id: "p1", name: "Ichor", url: "https://example.invalid/ichor.git", branch: "main",
@@ -159,6 +181,11 @@ async function verifyPlantedFaults() {
     fieldFont: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;padding:16px}input{width:100%;min-height:44px;font-size:13px;background:#14161b;color:#fff;border:1px solid #444}</style></head><body><input type="text" aria-label="Small font" /></body></html>`,
     contrast: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;padding:16px;font:15px/1.5 sans-serif}p{color:#3a3d45;background:#14161b;padding:12px}</style></head><body><p>Barely readable gray text</p></body></html>`,
     pageError: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#000;color:#fff;padding:16px}</style></head><body><p>Will throw</p><script>throw new Error("planted phone error")</script></body></html>`,
+    folderLoading: `<!doctype html><html><head><meta charset="utf-8"></head><body><div class="app" data-page="folder" data-view="page"><div class="folder-list-wrap"><p class="folder-loading">Loading the folder…</p><div class="folder-empty">Nothing yet</div></div></div></body></html>`,
+    folderLoaded: `<!doctype html><html><head><meta charset="utf-8"></head><body><div class="app" data-page="folder" data-view="page"><div class="folder-list-wrap"><section class="folder-group"><h2>Instructions</h2></section></div></div></body></html>`,
+    folderFileLoading: `<!doctype html><html><head><meta charset="utf-8"></head><body><div class="app" data-page="folder" data-view="page"><div class="folder-read"><p class="folder-loading">Loading the folder…</p></div></div></body></html>`,
+    folderFileLoaded: `<!doctype html><html><head><meta charset="utf-8"></head><body><div class="app" data-page="folder" data-view="page"><div class="folder-read"><article class="folder-card"><p>How to answer</p></article></div></div></body></html>`,
+    folderEmptyLoaded: `<!doctype html><html><head><meta charset="utf-8"></head><body><div class="app" data-page="folder" data-view="page"><div class="folder-empty"><h2>God's folder is turned off</h2></div></div></body></html>`,
   }
   const srv = Bun.serve({
     hostname: "127.0.0.1",
@@ -213,6 +240,25 @@ async function verifyPlantedFaults() {
             `Clean fixture "${c.path}" must produce 0 faults, got: ${JSON.stringify(found)}`,
           )
         }
+      }
+
+      // Verify waitExprForRoute rejects loading/empty-before-load states and accepts loaded states in a real browser.
+      const waitChecks: { path: string; expr: string; expect: boolean; label: string }[] = [
+        { path: "folderLoading", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }), expect: false, label: "folder while loading" },
+        { path: "folderEmptyLoaded", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }), expect: false, label: "folder-empty when files expected" },
+        { path: "folderLoaded", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }), expect: true, label: "folder after .folder-group loads" },
+        { path: "folderLoading", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }, { folderEmpty: true }), expect: false, label: "empty folder while loading" },
+        { path: "folderEmptyLoaded", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }, { folderEmpty: true }), expect: true, label: "empty folder after loading ends" },
+        { path: "folderFileLoading", expr: waitExprForRoute({ name: "folder-file", page: "folder", view: "page" }), expect: false, label: "folder-file while loading" },
+        { path: "folderFileLoaded", expr: waitExprForRoute({ name: "folder-file", page: "folder", view: "page" }), expect: true, label: "folder-file after .folder-card loads" },
+        { path: "folderFileLoading", expr: waitExprForRoute({ name: "folder-file", page: "folder", view: "page" }, { folderEmpty: true }), expect: false, label: "empty folder-file while loading" },
+        { path: "folderEmptyLoaded", expr: waitExprForRoute({ name: "folder-file", page: "folder", view: "page" }, { folderEmpty: true }), expect: true, label: "empty folder-file after loading ends" },
+      ]
+      for (const wc of waitChecks) {
+        await page.navigate(`${baseUrl}/${wc.path}`)
+        await page.waitFor(`document.readyState === "complete"`, `wait fixture ${wc.path}`)
+        const matched = await page.eval<boolean>(`Boolean(${wc.expr})`)
+        need(matched === wc.expect, `waitExprForRoute (${wc.label}) expected ${wc.expect}, got ${matched}`)
       }
     } finally {
       await page.close()

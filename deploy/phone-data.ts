@@ -19,6 +19,7 @@ export type SeededDb = {
   ownerToken: string
   guestToken: string
   noRoomToken: string
+  hasFolder: boolean
   /** Placeholder values used to fill `src/web/routes.ts` patterns. */
   placeholders: {
     workspace: string
@@ -120,6 +121,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerToken,
       guestToken,
       noRoomToken,
+      hasFolder: false,
       placeholders: { workspace: "", room: "", quest: "", roomQuest: "", file: "" },
     }
   }
@@ -206,6 +208,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       ownerToken,
       guestToken,
       noRoomToken,
+      hasFolder: false,
       placeholders: {
         workspace: proj.id,
         room: room.id,
@@ -656,6 +659,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     ownerToken,
     guestToken,
     noRoomToken,
+    hasFolder: true,
     placeholders: {
       workspace: lanternProject.id,
       room: "room-design",

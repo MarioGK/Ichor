@@ -1373,7 +1373,10 @@ export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
   return filled ? `#${filled}` : "#"
 }
 
-export function waitExprForRoute(def: Pick<RouteDef, "page" | "view"> & { name: string }): string {
+export function waitExprForRoute(
+  def: Pick<RouteDef, "page" | "view"> & { name: string },
+  opts?: { folderEmpty?: boolean },
+): string {
   const base = `document.querySelector(".app")?.getAttribute("data-page") === ${JSON.stringify(def.page)} && document.querySelector(".app")?.getAttribute("data-view") === ${JSON.stringify(def.view)}`
   switch (def.name) {
     case "home":
@@ -1405,9 +1408,13 @@ export function waitExprForRoute(def: Pick<RouteDef, "page" | "view"> & { name: 
     case "servers":
       return `${base} && Boolean(document.querySelector(".rent"))`
     case "folder":
-      return `${base} && Boolean(document.querySelector(".folder-group, .folder-empty"))`
+      return opts?.folderEmpty
+        ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
+        : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group"))`
     case "folder-file":
-      return `${base} && Boolean(document.querySelector(".folder-card, .folder-budget, .folder-empty, .folder-read"))`
+      return opts?.folderEmpty
+        ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card, .folder-empty"))`
+        : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card"))`
     case "settings":
       return `${base} && Boolean(document.querySelector(".sample-plate"))`
     default:
@@ -1657,8 +1664,9 @@ async function runRoutedMatrix(opts: {
     const hash = hashForRoute(def, server.seeded)
     await page.eval(`location.hash = ${JSON.stringify(hash)}`)
     const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
+    const waitExpr = waitExprForRoute(def, { folderEmpty: !server.seeded.hasFolder })
     try {
-      await page.waitFor(waitExprForRoute(def), `${def.name} (${ctx})`, 8_000)
+      await page.waitFor(waitExpr, `${def.name} (${ctx})`, 8_000)
     } catch (e) {
       faults.push({
         engine: page.engine,
@@ -1670,6 +1678,18 @@ async function runRoutedMatrix(opts: {
       continue
     }
     await Bun.sleep(20)
+    if (def.name === "folder" || def.name === "folder-file") {
+      const stillLoading = await page.eval<boolean>(`Boolean(document.querySelector(".folder-loading"))`)
+      if (stillLoading) {
+        faults.push({
+          engine: page.engine,
+          page: def.name,
+          context: ctx,
+          kind: "route",
+          detail: `${def.name} is still showing .folder-loading when audited`,
+        })
+      }
+    }
     checked++
 
     if (capturePanels && page.screenshot) {
