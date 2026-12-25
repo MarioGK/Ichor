@@ -291,6 +291,18 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   need(oneLineReply(pick) === "Newest answer on two lines", `Bad oneLineReply: ${oneLineReply(pick)}`)
   need(latestUnseenReply(project.id, msgs, 2000) === undefined, "Seen reply must not appear.")
   need(latestUnseenReply(project.id, msgs, 2500) === undefined, "Older reply must not appear.")
+
+  // Markdown table in God's reply must flatten into plain words, never "| Quest | What you get |---|"
+  const tableMsg: Message = {
+    id: "m-table",
+    project: project.id,
+    from: "god",
+    text: "On it, cut into two quests:\n| Quest | What you get |\n|---|---|\n| Startup | Faster cold start |\n| Sound | Crisp chime |",
+    at: 3000,
+  }
+  const flatTable = oneLineReply(tableMsg)
+  need(!flatTable.includes("|") && !flatTable.includes("---"), `oneLineReply leaked table markup: ${flatTable}`)
+  need(flatTable.includes("Startup — Faster cold start") && flatTable.includes("Sound — Crisp chime"), `Bad flattened table: ${flatTable}`)
 }
 
 // =========================================================================
@@ -371,7 +383,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   )
 
   const boardSrc = readFileSync(join(repo, "src/web/game/board.tsx"), "utf8")
-  need(boardSrc.includes("w/${m.project}/chat/${m.id}"), "src/web/game/board.tsx OpenNotes must link workspace notes to w/PROJECT/chat/MESSAGE.")
+  need(boardSrc.includes("w/${m.project}"), "src/web/game/board.tsx OpenNotes must link workspace notes to w/PROJECT.")
 
   // Sanity check that say() options in needsEntries match board.tsx
   const stSample = say(quests[0]!, tasks.filter(t => t.quest === quests[0]!.id), {

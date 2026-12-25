@@ -464,7 +464,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the night citadel title screen with one sentence and one button")
   need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
   const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
-  need(gateClosed.includes("What still works offline"), "Offline gate must explain what still works")
+  need(gateClosed.includes("No connection") && gateClosed.includes("Try now") && !gateClosed.includes("What still works offline"), "Without any data the gate must not promise what does not work yet")
   const gateOpening = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "opening" } }))
   need(gateOpening.includes("Waking your Gods"), "Opening gate must feel like a title screen")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))

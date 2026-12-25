@@ -421,7 +421,7 @@ export function buildAwayStats({
   const needQuests = guest
     ? []
     : quests.filter(q => needs(q) && !archivedIds.has(q.project) && (q.at >= awaySince || (q.events?.some(e => e.at >= awaySince) ?? false)))
-  const runQuests = quests.filter(q => busy(q) && !isBehind(q) && !archivedIds.has(q.project) && !needs(q))
+  const runQuests = quests.filter(q => !archivedIds.has(q.project) && say(q, [], { guest }).group === "run")
 
   let lastMineAt = 0
   for (const m of messages) {
@@ -848,7 +848,7 @@ export const GodHead = memo(function GodHead({
       const p = thinking[0]!.project
       return room ? `${p.name}’s God is reading` : "Reading your note"
     }
-    if (needsCount > 0 && runningCount > 0) return `${runningCount} running · ${needsCount} need you`
+    if (needsCount > 0 && runningCount > 0) return `${runningCount} running · ${needsCount} ${needsCount === 1 ? "needs" : "need"} you`
     if (needsCount > 0) return needsCount === 1 ? "1 needs you" : `${needsCount} need you`
     if (runningCount > 0) {
       let next: Eta | undefined
@@ -2021,7 +2021,7 @@ export const QuestLineView = memo(function QuestLineView({
           <span className="gchat-qrow-now">{nowText}</span>
         </span>
         <span className="gchat-qrow-end">
-          <span className="gchat-qrow-eta">{rightLabel}</span>
+          <span className="gchat-qrow-eta" data-wait={(!eta && (isWaitRow || /^Wait/.test(rightLabel))) || undefined}>{rightLabel}</span>
         </span>
       </>
     )

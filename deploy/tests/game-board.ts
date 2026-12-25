@@ -213,7 +213,7 @@ for (const q of quests) {
   need(wantsHtml.includes(">Use anvil (high)<") && wantsHtml.includes("Other models") && wantsHtml.includes("at limit until"), "working_wants: missing model choice UI")
 
   const delivHtml = renderCard("delivered")
-  need(hasText(delivHtml, byKey.delivered!.built!) && delivHtml.includes("Thread"), "delivered: missing built / Thread")
+  need(hasText(delivHtml, byKey.delivered!.built!) && !delivHtml.includes("T3 Code"), "delivered: missing what was built, or a link out of Ichor")
 }
 
 // Verify chains, plain-word developer telemetry, Today's wins, Older done fold, Suggestions & Guest board

@@ -669,6 +669,7 @@ function Harness() {
           tasks={DATA.tasks}
           now={DATA.now}
           onRename={onRename}
+          onChangeBeing={() => true}
           onChangeField={onChangeField}
           onForgetMemory={onForgetMemory}
           onForgetSkill={onForgetSkill}

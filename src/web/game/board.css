@@ -1610,12 +1610,14 @@ a.gb-win-item:hover {
 @media (max-width: 759px) {
   .gb-dev-line { align-items: flex-start }
   .gb-dev-items { gap: 0 14px }
-  .gb-dev-item { min-height: 32px; padding: 0 }
   .gb-history-link { min-height: 44px }
   .gb-root .gb-ftab { min-height: 44px }
 }
 
 /* Everything that can be tapped is 44px high where a thumb does the tapping. */
 @media (max-width: 700px), (pointer: coarse) {
-  .gb-dev-item, .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }
+  .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }
+  /* The numbers stand close together. Their room to tap reaches over the lines between them. */
+  .gb-dev-item { position: relative; min-height: 26px; padding: 0; }
+  .gb-dev-item::after { content: ""; position: absolute; inset: -9px -5px; }
 }

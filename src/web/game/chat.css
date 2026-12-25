@@ -1573,3 +1573,6 @@ a.gchat-sline-text {
   a.gchat-sign { position: relative }
   a.gchat-sign::after { content: ""; position: absolute; inset: -12px -4px }
 }
+
+/* A quest that waits is calm, not red. */
+.gchat-qrow-eta[data-wait] { color: var(--dim) }
