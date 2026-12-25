@@ -1,11 +1,12 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
-import { say, usual, type ActionWhat, type Usual } from "../status.ts"
+import { canBeFirst, say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { Leader, Project, Quest, Role, Room, Run, Task } from "../types.ts"
+import { FirstMark } from "./game/kit.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
-import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
+import { canOrderSmall, ThisOneFirst } from "./promises.tsx"
 import { CardProofLine } from "./proof.tsx"
 import { questPath, busy, Face, Icon, isShortCheck, over, safeLink, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
@@ -98,6 +99,7 @@ export const QuestCardView = memo(function QuestCardView({
 
   const href = `#${questPath(q, room)}`
   const showNeeds = canAct && status.needs
+  const isFirst = canAct && !!q.first && !over(q)
 
   return <article
     ref={card}
@@ -106,6 +108,7 @@ export const QuestCardView = memo(function QuestCardView({
     data-state={q.state}
     data-group={status.group}
     data-needs={showNeeds || undefined}
+    data-first={isFirst || undefined}
     data-full={full || undefined}
     data-chosen={chosen || undefined}
     data-guest={!owner || undefined}
@@ -116,6 +119,7 @@ export const QuestCardView = memo(function QuestCardView({
         <div className="quest-card-meta">
           {room && project && <span className="quest-space"><WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} surface="plate" /><span>{project.name}</span></span>}
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
+          {isFirst && <FirstMark />}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
           {owner && <Age q={q} now={now} />}
         </div>
@@ -150,7 +154,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <MainButton q={q} status={status} tell={tell} canAct={canAct} />
 
-    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet />}
+    {canAct && <Orders q={q} tasks={tasks} full={full} tell={tell} mainAction={status.act?.what} quiet />}
 
     {owner && <div className="quest-card-foot">
       <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>
@@ -271,12 +275,14 @@ function ClampList({ title, items, max, limitChars = 150 }: { title: string; ite
 
 export function Orders({
   q,
+  tasks,
   full,
   tell,
   mainAction,
   quiet,
 }: {
   q: Quest
+  tasks?: readonly Task[]
   full?: boolean
   tell: (what: string, text?: string) => boolean
   mainAction?: ActionWhat
@@ -284,20 +290,20 @@ export function Orders({
 }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
-  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
-  const showAnyway = isBehind(q) && mainAction !== "anyway"
+  if (q.state === "delivered" || (!full && !canOrderSmall(q, tasks))) return null
+  const showFirst = canBeFirst(q, tasks) && mainAction !== "first"
   const showResume = q.state === "paused" && mainAction !== "resume" && (full || !quiet)
   const showAgain = (q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped")
   const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = (full && q.state !== "stopped") || q.state === "stuck"
-  const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
+  const hasRow = showFirst || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
 
   return <>
     <div className="orders">
-      {showAnyway && <StartAnyway q={q} />}
+      {showFirst && <ThisOneFirst q={q} tasks={tasks} tell={tell} />}
       {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
       {showAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
       {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}

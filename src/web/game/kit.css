@@ -2061,3 +2061,22 @@ button.gk-stat:focus-visible {
 /* Icons have one colour. On red they are white in both themes, on gold as dark as the words beside them. */
 .gk-btn[data-kind="main"] img.gk-art-img { filter: brightness(0) invert(1) }
 .gk-btn[data-kind="you"] img.gk-art-img { filter: brightness(0) }
+
+/* Small engraved "First" sign with a one-colour icon */
+.gk-first-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 2px;
+  border: 1px solid var(--silver);
+  background: var(--raise);
+  color: var(--silver-bright);
+  font-size: 12px;
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex: none;
+}

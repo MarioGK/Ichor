@@ -874,6 +874,7 @@ button.gq-line:hover {
 
 .gq-dev-body { gap: 12px; }
 .gq-dev-block { display: grid; gap: 5px; min-width: 0; }
+.gq-dev-act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .gq-dev-block[data-flash="true"] { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
 .gq-raw-why { padding: 8px 10px; border: 1px solid var(--blood-border); border-radius: 3px; background: var(--blood-soft); font-size: 13px; overflow-wrap: anywhere; }
 .gq-threads { display: grid; gap: 6px; }

@@ -8,6 +8,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
+import { WAIT_PLACE } from "../src/status.ts"
 import type { Habit, Leader, Message, Project, Quest, Room, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
@@ -310,6 +311,80 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   }
   for (const t of baseTasks) {
     put("task", { ...t, run: shiftRun(t.run), check: shiftRun(t.check) })
+  }
+
+  // Line of 14 waiting quests for "This one first": #84 waits for #81 and #82 and is marked first,
+  // #81 and #82 moved up with it, and #80 carries a long title.
+  const waitingLineTitles = [
+    "Add quick jump to pinned notebooks from the top bar",
+    "Keep search filter words when switching back from a note",
+    "Show total reading time for each saved shelf",
+    "Allow renaming tags without losing existing links",
+    "Add plain text copy button on every weekly summary",
+    "Warn before closing a draft with unsaved edits",
+    "Remember collapsed chapters inside long essays",
+    "Highlight search matches inside quoted passages",
+    "Show offline queue count on the notebook header",
+    "Reorganize the multi-column archive sidebar, keyboard shortcut overlay, and print layout headers without crowding narrow phone screens",
+    "Prepare shared shelf data format for instant filtering",
+    "Add lightweight index cache for archived notebooks",
+    "Add export shortcut for weekly reading notes",
+    "Instant filtered shelf built on the new format and cache",
+  ]
+  for (let i = 0; i < waitingLineTitles.length; i++) {
+    const n = 71 + i
+    const id = `q-line-${i + 1}`
+    const isMarkedFirst = n === 84
+    const isMovedUp = n === 81 || n === 82
+    const postedAt = min(40 - i)
+    const plannedAt = min(38 - i)
+    const waitedAt = min(36 - i)
+    const quest: Quest = {
+      id,
+      project: "lantern",
+      n,
+      title: waitingLineTitles[i]!,
+      goal: isMarkedFirst
+        ? "Build on quests 81 and 82: instant filtered shelf using the shared format and cache."
+        : `Deliver ${waitingLineTitles[i]!.toLowerCase()} cleanly on phone and desktop.`,
+      state: "working",
+      round: 1,
+      at: postedAt,
+      ...(isMarkedFirst
+        ? {
+            behind: [81, 82],
+            after: [81, 82],
+            first: { at: min(2), with: [81, 82] },
+            why: "After quests 81 and 82.",
+            events: [
+              { at: postedAt, what: "posted" },
+              { at: plannedAt, what: "planned" },
+              { at: waitedAt, what: "waits", cause: "quest", why: "After quests 81 and 82." },
+            ],
+          }
+        : {
+            ...(isMovedUp ? { firstFor: 84 } : {}),
+            why: WAIT_PLACE,
+            events: [
+              { at: postedAt, what: "posted" },
+              { at: plannedAt, what: "planned" },
+              { at: waitedAt, what: "waits", cause: "room", why: WAIT_PLACE },
+            ],
+          }),
+    }
+    put("quest", quest)
+    put("task", {
+      id: `${id}-1`,
+      quest: id,
+      n: 1,
+      title: `Build part 1 of quest ${n}`,
+      plain: `Complete ${waitingLineTitles[i]!.toLowerCase()}.`,
+      brief: `Implement quest ${n}.`,
+      role: "builder",
+      after: [],
+      state: "waiting",
+      tries: 0,
+    } satisfies Task)
   }
 
   // Room quests in multiple states so room board & room quest page are richly populated.

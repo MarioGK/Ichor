@@ -126,7 +126,7 @@
 /* --- Touch-friendly button height on phones --- */
 
 @media (max-width: 759px), (pointer: coarse) {
-  .anyway,
+  .first-act,
   .shot-close,
   .quest .orders button,
   .quest .open,
