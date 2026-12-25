@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import * as hear from "./hear.ts"
 import { reserve, run, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
@@ -204,10 +205,10 @@ export async function send(r: Run, text: string, s = at(r)) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
       // One more turn than before: the message of a try without an answer did arrive.
-      if (before !== undefined && (d.thread.runCount ?? 0) > before) return
+      if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
       before ??= d.thread.runCount ?? 0
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
-      if (x.ok) return
+      if (x.ok) return hear.unsure(r)
       why = short(x)
       if (!passing.test(said(x))) break
     } else {
@@ -221,7 +222,16 @@ export async function send(r: Run, text: string, s = at(r)) {
 
 export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
 
+/** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run): Promise<Look> {
+  const h = r.link ? hear.heard(r) : undefined
+  if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
+  const before = hear.word(r), real = await reallyLook(r)
+  hear.compare(r, before, real)
+  return real
+}
+
+async function reallyLook(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
     const gone = /no longer available/i.test(said(d))
