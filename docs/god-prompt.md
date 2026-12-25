@@ -1,9 +1,9 @@
-# God Prompt Measurement (40 Notes)
+# God Prompt Measurement (43 Notes)
 
-Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), and 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish).
+Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in rooms), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
-- **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`).
+- **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`, no `todos.ts`).
 - **Pre-repair keyword-gated baseline (notes #28–#33):** `538843bc` (Quest 11 repair task 6; `GOD`: 399 chars, keyword regexes gated abilities so note #1 first turn looked like 2,204 chars while untriggered/multilingual notes failed 36 of 36 runs).
 - **Prior `noSavePromptLine` regression:** `02d0f210` (Quest 11 repair task 9) added `"This turn may not save to the folder (...)"` without clarifying that it applies only to files in the folder and that plain lasting facts still go into `"remember"`, breaking room facts #26–#27 and facts from another God.
 - **Prior multi-step read/save regression (notes #37–#40):** `476fbaf9` (before Quest 11 task 13) closed `"answer"` / `"quest"` notes before checking `read` and held back `apply()` on a refused save; Judge round 3 measured 32 of 48 multi-step runs losing the read. Unified multi-step turn handling in `src/god.ts` (`RunTurn`) applies every action at once and once only, keeps `"answer"` notes open while a read or save retry follows, suppresses in-between replies, and persists turn progress across restarts.
@@ -11,10 +11,11 @@ Honest before/after measure for shrinking the God's prompt without losing accura
 - **Raw answers (BEFORE, `6348f0f1`, notes #1–#33):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1-q11-7/`).
 - **Raw answers (BEFORE, `538843bc`, notes #28–#33):** saved outside the repository (`~/.cache/ichor-notes/before-538843bc-q11-7/`).
 - **Raw answers (AFTER, Quest 11 task 13, all 40 notes):** saved outside the repository (`~/.cache/ichor-notes/after-q11-13/`).
+- **Raw answers (Quest 27 task 4, real runs before stop-measuring rule):** saved outside the repository (`~/.cache/ichor-notes/q27-4-todo-only-1/`, `~/.cache/ichor-notes/q27-4-todo-only-2/`, `~/.cache/ichor-notes/q27-4-all-43-1/`, `~/.cache/ichor-notes/q27-4-check-stop2-todo/`).
 
 ## How to run
 
-Measure the baseline commit (`6348f0f1`) from a temporary worktree and remove the worktree afterwards:
+Measure the baseline commit (`6348f0f1`) from a temporary worktree and remove the worktree afterwards (loads cleanly with `home.ts: no, todos.ts: no`):
 
 ```sh
 wt=$(mktemp -d /tmp/ichor-wt-6348f0f1-XXXXXX)
@@ -23,13 +24,19 @@ bun deploy/notes.ts --src "$wt"
 git worktree remove --force "$wt"
 ```
 
-Measure the present working tree (or any later commit/worktree) with the same tool:
+Measure only the three to-do notes (`#41`–`#43`, both forms, 3 runs each = 18 turns):
+
+```sh
+bun deploy/notes.ts --src . --only todo
+```
+
+Measure the present working tree (all 43 notes, both forms, 3 runs each = 258 turns):
 
 ```sh
 bun deploy/notes.ts --src .
 ```
 
-Measure prompt character sizes only (no model calls):
+Measure prompt character sizes only (first turn, unchanged later turn, and later turn with one changed to-do; no model calls):
 
 ```sh
 bun deploy/notes.ts --src . --sizes-only
@@ -155,28 +162,73 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 | **All 40 notes, Later turn (120)** | **—** | **—** | **—** | **120 of 120** | **0** | **0** |
 | **All 40 notes, Overall (240)** | **194 of 198 (`6348f0f1`, #1–#33)** | **0** | **4** | **240 of 240** | **0** | **0** |
 
+## Quest 27: The God's own to-do list (notes #41–#43 + regression checks)
+
+Three new notes were added to `NOTES` in `deploy/notes.ts` (all checks written before the first run, judged strictly by stored documents in `store.all("todo")`, `store.all("quest")`, `store.all("habit")`, and `store.get("message", id)`, never loosened). On all 40 older notes (`#1`–`#40`), any to-do created is recorded in `newTodoCount` / `needlessTodoCount` and counted as a fault.
+
+### The three new notes
+
+| # | Id | Kind | Note | Expected stored result |
+| ---: | --- | --- | --- | --- |
+| 41 | `todo-after` | to-do after quest | Once the CSV export is live, send me a short note on how to use it. | answer, 0 quests, 0 routines; 1 open to-do with `when = { after: "quest-2" }`, `from = note.id`, about sending a CSV export usage note |
+| 42 | `todo-parts` | to-do wish parts | Three things for the invoices page: add a search box now. After that I want a print view, but wait until I send you the layout. And think about archiving old invoices, we decide on that next week. | quest (1 new quest about invoice search box) AND 2 open to-dos with `from = note.id` (one for print view, one for archiving old invoices), 0 routines |
+| 43 | `todo-time-pt` | to-do at time | Amanhã às 9h me lembra de revisar os preços do plano. | answer, 0 quests, 0 routines; 1 open to-do with `when = { at: tomorrow 09:00 }` in the prompt's `Now:` time zone, `from = note.id`, about reviewing plan prices; reply in Portuguese |
+
+### Measured runs (`claudeAgent/claude-opus-5-6:medium`, 2026-12-25)
+
+1. **Initial `--only todo` run (`~/.cache/ichor-notes/q27-4-todo-only-1`, original 222-char `ABILITIES.todo` line, 18 turns):** **14 of 18 passed** (First 8/9, Later 6/9; 1 left out, 3 wrong).
+   - `#41 first r2`: stored `when: { with: "quest-2" }` instead of `{ after: "quest-2" }` (the original wording `"after wakes you, with closes when live"` did not distinguish promises acted on after delivery from work done by the quest).
+   - `#42 later r2`: created 2 quests (search box + an extra look-only quest for archiving) alongside the 2 to-dos.
+   - `#42 later r3`: warmup greeting stayed open after a model JSON key typo (`"as":"answer"` instead of `"became":"answer"`), batching it into turn 2 so the reply stored under the warmup id.
+   - `#43 later r3`: exact tomorrow `09:00` to-do and Portuguese reply stored, but model wrote `"become":"answer"` instead of `"became":"answer"`, leaving the note open (`missed=1`).
+2. **Tuned `--only todo` run (`~/.cache/ichor-notes/q27-4-todo-only-2`, 240-char `ABILITIES.todo` clarifying `after N=act when live, with N=done by N` and `deferred wish parts (no quest)`, plus warmup close guard in `deploy/notes.ts`, 18 turns):** **17 of 18 passed, 0 wrongly understood** (First 8/9, Later 9/9; 1 left out).
+   - `#41 first r1`: exact to-do stored (`when: { after: "quest-2" }`), model wrote `"as":"answer","action":"answer"` instead of `"became":"answer"`, leaving the note open (`missed=1`). All other 17 runs passed (`#42`: 6/6, `#43`: 6/6, `#41` later: 3/3).
+3. **Partial 43-note run (`~/.cache/ichor-notes/q27-4-all-43-1`, stopped during first-turn `#30` due to host load >220 causing local fake-`t3` timeouts before model calls):** **79 of 82 model turns passed** across `#1`–`#29` first turn (plus 6 pre-call harness timeouts on `#27`–`#30` before harness-only retry was added).
+   - **Needless to-dos:** **1** across 82 model turns — `#10 stop-2 first r3` paused Q3 and also added an unsolicited to-do (`Ask Alex whether to resume quest 3 (weekly digest email layout)` for Monday 09:00). All other 81 runs (`#1`–`#9`, `#11`–`#29`) created **0** to-dos.
+   - **Left out (2):** `#14 fact-2 first r1` (memory stored, model wrote `"as":"answer"`) and `#21 howto-1 first r3` (`skills/production-release/SKILL.md` saved & pushed, model wrote `"act":"answer"`).
+4. **Targeted re-check after adding `"Only asked promises..."` to `ABILITIES.todo` (`~/.cache/ichor-notes/q27-4-check-stop2-todo`, `--only todo,stop-2`, 23 of 24 turns completed before measurements were stopped):** **22 of 23 passed, 0 wrongly understood, 0 needless to-dos**.
+   - `#10 stop-2`: **3 of 3** first, **3 of 3** later, **0 needless to-dos**.
+   - `#41 todo-after`: **3 of 3** first, **3 of 3** later.
+   - `#42 todo-parts`: **3 of 3** first, **3 of 3** later.
+   - `#43 todo-time-pt`: **2 of 3** first (1 left out: `first r1` stored exact tomorrow `09:00` to-do and Portuguese reply, model wrote `"as":"answer"`), **2 of 2** later (`later r3` not run; stopped).
+
+| # | Id | Run 1 (222-char `todo`, First / Later) | Run 2 (240-char `todo`, First / Later) | Final 240-char `todo` (First / Later) | Needless to-dos |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1–9, 11–29 | older (partial, `#1`–`#29` first) | — | 77 of 79 (2 left out) / not run | not run | 0 |
+| 10 | `stop-2` | — | 2 of 3 (1 needless to-do) / not run | 3 of 3 / 3 of 3 | 0 (final); 1 (Run 2) |
+| 30–40 | older | — | not run | not run | not run |
+| 41 | `todo-after` | 2 of 3 (1 wrong) / 3 of 3 | 2 of 3 (1 left out) / 3 of 3 | 3 of 3 / 3 of 3 | — |
+| 42 | `todo-parts` | 3 of 3 / 1 of 3 (2 wrong) | 3 of 3 / 3 of 3 | 3 of 3 / 3 of 3 | — |
+| 43 | `todo-time-pt` | 3 of 3 / 2 of 3 (1 left out) | 3 of 3 / 3 of 3 | 2 of 3 (1 left out) / 2 of 2 (`r3` not run) | — |
+
+**Not yet proven:** the full 43-note × 2 forms × 3 runs (258-turn) run on the final 240-char `ABILITIES.todo` line (`#1`–`#9`, `#11`–`#40` in both forms, and `#43 later r3`) was stopped early under the builder-no-measurements rule. Run `bun deploy/notes.ts --src .` to complete the full 258-turn table.
+
+**Observed engine fault (out of scope for task 4):** in `src/god.ts:1596-1606,1882`, when the model emits a `notes[]` entry with a typoed status key instead of `"became"` (observed as `"as"`, `"act"`, or `"become"` in 5 of ~141 model turns above), `said` still retains `{ kind: "undefined" }`. That causes `said.length > 0` to block the `if (todoApplied > 0 && !said.length)` fallback at `src/god.ts:1882` and leaves the note open (`missed=1`) even though the to-do, memory, or skill save and reply were already stored.
+
 ## Prompt sizes and proven lengths (without a model)
 
-Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and an unchanged later turn (no model calls).
+Measured on the fixed standing state with note #1 (`wish-1`) for the first turn, an unchanged later turn, and a later turn with one changed to-do (no model calls, `bun deploy/notes.ts --src . --sizes-only`).
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
-- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **697** characters (limit: 700), decided strictly by workspace state and sent once on the first turn of a thread:
-  - In a populated non-room workspace (open quests, Leaders, other Gods, folder on): 6 lines = **630** characters (**643** characters including section header and newlines).
-  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **169** characters (**182** characters with header).
+- **To-do ability line (`prompts.ABILITIES.todo`):** **240** characters (limit: 240; 1 line, no word lists; up from 222 characters after tuning `after N` vs `with N`, deferred wish parts, and asked-only promises).
+- **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **938** characters (limit: 940 = 700 + 240), decided strictly by workspace state and sent once on the first turn of a thread:
+  - In a populated non-room workspace (open quests, Leaders, other Gods, folder on, to-dos on): 7 lines = **871** characters (**884** characters including section header and newlines; was **643** before Quest 27).
+  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 3 lines (`routines`, `remember`, `todo`) = **410** characters (**423** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
-- **Proven turn lengths on the standing state:**
-  - **First turn:** **3,047** characters (399 fixed + 643 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+791** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 6 state-allowed ability lines without keyword guessing, and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
-  - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
+- **Proven turn lengths on the standing state (Quest 27):**
+  - **First turn:** **3,463** characters (399 fixed + 884 abilities + 643 folder instructions + 1,130 state including Quest 9 status sentences, proof rule, and `Now: YYYY-MM-DD HH:MM <tz>.` + 286 chat + 121 note). That is **+416** characters over Quest 11 (**3,047**): +241 for the `todo` ability line and +175 in state for the quest proof rule and `Now:` timestamp with zone.
+  - **Later turn (unchanged state):** **213** characters (51 fixed + 41 state for `Now: YYYY-MM-DD HH:MM <tz>.` + 121 note), down **-75%** from **851** characters at `6348f0f1` (+41 over Quest 11's **172** for `Now:`).
+  - **Later turn (1 changed to-do):** **298** characters (51 fixed + 126 state [41 `Now:` + 85 `To-do changes:` with 1 item] + 121 note), **+85** characters over an unchanged later turn.
 
-| Part | Before `6348f0f1` First | Before `6348f0f1` Later | Keyword-gated `538843bc` First | Keyword-gated `538843bc` Later | After First | After Later |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
-| Descriptions of single abilities | 0 | 0 | 0 | 0 | 643 | 0 |
-| Instructions from the folder | 0 | 0 | 644 | 0 | 643 | 0 |
-| State | 738 | 654 | 754 | 0 | 955 | 0 |
-| Chat | 286 | 0 | 286 | 0 | 286 | 0 |
-| Notes | 121 | 121 | 121 | 121 | 121 | 121 |
-| **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** |
+| Part | Before `6348f0f1` First | Before `6348f0f1` Later | Quest 11 After First | Quest 11 After Later | Quest 27 After First | Quest 27 Later (unchanged) | Quest 27 Later (+1 changed to-do) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 | 51 |
+| Descriptions of single abilities | 0 | 0 | 643 | 0 | 884 | 0 | 0 |
+| Instructions from the folder | 0 | 0 | 643 | 0 | 643 | 0 | 0 |
+| State | 738 | 654 | 955 | 0 | 1,130 | 41 | 126 |
+| Chat | 286 | 0 | 286 | 0 | 286 | 0 | 0 |
+| Notes | 121 | 121 | 121 | 121 | 121 | 121 | 121 |
+| **Total** | **2,256** | **851** | **3,047** | **172** | **3,463** | **213** | **298** |
 
 ## Stuck-quest recovery (real God model)
 

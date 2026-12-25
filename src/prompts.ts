@@ -34,7 +34,7 @@ export const ABILITIES: Record<AbilityKey, string> = {
   routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
   remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add). Note every promise and every wish part not yet a quest; after wakes you, with closes when live.`,
+  todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add,short). Only asked promises, one-off reminders, deferred parts (no quest); after N=act when live, with N=done by N.`,
   room: `- room: Guests read here; say nothing from owner's chat or folder.`,
 }
 
