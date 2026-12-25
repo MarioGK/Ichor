@@ -3,7 +3,7 @@
  * engine push? notice reading with retries, Angel prompt fields, and guest isolation.
  * Uses its own temporary HOME and ICHOR_HOME and real small Git repositories with invented names.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -63,6 +63,27 @@ function commitBranch(work: string, branch: string, files: Record<string, string
   gitExec(work, ["commit", "-q", "-m", msg])
   gitExec(work, ["push", "-q", "-u", "origin", branch])
   return gitExec(work, ["rev-parse", "HEAD"])
+}
+
+function unpackCloneObjects(cloneDir: string) {
+  const packDir = join(cloneDir, ".git", "objects", "pack")
+  if (!existsSync(packDir)) return
+  const packs: Buffer[] = []
+  for (const name of readdirSync(packDir)) {
+    const full = join(packDir, name)
+    if (name.endsWith(".pack")) packs.push(readFileSync(full))
+    rmSync(full, { force: true })
+  }
+  for (const buf of packs) {
+    const p = Bun.spawnSync(["git", "unpack-objects", "-q"], {
+      cwd: cloneDir,
+      stdin: buf,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { PATH: process.env.PATH!, GIT_CONFIG_NOSYSTEM: "1", HOME: cloneDir },
+    })
+    if (p.exitCode !== 0) throw new Error(`git unpack-objects failed: ${p.stderr.toString()}`)
+  }
 }
 
 // --- Isolated environment before importing src/ ---
@@ -166,6 +187,82 @@ try {
     need(delData.areas.data.state === "yes" && delData.takeBack.state === "no",
       `Dropping stored data must give data=yes and takeBack=no: ${JSON.stringify(delData)}`)
     assertNoSafe("pure data delete", delData)
+
+    // Ordinary ORM / store / Redis / filesystem writes and deletes
+    const writeCases: [string, string, string[]][] = [
+      ["drizzle insert", "src/jobs/sync.ts", ["await db.insert(users).values({ name: 'Ada' })"]],
+      ["drizzle update", "src/jobs/sync.ts", ["await db.update(users).set({ name: 'Ada' }).where(eq(users.id, id))"]],
+      ["prisma create", "src/handlers/item.ts", ["await prisma.item.create({ data: { title } })"]],
+      ["prisma update", "src/handlers/item.ts", ["await prisma.item.update({ where: { id }, data: { title } })"]],
+      ["ef SaveChangesAsync", "src/Orders/Handler.cs", ["await context.SaveChangesAsync();"]],
+      ["django save", "app/views.py", ["order.save()"]],
+      ["ichor store save", "src/engine.ts", ['save("quest", { ...q, title })']],
+      ["client collection update", "src/sync.ts", ['await client.collection("quests").update(id, patch)']],
+      ["multiline collection update", "src/sync.ts", ['await client.collection("quests")', "  .update(id, patch)"]],
+      ["redis set", "src/cache.ts", ['await redis.set("feature:v2", "1")']],
+    ]
+    for (const [label, path, added] of writeCases) {
+      const n = touched.analyzeChanges({ commit: "3333335", files: [{ path, status: "M", added }] })
+      need(n.areas.data.state === "yes" && n.takeBack.state === "partly",
+        `Write case "${label}" must give data=yes and takeBack=partly: ${JSON.stringify(n)}`)
+      assertNoSafe(`pure write ${label}`, n)
+    }
+
+    const deleteCases: [string, string, string[]][] = [
+      ["drizzle delete", "src/jobs/cleanup.ts", ["await db.delete(users).where(eq(users.id, id))"]],
+      ["prisma delete", "src/handlers/item.ts", ["await prisma.item.delete({ where: { id } })"]],
+      ["ef ExecuteDeleteAsync", "src/Orders/Cleanup.cs", ["await context.Orders.Where(o => o.Old).ExecuteDeleteAsync();"]],
+      ["django objects delete", "app/tasks.py", ["Order.objects.filter(expired=True).delete()"]],
+      ["ichor store remove", "src/engine.ts", ['remove("quest", q.id)']],
+      ["client collection delete", "src/sync.ts", ['await client.collection("quests").delete(id)']],
+      ["redis del", "src/cache.ts", ['await redis.del("feature:v2")']],
+      ["rmSync data folder string", "src/reset.ts", ['rmSync(join(home, "data"), { recursive: true, force: true })']],
+      ["rmSync dataDir var", "src/reset.ts", ["fs.rmSync(dataDir, { recursive: true, force: true })"]],
+    ]
+    for (const [label, path, added] of deleteCases) {
+      const n = touched.analyzeChanges({ commit: "3333336", files: [{ path, status: "M", added }] })
+      need(n.areas.data.state === "yes" && n.takeBack.state === "no",
+        `Delete case "${label}" must give data=yes and takeBack=no: ${JSON.stringify(n)}`)
+      assertNoSafe(`pure delete ${label}`, n)
+    }
+
+    // Unrecognised calls to a store, repository or database must answer unsure (never no / yes takeBack)
+    const unsureDataCases: [string, string, string[]][] = [
+      ["repo custom call", "src/orders/archive.ts", ["await orderRepo.archive(id)"]],
+      ["repository custom call", "src/orders/archive.ts", ["await userRepository.syncFromRemote(id)"]],
+      ["store custom call", "src/engine.ts", ["await store.compact()"]],
+      ["db execute", "src/jobs/run.ts", ["await db.execute(customStatement)"]],
+      ["prisma transaction", "src/handlers/item.ts", ["await prisma.$transaction(fn)"]],
+      ["collection custom call", "src/sync.ts", ['await client.collection("quests").customAction(id)']],
+      ["redis eval", "src/cache.ts", ["await redis.eval(luaScript, 1, key)"]],
+      ["database helper", "src/jobs/run.ts", ["await database.runMaintenance()"]],
+      ["repository path", "src/repositories/orders.ts", ["export const batchSize = 50"]],
+    ]
+    for (const [label, path, added] of unsureDataCases) {
+      const n = touched.analyzeChanges({ commit: "3333337", files: [{ path, status: "M", added }] })
+      need(n.areas.data.state === "unsure" && n.takeBack.state === "unsure",
+        `Unrecognised store/repo/db case "${label}" must give data=unsure and takeBack=unsure: ${JSON.stringify(n)}`)
+      need(n.areas.payments.state === "no" && n.areas.taxes.state === "no" && n.areas.signin.state === "no",
+        `Unrecognised store/repo/db case "${label}" should not taint other areas: ${JSON.stringify(n)}`)
+      assertNoSafe(`pure unsure data ${label}`, n)
+    }
+
+    // Harmless lookalikes must stay no / takeBack=yes
+    const harmlessLookalikes = touched.analyzeChanges({
+      commit: "3333338",
+      files: [{
+        path: "src/ui/canvas.ts",
+        status: "M",
+        added: [
+          "ctx.save(); ctx.restore()",
+          "seen.delete(id)",
+          "rmSync(tmpDir, { recursive: true, force: true })",
+          "editable.setLabel('ok')",
+        ],
+      }],
+    })
+    need(harmlessLookalikes.areas.data.state === "no" && harmlessLookalikes.takeBack.state === "yes",
+      `Harmless lookalikes falsely matched data: ${JSON.stringify(harmlessLookalikes)}`)
   }
 
   // 1d. Taxes and sign-in (and non-matches like syntax / designTokens)
@@ -375,6 +472,46 @@ try {
       `Data delete repo wrong: ${JSON.stringify(delRes)}`)
     assertNoSafe("git data delete", delRes.notice)
     assertNoSafe("git data delete view", noticeMod.noticeOf({ commit: delCommit, notice: delRes.notice }))
+
+    // Real-repo ORM / store / Redis / rmSync / unrecognised store calls via readTouched()
+    const rOrm = makeRepo(reposDir, "ledger-orm", {
+      "src/app.ts": "export const ok = true\n",
+      "src/Orders.cs": "public class Orders {}\n",
+      "app/views.py": "def index(): return 1\n",
+    })
+    const pOrm = mkProject("p-orm", "ledger-orm", rOrm.url)
+    const ormCases: {
+      branch: string
+      file: string
+      code: string
+      data: "yes" | "unsure"
+      takeBack: "partly" | "no" | "unsure"
+    }[] = [
+      { branch: "ichor/orm-1", file: "src/app.ts", code: "export async function f(db: any, t: any) { await db.insert(t).values({ a: 1 }) }\n", data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-2", file: "src/app.ts", code: "export async function f(db: any, t: any) { await db.update(t).set({ a: 2 }) }\n", data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-3", file: "src/app.ts", code: "export async function f(db: any, t: any) { await db.delete(t) }\n", data: "yes", takeBack: "no" },
+      { branch: "ichor/orm-4", file: "src/app.ts", code: "export async function f(prisma: any) { await prisma.item.create({ data: {} }) }\n", data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-5", file: "src/app.ts", code: "export async function f(prisma: any) { await prisma.item.update({ where: { id: 1 }, data: {} }) }\n", data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-6", file: "src/app.ts", code: "export async function f(prisma: any) { await prisma.item.delete({ where: { id: 1 } }) }\n", data: "yes", takeBack: "no" },
+      { branch: "ichor/orm-7", file: "src/Orders.cs", code: "public class Orders { public async Task Save(dynamic context) { await context.SaveChangesAsync(); } }\n", data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-8", file: "src/Orders.cs", code: "public class Orders { public async Task Clean(dynamic context) { await context.Orders.ExecuteDeleteAsync(); } }\n", data: "yes", takeBack: "no" },
+      { branch: "ichor/orm-9", file: "app/views.py", code: "def edit(order):\n    order.save()\n", data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-10", file: "app/views.py", code: "def purge(Order):\n    Order.objects.filter(old=True).delete()\n", data: "yes", takeBack: "no" },
+      { branch: "ichor/orm-11", file: "src/app.ts", code: 'export function f(q: any) { save("quest", q) }\n', data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-12", file: "src/app.ts", code: 'export function f(id: string) { remove("quest", id) }\n', data: "yes", takeBack: "no" },
+      { branch: "ichor/orm-13", file: "src/app.ts", code: 'export async function f(client: any) { await client.collection("quests").update("1", { n: 2 }) }\n', data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-14", file: "src/app.ts", code: 'export async function f(redis: any) { await redis.set("k", "v") }\n', data: "yes", takeBack: "partly" },
+      { branch: "ichor/orm-15", file: "src/app.ts", code: 'export function f(home: string) { rmSync(join(home, "data"), { recursive: true, force: true }) }\n', data: "yes", takeBack: "no" },
+      { branch: "ichor/orm-16", file: "src/app.ts", code: "export async function f(orderRepo: any, id: string) { await orderRepo.archive(id) }\n", data: "unsure", takeBack: "unsure" },
+    ]
+    for (const tc of ormCases) {
+      const c = commitBranch(rOrm.work, tc.branch, { [tc.file]: tc.code }, tc.branch)
+      const res = await touched.readTouched(pOrm, c)
+      need(res.ok && res.notice.areas.data.state === tc.data && res.notice.takeBack.state === tc.takeBack,
+        `Real-repo case ${tc.branch} wrong: ${JSON.stringify(res)}`)
+      assertNoSafe(`git ${tc.branch}`, res.notice)
+      assertNoSafe(`git ${tc.branch} view`, noticeMod.noticeOf({ commit: c, notice: res.notice }))
+    }
   }
 
   // 3d. Taxes & Sign-in
@@ -509,6 +646,91 @@ try {
       const orphanAfter = store.get("quest", qOrphan.id)!
       need(orphanAfter.state === "push?" && orphanAfter.why === undefined,
         `push? quest with missing workspace must stay in push? without why: ${JSON.stringify(orphanAfter)}`)
+
+      // 3j. Corrupted clone (removed blob, then removed tree) and empty diff for a changed commit must never return no / takeBack=yes.
+      const rCorrupt = makeRepo(reposDir, "corrupt-pay-data", {
+        "src/job.ts": 'export const label = "v1"\n',
+      })
+      const pCorrupt = mkProject("p-corrupt", "corrupt-pay-data", rCorrupt.url)
+      const corruptCommit = commitBranch(rCorrupt.work, "ichor/q-corrupt", {
+        "src/job.ts": 'export function run(stripe: any, db: any) { stripe.charges.create({ amount: 500 }); db.exec("DROP TABLE legacy_rows") }\n',
+      }, "Touch payment and drop table")
+      const baselineRes = await touched.readTouched(pCorrupt, corruptCommit)
+      need(baselineRes.ok && baselineRes.notice.areas.payments.state === "yes" && baselineRes.notice.areas.data.state === "yes" && baselineRes.notice.takeBack.state === "no",
+        `Baseline corrupt-test repo read wrong: ${JSON.stringify(baselineRes)}`)
+
+      const cloneDir = join(unitHome, "ichor", "git", pCorrupt.id)
+      unpackCloneObjects(cloneDir)
+      const blobSha = gitExec(cloneDir, ["rev-parse", `${corruptCommit}:src/job.ts`])
+      const treeSha = gitExec(cloneDir, ["rev-parse", `${corruptCommit}^{tree}`])
+      const blobPath = join(cloneDir, ".git", "objects", blobSha.slice(0, 2), blobSha.slice(2))
+      const treePath = join(cloneDir, ".git", "objects", treeSha.slice(0, 2), treeSha.slice(2))
+      need(existsSync(blobPath) && existsSync(treePath), `Unpacked objects missing: blob=${blobPath}, tree=${treePath}`)
+
+      // Remove blob object -> readTouched fails and engine stores unsure notice
+      const blobBytes = readFileSync(blobPath)
+      rmSync(blobPath, { force: true })
+      const missingBlobRes = await touched.readTouched(pCorrupt, corruptCommit)
+      need(!missingBlobRes.ok, `Missing blob must fail readTouched (never return no/takeBack=yes): ${JSON.stringify(missingBlobRes)}`)
+
+      const qBlob = store.save("quest", {
+        id: "q-corrupt-blob",
+        n: 101,
+        project: pCorrupt.id,
+        title: "Missing blob quest",
+        goal: "Goal",
+        state: "push?",
+        commit: corruptCommit,
+        round: 1,
+        at: Date.now(),
+      })
+      let blobNotice: QuestNotice | undefined
+      for (const end = Date.now() + 10_000; Date.now() < end;) {
+        quests.tick()
+        const cur = store.get("quest", qBlob.id)!
+        if (cur.notice) { blobNotice = cur.notice; break }
+        await Bun.sleep(25)
+      }
+      need(blobNotice && !!blobNotice.incomplete && touched.TOUCH_AREAS.every(k => blobNotice!.areas[k].state === "unsure") && blobNotice.takeBack.state === "unsure",
+        `Missing blob engine notice must be unsure: ${JSON.stringify(blobNotice)}`)
+      assertNoSafe("missing blob notice", blobNotice)
+
+      // Restore blob, remove tree object -> readTouched fails and engine stores unsure notice
+      writeFileSync(blobPath, blobBytes)
+      rmSync(treePath, { force: true })
+      const missingTreeRes = await touched.readTouched(pCorrupt, corruptCommit)
+      need(!missingTreeRes.ok, `Missing tree must fail readTouched (never return no/takeBack=yes): ${JSON.stringify(missingTreeRes)}`)
+
+      const qTree = store.save("quest", {
+        id: "q-corrupt-tree",
+        n: 102,
+        project: pCorrupt.id,
+        title: "Missing tree quest",
+        goal: "Goal",
+        state: "push?",
+        commit: corruptCommit,
+        round: 1,
+        at: Date.now(),
+      })
+      let treeNotice: QuestNotice | undefined
+      for (const end = Date.now() + 10_000; Date.now() < end;) {
+        quests.tick()
+        const cur = store.get("quest", qTree.id)!
+        if (cur.notice) { treeNotice = cur.notice; break }
+        await Bun.sleep(25)
+      }
+      need(treeNotice && !!treeNotice.incomplete && touched.TOUCH_AREAS.every(k => treeNotice!.areas[k].state === "unsure") && treeNotice.takeBack.state === "unsure",
+        `Missing tree engine notice must be unsure: ${JSON.stringify(treeNotice)}`)
+      assertNoSafe("missing tree notice", treeNotice)
+
+      // Empty file list for a commit that differs from merge-base must be treated as not read
+      const rEmpty = makeRepo(reposDir, "empty-diff-repo", { "src/app.ts": "export const a = 1\n" })
+      gitExec(rEmpty.work, ["checkout", "-q", "-B", "ichor/q-empty", "origin/main"])
+      gitExec(rEmpty.work, ["commit", "--allow-empty", "-q", "-m", "Empty commit"])
+      gitExec(rEmpty.work, ["push", "-q", "-u", "origin", "ichor/q-empty"])
+      const emptyCommit = gitExec(rEmpty.work, ["rev-parse", "HEAD"])
+      const emptyRes = await touched.readTouched(mkProject("p-empty", "empty-diff-repo", rEmpty.url), emptyCommit)
+      need(!emptyRes.ok, `Empty file list for commit differing from merge-base must be treated as not read: ${JSON.stringify(emptyRes)}`)
     } finally {
       Object.assign(quests.noticeTiming, origTiming)
     }
