@@ -9,7 +9,7 @@ import { HistoryPage } from "./history.tsx"
 import { clearNotice, clearWrong, order, useAllTasks, useLive, type State } from "./live.ts"
 import { questPath } from "./quest.tsx"
 import { QuestPage } from "./questpage.tsx"
-import { useNotify } from "./notify.tsx"
+import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
 import { SearchPanel } from "./search.tsx"
 import { Servers } from "./servers.tsx"
@@ -44,7 +44,7 @@ function App() {
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
   const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
-  const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project)).length
+  const asks = useOpenNeeds(live).length
   const hereAsks = guest || (!room && project?.archived) ? 0
     : room ? live.quest.filter(q => q.room === room.id && needs(q) && !archivedProjects.has(q.project)).length
     : project ? live.quest.filter(q => q.project === project.id && needs(q)).length

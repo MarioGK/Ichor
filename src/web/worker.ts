@@ -1,4 +1,6 @@
 /** Registers the service worker quietly and lets notification clicks navigate an open tab. */
+import { emitJump } from "./search.tsx"
+
 const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined
 
 export const worker: Promise<ServiceWorkerRegistration | undefined> = sw
@@ -12,5 +14,6 @@ sw?.addEventListener("message", event => {
     const u = new URL(to, location.origin)
     if (u.origin !== location.origin) return
     location.hash = u.hash.slice(1)
+    emitJump()
   } catch {}
 })
