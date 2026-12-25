@@ -221,6 +221,8 @@ const modelGuide = (p: Project) => {
 const PLAN_JSON = `{"summary":"1-2 sentences","field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 const PLAN_RULES = `Shared-file tasks run one after the other: list every edited file, group edits per file, put new code in new files.
+Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
+When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
 No final task that only tests everything (Judge does that); never tell a builder to merge the main branch (Ichor does it).
 "role": scout (read/report), builder (edit), tester (test). "plain": one plain sentence for non-coders. "after": needed task numbers. "hard": 1-5.
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
@@ -363,9 +365,11 @@ Done means: ${t.done_means}
 ${t.role === "repair" ? part("Files:", bullets(t.files?.slice(0, 40))) : ""}${part("Proof Ichor ran (do not run again):", x.proofs)}
 Judge only this task; another task is no fault. Read \`git diff origin/${x.questBranch}...HEAD\` against brief and Done means.
 Do not re-run Ichor's proofs or run the Judge's long trial. Pictures are on the builder's server: never fail for missing ones.
+More files changed than the brief names is no fault when they had to follow this change (tests, lists, counts, lock files, generated files), even when the brief says to change nothing else: pass and name each with its reason in "notes", not in "problems".
+A change that has nothing to do with the task, or a test loosened, switched off or removed to make it pass, is still a fault.
 Fail only with proof (diff line or command output); no taste.
 
-${json(`{"passed":true,"problems":["fault with diff line or output"]}`)}`
+${json(`{"passed":true,"problems":["fault with diff line or output"],"notes":["extra file that had to follow: reason"]}`)}`
 
 export const shortCheck = (p: Project, q: Quest, x: { commit: string; files: { shared: string[]; quest: string[]; main: string[] }; proofs?: string }) => `Short check of quest ${q.n} (${q.title}) in "${p.name}" after clean merge with origin/${p.branch} at ${x.commit}. Judge passed before merge. Edit, commit and push nothing.
 ${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Shared files (read first):", bullets(x.files.shared.slice(0, 40)))}${part("Quest files:", bullets(x.files.quest.slice(0, 40)))}${part(`${p.branch} files:`, bullets(x.files.main.slice(0, 40)))}
@@ -404,11 +408,11 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `Judge quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (numbered; each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks and Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
+${part("Wishes (numbered; each counts):", wishes)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks and Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Do not re-run Ichor's proofs; try the real thing yourself.
 Pass when no "must" finding, every wish met, checks pass, nothing broke, ready live.
 "asked": one entry per wish; "proof": IDs like ["P1"] that prove this wish ([] if none). Replaced wish -> there:true with reason in saw. When "there": false, set "was" as in "findings" (0 new, else earlier #).
-"findings": "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later" (including faults needing several rare conditions). "was" is 0 when new, else the earlier # still/again present.
+"findings": "must" only for what is unsafe, loses data, is untrue or broken in normal use (including a failing repository check), or was asked for and is missing. Everything else is "later" (including faults needing several rare conditions). "was" is 0 when new, else the earlier # still/again present. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
 "gone": numbers of earlier "later" findings that are no longer there.
 "built": one plain sentence of what is new (<=160 chars). "look": page, command or URL, or empty.
 Visible changes: save screenshots in $HOME/ichor/shots/ (never commit) as [{"file":"/abs/path.png","what":"shows"}]; else [].
