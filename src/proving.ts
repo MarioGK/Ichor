@@ -70,29 +70,51 @@ function pickServer(p: Project, quest?: string): Server | { wait: string; cause?
   return { wait: "All servers are full. It starts as soon as one has room.", cause: "room" }
 }
 
-// Per-server concurrency queue: at most 3 commands at a time per server.
-const serverSlots = new Map<string, { active: number; queue: (() => void)[] }>()
+// Per-server concurrency queue: at most 3 commands at a time per server, or 1 when running alone.
+type SlotEntry = { alone: boolean; run: () => void }
+type ServerSlot = { active: number; exclusive: boolean; queue: SlotEntry[] }
+const serverSlots = new Map<string, ServerSlot>()
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>): Promise<T> {
+function drainServerSlot(serverId: string, slot: ServerSlot) {
+  while (slot.queue.length > 0 && !slot.exclusive) {
+    const head = slot.queue[0]!
+    if (head.alone) {
+      if (slot.active > 0) break
+      slot.queue.shift()
+      slot.exclusive = true
+      slot.active = 1
+      head.run()
+      break
+    }
+    if (slot.active >= MAX_PER_SERVER) break
+    slot.queue.shift()
+    slot.active++
+    head.run()
+  }
+  if (slot.active === 0 && !slot.exclusive && slot.queue.length === 0) {
+    serverSlots.delete(serverId)
+  }
+}
+
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false): Promise<T> {
   let slot = serverSlots.get(serverId)
   if (!slot) {
-    slot = { active: 0, queue: [] }
+    slot = { active: 0, exclusive: false, queue: [] }
     serverSlots.set(serverId, slot)
   }
-  if (slot.active >= MAX_PER_SERVER) {
-    await new Promise<void>(resolve => slot!.queue.push(resolve))
-  } else {
+  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < MAX_PER_SERVER)
+  if (canStartNow) {
     slot.active++
+    if (alone) slot.exclusive = true
+  } else {
+    await new Promise<void>(resolve => slot!.queue.push({ alone, run: resolve }))
   }
   try {
     return await fn()
   } finally {
-    const next = slot.queue.shift()
-    if (next) next()
-    else {
-      slot.active--
-      if (slot.active === 0) serverSlots.delete(serverId)
-    }
+    slot.active--
+    if (alone) slot.exclusive = false
+    drainServerSlot(serverId, slot)
   }
 }
 
@@ -445,6 +467,7 @@ async function executeRun(
     cmd: string
     limitSec: number
   },
+  alone = false,
 ): Promise<RunResult> {
   return withServerSlot(server.id, async () => {
     const env: Record<string, string> = {
@@ -523,7 +546,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun }
-  })
+  }, alone)
 }
 
 function runOrReuse(
@@ -548,6 +571,11 @@ function runOrReuse(
   })
   inflight.set(spec.key, promise)
   return promise
+}
+
+function nowFailed(what: Prove, now: ProofRun): boolean {
+  const expected = what.exit ?? 0
+  return !!now.late || now.code === null || now.code !== expected
 }
 
 /** Pure verdict for a proof run (and optional run on the code from before). */
@@ -638,7 +666,22 @@ export async function prove(
       x.onUpdate?.([...live])
     }
 
-    type EntryResult = { proof: Proof } | { wait: string; cause?: WaitCause }
+    type RetrySpec = {
+      index: number
+      id: string
+      what: Prove
+      before?: ProofRun
+      spec: {
+        key: string
+        checkout: string
+        tree: string
+        newCommit: string
+        files: string[]
+        cmd: string
+        limitSec: number
+      }
+    }
+    type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
     const results: EntryResult[] = await Promise.all(
       wants.map(async (w, i): Promise<EntryResult> => {
         const id = idOf(i)
@@ -657,6 +700,7 @@ export async function prove(
         const cmd = w.run
         const lim = limitSeconds(w)
         const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, lim]))
+        const nowSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim }
 
         if (w.before) {
           if (!prepBase || !prep.baseTree) {
@@ -675,7 +719,7 @@ export async function prove(
           const beforeKey = sha256(JSON.stringify(["before", p.id, prep.baseTree, fileEntries, cmd, lim]))
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(server, p, { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [], cmd, limitSec: lim }),
+            runOrReuse(server, p, nowSpec),
             runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: prep.baseTree, newCommit: x.commit, files, cmd, limitSec: lim }),
           ])
           if ("wait" in nowRes) return nowRes
@@ -701,19 +745,14 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
+          if (nowFailed(what, nowRes.run)) {
+            return { proof, retry: { index: i, id, what, before: beforeRes.run, spec: nowSpec } }
+          }
           publish(i, proof)
           return { proof }
         }
 
-        const nowRes = await runOrReuse(server, p, {
-          key: nowKey,
-          checkout: x.commit,
-          tree: prep.commitTree,
-          newCommit: x.commit,
-          files: [],
-          cmd,
-          limitSec: lim,
-        })
+        const nowRes = await runOrReuse(server, p, nowSpec)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -730,6 +769,9 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
+        if (nowFailed(what, nowRes.run)) {
+          return { proof, retry: { index: i, id, what, spec: nowSpec } }
+        }
         publish(i, proof)
         return { proof }
       }),
@@ -737,7 +779,44 @@ export async function prove(
 
     const waited = results.find((r): r is { wait: string; cause?: WaitCause } => "wait" in r)
     if (waited) return waited
-    return { proofs: results.map(r => (r as { proof: Proof }).proof) }
+
+    const proofs = results.map(r => (r as { proof: Proof; retry?: RetrySpec }).proof)
+    const retries = results
+      .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
+      .filter((r): r is RetrySpec => !!r)
+
+    // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
+    for (const r of retries) {
+      const retryRes = await executeRun(server, p, r.spec, true)
+      if ("wait" in retryRes) return retryRes
+      if ("bad" in retryRes) {
+        const proof: Proof = {
+          id: r.id,
+          ...taskN,
+          what: r.what,
+          state: "bad",
+          ...(r.before ? { before: r.before } : {}),
+          why: retryRes.bad,
+        }
+        proofs[r.index] = proof
+        publish(r.index, proof)
+        continue
+      }
+      const v = verdict(r.what, retryRes.run, r.before)
+      const proof: Proof = {
+        id: r.id,
+        ...taskN,
+        what: r.what,
+        state: v.state,
+        now: retryRes.run,
+        ...(r.before ? { before: r.before } : {}),
+        ...(v.why ? { why: v.why } : {}),
+      }
+      proofs[r.index] = proof
+      publish(r.index, proof)
+    }
+
+    return { proofs }
   } finally {
     release()
   }
@@ -849,27 +928,42 @@ export function readProve(raw: unknown, max = PROOF_MAX): Prove[] {
   return out
 }
 
-/** Validates proof entries in a raw Leader plan. Returns one complaint line per problem. */
-export function planProofProblems(rawTasks: unknown, maxTasks = 20): string[] {
-  if (!Array.isArray(rawTasks)) return []
-  const validTasks = rawTasks.slice(0, maxTasks).flatMap((t, i) => {
-    if (!t || typeof t !== "object" || Array.isArray(t)) return []
-    const rec = t as Record<string, unknown>
-    if (!cleanStr(rec.title, 120) || !cleanStr(rec.brief, 50_000)) return []
-    const rawN = Number(rec.n)
-    const num = Number.isInteger(rawN) && rawN > 0 ? rawN : i + 1
-    const role = (["scout", "builder", "tester"] as const).find(r => r === rec.role) ?? "builder"
-    return [{ rec, num, role }]
-  })
-  if (!validTasks.length) return []
+/** True when a shell command assigns, appends to, unsets, or clears HOME (which breaks mise shims such as bun). */
+export function changesHome(cmd: string): boolean {
+  if (!cmd) return false
+  // HOME=... or HOME+=... (excluding == comparisons and variables ending in HOME like ICHOR_HOME=)
+  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(cmd)) return true
+  // unset ... HOME
+  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:-[a-zA-Z]+\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  // env [opts] -u HOME / --unset=HOME / --unset HOME / -i / --ignore-environment
+  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+\S+|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  return false
+}
 
+/** Validates proof entries (and optional plan test commands) in a raw Leader plan. Returns one complaint line per problem. */
+export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: unknown): string[] {
   const problems: string[] = []
+  const validTasks = Array.isArray(rawTasks)
+    ? rawTasks.slice(0, maxTasks).flatMap((t, i) => {
+      if (!t || typeof t !== "object" || Array.isArray(t)) return []
+      const rec = t as Record<string, unknown>
+      if (!cleanStr(rec.title, 120) || !cleanStr(rec.brief, 50_000)) return []
+      const rawN = Number(rec.n)
+      const num = Number.isInteger(rawN) && rawN > 0 ? rawN : i + 1
+      const role = (["scout", "builder", "tester"] as const).find(r => r === rec.role) ?? "builder"
+      return [{ rec, num, role }]
+    })
+    : []
+
   for (const { rec, num, role } of validTasks) {
     const rawProof = Array.isArray(rec.proof) ? rec.proof : []
     if (role === "scout") {
       for (let j = 0; j < Math.min(rawProof.length, PROOF_MAX); j++) {
-        if (!parseProveEntry(rawProof[j]).ok) {
+        const parsed = parseProveEntry(rawProof[j])
+        if (!parsed.ok) {
           problems.push(`task ${num}, proof ${j + 1}: must have exactly one of run, picture, or page`)
+        } else if (parsed.entry.run && changesHome(parsed.entry.run)) {
+          problems.push(`task ${num}, proof ${j + 1}: must not change HOME (then mise does not find bun)`)
         }
       }
       continue
@@ -887,6 +981,9 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20): string[] {
       if (!parsed.ok) {
         problems.push(`task ${num}, proof ${j + 1}: must have exactly one of run, picture, or page`)
       } else {
+        if (parsed.entry.run && changesHome(parsed.entry.run)) {
+          problems.push(`task ${num}, proof ${j + 1}: must not change HOME (then mise does not find bun)`)
+        }
         good.push(parsed.entry)
       }
     }
@@ -897,6 +994,15 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20): string[] {
       }
     } else if (!good.some(e => !!e.run && e.before === true) && !good.some(e => !!e.why)) {
       problems.push(`task ${num}: builder proof needs before: true (fails on old code) or why`)
+    }
+  }
+
+  if (Array.isArray(rawTests)) {
+    for (let i = 0; i < Math.min(rawTests.length, 40); i++) {
+      const item = rawTests[i]
+      if (typeof item === "string" && changesHome(item)) {
+        problems.push(`tests[${i + 1}]: must not change HOME (then mise does not find bun)`)
+      }
     }
   }
   return problems

@@ -229,6 +229,7 @@ No final task that only tests everything (Judge does that); never tell a builder
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
 "proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: test with before:true + files (fails on old code). Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none; tester: run.
+Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
 "ask": true only if deleting unnamed data/features, costly, or guessing a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):

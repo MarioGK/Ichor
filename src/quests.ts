@@ -15,7 +15,7 @@ import { allow, clearLimits, LIMIT, limitHit, pick, spent, type Wait } from "./m
 import { pictures } from "./proof.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
-import { collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
+import { changesHome, collectQuestProofs, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, proofText, prove, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
 import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
 import { line as statusLine, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
@@ -1323,7 +1323,7 @@ fi`
     if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })))) return
   }
   const tooLong = planLimits(a)
-  const badProof = planProofProblems(a.tasks, PLAN_TASKS_MAX)
+  const badProof = planProofProblems(a.tasks, PLAN_TASKS_MAX, a.tests)
   if (tooLong.length || badProof.length) {
     const detail = [...tooLong, ...badProof].join("; ")
     const label = tooLong.length && badProof.length ? "The plan needs changes" : tooLong.length ? "The plan was too long" : "The plan had no usable proof"
@@ -2114,6 +2114,17 @@ async function taskStep(questId: string, id: string) {
     return updateQuestWait(p, q, { what: "done", n: now.n, server: done.server })
   }
   const agentProve = readProve(a.proof)
+  if (agentProve.some(e => !!e.run && changesHome(e.run))) {
+    const nq = fresh(q)
+    if (!nq) return
+    return failTaskProof(
+      p,
+      nq,
+      { ...now, run: done },
+      B,
+      "A proof command must not change HOME (then mise does not find bun).",
+    )
+  }
   if (now.needsProof && !(now.prove?.length) && !hasRequiredTaskProof(agentProve)) {
     const nq = fresh(q)
     if (!nq) return

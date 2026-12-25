@@ -783,4 +783,78 @@ console.log("final tail marker");
   need(longLine.length <= 200 && !longLine.includes("\n") && longLine.endsWith("1 of 1 proven."), `long proofLine clipped cleanly (${longLine.length}): ${longLine}`)
 }
 
+// --- 17. Failing proof runs once more alone on the server before failing ---
+{
+  // 17a. A proof that fails only while another proof runs on the same server passes on its alone retry.
+  const aloneDir = `${root}/retry-alone`
+  mkdirSync(aloneDir, { recursive: true })
+  const logFile = `${root}/retry-alone-counts.txt`
+  const busyCmd = `f="${aloneDir}/busy"; touch "$f"; sleep 0.7; rm -f "$f"; echo busy-done`
+  const flakyCmd = [
+    `f="${aloneDir}/flaky-$$"; touch "$f"; sleep 0.15`,
+    `n=$(ls -1 "${aloneDir}" | wc -l | tr -d '[:space:]')`,
+    `echo "$n" >> "${logFile}"`,
+    `sleep 0.15; rm -f "$f"`,
+    `[ "$n" -eq 1 ] && echo passed-alone || { echo "too busy: $n"; exit 1; }`,
+  ].join("; ")
+
+  const pBusy = prove(project, { commit: c2, wants: [{ run: busyCmd }] })
+  await Bun.sleep(100)
+  const pFlaky = prove(project, { commit: c2, wants: [{ run: flakyCmd }] })
+  const [rBusy, rFlaky] = await Promise.all([pBusy, pFlaky])
+  need("proofs" in rBusy && "proofs" in rFlaky, "both concurrent proves returned proofs")
+  eq(rBusy.proofs[0]!.state, "ok", "busy proof passed")
+  eq(rFlaky.proofs[0]!.state, "ok", `flaky proof must pass when retried alone: ${rFlaky.proofs[0]!.why ?? ""}`)
+  eq(rFlaky.proofs[0]!.now?.code, 0, "retried flaky proof exited 0")
+  eq(rFlaky.proofs[0]!.now?.last, "passed-alone", "retried proof output comes from the alone run")
+  const counts = readFileSync(logFile, "utf8").trim().split("\n").map(Number)
+  eq(counts.length, 2, `flaky proof must run twice (concurrent fail + alone pass), ran ${counts.length}: ${JSON.stringify(counts)}`)
+  need(counts[0]! >= 2, `first run must have overlapped with busy proof, saw count ${counts[0]}`)
+  eq(counts[1], 1, `retry must run completely alone on the server, saw count ${counts[1]}`)
+
+  // 17b. A genuine failure runs once more alone and still fails (exactly 2 runs total, never loops).
+  const realFailLog = `${root}/real-fail-count.txt`
+  const rRealFail = await prove(project, {
+    commit: c2,
+    wants: [{ run: `echo attempt >> "${realFailLog}"; echo real-bug >&2; exit 2` }],
+  })
+  need("proofs" in rRealFail, "real failure returns proofs")
+  eq(rRealFail.proofs[0]!.state, "bad", "real failure stays bad")
+  eq(rRealFail.proofs[0]!.now?.code, 2, "real failure preserves exit code 2")
+  const failRuns = readFileSync(realFailLog, "utf8").trim().split("\n").filter(Boolean)
+  eq(failRuns.length, 2, `real failure must run exactly twice (first + once alone), ran ${failRuns.length}`)
+
+  // 17c. A before:true proof whose `now` fails only when running alongside `before` passes when `now` retries alone.
+  const pairDir = `${root}/retry-before-pair`
+  mkdirSync(pairDir, { recursive: true })
+  const pairCmd = [
+    `f="${pairDir}/p-$$"; touch "$f"; sleep 0.2`,
+    `n=$(ls -1 "${pairDir}" | wc -l | tr -d '[:space:]')`,
+    `sleep 0.2; rm -f "$f"`,
+    `${bunExe} tests/add.test.js || exit 1`,
+    `[ "$n" -eq 1 ] || { echo "contended with before: $n"; exit 1; }`,
+  ].join("; ")
+  const rPair = await prove(project, {
+    commit: c2,
+    base: c1,
+    wants: [{ run: pairCmd, before: true, files: ["tests/add.test.js"] }],
+  })
+  need("proofs" in rPair, "before+now pair returns proofs")
+  eq(rPair.proofs[0]!.state, "ok", `before+now proof must pass after now retries alone: ${rPair.proofs[0]!.why ?? ""}`)
+  eq(rPair.proofs[0]!.now?.code, 0, "now exited 0 alone")
+  eq(rPair.proofs[0]!.before?.code, 1, "before exited 1 on old code")
+
+  // 17d. A before:true proof that passes on BOTH old and new code is NOT retried.
+  const bothLog = `${root}/pass-both-count.txt`
+  const rBoth = await prove(project, {
+    commit: c2,
+    base: c1,
+    wants: [{ run: `echo hit >> "${bothLog}"; ${bunExe} always.js`, before: true }],
+  })
+  need("proofs" in rBoth, "pass-both returns proofs")
+  eq(rBoth.proofs[0]!.state, "bad", "pass-both is bad")
+  const bothHits = readFileSync(bothLog, "utf8").trim().split("\n").filter(Boolean)
+  eq(bothHits.length, 2, `pass-both must run only once for now + once for before (no retry), got ${bothHits.length}`)
+}
+
 console.log("All proving tests passed.")
