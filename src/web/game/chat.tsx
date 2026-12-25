@@ -32,6 +32,7 @@ import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
+import { useWithMine } from "../mine.ts"
 import type { Target } from "../outbox.ts"
 import { useSaying, wasSaid } from "../saying.ts"
 import { isBehind, shortModel } from "../promises.tsx"
@@ -2906,8 +2907,9 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
     }
   }, [latestFreshId])
 
+  const shownMessages = useWithMine(live)
   const { messages, openNotes, quests, full, stream, gold, hiddenBefore, localBefore } = useMemo(() => {
-    const msgs = live.message.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
+    const msgs = shownMessages.filter(m => (roomId ? m.room === roomId : m.project === projectId && !m.room))
     const qs = live.quest.filter(q => (roomId ? q.room === roomId : q.project === projectId))
     const projects = room ? room.gods : [projectId!]
     const fullIds = guest
@@ -2961,7 +2963,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
       localBefore: before,
     }
   }, [
-    live.message,
+    shownMessages,
     live.quest,
     live.project,
     live.first,

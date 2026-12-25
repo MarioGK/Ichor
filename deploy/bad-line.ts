@@ -57,6 +57,11 @@ try {
   Object.assign(line, { rate: 200_000, delay: 150 })
   t = performance.now(); text = say(); report("a slow line (200 kB/s, 300 ms there and back), a message", await sees(text, t))
 
+  // One's own message, on one's own page. Measured in the page itself, from the tap to the next picture that shows it.
+  await p.eval(`(() => { const t = document.querySelector("textarea"); t.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(t, "My own words"); t.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+  await Bun.sleep(200)
+  report("one's own message on one's own page, on the slow line", await p.eval<number>(`new Promise(done => { const t = performance.now(); new MutationObserver((ms, o) => { if (ms.some(m => [...m.addedNodes].some(n => n.textContent?.includes("My own words")))) { o.disconnect(); done(performance.now() - t) } }).observe(document.body, { childList: true, subtree: true }); document.querySelector('button[aria-label="Send"]').click() })`))
+
   const cut = () => { for (const s of open) s.end(); open.clear() }
   bytes = 0; cut(); text = say(); t = performance.now(); report("the slow line breaks, until everything is right again", await sees(text, t), bytes)
 

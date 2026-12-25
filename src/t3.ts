@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
 import { pickLevel } from "./model-list.ts"
@@ -142,7 +143,8 @@ async function started(s: Server, p: Project, name: string, branch: string, skip
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
-  fits(x.message)
+  const message = groupLine(p, x.title) + x.message
+  fits(message)
   const free = reserve(s.id, x.title)
   try {
     await ready(s, p)
@@ -205,7 +207,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
         const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
-          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, x.message, 120_000)
+          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, message, 120_000)
         const id = read(r.out)?.threadId
         if (typeof id === "string") {
           const d = await show(s, id)
