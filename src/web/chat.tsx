@@ -75,7 +75,7 @@ export function Chat({ project, room, focus }: { project?: Project; room?: Room;
 
   const { messages, openNotes, quests, full, hasHiddenBefore, hasLocalBefore, stream } = useMemo(() => {
     const msgs = live.message.filter(m => roomId ? m.room === roomId : m.project === projectId && !m.room)
-    const open = msgs.filter(m => m.note === "open")
+    const open = msgs.filter(m => m.note === "open" && !m.wake)
     const qs = live.quest.filter(q => roomId ? q.room === roomId : q.project === projectId)
     const questById = new Map(qs.map(q => [q.id, q]))
     const projects = room ? room.gods : [projectId!]

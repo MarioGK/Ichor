@@ -19,7 +19,7 @@ export function Workspace({ p }: { p: Project }) {
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
   const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
   const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
-  const openNotes = live.message.filter(m => m.project === p.id && !m.room && m.note === "open")
+  const openNotes = live.message.filter(m => m.project === p.id && !m.room && m.note === "open" && !m.wake)
   const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
   const addMemory = (e: FormEvent) => {
     e.preventDefault()

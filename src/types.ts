@@ -219,6 +219,8 @@ export type Message = {
   saved?: SavedFile[]
   /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
   done?: TurnDone
+  /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
+  wake?: { quest: string; n: number }
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -299,6 +301,54 @@ export type Cleanup = {
   left: LeftOver[]
 }
 
+export type QuestHelpThen = {
+  text?: string
+  model?: string
+  tier?: "party" | "judge"
+}
+
+export type QuestHelpTried = {
+  n: number
+  do: string
+  text?: string
+  at: number
+}
+
+export type QuestHelp = {
+  state: "looking" | "waiting" | "asked"
+  /** Counts wakes for this quest, never reused. */
+  n: number
+  reasons: { key: string; tries: number }[]
+  total: number
+  mustAsk?: boolean
+  /** Quest number this stuck quest waits for. */
+  after?: number
+  /** Quest id matching `after`, when known. */
+  afterId?: string
+  /** True when waiting on an urgent Ichor fault quest. */
+  forIchor?: boolean
+  /** Timestamp until which this stuck quest waits. */
+  until?: number
+  /** Repair to perform after waiting completes. */
+  then?: QuestHelpThen
+  /** One-word-answerable question when `state` is `"asked"`. */
+  question?: string
+  /** Short log of what the God already tried for this quest. */
+  tried?: QuestHelpTried[]
+}
+
+export type LostTask = {
+  n: number
+  title: string
+  brief: string
+  done_means?: string
+  files?: string[]
+  model?: string
+  reasons: string[]
+  run?: Run
+  check?: Run
+}
+
 export type Quest = {
   id: string
   n: number
@@ -329,6 +379,14 @@ export type Quest = {
   pushed?: number
   /** What was tried before the new plan. */
   replanned?: string
+  /** Failed tasks of the first plan kept in full for the God if the second plan fails too. */
+  lostTasks?: LostTask[]
+  /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
+  help?: QuestHelp
+  /** The God's words for the next Leader when replanning smaller. */
+  advice?: string
+  /** Id of the stuck quest that this urgent Ichor quest was made for. */
+  fault?: string
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string

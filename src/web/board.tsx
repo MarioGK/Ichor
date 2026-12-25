@@ -22,7 +22,7 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
   const projectId = project?.id
   const notes = useMemo(
     () => live.message
-      .filter(m => m.from === "you" && m.note === "open" && (roomId ? m.room === roomId : m.project === projectId))
+      .filter(m => m.from === "you" && m.note === "open" && !m.wake && (roomId ? m.room === roomId : m.project === projectId))
       .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
     [live.message, roomId, projectId],
   )

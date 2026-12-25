@@ -353,6 +353,7 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
     if (!q) return
     const isDelivered = kind === "delivered" || raw.state === "delivered"
     if (!isDelivered && raw.state !== "asking" && raw.state !== "push?" && raw.state !== "stuck") return
+    if (!isDelivered && raw.state === "stuck" && (raw.help?.state === "looking" || raw.help?.state === "waiting")) return
     const proj = get("project", raw.project)
     const qTasks = me.owner ? all("task").filter(t => t.quest === raw.id) : []
     const titleOf = me.owner
@@ -379,7 +380,7 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
     return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me), ...(icon && { icon }), kind }, urgency: kind === "delivered" ? "normal" : "high" }
   }
   const raw = get("message", data.id)
-  if (!raw || isOwnMessage(me, raw)) return
+  if (!raw || raw.wake || isOwnMessage(me, raw)) return
   if (raw.room) {
     const rawRoom = get("room", raw.room)
     if (!rawRoom || rawRoom.archived || !isMember(me, rawRoom)) return
@@ -417,6 +418,7 @@ export function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payloa
 // --- Store listener ---
 
 const questStates = new Map<string, QuestState>()
+const questHelpStates = new Map<string, NonNullable<Quest["help"]>["state"] | undefined>()
 const seenMessages = new Set<string>()
 
 function enqueue(d: DeviceRow, tag: string, data: QueueData, kind: PushKind, prefs: PushPrefs, now = Date.now()) {
@@ -426,10 +428,15 @@ function enqueue(d: DeviceRow, tag: string, data: QueueData, kind: PushKind, pre
 
 function onQuest(q: Quest) {
   const prev = questStates.get(q.id)
+  const prevHelp = questHelpStates.get(q.id)
   questStates.set(q.id, q.state)
-  if (prev === q.state || get("project", q.project)?.archived) return
+  questHelpStates.set(q.id, q.help?.state)
+  const helpAsked = q.state === "stuck" && q.help?.state === "asked" && prevHelp !== "asked"
+  if ((prev === q.state && !helpAsked) || get("project", q.project)?.archived) return
   // Ignore old quests that arrive on a reconnect to TerraScale without a prior state.
   if (prev === undefined && Date.now() - (q.ended ?? q.at) > OLD_MESSAGE_MS) return
+  if (q.state === "stuck" && (q.help?.state === "looking" || q.help?.state === "waiting")) return
+  if (q.state === "stuck" && q.help?.state === "asked" && get("message", `fix-${q.id}-${q.help.n}`)) return
   const kind: PushKind | undefined =
     q.state === "asking" || q.state === "push?" ? "waits"
       : q.state === "stuck" ? "stuck"
@@ -448,6 +455,7 @@ function onQuest(q: Quest) {
 }
 
 function onMessage(m: Message) {
+  if (m.wake) return
   if (seenMessages.has(m.id)) return
   seenMessages.add(m.id)
   if (Date.now() - m.at > OLD_MESSAGE_MS) return
@@ -457,6 +465,7 @@ function onMessage(m: Message) {
   const called = room ? calledUsers(room, m.text) : undefined
   if (!asks && (!called || !called.size)) return
   const data: QueueData = { ref: "message", id: m.id }
+  const isFixAsk = !m.room && !!m.quest && m.id.startsWith("fix-") && asks
   for (const d of qAllDevices.all()) {
     const me = live(d.session)
     if (!me || me.id !== d.user || isOwnMessage(me, m)) continue
@@ -467,6 +476,9 @@ function onMessage(m: Message) {
       // One notification per message per device; called goes before asks.
       if (called && isCalled(me, called) && prefs.called) enqueue(d, `call-${m.room}`, data, "called", prefs)
       else if (asks && prefs.asks) enqueue(d, `chat-${m.room}`, data, "asks", prefs)
+    } else if (me.owner && isFixAsk && (prefs.asks || prefs.stuck)) {
+      // Share the quest tag so asking about a stuck quest always yields one notification, never two.
+      enqueue(d, `quest-${m.quest}`, data, prefs.asks ? "asks" : "stuck", prefs)
     } else if (me.owner && asks && prefs.asks) {
       enqueue(d, `chat-${m.project}`, data, "asks", prefs)
     }
@@ -475,7 +487,7 @@ function onMessage(m: Message) {
 
 function onChange(c: Change) {
   if ("gone" in c) {
-    if (c.kind === "quest") questStates.delete(c.gone)
+    if (c.kind === "quest") { questStates.delete(c.gone); questHelpStates.delete(c.gone) }
     else if (c.kind === "message") seenMessages.delete(c.gone)
     return
   }
@@ -551,8 +563,12 @@ export async function start(loop = true) {
   await loadKeys()
   if (!unlisten) {
     questStates.clear()
+    questHelpStates.clear()
     seenMessages.clear()
-    for (const q of all("quest")) questStates.set(q.id, q.state)
+    for (const q of all("quest")) {
+      questStates.set(q.id, q.state)
+      questHelpStates.set(q.id, q.help?.state)
+    }
     for (const m of all("message")) seenMessages.add(m.id)
     unlisten = listen(onChange)
   }

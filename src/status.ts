@@ -113,10 +113,10 @@ const isStuckCause = (x: unknown): x is StuckCause =>
   x === "plans" || x === "rounds" || x === "merge" || x === "send" || x === "live" || x === "answer" || x === "error"
 
 /** Whether this quest currently needs the owner's attention (matches ui.tsx needs() and push.ts badgeOf). */
-export function needsYou(q: Pick<Quest, "state" | "wants">): boolean {
+export function needsYou(q: Pick<Quest, "state" | "wants" | "help">): boolean {
   return q.state === "asking"
     || q.state === "push?"
-    || q.state === "stuck"
+    || (q.state === "stuck" && (!q.help || q.help.state === "asked"))
     || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
 }
 
@@ -713,14 +713,52 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     group: "done",
   }),
 
-  stuck: q => ({
-    now: stuckNow[inferStuckCause(q)],
-    next: "It stays halted until you try again or stop it.",
-    you: "Open the quest to see what failed, then press Try again.",
-    needs: true,
-    group: "you",
-    act: { what: "again", label: "Try again" },
-  }),
+  stuck: (q, _qTasks, opts) => {
+    if (q.help?.state === "looking") {
+      return {
+        now: "This got stuck and the God is looking into it.",
+        next: "The God will repair it or ask you.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    }
+    if (q.help?.state === "waiting") {
+      const nowText = q.help.after !== undefined
+        ? `Waits for quest ${q.help.after}, then goes on by itself.`
+        : q.help.until !== undefined
+          ? (() => {
+              const mins = Math.max(1, Math.ceil((q.help.until - (opts.now ?? Date.now())) / 60_000))
+              return `Waits ${mins} ${mins === 1 ? "minute" : "minutes"}, then goes on by itself.`
+            })()
+          : "Waits a moment, then goes on by itself."
+      return {
+        now: clip(nowText, MAX_SENTENCE),
+        next: "Then it goes on by itself.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "wait",
+      }
+    }
+    if (q.help?.state === "asked") {
+      return {
+        now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
+        next: "It waits for your answer before going on.",
+        you: "Answer in chat or open the quest to try again.",
+        needs: true,
+        group: "you",
+        act: { what: "again", label: "Try again" },
+      }
+    }
+    return {
+      now: stuckNow[inferStuckCause(q)],
+      next: "It stays halted until you try again or stop it.",
+      you: "Open the quest to see what failed, then press Try again.",
+      needs: true,
+      group: "you",
+      act: { what: "again", label: "Try again" },
+    }
+  },
 
   paused: q => ({
     now: q.before ? pausedBeforeNow[q.before] : "This quest is paused.",
@@ -797,12 +835,14 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped") return "Model choice"
   if (!opts?.guest && (q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) return "Waiting"
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
+  if (!opts?.guest && q.state === "stuck" && q.help?.state === "looking") return "Looking"
+  if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
   return stateBadges[q.state]
 }
 
