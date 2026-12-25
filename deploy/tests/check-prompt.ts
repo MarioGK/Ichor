@@ -5,6 +5,7 @@
  * for missing pictures, and that leader/replan instruct Leaders on Done means and proof.
  */
 import * as prompts from "../../src/prompts.ts"
+import { Q36_REFUSAL } from "../fixtures/follow.ts"
 import type { Project, Quest, Task } from "../../src/types.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -85,6 +86,9 @@ for (const [label, task] of [["builder", builderTask], ["repair", repairTask]] a
   need(/pictures/i.test(out) && /builder's server/i.test(out) && /never fail/i.test(out), `${label} check prompt must never fail for missing pictures on this machine`)
   need(out.includes("git diff origin/ichor/q22...HEAD"), `${label} check prompt must compare diff with quest branch`)
   need(out.includes('"passed":true'), `${label} check prompt must keep JSON shape`)
+  need(out.includes('"notes":'), `${label} check prompt must include "notes" in JSON shape`)
+  need(/follow/i.test(out) && /lock files/i.test(out) && /change nothing else/i.test(out), `${label} check prompt must allow files that had to follow as notes`)
+  need(/nothing to do with the task/i.test(out) && /loosened/i.test(out) && /still a fault/i.test(out), `${label} check prompt must still fail unrelated changes and loosened tests`)
   if (label === "repair") {
     need(out.includes("Files:") && out.includes("- shared.txt"), "repair check prompt must include repair files")
   }
@@ -109,7 +113,27 @@ for (const [label, text] of [["leader", leaderPrompt], ["replan", replanPrompt]]
   need(/never from a picture/i.test(line) && /server/i.test(line) && /long trial/i.test(line), `${label} done_means rule must forbid picture, server and long trial`)
   const proofLine = text.split("\n").find(l => l.startsWith('"proof":'))
   need(proofLine && /fresh checkout/i.test(proofLine) && /before:true/i.test(proofLine), `${label} prompt must explain proof rules`)
+  need(/never forbid/i.test(text) && /follow the change/i.test(text) && /lock files/i.test(text), `${label} prompt must forbid blocking follow-up files in brief/done_means`)
+  need(text.includes('{"waits":[N]}') && /origin\/ichor\/qN/.test(text), `${label} prompt must allow answering {"waits":[N]} for files only in another open quest`)
 }
+
+// Judge prompt: allows files that had to follow and shows task notes beside Done means.
+const notedTask: Task = {
+  ...builderTask,
+  notes: ["deploy/push.ts: added pdfjs-dist to dependency list", "deploy/tests/kinds.ts: updated count from 7 to 8"],
+}
+const judgeWithNotes = prompts.judge(project, quest, { tasks: [notedTask, repairTask], files: "" })
+need(/had to follow the change/i.test(judgeWithNotes) && /loosened/i.test(judgeWithNotes) && /unrelated/i.test(judgeWithNotes),
+  "judge prompt must allow follow-up files unless loosened or unrelated")
+need(judgeWithNotes.includes(`${notedTask.done_means} (Notes: deploy/push.ts: added pdfjs-dist to dependency list; deploy/tests/kinds.ts: updated count from 7 to 8)`),
+  `judge prompt must show task notes beside Done means:\n${judgeWithNotes}`)
+need(!judgeWithNotes.includes(`${repairTask.done_means} (Notes:`), "judge prompt must omit Notes suffix when task has no notes")
+
+// Fixture holds quest 36's refusal word for word.
+need(
+  Q36_REFUSAL === "deploy/push.ts and deploy/tests/kinds.ts are modified although the brief allows changes only to package.json and bun.lock among existing files; kinds.ts also loosens an exact count check from === 7 to >= 7 (diff line: need(manifest.length >= 7, ...)).",
+  "Q36_REFUSAL fixture must match quest 36's refusal word for word",
+)
 
 // A task that joins a quest with what went live is judged by what still happens, not by lines that are gone (quest 51, measured with Haiku on 25 December).
 {
