@@ -325,34 +325,61 @@ try {
   await clickWelcomeAdd()
   await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/lantern-web"`, "reopened after backdrop click")
 
-  // Closing while looking at a slow repo and reopening must NOT stay stuck on "Looking at repository…"
-  await setInput(".add-input", "owner/slow-ok")
-  await pressKey("Enter", "Enter", 13)
-  await waitFor(`document.querySelector(".add-card-looking") && document.querySelector(".add-submit")?.disabled`, "slow-ok entered looking state")
-  await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed while looking at slow-ok")
-  await clickWelcomeAdd()
-  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/slow-ok"`, "reopened after closing mid-look")
-  await waitFor(`Boolean(document.querySelector(".add-card-found")) && !document.querySelector(".add-submit")?.disabled`, "reopened slow-ok finishes looking and enables Add", 4_000)
+  const failures: string[] = []
+  const runStep = async (name: string, fn: () => Promise<void>, recover?: () => Promise<void>) => {
+    try {
+      await fn()
+      console.log(`PASS ${name}`)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      failures.push(`${name}: ${msg}`)
+      console.log(`FAIL ${name}: ${msg}`)
+    } finally {
+      if (recover) await recover()
+    }
+  }
+  const ensureWelcomeSheetOpen = async () => {
+    const isSheetOpen = await evalPage<boolean>(`Boolean(document.querySelector(".gk-sheet[role=dialog]"))`)
+    if (!isSheetOpen) {
+      await clickWelcomeAdd()
+      await waitFor(`document.querySelector(".gk-sheet[role=dialog]")`, "sheet reopened for next step")
+    }
+  }
 
-  // Closing after found while /add/see (logo & file count) is still in flight, then reopening, asks /add/see again and shows both
-  await setInput(".add-input", "owner/slow-see")
-  await pressKey("Enter", "Enter", 13)
-  await waitFor(`document.querySelector(".add-card-found") && document.querySelector(".add-card-found")?.textContent?.includes("slow-see")`, "slow-see reached found state")
-  const beforeClose = await evalPage<{ hasFiles: boolean; hasLogo: boolean }>(`({
-    hasFiles: Boolean(document.querySelector(".add-facts")?.textContent?.includes("file")),
-    hasLogo: Boolean(document.querySelector(".add-logo-slot img")),
-  })`)
-  need(!beforeClose.hasFiles && !beforeClose.hasLogo, `Expected /add/see to still be in flight before close, got ${JSON.stringify(beforeClose)}`)
-  await pressKey("Escape", "Escape", 27)
-  await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed while /add/see was in flight")
-  const reqsBeforeReopen = addRequests.length
-  await clickWelcomeAdd()
-  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/slow-see" && Boolean(document.querySelector(".add-card-found"))`, "reopened with slow-see still found")
-  await waitFor(`Boolean(document.querySelector(".add-facts")?.textContent?.includes("3 files")) && Boolean(document.querySelector(".add-logo-slot img")?.src?.startsWith("data:image/svg+xml"))`, "file count and logo appeared after reopening", 4_000)
-  const afterReopen = addRequests.slice(reqsBeforeReopen)
-  need(afterReopen.some(u => u.endsWith("/add/see")), `Expected /add/see on reopen, saw: ${JSON.stringify(afterReopen)}`)
-  need(!afterReopen.some(u => u.endsWith("/add/look")), `Reopen after found must ask only /add/see (not /add/look), saw: ${JSON.stringify(afterReopen)}`)
+  // Step A: Closing while looking at a slow repo and reopening must NOT stay stuck on "Looking at repository…"
+  await runStep("closed while looking", async () => {
+    await ensureWelcomeSheetOpen()
+    await setInput(".add-input", "owner/slow-ok")
+    await pressKey("Enter", "Enter", 13)
+    await waitFor(`document.querySelector(".add-card-looking") && document.querySelector(".add-submit")?.disabled`, "slow-ok entered looking state")
+    await pressKey("Escape", "Escape", 27)
+    await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed while looking at slow-ok")
+    await clickWelcomeAdd()
+    await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/slow-ok"`, "reopened after closing mid-look")
+    await waitFor(`Boolean(document.querySelector(".add-card-found")) && !document.querySelector(".add-submit")?.disabled`, "reopened slow-ok finishes looking and enables Add", 4_000)
+  }, ensureWelcomeSheetOpen)
+
+  // Step B: Closing after 'found' while /add/see (logo & file count) is still in flight, then reopening, must ask /add/see again and show logo + file count
+  await runStep("logo after opening again", async () => {
+    await ensureWelcomeSheetOpen()
+    await setInput(".add-input", "owner/slow-see")
+    await pressKey("Enter", "Enter", 13)
+    await waitFor(`document.querySelector(".add-card-found") && document.querySelector(".add-card-found")?.textContent?.includes("slow-see")`, "slow-see reached found state")
+    const beforeClose = await evalPage<{ hasFiles: boolean; hasLogo: boolean }>(`({
+      hasFiles: Boolean(document.querySelector(".add-facts")?.textContent?.includes("file")),
+      hasLogo: Boolean(document.querySelector(".add-logo-slot img")),
+    })`)
+    need(!beforeClose.hasFiles && !beforeClose.hasLogo, `Expected /add/see to still be in flight before close, got ${JSON.stringify(beforeClose)}`)
+    await pressKey("Escape", "Escape", 27)
+    await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed while /add/see was in flight")
+    const reqsBeforeReopen = addRequests.length
+    await clickWelcomeAdd()
+    await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".add-input")?.value === "owner/slow-see" && Boolean(document.querySelector(".add-card-found"))`, "reopened with slow-see still found")
+    await waitFor(`Boolean(document.querySelector(".add-facts")?.textContent?.includes("3 files")) && Boolean(document.querySelector(".add-logo-slot img")?.src?.startsWith("data:image/svg+xml"))`, "file count and logo appeared after reopening", 4_000)
+    const afterReopen = addRequests.slice(reqsBeforeReopen)
+    need(afterReopen.some(u => u.endsWith("/add/see")), `Expected /add/see on reopen, saw: ${JSON.stringify(afterReopen)}`)
+    need(!afterReopen.some(u => u.endsWith("/add/look")), `Reopen after found must ask only /add/see (not /add/look), saw: ${JSON.stringify(afterReopen)}`)
+  }, ensureWelcomeSheetOpen)
 
   // --- 4. Four kinds WITHOUT a key: empty + Look again recovery, private without access, wrong, secret in URL, public ---
   await setInput(".add-input", "owner/blank-repo")
@@ -433,86 +460,90 @@ try {
     await setViewport(1440, 900, false, "dark")
   }
 
-  // --- 5. First wishes: double-tapping same spot on phone (150-390ms apart) sends 1 wish; remaining wishes work after ~1s; keyboard focus kept; survives reload ---
+  // --- 5. First wishes: double-tapping the same spot on phone sends ONLY ONE wish, remaining wishes work after 1s pause, focus is not lost ---
   const firstWishText = await evalPage<string>(`document.querySelector(".wish-btn .wish-text")?.textContent?.trim() || ""`)
   need(firstWishText.length > 10, `Expected real wish text, got ${JSON.stringify(firstWishText)}`)
+  await runStep("double tap on the same spot at 390 px", async () => {
+    await setViewport(390, 844, true, "dark")
+    await Bun.sleep(100)
+    const tapPoint = await evalPage<{ x: number; y: number; topBefore: number }>(`(() => {
+      const b = document.querySelector(".wish-btn");
+      const r = b.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), topBefore: r.top };
+    })()`)
+    const tapAt = async (x: number, y: number) => {
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: 10, radiusY: 10, force: 1, id: 1 }] })
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    }
+    await tapAt(tapPoint.x, tapPoint.y)
+    await waitFor(`document.querySelectorAll('.gchat-msg[data-from="me"]').length === 1`, "first wish sent on phone tap")
+    // Wait ~220ms (same range as a phone double-tap after the sent message shifts the wish list up) and tap the exact same spot again!
+    await Bun.sleep(220)
+    const shiftInfo = await evalPage<{ movedPx: number; hitText: string }>(`(() => {
+      const b0 = document.querySelector(".wish-btn");
+      const el = document.elementFromPoint(${tapPoint.x}, ${tapPoint.y})?.closest(".wish-btn");
+      return {
+        movedPx: Math.round(${tapPoint.topBefore} - b0.getBoundingClientRect().top),
+        hitText: el?.querySelector(".wish-text")?.textContent?.trim() || "",
+      };
+    })()`)
+    need(shiftInfo.movedPx > 20, `Expected sent message to shift wishes up on phone, moved only ${shiftInfo.movedPx}px`)
+    await tapAt(tapPoint.x, tapPoint.y)
+    await Bun.sleep(250)
+    const sentCountAfterDoubleTap = await evalPage<number>(`document.querySelectorAll('.gchat-msg[data-from="me"]').length`)
+    need(sentCountAfterDoubleTap === 1, `Double tap at same phone spot must send 1 wish (shifted ${shiftInfo.movedPx}px, spot now over ${JSON.stringify(shiftInfo.hitText)}), got ${sentCountAfterDoubleTap} messages`)
 
-  await setViewport(390, 844, true, "dark")
-  await Bun.sleep(100)
-  const tapPoint = await evalPage<{ x: number; y: number; topBefore: number }>(`(() => {
-    const b = document.querySelector(".wish-btn");
-    const r = b.getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), topBefore: r.top };
-  })()`)
-  const tapAt = async (x: number, y: number) => {
-    await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: 10, radiusY: 10, force: 1, id: 1 }] })
-    await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-  }
-  await tapAt(tapPoint.x, tapPoint.y)
-  await waitFor(`document.querySelectorAll('.gchat-msg[data-from="me"]').length === 1`, "first wish sent on phone tap")
-  await Bun.sleep(220)
-  const shiftInfo = await evalPage<{ movedPx: number; hitText: string }>(`(() => {
-    const b0 = document.querySelector(".wish-btn");
-    const el = document.elementFromPoint(${tapPoint.x}, ${tapPoint.y})?.closest(".wish-btn");
-    return {
-      movedPx: Math.round(${tapPoint.topBefore} - b0.getBoundingClientRect().top),
-      hitText: el?.querySelector(".wish-text")?.textContent?.trim() || "",
-    };
-  })()`)
-  need(shiftInfo.movedPx > 20, `Expected sent message to shift wishes up on phone, moved only ${shiftInfo.movedPx}px`)
-  await tapAt(tapPoint.x, tapPoint.y)
-  await Bun.sleep(250)
-  const sentCountAfterDoubleTap = await evalPage<number>(`document.querySelectorAll('.gchat-msg[data-from="me"]').length`)
-  need(sentCountAfterDoubleTap === 1, `Double tap at same phone spot must send 1 wish (shifted ${shiftInfo.movedPx}px, spot now over ${JSON.stringify(shiftInfo.hitText)}), got ${sentCountAfterDoubleTap} messages`)
+    // After the 1s pause ends, the sent wish stays 'Sent' and remaining wishes can be tapped again.
+    await waitFor(`(() => {
+      const bs = [...document.querySelectorAll(".wish-btn")];
+      return Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent"))
+        && bs.slice(1).every(b => !b.disabled && b.getAttribute("aria-disabled") !== "true");
+    })()`, "remaining wishes unblocked after 1s pause while first stays Sent", 2_500)
 
-  // After the 1s pause ends, first stays Sent and remaining wishes can be tapped again.
-  await waitFor(`(() => {
-    const bs = [...document.querySelectorAll(".wish-btn")];
-    return Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent"))
-      && bs.slice(1).every(b => !b.disabled && b.getAttribute("aria-disabled") !== "true");
-  })()`, "remaining wishes unblocked after 1s pause while first stays Sent", 2_500)
+    // Activate second wish via keyboard and verify focus is NOT lost to document.body while wishes are blocked during the 1s pause.
+    await evalPage(`document.querySelectorAll(".wish-btn")[1].focus()`)
+    await pressKey("Enter", "Enter", 13)
+    await waitFor(`document.querySelectorAll('.gchat-msg[data-from="me"]').length === 2`, "second wish sent via keyboard after 1s pause")
+    const duringPause = await evalPage<{ activeTag: string; activeInWishes: boolean; thirdBlocked: boolean; firstSent: boolean; secondSent: boolean }>(`(() => {
+      const bs = [...document.querySelectorAll(".wish-btn")];
+      const ae = document.activeElement;
+      return {
+        activeTag: ae ? ae.tagName : "",
+        activeInWishes: Boolean(ae && ae.closest && ae.closest(".first-wishes")),
+        thirdBlocked: Boolean(bs[2]?.disabled || bs[2]?.getAttribute("aria-disabled") === "true"),
+        firstSent: Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent")),
+        secondSent: Boolean(bs[1]?.disabled && bs[1]?.textContent?.includes("Sent")),
+      };
+    })()`)
+    need(duringPause.activeInWishes && duringPause.activeTag !== "BODY", `Keyboard focus must not be lost to top of page while wishes are blocked, got ${JSON.stringify(duringPause)}`)
+    need(duringPause.thirdBlocked && duringPause.firstSent && duringPause.secondSent, `Expected sent wishes to stay Sent and third blocked during pause: ${JSON.stringify(duringPause)}`)
 
-  // Activate second wish via keyboard and verify focus stays inside .first-wishes during pause.
-  await evalPage(`document.querySelectorAll(".wish-btn")[1].focus()`)
-  await pressKey("Enter", "Enter", 13)
-  await waitFor(`document.querySelectorAll('.gchat-msg[data-from="me"]').length === 2`, "second wish sent via keyboard after 1s pause")
-  const duringPause = await evalPage<{ activeTag: string; activeInWishes: boolean; thirdBlocked: boolean; firstSent: boolean; secondSent: boolean }>(`(() => {
-    const bs = [...document.querySelectorAll(".wish-btn")];
-    const ae = document.activeElement;
-    return {
-      activeTag: ae ? ae.tagName : "",
-      activeInWishes: Boolean(ae && ae.closest && ae.closest(".first-wishes")),
-      thirdBlocked: Boolean(bs[2]?.disabled || bs[2]?.getAttribute("aria-disabled") === "true"),
-      firstSent: Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent")),
-      secondSent: Boolean(bs[1]?.disabled && bs[1]?.textContent?.includes("Sent")),
-    };
-  })()`)
-  need(duringPause.activeInWishes && duringPause.activeTag !== "BODY", `Keyboard focus must not be lost while wishes are paused, got ${JSON.stringify(duringPause)}`)
-  need(duringPause.thirdBlocked && duringPause.firstSent && duringPause.secondSent, `Expected sent wishes to stay Sent and third blocked during pause: ${JSON.stringify(duringPause)}`)
+    // Pressing Enter on the focused blocked wish during the pause must not send a third message and must keep focus.
+    await pressKey("Enter", "Enter", 13)
+    await Bun.sleep(150)
+    const afterBlockedEnter = await evalPage<{ count: number; activeInWishes: boolean }>(`({
+      count: document.querySelectorAll('.gchat-msg[data-from="me"]').length,
+      activeInWishes: Boolean(document.activeElement?.closest?.(".first-wishes")),
+    })`)
+    need(afterBlockedEnter.count === 2 && afterBlockedEnter.activeInWishes, `Blocked Enter during pause must not send or lose focus: ${JSON.stringify(afterBlockedEnter)}`)
 
-  await pressKey("Enter", "Enter", 13)
-  await Bun.sleep(150)
-  const afterBlockedEnter = await evalPage<{ count: number; activeInWishes: boolean }>(`({
-    count: document.querySelectorAll('.gchat-msg[data-from="me"]').length,
-    activeInWishes: Boolean(document.activeElement?.closest?.(".first-wishes")),
-  })`)
-  need(afterBlockedEnter.count === 2 && afterBlockedEnter.activeInWishes, `Blocked Enter during pause must not send or lose focus: ${JSON.stringify(afterBlockedEnter)}`)
-
-  await waitFor(`(() => {
-    const bs = [...document.querySelectorAll(".wish-btn")];
-    return Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent"))
-      && Boolean(bs[1]?.disabled && bs[1]?.textContent?.includes("Sent"))
-      && !bs[2]?.disabled && bs[2]?.getAttribute("aria-disabled") !== "true";
-  })()`, "third wish unblocked after second 1s pause", 2_500)
-
-  await setViewport(1440, 900, false, "dark")
-  await Bun.sleep(80)
+    // After the second 1s pause ends, third wish is unblocked again and sent wishes remain Sent.
+    await waitFor(`(() => {
+      const bs = [...document.querySelectorAll(".wish-btn")];
+      return Boolean(bs[0]?.disabled && bs[0]?.textContent?.includes("Sent"))
+        && Boolean(bs[1]?.disabled && bs[1]?.textContent?.includes("Sent"))
+        && !bs[2]?.disabled && bs[2]?.getAttribute("aria-disabled") !== "true";
+    })()`, "third wish unblocked after second 1s pause", 2_500)
+  }, async () => {
+    await setViewport(1440, 900, false, "dark")
+    await Bun.sleep(100)
+  })
 
   // Reload and confirm sent wishes stay Sent + disabled (state comes from messages)
   const sentBeforeReload = await evalPage<number>(`document.querySelectorAll('.gchat-msg[data-from="me"]').length`)
-  need(sentBeforeReload === 2, `Expected 2 sent wishes before reload, got ${sentBeforeReload}`)
+  need(sentBeforeReload >= 1, `Expected at least 1 sent wish before reload, got ${sentBeforeReload}`)
   await cdp("Page.reload")
-  await waitFor(`document.querySelectorAll(".wish-btn").length === 3 && document.querySelectorAll('.gchat-msg[data-from="me"]').length === 2`, "reloaded chat with hello + sent messages")
+  await waitFor(`document.querySelectorAll(".wish-btn").length === 3 && document.querySelectorAll('.gchat-msg[data-from="me"]').length === ${sentBeforeReload}`, "reloaded chat with hello + sent messages")
   const wishAfterReload = await evalPage<{ disabled: boolean; sent: boolean }>(`(() => {
     const b = document.querySelector(".wish-btn");
     return { disabled: Boolean(b?.disabled), sent: b?.textContent?.includes("Sent") || false };
@@ -759,6 +790,9 @@ try {
   }
 
   ws.close()
+  if (failures.length) {
+    throw new Error(`${failures.length} check(s) failed:\n- ${failures.join("\n- ")}`)
+  }
   console.log("All add-page browser checks passed (empty/menu/search/#settings/add open, 4 repo kinds with & without key, 50-row cap + filter + keyboard, Escape/Back/backdrop close keeping draft & hash, Ctrl+K guard, slow/offline Add, hello + 3 wishes 1-tap dedup across reload, zero key leaks, 360/390/1440px dark & light).")
 } finally {
   await cleanup()

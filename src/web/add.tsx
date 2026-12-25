@@ -305,8 +305,8 @@ export function AddWorkspace() {
   const seeAbortRef = useRef<AbortController | undefined>(undefined)
   const reposAbortRef = useRef<AbortController | undefined>(undefined)
   const lookSeqRef = useRef(0)
+  const seeSeqRef = useRef(0)
   const lastLookNowRef = useRef(0)
-  const seeCompletedForRef = useRef<string | undefined>(undefined)
 
   const [reposState, setReposState] = useState<{ loading: boolean; data?: ReposReply; error?: string }>({ loading: false })
   const [lookState, setLookState] = useState<LookState>({ kind: "idle" })
@@ -370,11 +370,13 @@ export function AddWorkspace() {
     }
   }, [])
 
-  const runSee = useCallback((url: string, branch: string, seq: number) => {
+  // Fetch logo & file count via POST /add/see, ignoring late answers from older requests.
+  const runSee = useCallback((url: string, branch: string) => {
     seeAbortRef.current?.abort()
+    const seeSeq = ++seeSeqRef.current
+    const lookSeq = lookSeqRef.current
     const seeAc = new AbortController()
     seeAbortRef.current = seeAc
-    const key = `${url}\0${branch}`
     fetch("/add/see", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -382,10 +384,9 @@ export function AddWorkspace() {
       signal: seeAc.signal,
     })
       .then(async r => {
-        if (!r.ok || seq !== lookSeqRef.current || seeAc.signal.aborted) return
+        if (!r.ok || seeSeq !== seeSeqRef.current || lookSeq !== lookSeqRef.current || seeAc.signal.aborted) return
         const see = await r.json().catch(() => null) as SeeReply | null
-        if (!see || seq !== lookSeqRef.current || seeAc.signal.aborted) return
-        seeCompletedForRef.current = key
+        if (!see || seeSeq !== seeSeqRef.current || lookSeq !== lookSeqRef.current || seeAc.signal.aborted) return
         setSeeData(see)
       })
       .catch(() => {})
@@ -397,7 +398,7 @@ export function AddWorkspace() {
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
     seeAbortRef.current?.abort()
-    seeCompletedForRef.current = undefined
+    seeSeqRef.current++
     setAddError("")
     if (!query) {
       lookSeqRef.current++
@@ -438,7 +439,7 @@ export function AddWorkspace() {
       if (!draft.branchTouched && body.branch) setDraft({ branch: body.branch })
 
       if (!body.there && body.url) {
-        runSee(body.url, body.branch ?? "main", seq)
+        runSee(body.url, body.branch ?? "main")
       }
     } catch (e) {
       if ((e as Error)?.name === "AbortError" || seq !== lookSeqRef.current) return
@@ -454,6 +455,7 @@ export function AddWorkspace() {
       seeAbortRef.current?.abort()
       reposAbortRef.current?.abort()
       lookSeqRef.current++
+      seeSeqRef.current++
       setLookState(prev => (prev.kind === "looking" ? { kind: "idle" } : prev))
       return
     }
@@ -465,13 +467,9 @@ export function AddWorkspace() {
     lastLookNowRef.current = lookNowSeq
     if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.kind === "looking" || lookState.query !== trimmed)))) {
       void runLook(trimmed)
-    } else if (trimmed && lookState.kind === "found" && lookState.query === trimmed && !lookState.look.there && lookState.look.url) {
-      const branch = lookState.look.branch ?? "main"
-      if (seeCompletedForRef.current !== `${lookState.look.url}\0${branch}`) {
-        runSee(lookState.look.url, branch, lookSeqRef.current)
-      }
+    } else if (trimmed && lookState.kind === "found" && lookState.query === trimmed && !seeData && !lookState.look.there && lookState.look.url) {
+      runSee(lookState.look.url, lookState.look.branch ?? "main")
     } else if (!trimmed) {
-      seeCompletedForRef.current = undefined
       setLookState({ kind: "idle" })
       setSeeData(undefined)
     }
@@ -546,8 +544,8 @@ export function AddWorkspace() {
     if (!trimmed) {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
-      seeCompletedForRef.current = undefined
       lookSeqRef.current++
+      seeSeqRef.current++
       setLookState({ kind: "idle" })
       setSeeData(undefined)
       pastedRef.current = false
@@ -563,8 +561,8 @@ export function AddWorkspace() {
     } else if (lookState.kind !== "idle") {
       lookAbortRef.current?.abort()
       seeAbortRef.current?.abort()
-      seeCompletedForRef.current = undefined
       lookSeqRef.current++
+      seeSeqRef.current++
       setLookState({ kind: "idle" })
       setSeeData(undefined)
     }
@@ -657,7 +655,6 @@ export function AddWorkspace() {
         return
       }
       clearDraft()
-      seeCompletedForRef.current = undefined
       setLookState({ kind: "idle" })
       setSeeData(undefined)
       setAdding(false)
@@ -672,7 +669,6 @@ export function AddWorkspace() {
 
   const openExisting = (id: string) => {
     clearDraft()
-    seeCompletedForRef.current = undefined
     setLookState({ kind: "idle" })
     setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
@@ -685,7 +681,6 @@ export function AddWorkspace() {
       return
     }
     clearDraft()
-    seeCompletedForRef.current = undefined
     setLookState({ kind: "idle" })
     setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
@@ -1017,8 +1012,8 @@ export function FirstWishes({
   sentTexts?: ReadonlySet<string>
 }) {
   const outbox = useOutbox()
-  const groupRef = useRef<HTMLDivElement>(null)
   const tappedRef = useRef(new Set<string>())
+  const btnRefs = useRef<(HTMLButtonElement | null)[]>([])
   const cooldownUntilRef = useRef(0)
   const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [cooling, setCooling] = useState(false)
@@ -1033,7 +1028,9 @@ export function FirstWishes({
     return s
   }, [outbox, chat, person])
 
-  const sendWish = (wish: string, idx: number, btn?: HTMLButtonElement | null) => {
+  const shown = wishes.slice(0, 3)
+
+  const sendWish = (wish: string, index: number) => {
     const key = wish.trim()
     if (!key) return
     const now = Date.now()
@@ -1046,30 +1043,41 @@ export function FirstWishes({
       notice(res.note)
       return
     }
-    if (btn && document.activeElement === btn && groupRef.current) {
-      const buttons = [...groupRef.current.querySelectorAll<HTMLButtonElement>(".wish-btn")]
-      const next = buttons.find((b, bi) => bi > idx && !b.disabled && !b.hasAttribute("data-sent"))
-        ?? buttons.find((b, bi) => bi !== idx && !b.disabled && !b.hasAttribute("data-sent"))
-      next?.focus({ preventScroll: true })
+    if (document.activeElement === btnRefs.current[index]) {
+      for (let step = 1; step < shown.length; step++) {
+        const j = (index + step) % shown.length
+        const nextKey = shown[j]!.trim()
+        if (!nextKey || sentTexts?.has(nextKey) || queuedTexts.has(nextKey) || tappedRef.current.has(nextKey)) continue
+        const nextBtn = btnRefs.current[j]
+        if (nextBtn && !nextBtn.disabled) {
+          nextBtn.focus({ preventScroll: true })
+          break
+        }
+      }
     }
     cooldownUntilRef.current = now + WISH_COOLDOWN_MS
     setCooling(true)
     clearTimeout(cooldownTimerRef.current)
-    cooldownTimerRef.current = setTimeout(() => setCooling(false), WISH_COOLDOWN_MS)
+    cooldownTimerRef.current = setTimeout(() => {
+      cooldownUntilRef.current = 0
+      setCooling(false)
+    }, WISH_COOLDOWN_MS)
   }
 
-  return <div ref={groupRef} className="first-wishes" role="group" aria-label="First wishes">
-    {wishes.slice(0, 3).map((wish, i) => {
+  return <div className="first-wishes" role="group" aria-label="First wishes">
+    {shown.map((wish, i) => {
       const key = wish.trim()
       const sent = Boolean(sentTexts?.has(key) || queuedTexts.has(key))
+      const paused = !sent && cooling
       return <button
+        ref={el => { btnRefs.current[i] = el }}
         key={`${i}:${key}`}
         type="button"
         className="wish-btn"
         disabled={sent}
-        aria-disabled={!sent && cooling ? true : undefined}
+        aria-disabled={paused || undefined}
         data-sent={sent || undefined}
-        onClick={e => sendWish(wish, i, e.currentTarget)}
+        onClick={() => sendWish(wish, i)}
       >
         <span className="wish-text">{wish}</span>
         {sent && <span className="wish-sent">Sent</span>}
