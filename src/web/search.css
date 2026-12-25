@@ -217,24 +217,37 @@
   border-bottom: 1.5px solid color-mix(in srgb, var(--bright) 72%, currentColor);
 }
 
-/* Brief highlight on a message, tavern line, or Leader card jumped to from search. */
+/* Brief highlight on a message, tavern line, or Leader card jumped to from search or a reply. */
 @keyframes search-flash-pulse {
   0% { background: color-mix(in srgb, var(--blood) 24%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bright) 65%, transparent) }
   65% { background: color-mix(in srgb, var(--blood) 14%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bright) 40%, transparent) }
   100% { background: transparent; box-shadow: none }
 }
-.item[data-flash],
+@keyframes item-flash-pulse {
+  0% { background: color-mix(in srgb, var(--blood) 20%, transparent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--blood) 20%, transparent); outline: 1.5px solid color-mix(in srgb, var(--bright) 65%, transparent); outline-offset: 5px }
+  65% { background: color-mix(in srgb, var(--blood) 12%, transparent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--blood) 12%, transparent); outline: 1px solid color-mix(in srgb, var(--bright) 40%, transparent); outline-offset: 5px }
+  100% { background: transparent; box-shadow: none; outline: 1px solid transparent; outline-offset: 5px }
+}
 .tavern li[data-flash],
-.leader[data-flash] {
+.leader[data-flash],
+.item-quest[data-flash] {
   border-radius: 12px;
   animation: search-flash-pulse 2.4s ease-out forwards;
 }
+.item:not(.item-quest)[data-flash] {
+  border-radius: 10px;
+  animation: item-flash-pulse 2.4s ease-out forwards;
+}
 @media (prefers-reduced-motion: reduce) {
-  .item[data-flash],
   .tavern li[data-flash],
-  .leader[data-flash] {
+  .leader[data-flash],
+  .item-quest[data-flash] {
     outline: 2px solid var(--bright);
     outline-offset: 2px;
+  }
+  .item:not(.item-quest)[data-flash] {
+    outline: 2px solid var(--bright);
+    outline-offset: 5px;
   }
 }
 

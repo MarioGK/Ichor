@@ -280,10 +280,23 @@
 /* --- Reply line on top of a sent message bubble & inside Outbox --- */
 
 .reply-quote {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--text);
+}
+
+.reply-quote-pill {
   position: relative;
   display: inline-flex;
   align-items: baseline;
-  justify-self: start;
   gap: 6px;
   min-width: 0;
   max-width: 100%;
@@ -294,11 +307,11 @@
   border: 1px solid var(--seam);
   font-size: 12.5px;
   line-height: 1.35;
-  text-align: left;
+  font-weight: 400;
   color: var(--text);
 }
 
-.reply-quote::before {
+.reply-quote-pill::before {
   content: "";
   position: absolute;
   left: 0;
@@ -350,23 +363,96 @@
 }
 
 .reply-quote-btn:hover:not(:disabled) {
+  border-color: transparent;
+}
+
+.reply-quote-btn:hover:not(:disabled) .reply-quote-pill {
   background: var(--raise);
   border-color: var(--seam-2);
-  border-left-color: var(--blood);
+}
+
+.reply-quote-btn:active:not(:disabled) .reply-quote-pill {
+  background: var(--raise);
+  border-color: var(--seam-2);
+}
+
+.reply-quote-btn:focus-visible {
+  outline: none;
+}
+
+.reply-quote-btn:focus-visible .reply-quote-pill {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
 }
 
 @media (max-width: 759px), (pointer: coarse) {
   .reply-quote-btn {
     min-height: 44px;
-    align-items: center;
+    margin: -6px 0 -5px;
+    padding: 6px 0 5px;
+  }
+
+  .reply-quote-btn .reply-quote-pill {
+    padding: 5px 10px 5px 11px;
   }
 }
 
 .outbox-reply {
   margin-bottom: 3px;
-  padding: 2px 8px 2px 7px;
+}
+
+.outbox-reply .reply-quote-pill {
+  padding: 2px 8px 2px 9px;
   font-size: 12px;
   background: var(--ground);
+}
+
+/* Match quest card corner radius when lit up by a jump flash. */
+.item-quest[data-flash] {
+  border-radius: 15px;
+}
+
+/* --- Reply jump status pill (fetching / gone / offline) --- */
+
+.jump-live {
+  pointer-events: none;
+}
+
+.jump-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  translate: -50% 0;
+  z-index: 15;
+  padding: 6px 14px;
+  border-radius: 14px;
+  background: var(--raise);
+  border: 1px solid var(--seam-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  text-align: center;
+  box-shadow: 0 8px 22px #0008;
+  max-width: min(360px, calc(100% - 24px));
+}
+
+.jump-notice[data-kind=loading] {
+  background: var(--plate);
+  color: var(--dim);
+}
+
+.jump-notice[data-kind=gone],
+.jump-notice[data-kind=offline] {
+  border-color: color-mix(in srgb, var(--blood) 65%, var(--seam-2));
+}
+
+.scroller:has(.fresh) .jump-notice {
+  bottom: 58px;
+}
+
+.scroller:has(.hold-bar) .jump-notice {
+  bottom: 106px;
 }
 
 /* --- Copy feedback toast --- */
