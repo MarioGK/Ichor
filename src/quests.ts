@@ -26,7 +26,8 @@ import { changesHome, checksAll, collectQuestProofs, formatProofs, hasRequiredTa
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
-import { agentsFit, allowed, forgetWaiting, place, run, type Ran } from "./servers.ts"
+import { rentWait } from "./rent-money.ts"
+import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
 import { shopFree, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -227,6 +228,14 @@ function move(from: Quest, change: Partial<Kept>, ...events: Event[]): Kept | un
 function record(q: Quest, ...events: Event[]) {
   const now = fresh(q)
   if (now && events.length) save("quest", { ...now, events: happened(now, ...events) } as Kept)
+}
+
+/** Words of the owner that went to one agent only stand with the quest too. */
+export function keepWords(id: string, text: string) {
+  const q = get("quest", id) as Kept | undefined, last = q?.events?.at(-1), why = clean(text, 300)
+  if (!q) return
+  const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
+  if (words !== q.words || last?.what !== "added" || last.why !== why) writeQuest(q, { words }, { what: "added", why })
 }
 
 /** Records a preparing step before git or agent startup, avoiding duplicates and leaving open waits untouched. */
@@ -1326,9 +1335,9 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
 }
 
 function holdRoom(q: Kept, now: number) {
-  const curWait = openWait(q)
+  const curWait = openWait(q), place = rentWait(q.project) ?? WAIT_PLACE
   const waitEv: Event[] = !curWait.open || curWait.cause !== "room"
-    ? [{ what: "waits", cause: "room", why: WAIT_PLACE }]
+    ? [{ what: "waits", cause: "room", why: place }]
     : []
   const keepReset = !!(q.behind?.length || q.resetBranch)
   if (
@@ -1336,7 +1345,7 @@ function holdRoom(q: Kept, now: number) {
     || !!q.behind?.length
     || !!q.behindStuck?.length
     || (keepReset && !q.resetBranch)
-    || q.why !== WAIT_PLACE
+    || q.why !== place
     || q.wants
     || waitEv.length
   ) {
@@ -1345,7 +1354,7 @@ function holdRoom(q: Kept, now: number) {
       ...(keepReset && { resetBranch: true }),
       behind: undefined,
       behindStuck: undefined,
-      why: WAIT_PLACE,
+      why: place,
     }, ...waitEv)
   }
 }
@@ -1775,7 +1784,7 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
   if (get("project", p.id)?.archived) return false
   const r = t.run
   const s = r && serverOf(r)
-  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && allowed(p, s)
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
   const away = stays ? leaves(p, t, q.id, sv => !r || canRun(sv, r.model)) : undefined
   let said: string | undefined
@@ -2974,15 +2983,15 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   return done
 }
 
-/** It is on the main branch, whatever was pressed meanwhile. */
-function landed(p: Project, group: Kept[], commit?: string) {
+/** It is on the main branch, whatever was pressed meanwhile. `base`: main right before, so that what each quest changed can still be shown later. */
+function landed(p: Project, group: Kept[], commit?: string, base?: string) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
   for (const q of group) {
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -3015,14 +3024,14 @@ async function land(p: Project) {
   if (!inside.every(same)) return
   const r = await git(p, `git merge-base --is-ancestor "\${COMMIT:?}" "origin/$MAIN" && exit 0
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
-git push -q origin "$COMMIT:refs/heads/$MAIN" && exit 0
+base=$(git rev-parse "origin/$MAIN"); git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@base $base"; exit 0; }
 git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
 exit 9`, { COMMIT: j.head })
   if (!r.ready) { for (const q of inside) if (same(q)) wait(fresh(q), gitWait(r.err)); return }
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
   if (/^@moved$/m.test(r.out)) return
   if (!r.ok) { for (const q of inside) if (same(q)) stuck(fresh(q)!, `It could not be pushed: ${r.err}`, "send"); return }
-  landed(p, inside, j.head)
+  landed(p, inside, j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1])
 }
 
 /** The last test, on exactly the version that goes live. True when it passed. */

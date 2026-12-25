@@ -47,20 +47,17 @@ export function Habits({ project }: { project: Project }) {
   const [editing, setEditing] = useState<string | null>(null)
   const zones = useMemo(allZones, [])
 
-  return <section>
-    <h2>Routines</h2>
-    <p className="dim">Your own recurring wishes, sent to the God on schedule. Care below is Ichor’s own nightly work.</p>
+  return <div className="stack">
     <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
-    {!list.length && <p><small>No routines yet.</small></p>}
     {list.length > 0 && <ul className="habits">
       {list.map(h => editing === h.id
         ? <li key={h.id} className="habit"><HabitForm project={project.id} initial={h} onDone={() => setEditing(null)} /></li>
         : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} />)}
     </ul>}
     {list.length < MAX_HABITS
-      ? <HabitForm project={project.id} />
+      ? <details className="st-fold" open={!list.length || undefined}><summary>Add a routine</summary><HabitForm project={project.id} /></details>
       : <p><small>This workspace has reached the limit of {MAX_HABITS} routines.</small></p>}
-  </section>
+  </div>
 }
 
 function HabitRow({ h, onEdit }: { h: Habit; onEdit: () => void }) {

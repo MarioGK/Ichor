@@ -1,0 +1,75 @@
+/* Diff viewer theme and layout, built from Ichor's colour tokens in style.css. Loaded lazily with diff.tsx. */
+
+.ichor-diff {
+  --diffs-font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  --diffs-header-font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --diffs-font-size: 13px;
+  --diffs-line-height: 20px;
+  --diffs-tab-size: 2;
+  --diffs-bg-context-override: var(--plate);
+  --diffs-bg-context-gutter-override: var(--plate);
+  --diffs-bg-separator-override: var(--raise);
+  --diffs-bg-buffer-override: var(--seam);
+  --diffs-addition-color-override: var(--done);
+  --diffs-deletion-color-override: var(--bright);
+  --diffs-modified-color-override: var(--ask);
+  --diffs-bg-addition-override: var(--done);
+  --diffs-bg-deletion-override: var(--blood);
+  --diffs-bg-selection-override: var(--ask);
+  --diffs-fg-number-addition-override: var(--done);
+  --diffs-fg-number-deletion-override: var(--bright);
+
+  background: var(--plate);
+  color: var(--text);
+  border: 1px solid var(--seam);
+  border-radius: 12px;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ichor-diff[data-theme="dark"] {
+  --diffs-fg-number-override: var(--dim);
+  --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--plate) 74%, var(--done));
+  --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--plate) 72%, var(--blood));
+}
+
+.ichor-diff-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.ichor-diff-item {
+  min-width: 0;
+}
+
+.ichor-diff-block {
+  border-radius: 10px;
+}
+
+.ichor-diff-plain {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--plate);
+  color: var(--text);
+  border: 1px solid var(--seam);
+  border-radius: 10px;
+  overflow-x: auto;
+  max-width: 100%;
+  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.ichor-diff-plain code {
+  background: none;
+  padding: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+  font: inherit;
+}
+
+.ichor-diff-plain[data-wrap="true"] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

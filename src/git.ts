@@ -1,6 +1,7 @@
 /**
  * Git on own servers: one command at a time per repository, under flock, never in the container and never on a rented machine.
  * Projects always require a fresh fetch; the God's own folder can still read its last known state when offline.
+ * Read-only inspection uses `gitRead()` on the same clone without taking the lock or fetching unless a needed commit is missing.
  */
 import { createHash } from "node:crypto"
 import { allowed, run, type Ran } from "./servers.ts"
@@ -74,6 +75,27 @@ fi
 printf '@branch %s\\n@empty %s\\n@rhead %s\\n@ready\\n' "$BRANCH" "$EMPTY" "$REMOTE_HEAD"
 `
 
+const GIT_READ = `set -e
+export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=core.fsmonitor GIT_CONFIG_VALUE_2=false GIT_CONFIG_KEY_3=core.quotePath GIT_CONFIG_VALUE_3=false
+case "\${ID:-}" in ''|*[!A-Za-z0-9_.-]*|.|..) echo "Invalid project id" >&2; exit 2 ;; esac
+d="$HOME/ichor/git/$ID"
+if [ ! -d "$d/.git" ]; then
+  echo @missing
+  exit 0
+fi
+cd "$d"
+if [ -n "\${ICHOR_NEED:-}" ]; then
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    if ! git rev-parse -q --verify "\${ref}^{commit}" >/dev/null 2>&1; then
+      echo @missing
+      exit 0
+    fi
+  done <<< "$ICHOR_NEED"
+fi
+echo @ready
+`
+
 const queues = new Map<string, Promise<unknown>>()
 const cloned = new Map<string, string>()
 
@@ -85,6 +107,12 @@ export type HomeGit = Ran & {
   empty: boolean
   head: string
   server?: string
+}
+export type GitReadOpts = {
+  /** Commits or refs that must exist in the clone before running `script`. If any is missing, fetches once via `git()`. */
+  need?: string[]
+  /** Timeout in milliseconds (capped at 20,000 ms). */
+  ms?: number
 }
 
 /** Deterministic folder name under $HOME/ichor/git for a home repository address. */
@@ -162,4 +190,95 @@ export function homeGit(
   })
   queues.set(key, next.catch(() => {}))
   return next
+}
+
+// --- Read-only Git on the same own-server clone: no lock, no reset, no fetch unless a needed commit is missing ---
+
+const MAX_READS = 3
+const READ_TIMEOUT_MS = 20_000
+
+type Slot = { active: number; waiters: (() => void)[] }
+const readSlots = new Map<string, Slot>()
+const fetching = new Map<string, Promise<Git>>()
+
+async function withReadSlot<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  let slot = readSlots.get(key)
+  if (!slot) {
+    slot = { active: 0, waiters: [] }
+    readSlots.set(key, slot)
+  }
+  if (slot.active >= MAX_READS) {
+    await new Promise<void>(resolve => slot!.waiters.push(resolve))
+  }
+  slot.active++
+  try {
+    return await fn()
+  } finally {
+    slot.active--
+    const next = slot.waiters.shift()
+    if (next) next()
+    else if (slot.active === 0) readSlots.delete(key)
+  }
+}
+
+function fetchOnce(p: Project): Promise<Git> {
+  const inFlight = fetching.get(p.id)
+  if (inFlight) return inFlight
+  const req = git(p, "").finally(() => {
+    if (fetching.get(p.id) === req) fetching.delete(p.id)
+  })
+  fetching.set(p.id, req)
+  return req
+}
+
+function afterReady(raw: string): { ready: boolean; body: string } {
+  const m = /(?:^|\n)@ready\r?\n/.exec(raw)
+  if (m) return { ready: true, body: raw.slice(m.index + m[0].length) }
+  if (/(?:^|\n)@ready$/.test(raw)) return { ready: true, body: "" }
+  return { ready: false, body: "" }
+}
+
+const MISSING_GIT_ERR = /\b(?:bad object|unknown revision|not a valid object name|bad revision|invalid object name)\b/i
+
+/**
+ * Read-only Git on an own server's clone ($HOME/ichor/git/<id>): takes no lock, resets nothing, and does not fetch.
+ * Only when the clone or a needed commit is missing (`opts.need`, missing clone, or git reports a missing object/revision),
+ * fetches once via `git()` and reads again. Never runs on a rented machine. At most 3 concurrent reads per project, 20s timeout.
+ */
+export async function gitRead(p: Project, script: string, env: Record<string, string> = {}, opts: GitReadOpts = {}): Promise<Git> {
+  const timeoutMs = Math.min(Math.max(1_000, opts.ms ?? READ_TIMEOUT_MS), READ_TIMEOUT_MS)
+  const need = (opts.need ?? []).filter(Boolean).join("\n")
+
+  const attempt = (): Promise<{ missing: boolean; res: Git }> => withReadSlot(p.id, async () => {
+    const picked = pickOwnServer(p.id, s => allowed(p, s))
+    if ("err" in picked) return { missing: false, res: { ok: false, ready: false, out: "", err: picked.err } }
+    const s = picked.server
+    const r = await run(
+      s,
+      GIT_READ + script,
+      { ...env, ID: p.id, MAIN: p.branch, ICHOR_NEED: need },
+      "",
+      timeoutMs,
+    )
+    const { ready, body } = afterReady(r.out)
+    if (ready) {
+      cloned.set(p.id, s.id)
+      if (!r.ok && MISSING_GIT_ERR.test(r.err)) {
+        return { missing: true, res: { ok: false, ready: true, out: body, err: r.err } }
+      }
+      return { missing: false, res: { ok: r.ok, ready: true, out: body, err: r.err } }
+    }
+    if (/^@missing$/m.test(r.out)) return { missing: true, res: { ok: false, ready: false, out: "", err: "Needed commit is not in the clone yet." } }
+    return { missing: false, res: { ok: false, ready: false, out: "", err: r.err || "Could not read the repository." } }
+  })
+
+  const first = await attempt()
+  if (!first.missing) return first.res
+
+  const fetched = await fetchOnce(p)
+  if (!fetched.ready) return { ok: false, ready: false, out: "", err: fetched.err || "Could not fetch the repository." }
+
+  const second = await attempt()
+  if (second.missing && !second.res.ready) return { ok: false, ready: true, out: "", err: "That commit is not in the repository." }
+  return second.res
 }

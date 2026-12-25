@@ -2,19 +2,37 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
-import type { Leader, Project, Quest, Role, Run, Task } from "../types.ts"
+import type { AgentRun, Leader, Project, Quest, Role, Run, Task } from "../types.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
+import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
 import { CardProofLine } from "./proof.tsx"
-import { questPath, busy, Face, Icon, isShortCheck, over, safeLink, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
+import { questPath, busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
 export { questPath } from "./ui.tsx"
+export const questScope = (q: Quest): PlaceScope => ({ at: "w", id: q.project })
 
-export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
-  ? <a className="thread" href={safeLink(run.link)} target="_blank" rel="noreferrer" aria-label="Open the thread in T3 Code" title="Open the thread in T3 Code">Thread<Icon name="out" size={12} /></a> : null
+/** Opens an agent's page inside Ichor (never a new window, never needs Run.link, hidden from guests). */
+export function Thread({
+  run,
+  questId,
+  scope,
+  label = "Open",
+  guest,
+}: {
+  run?: Run
+  questId?: string
+  scope?: PlaceScope
+  label?: string
+  guest?: boolean
+}) {
+  const role = useRole()
+  if (guest || role === "guest" || !run?.thread || !questId || !scope) return null
+  return <a className="agent-open" href={agentHref(scope, questId, run.thread)}>{label}</a>
+}
 export function Since({ run, now }: { run: Run; now?: number }) {
   if (run.ended !== undefined) return <>{span(Math.max(0, run.ended - run.started))}</>
   if (now !== undefined) return <>{span(Math.max(0, now - run.started))}</>
@@ -158,28 +176,39 @@ export const QuestCardView = memo(function QuestCardView({
   </article>
 })
 
-/** Raw text, thread links, and commit stay reachable under "Details", closed at first. */
+/** Raw text, agent links and commit stay reachable under "Details", closed at first (owner only). */
 function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
-  const threads: { key: string; who: string; run: Run }[] = []
-  if (q.leader && safeLink(q.leader.link)) threads.push({ key: "leader", who: "Leader", run: q.leader })
-  for (const t of tasks) {
-    if (t.run && safeLink(t.run.link)) threads.push({ key: `t-${t.id}`, who: `Task ${t.n}`, run: t.run })
-    if (t.check && safeLink(t.check.link)) threads.push({ key: `c-${t.id}`, who: `Check ${t.n}`, run: t.check })
-  }
-  if (q.judge && safeLink(q.judge.link)) threads.push({ key: "judge", who: isShortCheck(q) ? "Short check" : "Angel", run: q.judge })
-
+  const scope = questScope(q)
   const hasWhy = !!q.why?.trim()
   const hasCommit = !!q.commit
-  if (!hasWhy && !threads.length && !hasCommit) return null
+  const runs: { key: string; label: string; run: Run }[] = []
+  const seen = new Set<string>()
+  const pushRun = (key: string, label: string, run?: Run) => {
+    if (!run?.thread || seen.has(run.thread)) return
+    seen.add(run.thread)
+    runs.push({ key, label, run })
+  }
+  pushRun("leader", "Leader", q.leader)
+  for (const t of tasks) {
+    pushRun(`t-${t.n}`, `Task ${t.n}`, t.run)
+    pushRun(`c-${t.n}`, `Check ${t.n}`, t.check)
+  }
+  if (q.short?.by) pushRun("short-by", "Angel", q.short.by)
+  pushRun("judge", isShortCheck(q) ? "Short check" : "Angel", q.judge)
+
+  if (!hasWhy && !hasCommit && !runs.length) return null
 
   return <details className="quest-details">
     <summary><Icon name="down" size={13} />Details</summary>
     <div className="quest-details-body">
       {hasWhy && <p className="quest-details-why">{q.why}</p>}
-      {threads.length > 0 && <div className="quest-details-threads">
-        {threads.map(th => <span key={th.key}>{th.who} <Thread run={th.run} /></span>)}
+      {runs.length > 0 && <div className="quest-details-agents">
+        {runs.map(item => <span key={item.key}>{item.label} <Thread run={item.run} questId={q.id} scope={scope} /></span>)}
       </div>}
-      {hasCommit && <div className="quest-details-commit"><span>Commit</span> <code>{q.commit!.slice(0, 7)}</code></div>}
+      {hasCommit && <div className="quest-details-commit">
+        <span>Commit</span>{" "}
+        <a className="quest-commit-link" href={changesHref(scope, q.id, "quest")}><code>{q.commit!.slice(0, 7)}</code></a>
+      </div>}
     </div>
   </details>
 }
@@ -330,8 +359,9 @@ export function Orders({
 }
 
 /** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
-export const Party = memo(function Party({ q, tasks, hero, large, now }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean; now?: number }) {
+export const Party = memo(function Party({ q, tasks, hero, large, now, scope }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean; now?: number; scope?: PlaceScope }) {
   if (over(q)) return null
+  const effectiveScope = scope ?? questScope(q)
   type Row = { key: string; kind: "leader" | "task" | "helper" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
 
@@ -405,7 +435,7 @@ export const Party = memo(function Party({ q, tasks, hero, large, now }: { q: Qu
           <p className="party-top">
             <b>{r.name}</b>
             {r.active && <i className="party-live" aria-label="active" />}
-            {r.run && <Thread run={r.run} />}
+            {r.run && <Thread run={r.run} questId={q.id} scope={effectiveScope} />}
           </p>
           <p className="party-what">{r.what}</p>
           {r.run && <small className="party-meta">
@@ -421,7 +451,23 @@ export const Party = memo(function Party({ q, tasks, hero, large, now }: { q: Qu
 
 type RoundMark = { key: string; n: number; verdict: "passed" | "back" | "running"; why?: string; server?: string; evidence?: string[]; run?: Run }
 
-export function extractRounds(q: Quest): RoundMark[] {
+function attachJudgeRuns(q: Quest, rounds: RoundMark[], agents?: readonly AgentRun[]) {
+  const byRound = new Map<number, Run>()
+  for (const a of agents ?? []) {
+    if ((a.role === "judge" || a.role === "short") && a.round && a.thread) {
+      byRound.set(a.round, { server: a.server, thread: a.thread, link: "", model: a.model, branch: a.branch, started: a.started, ended: a.ended })
+    }
+  }
+  const latestJudge = isShortCheck(q) ? q.short?.by ?? q.judge : q.judge
+  for (const r of rounds) {
+    if (r.run) continue
+    const fromAgent = byRound.get(r.n)
+    if (fromAgent) { r.run = fromAgent; continue }
+    if (latestJudge && r.n === (q.round || 1)) r.run = latestJudge
+  }
+}
+
+export function extractRounds(q: Quest, agents?: readonly AgentRun[]): RoundMark[] {
   const fromEvents: RoundMark[] = []
   const events = q.events ?? []
 
@@ -454,8 +500,9 @@ export function extractRounds(q: Quest): RoundMark[] {
       const running = [...fromEvents].reverse().find(r => r.verdict === "running")
       if (running && q.judge && !q.judge.ended) running.run = q.judge
     }
-    // Drop running marks when not in a Judge trial (including during a short check).
-    return inJudgeTrial ? fromEvents : fromEvents.filter(r => r.verdict !== "running")
+    const list = inJudgeTrial ? fromEvents : fromEvents.filter(r => r.verdict !== "running")
+    attachJudgeRuns(q, list, agents)
+    return list
   }
 
   // Fallback for older quests without q.events judge entries.
@@ -471,11 +518,31 @@ export function extractRounds(q: Quest): RoundMark[] {
     const n = Math.max(q.round || 1, legacy.length + 1)
     legacy.push({ key: `p-${n}`, n, verdict: "passed", server: (isShortCheck(q) ? q.short?.by?.server : undefined) ?? q.judge?.server, evidence: q.evidence })
   }
+  attachJudgeRuns(q, legacy, agents)
   return legacy
 }
 
-export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, showEvidence, now }: { q: Quest; large?: boolean; showReasons?: boolean; showEvidence?: boolean; now?: number }) {
-  const rounds = useMemo(() => extractRounds(q), [q])
+export const JudgeRounds = memo(function JudgeRounds({
+  q,
+  large,
+  showReasons,
+  showEvidence,
+  now,
+  scope,
+  place,
+  agents,
+}: {
+  q: Quest
+  large?: boolean
+  showReasons?: boolean
+  showEvidence?: boolean
+  now?: number
+  scope?: PlaceScope
+  place?: PlaceFn
+  agents?: readonly AgentRun[]
+}) {
+  const effectiveScope = scope ?? questScope(q)
+  const rounds = useMemo(() => extractRounds(q, agents), [q, agents])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
@@ -554,24 +621,30 @@ export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons, sh
         <b>Round {active.n} — {active.verdict === "passed" ? "Passed" : active.verdict === "back" ? "Sent back" : "Trial in progress"}</b>
         {active.server && <small>on {active.server}</small>}
         {active.run && <small><Since run={active.run} now={now} /></small>}
-        {active.run && <Thread run={active.run} />}
+        {active.run && <Thread run={active.run} questId={q.id} scope={effectiveScope} />}
         <button type="button" className="icon-button way-close" aria-label="Close round details" onClick={() => close(active.key)}><Icon name="close" size={14} /></button>
       </header>
-      {active.why && <div className="why"><Markdown text={active.why} /></div>}
+      {active.why && <div className="why"><Markdown text={active.why} place={place} /></div>}
       {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list">
-        {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}
+        {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} place={place} /></li>)}
       </ul>}
       {active.verdict === "passed" && !active.evidence?.length && <p className="dim">The Angel passed it.</p>}
     </div>}
     {inlineReasons.length > 0 && <ul className="round-reasons">
       {inlineReasons.map(r => <li key={r.key} data-verdict={r.verdict}>
-        <b>Round {r.n} — {r.verdict === "back" ? "Sent back" : r.verdict === "passed" ? "Passed" : "In trial"}</b>
-        <div className="why"><Markdown text={r.why!} /></div>
+        <div className="round-reason-head">
+          <b>Round {r.n} — {r.verdict === "back" ? "Sent back" : r.verdict === "passed" ? "Passed" : "In trial"}</b>
+          {r.run && <Thread run={r.run} questId={q.id} scope={effectiveScope} />}
+        </div>
+        <div className="why"><Markdown text={r.why!} place={place} /></div>
       </li>)}
     </ul>}
     {inlineEvidence.map(r => <div key={`ev-${r.key}`} className="round-evidence" data-target="evidence">
-      <h3>What the Angel saw (Round {r.n})</h3>
-      <ul className="qp-list">{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} /></li>)}</ul>
+      <div className="round-evidence-head">
+        <h3>What the Angel saw (Round {r.n})</h3>
+        {r.run && <Thread run={r.run} questId={q.id} scope={effectiveScope} />}
+      </div>
+      <ul className="qp-list">{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} place={place} /></li>)}</ul>
     </div>)}
   </section>
 })
