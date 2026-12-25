@@ -244,7 +244,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me, ws?: unknown) 
   "server.quiet"(x) {
     const old = get("server", id(x.id)) ?? no("There is no such server.")
     if (old.rented) no("Only your own servers can settle your own threads.")
-    const on = flag(x.on)
+    const on = opt(x.on, flag) ?? false
     const days = x.days === undefined ? (old.quiet?.days ?? 7) : num(x.days, 1, 365)
     if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
     save("server", { ...old, quiet: { on, days } })

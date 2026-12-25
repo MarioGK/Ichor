@@ -487,16 +487,21 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     const thrRoutine = await ownerWs.until("Threads routine ran", m => m.kind === "routine" && m.doc?.kind === "threads" && m.doc?.state === "done" && m.doc)
     need(thrRoutine.project === "", `Threads routine project should be "", got ${JSON.stringify(thrRoutine.project)}`)
 
-    // Owner server.quiet: valid works, days out of 1-365 or rented server refused.
+    // Owner server.quiet: valid works, missing `on` defaults to off, days out of 1-365 / bad `on` / rented server refused.
     ownerWs.order("server.quiet", { id: "gamma", on: true, days: 14 })
-    const quietSrv = await ownerWs.until("server.quiet saved", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quiet?.days === 14 && m.doc)
+    const quietSrv = await ownerWs.until("server.quiet saved", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quiet?.on === true && m.doc?.quiet?.days === 14 && m.doc)
     need(quietSrv.quiet.on === true, "server.quiet on not saved.")
 
+    ownerWs.order("server.quiet", { id: "gamma", days: 14 })
+    const quietOff = await ownerWs.until("server.quiet missing on defaults to off", m => m.kind === "server" && m.doc?.id === "gamma" && m.doc?.quiet?.on === false && m.doc)
+    need(quietOff.quiet.on === false && quietOff.quiet.days === 14, `Expected quiet off with days 14, got ${JSON.stringify(quietOff.quiet)}`)
+
     const wrongsBefore = ownerWs.told.filter(m => m.wrong).length
+    ownerWs.order("server.quiet", { id: "gamma", on: "yes", days: 7 })
     ownerWs.order("server.quiet", { id: "gamma", on: true, days: 0 })
     ownerWs.order("server.quiet", { id: "gamma", on: true, days: 366 })
     ownerWs.order("server.quiet", { id: "rented-1", on: true, days: 7 })
-    await ownerWs.until("Invalid server.quiet refused", (_, list) => list.filter(m => m.wrong).length >= wrongsBefore + 3)
+    await ownerWs.until("Invalid server.quiet refused", (_, list) => list.filter(m => m.wrong).length >= wrongsBefore + 4)
 
     guestWs.close()
     ownerWs.close()
