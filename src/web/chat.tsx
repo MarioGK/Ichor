@@ -1,8 +1,8 @@
 /** The one endless chat with a God, or a room with several people and Gods. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import type { Media, Message, Project, Quest, Room } from "../types.ts"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import type { Media, Message, Project, Quest, Room, User } from "../types.ts"
 import { Composer } from "./composer.tsx"
-import { order, useLive, type State } from "./live.ts"
+import { order, useLive, useRole } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard, questPath } from "./quest.tsx"
 import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
@@ -48,65 +48,76 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const guest = live.me?.role === "guest"
   const gods = room ? room.gods.map(id => live.project.find(p => p.id === id)).filter((p): p is Project => !!p) : project ? [project] : []
   const members = room ? [...new Set([room.owner, ...room.members])] : []
-  const messages = live.message.filter(m => room ? m.room === room.id : m.project === project!.id && !m.room)
-  const quests = live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)
-  const questById = new Map(quests.map(q => [q.id, q]))
-  const projects = room ? room.gods : [project!.id]
-  // Older messages exist when the newest 300 are full.
-  // Only the owner can ask for them.
-  const full = guest ? (room && !live.first[room.id] && live.message.filter(m => m.room === room.id).length >= 300 ? [room.id] : []) : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
-  const since = full.length ? Math.min(...messages.map(m => m.at)) : 0
+  const roomId = room?.id
+  const projectId = project?.id
+  const roomGodsKey = room ? room.gods.join(",") : ""
+  const { messages, quests, full, stream } = useMemo(() => {
+    const msgs = live.message.filter(m => roomId ? m.room === roomId : m.project === projectId && !m.room)
+    const qs = live.quest.filter(q => roomId ? q.room === roomId : q.project === projectId)
+    const questById = new Map(qs.map(q => [q.id, q]))
+    const projects = room ? room.gods : [projectId!]
+    // Older messages exist when the newest 300 are full.
+    // Only the owner can ask for them.
+    const fullIds = guest
+      ? (roomId && !live.first[roomId] && live.message.filter(m => m.room === roomId).length >= 300 ? [roomId] : [])
+      : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
+    const since = fullIds.length ? Math.min(...msgs.map(m => m.at)) : 0
 
-  // Each quest appears once: attached to its newest state line, or where it was posted when there is none.
-  const latestLine = new Map<string, Message>()
-  for (const m of messages) {
-    if (!stateLineKind(m) || !m.quest || !questById.has(m.quest)) continue
-    const prev = latestLine.get(m.quest)
-    if (!prev || m.at > prev.at || (m.at === prev.at && m.id.localeCompare(prev.id) > 0)) latestLine.set(m.quest, m)
-  }
-
-  type Base = { at: number; id: string; message?: Message; quest?: Quest }
-  const base: Base[] = [
-    ...messages.map(m => ({ at: m.at, id: m.id, message: m })),
-    ...quests.filter(q => !latestLine.has(q.id) && (q.at ?? 0) >= since).map(q => ({ at: q.at ?? Number.MAX_SAFE_INTEGER, id: q.id, quest: q })),
-  ].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
-
-  // Flatten day headers, messages, state lines, and quest cards under one parent so moving a card never remounts it.
-  const stream: StreamEntry[] = []
-  let prevDay = ""
-  let prevBubble: Message | undefined
-  for (const b of base) {
-    const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(b.at).toDateString() : ""
-    const newDay = !!dayStr && dayStr !== prevDay
-    if (newDay) {
-      stream.push({ kind: "day", key: `day-${dayStr}`, at: b.at })
-      prevDay = dayStr
-      prevBubble = undefined
+    // Each quest appears once: attached to its newest state line, or where it was posted when there is none.
+    const latestLine = new Map<string, Message>()
+    for (const m of msgs) {
+      if (!stateLineKind(m) || !m.quest || !questById.has(m.quest)) continue
+      const prev = latestLine.get(m.quest)
+      if (!prev || m.at > prev.at || (m.at === prev.at && m.id.localeCompare(prev.id) > 0)) latestLine.set(m.quest, m)
     }
-    if (b.quest) {
-      stream.push({ kind: "quest", key: `quest-${b.quest.id}`, at: b.at, quest: b.quest, attached: false })
-      prevBubble = undefined
-      continue
-    }
-    const m = b.message!
-    const lk = stateLineKind(m)
-    if (lk) {
-      const q = m.quest ? questById.get(m.quest) ?? live.quest.find(x => x.id === m.quest) : undefined
-      const isLatest = !!q && latestLine.get(q.id)?.id === m.id
-      stream.push({ kind: "line", key: m.id, at: m.at, message: m, lineKind: lk, quest: q, isLatest })
-      if (isLatest && q) {
-        stream.push({ kind: "quest", key: `quest-${q.id}`, at: m.at, quest: q, attached: true })
+
+    type Base = { at: number; id: string; message?: Message; quest?: Quest }
+    const base: Base[] = [
+      ...msgs.map(m => ({ at: m.at, id: m.id, message: m })),
+      ...qs.filter(q => !latestLine.has(q.id) && (q.at ?? 0) >= since).map(q => ({ at: q.at ?? Number.MAX_SAFE_INTEGER, id: q.id, quest: q })),
+    ].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+
+    // Flatten day headers, messages, state lines, and quest cards under one parent so moving a card never remounts it.
+    const out: StreamEntry[] = []
+    let prevDay = ""
+    let prevBubble: Message | undefined
+    for (const b of base) {
+      const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(b.at).toDateString() : ""
+      const newDay = !!dayStr && dayStr !== prevDay
+      if (newDay) {
+        out.push({ kind: "day", key: `day-${dayStr}`, at: b.at })
+        prevDay = dayStr
+        prevBubble = undefined
       }
-      prevBubble = undefined
-    } else {
-      const follows = !!prevBubble && prevBubble.from === m.from && prevBubble.by === m.by && prevBubble.project === m.project && m.at - prevBubble.at < 300_000
-      stream.push({ kind: "msg", key: m.id, at: m.at, message: m, follows })
-      prevBubble = m
+      if (b.quest) {
+        out.push({ kind: "quest", key: `quest-${b.quest.id}`, at: b.at, quest: b.quest, attached: false })
+        prevBubble = undefined
+        continue
+      }
+      const m = b.message!
+      const lk = stateLineKind(m)
+      if (lk) {
+        const q = m.quest ? questById.get(m.quest) ?? live.quest.find(x => x.id === m.quest) : undefined
+        const isLatest = !!q && latestLine.get(q.id)?.id === m.id
+        out.push({ kind: "line", key: m.id, at: m.at, message: m, lineKind: lk, quest: q, isLatest })
+        if (isLatest && q) {
+          out.push({ kind: "quest", key: `quest-${q.id}`, at: m.at, quest: q, attached: true })
+        }
+        prevBubble = undefined
+      } else {
+        const follows = !!prevBubble && prevBubble.from === m.from && prevBubble.by === m.by && prevBubble.project === m.project && m.at - prevBubble.at < 300_000
+        out.push({ kind: "msg", key: m.id, at: m.at, message: m, follows })
+        prevBubble = m
+      }
     }
-  }
+    return { messages: msgs, quests: qs, full: fullIds, stream: out }
+  }, [live.message, live.quest, live.first, roomId, projectId, guest, roomGodsKey])
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
-  const named = room ? [...gods.map(p => p.name), ...members.map(nameOf).filter((n): n is string => !!n)] : []
+  const named = useMemo(
+    () => room ? [...gods.map(p => p.name), ...members.map(id => live.user.find(u => u.id === id)?.name).filter((n): n is string => !!n)] : [],
+    [room, live.project, live.user],
+  )
   // Nobody calls themself.
   const names = named.filter(n => n !== live.me?.name)
   const thinking = gods.filter(p => godBusy(p) && messages.some(m => m.project === p.id && m.note === "open"))
@@ -148,7 +159,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
         if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
         if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} room={room} /></div>
         if (it.kind === "line") return <div key={it.key} className="item item-line"><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
-        return <div key={it.key} className="item"><Bubble m={it.message} live={live} names={named} room={room} follows={it.follows} /></div>
+        return <div key={it.key} className="item"><Bubble m={it.message} users={live.user} projects={live.project} quests={live.quest} media={live.media} meId={live.me?.id} names={named} room={room} follows={it.follows} /></div>
       })}
       {thinking.map(p => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading, on {p.god!.server}</span>
@@ -163,7 +174,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   </main>
 }
 
-function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: StateLineKind; q?: Quest; isLatest: boolean; guest: boolean; room?: Room }) {
+const StateLine = memo(function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: StateLineKind; q?: Quest; isLatest: boolean; guest: boolean; room?: Room }) {
   const words = stateLineText(kind, q, m, guest)
   const href = q && !guest ? `#${questPath(q, room)}` : undefined
   return <div className="state-line" data-kind={kind} data-latest={isLatest || undefined}>
@@ -173,7 +184,7 @@ function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: St
       : <span className="state-line-text">{words}</span>}
     <time>{clock(m.at)}</time>
   </div>
-}
+})
 
 // Keep each chat's reading place while somebody visits a quest page and comes back.
 const savedScroll = new Map<string, { top: number; stuck: boolean }>()
@@ -231,7 +242,7 @@ function Scroll({ children, chatKey, count, first, last, older }: { children: Re
     height.current = b.scrollHeight
     recordAnchor()
     savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
-  })
+  }, [count, first, last, chatKey])
 
   // Pictures that load and cards that grow must not push the end out of sight.
   useEffect(() => {
@@ -265,39 +276,39 @@ function Scroll({ children, chatKey, count, first, last, older }: { children: Re
   </div>
 }
 
-function Bubble({ m, live, names, room, follows }: { m: Message; live: State; names: string[]; room?: Room; follows: boolean }) {
+const Bubble = memo(function Bubble({ m, users, projects, quests, media, meId, names, room, follows }: { m: Message; users: User[]; projects: Project[]; quests: Quest[]; media: Media[]; meId?: string; names: string[]; room?: Room; follows: boolean }) {
   const inRoom = !!room
   const god = m.from === "god"
-  const user = god ? undefined : live.user.find(u => u.id === m.by)
-  const from = live.project.find(p => p.id === m.by)
-  const mine = !god && !from && (!m.by || m.by === live.me?.id)
-  const own = live.project.find(p => p.id === m.project)
+  const user = god ? undefined : users.find(u => u.id === m.by)
+  const from = projects.find(p => p.id === m.by)
+  const mine = !god && !from && (!m.by || m.by === meId)
+  const own = projects.find(p => p.id === m.project)
   const author = from ? `The God of ${from.name}` : god ? (inRoom ? `The God of ${own?.name ?? "a workspace"}` : "God") : user?.name ?? "Somebody"
-  const quest = m.quest ? live.quest.find(q => q.id === m.quest) : undefined
+  const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
   return <div className="msg" data-from={mine ? "me" : god || from ? "god" : "them"} data-follows={follows || undefined}>
     {!mine && !follows && <p className="author">{god || from ? <img className="sigil" src={mark} alt="" width={24} height={24} /> : <Person id={user?.id ?? m.by} size={24} />}<b>{author}</b><time>{clock(m.at)}</time></p>}
     <div className="body">
       {m.text && <Markdown text={m.text} names={names} />}
-      {m.media?.map(id => <Attachment key={id} id={id} media={live.media.find(x => x.id === id)} />)}
+      {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} />)}
     </div>
-    {mine && <p className="meta"><time>{clock(m.at)}</time><Note m={m} live={live} room={room} /></p>}
-    {!mine && !god && m.note && <p className="meta"><Note m={m} live={live} room={room} /></p>}
+    {mine && <p className="meta"><time>{clock(m.at)}</time><Note m={m} projects={projects} quests={quests} room={room} /></p>}
+    {!mine && !god && m.note && <p className="meta"><Note m={m} projects={projects} quests={quests} room={room} /></p>}
     {god && quest && <p className="meta"><QuestLink q={quest} room={room}>{`Quest ${quest.n}: ${quest.title}`}</QuestLink></p>}
   </div>
-}
+})
 
 function QuestLink({ q, room, children }: { q: Quest; room?: Room; children: string }) {
-  const live = useLive()
-  return live.me?.role === "guest" ? <span>{children}</span> : <a href={`#${questPath(q, room)}`}>{children}</a>
+  const role = useRole()
+  return role === "guest" ? <span>{children}</span> : <a href={`#${questPath(q, room)}`}>{children}</a>
 }
 
 /** What became of a message: still open on the God's board, or a quest, an answer or a reason why not. */
-function Note({ m, live, room }: { m: Message; live: State; room?: Room }) {
+function Note({ m, projects, quests, room }: { m: Message; projects: Project[]; quests: Quest[]; room?: Room }) {
   if (m.state === "failed") return <span className="note-failed">Not answered</span>
-  if (m.note === "open") return <span className="note-open">{live.project.find(p => p.id === m.project)?.god && m.missed ? "Open, the God is asked again" : "Open"}</span>
+  if (m.note === "open") return <span className="note-open">{projects.find(p => p.id === m.project)?.god && m.missed ? "Open, the God is asked again" : "Open"}</span>
   const b = m.became
   if (!b) return null
-  const q = b.quest ? live.quest.find(q => q.id === b.quest) : undefined
+  const q = b.quest ? quests.find(q => q.id === b.quest) : undefined
   // A guest hears of a quest without its number.
   if (q) return <span><QuestLink q={q} room={room}>{b.kind === "steer" ? `Added to quest ${q.n ?? "on the board"}` : q.n !== undefined ? `Became quest ${q.n}` : "Became a quest"}</QuestLink></span>
   return <span>{b.kind === "answer" ? "Answered" : b.kind === "dropped" ? `Set aside${b.why ? `: ${b.why}` : ""}` : "On a quest"}</span>

@@ -457,9 +457,10 @@ function sigilMedallion(
   c.arc(0, 0, r, 0, TAU)
   c.save()
   c.clip()
-  c.fillStyle = light ? "#f5f6f8" : "#0b0c10"
+  c.fillStyle = light ? "#14161b" : "#0b0c10"
   c.fill()
-  c.drawImage(img, -r, -r, r * 2, r * 2)
+  const pad = r * 0.14
+  c.drawImage(img, -r + pad, -r + pad, (r - pad) * 2, (r - pad) * 2)
   c.restore()
   c.lineWidth = Math.max(1.8, r * 0.1)
   c.strokeStyle = silver(c, -r, -r, r, r, light)

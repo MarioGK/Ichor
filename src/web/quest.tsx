@@ -1,12 +1,11 @@
 /** A quest as a card: state first, the way of its tasks, the party, the Judge's rounds, and what a person can do. */
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { Leader, Quest, Role, Room, Run, Task } from "../types.ts"
-import { order, useLive } from "./live.ts"
+import { order, useLeader, useRole, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { busy, Face, Icon, needs, over, safeLink, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
 
-export const tasksOf = (all: Task[], q: Quest) => all.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
 export const questPath = (q: Quest, room?: Room) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
 
 export const Thread = ({ run }: { run: Run }) => safeLink(run.link)
@@ -42,11 +41,11 @@ const leaderActivity: Record<Quest["state"], string> = {
 }
 
 /** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
-export function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room }) {
-  const live = useLive()
-  const owner = live.me?.role !== "guest"
-  const tasks = tasksOf(live.task, q)
-  const hero = live.leader.find(l => l.id === q.hero)
+export const QuestCard = memo(function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean; chosen?: boolean; room?: Room }) {
+  const role = useRole()
+  const owner = role !== "guest"
+  const tasks = useTasks(q.id)
+  const hero = useLeader(q.hero)
   const card = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -54,7 +53,7 @@ export function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean;
     card.current?.scrollIntoView({ block: "nearest" })
   }, [chosen, full])
 
-  const tell = (what: string, text?: string) => order("quest", { id: q.id, what, text })
+  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
   const href = `#${questPath(q, room)}`
   const showCta = owner && needs(q)
 
@@ -107,7 +106,7 @@ export function QuestCard({ q, full, chosen, room }: { q: Quest; full?: boolean;
 
     {owner && <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>}
   </article>
-}
+})
 
 function Clamp({ text, limit, className, plain }: { text: string; limit: number; className?: string; plain?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -184,7 +183,7 @@ export function Orders({ q, full, tell }: { q: Quest; full?: boolean; tell: (wha
 }
 
 /** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
-export function Party({ q, tasks, hero, large }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean }) {
+export const Party = memo(function Party({ q, tasks, hero, large }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean }) {
   if (over(q)) return null
   type Row = { key: string; kind: "leader" | "task" | "judge"; role?: Role; name: string; what: string; run?: Run; active?: boolean }
   const rows: Row[] = []
@@ -250,7 +249,7 @@ export function Party({ q, tasks, hero, large }: { q: Quest; tasks: Task[]; hero
       </li>)}
     </ul>
   </section>
-}
+})
 
 type RoundMark = { key: string; n: number; verdict: "passed" | "back" | "running"; why?: string; server?: string; evidence?: string[]; run?: Run }
 
@@ -300,7 +299,7 @@ function extractRounds(q: Quest): RoundMark[] {
   return legacy
 }
 
-export function JudgeRounds({ q, large, showReasons }: { q: Quest; large?: boolean; showReasons?: boolean }) {
+export const JudgeRounds = memo(function JudgeRounds({ q, large, showReasons }: { q: Quest; large?: boolean; showReasons?: boolean }) {
   const rounds = useMemo(() => extractRounds(q), [q])
   const [pinnedKey, setPinnedKey] = useState<string | null>(null)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
@@ -395,6 +394,6 @@ export function JudgeRounds({ q, large, showReasons }: { q: Quest; large?: boole
       </li>)}
     </ul>}
   </section>
-}
+})
 
 export { Way }

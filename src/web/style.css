@@ -105,7 +105,8 @@ aside { border-left: 1px solid var(--seam) }
 .chat { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain }
 .chat:focus-visible { outline-offset: -3px }
 .stream { max-width: 752px; min-height: 100%; margin: 0 auto; padding: 16px 20px 18px; display: flex; flex-direction: column; justify-content: flex-end }
-.item { display: flex; flex-direction: column; margin-top: 14px }
+.item { display: flex; flex-direction: column; margin-top: 14px; content-visibility: auto; contain-intrinsic-size: auto 60px }
+.item-quest { contain-intrinsic-size: auto 280px }
 .item:has(> .msg[data-follows]) { margin-top: 4px }
 .item-line { margin-top: 12px }
 .item-quest[data-attached] { margin-top: 6px }
@@ -126,7 +127,7 @@ aside { border-left: 1px solid var(--seam) }
 .state-line[data-kind=done] { border-color: color-mix(in srgb, var(--done) 42%, var(--seam)); background: color-mix(in srgb, var(--done) 8%, var(--plate)) }
 .state-line[data-kind=done] .state-icon { color: var(--done) }
 .state-line[data-kind=wait] .state-icon { color: var(--dim) }
-.msg { max-width: min(100%, 640px); min-width: 0; align-self: flex-start; display: grid; gap: 3px }
+.msg { max-width: min(100%, 640px); min-width: 0; align-self: flex-start; display: grid; gap: 3px; contain: layout style }
 .msg .body { display: grid; gap: 8px; min-width: 0; justify-items: start }
 .msg[data-from=me] { align-self: flex-end; justify-items: end; max-width: min(88%, 560px) }
 .msg[data-from=me] .body { background: var(--mine); border: 1px solid var(--mine-seam); border-radius: 16px 16px 5px 16px; padding: 9px 14px }
@@ -170,7 +171,7 @@ aside { border-left: 1px solid var(--seam) }
 /* --- The composer --- */
 
 .say { position: relative; flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 14px; display: grid; gap: 6px }
-.write { display: flex; align-items: flex-end; gap: 4px; background: var(--plate); border: 1px solid var(--seam-2); border-radius: 17px; padding: 5px; transition: border-color .15s, box-shadow .15s }
+.write { display: flex; align-items: flex-end; gap: 4px; background: var(--plate); border: 1px solid var(--seam-2); border-radius: 17px; padding: 5px; transition: border-color .15s, box-shadow .15s; contain: layout style }
 .write:focus-within { border-color: var(--blood); box-shadow: 0 0 0 1px var(--blood), 0 0 26px -10px var(--blood) }
 .write textarea { flex: 1; min-width: 0; resize: none; border: 0; background: none; outline: 0; padding: 7px 6px; min-height: 38px; font-size: 15px }
 .send { width: 38px; height: 38px; min-height: 0; padding: 0; flex: none; border-radius: 12px; background: var(--blood); border-color: var(--blood); color: #fff } .send:disabled { background: var(--raise); border-color: var(--seam); color: var(--dim); opacity: 1 }
@@ -193,6 +194,7 @@ aside { border-left: 1px solid var(--seam) }
 .tabs button { background: none; border-color: transparent; color: var(--dim); position: relative } .tabs [aria-selected=true] { color: var(--text) } .tabs [aria-selected=true]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -13px; height: 2px; background: var(--blood) }
 
 .board-quests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px }
+.board-quests > .quest { content-visibility: auto; contain-intrinsic-size: auto 300px }
 .group-head { display: flex; gap: 8px; align-items: baseline; margin: 12px 2px -2px; color: var(--dim); font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase }
 .group-head:first-child { margin-top: 2px }
 .group-head[data-needs] { color: var(--ask) }
@@ -202,7 +204,7 @@ aside { border-left: 1px solid var(--seam) }
 .leader, .machine { background: var(--plate); border: 1px solid var(--seam); border-radius: 15px; padding: 13px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; overflow-wrap: anywhere }
 .leader + .leader { margin-top: 10px }
 
-.quest { position: relative; background: var(--plate); border: 1px solid var(--seam); border-radius: 15px; padding: 0 14px 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; transition: border-color .2s, box-shadow .2s }
+.quest { position: relative; background: var(--plate); border: 1px solid var(--seam); border-radius: 15px; padding: 0 14px 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; transition: border-color .2s, box-shadow .2s; contain: layout style }
 .quest[data-chosen] { border-color: var(--bright); box-shadow: 0 0 0 1.5px var(--bright), 0 10px 26px -16px color-mix(in srgb, var(--blood) 60%, transparent) }
 .quest[data-chosen][data-needs] { border-color: var(--ask); box-shadow: 0 0 0 2px var(--ask), 0 10px 26px -14px color-mix(in srgb, var(--ask) 65%, transparent) }
 .chat .quest { width: min(100%, 480px); align-self: flex-start }
@@ -637,8 +639,6 @@ aside { border-left: 1px solid var(--seam) }
 .notices p { pointer-events: auto; background: var(--raise); border: 1px solid color-mix(in srgb, var(--ask) 60%, transparent); border-radius: 12px; padding: 7px 13px; font-size: 13px; text-align: center; box-shadow: 0 8px 22px #0006 }
 .notices button { min-height: 28px; padding: 1px 10px; margin-left: 6px; font-size: 13px }
 .notices .wrong { border-color: var(--bright) }
-
-.feast-place { position: fixed; z-index: 40; inset: 0 0 auto; top: 9dvh; display: grid; justify-items: center; pointer-events: none }
 
 /* --- Not so wide: the board takes the place of the chat --- */
 

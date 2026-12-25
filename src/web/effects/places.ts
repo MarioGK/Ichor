@@ -69,25 +69,20 @@ export function findPlace(detail: MomentDetail): Place | null {
     return seen(el) ? { find: () => (el.isConnected ? el : null), sample: true } : null
   }
   if (detail.name === "level") {
-    if (detail.leaderId && leaderElement(detail.leaderId)) {
-      const id = detail.leaderId
-      return { find: () => leaderElement(id) }
-    }
-    if (detail.questId && questElement(detail.questId)) {
-      const id = detail.questId
-      return { find: () => questElement(id) }
-    }
+    const lEl = leaderElement(detail.leaderId)
+    if (lEl) return { find: () => (lEl.isConnected ? lEl : null) }
+    const qEl = questElement(detail.questId)
+    if (qEl) return { find: () => (qEl.isConnected ? qEl : null) }
     return null
   }
   if (detail.questIds?.length) {
     for (const id of detail.questIds) {
-      if (questElement(id)) return { find: () => questElement(id) }
+      const el = questElement(id)
+      if (el) return { find: () => (el.isConnected ? el : null) }
     }
   }
-  if (detail.questId && questElement(detail.questId)) {
-    const id = detail.questId
-    return { find: () => questElement(id) }
-  }
+  const el = questElement(detail.questId)
+  if (el) return { find: () => (el.isConnected ? el : null) }
   return null
 }
 
@@ -99,7 +94,7 @@ export function middlePlace(): Place {
   }
 }
 
-/** Reads the Leader's sigil from `.face` inside the card (img src or inline svg as data: URL). */
+/** Reads the Leader's sigil from `.face` inside the card (img src, Quest 2 svg <image> href, or inline svg as data: URL). */
 export function extractSigil(el: Element | null): string | undefined {
   if (!el) return undefined
   const face = el.querySelector(".face")
@@ -109,6 +104,15 @@ export function extractSigil(el: Element | null): string | undefined {
   if (img?.src) return img.src
   const svg = face instanceof SVGSVGElement ? face : face.querySelector("svg")
   if (svg) {
+    // Vacant leader placeholder has a dashed shield frame: no Leader sigil to draw.
+    if (svg.querySelector("path[stroke-dasharray]")) return undefined
+    // Quest 2 <Face> embeds the sigil as an SVG <image href="...">; data:image/svg+xml blocks subresources, so use its href directly.
+    const svgImg = svg.querySelector("image")
+    if (svgImg) {
+      const href = svgImg.getAttribute("href") ?? svgImg.getAttribute("xlink:href") ?? svgImg.href?.baseVal
+      if (href && !/00-vacant/i.test(href)) return href
+      return undefined
+    }
     try {
       let xml = new XMLSerializer().serializeToString(svg)
       if (!xml.includes("http://www.w3.org/2000/svg")) {

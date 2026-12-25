@@ -1,5 +1,5 @@
 /** The way of a quest's tasks: blood fills from start to delivery, parallel tasks stand side by side, and every task opens inline. */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Quest, Role, Run, Task } from "../types.ts"
 import { Markdown } from "./markdown.tsx"
 import { busy, Icon, safeLink, span, useNow } from "./ui.tsx"
@@ -71,7 +71,7 @@ function computeStages(tasks: Task[]): Task[][] {
   return cols.filter(Boolean).map(c => c.sort((a, b) => a.n - b.n))
 }
 
-export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; state: Quest["state"]; compact?: boolean; guest?: boolean; large?: boolean }) {
+export const Way = memo(function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; state: Quest["state"]; compact?: boolean; guest?: boolean; large?: boolean }) {
   const delivered = state === "delivered"
   const goalState = delivered ? "done" : state === "judging" || state === "pushing" || state === "push?" ? "running" : state === "stuck" ? "stuck" : "waiting"
   const emptyFlow: Flow = delivered ? "done" : busy({ state } as Quest) || state === "push?" ? "running" : state === "stuck" ? "stuck" : undefined
@@ -88,6 +88,7 @@ export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; st
   const [dismissed, setDismissed] = useState<number | null>(null)
   const [fullResult, setFullResult] = useState(false)
   const [box, setBox] = useState<{ w: number; h: number; lines: Line[] }>({ w: 0, h: 0, lines: [] })
+  const prevBoxRef = useRef<{ w: number; h: number; sig: string }>({ w: 0, h: 0, sig: "" })
 
   const stages = useMemo(() => computeStages(tasks), [tasks])
   const ordered = useMemo(() => stages.flat(), [stages])
@@ -201,13 +202,18 @@ export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; st
         lines.push({
           key: `e-${t.n}`,
           d: curve(a, goalR),
-          flow: endFlow ?? (t.state === "done" && state === "working" ? undefined : undefined),
+          flow: endFlow,
           lit: activeTask?.n === t.n,
         })
       }
     }
 
-    setBox({ w: Math.ceil(gr.width), h: Math.ceil(gr.height), lines })
+    const w = Math.ceil(gr.width)
+    const h = Math.ceil(gr.height)
+    const sig = lines.map(l => `${l.key}:${l.d}:${l.flow ?? ""}:${l.lit ? 1 : 0}`).join("|")
+    if (prevBoxRef.current.w === w && prevBoxRef.current.h === h && prevBoxRef.current.sig === sig) return
+    prevBoxRef.current = { w, h, sig }
+    setBox({ w, h, lines })
   }
 
   const measureRef = useRef(measureLines)
@@ -230,7 +236,7 @@ export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; st
           <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1.5L10.5 6 2 10.5z" /></svg>
         </span>
         <span className="way-empty-bar" data-flow={emptyFlow}>
-          <span className="way-empty-label">{guest ? emptyWords[state] : emptyWords[state]}</span>
+          <span className="way-empty-label">{emptyWords[state]}</span>
         </span>
         <span className="way-goal" data-goal="" data-task={goalState} title={delivered ? "Delivered" : "Delivery"} aria-hidden="true">
           <svg width="24" height="24" viewBox="0 0 24 24">
@@ -387,13 +393,13 @@ export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; st
       <dl className="way-facts">
         <div>
           <dt>Who</dt>
-          <dd>{roleNames[activeTask.role ?? "builder"]}{activeTask.run?.model ? <> · <code title={activeTask.run.model}>{formatModel(activeTask.run.model)}</code></> : ""}</dd>
+          <dd>{roleNames[activeTask.role ?? "builder"]}{!guest && activeTask.run?.model ? <> · <code title={activeTask.run.model}>{formatModel(activeTask.run.model)}</code></> : ""}</dd>
         </div>
-        {activeTask.run?.server && <div><dt>Server</dt><dd>{activeTask.run.server}</dd></div>}
+        {!guest && activeTask.run?.server && <div><dt>Server</dt><dd>{activeTask.run.server}</dd></div>}
         {activeTask.run && <div><dt>Time</dt><dd><RunTime run={activeTask.run} /></dd></div>}
         {activeTask.tries > 0 && <div><dt>Tries</dt><dd>{activeTask.tries}</dd></div>}
         {activeTask.after.length > 0 && <div><dt>After</dt><dd>{activeTask.after.map(n => `#${n}`).join(", ")}</dd></div>}
-        {activeTask.run && safeLink(activeTask.run.link) && <div>
+        {!guest && activeTask.run && safeLink(activeTask.run.link) && <div>
           <dt>Thread</dt>
           <dd><a className="thread" href={safeLink(activeTask.run.link)} target="_blank" rel="noreferrer">Open thread<Icon name="out" size={12} /></a></dd>
         </div>}
@@ -407,4 +413,4 @@ export function Way({ tasks, state, compact, guest, large }: { tasks: Task[]; st
       {!summary && !activeTask.why && activeTask.done_means && <p className="way-hint"><b>Done means:</b> {activeTask.done_means}</p>}
     </div>}
   </div>
-}
+})

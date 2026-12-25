@@ -99,6 +99,7 @@ class Stage implements StageView {
   right = 0
   top = 0
   landmarks!: Landmarks
+  sigilUrl?: string
   sigil?: HTMLImageElement
 
   box: HTMLDivElement
@@ -145,12 +146,22 @@ class Stage implements StageView {
       return
     }
     this.syncBounds()
-    if (this.landmarks.sigilUrl) {
-      const img = new Image()
-      img.decoding = "async"
-      img.src = this.landmarks.sigilUrl
-      this.sigil = img
+    this.syncSigil()
+  }
+
+  private syncSigil() {
+    const nextUrl = this.landmarks.sigilUrl
+    if (!nextUrl || nextUrl === this.sigilUrl) return
+    this.sigilUrl = nextUrl
+    const img = new Image()
+    img.decoding = "async"
+    img.src = nextUrl
+    if (this.stands) {
+      img.onload = () => {
+        if (!this.ended && this.measure()) this.draw()
+      }
     }
+    this.sigil = img
   }
 
   measure(): boolean {
@@ -175,6 +186,7 @@ class Stage implements StageView {
     this.round = this.place.middle ? 22 / k : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 14) / k
     this.up = this.showWords ? -16 : 0
     this.landmarks = readLandmarks(this.place.middle ? null : el, r, k, this.mid, this.up, this.detail.taskN)
+    this.syncSigil()
     return true
   }
 
@@ -620,6 +632,13 @@ if (typeof document !== "undefined") {
       queue.length = 0
       cancelActive()
     }
+  })
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => {
+    queue.length = 0
+    cancelActive()
   })
 }
 

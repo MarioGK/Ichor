@@ -2,9 +2,9 @@
 import { useEffect, useMemo, useRef } from "react"
 import type { Happened, Leader, Project, Quest, Role, Room, Task, User } from "../types.ts"
 import { Attachment } from "./chat.tsx"
-import { order, useLive } from "./live.ts"
+import { order, useLeader, useLive, useTasks } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
-import { JudgeRounds, Orders, Party, Since, StateBand, tasksOf, Thread, Way } from "./quest.tsx"
+import { JudgeRounds, Orders, Party, Since, StateBand, Thread, Way } from "./quest.tsx"
 import { clock, day, Face, go, Icon, mark, needs, span, words } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, taskStateWord } from "./way.tsx"
 
@@ -131,8 +131,8 @@ export function QuestPage({ project, room, questId, backTo, backLabel, backShort
   const live = useLive()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const q = live.quest.find(x => x.id === questId && (room ? x.room === room.id : x.project === project?.id))
-  const tasks = useMemo(() => q ? tasksOf(live.task, q) : [], [live.task, q])
-  const hero = q ? live.leader.find(l => l.id === q.hero) : undefined
+  const tasks = useTasks(questId)
+  const hero = useLeader(q?.hero)
   const scopeName = room ? room.name : project?.name ?? ""
 
   useEffect(() => {
