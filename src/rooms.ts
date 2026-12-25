@@ -52,8 +52,8 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
         : undefined
     }
     case "quest": {
-      const { id, n, project, room, title, state, plan, built, at, ended } = doc as Docs["quest"]
-      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 0, built, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
+      const { id, n, project, room, title, state, plan, built, at, ended, report } = doc as Docs["quest"]
+      return inRoom(room) ? { id, n, project, room, title, state, at, ended, goal: "", round: 0, built, report: report && { short: report.short, text: report.text, suggests: report.suggests.map(({ title, goal }) => ({ title, goal })), parts: report.parts?.map(({ title, text }) => ({ title, text })) }, plan: plan && { summary: plan.summary, tests: [], risks: [], assumed: [] } } as Docs["quest"] : undefined
     }
     case "media": {
       const { id, name, type, size, by, at, room } = doc as Docs["media"]
