@@ -66,14 +66,3 @@ export function StrengthChoice() {
     </div>
   </div>
 }
-
-/** The part of the settings page about effects. */
-export function EffectsSection() {
-  return <section className="effects-section"><h2>Effects and sound</h2>
-    <MotionNotice />
-    <StrengthChoice />
-    <SoundSwitch />
-    <Loudness />
-    <div className="orders"><a className="button" href="#settings/effects">See and play all effects</a></div>
-  </section>
-}

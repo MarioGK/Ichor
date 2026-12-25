@@ -21,12 +21,12 @@ import {
   defaultPushPrefs,
   getPushState,
   liveNeeds,
-  NotificationsView,
   shouldCloseNotification,
   syncAfterHello,
   toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
+import { NotificationsView } from "../../src/web/settings/tabs/alerts.tsx"
 import { groupNeeds, needCountLabel } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -506,11 +506,11 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
 }
 
 {
-  // Defaults match contract: owner needs on, live off, quiet on 22:00-07:00; guest called on, quiet on.
+  // Defaults match contract: owner needs on, live off, quiet on 22:00-07:00; a member the same, and live on, because it is only of their own wishes.
   const ownerDef = defaultPushPrefs(true)
   need(ownerDef.needs && !ownerDef.live && ownerDef.quiet && ownerDef.from === "22:00" && ownerDef.to === "07:00", `Owner defaults wrong: ${JSON.stringify(ownerDef)}`)
   const guestDef = defaultPushPrefs(false)
-  need(!guestDef.needs && !guestDef.live && guestDef.called && guestDef.quiet && guestDef.from === "22:00" && guestDef.to === "07:00", `Guest defaults wrong: ${JSON.stringify(guestDef)}`)
+  need(guestDef.needs && guestDef.live && guestDef.called && guestDef.quiet && guestDef.from === "22:00" && guestDef.to === "07:00", `Guest defaults wrong: ${JSON.stringify(guestDef)}`)
 
   // Owner settings: exact labels in exact order, no extra choices.
   const ownerHtml = renderSettings(true)
@@ -542,7 +542,9 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
   const guestHtml = renderSettings(false)
   const guestExpected = [
     "Notify this device when Ichor is closed",
-    "When somebody calls me by name",
+    "When something needs me",
+    "When what I wished for is live",
+    "When somebody answers me or calls me by name",
     "Quiet hours",
     "From",
     "To",
@@ -556,8 +558,8 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
     pos = idx
   }
   const guestSwitches = guestHtml.match(/role="switch"/g) ?? []
-  eq(guestSwitches.length, 3, "Guest settings must have exactly 3 switches (device, called, quiet)")
-  for (const forbidden of ["When something needs me", "When something is live", "A quest waits", "A quest is stuck", "A quest is delivered", "The God asks"]) {
+  eq(guestSwitches.length, 5, "A member has exactly 5 switches (device, needs, live, called, quiet)")
+  for (const forbidden of ["When something is live", "A quest waits", "A quest is stuck", "A quest is delivered", "The God asks"]) {
     need(!guestHtml.includes(forbidden), `Guest settings must not include "${forbidden}"`)
   }
 
