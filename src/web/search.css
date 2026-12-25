@@ -97,11 +97,11 @@
   background: var(--plate);
   border-color: var(--seam);
   color: var(--dim);
-  max-width: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
   white-space: nowrap;
 }
+.search-scope button:last-child { flex: none }
+.search-scope span { overflow: hidden; text-overflow: ellipsis }
 .search-scope button[aria-pressed="true"] {
   background: var(--raise);
   border-color: var(--blood);
