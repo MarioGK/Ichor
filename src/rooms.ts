@@ -37,8 +37,9 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
   const inRoom = (room?: string) => !!room && s.rooms.has(room)
   switch (kind) {
     case "room": {
-      const { id, name, owner, members, gods, at } = doc as Docs["room"]
-      return s.rooms.has(id) ? { id, name, owner, members, gods, at } as Room : undefined
+      const { id, name, owner, members, gods, at, fresh } = doc as Docs["room"]
+      const lines = fresh?.length ? fresh.map(f => ({ id: f.id, at: f.at })) : undefined
+      return s.rooms.has(id) ? { id, name, owner, members, gods, at, ...(lines && { fresh: lines }) } as Room : undefined
     }
     case "message": {
       const { id, project, room, from, by, text, media, at, note, became, quest, state, asks, re } = doc as Docs["message"]
@@ -367,5 +368,5 @@ export function say(me: Me, x: { id?: string; room: string; project?: string; te
     // Derived ids go first and the page's own id last, so a resend after a crash completes what is missing.
     for (const p of asked.slice(1)) wish(p, { id: x.id ? derived(x.id, p.id) : undefined, text, by: me.id, room: room.id, media, re })
     wish(asked[0]!, { id: x.id, text, by: me.id, room: room.id, media, re })
-  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, ...(re && { re }), at: Date.now() })
+  } else save("message", { id: x.id ?? newId(), project: (gods.find(p => p.id === x.project) ?? gods[0])?.id ?? "", room: room.id, from: "you", by: me.id, text, media, ...(re && { re }), at: Math.max(Date.now(), room.fresh?.at(-1)?.at ?? 0) })
 }
