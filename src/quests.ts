@@ -389,11 +389,13 @@ function mainFrom(q: Kept): MergeFrom {
 // --- Threads ---
 
 const sending = new Map<string, Promise<unknown>>()
-const looks = new Map<string, { at: number; look: t3.Look; lost?: number; empty?: number }>()
+const looks = new Map<string, { at: number; look: t3.Look; lost?: number; empty?: number; paused?: number }>()
+/** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
+export const pauseTiming = { ms: 60_000 }
 export type Seen = t3.Look & { lost?: boolean }
 
-/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. */
-export async function patient(r: KeptRun): Promise<Seen> {
+/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. The God does not `pause`: a person waits for it. */
+export async function patient(r: KeptRun, pause = true): Promise<Seen> {
   const now = Date.now(), last = looks.get(r.thread)
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
   if (sending.has(r.thread)) return busy()
@@ -403,9 +405,11 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (sending.has(r.thread)) return busy()
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
-  looks.set(r.thread, { at: now, look, lost, empty })
+  const paused = pause && look.state === "done" && look.text && !limitHit(look) && !t3.answer(look.text) ? (last?.look.runCount === look.runCount ? last?.paused : undefined) ?? now : undefined
+  looks.set(r.thread, { at: now, look, lost, empty, paused })
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
+  if (paused && now - paused < pauseTiming.ms) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
   const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
   if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
@@ -3023,6 +3027,34 @@ function landTick(p: Project) {
     landWaits.delete(p.id)
     for (const q of some) if (fresh(q)?.state === "pushing") { if (n < 6) wait(fresh(q), why); else stuck(fresh(q)!, why, "error") }
   })
+}
+
+/**
+ * The work of a quest is on the main branch already, put there by hand and not by its agents: they stop, and the quest goes on
+ * from there as if Ichor had pushed it. So nothing is built twice, and what waited for it starts.
+ */
+export async function byHand(quest: Quest, commit: string, gets = ""): Promise<void> {
+  const open = () => { const q = fresh(quest); return q && !["delivered", "stopped", "going", "pushing"].includes(q.state) ? q : undefined }
+  const p = get("project", quest.project)
+  if (!p || p.archived || !open()) throw new Error("This quest is over or goes live already.")
+  if (!/^[0-9a-f]{7,64}$/.test(commit)) throw new Error("That is no commit.")
+  const g = await git(p, `git fetch -q origin; c=$(git rev-parse -q --verify "$COMMIT^{commit}") && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo "@on $c"`, { COMMIT: commit })
+  const full = /^@on ([0-9a-f]{40,64})$/m.exec(g.out)?.[1], q = open()
+  if (!g.ready) throw new Error(gitWait(g.err).wait)
+  if (!full) throw new Error(`This commit is not on ${p.branch}.`)
+  if (!q) throw new Error("This quest is over or goes live already.")
+  clearQuestHelp(q.id)
+  goingState.delete(q.id)
+  const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
+  for (const t of tasksOf(q)) if (t.state !== "done") {
+    taskWaits.delete(t.id)
+    save("task", { ...t, state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
+  }
+  writeQuest(q, {
+    state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
+    ...(clean(gets, 600) && { built: clean(gets, 600) }),
+  }, ...closeWait(q), { what: "pushing" })
 }
 
 async function going(p: Project, q: Kept) {
