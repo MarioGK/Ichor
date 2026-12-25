@@ -1,14 +1,13 @@
 /** Settings of a workspace, of a room, and of this device and account. */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent, type ReactNode } from "react"
-import { hide } from "../secret.ts"
-import type { LogoFile, Project, Room, Routine, Tier } from "../types.ts"
+import type { LogoFile, Project, Room, Routine } from "../types.ts"
 import { MOMENTS, noteUserGesture, playPreviewSound, prefs, sampleMoment, savePrefs, subscribePrefs, type Strength } from "./effects.tsx"
 import { Habits } from "./habits.tsx"
 import { forgetInvite, holds, order, useLive } from "./live.ts"
+import { ModelSettings } from "./model-settings.tsx"
 import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Known, Person, short, Sigil, size, span, Sure, Tile, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 
-const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
 const Top = ({ title, back, label, icon }: { title: string; back: string; label: string; icon?: ReactNode }) =>
   <header className="bar-top"><button className="icon-button back always" aria-label={label} title={label} onClick={() => go(back)}><Icon name="back" /></button>{icon}<h1>{title}</h1></header>
 
@@ -16,7 +15,6 @@ export function Workspace({ p }: { p: Project }) {
   const live = useLive()
   const [note, setNote] = useState("")
   const set = (x: Partial<Project>) => order("project", { id: p.id, ...x })
-  const models = [...new Set(live.project.flatMap(x => [...Object.values(x.models ?? {}), ...Object.values(x.allowed ?? {}).flat()]).filter(Boolean))].sort()
   const routines = live.routine.filter(r => r.project === p.id).sort((a, b) => b.at - a.at).slice(0, 6)
   const memory = [...(p.memory ?? [])].sort((a, b) => b.at - a.at)
   const addMemory = (e: FormEvent) => {
@@ -42,14 +40,7 @@ export function Workspace({ p }: { p: Project }) {
           {live.server.filter(s => !s.rented).map(s => <label key={s.id} className="check"><input type="checkbox" checked={p.servers.includes(s.id)} onChange={e => set({ servers: e.target.checked ? [...p.servers, s.id] : p.servers.filter(x => x !== s.id) })} />{s.id}</label>)}
         </fieldset>}
       </section>
-      <section><h2>Models</h2>
-        <p className="dim">Written as provider/model:effort. Only the allowed models of a tier are used when the first one cannot.</p>
-        <datalist id="models">{models.map(m => <option key={m} value={m} />)}</datalist>
-        {tiers.map(([tier, name, what]) => <Models key={tier} name={name} what={what} model={p.models[tier] ?? ""} allowed={p.allowed?.[tier] ?? []}
-          setModel={m => set({ models: { [tier]: m } as Project["models"] })} setAllowed={list => set({ allowed: { ...p.allowed, [tier]: list } })} />)}
-        <label>Which model for what, in your own words<Field lines={3} value={p.routing ?? ""} save={routing => set({ routing }) ? hide(routing) : undefined} maxLength={1000} placeholder="For example: Opus plans. Haiku writes small tests." /></label>
-        <label>When a model has reached its limit<select value={p.fallback ?? "ask"} onChange={e => set({ fallback: e.target.value as Project["fallback"] })}><option value="ask">Ask me</option><option value="auto">Go on with the next allowed model</option></select></label>
-      </section>
+      <ModelSettings p={p} />
       <section><h2>What the God remembers</h2>
         <p className="dim">These notes also reach the agents of this workspace’s quests, but not those of quests from rooms.</p>
         <Known empty="Nothing remembered yet." items={memory.map(m => ({ id: m.id, text: m.text, note: [m.from, m.at ? short(m.at) : ""].filter(Boolean).join(", ") }))} forget={id => order("memory.forget", { project: p.id, memory: id })} />
@@ -227,19 +218,6 @@ function LogoSection({ p }: { p: Project }) {
 
     {uploadError && <p className="why" role="alert">{uploadError}</p>}
   </section>
-}
-
-function Models({ name, what, model, allowed, setModel, setAllowed }: { name: string; what: string; model: string; allowed: string[]; setModel: (m: string) => void; setAllowed: (l: string[]) => void }) {
-  const [text, write] = useState("")
-  const add = () => { const m = text.trim(); if (m && !allowed.includes(m)) setAllowed([...allowed, m]); write("") }
-  return <div className="tier">
-    <label><span>{name}<small>{what}</small></span><Field value={model} save={m => m && setModel(m)} list="models" aria-label={`Model of the ${name}`} placeholder="provider/model:effort" /></label>
-    <details>
-      <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
-      <ul className="chips">{allowed.map(m => <li key={m}>{m}<button type="button" className="icon-button" aria-label={`Do not allow ${m}`} onClick={() => setAllowed(allowed.filter(x => x !== m))}><Icon name="close" size={12} /></button></li>)}</ul>
-      <div className="joined"><input value={text} list="models" spellCheck={false} placeholder="provider/model:effort" aria-label={`Allow another model for ${name}`} onChange={e => write(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); add() } }} /><button type="button" onClick={add} disabled={!text.trim()}>Allow</button></div>
-    </details>
-  </div>
 }
 
 function RoutineRow({ r }: { r: Routine }) {
