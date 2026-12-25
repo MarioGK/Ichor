@@ -16,6 +16,9 @@ export const OLD_MS = 3 * 86_400_000
 export const KEEP_ENDED_MS = 7 * 86_400_000
 export const JOIN_LINE_MS = 10 * 60_000
 
+/** Clock for to-do due checks and timestamps; replaceable in trials. */
+export const todoClock = { now: () => Date.now() }
+
 const ID = /^[\w.-]{1,80}$/
 const DT = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?$/
 
@@ -101,7 +104,7 @@ function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): boolean {
 
 // --- Chat line (never in a room, joined if last message is a to-do line under 10 min old) ---
 
-export function emitTodoLine(projectId: string, items: readonly TodoLine[], now = Date.now()): Message | undefined {
+export function emitTodoLine(projectId: string, items: readonly TodoLine[], now = todoClock.now()): Message | undefined {
   if (!items.length) return undefined
   const p = get("project", projectId)
   if (!p) return undefined
@@ -291,7 +294,7 @@ function makeDueAndWake(
  * closes `with` on delivered, makes due & wakes (`after` live, `stopped`, `at`, `now`, 3-day `old`),
  * finishes crash-interrupted wake closes, and removes ended to-dos after 7 days.
  */
-export function todosDue(now = Date.now()): Message[] {
+export function todosDue(now = todoClock.now()): Message[] {
   const wakes: Message[] = []
   for (const p of all("project")) {
     if (p.archived) continue
@@ -580,7 +583,7 @@ export function applyGodTodos(
   applied: number
 } {
   const entries = list(rawTodo, 25)
-  const now = opts.now ?? Date.now()
+  const now = opts.now ?? todoClock.now()
   const ownerId = opts.notes.find(m => m.by && !get("project", m.by))?.by ?? all("user").find(u => u.role === "owner")?.id
   const tz = opts.tz ?? defaultZone(ownerId)
   const lines: TodoLine[] = []
@@ -817,7 +820,7 @@ function parseOwnerWhen(v: unknown, projectId: string, now: number): TodoWhen {
 }
 
 /** Creates or changes a to-do from the owner's `"todo"` order. Sets `news` and `touched` and never starts a turn. */
-export function setOwnerTodo(x: Record<string, unknown>, now = Date.now()): Todo {
+export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()): Todo {
   const tz = defaultZone()
   const questLookup = (id: string) => get("quest", id)
 

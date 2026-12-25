@@ -364,6 +364,9 @@ const homeMod = await import("../src/home.ts")
 const elasticMod = await import("../src/elastic.ts")
 const stuckMod = await import("../src/stuck.ts")
 const searchMod = await import("../src/search.ts")
+const habitsMod = await import("../src/habits.ts")
+const todosMod = await import("../src/todos.ts")
+const todowordsMod = await import("../src/todowords.ts")
 const stuckFixtures = await import("./fixtures/stuck.ts")
 
 function assertPartsAddUp(q: Quest, tasks: Task[]) {
@@ -485,6 +488,7 @@ const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
 const origStopTiming = { ...t3.stopTiming }
 const origFreshTiming = { ...god.freshTiming }
+const origTodoClock = todosMod.todoClock.now
 const origIchorRepo = process.env.ICHOR_REPO
 
 function setHomeUrl(url: string) {
@@ -596,6 +600,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
   Object.assign(god.freshTiming, origFreshTiming)
+  todosMod.todoClock.now = origTodoClock
   // Old trial scenarios have no God handler for stuck-quest wakes; new scenarios turn stuckHelp.on = true explicitly.
   stuckMod.stuckHelp.on = false
   if (origIchorRepo === undefined) delete process.env.ICHOR_REPO
@@ -650,6 +655,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
     Object.assign(god.freshTiming, origFreshTiming)
+    todosMod.todoClock.now = origTodoClock
     stuckMod.stuckHelp.on = false
     if (origIchorRepo === undefined) delete process.env.ICHOR_REPO
     else process.env.ICHOR_REPO = origIchorRepo
@@ -13167,6 +13173,852 @@ process.exit(0)
     const t1 = c.tasks(q.id)[0]
     need(t1?.state === "done" && t1.proofs?.[0]?.state === "ok" && t1.proofs[0].now?.last === "passed alone",
       `Task proof must record the passing alone retry: ${JSON.stringify(t1?.proofs)}`)
+  })
+
+  // --- To-do list scenarios (run with: bun run trial to-do) ---
+
+  await scenario("to-do: promise after a quest wakes once after delivery and closes under Done", async c => {
+    const owner = c.store.save("user", { id: "u-todo-1", name: "Alex", email: "alex1@test.invalid", role: "owner", at: 1 })
+    const p = c.project({ push: "alone" })
+    const wakePrompts: string[] = []
+    let godCalls = 0
+    let checkedBeforeDelivery = 0
+
+    const assertNoWakeYet = () => {
+      const td = c.store.all("todo").find(t => t.project === p.id && t.text === "Send the schedules")
+      need(td && td.state === "open" && !td.due, `To-do must stay open and not due before delivery: ${JSON.stringify(td)}`)
+      need(godCalls === 1 && wakePrompts.length === 0, `No wake may happen before delivery (godCalls=${godCalls}, wakes=${wakePrompts.length})`)
+      need(!c.store.all("message").some(m => m.project === p.id && m.todo?.id === td.id), "No wake note may exist before delivery.")
+      checkedBeforeDelivery++
+    }
+
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        const openSection = t.message.split("Open notes (handle every one):")[1] ?? t.message
+        const tags = [...openSection.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        if (godCalls === 1) {
+          return json({
+            reply: "Starting dark mode and will send the schedules once it is live.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "quest" })),
+            quests: [{ title: "Add dark mode", goal: "Create dark.txt", notes: tags }],
+            todo: [{ text: "Send the schedules", when: "after Add dark mode" }],
+          })
+        }
+        wakePrompts.push(t.message)
+        return json({
+          reply: "Sent the schedules now that dark mode is live.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "answer" })),
+        })
+      },
+      leader: () => {
+        assertNoWakeYet()
+        return json({
+          summary: "Create dark.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write dark.txt", brief: "Create dark.txt", role: "builder", done_means: "dark.txt exists", files: ["dark.txt"], after: [] }],
+          tests: ["dark.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        assertNoWakeYet()
+        t.write("dark.txt", "dark\n")
+        t.ship("Add dark.txt")
+        return json({ done: true, summary: "Created dark.txt" })
+      },
+      check: passCheck,
+      judge: () => {
+        assertNoWakeYet()
+        return json({ passed: true, built: "Added dark.txt.", evidence: ["dark.txt exists"], problems: [] })
+      },
+    }))
+
+    const mWish = god.wish(p, { text: "Add dark mode, and send the schedules once it is live.", by: owner.id })
+    await c.waitUntil("q1 posted", () => c.store.all("quest").find(q => q.project === p.id && q.title === "Add dark mode"))
+    const q1 = c.store.all("quest").find(q => q.project === p.id && q.title === "Add dark mode")!
+    const td = c.store.all("todo").find(t => t.project === p.id && t.text === "Send the schedules")!
+    need(td && td.when && "after" in td.when && td.when.after === q1.id,
+      `To-do must point after q1 by title: ${JSON.stringify(td)}`)
+    need(td.from === mWish.id, `To-do must record originating message id: ${JSON.stringify(td)}`)
+
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned)
+    need(checkedBeforeDelivery >= 3, `Expected pre-delivery checks during leader, builder, and judge, got ${checkedBeforeDelivery}`)
+    await c.waitUntil("to-do woken and closed under Done", () =>
+      c.store.get("todo", td.id)?.state === "done" && !!c.store.get("project", p.id)?.god?.ended)
+
+    // Pump more ticks to confirm no second wake occurs.
+    for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(25) }
+
+    const wakeNotes = c.store.all("message").filter(m => m.project === p.id && m.todo?.id === td.id)
+    need(wakeNotes.length === 1 && wakeNotes[0]!.note === "done" && wakeNotes[0]!.todo?.why === "live",
+      `Expected exactly 1 closed live wake note, got ${JSON.stringify(wakeNotes)}`)
+    need(wakePrompts.length === 1 && godCalls === 2, `Expected exactly 1 wake turn (2 God calls total), got wakes=${wakePrompts.length}, calls=${godCalls}`)
+    const openSection = wakePrompts[0]!.split("Open notes (handle every one):")[1] ?? ""
+    const openNoteLines = openSection.trim().split("\n").filter(l => /^\[[0-9a-f]{6}\]/.test(l))
+    need(openNoteLines.length === 1 && openSection.includes(`To-do [${todosMod.todoTag(td.id)}]: Send the schedules`) && openSection.includes(`quest ${q1.n} ("Add dark mode") is live`),
+      `Wake turn note must hold exactly that to-do:\n${openSection}`)
+
+    const allTodos = c.store.all("todo").filter(t => t.project === p.id)
+    need(todowordsMod.openTodos(allTodos).length === 0 && todowordsMod.doneTodos(allTodos).some(t => t.id === td.id),
+      `To-do must be under Done and not Open: ${JSON.stringify(allTodos)}`)
+  })
+
+  await scenario("to-do: wish of three parts with one quest, delta prompt, timed wake to quest with original words", async c => {
+    const owner = c.store.save("user", { id: "u-todo-2", name: "Alex", email: "alex2@test.invalid", role: "owner", at: 1 })
+    const p = c.project({ push: "alone" })
+    const HOUR = 3_600_000
+    let fakeNow = Date.UTC(2026, 6, 10, 12, 0, 0)
+    todosMod.todoClock.now = () => fakeNow
+    // Pin workspace default timezone to UTC for deterministic YYYY-MM-DD HH:MM parsing.
+    habitsMod.setHabit({ project: p.id, text: "Pin UTC", tz: "UTC", when: { days: [1], at: "08:00" }, on: false }, owner.id, fakeNow)
+
+    const wishText = "First add alpha.txt, second ship the schedule digest at 14:00, and third review the footer copy later."
+    const godPrompts: string[] = []
+    let godCalls = 0
+
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        godPrompts.push(t.message)
+        const tags = [...t.message.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        if (godCalls === 1) {
+          return json({
+            reply: "Started alpha.txt and noted the other two parts.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "quest" })),
+            quests: [{ title: "Add alpha file", goal: "Create alpha.txt", notes: tags }],
+            todo: [
+              { text: "Ship the schedule digest", when: "2026-07-10 14:00" },
+              { text: "Review the footer copy" },
+            ],
+          })
+        }
+        if (godCalls === 2 || godCalls === 3) {
+          return json({
+            reply: `Status ${godCalls}.`,
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+          })
+        }
+        // Turn 4: timed wake becomes quest 2!
+        return json({
+          reply: "Started the schedule digest quest.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "quest" })),
+          quests: [{ title: "Ship schedule digest", goal: "Create digest.txt", notes: tags }],
+        })
+      },
+      leader: t => {
+        const isDigest = t.message.includes("Ship schedule digest")
+        if (!isDigest) return lookPlan(scoutTask(1, "alpha check"))
+        return json({
+          summary: "Create digest.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write digest.txt", brief: "Create digest.txt", role: "builder", done_means: "digest.txt exists", files: ["digest.txt"], after: [] }],
+          tests: ["digest.txt exists"],
+          ask: false,
+        })
+      },
+      scout: scoutSays("Alpha checked.", "Checked alpha."),
+      builder: t => {
+        t.write("digest.txt", "digest.txt\n")
+        t.ship("Add digest.txt")
+        return json({ done: true, summary: "Created digest.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered digest.", evidence: ["digest.txt exists"], problems: [] }),
+    }))
+
+    const mWish = god.wish(p, { text: wishText, by: owner.id, at: fakeNow })
+    await c.waitUntil("q1 posted", () => c.store.all("quest").find(q => q.project === p.id && q.title === "Add alpha file"))
+    const q1 = c.store.all("quest").find(q => q.project === p.id && q.title === "Add alpha file")!
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned)
+
+    const open1 = c.store.all("todo").filter(t => t.project === p.id && t.state === "open")
+    need(open1.length === 2 && open1.every(t => t.from === mWish.id), `Expected 2 open to-dos from mWish: ${JSON.stringify(open1)}`)
+    const tTimed = open1.find(t => t.text === "Ship the schedule digest")!
+    const tLater = open1.find(t => t.text === "Review the footer copy")!
+    need(tTimed.when && "at" in tTimed.when && tTimed.when.at === fakeNow + 2 * HOUR, `Expected timed at +2h: ${JSON.stringify(tTimed.when)}`)
+    need(tLater.when === undefined, `Expected undated second to-do: ${JSON.stringify(tLater.when)}`)
+
+    // Turn 2: next turn's prompt shows both open to-dos with their tags.
+    const m2 = god.wish(p, { text: "Quick status?", by: owner.id, at: fakeNow + 1_000 })
+    await c.waitUntil("turn 2 done", () => c.store.get("message", m2.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const p2 = godPrompts[1]!
+    need(p2.includes(`[${todosMod.todoTag(tTimed.id)}] Ship the schedule digest`) && p2.includes(`[${todosMod.todoTag(tLater.id)}] Review the footer copy`),
+      `Turn 2 prompt must show both to-dos with tags:\n${p2}`)
+
+    // Turn 3: later turn without changes does NOT repeat them.
+    const m3 = god.wish(p, { text: "Anything else?", by: owner.id, at: fakeNow + 2_000 })
+    await c.waitUntil("turn 3 done", () => c.store.get("message", m3.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const p3 = godPrompts[2]!
+    need(!p3.includes("To-do changes:") && !p3.includes(todosMod.todoTag(tTimed.id)) && !p3.includes(todosMod.todoTag(tLater.id)) && !p3.includes("Ship the schedule digest") && !p3.includes("Review the footer copy"),
+      `Turn 3 without to-do changes must not repeat open to-dos:\n${p3}`)
+
+    // Advance controlled clock past 14:00 -> tTimed wakes and becomes quest 2!
+    fakeNow += 3 * HOUR
+    await c.waitUntil("q2 posted from timed wake", () => c.store.all("quest").find(q => q.project === p.id && q.title === "Ship schedule digest"))
+    const q2 = c.store.all("quest").find(q => q.project === p.id && q.title === "Ship schedule digest")!
+    const q2Words = (q2.words ?? []).join("\n")
+    need(q2.by === owner.id, `q2 must carry original author, got ${q2.by}`)
+    need(q2Words.includes(wishText) && q2Words.includes("Ship the schedule digest"),
+      `q2 must carry person's original words and to-do text:\n${q2Words}`)
+    need(!q2Words.includes("Why now:") && !q2Words.includes("From message:"),
+      `q2 must not carry internal wake formatting:\n${q2Words}`)
+
+    const tTimedDuring = c.store.get("todo", tTimed.id)!
+    need(tTimedDuring.when && "with" in tTimedDuring.when && tTimedDuring.when.with === q2.id && !tTimedDuring.due,
+      `Timed to-do must be tied with q2 once quest is posted: ${JSON.stringify(tTimedDuring)}`)
+
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+    await c.waitUntil("tied to-do closes at q2 delivery", () => c.store.get("todo", tTimed.id)?.state === "done")
+    const tTimedDone = c.store.get("todo", tTimed.id)!
+    need(tTimedDone.closed?.includes(`Quest ${q2.n}`), `Expected quest delivery close reason, got ${tTimedDone.closed}`)
+    need(c.store.get("todo", tLater.id)?.state === "open", "Unrelated second to-do must remain open.")
+  })
+
+  await scenario("to-do: stopped quest brings tied to-do and promise back to the God once each", async c => {
+    const owner = c.store.save("user", { id: "u-todo-3", name: "Alex", email: "alex3@test.invalid", role: "owner", at: 1 })
+    const p = c.project({ push: "alone" })
+    let godCalls = 0
+    const wakePrompts: string[] = []
+
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        const openSection = t.message.split("Open notes (handle every one):")[1] ?? t.message
+        const tags = [...openSection.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        if (godCalls === 1) {
+          return json({
+            reply: "Started billing rollout and tracked both items.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "quest" })),
+            quests: [{ title: "Roll out billing", goal: "Create billing.txt", notes: tags }],
+            todo: [
+              { text: "Track billing rollout", when: "with Roll out billing" },
+              { text: "Announce billing live", when: "after Roll out billing" },
+            ],
+          })
+        }
+        wakePrompts.push(t.message)
+        // Drop the woken to-do cleanly in each wake turn.
+        const tdTag = openSection.match(/To-do \[([0-9a-f]{6})\]:/)?.[1]
+        return json({
+          reply: "Noted that the quest was stopped.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "answer" })),
+          ...(tdTag ? { todo: [{ id: tdTag, do: "drop", why: "Quest stopped" }] } : {}),
+        })
+      },
+      leader: json({
+        summary: "Create billing.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write billing.txt", brief: "Create billing.txt", role: "builder", done_means: "billing.txt exists", files: ["billing.txt"], after: [] }],
+        tests: ["billing.txt exists"],
+        ask: true,
+      }),
+    }))
+
+    god.wish(p, { text: "Roll out billing, track it, and announce when live.", by: owner.id })
+    await c.waitUntil("q1 planned and open (asking)", () => c.store.all("quest").find(q => q.project === p.id && q.title === "Roll out billing" && q.state === "asking"))
+    const q1 = c.store.all("quest").find(q => q.project === p.id && q.title === "Roll out billing")!
+    const tWith = c.store.all("todo").find(t => t.project === p.id && t.text === "Track billing rollout")!
+    const tAfter = c.store.all("todo").find(t => t.project === p.id && t.text === "Announce billing live")!
+    need(tWith?.when && "with" in tWith.when && tWith.when.with === q1.id, "tWith must be tied with q1.")
+    need(tAfter?.when && "after" in tAfter.when && tAfter.when.after === q1.id, "tAfter must be after q1.")
+
+    for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+    need(wakePrompts.length === 0, "Neither to-do may wake while quest is still open.")
+
+    c.act(c.store.get("quest", q1.id)!, "stop")
+    await c.waitFor(q1.id, x => x.state === "stopped" && !!x.cleaned)
+    await c.waitUntil("both stopped wakes answered", () =>
+      c.store.all("message").filter(m => m.project === p.id && m.todo).length === 2
+      && c.store.all("message").filter(m => m.project === p.id && m.todo).every(m => m.note === "done")
+      && !!c.store.get("project", p.id)?.god?.ended)
+
+    // Pump extra ticks to ensure neither wakes a second time.
+    for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(25) }
+
+    need(wakePrompts.length === 2, `Expected 2 wake turns (once each for tied and promise), got ${wakePrompts.length}`)
+    need(c.store.get("todo", tWith.id)?.state === "dropped" && c.store.get("todo", tAfter.id)?.state === "dropped",
+      `Both stopped to-dos must be dropped: with=${c.store.get("todo", tWith.id)?.state} after=${c.store.get("todo", tAfter.id)?.state}`)
+    const wakeNotes = c.store.all("message").filter(m => m.project === p.id && m.todo)
+    need(wakeNotes.length === 2 && wakeNotes.every(w => w.todo?.why === "stopped" && w.note === "done"),
+      `Expected 2 closed stopped wake notes: ${JSON.stringify(wakeNotes)}`)
+    const sawWith = wakePrompts.filter(m => {
+      const open = m.split("Open notes (handle every one):")[1] ?? ""
+      return open.includes("Track billing rollout") && !open.includes("Announce billing live") && open.includes(`quest ${q1.n} ("Roll out billing") was stopped`)
+    })
+    const sawAfter = wakePrompts.filter(m => {
+      const open = m.split("Open notes (handle every one):")[1] ?? ""
+      return open.includes("Announce billing live") && !open.includes("Track billing rollout") && open.includes(`quest ${q1.n} ("Roll out billing") was stopped`)
+    })
+    need(sawWith.length === 1 && sawAfter.length === 1,
+      `Each to-do must wake alone once saying quest was stopped (with=${sawWith.length}, after=${sawAfter.length}):\n${wakePrompts.join("\n---\n")}`)
+  })
+
+  await scenario("to-do: doubles across turns and multi-step follow-up, quest numbers stay distinct, 21st refused and reported", async c => {
+    const owner = c.store.save("user", { id: "u-todo-4", name: "Alex", email: "alex4@test.invalid", role: "owner", at: 1 })
+    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Stay concise.\n", "skills/release/SKILL.md": "---\nname: release\ndescription: Release notes.\n---\nCheck changelog.\n" })
+    setHomeUrl(homeBare)
+    await homeMod.refresh()
+    const p = c.project({ push: "alone" })
+
+    let step = 0
+    const godPrompts: string[] = []
+    c.agent(byRole({
+      god: t => {
+        step++
+        godPrompts.push(t.message)
+        const tags = [...t.message.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        if (step === 1) {
+          return json({
+            reply: "Noted schedule.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [{ text: "Send the weekly schedule to Alice" }],
+          })
+        }
+        if (step === 2) {
+          // Same sentence in other words in a second turn -> stays one!
+          return json({
+            reply: "Noted again.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [{ text: "Send weekly schedule to Alice" }],
+          })
+        }
+        if (step === 3) {
+          // Multi-step turn step 1: repeats cross-turn item + adds a new item + requests a folder read.
+          return json({
+            reply: "Reading release skill.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            read: ["skills/release/SKILL.md"],
+            todo: [
+              { text: "Send weekly schedule to Alice soon" },
+              { text: "Verify staging alert hooks" },
+            ],
+          })
+        }
+        if (step === 4) {
+          // Multi-step turn step 2 (follow-up): repeats BOTH items in other words -> still no doubles!
+          return json({
+            reply: "Checked release skill and kept notes.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [
+              { text: "Send the weekly schedule to Alice" },
+              { text: "Verify the staging alert hooks" },
+            ],
+          })
+        }
+        if (step === 5) {
+          // Two sentences differing only in the quest number -> stay two!
+          return json({
+            reply: "Noted both quest checks.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [
+              { text: "Check logs after quest 11" },
+              { text: "Check logs after quest 12" },
+            ],
+          })
+        }
+        if (step === 6) {
+          // 4 open so far -> add 17 more distinct items: 16 fit (reaching 20), 21st is refused!
+          const batch = Array.from({ length: 16 }, (_, i) => ({ text: `Distinct rollout item #${i + 5}` }))
+          batch.push({ text: "Twenty-first overflow item" })
+          return json({
+            reply: "Added the rest.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: batch,
+          })
+        }
+        return json({
+          reply: "Acknowledged.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "answer" })),
+        })
+      },
+    }))
+
+    const sendAndWait = async (text: string) => {
+      const m = god.wish(c.store.get("project", p.id)!, { text, by: owner.id })
+      await c.waitUntil(`turn for ${text}`, () => c.store.get("message", m.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    }
+
+    await sendAndWait("Turn 1")
+    need(c.store.all("todo").filter(t => t.project === p.id && t.state === "open").length === 1, "Turn 1 should create 1 open to-do.")
+
+    await sendAndWait("Turn 2")
+    need(c.store.all("todo").filter(t => t.project === p.id && t.state === "open").length === 1, "Turn 2 paraphrase must stay 1 open to-do.")
+
+    await sendAndWait("Turn 3 multi-step")
+    need(step === 4, `Multi-step turn must execute 2 steps (total step=4), got ${step}`)
+    const afterMulti = c.store.all("todo").filter(t => t.project === p.id && t.state === "open")
+    need(afterMulti.length === 2, `Multi-step repeat must leave exactly 2 open to-dos, got ${afterMulti.length}: ${afterMulti.map(t => t.text).join(" | ")}`)
+
+    await sendAndWait("Turn 4 quest numbers")
+    const afterNums = c.store.all("todo").filter(t => t.project === p.id && t.state === "open")
+    need(afterNums.length === 4 && afterNums.some(t => t.text.includes("quest 11")) && afterNums.some(t => t.text.includes("quest 12")),
+      `Sentences differing only in quest number must stay two: ${afterNums.map(t => t.text).join(" | ")}`)
+
+    await sendAndWait("Turn 5 fill past 20")
+    const afterFull = c.store.all("todo").filter(t => t.project === p.id && t.state === "open")
+    need(afterFull.length === 20, `Open to-dos must cap at 20, got ${afterFull.length}`)
+    need(!afterFull.some(t => t.text === "Twenty-first overflow item"), "21st to-do must not be added.")
+    need(c.store.all("message").some(m => m.project === p.id && m.id.startsWith("todo-limit-") && m.text.includes("Twenty-first overflow item")),
+      "Chat must name the unnoted 21st to-do.")
+
+    await sendAndWait("Turn 6 hears missed 21st")
+    need(godPrompts[6]!.includes("Not noted (20 open limit reached): Twenty-first overflow item"),
+      `God's next turn must name the unnoted 21st to-do:\n${godPrompts[6]}`)
+
+    await sendAndWait("Turn 7 no repeat")
+    need(!godPrompts[7]!.includes("Twenty-first overflow item"),
+      `Missed 21st notice must clear after being heard:\n${godPrompts[7]}`)
+  })
+
+  await scenario("to-do: restart at delivery, stored wake, and quest-before-tie, plus thread/model change and Start fresh", async c => {
+    const repoUrl = makeBareRepo()
+    const isoIchor = `${root}/iso-todo-restart`
+    mkdirSync(isoIchor, { recursive: true })
+    const pId = "proj-todo-restart"
+    const ownerId = "owner-todo-restart"
+    let wakeAnswersA = 0, wakeAnswersB = 0, wakeAnswersC = 0
+    const modelTurns: RecordedTurn[] = []
+
+    c.agent(byRole({
+      god: t => {
+        const openSection = t.message.split("Open notes (handle every one):")[1] ?? t.message
+        const tags = [...openSection.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        if (openSection.includes("Promise after delivery A")) {
+          wakeAnswersA++
+          return json({ reply: "Handled promise A.", asks: false, notes: tags.map(id => ({ id, became: "answer" })) })
+        }
+        if (openSection.includes("Stored wake B")) {
+          wakeAnswersB++
+          return json({ reply: "Handled stored wake B.", asks: false, notes: tags.map(id => ({ id, became: "answer" })) })
+        }
+        if (openSection.includes("Quest before tie C")) {
+          wakeAnswersC++
+          return json({
+            reply: "Starting quest C.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "quest" })),
+            quests: [{ title: "Quest C from wake", goal: "Create c.txt", notes: tags }],
+          })
+        }
+        modelTurns.push(t)
+        return json({ reply: `Answered on ${t.model}.`, asks: false, notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+      leader: t => {
+        const isC = t.message.includes("Quest C from wake")
+        return lookPlan(scoutTask(1, isC ? "check C" : "check A"))
+      },
+      scout: scoutSays("Checked.", "All good."),
+    }))
+
+    const runIso = async (name: string, body: string) => {
+      const path = `${root}/${name}.ts`
+      writeFileSync(path, body)
+      const proc = Bun.spawn([process.execPath, path], {
+        env: { ...process.env, ICHOR_HOME: isoIchor },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+      need(code === 0, `${name} exited ${code}:\n${out}\n${err}`)
+      return out
+    }
+
+    const header = `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
+import * as god from ${JSON.stringify(join(import.meta.dir, "../src/god.ts"))}
+import * as todos from ${JSON.stringify(join(import.meta.dir, "../src/todos.ts"))}
+import * as stuck from ${JSON.stringify(join(import.meta.dir, "../src/stuck.ts"))}
+stuck.stuckHelp.on = false
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
+const renewLoads = setInterval(syncLoads, 5_000)
+renewLoads.unref()
+async function waitUntil(what: string, pred: () => unknown) {
+  for (const end = Date.now() + 180_000; Date.now() < end;) {
+    quests.tick()
+    if (pred()) return
+    await Bun.sleep(40)
+  }
+  throw new Error("Timed out: " + what + " | quests=" + JSON.stringify(store.all("quest").map(q => ({ n: q.n, state: q.state, closed: q.closed, cleaned: q.cleaned, cleanup: q.cleanup, why: q.why }))) + " | todos=" + JSON.stringify(store.all("todo")))
+}
+`
+
+    // Process 1: deliver & clean qA, then store open promise tA (after qA) WITHOUT waking yet -> stop (case a)!
+    await runIso("todo-restart-1", `${header}
+store.save("server", { id: "alpha", ssh: null, on: true })
+syncLoads()
+store.save("user", { id: ${JSON.stringify(ownerId)}, name: "Alex", email: "alex5@test.invalid", role: "owner", at: 1 })
+const p = store.save("project", {
+  id: ${JSON.stringify(pId)}, name: "TodoRestartWS", url: ${JSON.stringify(repoUrl)}, branch: "main",
+  rule: "any", servers: [], push: "alone", models: ${JSON.stringify(defaultModels)},
+})
+const qA = quests.post(p, { title: "Quest A", goal: "Create a.txt", by: ${JSON.stringify(ownerId)} })
+await waitUntil("qA delivered and cleaned", () => {
+  const q = store.get("quest", qA.id)
+  return q?.state === "delivered" && !!q.cleaned
+})
+// Persist exact post-delivery, pre-wake state: qA is delivered, tA is open with after:qA and no due/wake yet.
+store.save("todo", {
+  id: "td-restart-a", project: p.id, text: "Promise after delivery A", by: "god", state: "open",
+  when: { after: qA.id }, order: 1, at: Date.now(), changed: Date.now(),
+})
+process.exit(0)
+`)
+
+    // Process 2: recovers case (a), verifies 1 wake and done, then sets up case (b): wake note stored before answered!
+    await runIso("todo-restart-2", `${header}
+syncLoads()
+await waitUntil("tA woken and done after restart", () =>
+  store.get("todo", "td-restart-a")?.state === "done" && !!store.get("project", ${JSON.stringify(pId)})?.god?.ended)
+for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+const wakesA = store.all("message").filter(m => m.todo?.id === "td-restart-a")
+if (wakesA.length !== 1) throw new Error("Expected 1 wake for tA, got " + wakesA.length)
+
+// Set up case (b): store wake note via todosDue() and stop BEFORE godStep answers it!
+store.save("todo", {
+  id: "td-restart-b", project: ${JSON.stringify(pId)}, text: "Stored wake B", by: "god", state: "open",
+  when: { now: true }, order: 2, at: Date.now(), changed: Date.now(),
+})
+const wakesB = todos.todosDue()
+if (wakesB.length !== 1 || store.get("todo", "td-restart-b")?.due?.note !== wakesB[0]!.id) {
+  throw new Error("Expected stored open wake for tB before crash.")
+}
+process.exit(0)
+`)
+
+    // Process 3: recovers case (b), verifies no second wake, then sets up case (c): quest posted before to-do tied!
+    await runIso("todo-restart-3", `${header}
+syncLoads()
+await waitUntil("tB answered and done after restart", () =>
+  store.get("todo", "td-restart-b")?.state === "done" && !!store.get("project", ${JSON.stringify(pId)})?.god?.ended)
+for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+const wakesB = store.all("message").filter(m => m.todo?.id === "td-restart-b")
+if (wakesB.length !== 1) throw new Error("Expected 1 wake for tB, got " + wakesB.length)
+
+// Set up case (c): store wake note for tC, send it to God so T3 has answered with Quest C,
+// persist exact crash point AFTER post(qC) & close(wC, "quest", qC) and BEFORE settleClosedTodoWake tied tC!
+const tC = store.save("todo", {
+  id: "td-restart-c", project: ${JSON.stringify(pId)}, text: "Quest before tie C", by: "god", state: "open",
+  when: { now: true }, order: 3, at: Date.now(), changed: Date.now(),
+})
+const wakesC = todos.todosDue()
+if (wakesC.length !== 1) throw new Error("Expected wake for tC.")
+const wC = wakesC[0]!
+// Start the God turn (sends wC to fake T3, which completes with Quest C answer) without running reading() yet.
+await god.godStep(store.get("project", ${JSON.stringify(pId)})!)
+const pMid = store.get("project", ${JSON.stringify(pId)})!
+if (!pMid.reading?.includes(wC.id)) throw new Error("Expected p.reading to hold wC.")
+const qC = quests.post(pMid, { title: "Quest C from wake", goal: "Create c.txt", by: ${JSON.stringify(ownerId)}, notes: [wC.id] })
+store.save("message", { ...store.get("message", wC.id)!, note: "done", became: { kind: "quest", quest: qC.id }, quest: qC.id })
+// Note: tC STILL has due.note === wC.id and when === { now: true } (not tied yet!), and p.reading still has [wC.id].
+process.exit(0)
+`)
+
+    // Process 4: recovers case (c) -> ties tC without second wake or duplicate quest -> delivers qC -> closes tC!
+    // Then tests removing God's thread + changing God's model, and Start fresh!
+    await runIso("todo-restart-4", `${header}
+syncLoads()
+const qC = store.all("quest").find(q => q.project === ${JSON.stringify(pId)} && q.title === "Quest C from wake")
+if (!qC) throw new Error("Quest C missing after restart.")
+await waitUntil("tC tied to qC and p.reading cleared", () => {
+  const td = store.get("todo", "td-restart-c")
+  const proj = store.get("project", ${JSON.stringify(pId)})
+  return td?.when && "with" in td.when && td.when.with === qC.id && !td.due && !proj?.reading?.length && !!proj?.god?.ended
+})
+await waitUntil("qC delivered and cleaned, tC closed done", () => {
+  const q = store.get("quest", qC.id)
+  return q?.state === "delivered" && !!q.cleaned && store.get("todo", "td-restart-c")?.state === "done"
+})
+const qCs = store.all("quest").filter(q => q.project === ${JSON.stringify(pId)} && q.title === "Quest C from wake")
+if (qCs.length !== 1) throw new Error("Duplicate Quest C created after restart: " + qCs.length)
+const wakesC = store.all("message").filter(m => m.todo?.id === "td-restart-c")
+if (wakesC.length !== 1) throw new Error("Expected 1 wake for tC, got " + wakesC.length)
+
+// Add an open to-do and an owner change, remove God's thread (from T3 and project) and change God's model.
+const tSurv = todos.setOwnerTodo({ project: ${JSON.stringify(pId)}, text: "Survive thread and model switch" })
+const curP = store.get("project", ${JSON.stringify(pId)})!
+const oldThread = curP.god?.thread
+if (oldThread) {
+  const { rmSync } = await import("node:fs")
+  rmSync(${JSON.stringify(`${t3Home}/threads/`)} + oldThread + ".json", { force: true })
+}
+const newModel = "claudeAgent/claude-sonnet-4-5:medium"
+store.save("project", { ...curP, god: undefined, models: { ...curP.models, god: newModel } })
+const mModel = god.wish(store.get("project", ${JSON.stringify(pId)})!, { text: "Check after model switch", by: ${JSON.stringify(ownerId)} })
+await waitUntil("model switch turn answered", () =>
+  store.get("message", mModel.id)?.note === "done" && !!store.get("project", ${JSON.stringify(pId)})?.god?.ended)
+const afterSwitch = store.get("project", ${JSON.stringify(pId)})!
+if (!afterSwitch.god || afterSwitch.god.thread === oldThread || afterSwitch.god.model !== newModel) {
+  throw new Error("Expected new God thread on new model: " + JSON.stringify(afterSwitch.god))
+}
+
+// Now make another owner change and use Start fresh -> fresh thread must get open list AND unheard owner change!
+todos.setOwnerTodo({ id: tSurv.id, text: "Survive Start fresh too" })
+const freshLine = god.startFresh({ project: ${JSON.stringify(pId)}, after: "" })
+if (!freshLine) throw new Error("startFresh returned undefined.")
+const mFresh = god.wish(store.get("project", ${JSON.stringify(pId)})!, { text: "Check after Start fresh", by: ${JSON.stringify(ownerId)} })
+await waitUntil("Start fresh turn answered", () =>
+  store.get("message", mFresh.id)?.note === "done" && !!store.get("project", ${JSON.stringify(pId)})?.god?.ended)
+if (store.get("todo", tSurv.id)?.news !== undefined) throw new Error("Owner news should clear after fresh thread hears it.")
+process.exit(0)
+`)
+
+    need(wakeAnswersA === 1 && wakeAnswersB === 1 && wakeAnswersC === 1,
+      `Expected exactly 1 wake answer for each of A, B, C (got A=${wakeAnswersA}, B=${wakeAnswersB}, C=${wakeAnswersC})`)
+    need(modelTurns.length === 2, `Expected 2 post-switch/fresh turns, got ${modelTurns.length}`)
+    const [switchTurn, freshTurn] = modelTurns
+    need(switchTurn!.model === "claudeAgent/claude-sonnet-4-5:medium", `Expected new model on switchTurn, got ${switchTurn!.model}`)
+    need(switchTurn!.message.includes("To-do:") && switchTurn!.message.includes("Survive thread and model switch") && switchTurn!.message.includes('Owner added: "Survive thread and model switch"'),
+      `Model-switched thread must receive full open list and unheard owner changes:\n${switchTurn!.message}`)
+    need(freshTurn!.thread !== switchTurn!.thread, "Start fresh must open a brand new thread.")
+    need(freshTurn!.message.includes("To-do:") && freshTurn!.message.includes("Survive Start fresh too") && freshTurn!.message.includes('Owner renamed "Survive thread and model switch" to "Survive Start fresh too"'),
+      `Start fresh thread must receive full open list and unheard owner changes:\n${freshTurn!.message}`)
+  })
+
+  await scenario("to-do: room with guest hides all to-dos, wakes and lines, and blocks guest and owner room writes", async c => {
+    const owner = c.store.save("user", { id: "u-todo-6-o", name: "Alex", email: "alex6@test.invalid", role: "owner", at: 1 })
+    const guestUser = c.store.save("user", { id: "u-todo-6-g", name: "Sam", email: "sam6@test.invalid", role: "guest", at: 2 })
+    const p = c.project({ name: "Harbor", push: "alone" })
+    const room = c.store.save("room", { id: "r-todo-6", name: "Guest Room", owner: owner.id, members: [owner.id, guestUser.id], gods: [p.id], at: 10 })
+    const ownerMe = { id: owner.id, owner: true, session: "so" }
+    const guestMe = { id: guestUser.id, owner: false, session: "sg" }
+
+    // Seed an open owner to-do (and its chat line) BEFORE connecting the guest socket.
+    const secretTodo = todosMod.setOwnerTodo({ project: p.id, text: "SECRET_OWNER_TODO" })
+    const guestFeed: string[] = []
+    const conn = roomsMod.connect(guestMe, txt => guestFeed.push(txt), () => {})
+    try {
+      // Trigger live to-do changes, a chat line, and a wake note while guest socket is live.
+      const dueTodo = c.store.save("todo", {
+        id: "td-room-wake", project: p.id, text: "SECRET_WAKE_TODO", by: "god", state: "open",
+        when: { now: true }, order: 5, at: Date.now(), changed: Date.now(),
+      })
+      const wakes = todosMod.todosDue()
+      need(wakes.length === 1 && wakes[0]!.todo?.id === dueTodo.id, "Owner wake note must be created.")
+      // Close the wake note before room turns so the engine focuses cleanly on the room turns, while keeping wake message in store.
+      todosMod.setOwnerTodo({ id: dueTodo.id, state: "done" })
+      const todosBefore = c.store.all("todo").filter(t => t.project === p.id).map(t => `${t.id}:${t.state}:${t.text}`).sort()
+
+      const roomPrompts: string[] = []
+      c.agent(byRole({
+        god: t => {
+          roomPrompts.push(t.message)
+          const tags = [...t.message.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+          const isGuest = t.message.includes("guest asks")
+          return json({
+            reply: isGuest ? "Answered guest." : "Answered owner in room.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [{ text: isGuest ? "Illegal guest room todo" : "Illegal owner room todo" }],
+          })
+        },
+      }))
+
+      // 1. Guest message in room.
+      roomsMod.say(guestMe, { room: room.id, text: "Hello Harbor, guest asks for a todo.", media: [] })
+      await c.waitUntil("guest room message answered", () => {
+        const m = c.store.all("message").find(x => x.room === room.id && x.by === guestUser.id)
+        return m?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended
+      })
+
+      // 2. Owner's own message in the SAME room.
+      roomsMod.say(ownerMe, { room: room.id, text: "Owner in room asking to add a todo.", media: [] })
+      await c.waitUntil("owner room message answered", () => {
+        const m = c.store.all("message").find(x => x.room === room.id && x.by === owner.id)
+        return m?.note === "done" && !!c.store.get("project", p.id)?.halls?.[room.id]?.ended
+      })
+
+      need(roomPrompts.length === 2, `Expected 2 room turns, got ${roomPrompts.length}`)
+      for (const prompt of roomPrompts) {
+        need(!prompt.includes("SECRET_OWNER_TODO") && !prompt.includes("SECRET_WAKE_TODO") && !prompt.includes("- todo:") && !prompt.includes("To-do:") && !prompt.includes("To-do updates:") && !prompt.includes(todosMod.todoTag(secretTodo.id)),
+          `Room prompt leaked to-do data or ability:\n${prompt}`)
+      }
+
+      const todosAfter = c.store.all("todo").filter(t => t.project === p.id).map(t => `${t.id}:${t.state}:${t.text}`).sort()
+      need(JSON.stringify(todosAfter) === JSON.stringify(todosBefore),
+        `Neither guest nor owner message in room may change to-do list: before=${JSON.stringify(todosBefore)} after=${JSON.stringify(todosAfter)}`)
+
+      // Check rooms.docsFor for guest: zero todos, zero todo lines, zero wake notes.
+      const gDocs = roomsMod.docsFor(guestMe)
+      need(gDocs.todo.length === 0, `rooms.docsFor(guest) must return no todos, got ${gDocs.todo.length}`)
+      need(!gDocs.message.some(m => m.todo || m.todos || m.text.includes("SECRET_OWNER_TODO") || m.text.includes("SECRET_WAKE_TODO")),
+        `rooms.docsFor(guest) leaked todo message or wake: ${JSON.stringify(gDocs.message)}`)
+      need(!JSON.stringify(gDocs).includes("SECRET_OWNER_TODO") && !JSON.stringify(gDocs).includes("SECRET_WAKE_TODO"),
+        "rooms.docsFor(guest) leaked secret to-do text.")
+
+      // Check live socket feed for guest: zero todo docs, zero todo lines, zero wakes.
+      const parsedFeed = guestFeed.map(x => JSON.parse(x) as Record<string, unknown>)
+      need(!parsedFeed.some(e => e.kind === "todo"), `Live guest feed leaked todo event: ${JSON.stringify(parsedFeed)}`)
+      need(!parsedFeed.some(e => {
+        const doc = e.doc as Record<string, unknown> | undefined
+        return e.kind === "message" && doc && ("todo" in doc || "todos" in doc)
+      }), `Live guest feed leaked todo line or wake: ${JSON.stringify(parsedFeed)}`)
+      need(!guestFeed.join("\n").includes("SECRET_OWNER_TODO") && !guestFeed.join("\n").includes("SECRET_WAKE_TODO"),
+        `Live guest feed leaked secret to-do text: ${guestFeed.join("\n")}`)
+    } finally {
+      conn.off()
+    }
+  })
+
+  await scenario("to-do: owner adds, changes, moves to top and ticks through setOwnerTodo without starting a turn", async c => {
+    const owner = c.store.save("user", { id: "u-todo-7", name: "Alex", email: "alex7@test.invalid", role: "owner", at: 1 })
+    const p = c.project({ push: "alone" })
+    const mainSrc = readFileSync(join(import.meta.dir, "../src/main.ts"), "utf8")
+    need(mainSrc.includes("todo(x) { setOwnerTodo(x) }") && /const GUESTS = new Set\((?![^\n]*"todo")/.test(mainSrc),
+      "src/main.ts must route owner 'todo' order to setOwnerTodo and forbid it for guests.")
+
+    let fakeNow = Date.UTC(2026, 7, 1, 10, 0, 0)
+    todosMod.todoClock.now = () => fakeNow
+    const godPrompts: string[] = []
+    c.agent(byRole({
+      god: t => {
+        godPrompts.push(t.message)
+        const tags = [...t.message.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        return json({ reply: "Got it.", asks: false, notes: tags.map(id => ({ id, became: "answer" })) })
+      },
+    }))
+
+    // Initial ordinary turn so God thread exists.
+    const m0 = god.wish(p, { text: "Hello God.", by: owner.id, at: fakeNow })
+    await c.waitUntil("initial turn done", () => c.store.get("message", m0.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    need(godPrompts.length === 1, "Expected 1 initial turn.")
+
+    // Owner adds, changes, moves to top, and ticks a to-do whose wake note is still open.
+    const t1 = todosMod.setOwnerTodo({ project: p.id, text: "First owner item" }, fakeNow + 1_000)
+    const t2 = todosMod.setOwnerTodo({ project: p.id, text: "Second owner item" }, fakeNow + 2_000)
+    todosMod.setOwnerTodo({ id: t1.id, text: "Renamed owner item" }, fakeNow + 3_000)
+    const t2Top = todosMod.setOwnerTodo({ id: t2.id, top: true }, fakeNow + 4_000)
+    need(t2Top.order < c.store.get("todo", t1.id)!.order, "Moving to top must place t2 before t1.")
+
+    const t3 = todosMod.setOwnerTodo({ project: p.id, text: "Due owner item", when: { at: fakeNow + 60_000 } }, fakeNow + 5_000)
+    fakeNow += 120_000
+    const wakes = todosMod.todosDue(fakeNow)
+    need(wakes.length === 1 && wakes[0]!.todo?.id === t3.id && c.store.get("message", wakes[0]!.id)?.note === "open",
+      "Expected open wake note for t3 before owner ticks it.")
+    todosMod.setOwnerTodo({ id: t3.id, state: "done" }, fakeNow + 1_000)
+    need(c.store.get("todo", t3.id)?.state === "done", "t3 must be marked done.")
+    need(c.store.get("message", wakes[0]!.id)?.note === "done", "Ticking a due to-do must close its open wake note.")
+
+    // Pump engine ticks: NO turn may start by itself!
+    for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(25) }
+    need(godPrompts.length === 1, `Owner to-do actions must not start a turn by themselves, got ${godPrompts.length} turns`)
+
+    // Next ordinary turn hears all owner changes ONCE.
+    const m1 = god.wish(p, { text: "Ordinary turn 1.", by: owner.id, at: fakeNow + 2_000 })
+    await c.waitUntil("ordinary turn 1 done", () => c.store.get("message", m1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const p1 = godPrompts[1]!
+    need(p1.includes('Owner renamed "First owner item" to "Renamed owner item"')
+      && p1.includes('Owner moved to top: "Second owner item"')
+      && p1.includes('Owner marked done: "Due owner item"'),
+      `Next ordinary turn must hear all owner changes:\n${p1}`)
+
+    // Subsequent ordinary turn must NOT repeat them.
+    const m2 = god.wish(p, { text: "Ordinary turn 2.", by: owner.id, at: fakeNow + 3_000 })
+    await c.waitUntil("ordinary turn 2 done", () => c.store.get("message", m2.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const p2 = godPrompts[2]!
+    need(!p2.includes("To-do updates:") && !p2.includes("Owner renamed") && !p2.includes("Owner moved to top") && !p2.includes("Owner marked done"),
+      `Owner changes must be told only once:\n${p2}`)
+  })
+
+  await scenario("to-do: undated item older than three days is asked once and kept forever; ended items vanish after a week", async c => {
+    const owner = c.store.save("user", { id: "u-todo-8", name: "Alex", email: "alex8@test.invalid", role: "owner", at: 1 })
+    const p = c.project({ push: "alone" })
+    const DAY = 86_400_000
+    const HOUR = 3_600_000
+    let fakeNow = Date.UTC(2026, 8, 1, 9, 0, 0)
+    todosMod.todoClock.now = () => fakeNow
+
+    let godCalls = 0
+    const oldWakePrompts: string[] = []
+    c.agent(byRole({
+      god: t => {
+        godCalls++
+        const tags = [...t.message.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
+        if (godCalls === 1) {
+          return json({
+            reply: "Added both items.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [
+              { text: "Review legacy config" },
+              { text: "Send welcome packet" },
+            ],
+          })
+        }
+        if (godCalls === 2) {
+          const endId = c.store.all("todo").find(x => x.project === p.id && x.text === "Send welcome packet")!.id
+          return json({
+            reply: "Finished welcome packet.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "answer" })),
+            todo: [{ id: todosMod.todoTag(endId), do: "done" }],
+          })
+        }
+        // Wake for 3-day undated item -> keep!
+        oldWakePrompts.push(t.message)
+        const oldId = c.store.all("todo").find(x => x.project === p.id && x.text === "Review legacy config")!.id
+        return json({
+          reply: "Keeping legacy config review on the list.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "answer" })),
+          todo: [{ id: todosMod.todoTag(oldId), do: "keep" }],
+        })
+      },
+    }))
+
+    const m1 = god.wish(p, { text: "Track legacy config and welcome packet.", by: owner.id, at: fakeNow })
+    await c.waitUntil("turn 1 done", () => c.store.get("message", m1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+    const m2 = god.wish(p, { text: "Welcome packet is done.", by: owner.id, at: fakeNow + 1_000 })
+    await c.waitUntil("turn 2 done", () => c.store.get("message", m2.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+
+    const tOld = c.store.all("todo").find(x => x.project === p.id && x.text === "Review legacy config")!
+    const tEnd = c.store.all("todo").find(x => x.project === p.id && x.text === "Send welcome packet")!
+    need(tOld.state === "open" && tOld.when === undefined, "tOld must be open without a date.")
+    need(tEnd.state === "done", "tEnd must be done.")
+
+    // Just before 3 days -> NOT asked yet.
+    fakeNow += 3 * DAY - HOUR
+    for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+    need(oldWakePrompts.length === 0 && !c.store.get("todo", tOld.id)?.due, "Must not ask before 3 days.")
+
+    // Past 3 days -> asked ONCE, God says "keep", stays open with asked set!
+    fakeNow += 2 * HOUR
+    await c.waitUntil("3-day old wake answered", () => oldWakePrompts.length === 1 && !c.store.get("todo", tOld.id)?.due && !!c.store.get("project", p.id)?.god?.ended)
+    const kept = c.store.get("todo", tOld.id)!
+    need(kept.state === "open" && kept.asked !== undefined && kept.when === undefined,
+      `Keep must leave undated to-do open with asked set: ${JSON.stringify(kept)}`)
+    need(oldWakePrompts[0]!.includes("open for 3 days without a date"), `Unexpected old-wake prompt:\n${oldWakePrompts[0]}`)
+
+    // At 6 days 23 hours: tOld is NOT asked again, and tEnd is STILL kept under Done!
+    fakeNow = Date.UTC(2026, 8, 1, 9, 0, 0) + 7 * DAY - HOUR
+    for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+    need(oldWakePrompts.length === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
+      "Kept undated to-do must never be asked again before 7 days.")
+    need(!!c.store.get("todo", tEnd.id), "Ended to-do must remain under Done until a full week has passed.")
+
+    // Past 7 days (and past 10 days): tEnd is GONE, and tOld is STILL open and NEVER asked again!
+    fakeNow = Date.UTC(2026, 8, 1, 9, 0, 0) + 7 * DAY + HOUR
+    for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+    need(c.store.get("todo", tEnd.id) === undefined, "Ended to-do must be removed after a week.")
+    fakeNow = Date.UTC(2026, 8, 1, 9, 0, 0) + 12 * DAY
+    for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
+    need(c.store.get("todo", tOld.id)?.state === "open" && oldWakePrompts.length === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
+      "Kept undated to-do must stay open and never be asked a second time.")
   })
 } finally {
   cleanup()
