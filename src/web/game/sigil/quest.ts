@@ -2,29 +2,34 @@
  * Pure compositional quest sigil engine: (subject, act, ground, state, options) -> SVG string.
  *
  * Two-tier optical sizing:
- *   - size <= 28 px (micro): thin plate border, oversized subject filling the field, Act distilled to ONE red cut/edge/core.
+ *   - size <= 28 px (micro): thin plate border, oversized subject filling the field, Act distilled to ONE bold red cue.
  *   - size >= 32 px or omitted (full): full faceted plate bevels, morphology-driven Act (by subject.form), full State overlay.
  *
- * 48 Subjects x 12 Acts x 6 Grounds = 3,456 combinations.
+ * Lazy pack architecture:
+ *   - Core 48 subjects live in subjects.ts; Artist A's subjects live in subjects-a.ts and load on demand via ensureSubjects().
+ *   - Artist B's pack (subjects-b.ts) plugs in via registerSubjects() / registerSubjectPackLoader() without touching this file.
  */
 import {
-  SUBJECT_IDS,
-  SUBJECTS,
+  SUBJECT_IDS as CORE_SUBJECT_IDS,
+  SUBJECTS as CORE_SUBJECTS,
   type Facet,
   type SubjectForm,
-  type SubjectId,
+  type SubjectId as CoreSubjectId,
   type SubjectPiece,
   type SubjectSockets,
   type Tone,
 } from "./subjects.ts"
+import type { SubjectAId } from "./subjects-a.ts"
 
-export { SUBJECT_IDS, SUBJECTS }
-export type { Facet, SubjectForm, SubjectId, SubjectPiece, SubjectSockets, Tone }
+export type { CoreSubjectId, Facet, SubjectAId, SubjectForm, SubjectPiece, SubjectSockets, Tone }
+
+export type SubjectId = CoreSubjectId | SubjectAId
 
 export type ActId =
   | "forge" | "mend" | "surge" | "ward"
   | "bind" | "sever" | "seek" | "shift"
   | "polish" | "split" | "merge" | "wake"
+  | "teach" | "grow"
 
 export type GroundId = "tile" | "hex" | "shield" | "crest" | "diamond" | "arch"
 
@@ -34,7 +39,7 @@ export type SigilTheme = "dark" | "light" | "silhouette"
 
 export interface SigilOptions {
   theme?: SigilTheme
-  /** Rendered pixel size; <= 28 activates micro mode (thinner rim, larger subject, single-cut act). */
+  /** Rendered pixel size; <= 28 activates micro mode (thinner rim, larger subject, single-cue act). */
   size?: number
   /** Optional prefix for deterministic SVG mask IDs. */
   idPrefix?: string
@@ -42,23 +47,100 @@ export interface SigilOptions {
   title?: string
 }
 
+/** Lightweight name list for Artist A's pack so the first page knows all valid names before loading path data. */
+export const SUBJECT_A_NAMES: readonly SubjectAId[] = [
+  "panel", "tab", "card", "cursor",
+  "sign",
+  "ear", "horn", "drum", "mute", "wave",
+  "frame",
+  "helm", "cloak",
+  "pendulum", "calendar", "relay",
+  "arrow", "turbine", "comet", "spark",
+  "jar", "shelf", "crate", "crystal", "ledger", "bucket", "flask",
+  "tower", "pipe", "antenna",
+  "compass", "road", "port",
+]
+
+export const SUBJECT_IDS: readonly SubjectId[] = [...CORE_SUBJECT_IDS, ...SUBJECT_A_NAMES]
+
+/** Mutable runtime registry seeded with core 48; extended lazily by ensureSubjects() or registerSubjects(). */
+const REGISTRY = new Map<string, SubjectPiece<string>>(
+  Object.entries(CORE_SUBJECTS) as [string, SubjectPiece<string>][],
+)
+
+const PACK_OF = new Map<string, string>()
+for (const id of CORE_SUBJECT_IDS) PACK_OF.set(id, "core")
+for (const id of SUBJECT_A_NAMES) PACK_OF.set(id, "a")
+
+const PACK_LOADERS = new Map<string, () => Promise<Record<string, SubjectPiece<string>>>>([
+  ["a", async () => (await import("./subjects-a.ts")).SUBJECTS_A],
+])
+const PACK_PROMISES = new Map<string, Promise<void>>()
+
+/** Register additional subject drawings (used by lazy packs and Artist B's subjects-b.ts). */
+export function registerSubjects(pieces: Record<string, SubjectPiece<string>>, pack = "custom"): void {
+  for (const [id, piece] of Object.entries(pieces)) {
+    REGISTRY.set(id, piece)
+    if (!PACK_OF.has(id)) PACK_OF.set(id, pack)
+  }
+}
+
+/** Register a lazy pack loader for future packs (e.g. pack "b" -> import("./subjects-b.ts")). */
+export function registerSubjectPackLoader(
+  pack: string,
+  names: readonly string[],
+  loader: () => Promise<Record<string, SubjectPiece<string>>>,
+): void {
+  for (const name of names) PACK_OF.set(name, pack)
+  PACK_LOADERS.set(pack, loader)
+}
+
+/** Load only the subject packs required by the given subject IDs (keeps first page light). */
+export async function ensureSubjects(ids: readonly string[]): Promise<void> {
+  const needed = new Set<string>()
+  for (const id of ids) {
+    if (REGISTRY.has(id)) continue
+    const pack = PACK_OF.get(id)
+    if (pack && PACK_LOADERS.has(pack)) needed.add(pack)
+  }
+  if (!needed.size) return
+  await Promise.all(
+    Array.from(needed, pack => {
+      let pending = PACK_PROMISES.get(pack)
+      if (!pending) {
+        const load = PACK_LOADERS.get(pack)!
+        pending = load().then(pieces => { registerSubjects(pieces, pack) })
+        PACK_PROMISES.set(pack, pending)
+      }
+      return pending
+    }),
+  )
+}
+
+export function getSubjectPiece(id: string): SubjectPiece<string> | undefined {
+  return REGISTRY.get(id)
+}
+
+export function isSubjectLoaded(id: string): boolean {
+  return REGISTRY.has(id)
+}
+
+/** Core subjects map kept exported for backwards compatibility. */
+export const SUBJECTS = CORE_SUBJECTS
+
 interface GroundPiece {
   id: GroundId
   outer: string
   bevelHi: string
   bevelLo: string
   inner: string
-  /** Slimmer outer plate contour used in micro mode (<= 28 px) to maximize interior subject size. */
   microInner: string
   buildingTicks: string
   judgeNotches: string
-  /** Optical center & scale for full mode (>= 32 px). */
   seat: readonly [number, number]
   scale: number
-  /** Optical center & scale for micro mode (<= 28 px). */
   microSeat: readonly [number, number]
   microScale: number
-  /** Horizontal inner wall x-coords [left, right] for `bind` and `merge`. */
   walls: readonly [number, number]
   wardPinch?: number
 }
@@ -140,12 +222,6 @@ const SILHOUETTE_PALETTE: Palette = {
   rimHi: "#08090c", rimLo: "#08090c", rimActive: "#08090c",
 }
 
-/**
- * 6 Ground plates:
- *   tile (small), hex (system), shield (core/UX, lowered seat),
- *   crest (sovereign winged honour crest — NOT a scalloped shop badge),
- *   diamond (Blood Atlas research/spike lozenge), arch (shared room/space).
- */
 export const GROUNDS: Record<GroundId, GroundPiece> = {
   tile: {
     id: "tile",
@@ -188,7 +264,6 @@ export const GROUNDS: Record<GroundId, GroundPiece> = {
     wardPinch: 3.2,
   },
   crest: {
-    // Sovereign Winged Citadel Honour-Crest: rising twin blade-wings flanking a tall zenith spear & sharp armored keel
     id: "crest",
     outer: "M32 1.5L40 9.5L46 7L57 12L60 22L56.5 34L59 41L50 51.5L32 62.5L14 51.5L5 41L7.5 34L4 22L7 12L18 7L24 9.5Z",
     bevelHi: "M32 1.5L40 9.5L46 7L57 12L60 22L56.5 23L54.2 14.5L45.5 10.5L39.5 13L32 5.5L24.5 13L18.5 10.5L9.8 14.5L7.5 23L10.5 34L8.5 40L5 41L7.5 34L4 22L7 12L18 7L24 9.5Z",
@@ -202,7 +277,6 @@ export const GROUNDS: Record<GroundId, GroundPiece> = {
     walls: [10, 54],
   },
   diamond: {
-    // Blood Atlas expedition lozenge (sharp chamfered tips so subjects breathe cleanly)
     id: "diamond",
     outer: "M29.5 2H34.5L62 29.5V34.5L34.5 62H29.5L2 34.5V29.5Z",
     bevelHi: "M29.5 2H34.5L62 29.5L58.5 30.8L33.5 5.8H30.5L5.5 30.8V33.2L2 34.5V29.5Z",
@@ -217,7 +291,6 @@ export const GROUNDS: Record<GroundId, GroundPiece> = {
     wardPinch: 4,
   },
   arch: {
-    // Forged gothic room/space archway with solid flat plinth
     id: "arch",
     outer: "M32 2.5L56 17.5V59H8V17.5Z",
     bevelHi: "M32 2.5L56 17.5L53 19.2L32 6L11 19.2V56L8 59V17.5Z",
@@ -237,21 +310,73 @@ const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi 
 
 interface ActBuild {
   subjectTransform: string
-  /** Optional second split half transform (used by `split` and `shift` ghost). */
   ghostSvg: string
   maskCut: string
-  /** Optional second masked subject copy (e.g. right half for `split`). */
-  splitRightMask?: string
-  splitRightTransform?: string
+  /** Optional second masked copy of the subject (used by `split` and whole-again `mend` red-metal re-forging!). */
+  secondMask?: string
+  secondMaskDefaultBlack?: boolean
+  secondTransform?: string
+  secondUseArterial?: boolean
   back: string
   front: string
 }
 
 /**
- * Micro-mode Act builder (size <= 28 px):
- * Keeps the subject huge and expresses the Act as ONE bold arterial-red cut, edge, or forged part (>= 3.5u thick).
+ * Helper for WHOLE-AGAIN `mend` (zero slash, zero X, zero forbidden look!):
+ * Renders the lower-right repaired shard of the Subject's OWN silhouette in glowing arterial red metal,
+ * separated from the silver metal by a fine 1.6u dark weld-hairline, closed by two crisp contour-following stitches.
  */
-function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette): ActBuild {
+function buildMendKintsugi(sub: SubjectPiece<string>, p: Palette, micro: boolean): ActBuild {
+  const s = sub.sockets
+  const form = sub.form
+  const [hx, hy] = s.heart
+  const sx = s.span[0]
+  const sy = s.span[1]
+
+  if (form === "long") {
+    // Lower section of the shaft is re-forged flush in glowing red metal across a fine horizontal seam + 2 vertical stitch-pins
+    const seamY = r1(clamp(hy + 3, 28, 39))
+    const maskCut = `<rect x="0" y="${r1(seamY - 0.8)}" width="64" height="64" fill="#000"/>`
+    const secondMask = `<rect x="0" y="${r1(seamY + 0.9)}" width="64" height="64" fill="#fff"/>`
+    const stitches = micro
+      ? ""
+      : `<rect x="${r1(hx - 4.5)}" y="${r1(seamY - 3)}" width="2.4" height="6.2" fill="${p.aHi}"/>` +
+        `<rect x="${r1(hx + 2.1)}" y="${r1(seamY - 3)}" width="2.4" height="6.2" fill="${p.aHi}"/>`
+    return {
+      subjectTransform: "", ghostSvg: "", maskCut,
+      secondMask, secondMaskDefaultBlack: true, secondUseArterial: true,
+      back: "", front: stitches,
+    }
+  }
+
+  // "flat", "standing", "round", "open":
+  // Stepped jagged kintsugi shard in the lower-right quadrant set back FLUSH in glowing arterial red metal!
+  const jx = r1(clamp(hx + (form === "open" ? 0 : 1), 26, 36))
+  const jy = r1(clamp(hy + 1, 27, 37))
+  // Jagged L-step seam dividing silver upper-left body from re-forged arterial lower-right piece (100% inside the silhouette!)
+  const shardPoly = `M${jx} ${r1(jy - 2)}L${r1(jx + 6)} ${r1(jy + 3)}L${r1(jx + 18)} ${r1(jy - 1)}L64 ${r1(jy - 1)}V64H${r1(jx - 3)}V${r1(jy + 10)}Z`
+  const maskCut =
+    `<path d="${shardPoly}" fill="#000" stroke="#000" stroke-width="${micro ? 2.4 : 2.8}" stroke-linejoin="miter"/>`
+  const secondMask = `<path d="${shardPoly}" fill="#fff"/>`
+
+  // Two tiny, tidy horizontal/angled kintsugi stitch-pins sitting RIGHT ON the fine seam (never crossing the whole object!)
+  const p1x = r1(clamp(jx + Math.min(sx * 0.45, 7.5), jx + 3, 45))
+  const p1y = r1(jy + 0.8)
+  const p2x = r1(jx - 1.2)
+  const p2y = r1(clamp(jy + Math.min(sy * 0.42, 7.5), jy + 4, 46))
+  const stitches = micro
+    ? ""
+    : `<rect x="${r1(p1x - 1.2)}" y="${r1(p1y - 2.6)}" width="2.4" height="5.2" fill="${p.hi}"/>` +
+      `<rect x="${r1(p2x - 2.6)}" y="${r1(p2y - 1.2)}" width="5.2" height="2.4" fill="${p.hi}"/>`
+
+  return {
+    subjectTransform: "", ghostSvg: "", maskCut,
+    secondMask, secondMaskDefaultBlack: true, secondUseArterial: true,
+    back: "", front: stitches,
+  }
+}
+
+function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: Palette): ActBuild {
   const s = sub.sockets
   const [hx, hy] = s.heart
   const [cx, cy] = s.crown
@@ -269,7 +394,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
           front: `<path d="${s.forgePart[0]}" fill="${p.aHi}"/><path d="${s.forgePart[1]}" fill="${p.aMid}"/>`,
         }
       }
-      // Single bold red-metal crest/corner growing from top-right
       const x = r1(clamp(cx, 24, 40))
       const y = r1(clamp(cy + 1, 13, 22))
       return {
@@ -279,35 +403,24 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
         front: `<path d="M${x} ${r1(y - 5.5)}L${r1(x + 5.8)} ${r1(y + 1.5)}L${x} ${r1(y + 6.8)}L${r1(x - 5.8)} ${r1(y + 1.5)}Z" fill="${p.aHi}"/>`,
       }
     }
-    case "mend": {
-      // ONE bold glowing arterial weld + heavy perpendicular clamp bridging the real break
-      const maskCut = `<rect x="${r1(hx - 24)}" y="${r1(hy - 3)}" width="48" height="6" transform="rotate(${cut} ${hx} ${hy})" fill="#000"/>`
-      const front =
-        `<g transform="rotate(${cut} ${hx} ${hy})">` +
-        `<rect x="${r1(hx - 15)}" y="${r1(hy - 1.6)}" width="30" height="3.2" fill="${p.aHi}"/>` +
-        `<rect x="${r1(hx - 3.2)}" y="${r1(hy - 7.5)}" width="6.4" height="15" fill="${p.aHi}"/>` +
-        `</g>`
-      return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
-    }
+    case "mend":
+      return buildMendKintsugi(sub, p, true)
+
     case "surge": {
-      // Subject shears hard right + ONE bold swept crimson speed-blade off its left flank
-      const tipX = clamp(lx + 4, 17, 29)
+      // ZERO crumbs: intact sheared subject pushed right + ONE clean bold swept wake-blade behind its left edge
+      const dx = 4.5
+      const edgeL = clamp(32 + (lx - 32) * 0.88 + dx - 2.5, 16, 26)
       return {
-        subjectTransform: "translate(34 32) skewX(-12) translate(-32 -32)",
-        ghostSvg: "",
-        maskCut: `<path d="M9 ${r1(ly - 5)}H${r1(tipX + 2)}L${r1(tipX - 2)} ${r1(ly + 5)}H9Z" fill="#000"/>`,
-        back: "",
-        front: `<path d="M8 ${r1(ly - 3.6)}H${r1(tipX + 1.5)}L${r1(tipX - 2.5)} ${r1(ly + 3.6)}H11.5Z" fill="${p.aHi}"/>`,
+        subjectTransform: `translate(${r1(32 + dx)} 32) skewX(-9) scale(0.88) translate(-32 -32)`,
+        ghostSvg: "", maskCut: "", back: "",
+        front: `<path d="M9 ${r1(ly - 4)}H${r1(edgeL)}L${r1(edgeL - 2.5)} ${r1(ly + 3.5)}H12Z" fill="${p.aHi}"/>`,
       }
     }
     case "ward": {
-      // ONE bold crimson cradle/rim closing under the subject
       const ky = clamp(by + 3.5, 48, 55)
       return {
         subjectTransform: "translate(32 29) scale(0.9) translate(-32 -32)",
-        ghostSvg: "",
-        maskCut: "",
-        back: "",
+        ghostSvg: "", maskCut: "", back: "",
         front: `<path d="M12 31L17.5 34.5L20 45L32 50L44 45L46.5 34.5L52 31L48 48.5L32 ${r1(ky)}L16 48.5Z" fill="${p.aHi}"/>`,
       }
     }
@@ -331,7 +444,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
       }
     }
     case "seek": {
-      // ONE bold pierced crimson eye-diamond at heart + two opposing corner ticks
       return {
         subjectTransform: "", ghostSvg: "",
         maskCut: `<path d="M${hx} ${r1(hy - 6.5)}L${r1(hx + 6.5)} ${hy}L${hx} ${r1(hy + 6.5)}L${r1(hx - 6.5)} ${hy}Z" fill="#000"/>`,
@@ -340,7 +452,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
       }
     }
     case "shift": {
-      // ONE bold crimson displacement chevron thrusting the balanced subject right
       return {
         subjectTransform: "translate(34.5 32) scale(0.88) translate(-32 -32)",
         ghostSvg: "",
@@ -350,7 +461,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
       }
     }
     case "polish": {
-      // ONE bold crimson honed corner-star gleam at upper-left (distinct from sever's center diagonal!)
       const x0 = clamp(32 - sx + 2, 13, 21)
       const y0 = clamp(32 - sy + 2, 13, 21)
       return {
@@ -382,19 +492,34 @@ function buildMicroAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette
       return {
         subjectTransform: "translate(32 34) scale(0.94) translate(-32 -32)",
         ghostSvg: "",
-        maskCut: `<path d="M${r1(x - 4)} 8H${r1(x + 4)}V${r1(cy + 8)}H${r1(x - 4)}Z" fill="#000"/>`,
+        maskCut: `<path d="M${r1(x + 4.5)} 7L${r1(x - 6)} 22H${r1(x - 1)}L${r1(x - 4.5)} 33L${r1(x + 7)} 16H${r1(x + 2)}Z" fill="#000"/>`,
         back: "",
         front: `<path d="M${r1(x + 3)} 9L${r1(x - 4)} 22H${r1(x + 1)}L${r1(x - 3)} 32L${r1(x + 5)} 18H${x}Z" fill="${p.aHi}"/>`,
+      }
+    }
+    case "teach": {
+      // Three bold crimson illumination rays rising cleanly above the Subject
+      return {
+        subjectTransform: "translate(32 35.5) scale(0.88) translate(-32 -32)",
+        ghostSvg: "", maskCut: "", back: "",
+        front:
+          `<path d="M30 8H34L33 17H31Z" fill="${p.aHi}"/>` +
+          `<path d="M16 11L20 9.5L25 18L22 20Z" fill="${p.aHi}"/>` +
+          `<path d="M48 11L44 9.5L39 18L42 20Z" fill="${p.aMid}"/>`,
+      }
+    }
+    case "grow": {
+      // One bold upward expanding crimson chevron crown
+      return {
+        subjectTransform: "translate(32 35) scale(0.88) translate(-32 -32)",
+        ghostSvg: "", maskCut: "", back: "",
+        front: `<path d="M17 20L32 9L47 20L43.5 23.5L32 14.8L20.5 23.5Z" fill="${p.aHi}"/>`,
       }
     }
   }
 }
 
-/**
- * Full-mode morphology-driven Act builder (size >= 32 px).
- * Every Act adapts to `sub.form` ("flat" | "standing" | "round" | "open" | "long") so no Act reads as a repeated stamp.
- */
-function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette, subFacetsSvg: string): ActBuild {
+function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: Palette, subFacetsSvg: string): ActBuild {
   const s = sub.sockets
   const form = sub.form
   const [hx, hy] = s.heart
@@ -407,14 +532,11 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
 
   switch (act) {
     case "forge": {
-      // Grows the missing part of the object itself out of forged arterial red metal!
       if (s.forgePart) {
-        // Carve a crisp dark weld-seam just beneath the forged red-metal piece so it emerges cleanly out of steel
         const front = `<path d="${s.forgePart[0]}" fill="${p.aHi}"/><path d="${s.forgePart[1]}" fill="${p.aMid}"/>`
         return { subjectTransform: "", ghostSvg: "", maskCut: "", back: "", front }
       }
       if (form === "round") {
-        // Upper-right 90-deg quadrant of the disc/ring forged in glowing red steel
         const r = clamp(Math.min(sx, sy), 14, 21)
         const maskCut = `<path d="M${r1(hx - 1)} ${r1(hy - r - 2)}H${r1(hx + r + 3)}V${r1(hy + 1)}H${r1(hx - 1)}Z" fill="#000"/>`
         const front =
@@ -423,7 +545,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
         return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
       }
       if (form === "long") {
-        // Upper third / spear-tip of the shaft forged in blazing crimson steel
         const splitY = r1(cy + 13)
         const maskCut = `<rect x="8" y="${r1(splitY - 1.5)}" width="48" height="3" fill="#000"/>`
         const front =
@@ -432,7 +553,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
         return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
       }
       if (form === "flat") {
-        // Upper-right forged red corner shard growing out of a notched seam in the slab
         const x1 = clamp(32 + sx, 44, 52)
         const y0 = clamp(32 - sy, 12, 18)
         const maskCut = `<path d="M${r1(x1 - 14)} ${r1(y0 - 2)}H${r1(x1 + 3)}V${r1(y0 + 14)}L${r1(x1 - 14)} ${r1(y0 - 2)}Z" fill="#000"/>`
@@ -441,7 +561,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
           `<path d="M${r1(x1 - 5)} ${y0}H${r1(x1 + 1)}V${r1(y0 + 12)}Z" fill="${p.aMid}"/>`
         return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
       }
-      // "standing" & "open": forged crimson cathedral spire rising cleanly from a masked crown notch
       const dy = 2.5
       const yTop = clamp(cy + dy - 2, 12, 22)
       const maskCut = `<path d="M${cx} ${r1(yTop - 6)}L${r1(cx + 6.5)} ${r1(yTop + 3.5)}L${cx} ${r1(yTop + 8.5)}L${r1(cx - 6.5)} ${r1(yTop + 3.5)}Z" fill="#000"/>`
@@ -451,134 +570,77 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
       return { subjectTransform: `translate(32 ${r1(32 + dy)}) scale(0.92) translate(-32 -32)`, ghostSvg: "", maskCut, back: "", front }
     }
 
-    case "mend": {
-      // Bold, readable-at-32px forged blood-weld & heavy iron clamp bridging the subject's REAL structural break (by form!)
-      if (form === "long") {
-        // Horizontal shaft snap + heavy crimson repair sleeve/splint clamping the two halves
-        const maskCut = `<rect x="10" y="${r1(hy - 2.6)}" width="44" height="5.2" fill="#000"/>`
-        const front =
-          `<path d="M${r1(hx - 8.5)} ${r1(hy - 3.6)}H${r1(hx + 8.5)}V${hy}H${r1(hx - 8.5)}Z" fill="${p.aHi}"/>` +
-          `<path d="M${r1(hx - 8.5)} ${hy}H${r1(hx + 8.5)}V${r1(hy + 3.6)}H${r1(hx - 8.5)}Z" fill="${p.aMid}"/>` +
-          `<path d="M${r1(hx - 11.5)} ${r1(hy - 1.5)}H${r1(hx + 11.5)}V${r1(hy + 1.5)}H${r1(hx - 11.5)}Z" fill="${p.aHi}"/>`
-        return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
-      }
-      if (form === "round") {
-        // Broken diagonal rim cleft + glowing crimson seam + thick outer splice-clamps kept tight inside the ring
-        const maskCut = `<rect x="${r1(hx - 24)}" y="${r1(hy - 2.6)}" width="48" height="5.2" transform="rotate(${cut} ${hx} ${hy})" fill="#000"/>`
-        const front =
-          `<g transform="rotate(${cut} ${hx} ${hy})">` +
-          `<path d="M${r1(hx - 14.5)} ${r1(hy - 1.4)}H${r1(hx + 14.5)}V${r1(hy + 1.4)}H${r1(hx - 14.5)}Z" fill="${p.aHi}"/>` +
-          `<path d="M${r1(hx - 10.5)} ${r1(hy - 5.4)}H${r1(hx - 6)}V${r1(hy + 5.4)}H${r1(hx - 10.5)}Z" fill="${p.aHi}"/>` +
-          `<path d="M${r1(hx + 6)} ${r1(hy - 5.4)}H${r1(hx + 10.5)}V${r1(hy + 5.4)}H${r1(hx + 6)}Z" fill="${p.aMid}"/>` +
-          `</g>`
-        return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
-      }
-      if (form === "open") {
-        // Vertical fracture across span fused by a heavy riveted horizontal crimson splice-bar
-        const maskCut = `<rect x="${r1(hx - 2.6)}" y="10" width="5.2" height="44" fill="#000"/>`
-        const front =
-          `<path d="M${r1(hx - 1.4)} 15H${r1(hx + 1.4)}V49H${r1(hx - 1.4)}Z" fill="${p.aMid}"/>` +
-          `<path d="M${r1(hx - 9.5)} ${r1(hy - 3.6)}H${r1(hx + 9.5)}V${hy}H${r1(hx - 9.5)}Z" fill="${p.aHi}"/>` +
-          `<path d="M${r1(hx - 9.5)} ${hy}H${r1(hx + 9.5)}V${r1(hy + 3.6)}H${r1(hx - 9.5)}Z" fill="${p.aMid}"/>`
-        return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
-      }
-      // "flat" & "standing": bold kintsugi-of-blood diagonal seam + ONE unmistakable heavy perpendicular weld-clamp (crystal clear at 32 px!)
-      const maskCut = `<rect x="${r1(hx - 26)}" y="${r1(hy - 2.8)}" width="52" height="5.6" transform="rotate(${cut} ${hx} ${hy})" fill="#000"/>`
-      const front =
-        `<g transform="rotate(${cut} ${hx} ${hy})">` +
-        `<path d="M${r1(hx - 17)} ${r1(hy - 1.5)}H${r1(hx + 17)}V${r1(hy + 1.5)}H${r1(hx - 17)}Z" fill="${p.aHi}"/>` +
-        `<path d="M${r1(hx - 3.2)} ${r1(hy - 8)}H${r1(hx + 3.2)}V${hy}H${r1(hx - 3.2)}Z" fill="${p.aHi}"/>` +
-        `<path d="M${r1(hx - 3.2)} ${hy}H${r1(hx + 3.2)}V${r1(hy + 8)}H${r1(hx - 3.2)}Z" fill="${p.aMid}"/>` +
-        `</g>`
-      return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
-    }
+    case "mend":
+      return buildMendKintsugi(sub, p, false)
 
     case "surge": {
-      // Physically bends/shears the Subject itself into motion + form-specific crimson velocity wake!
+      // ZERO detached crumbs! Intact forward-pitched Subject + 1 or 2 crisp bold arterial slipstream cuts cleanly behind left contour.
       if (form === "long") {
-        // Cants the shaft forward +18 deg with a razor crimson slipstream edge along its trailing spine
+        // Gentle +12 deg cant + ONE bold swept crimson slipstream wing cleanly hugging its left spine (no scraps!)
         const front =
-          `<path d="M13 42L27 17L31 19L19 42Z" fill="${p.aHi}"/>` +
-          `<path d="M10 47L21 28L24 30L14 47Z" fill="${p.aMid}"/>`
+          `<path d="M14 37L25 15H30L20.5 37Z" fill="${p.aHi}"/>` +
+          `<path d="M18.5 37L27 19H30L20.5 37Z" fill="${p.aMid}"/>`
         return {
-          subjectTransform: "translate(35 32) rotate(18) scale(0.92) translate(-32 -32)",
+          subjectTransform: "translate(36 32) rotate(12) scale(0.9) translate(-32 -32)",
           ghostSvg: "", maskCut: "", back: "", front,
         }
       }
       if (form === "round") {
-        // Circular form streaks forward right leaving a tapered crimson comet-plume off its left rim
-        const dx = 4.5
-        const tipX = clamp(lx + dx + 3, 19, 30)
-        const maskCut = `<path d="M9 ${r1(hy - 9)}H${r1(tipX + 2)}L${r1(tipX - 3)} ${r1(hy + 9)}H9Z" fill="#000"/>`
+        const dx = 5
+        const edgeL = clamp(32 + (lx - 32) * 0.86 + dx - 1.8, 16, 26)
         const front =
-          `<path d="M10 ${r1(hy - 7.5)}L${r1(tipX + 2)} ${r1(hy - 4.5)}L${r1(tipX - 1)} ${hy}H14Z" fill="${p.aHi}"/>` +
-          `<path d="M14 ${hy}H${r1(tipX - 1)}L${r1(tipX + 1)} ${r1(hy + 5)}L10 ${r1(hy + 7.5)}Z" fill="${p.aMid}"/>`
+          `<path d="M10 ${r1(hy - 6.5)}H${r1(edgeL)}L${r1(edgeL - 2.5)} ${hy}H13.5Z" fill="${p.aHi}"/>` +
+          `<path d="M13.5 ${hy}H${r1(edgeL - 2.5)}L${r1(edgeL)} ${r1(hy + 6.5)}H10Z" fill="${p.aMid}"/>`
         return {
-          subjectTransform: `translate(${r1(32 + dx)} 32) scale(0.88) translate(-32 -32)`,
-          ghostSvg: "", maskCut, back: "", front,
+          subjectTransform: `translate(${r1(32 + dx)} 32) scale(0.86) translate(-32 -32)`,
+          ghostSvg: "", maskCut: "", back: "", front,
         }
       }
-      // "flat", "standing", "open": shears the subject itself forward (skewX -13) + forged crimson trailing thrust-blades
-      const dx = 4
-      const slx = clamp(32 + (lx - 32) * 0.88 + dx, 16, 28)
-      const tailX = clamp(g.walls[0] + 2.5, 10.5, 13.5)
-      const y1 = clamp(ly - 6, 19, 28)
-      const y2 = clamp(ly + 6, 36, 45)
-      const maskCut =
-        `<path d="M${tailX} ${r1(y1 - 3.6)}H${r1(slx + 3.5)}L${r1(slx + 0.5)} ${r1(y1 + 3.6)}H${tailX}Z" fill="#000"/>` +
-        `<path d="M${tailX} ${r1(y2 - 3.4)}H${r1(slx + 2)}L${r1(slx - 1)} ${r1(y2 + 3.4)}H${tailX}Z" fill="#000"/>`
+      // "flat", "standing", "open": clean forward shear (skewX -9) + 2 bold wake-blades stopping 1.5u clear of silver (ZERO crumbs!)
+      const dx = 5.5
+      const k = 0.84
+      const slx = clamp(32 + (lx - 32) * k + dx - 1.8, 16.5, 25.5)
+      const tailX = clamp(g.walls[0] + 2.2, 10.2, 13)
+      const y1 = clamp(ly - 5.5, 20, 27)
+      const y2 = clamp(ly + 5.5, 37, 44)
       const front =
-        `<path d="M${tailX} ${r1(y1 - 2.8)}H${r1(slx + 3)}L${r1(slx + 1)} ${r1(y1 + 0.6)}H${r1(tailX + 3.5)}Z" fill="${p.aHi}"/>` +
-        `<path d="M${r1(tailX + 3.5)} ${r1(y1 + 0.6)}H${r1(slx + 1)}L${r1(slx - 0.5)} ${r1(y1 + 2.8)}H${r1(tailX + 1.5)}Z" fill="${p.aMid}"/>` +
-        `<path d="M${r1(tailX + 2)} ${r1(y2 - 2.6)}H${r1(slx + 1.5)}L${r1(slx - 0.5)} ${r1(y2 + 0.6)}H${r1(tailX + 5)}Z" fill="${p.aHi}"/>` +
-        `<path d="M${r1(tailX + 5)} ${r1(y2 + 0.6)}H${r1(slx - 0.5)}L${r1(slx - 2)} ${r1(y2 + 2.8)}H${r1(tailX + 3)}Z" fill="${p.aMid}"/>`
+        `<path d="M${tailX} ${r1(y1 - 2.8)}H${r1(slx + 1.5)}L${r1(slx - 0.5)} ${r1(y1 + 0.6)}H${r1(tailX + 3)}Z" fill="${p.aHi}"/>` +
+        `<path d="M${r1(tailX + 3)} ${r1(y1 + 0.6)}H${r1(slx - 0.5)}L${r1(slx - 2)} ${r1(y1 + 2.8)}H${r1(tailX + 1.2)}Z" fill="${p.aMid}"/>` +
+        `<path d="M${r1(tailX + 2)} ${r1(y2 - 2.6)}H${r1(slx)}L${r1(slx - 1.8)} ${r1(y2 + 0.6)}H${r1(tailX + 4.8)}Z" fill="${p.aHi}"/>` +
+        `<path d="M${r1(tailX + 4.8)} ${r1(y2 + 0.6)}H${r1(slx - 1.8)}L${r1(slx - 3.2)} ${r1(y2 + 2.8)}H${r1(tailX + 3)}Z" fill="${p.aMid}"/>`
       return {
-        subjectTransform: `translate(${r1(32 + dx)} 32) skewX(-13) scale(0.88) translate(-32 -32)`,
-        ghostSvg: "", maskCut, back: "", front,
+        subjectTransform: `translate(${r1(32 + dx)} 32) skewX(-9) scale(${k}) translate(-32 -32)`,
+        ghostSvg: "", maskCut: "", back: "", front,
       }
     }
 
     case "ward": {
-      // Closes tightly around the subject's actual contour by `form` — NEVER amputates!
       const pinch = g.wardPinch ?? 0
       if (form === "round") {
-        // Armored twin crimson crescent jaws wrapping tightly around the circular perimeter
         const r = clamp(Math.max(sx, sy) * 0.84 + 3.2, 16.5, 20.5)
         const rIn = r - 3.6
         const front =
           `<path d="M${r1(32 - r * 0.35)} ${r1(32 - r)}L${r1(32 - r)} ${r1(32 - r * 0.35)}V${r1(32 + r * 0.35)}L${r1(32 - r * 0.35)} ${r1(32 + r)}L${r1(32 - rIn * 0.32)} ${r1(32 + rIn)}L${r1(32 - rIn)} ${r1(32 + rIn * 0.32)}V${r1(32 - rIn * 0.32)}L${r1(32 - rIn * 0.32)} ${r1(32 - rIn)}Z" fill="${p.aHi}"/>` +
           `<path d="M${r1(32 + r * 0.35)} ${r1(32 - r)}L${r1(32 + r)} ${r1(32 - r * 0.35)}V${r1(32 + r * 0.35)}L${r1(32 + r * 0.35)} ${r1(32 + r)}L${r1(32 + rIn * 0.32)} ${r1(32 + rIn)}L${r1(32 + rIn)} ${r1(32 + rIn * 0.32)}V${r1(32 - rIn * 0.32)}L${r1(32 + rIn * 0.32)} ${r1(32 - rIn)}Z" fill="${p.aMid}"/>`
-        return {
-          subjectTransform: "translate(32 32) scale(0.82) translate(-32 -32)",
-          ghostSvg: "", maskCut: "", back: "", front,
-        }
+        return { subjectTransform: "translate(32 32) scale(0.82) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
       if (form === "long") {
-        // Twin vertical forged crimson scabbard-rails guarding left & right flanks of the tall shaft
         const xL = clamp(32 - sx * 0.84 - 4.2, 12.5, 19)
         const xR = clamp(32 + sx * 0.84 + 4.2, 45, 51.5)
         const front =
           `<path d="M${r1(xL)} 16L${r1(xL + 4)} 19V45L${r1(xL)} 48V16Z" fill="${p.aHi}"/>` +
           `<path d="M${r1(xR)} 16L${r1(xR - 4)} 19V45L${r1(xR)} 48V16Z" fill="${p.aMid}"/>`
-        return {
-          subjectTransform: "translate(32 32) scale(0.86) translate(-32 -32)",
-          ghostSvg: "", maskCut: "", back: "", front,
-        }
+        return { subjectTransform: "translate(32 32) scale(0.86) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
       if (form === "flat") {
-        // Armored bastion top-cap & bottom-keel clamping the slab cleanly
         const yT = clamp(32 - sy * 0.82 - 3.5, 11.5, 16)
         const yB = clamp(32 + sy * 0.82 + 3.5, 48, 52.5)
         const w = clamp(sx * 0.82 + 2 - pinch * 0.5, 14, 19)
         const front =
           `<path d="M${r1(32 - w)} ${r1(yT + 5)}L${r1(32 - w + 4)} ${r1(yT)}H${r1(32 + w - 4)}L${r1(32 + w)} ${r1(yT + 5)}L${r1(32 + w - 3.5)} ${r1(yT + 6.5)}L${r1(32 + w - 6)} ${r1(yT + 3.2)}H${r1(32 - w + 6)}L${r1(32 - w + 3.5)} ${r1(yT + 6.5)}Z" fill="${p.aHi}"/>` +
           `<path d="M${r1(32 - w)} ${r1(yB - 5)}L${r1(32 - w + 4)} ${r1(yB)}H${r1(32 + w - 4)}L${r1(32 + w)} ${r1(yB - 5)}L${r1(32 + w - 3.5)} ${r1(yB - 6.5)}L${r1(32 + w - 6)} ${r1(yB - 3.2)}H${r1(32 - w + 6)}L${r1(32 - w + 3.5)} ${r1(yB - 6.5)}Z" fill="${p.aMid}"/>`
-        return {
-          subjectTransform: "translate(32 32) scale(0.82) translate(-32 -32)",
-          ghostSvg: "", maskCut: "", back: "", front,
-        }
+        return { subjectTransform: "translate(32 32) scale(0.82) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
-      // "standing" & "open": twin forged crimson bastion wing-jaws cradling intact subject from below (echoes brand wings)
       const k = 0.8
       const dy = -3.8
       const sby = r1(32 + (by - 32) * k + dy)
@@ -590,14 +652,10 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
       const front =
         `<path d="M${r1(jawL)} 24L${r1(jawL + 4.2)} 27.5L${r1(kneeL + 3.5)} ${r1(keelY - 9.5)}L32 ${r1(keelY - 4.5)}V${r1(keelY + 1)}L${kneeL} ${r1(keelY - 6)}Z" fill="${p.aHi}"/>` +
         `<path d="M${r1(jawR)} 24L${r1(jawR - 4.2)} 27.5L${r1(kneeR - 3.5)} ${r1(keelY - 9.5)}L32 ${r1(keelY - 4.5)}V${r1(keelY + 1)}L${kneeR} ${r1(keelY - 6)}Z" fill="${p.aMid}"/>`
-      return {
-        subjectTransform: `translate(32 ${r1(32 + dy)}) scale(${k}) translate(-32 -32)`,
-        ghostSvg: "", maskCut: "", back: "", front,
-      }
+      return { subjectTransform: `translate(32 ${r1(32 + dy)}) scale(${k}) translate(-32 -32)`, ghostSvg: "", maskCut: "", back: "", front }
     }
 
     case "bind": {
-      // Conduit clasps lock onto outer flanks (or wrap shaft collar for `long`) and wire into Ground walls
       const k = 0.86
       const [wL, wR] = g.walls
       const barY = r1(32 + ((ly + ry) / 2 - 32) * k)
@@ -619,7 +677,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
     }
 
     case "sever": {
-      // Strictly for taking away / removing: cleaves cleanly through a 6.4u dark furrow (opposing mend's angle)
       const slashDeg = cut > 0 ? 42 : -42
       const maskCut = `<rect x="${r1(hx - 28)}" y="${r1(hy - 3.3)}" width="56" height="6.6" transform="rotate(${slashDeg} ${hx} ${hy})" fill="#000"/>`
       const front =
@@ -631,7 +688,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
     }
 
     case "seek": {
-      // Round forms get 4 cardinal crosshair needles; angular forms get 4 razor corner-brackets + pierced heart diamond
       const k = 0.86
       const shx = r1(32 + (hx - 32) * k)
       const shy = r1(32 + (hy - 32) * k)
@@ -662,7 +718,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
     }
 
     case "shift": {
-      // NEVER a refresh-button circle! Ghosted shadow-steel afterimage + razor arterial displacement chevron thrusting subject into new place.
       const isDiag = form === "flat" || form === "long"
       const gx = isDiag ? 27 : 26.5
       const gy = isDiag ? 35.5 : 32
@@ -677,14 +732,10 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
       const maskCut = isDiag
         ? `<path d="M10 41L22 28L28 24.5L27 35L14.5 45.5Z" fill="#000"/>`
         : `<path d="M9 21.5L24.5 32L9 42.5V21.5Z" fill="#000"/>`
-      return {
-        subjectTransform: `translate(${nx} ${ny}) scale(0.8) translate(-32 -32)`,
-        ghostSvg, maskCut, back: "", front,
-      }
+      return { subjectTransform: `translate(${nx} ${ny}) scale(0.8) translate(-32 -32)`, ghostSvg, maskCut, back: "", front }
     }
 
     case "polish": {
-      // Forged whetstone burnish: razor 4-point steel-glint star + tapered honed bevel hugging upper-left contour (never looks like `sever`!)
       if (form === "long") {
         const xL = clamp(32 - sx * 0.6, 17, 25)
         const front =
@@ -701,7 +752,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
           `<path d="M${gx} ${r1(gy - 6.5)}L${r1(gx + 2)} ${r1(gy - 2)}L${r1(gx + 6.5)} ${gy}L${r1(gx + 2)} ${r1(gy + 2)}L${gx} ${r1(gy + 6.5)}L${r1(gx - 2)} ${r1(gy + 2)}L${r1(gx - 6.5)} ${gy}L${r1(gx - 2)} ${r1(gy - 2)}Z" fill="${p.aHi}"/>`
         return { subjectTransform: "translate(33 33) scale(0.88) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
-      // "flat", "standing", "open": honed upper-left L-bevel + razor 4-point whetstone glint star cutting cleanly into upper-left corner
       const x0 = clamp(32 - sx * 0.86, 13, 20)
       const y0 = clamp(32 - sy * 0.86, 13, 20)
       const maskCut = `<path d="M${x0} ${r1(y0 - 8.5)}L${r1(x0 + 8.5)} ${y0}L${x0} ${r1(y0 + 8.5)}L${r1(x0 - 8.5)} ${y0}Z" fill="#000"/>`
@@ -713,22 +763,20 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
     }
 
     case "split": {
-      // Razor vertical crimson wedge drives through center, physically parting the Subject into two offset silver halves!
       const maskCut = `<rect x="${r1(hx - 1.5)}" y="0" width="64" height="64" fill="#000"/>`
-      const splitRightMask = `<rect x="0" y="0" width="${r1(hx + 1.5)}" height="64" fill="#000"/>`
+      const secondMask = `<rect x="0" y="0" width="${r1(hx + 1.5)}" height="64" fill="#000"/>`
       const front =
         `<path d="M${r1(hx - 4.2)} 10H${hx}V52Z" fill="${p.aHi}"/>` +
         `<path d="M${hx} 10H${r1(hx + 4.2)}L${hx} 52Z" fill="${p.aMid}"/>`
       return {
         subjectTransform: "translate(29.2 32) scale(0.88) translate(-32 -32)",
-        splitRightMask,
-        splitRightTransform: "translate(34.8 32) scale(0.88) translate(-32 -32)",
+        secondMask,
+        secondTransform: "translate(34.8 32) scale(0.88) translate(-32 -32)",
         ghostSvg: "", maskCut, back: "", front,
       }
     }
 
     case "merge": {
-      // Twin opposing forged crimson anvil-wedges drive inward from both walls, fusing a bright vertical seam at heart
       const [wL, wR] = g.walls
       const edgeL = clamp(r1(32 + (lx - 32) * 0.84), 16, 26)
       const edgeR = clamp(r1(32 + (rx - 32) * 0.84), 38, 48)
@@ -741,7 +789,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
     }
 
     case "wake": {
-      // Razor arterial lightning-needle strikes cleanly into crown (tight polygon mask hugging bolt — zero boxy forehead bite!)
       const x = r1(clamp(cx, 24, 40))
       const maskCut =
         `<path d="M${r1(x + 4.5)} 7L${r1(x - 6)} 21.5H${r1(x - 1)}L${r1(x - 4.5)} 31.5L${r1(x + 7)} 15.5H${r1(x + 2)}Z" fill="#000"/>` +
@@ -749,10 +796,53 @@ function buildFullAct(act: ActId, sub: SubjectPiece, g: GroundPiece, p: Palette,
       const front =
         `<path d="M${r1(x + 3.5)} 8.5L${r1(x - 4)} 20H${r1(x + 0.8)}L${r1(x - 2.8)} 29L${r1(x + 5)} 17H${r1(x + 0.2)}Z" fill="${p.aHi}"/>` +
         `<path d="M${hx} ${r1(hy - 3.6)}L${r1(hx + 3.6)} ${hy}L${hx} ${r1(hy + 3.6)}L${r1(hx - 3.6)} ${hy}Z" fill="${p.aHi}"/>`
-      return {
-        subjectTransform: "translate(32 34.5) scale(0.88) translate(-32 -32)",
-        ghostSvg: "", maskCut, back: "", front,
+      return { subjectTransform: "translate(32 34.5) scale(0.88) translate(-32 -32)", ghostSvg: "", maskCut, back: "", front }
+    }
+
+    case "teach": {
+      // Artist A act: Explain / Guide / Document — radiating arterial illumination beams fanning from the Subject!
+      if (form === "long" || form === "open") {
+        // Twin symmetrical angled lantern-beams radiating left & right from the upper third
+        const front =
+          `<path d="M12 14L23 20L21 23L10 18Z" fill="${p.aHi}"/>` +
+          `<path d="M10 26L21 26.5V30L10 30.5Z" fill="${p.aHi}"/>` +
+          `<path d="M52 14L41 20L43 23L54 18Z" fill="${p.aMid}"/>` +
+          `<path d="M54 26L43 26.5V30L54 30.5Z" fill="${p.aMid}"/>`
+        return { subjectTransform: "translate(32 33) scale(0.86) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
+      // "flat", "standing", "round": 3 crisp forged arterial light-beams radiating upward from the upper contour
+      const front =
+        `<path d="M29.8 8.5H34.2L33 17.5H31Z" fill="${p.aHi}"/>` +
+        `<path d="M15.5 11.5L19.5 9.5L25 18.5L22.5 20.5Z" fill="${p.aHi}"/>` +
+        `<path d="M48.5 11.5L44.5 9.5L39 18.5L41.5 20.5Z" fill="${p.aMid}"/>`
+      return { subjectTransform: "translate(32 36) scale(0.84) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
+    }
+
+    case "grow": {
+      // Artist A act: Scale / Expand / Multiply — stepped outward arterial expansion chevrons/fangs pushing the Subject bigger!
+      if (form === "round") {
+        // Four outward diagonal expansion fangs radiating away from the perimeter (exact opposite of seek's inward lock!)
+        const front =
+          `<path d="M12 12H21L18.5 14.8H14.8V18.5L12 21Z" fill="${p.aHi}"/>` +
+          `<path d="M52 12H43L45.5 14.8H49.2V18.5L52 21Z" fill="${p.aHi}"/>` +
+          `<path d="M12 52H21L18.5 49.2H14.8V45.5L12 43Z" fill="${p.aMid}"/>` +
+          `<path d="M52 52H43L45.5 49.2H49.2V45.5L52 43Z" fill="${p.aMid}"/>`
+        return { subjectTransform: "translate(32 32) scale(0.84) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
+      }
+      if (form === "long") {
+        // Stepped ascending expansion chevrons flanking the upper shaft upward
+        const front =
+          `<path d="M14 27L22 18V23L14 31Z" fill="${p.aHi}"/>` +
+          `<path d="M50 27L42 18V23L50 31Z" fill="${p.aMid}"/>` +
+          `<path d="M18 16L25 10V14.5L18 20Z" fill="${p.aHi}"/>` +
+          `<path d="M46 16L39 10V14.5L46 20Z" fill="${p.aMid}"/>`
+        return { subjectTransform: "translate(32 34) scale(0.86) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
+      }
+      // "flat", "standing", "open": twin stepped ascending crimson expansion chevrons crowning the Subject upward
+      const front =
+        `<path d="M16 21L32 9.5L48 21L44.8 24L32 14.5L19.2 24Z" fill="${p.aHi}"/>` +
+        `<path d="M21 26.5L32 18.5L43 26.5L40.5 29L32 22.8L23.5 29Z" fill="${p.aMid}"/>`
+      return { subjectTransform: "translate(32 37.5) scale(0.8) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
     }
   }
 }
@@ -775,45 +865,48 @@ function renderStateOverlay(ground: GroundPiece, state: QuestState, p: Palette, 
   }
 }
 
-function renderFacets(facets: readonly Facet[], p: Palette): string {
+function renderFacets(facets: readonly Facet[], p: Palette, arterial = false): string {
   let out = ""
   for (let i = 0; i < facets.length; i++) {
     const f = facets[i]!
     const rule = f.rule ? ` fill-rule="${f.rule}"` : ""
-    out += `<path d="${f.d}" fill="${p[f.t]}"${rule}/>`
+    const fill = arterial
+      ? (f.t === "void" ? p.void : f.t === "hi" ? p.aHi : f.t === "mid" ? p.aMid : p.aLo)
+      : p[f.t]
+    out += `<path d="${f.d}" fill="${fill}"${rule}/>`
   }
   return out
 }
 
-/**
- * Render a standalone solo Subject SVG (no Ground, no Act).
- */
-export function subjectSvg(subject: SubjectId, options: SigilOptions = {}): string {
+/** Render a standalone solo Subject SVG (requires subject pack to be loaded via ensureSubjects() for lazy packs). */
+export function subjectSvg(subject: SubjectId | string, options: SigilOptions = {}): string {
+  const sub = REGISTRY.get(subject)
+  if (!sub) throw new Error(`Subject "${subject}" is not loaded. Call ensureSubjects(["${subject}"]) first.`)
   const theme = options.theme ?? "dark"
   const p = theme === "silhouette" ? SILHOUETTE_PALETTE : PALETTES[theme].building
   const sz = options.size ? ` width="${options.size}" height="${options.size}"` : ""
   const title = options.title ? `<title>${options.title}</title>` : ""
-  const sub = SUBJECTS[subject]
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"${sz}>${title}${renderFacets(sub.facets, p)}</svg>`
 }
 
 /**
  * Pure function: (subject, act, ground, state, options) -> compact, fast SVG markup.
- * Automatically switches between micro mode (size <= 28) and full mode (size >= 32 or omitted).
+ * Automatically selects micro tier (size <= 28) vs full tier (size >= 32 or omitted).
  */
 export function questSigil(
-  subject: SubjectId,
+  subject: SubjectId | string,
   act: ActId,
   ground: GroundId,
   state: QuestState = "building",
   options: SigilOptions = {},
 ): string {
+  const sub = REGISTRY.get(subject)
+  if (!sub) throw new Error(`Subject "${subject}" is not loaded. Call ensureSubjects(["${subject}"]) first.`)
   const theme = options.theme ?? "dark"
   const isSil = theme === "silhouette"
   const micro = options.size !== undefined && options.size <= 28
   const p = isSil ? SILHOUETTE_PALETTE : PALETTES[theme][state]
   const g = GROUNDS[ground]
-  const sub = SUBJECTS[subject]
   const subFacetsSvg = renderFacets(sub.facets, p)
   const actBuilt = micro
     ? buildMicroAct(act, sub, g, p)
@@ -828,7 +921,6 @@ export function questSigil(
     if (state === "planned") {
       groundSvg = `<path d="${micro ? g.microInner : g.inner}" fill="${p.plate}"/>`
     } else if (micro) {
-      // Thinner plate line at small sizes (<= 28 px) so subject dominates cleanly
       groundSvg =
         `<path d="${g.outer}" fill="${p.rimHi}"/>` +
         `<path d="${g.microInner}" fill="${fillPlate}"/>`
@@ -843,15 +935,16 @@ export function questSigil(
 
   const tier = micro ? "m" : "f"
   const maskId = `${options.idPrefix ?? "qm"}-${tier}-${subject}-${act}-${ground}`
-  const maskId2 = `${maskId}-r`
+  const maskId2 = `${maskId}-2`
   let defs = ""
-  if (actBuilt.maskCut || actBuilt.splitRightMask) {
+  if (actBuilt.maskCut || actBuilt.secondMask) {
     defs = "<defs>"
     if (actBuilt.maskCut) {
       defs += `<mask id="${maskId}" maskUnits="userSpaceOnUse"><rect width="64" height="64" fill="#fff"/>${actBuilt.maskCut}</mask>`
     }
-    if (actBuilt.splitRightMask) {
-      defs += `<mask id="${maskId2}" maskUnits="userSpaceOnUse"><rect width="64" height="64" fill="#fff"/>${actBuilt.splitRightMask}</mask>`
+    if (actBuilt.secondMask) {
+      const bg = actBuilt.secondMaskDefaultBlack ? "#000" : "#fff"
+      defs += `<mask id="${maskId2}" maskUnits="userSpaceOnUse"><rect width="64" height="64" fill="${bg}"/>${actBuilt.secondMask}</mask>`
     }
     defs += "</defs>"
   }
@@ -868,14 +961,16 @@ export function questSigil(
   const seatClose = needSeat ? "</g>" : ""
 
   const subjectGroup = `<g${maskAttr}><g${subTx}>${subFacetsSvg}</g></g>`
-  const splitRightGroup = actBuilt.splitRightMask
-    ? `<g mask="url(#${maskId2})"><g transform="${actBuilt.splitRightTransform ?? ""}">${subFacetsSvg}</g></g>`
+  const secondGroup = actBuilt.secondMask
+    ? `<g mask="url(#${maskId2})"><g${actBuilt.secondTransform ? ` transform="${actBuilt.secondTransform}"` : ""}>${
+        actBuilt.secondUseArterial ? renderFacets(sub.facets, p, true) : subFacetsSvg
+      }</g></g>`
     : ""
   const stateSvg = renderStateOverlay(g, state, p, isSil, micro)
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"${sz}>` +
-    title + defs + groundSvg + seatOpen + actBuilt.ghostSvg + actBuilt.back + subjectGroup + splitRightGroup + actBuilt.front + seatClose + stateSvg +
+    title + defs + groundSvg + seatOpen + actBuilt.ghostSvg + actBuilt.back + subjectGroup + secondGroup + actBuilt.front + seatClose + stateSvg +
     `</svg>`
   )
 }
@@ -884,6 +979,7 @@ export const ACT_IDS: readonly ActId[] = [
   "forge", "mend", "surge", "ward",
   "bind", "sever", "seek", "shift",
   "polish", "split", "merge", "wake",
+  "teach", "grow",
 ]
 export const GROUND_IDS = Object.keys(GROUNDS) as readonly GroundId[]
 export const STATE_IDS: readonly QuestState[] = ["planned", "building", "judge", "live"]

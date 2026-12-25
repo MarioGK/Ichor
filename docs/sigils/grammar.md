@@ -79,10 +79,11 @@ interface SubjectSockets {
 **Lessons learned while drawing 48 subjects (follow strictly):**
 1. **Never place a boxy `<rect>` mask over curved or pointed tops** (it chews a flat bite out of `mask` foreheads and `crown` peaks). Always match the `<mask>` polygon tightly to the cutting shape.
 2. **Never let `ward` fill a solid lower mask** — it amputates `lens` handles, `anvil` feet, and `seal` ribbons. Scale the Subject intact (`0.80–0.86`) and wrap its contour cleanly.
-3. **Keep `mend` readable below 40 px:** thin `1.7 u` twin staples vanish at 32 px. Use a `5.2 u` dark fracture filled with a glowing `3 u` arterial weld + a heavy `6 u` perpendicular clamp (`form === "long"` uses a horizontal shaft splint; `open` uses a vertical break + horizontal splice).
+3. **Keep `mend` whole again (never crossed out!):** never draw a straight diagonal slash or an X over the subject (that reads as `sever`/forbidden). Instead, render the repaired lower-right shard (or lower shaft on `long`) of the Subject's OWN silhouette in glowing arterial red metal set back flush across a fine `1.6 u` dark kintsugi seam, held by two small contour-following silver stitch-pins.
 4. **Never make `shift` a circular arrow loop** — on rectangular subjects like `map` it reads as a browser refresh button. Use a `32%`-opacity steel afterimage + masked arterial displacement chevron stepping the bright subject forward.
-5. **Use `sever` ONLY for taking away / removing / silencing.** Everyone reads a diagonal red slash as "off / removed"; document and enforce this in `catalogue.ts`.
-6. **Differentiate sibling silhouettes before committing:** e.g. `server` is horizontal stacked rack blades, so `chronicle` uses three upright leaning vertical tomes; `book` carves a deep lower page-edge groove so it never looks like a plain box at 20 px.
+5. **Keep `surge` crumb-free:** never mask-chop the left edge of a subject (it leaves detached silver crumbs on `anvil` and `blade`); shear gently (`skewX(-9)` or `+12°` on `long`) and place 1–2 bold arterial wake-cuts cleanly behind the left edge.
+6. **Use `sever` ONLY for taking away / removing / silencing.** Everyone reads a diagonal red slash as "off / removed"; document and enforce this in `catalogue.ts`.
+7. **Keep the first page light (lazy packs):** `subjects.ts` holds core 48; Artist A's 33 subjects live in `subjects-a.ts` and load on demand via `ensureSubjects(ids)`. Artist B plugs `subjects-b.ts` in via `registerSubjectPackLoader("b", names, () => import("./subjects-b.ts").then(m => m.SUBJECTS_B))`.
 
 ---
 
@@ -102,6 +103,8 @@ interface SubjectSockets {
 | `split` | Divide / branch / shard | Vertical crimson wedge driving through `heart`, physically parting left and right masked halves apart (`±2.8 u`). |
 | `merge` | Join / unify / converge | Opposing left & right arterial anvil-wedges pressing inward into a glowing vertical center fusion seam. |
 | `wake` | Trigger / automate | Tight-masked arterial lightning-needle striking `crown` + ignited `heart` diamond. |
+| `teach` | Explain / guide / doc | Three crisp arterial illumination beams rising from top (`flat`/`standing`/`round`), or twin flanking beams (`open`/`long`). |
+| `grow` | Scale / expand / multiply | Twin stepped rising arterial expansion chevrons (`flat`/`standing`/`open`), four outward diagonal fangs (`round`), or ascending upper-shaft wings (`long`). |
 
 ---
 
