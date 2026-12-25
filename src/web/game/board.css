@@ -1606,10 +1606,11 @@ a.gb-win-item:hover {
   .gb-topbar > .back { display: none }
 }
 
-/* On a phone the numbers wrap onto as many lines as they need, each large enough for a thumb. */
+/* A phone shows the numbers of this moment in one line. How it went is behind History. */
 @media (max-width: 759px) {
   .gb-dev-line { align-items: flex-start }
-  .gb-dev-items { gap: 0 14px }
+  .gb-dev-items { gap: 0 10px }
+  .gb-dev-items > :has([data-telem="today"], [data-telem="first"], [data-telem="median"]) { display: none }
   .gb-history-link { min-height: 44px }
   .gb-root .gb-ftab { min-height: 44px }
 }
@@ -1617,7 +1618,5 @@ a.gb-win-item:hover {
 /* Everything that can be tapped is 44px high where a thumb does the tapping. */
 @media (max-width: 700px), (pointer: coarse) {
   .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }
-  /* The numbers stand close together. Their room to tap reaches over the lines between them. */
-  .gb-dev-item { position: relative; min-height: 26px; padding: 0; }
-  .gb-dev-item::after { content: ""; position: absolute; inset: -9px -5px; }
+  .gb-dev-item { min-height: 44px; }
 }

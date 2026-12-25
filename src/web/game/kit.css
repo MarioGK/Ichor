@@ -1023,18 +1023,13 @@
 .gk-toast-stack {
   position: fixed;
   z-index: 85;
-  left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  width: min(440px, calc(100vw - 24px));
+  /* From above: below are the box to write in and the bar of the phone. */
+  top: calc(66px + env(safe-area-inset-top));
+  right: 12px;
+  width: min(400px, calc(100vw - 24px));
   display: grid;
   gap: 8px;
   pointer-events: none;
-}
-
-/* On a phone it comes from above: below are the box to write in and the bar. */
-@media (max-width: 759px) {
-  .gk-toast-stack { bottom: auto; top: calc(62px + env(safe-area-inset-top)) }
 }
 
 .gk-toast {
@@ -1042,7 +1037,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 4px 4px 4px 14px;
   border-radius: 3px;
   border: 1px solid var(--gk-border, var(--seam-2));
   border-left: 3px solid var(--gk-accent, var(--blood));
