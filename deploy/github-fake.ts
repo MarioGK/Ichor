@@ -106,6 +106,7 @@ export function fakeGithub(root = "/nowhere") {
         const list = g.repos.filter(x => minted.repos.includes(x.full.toLowerCase())), page = Number(u.searchParams.get("page") ?? 1)
         return Response.json({ total_count: list.length, repositories: list.slice((page - 1) * 100, page * 100).map(repo) })
       }
+      if (path.startsWith("/repos/") && auth && !minted && !isApp(auth)) return no(401, "Bad credentials")
       const one = /^\/repos\/([^/]+\/[^/]+)$/.exec(path)
       if (one) {
         const x = g.repos.find(x => x.full.toLowerCase() === one[1]!.toLowerCase())

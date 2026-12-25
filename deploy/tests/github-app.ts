@@ -81,7 +81,9 @@ need((await get(one.way)).status === 303 && (await make()).status === 409, "A us
 need((await get(`/github/made?code=${"a".repeat(20)}&state=x`)).status === 303 && gh.known()?.slug === "ichor-gods", "The app is replaced.")
 
 // Not installed: one button for each account, with the repository named and chosen where its number can be known.
+process.env.GITHUB_TOKEN = "a-key-that-has-ended"
 let s = await owner()
+delete process.env.GITHUB_TOKEN
 const at = (name: string) => s.accounts.find(a => a.account === name)!
 need(s.accounts.length === 3 && s.accounts.every(a => !a.works && a.fix), "An account is missing.")
 need(at("Bryta-Tech").fix!.label === "Install on Bryta-Tech" && at("Bryta-Tech").hint!.includes("bryta"), "The repository to choose is not named.")

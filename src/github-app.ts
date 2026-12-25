@@ -54,7 +54,10 @@ const numbers = new Map<string, number>()
 async function number(path: string) {
   const have = numbers.get(path)
   if (have) return have
-  const r = await ask(path, { token: path.startsWith("/repos/") ? secret("GITHUB_TOKEN") : undefined }).catch(() => undefined)
+  const key = path.startsWith("/repos/") ? secret("GITHUB_TOKEN") : undefined
+  let r = await ask(path, { token: key }).catch(() => undefined)
+  // A key that has ended hides even what everybody may see.
+  if (key && r?.status !== 200) r = await ask(path).catch(() => undefined)
   if (r?.status !== 200 || !Number.isSafeInteger(r.data?.id)) return
   numbers.set(path, r.data.id)
   return r.data.id as number
