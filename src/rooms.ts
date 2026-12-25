@@ -4,6 +4,7 @@
 import * as access from "./access.ts"
 import { db, sha, signedInAs, token, type Me } from "./auth.ts"
 import { wish } from "./god.ts"
+import { member, roleOf, seen, type Seen } from "./member.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
@@ -27,10 +28,17 @@ export function mine(me: Me, id: string): Room {
 
 // --- What somebody may see ---
 
-export type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string> }
+export type Scope = { me: Me; rooms: Set<string>; gods: Set<string>; members: Set<string>; /** What they see as a member of a God. */ seen: Seen }
 export function scope(me: Me): Scope {
   const rooms = roomsOf(me.id)
-  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set([...rooms.flatMap(r => r.gods), ...access.godsOf({ id: me.id, owner: false }).map(p => p.id)]), members: new Set(rooms.flatMap(r => r.members)) }
+  return { me, rooms: new Set(rooms.map(r => r.id)), gods: new Set([...rooms.flatMap(r => r.gods), ...access.godsOf({ id: me.id, owner: false }).map(p => p.id)]), members: new Set(rooms.flatMap(r => r.members)), seen: seen(me) }
+}
+
+/** When the God reads in their rooms. */
+function hallsOf(s: Scope, p: Docs["project"]) {
+  const own = Object.entries(p.halls ?? {}).filter(([r]) => s.rooms.has(r))
+    .map(([r, run]) => [r, { started: run.started, ...(run.ended !== undefined && { ended: run.ended }) }])
+  return own.length ? { halls: Object.fromEntries(own) } : {}
 }
 
 /** Rewrites legacy engine-written mentions or links of T3 Code in stored documents without touching a person's words. */
@@ -155,6 +163,12 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
 /** What a guest gets of a document: undefined for nothing. Every field is named, so a new one stays unseen. */
 export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   const inRoom = (room?: string) => !!room && s.rooms.has(room)
+  const full = member(s.seen, kind, doc)
+  if (full) {
+    if (kind === "quest" && inRoom((doc as Docs["quest"]).room)) return { ...full, room: (doc as Docs["quest"]).room } as Docs["quest"]
+    if (kind === "project") return { ...full, ...hallsOf(s, doc as Docs["project"]) } as Docs["project"]
+    return full
+  }
   switch (kind) {
     case "room": {
       const { id, name, owner, members, gods, at, fresh } = doc as Docs["room"]
@@ -172,7 +186,7 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "user": {
       const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
-      return s.members.has(id)
+      return s.members.has(id) || id === s.me.id
         ? { id, name, role, at, seen, email: id === s.me.id ? email : "", ...(id === s.me.id && feast !== undefined && { feast }), ...(id === s.me.id && looked !== undefined && { looked }) } as Docs["user"]
         : undefined
     }
@@ -192,26 +206,27 @@ export function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | u
         : undefined
     }
     case "project": {
-      const { id, name, halls, logo, archived } = doc as Docs["project"]
+      const { id, name, logo, archived } = doc as Docs["project"]
       if (!s.gods.has(id)) return
-      const own = halls && Object.entries(halls).filter(([r]) => s.rooms.has(r))
-        .map(([r, run]) => [r, { started: run.started, ...(run.ended !== undefined && { ended: run.ended }) }])
       const cleanFile = (f: LogoFile): LogoFile => ({ id: f.id, type: f.type, size: f.size, ...(f.w !== undefined && { w: f.w }), ...(f.h !== undefined && { h: f.h }) })
       const shown = logo?.show ? { pick: logo.pick, show: cleanFile(logo.show), ...(logo.icon && { icon: cleanFile(logo.icon) }) } : undefined
-      return { id, name, ...(archived !== undefined && { archived }), ...(own?.length && { halls: Object.fromEntries(own) }), ...(shown && { logo: shown }) } as Docs["project"]
+      return { id, name, ...(archived !== undefined && { archived }), ...hallsOf(s, doc as Docs["project"]), ...(shown && { logo: shown }) } as Docs["project"]
     }
     default: return
   }
 }
 
-export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || (!!m.room && scope(me).rooms.has(m.room))) ? m : undefined }
+export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || guest(scope(me), "media", m)) ? m : undefined }
 
 /** A logo file that this user may fetch for a workspace, or undefined when they may not. */
 export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile | undefined {
   const p = get("project", projectId)
   if (!p?.logo) return
   if (!me.owner) {
-    if (!scope(me).gods.has(projectId)) return
+    const s = scope(me)
+    if (!s.gods.has(projectId)) return
+    // Members choose the picture too, so they see all there are.
+    if (s.seen.gods.has(projectId)) return [p.logo.show, p.logo.icon, p.logo.found, p.logo.own, ...(p.logo.list ?? [])].find(f => f?.id === logoId)
     if (p.logo.show?.id === logoId) return p.logo.show
     if (p.logo.icon?.id === logoId) return p.logo.icon
     return
@@ -301,20 +316,27 @@ function guestFeed(me: Me, send: (text: string) => void) {
     const view = doc && guest(s, kind, doc)
     view ? tell(kind, view) : gone(kind, id)
   }
+  // Which Gods, rooms and people they have. When that changes, all that was told is looked at again.
+  const reach = (s: Scope) => JSON.stringify([[...s.gods], [...s.seen.gods], [...s.rooms], [...s.seen.people], s.seen.others])
+  let had = "", role = roleOf(me)
   return {
     /** The start: everything, remembered as told. */
     start() {
+      had = reach(scope(me)); role = roleOf(me)
       const docs = docsFor(me)
       for (const k of kinds) for (const doc of docs[k]) known.set(`${k} ${doc.id}`, { kind: k, id: doc.id, text: JSON.stringify({ kind: k, doc }) })
       return docs
     },
     see(c: Change) {
       const s = scope(me)
-      // A room decides what else is seen: look again at all that was told, and at all there is now.
-      if (c.kind === "room") {
+      const has = c.kind === "project" || c.kind === "user" ? reach(s) : had
+      // A room or a God decides what else is seen: look again at all that was told, and at all there is now.
+      if (c.kind === "room" || has !== had) {
+        had = has
         for (const x of [...known.values()]) look(s, x.kind, x.id, get(x.kind, x.id))
         const docs = docsFor(me)
         for (const k of kinds) for (const doc of docs[k]) if (!known.has(`${k} ${doc.id}`)) tell(k, doc)
+        if (role !== roleOf(me)) send(JSON.stringify({ role: role = roleOf(me) }))
       } else if ("gone" in c) gone(c.kind, c.gone)
       else look(s, c.kind, c.doc.id, c.doc)
     },
