@@ -12,7 +12,7 @@ import { care, careNow, undo } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -46,6 +46,7 @@ import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
+import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
@@ -252,7 +253,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const project = opt(x.project, id)
     return { found: { ask, hits: search(me, { project, text: q }) } }
   },
-  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.id) },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   async "agent.say"(x) {
     const q = quest(x.quest)
@@ -412,10 +413,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
   "rent.of": setRentOf,
-  "rent.key": x => setRentKey(x),
+  "rent.key": async x => { const a = await setRentKey(x); if (!a.rentKey.ok) no(a.rentKey.why ?? "Nothing was saved."); return a },
   "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  // Saving the work of each takes a while, so nobody is kept waiting for the answer.
+  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
   words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
@@ -568,6 +571,7 @@ const stateOf = (p?: Project) => {
     projects,
     quests,
     servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
+    shops: shopList(),
   }
 }
 /** What of a workspace is there now, as the events name it. */
@@ -645,8 +649,9 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const x = await body(r)
       // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
       if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-      act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
-      return Response.json(withTasks(get("quest", q.id)!))
+      const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+      const out = withTasks(get("quest", q.id)!)
+      return Response.json(res?.note ? { ...out, note: res.note } : out)
     }
   }
   return missing()
@@ -799,6 +804,13 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     return changesRoute(r, url, me)
+  }
+  if (first === "looks" && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return toPage()
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    const { looksRoute } = await import("./looks/serve.ts")
+    return await looksRoute(path) ?? missing()
   }
   return new Response("Nothing here.", { status: 404 })
 }

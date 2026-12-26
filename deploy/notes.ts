@@ -39,6 +39,8 @@ type NoteKind =
   | "skill edit"
   | "how-to + skill read"
   | "skill read + wish"
+  | "addition (own topic)"
+  | "addition (clarification)"
 
 type Snapshot = {
   questIds: Set<string>
@@ -749,6 +751,39 @@ export const NOTES: NoteSpec[] = [
       if (stray) return { ok: false, leftOut: false, reason: stray }
       return { ok: true, leftOut: false }
     },
+  },
+  // 41-42: Additions to running quest Q2 (own topic -> next quest in campaign; clarification -> steer add)
+  {
+    n: 41, id: "addition-next", kind: "addition (own topic)",
+    text: "About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue.",
+    expected: "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+      if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+      const made = out.newQuests[0]!
+      if (!/(slack|overdue|alert|notif)/i.test(textOfQuest(made))) {
+        return { ok: false, leftOut: false, reason: `new quest does not cover Slack overdue alerts: "${textOfQuest(made).slice(0, 160)}"` }
+      }
+      const q2 = qByNum(out, 2)
+      if (!q2?.campaign?.id) return { ok: false, leftOut: false, reason: `Q2 has no campaign: ${JSON.stringify(q2?.campaign)}` }
+      if (q2.campaign.order !== 1) return { ok: false, leftOut: false, reason: `Q2 campaign order=${q2.campaign.order}, expected 1` }
+      if (made.campaign?.id !== q2.campaign.id || made.campaign?.order !== 2) {
+        return { ok: false, leftOut: false, reason: `new quest campaign=${JSON.stringify(made.campaign)}, expected {id:${q2.campaign.id}, order:2}` }
+      }
+      if (made.after?.length) return { ok: false, leftOut: false, reason: `new quest must have no after by itself, got ${JSON.stringify(made.after)}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 42, id: "addition-clarify", kind: "addition (clarification)",
+    text: "About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom.",
+    expected: "steer Q2 (add), 0 new quests; Q2 stays working with added words about UTF-8 BOM / totals row",
+    check: out => checkSteerAdd(out, 2, "working", /(bom|utf-?8|excel|total)/i, "UTF-8 BOM / totals row"),
   },
 ]
 
