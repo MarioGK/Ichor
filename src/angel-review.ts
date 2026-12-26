@@ -1,12 +1,13 @@
-import { FLASH_ANGEL } from "./model-sets.ts"
 import { GOD_HOME } from "./server-role.ts"
 import type { Run } from "./types.ts"
 
 export const FLASH_BRANCH = "-judge-flash-"
 
-/** Only reviews launched under the Flash policy can be resumed on beta. */
-export function flashReviewRun(r: Run): boolean {
-  return r.model === FLASH_ANGEL && r.server === GOD_HOME
+export const reviewBranch = (branch?: string) => /^ichor\/q\d+-judge-(?:flash-)?\d+$/.test(branch ?? "")
+
+/** Model changes apply to the next review. Only a valid Angel thread on beta may continue. */
+export function canResumeReview(r: Run): boolean {
+  return r.server === GOD_HOME && reviewBranch(r.branch)
 }
 
 /** Instructions for a bounded, independent check by the Flash Angel. */

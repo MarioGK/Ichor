@@ -377,6 +377,8 @@ try {
   console.error("CLIProxy returned an empty or invalid model list. OpenCode configuration was left unchanged.")
   process.exit(3)
 }
+// Gemini is an internal transport for Antigravity on machines without a login.
+ids = ids.filter(id => id === "opencode-go/deepseek-v4.1-flash" || id.startsWith("gemini-"))
 const config = home + "/.config/opencode/opencode.json"
 fs.writeFileSync(config + ".new", JSON.stringify({ provider: { cliproxy: { npm: "@ai-sdk/openai", name: "CLI proxy",
   options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id,

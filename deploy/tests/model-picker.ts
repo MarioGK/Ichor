@@ -22,7 +22,7 @@ const LEVEL_INLINE: Record<string, string> = {
   ultra: "ultra",
 }
 
-const MAKER_HEADS = new Set(["Anthropic", "Google", "OpenAI", "OpenCode", "Acme", "Unavailable"])
+const MAKER_HEADS = new Set(["Anthropic", "Google", "OpenAI", "Custom", "Acme", "Unavailable"])
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok {
@@ -311,13 +311,13 @@ function seedModelsCache(now: number) {
             ],
           },
           {
-            id: "opencode",
-            driver: "opencode",
+            id: "custom",
+            driver: "custom",
             canRun: true,
             more: 4,
             models: [
-              { id: "plain-helper", key: "opencode/plain-helper", name: "Plain Helper", maker: "OpenCode", levels: [], favorite: false },
-              { id: "long-model-name", key: "opencode/long-model-name", name: LONG_MODEL_NAME, maker: "OpenCode", optionId: "variant", levels: ["low", "high"], level: "high", favorite: false },
+              { id: "plain-helper", key: "custom/plain-helper", name: "Plain Helper", maker: "Custom", levels: [], favorite: false },
+              { id: "long-model-name", key: "custom/long-model-name", name: LONG_MODEL_NAME, maker: "Custom", optionId: "variant", levels: ["low", "high"], level: "high", favorite: false },
             ],
           },
           {
@@ -718,7 +718,7 @@ try {
     await tapEl(page, `document.querySelector(".mp-head-btn")`, "open head for level-less model")
     await page.waitFor(`Boolean(document.querySelector(".mp-sheet"))`, { label: "sheet open for level-less model" })
     await Bun.sleep(220)
-    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-OpenCode']")`, "OpenCode rail")
+    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-Custom']")`, "Custom rail")
     await page.waitFor(`Boolean(${rowByNameExpr("Plain Helper")})`, { label: "Plain Helper row visible" })
     await tapEl(page, rowByNameExpr("Plain Helper"), "Plain Helper row (no levels)")
     await page.waitFor(`!document.querySelector(".mp-sheet")`, { label: "model without levels closes sheet at once" })
@@ -748,9 +748,9 @@ try {
     await saveShot(page, "model-picker-phone-360.png")
     await checkSheetTouchGeometry(page, "360x640 home")
 
-    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-OpenCode']")`, "OpenCode rail at 360x640")
+    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-Custom']")`, "Custom rail at 360x640")
     await page.waitFor(`Boolean(${rowByNameExpr(LONG_MODEL_NAME)})`, { label: "70-letter model visible at 360x640" })
-    await checkSheetTouchGeometry(page, "360x640 OpenCode 70-letter name", LONG_MODEL_NAME, true)
+    await checkSheetTouchGeometry(page, "360x640 Custom 70-letter name", LONG_MODEL_NAME, true)
 
     // Return to home before shrinking to 360x360 (open keyboard).
     await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='home']")`, "home rail before keyboard check")
@@ -816,9 +816,9 @@ try {
     await Bun.sleep(220)
     await checkSheetTouchGeometry(page, "390x664 home")
 
-    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-OpenCode']")`, "OpenCode rail at 390x664")
+    await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-Custom']")`, "Custom rail at 390x664")
     await page.waitFor(`Boolean(${rowByNameExpr(LONG_MODEL_NAME)})`, { label: "70-letter model visible at 390x664" })
-    await checkSheetTouchGeometry(page, "390x664 OpenCode 70-letter name", LONG_MODEL_NAME, true)
+    await checkSheetTouchGeometry(page, "390x664 Custom 70-letter name", LONG_MODEL_NAME, true)
 
     await tapEl(page, `document.querySelector(".mp-sheet .mp-rail button.mp-rail-btn[data-rail='maker-Anthropic']")`, "Anthropic rail at 390x664")
     await page.waitFor(`Boolean(${rowByNameExpr("Claude Sonnet 5.6")})`, { label: "Anthropic models visible at 390x664" })

@@ -33,12 +33,6 @@ await scenario("Flash Angel does not resume legacy providers or adopt wrong reco
     },
   }))
   const request = { title, message: "Review this greeting.", base: "origin/main", branch: forged.branch!, model: FLASH_ANGEL }
-  try {
-    await start(beta, p, { ...request, model: defaultModels.judge })
-    throw new Error("An Angel must refuse a non-Flash model.")
-  } catch (error) {
-    need(String(error).includes("only DeepSeek Flash"), "Non-Flash transport start was not refused at the model boundary.")
-  }
   const fresh = await start(beta, p, request)
   need(fresh.thread !== forged.threadId, "Recovery adopted a thread with a different provider.")
   const recovered = await start(beta, p, request)

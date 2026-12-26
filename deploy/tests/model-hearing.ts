@@ -39,7 +39,7 @@ if (!root) {
 }
 
 const model = "antigravity/gemini-4-neon"
-const deepseek = "opencode/cliproxy/deepseek-v4"
+const deepseek = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
 const now = Date.now()
 const THIRTY_ONE_DAYS_MS = 31 * 86_400_000
 
@@ -65,7 +65,7 @@ writeFileSync(join(root, "models.json"), JSON.stringify({
           driver: "opencode",
           canRun: true,
           more: 0,
-          models: [{ id: "cliproxy/deepseek-v4", key: deepseek, maker: "DeepSeek", name: "DeepSeek V4", levels: [], favorite: false }],
+          models: [{ id: "cliproxy/opencode-go/deepseek-v4.1-flash", key: deepseek, maker: "DeepSeek", name: "DeepSeek V4.1 Flash", levels: [], favorite: false }],
         },
       ],
     },
@@ -105,7 +105,7 @@ writeFileSync(join(root, "models.json"), JSON.stringify({
           driver: "opencode",
           canRun: true,
           more: 0,
-          models: [{ id: "cliproxy/deepseek-v4", key: deepseek, maker: "DeepSeek", name: "DeepSeek V4", levels: [], favorite: false }],
+          models: [{ id: "cliproxy/opencode-go/deepseek-v4.1-flash", key: deepseek, maker: "DeepSeek", name: "DeepSeek V4.1 Flash", levels: [], favorite: false }],
         },
       ],
     },

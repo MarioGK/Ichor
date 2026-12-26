@@ -1,4 +1,5 @@
 /** Pure rail, grouping, and search logic for the model selector. */
+import { OPEN_CODE_GLM } from "../model-list.ts"
 import { isThere, splitModel } from "../model-words.ts"
 import { matchesSearch, type CatalogModel, type ModelGroup } from "./models.tsx"
 
@@ -47,6 +48,9 @@ export function providerLabels(models: readonly CatalogModel[]): Map<string, str
     if (new Set(providers).size > 1) {
       group.forEach((m, i) => labels.set(m.key, `via ${providers[i]}`))
     }
+  }
+  for (const { key } of models) {
+    if (key.startsWith("opencode/")) labels.set(key, key === OPEN_CODE_GLM ? "via Z.ai Coding Plan" : "via OpenCode Go")
   }
   return labels
 }
