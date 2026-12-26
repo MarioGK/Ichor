@@ -20,7 +20,6 @@ import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { find } from "../../src/web/settings/find.ts"
 import { may, type Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
-import { people, PeopleView } from "../../src/web/settings/tabs/people.tsx"
 
 const NOW = 1_767_000_000_000
 const noop = () => true
@@ -114,6 +113,10 @@ const noLiveProject: Project = {
   branch: "releases/stable",
   live: undefined,
 }
+
+// Check the existing tab before rendering PeopleView, which the old tab did not export.
+const { people, PeopleView } = await import("../../src/web/settings/tabs/people.tsx")
+need(may(people.items.add!.who, "member", { projectOwner: true }), "Project Owner must see the invitation control")
 
 const renderPeople = (project: Project, liveMe: User, list: readonly User[] = users, hereUsers: readonly string[] = []) =>
   renderToStaticMarkup(createElement(PeopleView, {
