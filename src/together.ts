@@ -54,14 +54,21 @@ export function halves<T>(all: readonly T[], suspects: readonly T[]): [likely: T
 }
 
 /**
- * Joins the commits of LIST ("number commit" on each line) on top of the newest main. One that is on main already is @there, one that
+ * Joins the commits of LIST ("number commit [release base]" on each line) on top of the newest main. One that is on main already is @there, one that
  * clashes with main is @clash with its files, and one that only clashes with another of the list waits for the next time (@later).
  */
 export const JOIN_ALL = `git checkout -q -B together "origin/$MAIN"
-while read -r n c; do
+while read -r n c release base; do
   [ -n "$n" ] || continue
   git cat-file -e "$c^{commit}" 2>/dev/null || git fetch -q origin "$c" 2>/dev/null || true
-  if git merge-base --is-ancestor "$c" "origin/$MAIN"; then echo "@there $n"; continue; fi
+  if git merge-base --is-ancestor "$c" "origin/$MAIN"; then
+    echo "@there $n"
+    if [ -n "$release" ] && git merge-base --is-ancestor "$release" "origin/$MAIN" &&
+       git merge-base --is-ancestor "$c" "$release" && git merge-base --is-ancestor "$base" "$release"; then
+      echo "@released $n"
+    fi
+    continue
+  fi
   git diff --name-only "origin/$MAIN...$c" | head -400 | sed "s/^/@file $n /"
   if git merge -q --no-edit -m "Quest $n" "$c" >/dev/null 2>&1; then
     git merge-base --is-ancestor "origin/$MAIN" "$c" || echo @newer
@@ -74,7 +81,7 @@ while read -r n c; do
 done <<< "$LIST"
 head=$(git rev-parse HEAD)
 ref=""
-if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -q " $head$" <<< "$LIST"; then
+if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -Eq "^[0-9]+ $head( |$)" <<< "$LIST"; then
   ref="ichor/q$LEAD-together-\${head:0:8}"
   git push -q -f origin "$head:refs/heads/$ref"
 fi
@@ -95,7 +102,7 @@ echo "@in $N"
 echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
-export type Joined = { newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; released?: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
@@ -109,5 +116,5 @@ export function readJoin(out: string): Joined | undefined {
   const clash = lists("with")
   const starts = /^@starts (\S+)$/m.exec(out)?.[1]
   for (const n of nums("clash")) if (!clash.has(n)) clash.set(n, [])
-  return { newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
+  return { newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), released: nums("released"), later: nums("later"), clash, files: lists("file") }
 }

@@ -69,7 +69,7 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", landing: undefined, commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -96,8 +96,18 @@ export async function land(p: Project) {
   const j = await joinAll(p, group)
   if ("wait" in j) { for (const q of group) if (same(q)) wait(fresh(q), j); return }
   // Ichor was started again right after the push.
-  const there = group.filter(q => j.there.includes(q.n))
-  if (there.length) landed(p, there.flatMap(q => [q, ...riding(q)]))
+  const there = group.filter(q => j.there.includes(q.n) && same(q))
+  // A later main can contain several separate releases. Only reunite verified attempts.
+  const releases = new Map<string, Kept[]>()
+  for (const q of there) {
+    const head = j.released?.includes(q.n) ? q.landing?.head : undefined
+    const key = head ?? ""
+    releases.set(key, [...(releases.get(key) ?? []), q, ...riding(q)])
+  }
+  for (const [head, members] of releases) {
+    if (head) landed(p, members, head, members[0]!.landing!.base)
+    else landed(p, members)
+  }
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length) return
@@ -111,16 +121,21 @@ export async function land(p: Project) {
   const cars = inside.flatMap(riding)
   // One that rode with them was stopped or got new words: turnTick() takes it out first.
   if (cars.length !== inside.reduce((n, q) => n + ((fresh(q) ?? q).turn?.with?.length ?? 0), 0)) return
+  for (const q of inside) move(q, { landing: { tip: q.commit!, head: j.head, base: j.main } })
   const r = await git(p, `git merge-base --is-ancestor "\${COMMIT:?}" "origin/$MAIN" && exit 0
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
 base=$(git rev-parse "origin/$MAIN"); git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@base $base"; exit 0; }
-git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
-exit 9`, { COMMIT: j.head })
+git fetch -q origin
+git merge-base --is-ancestor "$COMMIT" "origin/$MAIN" && { echo "@base $base"; exit 0; }
+git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
+echo @refused; exit 9`, { COMMIT: j.head })
   if (!r.ready) { for (const q of inside) if (same(q)) wait(fresh(q), gitWait(r.err)); return }
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
   if (/^@moved$/m.test(r.out)) return
+  // A disconnected worker may have sent @ready before losing the push reply.
+  if (!r.ok && !/^@refused$/m.test(r.out)) throw new Error(`It could not be pushed: ${r.err}`)
   if (!r.ok) { for (const q of inside) if (same(q)) stuck(fresh(q)!, `It could not be pushed: ${r.err}`, "send"); return }
-  landed(p, [...inside, ...cars], j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1], j)
+  landed(p, [...inside, ...cars], j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1] ?? j.main, j)
 }
 
 /** The last test, on exactly the version that goes live. True when it passed. */

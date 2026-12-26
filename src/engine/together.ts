@@ -89,7 +89,11 @@ export const testing = new Set<string>()
 export const landWaits = new Map<string, number>()
 
 export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
-  const g = await git(p, JOIN_ALL, { LIST: group.map(q => `${q.n} ${q.commit}`).join("\n"), LEAD: String(group[0]!.n) })
+  const list = group.map(q => {
+    const pending = q.state === "pushing" && q.landing && q.landing.tip === q.commit ? q.landing : undefined
+    return `${q.n} ${q.commit}` + (pending ? ` ${pending.head} ${pending.base}` : "")
+  })
+  const g = await git(p, JOIN_ALL, { LIST: list.join("\n"), LEAD: String(group[0]!.n) })
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   // Kept with the quest while the test runs, so without the long lists of files.
