@@ -36,7 +36,13 @@ async function waitUntil(what: string, check: () => boolean | Promise<boolean>, 
 
 // --- Isolated environment setup via child re-exec so PATH/HOME/ICHOR_HOME are set before Bun starts ---
 
+const immediate = process.argv.includes("--immediate")
 if (!process.env.ICHOR_SKILLS_CHILD) {
+  const focused = runFixture(["--immediate"])
+  process.exit(immediate || focused !== 0 ? focused : runFixture([]))
+}
+
+function runFixture(args: string[]) {
   const root = mkdtempSync("/tmp/ichor-skills-test-")
   const hostHome = join(root, "host-home")
   const ichorHomeDir = join(root, "ichor")
@@ -207,7 +213,7 @@ exec bash -c "$cmd"
   chmodSync(sshBin, 0o755)
 
   try {
-    const child = Bun.spawnSync([process.execPath, import.meta.path], {
+    const child = Bun.spawnSync([process.execPath, import.meta.path, ...args], {
       env: {
         PATH: `${binDir}:${process.env.PATH!}`,
         HOME: hostHome,
@@ -220,7 +226,7 @@ exec bash -c "$cmd"
       stdout: "inherit",
       stderr: "inherit",
     })
-    process.exit(child.exitCode ?? 1)
+    return child.exitCode ?? 1
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -371,7 +377,7 @@ function makeSkillMd(name: string, desc: string, body = "Do the work.\n"): strin
 const loopAbort = new AbortController()
 let loopDone: Promise<void> | undefined
 
-try {
+suite: try {
   // 0. Static safety audit of src/skills.ts & DB file permissions.
   const skillsSrc = readFileSync(join(import.meta.dir, "../../src/skills.ts"), "utf8")
   need(!/\bnpx\b/.test(skillsSrc), "src/skills.ts must never invoke npx.")
@@ -469,6 +475,11 @@ try {
   store.save("settings", { id: "main", rent: { ...rentDefaults }, home: bareRepo })
   homeMod.onAddressChange()
   await homeMod.refresh()
+
+  if (immediate) {
+    await immediateDistribution()
+    break suite
+  }
 
   // Scenario 1: Waiting skill goes nowhere; bad skill is marked bad and never accepted; wrong hash refused.
   const lib0 = homeMod.library()
@@ -953,4 +964,185 @@ try {
   loopAbort.abort()
   if (loopDone) await loopDone.catch(() => {})
   a37Server.stop()
+}
+
+// Observe run() before it falls through to the real fixture transports. A gate can hold
+// an already-built install payload while another acceptance changes the desired bytes.
+async function immediateDistribution() {
+  const { byAgent } = await import("../../src/servers.ts")
+  const hosts = ["own-a", "own-b", "rented-awake"]
+  const skill = "show-finished-work"
+  const file = (id: string, name = skill) => join(serversRoot, id, ".agents/skills", name, "SKILL.md")
+  const matches = (id: string, bytes: string, name = skill) => {
+    try { return readFileSync(file(id, name)).equals(Buffer.from(bytes)) } catch { return false }
+  }
+  const calls: { id: string; at: number; install: boolean }[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let hold = false
+  byAgent.run = async (server, _script, env, input) => {
+    // homeGit uses the same transport to save pending revisions on an own server.
+    if (env.URL === bareRepo) return undefined
+    const install = input.endsWith("END\n")
+    calls.push({ id: server.id, at: performance.now(), install })
+    if (hold && server.id === "own-a" && install) await gate
+    return undefined
+  }
+
+  const write = (name: string, revision: string) => ({
+    op: "write" as const, path: `skills/${name}/SKILL.md`, text: makeSkillMd(name, `Revision ${revision}.`),
+  })
+  async function save(...ops: ReturnType<typeof write>[]) {
+    const result = await homeMod.save(ops, "Update skills", "the owner")
+    need(result.ok && result.pushed, "Fixture Git write failed")
+  }
+  function accept(name = skill, target: "own" | "rented" = "rented") {
+    const hash = skillsMod.text(name)!.hash
+    need(skillsMod.accept(name, hash, target).ok, `Accept ${name} ${hash}`)
+    return hash
+  }
+  async function scanned(hash: string, ids = hosts, name = skill) {
+    await waitUntil(`full scan of ${hash}`, () => {
+      const row = skillsMod.view().skills.find(s => s.name === name)!
+      return ids.every(id => row.on.some(o => o.server === id && o.ours && o.hash === hash))
+    }, 15_000, 20)
+  }
+
+  let stop: AbortController
+  let running: Promise<void> | undefined
+  async function start(tickMs: number) {
+    Object.assign(skillsMod.skillsTiming, { tickMs, quickMs: 600_000, fullMs: 600_000 })
+    stop = new AbortController()
+    const before = new Map(skillsMod.view().servers.map(s => [s.id, s.at]))
+    await Bun.sleep(2)
+    const phase = performance.now()
+    running = skillsMod.skillsLoop(stop.signal)
+    await waitUntil("startup scan on every eligible host", () => {
+      const servers = skillsMod.view().servers
+      return hosts.every(id => servers.some(s => s.id === id && s.online && s.at !== before.get(id)))
+    }, 10_000, 10)
+    return phase
+  }
+  async function abort() {
+    stop.abort()
+    await running
+  }
+
+  try {
+    // Warm the homes once so all three measurements replace an existing installation.
+    const initial = accept()
+    await start(300_000)
+    await scanned(initial)
+    await abort()
+
+    const tick = 5000
+    const samples: { revision: number; id: string; dispatchMs: number; installedMs: number }[] = []
+    for (const revision of [1, 2, 3]) {
+      const op = write(skill, String(revision))
+      await save(op)
+      // Restart at a known tick boundary with the pending change already visible.
+      const phase = await start(tick)
+      await Bun.sleep(Math.max(0, 1000 - (performance.now() - phase)))
+      calls.length = 0
+      const hash = skillsMod.text(skill)!.hash
+      const accepted = performance.now()
+      need(skillsMod.accept(skill, hash, "rented").ok, `Accept revision ${revision}`)
+      await Promise.all(hosts.map(async id => {
+        await waitUntil(`revision ${revision} on ${id}`, () => matches(id, op.text), 20_000, 10)
+        const installedMs = Math.round(performance.now() - accepted)
+        const first = calls.find(c => c.id === id)!
+        samples.push({ revision, id, dispatchMs: Math.round(first.at - accepted), installedMs })
+      }))
+      await scanned(hash)
+      await abort()
+    }
+    const medians = hosts.map(id => {
+      const rows = samples.filter(s => s.id === id)
+      const median = (key: "dispatchMs" | "installedMs") => rows.map(r => r[key]).sort((a, b) => a - b)[1]!
+      return { id, dispatchMs: median("dispatchMs"), installedMs: median("installedMs") }
+    })
+    console.log("Acceptance to first dispatch and exact installed bytes (ms)", JSON.stringify(samples))
+    console.log("Medians by server (ms)", JSON.stringify(medians))
+    need(samples.every(s => s.dispatchMs < tick / 2), "Acceptance waited for the next periodic tick")
+
+    // No further periodic work can occur within these deadlines.
+    await start(300_000)
+    calls.length = 0
+    const previous = write(skill, "3")
+    need(!skillsMod.accept(skill, skillsMod.text(skill)!.hash).ok, "Duplicate accepted")
+    const pending = write("pending-only", "pending")
+    const next = write(skill, "held")
+    await save(pending, next)
+    need(!skillsMod.accept("pending-only", "0".repeat(64)).ok, "Wrong hash accepted")
+    need(!skillsMod.ownerSaved({ [next.path]: previous.text }).length, "Mismatched save accepted")
+    await Bun.sleep(250)
+    need(!calls.length && hosts.every(id => matches(id, previous.text)), "Rejected or pending change triggered work")
+
+    hold = true
+    accept()
+    await waitUntil("held install and independent delivery", () =>
+      calls.some(c => c.id === "own-a" && c.install) && matches("own-b", next.text) && matches("rented-awake", next.text),
+      10_000, 20)
+    const intermediate = write(skill, "intermediate")
+    await save(intermediate)
+    accept()
+    const latest = write(skill, "newest")
+    await save(latest)
+    const newest = accept()
+    await scanned(newest, ["own-b", "rented-awake"])
+    need(matches("own-a", previous.text), "Concurrent write bypassed the held install")
+    need(calls.filter(c => c.id === "own-a").length === 2, "Parallel calls on held server")
+    hold = false
+    release()
+    await scanned(newest)
+    need(hosts.every(id => matches(id, latest.text)), "Follow-up missed the newest bytes")
+    need(calls.filter(c => c.id === "own-a" && c.install).length === 2, "Expected one follow-up install")
+
+    const local = makeSkillMd(skill, "Local edit.")
+    writeFileSync(file("own-b"), local)
+    const own = write(skill, "own")
+    const extra = write("owner-extra", "batch")
+    await save(own, extra)
+    need(skillsMod.ownerSaved([own, extra]).length === 2, "Owner batch refused")
+    await waitUntil("owner batch and own-only targeting", () =>
+      matches("own-a", own.text) && matches("rented-awake", own.text) &&
+      matches("own-a", extra.text, "owner-extra") && matches("own-b", extra.text, "owner-extra"), 10_000, 20)
+    need(!existsSync(file("rented-awake", "owner-extra")), "Own-only batch skill on rental")
+    need(skillsMod.where(skill, "own").ok, "Narrowing target failed")
+    await waitUntil("remove former rented target", () => !existsSync(file("rented-awake")), 10_000, 20)
+
+    const name = "from-server"
+    const source = makeSkillMd(name, "Foreign source.")
+    mkdirSync(join(ownAHome, ".agents/skills", name), { recursive: true })
+    writeFileSync(file("own-a", name), source)
+    const sourceHash = skillsMod.skillHash([{ path: "SKILL.md", data: Buffer.from(source) }])
+    const taken = await skillsMod.take(name, "own-a", sourceHash)
+    need(taken.ok, `Taking server skill failed: ${JSON.stringify(taken)}`)
+    await waitUntil("taken bytes installed on peer", () => matches("own-b", source, name), 10_000, 20)
+    const update = write(name, "replacement")
+    await save(update)
+    const replacement = accept(name, "own")
+    await scanned(replacement, ["own-b"], name)
+    need(matches("own-b", update.text, name), "New bytes missing on managed peer")
+
+    // The wake has scheduled a serialized bring, but its callback has not run yet.
+    const last = write("owner-extra", "queued")
+    await save(last)
+    calls.length = 0
+    const queued = accept("owner-extra", "own")
+    await Promise.resolve()
+    store.show("server", { ...store.get("server", "own-b")!, on: false })
+    await scanned(queued, ["own-a"], "owner-extra")
+    need(!calls.some(c => c.id === "own-b") && matches("own-b", extra.text, "owner-extra"), "Called disabled server")
+    need(matches("own-a", source, name), "Foreign source overwritten")
+    need(matches("own-b", local), "Local edits overwritten")
+    need(!existsSync(file("rented-awake", name)), "Taken skill reached rental")
+    need(hosts.every(id => !existsSync(file(id, "pending-only"))), "Pending Git bytes distributed")
+    need(!rentedCalls.includes("inst-asleep") && !existsSync(file("rented-asleep")), "Sleeping rental contacted")
+    console.log("Immediate distribution passed with polling held back, 0 sleeping rental calls")
+  } finally {
+    release()
+    if (running) await abort()
+    byAgent.run = undefined
+  }
 }
