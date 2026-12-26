@@ -642,7 +642,7 @@ export function buildChatStream(opts: {
             const qn = qForMsg.questions?.find(x => x.id === m.question)
             return !!qn && qn.state === "open" && (!qn.hold || qn.hold <= Date.now())
           })()
-        : unansweredAskIds.has(m.id) || (focus === m.id && m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!opts.mine?.has(m.to) : !guest))
+        : unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
       const follows =
         !needsAnswer &&
         !m.asks &&

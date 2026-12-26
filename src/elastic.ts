@@ -16,7 +16,7 @@ import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
 import * as net from "./rent-net.ts"
-import { npmTools } from "./rent-image.ts"
+import { imageTick, npmTools, readTools, template, testScript } from "./rent-image.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -342,12 +342,13 @@ if ! have; then
     : > ~/.ichor/installing
     case "$g" in "$HOME"/?*) rm -rf "$g/lib/node_modules"; mkdir -p "$g/lib";; esac
     [ $n = 1 ] || rm -rf ~/.npm/_cacache
-    if npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun ${npmTools(BUN_VERSION)} >~/.ichor/npm.log 2>&1; then rm ~/.ichor/installing; have && break; fi
+    if npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,@opencode/cli,bun ${npmTools(BUN_VERSION)} >~/.ichor/npm.log 2>&1; then rm ~/.ichor/installing; have && break; fi
     echo "@try $n"; grep -E '^npm (error|ERR!)' ~/.ichor/npm.log | grep -v 'complete log' | head -12
     sleep $((n * 2))
   done
   have || { echo "@tools" >&2; exit 4; }
 fi
+[ ! -d /opt/mergiraf ] || { mkdir -p ~/ichor/bin; ln -sfn /opt/mergiraf ~/ichor/bin/mergiraf; }
 # The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
 b=$(readlink -f "$(command -v bun)"); [ "\${b##*/}" = bun ] || { mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx; }
 printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
@@ -423,8 +424,9 @@ async function setup(instance: string) {
 
 /** The same browser as on our servers, and the same fonts: pages are measured to the pixel. This version of Playwright brings build 1243. */
 const PLAYWRIGHT = "playwright@1.63.0", BUILD = "1243"
-const SHELL = `ls -d ~/.cache/ms-playwright/chromium_headless_shell-${BUILD}/chrome*/*headless?shell 2>/dev/null | tail -1`
-const FONTS = `mkdir -p ~/.config/fontconfig ~/.local/share/fonts && cp -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ~/.local/share/fonts/ || exit 1
+const SHELL = `ls -d "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium_headless_shell-${BUILD}/chrome*/*headless?shell 2>/dev/null | tail -1`
+const FONTS = `[ ! -d /opt/fonts ] || exit 0
+mkdir -p ~/.config/fontconfig ~/.local/share/fonts && cp -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ~/.local/share/fonts/ || exit 1
 echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><selectfont><rejectfont><glob>/usr/share/fonts/*</glob></rejectfont></selectfont></fontconfig>' > ~/.config/fontconfig/fonts.conf
 fc-cache -f >/dev/null 2>&1; [ "$(fc-match -f '%{file}' monospace)" = "$HOME/.local/share/fonts/DejaVuSans.ttf" ]`
 /** What tests need beside bun: a browser. Without it the machine is no workshop, because tests would fail there for nothing. */
@@ -450,7 +452,8 @@ function fitOut(id: string) {
 }
 
 async function started(key: a37.KeyId, instance: string) {
-  for (const end = Date.now() + 180_000; Date.now() < end; await Bun.sleep(2_000)) {
+  // Mostly it is there after a second. A computer that has not had the image yet fetches it first, for up to three minutes.
+  for (const at = Date.now(); Date.now() - at < 300_000; await Bun.sleep(Date.now() - at < 10_000 ? 400 : 2_000)) {
     const found = (await a37.list(key)).find(i => i.id === instance)
     if (found?.status === "running") return
     if (!found || found.status === "failed") break
@@ -476,7 +479,7 @@ async function make(l: Lane, p: Project, opts: Timing) {
   save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, ...(more && { more }), ...(k && { key: k }) } })
   let instance = ""
   try {
-    const made = await a37.create(k, { template: "agent37-base", name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: p.id, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
+    const made = await a37.create(k, { template: template(k), name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: p.id, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
     instance = made.id
     mine.set(instance, p.id)
     change(id, {}, { instance, size: real(made) ?? want })
@@ -497,6 +500,37 @@ async function make(l: Lane, p: Project, opts: Timing) {
     else if (e instanceof a37.Refused) remove("server", id)
     throw e
   }
+}
+
+/** Its machines belong to no workspace, and no work goes there. */
+const TRIAL = "image"
+/** A machine from this image does everything once, and is given back. */
+async function tryImage(k: a37.KeyId, from: string) {
+  const l = lane(TRIAL)
+  if (l.busy || halted) throw new Error("another one is being tested.")
+  const lacking = missing(), wallet = account(k).wallet = await a37.billing(k), no = checkBarred(TRIAL, k, undefined, wallet)
+  if (lacking || no) throw new Error(lacking ?? no!.why)
+  const id = `a37-${crypto.randomUUID().slice(0, 6)}`, want: Size = MORE
+  let instance = "", out = ""
+  l.steps++
+  const work = (async () => {
+    save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: TRIAL, size: want, ...(k && { key: k }) } })
+    try {
+      instance = (await a37.create(k, { template: from, name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: TRIAL, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)).id
+      mine.set(instance, TRIAL)
+      change(id, {}, { instance })
+      await started(k, instance)
+      await setup(instance)
+      const r = await a37.exec(instance, testScript(), {}, "", 240_000)
+      out = r.out
+    } finally {
+      if (instance) { relay.revoke(instance); await a37.remove(k, instance) }
+      remove("server", id)
+    }
+  })()
+  l.busy = work.catch(() => {}).finally(() => { l.busy = undefined; l.steps++ })
+  await work
+  return readTools(out)
 }
 
 async function wake(l: Lane, s: Machine, opts: Timing) {
@@ -772,6 +806,7 @@ function tick(opts: Timing) {
     const a = account(k)
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
+  if (!halted && !missing() && all("project").some(p => !p.archived && rentOf(p.id).on)) imageTick(now, keyIds(), tryImage)
   net.look(now, machines().filter(s => s.rented.state === "awake"))
   const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
   for (const id of laneIds()) {
