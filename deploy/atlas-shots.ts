@@ -1896,7 +1896,7 @@ async function run(): Promise<number> {
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`)
       await p.tapAt(godBtn.x, godBtn.y)
-      await p.waitFor(`location.hash === "#w/${pid}/chat" && document.querySelector(".chatpane")`, "1-tap chat")
+      await p.waitFor(`location.pathname === "/compass/chat" && document.querySelector(".chatpane")`, "1-tap chat")
       await p.settle()
       const draftInChat = await p.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
 
@@ -1913,7 +1913,7 @@ async function run(): Promise<number> {
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`)
       await p.tapAt(mapBtn.x, mapBtn.y)
-      await p.waitFor(`location.hash === "#w/${pid}" && document.querySelector("main.atlas .atlas-svg")`, "1-tap back to map")
+      await p.waitFor(`location.pathname === "/compass" && document.querySelector("main.atlas .atlas-svg")`, "1-tap back to map")
       await p.settle()
       const draftBackOnMap = await p.eval<string>(`document.querySelector(".atlas .write textarea")?.value ?? ""`)
 
@@ -1932,7 +1932,7 @@ async function run(): Promise<number> {
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`)
       await p.tapAt(listBtn.x, listBtn.y)
-      await p.waitFor(`location.hash === "#w/${pid}/board" && document.querySelector("aside .board-quests")`, "board list")
+      await p.waitFor(`location.pathname === "/compass/board" && document.querySelector("aside .board-quests")`, "board list")
       await p.settle()
 
       // #w/ID/board/QUEST
@@ -1950,12 +1950,12 @@ async function run(): Promise<number> {
       })()`)
       await p.waitFor(`document.querySelector('.atlas-sheet[data-open="true"] .atlas-sheet-open')`, "sheet open for quest")
       await p.eval(`document.querySelector('.atlas-sheet[data-open="true"] .atlas-sheet-open').click()`)
-      await p.waitFor(`location.hash === "#w/${pid}/quest/${qid}" && document.querySelector('main.questpage[data-quest="${qid}"]')`, "quest page opened")
+      await p.waitFor(`/^\\/compass\\/\\d+/.test(location.pathname) && document.querySelector('main.questpage[data-quest="${qid}"]')`, "quest page opened")
       await p.settle()
 
       // Back button returns to the map (#w/ID)
       await p.eval(`document.querySelector("main.questpage .qp-back").click()`)
-      await p.waitFor(`location.hash === "#w/${pid}" && document.querySelector("main.atlas .atlas-svg")`, "back from quest page to map")
+      await p.waitFor(`location.pathname === "/compass" && document.querySelector("main.atlas .atlas-svg")`, "back from quest page to map")
       await p.settle()
 
       const ok = draftInChat === draft && draftAfterReload === draft && draftBackOnMap === draft

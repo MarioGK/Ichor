@@ -935,7 +935,7 @@ try {
   await evalPage(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`)
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-  await waitFor(`location.hash === "" || location.hash === "#"`, "Escape leaves #skills")
+  await waitFor(`location.pathname === "/"`, "Escape leaves #skills")
 
   // 4c. Servers page: 6 combinations + interactive add-server one-line flow + clipboard fallback + auto-joined + revoke + Who joined.
   await evalPage(`location.hash = "#servers"`)

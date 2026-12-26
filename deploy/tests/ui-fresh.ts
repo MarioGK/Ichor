@@ -449,9 +449,9 @@ try {
     await evalPage(`location.hash = "#w/lantern"`)
     await waitFor(`document.querySelector(".rail .mn-add")`, "rail add workspace button")
     await evalPage(`document.querySelector(".rail .mn-add").click()`)
-    await waitFor(`Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.activeElement === document.querySelector(".gk-sheet[role=dialog] input[role=combobox]") && location.hash === "#w/lantern"`, "Add workspace sheet open and focused with unchanged hash")
+    await waitFor(`Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.activeElement === document.querySelector(".gk-sheet[role=dialog] input[role=combobox]") && location.pathname === "/lantern"`, "Add workspace sheet open and focused with unchanged hash")
     await pressEscape()
-    await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.hash === "#w/lantern"`, "Add workspace sheet closed on Escape")
+    await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.pathname === "/lantern"`, "Add workspace sheet closed on Escape")
     // Desktop Settings should NOT show a phone-only "< Back to the menu" button
     await evalPage(`location.hash = "#settings"`)
     await waitFor(`document.querySelector(".st-main")`, "desktop device settings")
@@ -472,8 +472,8 @@ try {
     await evalPage(`[...document.querySelectorAll("form button")].find(b => b.textContent?.trim() === "Cancel")?.focus()`)
     await pressEscape()
     await Bun.sleep(100)
-    const afterSrvEsc = await evalPage<{ hash: string; formOpen: boolean }>(`({ hash: location.hash, formOpen: Boolean(document.querySelector('form input[name="id"]')) })`)
-    need(!afterSrvEsc.formOpen && afterSrvEsc.hash === "#servers", `Escape in Add Server form should close form and stay on #servers, got ${JSON.stringify(afterSrvEsc)}`)
+    const afterSrvEsc = await evalPage<{ hash: string; formOpen: boolean }>(`({ hash: location.pathname, formOpen: Boolean(document.querySelector('form input[name="id"]')) })`)
+    need(!afterSrvEsc.formOpen && afterSrvEsc.hash === "/servers", `Escape in Add Server form should close form and stay on #servers, got ${JSON.stringify(afterSrvEsc)}`)
 
   }
 
