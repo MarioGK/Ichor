@@ -406,10 +406,10 @@ export function startFakeQuota(opts?: {
         sessionVersion += 1
         activeSession = `${FAKE_SECRETS.sessionCookieVal}_v${sessionVersion}`
         const headers = { "set-cookie": `quota_session=${activeSession}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000` }
-        return form ? new Response(null, { status: 303, headers: { ...headers, location: "/" } }) : Response.json({ ok: true }, { headers })
+        return form ? new Response(null, { status: 303, headers: { "x-frame-options": "DENY", ...headers, location: "/" } }) : Response.json({ ok: true }, { headers })
       }
-      if (path === "/login") return isAuthed(r) ? new Response(null, { status: 303, headers: { location: "/" } }) : html("login")
-      if (path === "/") return isAuthed(r) ? html("quota") : new Response(null, { status: 303, headers: { location: "/login" } })
+      if (path === "/login") return isAuthed(r) ? new Response(null, { status: 303, headers: { "x-frame-options": "DENY", location: "/" } }) : html("login")
+      if (path === "/") return isAuthed(r) ? html("quota") : new Response(null, { status: 303, headers: { "x-frame-options": "DENY", location: "/login" } })
       if (opts?.dir && path.startsWith("/quota-assets/")) return new Response(Bun.file(join(opts.dir, "quota-assets", path.slice(14).replace(/[^\w.-]/g, ""))))
 
       if (!isAuthed(r)) {
