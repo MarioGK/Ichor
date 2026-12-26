@@ -41,7 +41,10 @@ for (const path of initial) {
 }
 if (![...direct].some(path => path.endsWith(".js"))) throw new Error("Missing first-page script")
 
-const markers = [".gb-row-top", ".gb-win-body", ".gq-folded-strip", ".gq-dev-block"]
+const markers = [
+  ".gb-row-top", ".gb-win-body", ".gq-folded-strip", ".gq-dev-block",
+  ".gh-roster-archived", ".gt-relic-art", ".ag-head-inner", ".sched-head-left", ".sv-mhead-left",
+]
 const deferred = new Set<string>()
 let initialCss = ""
 for (const [path, file] of files) {
@@ -58,8 +61,11 @@ for (const [path, file] of files) {
 for (const marker of markers) {
   if (!deferred.has(marker)) throw new Error(`Missing deferred style ${marker}`)
 }
-for (const marker of [".gb-row-flash", "@keyframes gbFlash", "@keyframes gbLiveIgnite", ".report-short", ".report-fold"]) {
+for (const marker of [
+  ".gb-row-flash", "@keyframes gbFlash", "@keyframes gbLiveIgnite", ".report-short", ".report-fold",
+  ".gh-being-art", ".gt-title", ".md-diff-toggle",
+]) {
   if (!initialCss.includes(marker)) throw new Error(`Missing shared first-page style ${marker}`)
 }
-console.log(`Deferred board and quest styles: ${markers.join(", ")}`)
+console.log(`Deferred page styles: ${markers.join(", ")}`)
 if (!(raw < rawLimit && gzip < gzipLimit)) throw new Error("No first-page budget headroom")

@@ -22,7 +22,7 @@ import {
 import { order, useLive } from "./live.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
-import "./schedules.css"
+import schedulesCss from "./schedules.css" with { type: "text" }
 
 type BuiltinMeta = {
   id: ScheduleId
@@ -139,6 +139,7 @@ export function SchedulesPage() {
 
   return (
     <div className="sched-page" data-page-root="schedules">
+      <style>{schedulesCss}</style>
       <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
 
       <header className="sched-head">
