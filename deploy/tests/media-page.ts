@@ -1045,6 +1045,12 @@ async function main() {
     await setDraft(page, "Please also tighten the header spacing.")
 
     await page.eval(`location.hash = "#w/proj-1/quest/q-12"`)
+    await page.waitFor(`!!document.querySelector(".jf-victory-hero .gq-fold-head")`, { timeout: 10_000, label: "Quest 12 verification details fold visible" })
+    const q12FoldOpen = await page.eval<boolean>(`Boolean(document.querySelector(".jf-victory-hero .gq-fold")?.open)`)
+    if (!q12FoldOpen) {
+      await clickCenter(page, ".jf-victory-hero .gq-fold-head", { touch: true })
+      await page.waitFor(`Boolean(document.querySelector(".jf-victory-hero .gq-fold")?.open)`, { timeout: 5_000, label: "Quest 12 verification details opened" })
+    }
     await page.waitFor(`!!document.querySelector(".jf-shot-btn")`, { timeout: 10_000, label: "Quest 12 proof shot visible" })
     need((await page.eval<number>(`document.querySelectorAll(".shot-dialog, .jf-lightbox").length`)) === 0, "Old .shot-dialog still present")
 

@@ -417,7 +417,12 @@ const mixed = drawCard(mkQ({ parts: [
 need(mixed.includes("<input") && mixed.includes("<textarea"), "Multipart free text missing")
 eq(mixed.split(warning).length - 1, 2, "Each multipart field needs its own warning")
 const css = readFileSync(join(REPO, "src/web/game/question.css"), "utf8")
-need(/\.gask-quest\s*\{[^}]*min-height:\s*44px/.test(css), "The full quest anchor must be at least 44px high")
+const tokensCss = readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8")
+const tapPx = Number(tokensCss.match(/--tap:\s*(\d+(?:\.\d+)?)px/)?.[1] ?? 0)
+const gaskQuestRule = css.match(/\.gask-quest\s*\{([^}]*)\}/)?.[1] ?? ""
+const gaskQuestMinH = gaskQuestRule.match(/min-height:\s*([^;]+)/)?.[1]?.trim() ?? ""
+const gaskQuestPx = gaskQuestMinH === "var(--tap)" ? tapPx : Number(gaskQuestMinH.match(/^(\d+(?:\.\d+)?)px$/)?.[1] ?? 0)
+need(gaskQuestPx >= 44, `The full quest anchor must be at least 44px high (got ${gaskQuestMinH || "unset"}, --tap=${tapPx}px)`)
 
 // 1h. Unread
 {
