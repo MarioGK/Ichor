@@ -7,7 +7,8 @@ import type { Trial, Turn } from "../trial.ts"
 const MIN = 60_000
 type Ctx = Parameters<Parameters<Trial["scenario"]>[1]>[0]
 
-export default async ({ scenario, need, json, byRole, passCheck, finishFakeThread }: Trial) => {
+export default async ({ scenario, need: must, json, byRole, passCheck, finishFakeThread }: Trial) => {
+  const need: Trial["need"] = must
   const plan = json({ summary: "One.", hard: 1, tests: ["ok"], ask: false, tasks: [{ n: 1, title: "Write it", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "grep -q right a.txt", before: true }], files: ["a.txt"], after: [] }] })
   const passed = json({ passed: true, evidence: ["ok"], problems: [] })
   const held = { status: "running" as const, text: "" }
