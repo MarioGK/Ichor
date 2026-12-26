@@ -351,6 +351,15 @@ const badHomeCmds = [
   "env '--ignore-environment' bun x",
   "env -u 'FOO' '-' bun x",
   "env -C '/tmp/a b' '-i' printenv HOME",
+  "env --split-string='HOME=/tmp' printenv HOME",
+  'env --split-string="HOME=/tmp" printenv HOME',
+  "env --split-string=HOME=/tmp printenv HOME",
+  "env -S'HOME=/tmp' printenv HOME",
+  'env -S"HOME=/tmp" printenv HOME',
+  "env -SHOME=/tmp printenv HOME",
+  "env -S'-i' printenv HOME",
+  "env --split-string='-i' printenv HOME",
+  "env -S'-' bun x",
   `bash -c "unset 'HOME'; printenv HOME"`,
   `bash -c 'env "-i" printenv HOME'`,
 ]
@@ -415,6 +424,8 @@ for (const sep of [" && ", " || ", "; ", " | ", "\n"]) {
         `env ${dash} bun x`,
         `env ${ignore} bun x`,
         `unset ${home}`,
+        `env --split-string=${quote}HOME=/tmp${quote} printenv HOME`,
+        `env -S${quote}HOME=/tmp${quote} printenv HOME`,
       ]) {
         badHomeCmds.push(search + sep + other, other + sep + search)
       }
@@ -437,6 +448,12 @@ const okHomeCmds = [
   "unset ICHOR_HOME && bun test",
   "env -u ICHOR_HOME bun test",
   "env ICHOR_HOME=/tmp/x bun test",
+  "env --split-string='ICHOR_HOME=/tmp' printenv HOME",
+  "env --split-string=ICHOR_HOME=/tmp printenv HOME",
+  "env -S'ICHOR_HOME=/tmp' printenv HOME",
+  "env -SICHOR_HOME=/tmp printenv HOME",
+  "grep -q 'HOME' src/proving.ts && env --split-string='ICHOR_HOME=/tmp' bun test",
+  "grep -q 'HOME' src/proving.ts && env -S'ICHOR_HOME=/tmp' bun test",
   "env CI=1 bun test -i",
   "env CI=1 grep -u foo bar",
   "env CI=1 cat -",
