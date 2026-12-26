@@ -6,7 +6,8 @@ import * as settleMod from "../../src/settle.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
-  const { scenario, need, json, byRole, passCheck, finishFakeThread } = t
+  const need: Trial["need"] = t.need
+  const { scenario, json, byRole, passCheck, finishFakeThread } = t
   const { root, t3Home, defaultModels, readFakeThread } = t.rig
 
   await scenario("god settles: restart during the hold and restart after hold expires", async c => {

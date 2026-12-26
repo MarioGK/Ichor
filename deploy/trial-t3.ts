@@ -81,7 +81,7 @@ export function byRole(map: RoleMap): Agent {
 }
 
 export const FAKE_T3 = `import { Database } from "bun:sqlite"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`, sessionsDir = \`\${home}/sessions\`
 const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, refuseCfgFile = \`\${home}/refuse-configure.json\`, limitsFile = \`\${home}/limits.json\`, dropSendFile = \`\${home}/drop-after-send.json\`, askSendFile = \`\${home}/ask-on-send.json\`
@@ -117,10 +117,10 @@ const bgTasks = (v: unknown) => Array.isArray(v)
     ? Array.from({ length: Math.floor(v) }, (_, i) => ({ id: "bg-" + (i + 1) }))
     : []
 
-async function askAgent(payload: Record<string, unknown>) {
+async function askAgent(payload: Record<string, unknown>, onFail?: () => void) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
   const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
-  if (!r.ok) { console.error(await r.text()); process.exit(1) }
+  if (!r.ok) { onFail?.(); console.error(await r.text()); process.exit(1) }
   return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; pendingRequests?: unknown[]; pendingQuestionCount?: number }
 }
 
@@ -128,7 +128,7 @@ const [cmd, sub] = args
 if (cmd === "project" && sub === "add") {
   const dir = args[2]!, title = flag("--title") ?? ""
   const list = readProjects()
-  if (list.some(p => p.dir === dir)) { console.error("ProjectAlreadyExists"); process.exit(1) }
+  if (list.some(p => p.dir === dir)) { console.error("ERROR  An active project already exists for '" + dir + "'."); process.exit(1) }
   const id = \`proj-\${crypto.randomUUID().slice(0, 8)}\`
   list.push({ id, dir, title })
   atomicWrite(projectsFile, list)
@@ -300,7 +300,7 @@ if (cmd === "thread" && sub === "start") {
   const threadId = \`thr-\${crypto.randomUUID().slice(0, 12)}\`
   const worktree = \`\${worktreesDir}/\${threadId}\`
   const wtScript = \`set -e
-exec 9>"$DIR.wt.lock"; flock -w 60 9
+exec 9>"$DIR.lock"; flock -w 150 9
 old=$(git -C "$DIR" worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '$1=="worktree"{w=$2} $1=="branch" && $2==b{print w; exit}')
 [ -z "$old" ] || git -C "$old" checkout -q --detach 2>/dev/null || true
 git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
@@ -316,7 +316,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
     messages: [{ role: "user", runId: \`run-\${threadId}:ordinal:1\`, text: message }],
   }
   atomicWrite(threadPath(threadId), doc)
-  const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 })
+  const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 }, () => { rmSync(threadPath(threadId), { force: true }) })
   const qIds = Array.isArray(reply.pendingQuestionRequestIds) ? reply.pendingQuestionRequestIds : null
   const pendingCount = reply.pendingRequestCount ?? (qIds ? qIds.length : 0)
   doc.pendingRequestCount = pendingCount

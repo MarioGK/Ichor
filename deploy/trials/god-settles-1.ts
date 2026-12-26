@@ -12,8 +12,9 @@ import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
+  const need: Trial["need"] = t.need
   const rig = t.rig
-  const { scenario, need, json, byRole, passCheck, finishFakeThread } = t
+  const { scenario, json, byRole, passCheck, finishFakeThread } = t
   const { syncServerLoads, setHomeUrl, readFakeThread, makeBareRepo } = t.rig
 
   await scenario("god settles: true quotes from quest words, folder instructions, and memory, ignoring extra quest and memory", async c => {

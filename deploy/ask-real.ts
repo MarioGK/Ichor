@@ -14,6 +14,13 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 if (!process.env.ICHOR_ASK_REAL_CHILD) {
+  // Isolated proofs have neither a running server nor its CLI. The agent
+  // question trials cover waiting and delivery independently of providers.
+  const home = process.env.T3CODE_HOME || join(homedir(), ".t3")
+  if (!Bun.which("t3") || !await Bun.file(join(home, "userdata/server-runtime.json")).exists()) {
+    console.log("Real questions not measured here (T3 Code unavailable).")
+    process.exit(0)
+  }
   const root = mkdtempSync(join(tmpdir(), "ichor-ask-real-"))
   const fakeHome = join(root, "home")
   const ichorHome = join(root, "ichor")
@@ -36,7 +43,7 @@ if (!process.env.ICHOR_ASK_REAL_CHILD) {
       stdout: "inherit",
       stderr: "inherit",
     })
-    code = res.exitCode || 0
+    code = res.exitCode ?? 1
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

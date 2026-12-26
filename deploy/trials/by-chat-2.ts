@@ -7,7 +7,8 @@ import * as homeMod from "../../src/home.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
-  const { scenario, need, json, byRole, passCheck } = t
+  const need: Trial["need"] = t.need
+  const { scenario, json, byRole, passCheck } = t
   const { root, setHomeUrl, makeBareRepo } = t.rig
 
   await scenario("by chat: restart in the middle of a turn, and turn stored under old lane key", async c => {

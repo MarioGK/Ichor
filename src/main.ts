@@ -38,6 +38,7 @@ import { hearOwn } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
 import { act, byHand, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
+import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import { ensureDefaults, schedules } from "./schedules.ts"
@@ -264,7 +265,7 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       if (existing) return Response.json(existing)
       const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
-      const cites = shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
+      const cites = await shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
       if (!words && !cites?.length) no("Say something.")
       return Response.json(wish(to, { id: mid, text: words, re, cites }))
     }
@@ -321,7 +322,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   }
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
-  if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
+  if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
   const peer = s.requestIP(r)?.address ?? ""
   const ip = caller(r, peer)
@@ -467,6 +468,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me) return wrong(401, "Sign in first.")
     return agentsRoute(r, url, me)
   }
+  if (path === "/report" && r.method === "POST") return readReport(r, ours(r))
   if (first === "changes") {
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")

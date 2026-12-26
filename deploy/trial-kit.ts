@@ -25,11 +25,20 @@ need(new TextDecoder().decode(shellCheck.stdout) === `${root}|${t3Home}`, `Child
 // Git identity inside the temporary HOME only.
 writeFileSync(`${root}/.gitconfig`, "[user]\n\tname = Ichor Trial\n\temail = trial@localhost\n[init]\n\tdefaultBranch = main\n")
 
+export const GIT_LOCK = /unable to create .*\.lock|could not lock|cannot lock ref|index\.lock|packed-refs\.lock|config\.lock/i
+
 export function gitCmd(args: string[], cwd?: string): string {
-  const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
-  const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${(err || out).trim()}`)
-  return out
+  for (let n = 0; ; n++) {
+    const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
+    const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
+    if (r.exitCode === 0) return out
+    const msg = (err || out).trim()
+    if (n < 8 && GIT_LOCK.test(msg)) {
+      Bun.sleepSync(50 * (n + 1))
+      continue
+    }
+    throw new Error(`git ${args.join(" ")} failed: ${msg}`)
+  }
 }
 
 export const versionDir = `${t3Home}/runtime/versions/trial`
@@ -220,7 +229,7 @@ export const agentServer = Bun.serve({
         ship(msg = `Work on ${body.branch}`) {
           gitCmd(["add", "-A"], body.worktree)
           gitCmd(["commit", "-q", "-m", msg], body.worktree)
-          gitCmd(["push", "-q", "-u", "origin", `HEAD:${body.branch}`], body.worktree)
+          gitCmd(["push", "-q", "origin", `HEAD:${body.branch}`], body.worktree)
           return gitCmd(["rev-parse", "HEAD"], body.worktree).trim()
         },
       }
@@ -497,6 +506,7 @@ export const PATIENCE = Number(process.env.ICHOR_TRIAL_PATIENCE) || 180_000
 
 export async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
   for (const end = Date.now() + (process.env.ICHOR_TRIAL_PATIENCE ? PATIENCE : Math.max(ms, PATIENCE)); Date.now() < end;) {
+    if (customLoadOf) syncServerLoads()
     quests.tick()
     const v = pred()
     if (v) return v as NonNullable<T>
@@ -570,6 +580,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
     if (s && s.ssh !== null) store.save("server", { ...s, ssh: null })
   }
   customLoad = undefined
+  customLoadOf = undefined
   syncServerLoads()
   const ctx: ScenarioContext = {
     project(overrides = {}, seedFiles) {
@@ -617,6 +628,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
     serverCapabilities = {}
     if (existsSync(limitsDataFile)) rmSync(limitsDataFile, { force: true })
     customLoad = undefined
+    customLoadOf = undefined
     for (const id of SERVERS) {
       const s = store.get("server", id)
       if (s) {

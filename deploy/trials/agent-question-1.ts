@@ -12,7 +12,8 @@ import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
-  const { scenario, need, json, byRole, passCheck } = t
+  const need: Trial["need"] = t.need
+  const { scenario, json, byRole, passCheck } = t
   const { root, readFakeThread, assertPartsAddUp } = t.rig
 
   await scenario("agent questions of Leader, builder and Judge leave tries unchanged and deliver", async c => {

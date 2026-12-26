@@ -183,7 +183,7 @@ const VERB_MATCHERS: { verb: MoveVerb; re: RegExp; label: string; asksFirst?: bo
   { verb: "go", re: /^(?:go|approve|start)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Go", allowed: q => q.state === "asking" },
   { verb: "push", re: /^(?:push|ship|live)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Push live", allowed: q => q.state === "push?" },
   { verb: "again", re: /^(?:retry|again|try again)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Try again", allowed: q => q.state === "stuck" },
-  { verb: "anyway", re: /^(?:anyway|start anyway)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Start anyway", allowed: q => q.state === "working" && !q.anyway && !!q.behind?.length },
+  { verb: "anyway", re: /^(?:anyway|start anyway)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Open details for", allowed: q => q.state === "working" && !q.anyway && !!q.behind?.length },
   { verb: "stop", re: /^(?:stop|cancel|abort)\s+(?:quest\s+|q|#)?(.+)$/i, label: "Stop", asksFirst: true, allowed: q => !over(q) },
   { verb: "open", re: /^(?:open|jump|show)\s+(?:quest\s+|q|#)(\d+)$/i, label: "Open", allowed: () => true },
 ]
@@ -251,18 +251,19 @@ export function buildLocalEntries(opts: {
 
         for (const q of matched) {
           const pName = projectMap.get(q.project)?.name ?? ""
-          const dest = questPath(q)
+          const dest = vm.verb === "anyway" ? `${questPath(q)}/anyway` : questPath(q)
+          const opens = vm.verb === "open" || vm.verb === "anyway"
           out.push({
             id: `move:q:${vm.verb}:${q.id}`,
             kind: "move",
             title: `${vm.label} Quest #${q.n}: ${q.title}`,
-            snippet: vm.verb === "open" ? `Jump straight to Quest #${q.n} in ${pName}.` : `Run "${vm.label}" on Quest #${q.n} (${plainState(q)}) in ${pName}.`,
+            snippet: opens ? `Jump straight to Quest #${q.n} in ${pName}.` : `Run "${vm.label}" on Quest #${q.n} (${plainState(q)}) in ${pName}.`,
             badge: vm.asksFirst ? "Confirm" : "Move",
             place: pName,
             projectId: q.project,
             asksFirst: vm.asksFirst,
             run: () => {
-              if (vm.verb === "open") {
+              if (opens) {
                 onNavigate(dest)
               } else if (onOrder("quest", { id: q.id, what: vm.verb })) {
                 feel("send")

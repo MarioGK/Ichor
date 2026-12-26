@@ -1,9 +1,19 @@
 /** Helpers that several scenarios share. */
+import type { Project } from "../src/types.ts"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { need, root } from "./trial-root.ts"
 import { type Trial, t3Home, gitCmd, store, cleanupMod, god, prompts, quests, setPause, going, leaders, mediaMod, models, serversMod, provenMod, provingMod, t3, historyMod, statusMod, careMod, suggestMod, sharedMod, homeMod, elasticMod, stuckMod, searchMod, schedulesMod, threadsMod, habitsMod, whenMod, trying, setHomeUrl, refuseSettle, readFakeThread, seedProject, seedThread, finishFakeThread, makeBareRepo, type ScenarioContext, rig, scenario, passCheck, deployDir } from "./trial-kit.ts"
 import { type Turn, type Agent, json, seq, byRole } from "./trial-t3.ts"
+
+// Independent features all update the same infrastructure file.
+export function sharedInfrastructure(c: ScenarioContext, p: Project) {
+  const last = Math.max(0, ...c.store.all("quest").map(q => q.n))
+  for (const n of [last + 1, last + 2, last + 3, last + 4]) c.store.save("quest", {
+    id: c.store.newId(), n, project: p.id, title: `Earlier edit ${n}`, goal: "Earlier edit", files: ["shared.txt", `feature-${n}.txt`],
+    state: "delivered", round: 1, at: n, ended: n, closed: true, cleaned: true,
+  })
+}
 
 /** A project with a live page that always runs what main has, quests that each write a file, and a page that breaks when a bad file is there. */
 export const livePage = (c: Parameters<Parameters<typeof scenario>[1]>[0], own: boolean, page: { what: "page" | "signin" | "board"; saw: string }) => {

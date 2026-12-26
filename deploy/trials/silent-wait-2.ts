@@ -7,8 +7,9 @@ import * as waitsMod from "../../src/waits.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
+  const need: Trial["need"] = t.need
   const rig = t.rig
-  const { scenario, need } = t
+  const { scenario } = t
   const { syncServerLoads, defaultModels } = t.rig
 
   await scenario("silent wait: renting not allowed (money limit and renting off) and owner waits through pickServer", async c => {

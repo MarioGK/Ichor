@@ -12,8 +12,9 @@ import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
+  const need: Trial["need"] = t.need
   const rig = t.rig
-  const { scenario, need, json, byRole, passCheck, gitCmd } = t
+  const { scenario, json, byRole, passCheck, gitCmd } = t
   const { root, syncServerLoads } = t.rig
 
   await scenario("silent wait: servers away and back before time (none), after time (one), and restart in between (still one)", async c => {
@@ -194,7 +195,7 @@ process.exit(0)
     }
   })
 
-  await scenario("silent wait: behind a quest ready to push names it and offers Start anyway", async c => {
+  await scenario("silent wait: behind a quest ready to push names it and offers This one first", async c => {
     waitsMod.waitTiming.delayMs = 300
     const p = c.project({ push: "ask" })
     c.agent(byRole({
@@ -225,8 +226,8 @@ process.exit(0)
     const cur2 = c.store.get("quest", q2.id)!
     need((cur2.behind ?? []).includes(q1.n), `Expected Q2 behind Q1, got ${JSON.stringify(cur2.behind)}`)
     need((cur2.behindOwner ?? []).includes(q1.n), `Expected Q1 in behindOwner, got ${JSON.stringify(cur2.behindOwner)}`)
-    need(msg.text.includes(`quest ${q1.n}`) && msg.text.includes("Start anyway"),
-      `Behind wait message must name quest ${q1.n} and offer Start anyway: ${msg.text}`)
+    need(msg.text.includes(`quest ${q1.n}`) && msg.text.includes("This one first"),
+      `Behind wait message must name quest ${q1.n} and offer This one first: ${msg.text}`)
     need(!msg.asks, "Behind wait message must not duplicate Q1's notification.")
     need(!needsMod.needsYou(cur2) && needsMod.needsYou(c.store.get("quest", q1.id)!),
       "Blocker Q1 needsYou=true; follower Q2 needsYou=false.")
@@ -235,7 +236,7 @@ process.exit(0)
     c.act(cur2, "anyway")
     await c.waitFor(q2.id, x => x.state === "push?", 60_000)
     need(c.store.all("message").filter(m => m.quest === q2.id && m.id.startsWith("wait-")).length === 1,
-      "Start anyway must clear the wait without posting a second message.")
+      "This one first must clear the wait without posting a second message.")
   })
 
   await scenario("silent wait: workspace waits and open questions route to the God conversation once", async c => {
@@ -436,7 +437,7 @@ throw new Error("Quest did not end in stuck after restart: " + JSON.stringify(st
       // Quest branch origin/ichor/q88 does not exist on p2.url, so worktree add fails in t3.start() and throws in taskStep's once().
       const q2 = c.store.save("quest", {
         id: c.store.newId(), n: 88, project: p2.id, title: "Failing task step", goal: "boom.txt exists",
-        state: "working", round: 1, at: Date.now() - 5_000, began: Date.now() - 5_000,
+        state: "working", round: 1, at: Date.now() - 5_000,
         events: [{ at: Date.now() - 5_000, what: "posted" }],
       })
       const t2 = c.store.save("task", {

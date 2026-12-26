@@ -11,8 +11,9 @@ import type { KeptTask } from "../../src/quests.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
+  const need: Trial["need"] = t.need
   const rig = t.rig
-  const { scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread } = t
+  const { scenario, json, byRole, passCheck, gitCmd, finishFakeThread } = t
   const { syncServerLoads, defaultModels, dropAfterSend, readFakeThread, deleteFakeThread } = t.rig
 
   await scenario("agent question: approval, Try again, and t3.send no-repeat", async c => {

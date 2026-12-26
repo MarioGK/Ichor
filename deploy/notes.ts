@@ -13,9 +13,9 @@ import { formatTodoTime } from "../src/todowords.ts"
 import type { Habit, Leader, Message, Project, Quest, Question, Routine, Schedule, ScheduleId, Task, Todo, User } from "../src/types.ts"
 import { resolveLocal } from "../src/when.ts"
 
-const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
-const REPO_ROOT = resolve(import.meta.dir, "..")
-const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
+export const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
+export const REPO_ROOT = resolve(import.meta.dir, "..")
+export const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
 const WARMUP_NOTE = "Hello, just saying hi."
 
 /** The three notes that must make to-dos; every other note must make none. */
@@ -1480,20 +1480,25 @@ export function resolveSrcDir(input?: string): string {
   throw new Error(`Could not find god.ts in "${base}" or "${join(base, "src")}".`)
 }
 
-function gitCmd(args: string[], cwd?: string): string {
+export function gitCmd(args: string[], cwd?: string): string {
   const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
   const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${(err || out).trim()}`)
   return out
 }
 
-function gitRev(dir: string): string {
+export function gitRev(dir: string): string {
   const r = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: dir, stdout: "pipe", stderr: "pipe" })
   return r.exitCode === 0 ? new TextDecoder().decode(r.stdout).trim() : "unknown"
 }
 
-/** Resolves the God model: from live Ichor API if ~/.config/ichor-app/key (or ICHOR_KEY) exists, else DEFAULT_MODEL. */
-export async function resolveModel(explicit: string | undefined, realHome: string): Promise<{ model: string; source: string }> {
+/** Resolves a model tier (default "god") from live Ichor API if ~/.config/ichor-app/key (or ICHOR_KEY) exists, else fallback. */
+export async function resolveModel(
+  explicit: string | undefined,
+  realHome: string,
+  tier: keyof Project["models"] = "god",
+  fallback: string = DEFAULT_MODEL,
+): Promise<{ model: string; source: string }> {
   if (explicit) return { model: explicit, source: "--model" }
   const keyFile = join(realHome, ".config", "ichor-app", "key")
   const key = (process.env.ICHOR_KEY ?? (existsSync(keyFile) ? readFileSync(keyFile, "utf8") : "")).trim()
@@ -1508,16 +1513,16 @@ export async function resolveModel(explicit: string | undefined, realHome: strin
         const s = await r.json() as { projects?: Project[] }
         const ichor = s.projects?.find(p => !p.archived && p.name.toLowerCase() === "ichor")
           ?? s.projects?.find(p => p.name.toLowerCase() === "ichor")
-        if (ichor?.models?.god) return { model: ichor.models.god, source: `Ichor API (${url})` }
+        if (ichor?.models?.[tier]) return { model: ichor.models[tier], source: `Ichor API (${url})` }
       }
     } catch (e) {
-      console.warn(`Could not read God model from Ichor API (${e instanceof Error ? e.message : e}); using default ${DEFAULT_MODEL}.`)
+      console.warn(`Could not read ${tier} model from Ichor API (${e instanceof Error ? e.message : e}); using default ${fallback}.`)
     }
   }
-  return { model: DEFAULT_MODEL, source: "default (src/main.ts)" }
+  return { model: fallback, source: "default (src/main.ts)" }
 }
 
-function parseModelSpec(spec: string) {
+export function parseModelSpec(spec: string) {
   const [path = "", effort] = spec.split(":")
   const at = path.indexOf("/")
   return { provider: at >= 0 ? path.slice(0, at) : "claudeAgent", name: at >= 0 ? path.slice(at + 1) : path, effort }
@@ -1655,7 +1660,7 @@ process.exit(1)
 
 // --- Real Claude CLI invocation (connection retries only, never bad-answer retries) ---
 
-type ClaudeCallLog = {
+export type ClaudeCallLog = {
   thread: string
   turn: number
   resumed: boolean
@@ -1670,23 +1675,26 @@ type ClaudeCallLog = {
   attempts: number
 }
 
-const TRANSIENT_ERROR = /timed? ?out|econn|enotfound|eai_again|etimedout|socket|network|connection (refused|reset|closed)|fetch failed|5\d\d|502|503|504|529|overloaded|rate.?limit|429|temporar|broken pipe|tls|ssl|stream/i
-const UNREACHABLE_ERROR = /not logged in|please run.*login|authentication|invalid.?api.?key|unauthorized|401|model.*not found|not available|unknown model|does not exist|permission denied/i
+export const TRANSIENT_ERROR = /timed? ?out|econn|enotfound|eai_again|etimedout|socket|network|connection (refused|reset|closed)|fetch failed|5\d\d|502|503|504|529|overloaded|rate.?limit|429|temporar|broken pipe|tls|ssl|stream/i
+export const UNREACHABLE_ERROR = /not logged in|please run.*login|authentication|invalid.?api.?key|unauthorized|401|model.*not found|not available|unknown model|does not exist|permission denied/i
 
 export async function callClaude(
   prompt: string,
   modelSpec: string,
-  emptyCwd: string,
+  cwd: string,
   realHome: string,
   resumeSession?: string,
+  opts?: { allowedTools?: string[]; timeoutMs?: number },
 ): Promise<{ text: string; sessionId?: string; rawStdout: string; rawStderr: string; durationMs: number; attempts: number }> {
   const m = parseModelSpec(modelSpec)
+  const timeoutMs = opts?.timeoutMs ?? 120_000
   const args = [
     "claude", "-p",
     "--model", m.name,
     ...(m.effort ? ["--effort", m.effort] : []),
     "--output-format", "json",
     "--permission-mode", "dontAsk",
+    ...(opts?.allowedTools?.length ? ["--allowedTools", opts.allowedTools.join(",")] : []),
     "--disallowedTools", "Edit,Write,NotebookEdit,Bash",
     "--strict-mcp-config",
     "--disable-slash-commands",
@@ -1706,14 +1714,14 @@ export async function callClaude(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const started = Date.now()
     const proc = Bun.spawn(args, {
-      cwd: emptyCwd,
+      cwd,
       stdin: new TextEncoder().encode(prompt),
       stdout: "pipe",
       stderr: "pipe",
       env,
     })
     let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; try { proc.kill("SIGKILL") } catch {} }, 120_000)
+    const timer = setTimeout(() => { timedOut = true; try { proc.kill("SIGKILL") } catch {} }, timeoutMs)
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
@@ -1723,7 +1731,7 @@ export async function callClaude(
     const durationMs = Date.now() - started
 
     if (timedOut) {
-      lastErr = `claude -p timed out after 120s`
+      lastErr = `claude -p timed out after ${Math.round(timeoutMs / 1000)}s`
       if (attempt < maxAttempts) { await Bun.sleep(attempt * 3_000); continue }
       throw new Error(`CONNECTION_FAILED: ${lastErr}`)
     }
@@ -1890,7 +1898,7 @@ export function makeBareRepo(root: string, name: string, files: Record<string, s
   return bare
 }
 
-function readBareRepoFiles(bare: string | undefined): Record<string, string> {
+export function readBareRepoFiles(bare: string | undefined): Record<string, string> {
   if (!bare) return {}
   const list = Bun.spawnSync(["git", "--git-dir", bare, "ls-tree", "-r", "--name-only", "main"], { stdout: "pipe", stderr: "pipe" })
   if (list.exitCode !== 0) return {}
@@ -1960,6 +1968,24 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       if (typeof homeMod[name] === "function") {
         homeStepFn = homeMod[name] as (p?: Project) => Promise<unknown> | unknown
         break
+      }
+    }
+    // Seed initial folder files (including skills/cut-a-wish/SKILL.md via homeTick when present) before taking the before-snapshot.
+    if (typeof homeMod.homeTick === "function" && typeof homeMod.status === "function") {
+      const tickFn = homeMod.homeTick as () => void
+      const statusFn = homeMod.status as () => { state: string; pending: number }
+      const prevStep = homeStepFn
+      let seeded = false
+      homeStepFn = async (p?: Project) => {
+        if (!seeded) {
+          seeded = true
+          tickFn()
+          for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(25)) {
+            const st = statusFn()
+            if (st.state === "ok" && st.pending === 0) break
+          }
+        }
+        if (prevStep) await prevStep(p)
       }
     }
   } else {

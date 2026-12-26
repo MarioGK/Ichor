@@ -3,6 +3,7 @@
  * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
+import { checkCutChange, CUT_PATH, cutRows, formatCutSection } from "./cut.ts"
 import { history, tell } from "./history.ts"
 import * as home from "./home.ts"
 import { block, line, looksSecret, NOTE, same, SKILL, SKILLS, tag } from "./leaders.ts"
@@ -138,7 +139,7 @@ function historyReport(p: Project, max: number): string {
   return clipSection(out, max)
 }
 
-function pastDecisions(p: Project): string {
+function pastDecisions(p: Project, includeCut = false): string {
   const lines: string[] = []
   for (const m of existingSuggestions(p.id)) {
     if (m.suggest) lines.push(promptLine(m.suggest))
@@ -146,6 +147,11 @@ function pastDecisions(p: Project): string {
   for (const r of ofProject(p.id, "improve").filter(r => r.state === "undone").slice(0, 10)) {
     for (const c of r.changes ?? []) {
       if (!c.startsWith("Suggested:")) lines.push(`- [taken back] ${c}`)
+    }
+  }
+  if (includeCut) {
+    for (const tb of home.takenBackCut()) {
+      lines.push(`- [taken back] ${tb.why}`)
     }
   }
   for (const r of ofProject(p.id, "improve").filter(r => r.state === "done").slice(0, 5)) {
@@ -160,9 +166,13 @@ const MODEL_KIND_LINE = `- {"kind":"model","tier":"god|leader|party|judge|helper
 
 function buildImproveMessage(p: Project, ctx: LessonContext, folderSkills?: readonly home.SkillSummary[]): string {
   const presentModels = TIERS.map(t => `${t}: ${p.models[t] || "(none)"}`).join("\n")
+  const cutSkill = home.readCached(CUT_PATH)
+  const rows = cutSkill !== undefined ? cutRows(all("quest").filter(q => !isGuestQuest(q)), all("task"), p.id) : []
+  const cut = cutSkill !== undefined && rows.length ? formatCutSection(cutSkill, rows, 6_500) : undefined
   return buildLearnPrompt(p, ctx, {
     modelKindLine: MODEL_KIND_LINE,
-    pastDecisions: pastDecisions(p),
+    pastDecisions: pastDecisions(p, !!cut),
+    cut,
     historyReport: max => historyReport(p, max),
     presentModels,
     folderSkills,
@@ -203,7 +213,7 @@ function tidy(p: Project, r: Routine, a: any) {
     const orig = beforeList.find(x => x.id === no.id)!
     return { ...orig, memory: no.memory }
   })
-  return { changes: plan.changes, next, suggestions: plan.rules }
+  return { changes: plan.changes, next, suggestions: plan.rules, cut: undefined }
 }
 
 function improve(p: Project, r: Routine, a: any, ctx?: LessonContext) {
@@ -211,6 +221,11 @@ function improve(p: Project, r: Routine, a: any, ctx?: LessonContext) {
   const next = new Map<string, Owner>()
   const suggestions: Suggest[] = []
   const allOwners = owners(p)
+  const cutSkill = home.readCached(CUT_PATH)
+  const cutTable = cutSkill !== undefined ? cutRows(all("quest").filter(q => !isGuestQuest(q)), all("task"), p.id) : []
+  const cutNums = new Set(cutTable.map(row => row.n))
+  const cutTakenBack = cutSkill !== undefined ? home.takenBackCut() : []
+  let cut: { op: home.ChangeOp; why: string; changeLine: string } | undefined
   const lessonCtx = ctx ?? collectSources(p)
   const rawItems = Array.isArray(a?.changes)
     ? list(a.changes)
@@ -290,10 +305,23 @@ function improve(p: Project, r: Routine, a: any, ctx?: LessonContext) {
       suggestions.push(s)
       changes.push(`${careLine(s)} [from ${fromText}]`)
       taken++
+      continue
+    }
+
+    if (x.kind === "cut") {
+      if (cut || cutSkill === undefined || !cutNums.size) continue
+      const checked = checkCutChange(x, cutSkill, cutNums, cutTakenBack, home.parseSkill)
+      if (!checked.ok) continue
+      const op: home.ChangeOp = { op: "replace", path: CUT_PATH, old: checked.proposal.old, text: checked.proposal.next }
+      const saveWhy = `Update cut-a-wish: ${checked.proposal.why}`
+      if (!home.checkSave([op], saveWhy, "Ichor").ok) continue
+      cut = { op, why: saveWhy, changeLine: checked.proposal.changeLine }
+      changes.push(checked.proposal.changeLine)
+      taken++
     }
   }
 
-  return { changes, next: [...next.values()], suggestions }
+  return { changes, next: [...next.values()], suggestions, cut }
 }
 
 /** Memory and skills only: the rest of a document is never taken from the agent. */
@@ -306,7 +334,7 @@ function put(kind: "project" | "leader", id: string, parts: { memory?: Memory[];
 
 export function apply(p: Project, r: Routine, a: object, learnCtx?: LessonContext) {
   const beforeList = owners(p)
-  const { changes, next, suggestions } = r.kind === "tidy" ? tidy(p, r, a) : improve(p, r, a, learnCtx)
+  const { changes, next, suggestions, cut } = r.kind === "tidy" ? tidy(p, r, a) : improve(p, r, a, learnCtx)
   const undo: NonNullable<Routine["undo"]> = []
   for (const o of next) {
     const before = beforeList.find(x => x.id === o.id)!
@@ -319,6 +347,13 @@ export function apply(p: Project, r: Routine, a: object, learnCtx?: LessonContex
   }
   for (let i = 0; i < suggestions.length; i++) {
     postSuggestion(p, r.id, i + 1, suggestions[i]!)
+  }
+  if (cut) {
+    const saved = home.queueSave([cut.op], cut.why, "Ichor", `cut-${r.id}`)
+    if (!saved.ok) {
+      const idx = changes.indexOf(cut.changeLine)
+      if (idx >= 0) changes.splice(idx, 1)
+    }
   }
   const clipped = changes.slice(0, 40)
   return {

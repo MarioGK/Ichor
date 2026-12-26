@@ -9,8 +9,9 @@ import type { Run } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
+  const need: Trial["need"] = t.need
   const rig = t.rig
-  const { scenario, need, json, byRole, passCheck } = t
+  const { scenario, json, byRole, passCheck } = t
   const { root, t3Home, syncServerLoads, readFakeThread } = t.rig
 
   await scenario("agent question: restart with words in outbox, short outage after answer, and crash after ASK_TOOL", async c => {

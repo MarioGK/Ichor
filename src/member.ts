@@ -196,7 +196,7 @@ function visibleQuestionsOf(s: Seen, q: Quest): Question[] | undefined {
   return visible.length ? visible : undefined
 }
 const citeOf = (c: Cite): Cite => ({
-  ...deep(pick(c, "message", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
+  ...deep(pick(c, "message", "sourceAt", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 

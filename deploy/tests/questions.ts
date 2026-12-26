@@ -604,7 +604,7 @@ let oauthAsked = new URLSearchParams()
 const fakeTs = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  async fetch(r) {
+  async fetch(r): Promise<Response> {
     const path = new URL(r.url).pathname
     if (path === "/oauth/userinfo") {
       return Response.json({ sub: "u-guest-q", email: "guest@example.com", email_verified: true, name: "Guest" })

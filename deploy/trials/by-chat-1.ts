@@ -7,7 +7,8 @@ import type { Quest } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
-  const { scenario, need, json, byRole, passCheck } = t
+  const need: Trial["need"] = t.need
+  const { scenario, json, byRole, passCheck } = t
   const { defaultModels, readFakeThread } = t.rig
 
   await scenario("by chat: free words in another language, two open questions (clear and unclear), wish with answer, and double answer", async c => {
@@ -441,8 +442,8 @@ export default async (t: Trial) => {
     // shared.say() also shields as "(hidden)" while a secret question is open.
     const fakeKey = ["sk", "live", "1234567890abcdef12345678"].join("_")
     const sharedSecretId = "770000000000000000000001"
-    sharedMod.say(
-      { id: owner.id, name: owner.name, email: owner.email, role: "owner", owner: true, session: "s" },
+    await sharedMod.say(
+      { id: owner.id, owner: true, session: "s" },
       { id: sharedSecretId, project: p.id, text: `Here is ${fakeKey}`, media: [] },
     )
     need(c.store.get("message", sharedSecretId)?.text === "(hidden)",

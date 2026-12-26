@@ -1,13 +1,25 @@
 // Service worker: offline recovery page, Web Push notifications, and sharing into Ichor.
 // Nothing of the app itself is ever cached, so a deployment reaches the browser at once.
 const SHARE_CACHE = "ichor-share"
+const SHARE_NAME = /^ichor-share-(\d+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const DAY = 24 * 60 * 60 * 1000
 const MAX_FILES = 10
 const MAX_BYTES = 50 * 1024 * 1024
 
 addEventListener("install", event => event.waitUntil(skipWaiting()))
 
+// Metadata may still be in flight. Only the cache name tells us when a write began.
+async function cleanCaches(activating) {
+  const cutoff = Date.now() - DAY
+  for (const name of await caches.keys()) {
+    if (name === SHARE_CACHE) continue
+    const share = SHARE_NAME.exec(name)
+    if (share ? Number(share[1]) < cutoff : activating) await caches.delete(name)
+  }
+}
+
 addEventListener("activate", event => event.waitUntil((async () => {
-  for (const name of await caches.keys()) if (name !== SHARE_CACHE) await caches.delete(name)
+  await cleanCaches(true).catch(() => {})
   await clients.claim()
 })()))
 
@@ -239,6 +251,7 @@ async function namelessName(file, type, counters) {
 }
 
 async function takeShare(request) {
+  const at = Date.now()
   let form
   try {
     form = await request.formData()
@@ -261,22 +274,14 @@ async function takeShare(request) {
     kept.push({ file: entry, name, type })
   }
   const hasAnything = Boolean(title.trim() || text.trim() || url.trim() || kept.length || skipped.length)
-  if (typeof caches === "undefined") {
-    return new Response(null, { status: 303, headers: { location: hasAnything ? "/?share_err=store" : "/" } })
-  }
-  try {
-    // A second share before the first was used replaces it.
-    await caches.delete(SHARE_CACHE)
-  } catch (err) {
-    if (hasAnything) return shareErrorRedirect(err)
-    return new Response(null, { status: 303, headers: { location: "/" } })
-  }
   if (!hasAnything) {
     return new Response(null, { status: 303, headers: { location: "/" } })
   }
-  let cache
+  let id, cache
   try {
-    cache = await caches.open(SHARE_CACHE)
+    id = `${at}-${crypto.randomUUID()}`
+    await cleanCaches(false).catch(() => {})
+    cache = await caches.open(`${SHARE_CACHE}-${id}`)
   } catch (err) {
     return shareErrorRedirect(err)
   }
@@ -296,7 +301,8 @@ async function takeShare(request) {
     }
   }
   const meta = {
-    at: Date.now(),
+    id,
+    at,
     title,
     text,
     url,
@@ -307,10 +313,10 @@ async function takeShare(request) {
   try {
     await cache.put("/__share/meta", new Response(JSON.stringify(meta), { headers: { "content-type": "application/json; charset=utf-8" } }))
   } catch (err) {
-    try { await caches.delete(SHARE_CACHE) } catch {}
+    try { await caches.delete(`${SHARE_CACHE}-${id}`) } catch {}
     return shareErrorRedirect(err)
   }
-  return new Response(null, { status: 303, headers: { location: "/" } })
+  return new Response(null, { status: 303, headers: { location: `/?share=${id}` } })
 }
 
 addEventListener("fetch", event => {
@@ -336,7 +342,7 @@ addEventListener("fetch", event => {
 })
 
 // The same list as `ANSWERED` in src/address.ts: what the server answers itself is no page of the app.
-const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "looks", "media", "models", "open", "pdfjs", "push", "quota", "relay", "share", "voice"]
+const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "looks", "media", "models", "open", "pdfjs", "push", "quota", "relay", "report", "share", "voice"]
 function isPage(path) {
   const [, first = "", second] = path.split("/")
   return (!ANSWERED.includes(first) || (first === "quota" && !second)) && !first.includes(".")

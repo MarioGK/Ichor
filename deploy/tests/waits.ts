@@ -143,7 +143,7 @@ const pOnlyNone: Project = store.save("project", {
   // Cleanup give-up line.
   checkPlain(statusMod.cleanupGiveUpLine({ n: 9, title: "A very long quest title for cleanup check" }), "cleanupGiveUpLine", 160)
 
-  // Behind quest waiting for owner (push?) names blocker and offers Start anyway.
+  // Behind quest waiting for owner (push?) names blocker and offers This one first.
   const qBehindOwner: Quest = {
     id: "q-bo", n: 2, project: p.id, title: "Child quest", goal: "g", state: "working", round: 1, at: now,
     behind: [1], behindOwner: [1],
@@ -155,7 +155,7 @@ const pOnlyNone: Project = store.save("project", {
   need(stBO.now.includes("quest 1") && stBO.now.includes("waits for you"), `behindOwner now: ${stBO.now}`)
   const wlBO = statusMod.waitLine(qBehindOwner, [], { title: n => (n === 1 ? "Parent quest" : undefined) })
   checkPlain(wlBO, "waitLine(behindOwner)", 160)
-  need(wlBO.includes("quest 1") && wlBO.includes("Start anyway"), `waitLine(behindOwner) must name blocker & offer Start anyway: ${wlBO}`)
+  need(wlBO.includes("quest 1") && wlBO.includes("This one first"), `waitLine(behindOwner) must name blocker & offer This one first: ${wlBO}`)
 
   // No server answers wait sentence is distinct and clean.
   const qDown: Quest = {
@@ -292,7 +292,7 @@ const pOnlyNone: Project = store.save("project", {
       why: "No server answers.",
       wait: nextW.wait,
       waitSeq: nextW.waitSeq,
-      events: [...flood, { at: t2, what: "waits", cause: "room", why: "No server answers." }].slice(-400),
+      events: [...flood, { at: t2, what: "waits", cause: "room", why: "No server answers." } as const].slice(-400),
     })
     eq(store.get("quest", q400.id)!.events!.length, 400, "events array trimmed to 400")
     eq(store.get("quest", q400.id)!.events!.filter(e => e.what === "resumed").length, 0, "zero resumed events")

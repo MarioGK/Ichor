@@ -8,7 +8,8 @@ import * as quests from "../../src/quests.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
-  const { scenario, need, json, byRole, passCheck } = t
+  const need: Trial["need"] = t.need
+  const { scenario, json, byRole, passCheck } = t
   const { root, askOnNextSend, readFakeThread } = t.rig
 
   await scenario("agent question: words added when builder finishes, more than 30 words, and two restarts arrive once in order", async c => {
