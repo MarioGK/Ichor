@@ -473,7 +473,7 @@ try {
       notes: [{ id: mNext.id.slice(-6), became: "answer" }],
     }, mkRun(base + 10_000, { heardNews: nextBuilt.heardNews, heardMissed: nextBuilt.heardMissed }), base + 10_000)
     const afterNext = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 20_000)
-    need(!afterNext.message.includes("Not noted: Distinct work item #21"),
+    need(!afterNext.message.includes("Not noted (20 open limit reached): Distinct work item #21"),
       "missed item notice cleared after usable turn")
   }
 

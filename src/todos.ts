@@ -1,6 +1,7 @@
 /** The God's own to-do list: store, due scan, idempotent wakes, clean-up, God answer application, owner orders, and chat lines. */
 import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
+import { isOwnerNote } from "./decide.ts"
 import { wish } from "./god.ts"
 import { defaultZone } from "./habits.ts"
 import { confirmed, delivered, dependency, localQuest, ownerNotes, reminded, requestedEdit, trigger } from "./todo-progress.ts"
@@ -78,6 +79,45 @@ function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): boolean {
   if ("after" in a && "after" in b) return a.after === b.after
   if ("with" in a && "with" in b) return a.with === b.with
   return false
+}
+
+// Stage a concrete owner wish before duplicate review or posting. Until a
+// quest actually exists this is recoverable work, even on an interrupted turn.
+// No chat lines for the ordinary immediate handoff.
+export function stageQuestWish(p: Project, source: Message, title: string, now: number) {
+  const text = cleanGodTodoText(title)
+  const note = get("message", source.id)
+  if (!text || !note || note.project !== p.id || note.note !== "open" || note.other || !isOwnerNote(note)) return
+  const todos = projectTodos(p.id)
+  if (todos.some(t => (t.state === "open" && sameTodo(t.text, text)) ||
+      (t.from === source.id && (sameTodo(t.sourceText ?? t.text, text) || sameTodo(t.text, note.text))))) return
+  if (postedWish(p.id, source.id, text)) return
+  if (todos.filter(t => t.state === "open").length >= MAX_OPEN) {
+    recordTodoMissed(p.id, text, undefined, "To-do not saved (20 open limit reached)")
+    return
+  }
+  save("todo", { id: newId(), project: p.id, text, from: source.id, state: "open", by: "god",
+    order: highestOpenOrder(p.id) + 1, at: now, changed: now })
+}
+
+// One source can also contain separate requests. A source id by itself
+// never transfers the other promises, scheduled work or owner corrections.
+function postedWish(project: string, from: string, text: string, quests = all("quest")) {
+  const m = get("message", from)
+  if (m?.project !== project || m.other || !isOwnerNote(m)) return false
+  return quests.some(q => q.project === project && q.notes?.includes(from) &&
+    (sameTodo(text, q.title) || sameTodo(text, q.goal) || sameTodo(text, m.text)))
+}
+
+export function handOffQuestWishes(project: string, posted?: readonly Quest[]) {
+  const quests = posted ? posted.flatMap(q => localQuest(project, q.id) ?? []) : all("quest").filter(q => q.project === project)
+  if (!quests.length) return
+  for (const t of projectTodos(project)) {
+    if (t.state !== "open" || t.by !== "god" || !t.from || t.touched !== undefined || t.when) continue
+    if (!postedWish(project, t.from, t.text, quests)) continue
+    closeTodoWakeNotes(t.id, "Moved to a quest")
+    remove("todo", t.id)
+  }
 }
 
 // --- Chat line (joined if last message is a to-do line under 10 min old) ---
@@ -249,6 +289,7 @@ export function todosDue(now = todoClock.now()): Message[] {
 // On application only reconcile stored outcomes and deliveries. The clock
 // scan still owns new timed wakes and history expiry.
 function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[], active = new Set<string>()) {
+  handOffQuestWishes(p.id)
   for (const t of projectTodos(p.id)) {
     if (t.state !== "open") {
       if (wakes) {
@@ -328,7 +369,9 @@ export function buildTodoState(p: Project, tz: string): {
   }
   const heardMissed: string[] = []
   for (const missed of p.todoMissed ?? []) {
-    news.push(`Not noted: ${missed}`)
+    const notice = get("message", missedId(p.id, missed))
+    news.push(notice?.project === p.id && notice.todoOnly && !notice.text.startsWith("To-do not saved (20 open limit reached)")
+      ? notice.text : `Not noted (20 open limit reached): ${missed}`)
     heardMissed.push(missed)
   }
   return { map, lines, news, heardNews, heardMissed }
@@ -438,10 +481,12 @@ function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   return matches.length === 1 ? matches[0] : undefined
 }
 
+const missedId = (project: string, item: string) => "todo-limit-" + todoWakeId(project, normTodo(item))
+
 function recordTodoMissed(projectId: string, text: string, when: unknown, reason: string) {
   const schedule = typeof when === "string" && when.trim() ? ` (${oneLine(hide(when))})` : ""
   const item = oneLine(hide(text)) + schedule
-  const id = "todo-limit-" + todoWakeId(projectId, JSON.stringify([normTodo(oneLine(hide(text))), schedule]))
+  const id = missedId(projectId, item)
   const cur = get("project", projectId)
   if (!cur || get("message", id)) return
   const prev = cur.todoMissed ?? []
@@ -585,6 +630,8 @@ export function applyGodTodos(
     const fromId = parent?.project === p.id && parent.from ? parent.from : fromNote.id
     let when = parsedWhen.when
     if (opts.inWakeTurn && when && "now" in when) when = undefined
+
+    if (!when && postedWish(p.id, fromId, parsedText)) continue
 
     // Replay by source and schedule. Identical words on two distinct dates
     // can be two commitments. An omitted date never erases a schedule.

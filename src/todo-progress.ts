@@ -57,6 +57,7 @@ export function requestedEdit(t: Todo, notes: readonly Message[]) {
   return notes.some(m => {
     if (m.id === t.from || m.at < t.changed) return false
     const text = words(m.text).replace(/^please /, "")
+    if (t.touched === undefined && /^instead[, ]/.test(text)) return true
     return /^(?:update|reschedule|move|change|rename|edit|push|postpone|defer|delay|instead)\b/.test(text) &&
       (text.includes(words(t.text)) || text.includes(t.id.slice(-6)) ||
         /\b(?:reminders?|to-dos?|that|this|it)\b/.test(text))

@@ -10,8 +10,8 @@ process.env.ICHOR_DEV = "1"
 
 try {
   const god = await import("../../src/god.ts")
-  const { save, get, all } = await import("../../src/store.ts")
-  const { applyGodTodos, todosDue, setOwnerTodo, clearHeardTodoNews } = await import("../../src/todos.ts")
+  const { save, get, all, listen } = await import("../../src/store.ts")
+  const { applyGodTodos, todosDue, setOwnerTodo, clearHeardTodoNews, stageQuestWish } = await import("../../src/todos.ts")
   const owner = save("user", { id: "owner", name: "Alex", email: "a@test.invalid", role: "owner", at: 1 })
   const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
   const workspace = (id: string) => save("project", { id, name: id, url: "https://example.invalid/test.git",
@@ -110,6 +110,46 @@ try {
   const confirmation = note("Mark Check the backup done")
   equal(apply(confirmation, [{ id: check.todo!.id, do: "done" }]).applied, 1)
   equal(find(repeat.text).state, "done")
+
+  // A wish must be visible before the quest exists. Posting transfers only
+  // that wish, without a misleading completion line for undelivered work.
+  const wishes = workspace("wishes")
+  const request = note("Add a print button and send instructions later", wishes)
+  const events: string[] = []
+  let staged = ""
+  const stop = listen(c => {
+    if ("gone" in c) {
+      if (c.kind === "todo" && c.gone === staged) events.push("removed")
+    } else if (c.kind === "todo" && c.doc.from === request.id && c.doc.text === "Add print button") {
+      staged = c.doc.id
+      events.push(c.doc.state)
+    } else if (c.kind === "quest" && c.doc.notes?.includes(request.id) && !events.includes("posted")) {
+      events.push("posted")
+    }
+  })
+  god.apply(wishes, [request], {
+    reply: "Started the print button.",
+    notes: [{ id: request.id, became: "quest" }],
+    quests: [{ title: "Add print button", goal: "Print from the toolbar", notes: [request.id] }],
+    todo: [{ note: request.id, text: "Add print button" }, { note: request.id, text: "Send instructions later" }],
+  }, { server: "local", thread: wishes.id, link: "t3://test/wishes", model: models.god, started: now }, ++now)
+  stop()
+  deepStrictEqual(events, ["open", "posted", "removed"])
+  equal(get("todo", staged), undefined)
+  deepStrictEqual(all("todo").filter(t => t.from === request.id).map(t => t.text), ["Send instructions later"])
+  ok(!all("message").some(m => m.todos?.some(l => l.text === "Add print button")))
+
+  const held = note("Build a new menu", wishes)
+  stageQuestWish(wishes, held, held.text, ++now)
+  stageQuestWish(wishes, held, held.text, ++now)
+  const pending = all("todo").filter(t => t.from === held.id)
+  equal(pending.length, 1)
+  todosDue(++now)
+  equal(get("todo", pending[0]!.id)?.state, "open")
+  save("quest", { ...q, project: wishes.id, id: "menu", n: 50, state: "posted", title: "Menu", notes: [held.id] })
+  todosDue(++now)
+  equal(get("todo", pending[0]!.id), undefined, "recover a crash after posting and before handoff")
+  equal(todosDue(++now).length, 0)
 
   const full = workspace("full")
   const batch = note("Record all", full)
