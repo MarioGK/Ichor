@@ -738,6 +738,9 @@ try {
   mkdirSync(join(ownHome, ".agents/skills/only-on-own"), { recursive: true })
   writeFileSync(join(ownHome, ".agents/skills/only-on-own/SKILL.md"), makeSkillMd("only-on-own", "Only on own.", "Server-only body.\n"))
 
+  // Ichor brings a skill of its own into the folder, which is not what is counted here.
+  const brought = skills.text("cut-a-wish")
+  if (brought) need(skills.accept("cut-a-wish", brought.hash, "own").ok, "Accept cut-a-wish failed")
   const owner = openLive("owner-tok")
   const guest = openLive("guest-tok")
   try {

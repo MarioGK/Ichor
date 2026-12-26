@@ -756,8 +756,9 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   const p = (agents ? waiting.find(p => p.id === l.id) : undefined) ?? (forTests ? get("project", l.id) : undefined), fits = (s: Machine) => !!p && takes(p, s)
   // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
   const grows = p && key.key && !account(key.id).bad && r.on && reach(p)?.ok && takes(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id, key: key.id } }) ? p : undefined
-  l.waitsSince = grows || list.some(fits) ? l.waitsSince || now : 0
-  const sleeper = list.find(s => s.rented.state === "asleep" && fits(s))
+  l.waitsSince = grows || list.some(s => fits(s) && !oldImage(s)) ? l.waitsSince || now : 0
+  // One from before the newest image is not woken for new work: a new one with all tools is there in half a minute.
+  const sleeper = list.find(s => s.rented.state === "asleep" && fits(s) && !oldImage(s))
   l.limit = !p || !r.on ? undefined
     : key.own && account(key.id).bad ? "key"
     : spent?.limit ?? l.refused?.spent.limit 
@@ -778,7 +779,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
     // It is awake and paid, so nobody else is woken for that work.
     if (s.rented.drain && p && !oldImage(s)) return change(s.id, { on: true }, { drain: undefined })
     // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
-    if (oldImage(s) && s.on && !fitting.has(s.id) && !list.some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
+    if (oldImage(s) && s.on && !fitting.has(s.id) && !inLane(l.id).some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
     if (!s.rented.drain && s.on && !p && part !== undefined && ((part < LITTLE && !tested) || s.id === spare) && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })

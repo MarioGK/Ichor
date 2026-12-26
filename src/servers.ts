@@ -326,6 +326,7 @@ export function firstClaimActive(now = Date.now()): FirstClaim | undefined {
   return firstClaim
 }
 
+const STILL_ASKS = { full: "The rented machine still checks whether the model answers there.", cause: "room" as const }
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
@@ -333,6 +334,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
   // Where this quest was refused twice it goes last.
   const others = well.filter(s => !shuns(s.id, p.id, quest)), fit = others.length ? others : well
+  /** A rented machine that has just come still asks its models. */
+  const asks = () => !!can && !able.length && !!model && may.some(s => s.rented && answers(s, model) === undefined)
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
     const best = bestOf(fit.map(s => ({ s, r: room(s) })))
@@ -340,6 +343,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
       if (!ask) waiting.delete(p.id)
       return best.s
     }
+    if (asks()) return STILL_ASKS
     if (can && may.length && !fit.length) {
       return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
     }
@@ -380,8 +384,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!ask) waiting.delete(p.id)
     return best.s
   }
-  // A rented machine that has just come still asks its models.
-  if (can && !fit.length && model && may.some(s => s.rented && answers(s, model) === undefined)) return { full: "The rented machine still checks whether the model answers there.", cause: "room" }
+  if (asks()) return STILL_ASKS
   if (can && may.length && !fit.length) {
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
   }

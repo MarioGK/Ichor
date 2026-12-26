@@ -39,7 +39,7 @@ import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
 import { agentsFit, forgetWaiting, place, run, takes, type Ran, clearFirstClaim, reserve } from "./servers.ts"
-import { questsWait, shopFree, shopSpare, shopWait, takeShop, began, shopFullest } from "./shop.ts"
+import { questsWait, shopFree, shopSpare, shopWait, takeShop, began, waits as shopWaits, shopFullest } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, needsYou, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { clearedCaseHelp, clearQuestHelp, clockMayReplace, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
@@ -3563,7 +3563,7 @@ function testTick(p: Project) {
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
-  if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
+  if (!shop) { for (const q of ready) { shopWaits(p, `Test of quest ${q.n}`); wait(q, shopWait(p)) } return }
   for (const q of group) {
     testing.add(q.id)
     const cur = fresh(q)
