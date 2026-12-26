@@ -1,5 +1,5 @@
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
-import { useEffect, useMemo, useRef, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
@@ -275,6 +275,7 @@ function App() {
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} />
     <Notices live={live} />
+    <WaitingVoice route={route} project={project} view={view} speech={!!live.speech} />
     <Share live={live} />
     <Files />
     <SearchPanel project={project} />
@@ -420,6 +421,17 @@ function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: 
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
     guest={guest}
   />
+}
+
+function WaitingVoice({ speech, ...props }: { route: Route; project?: Project; view: string; speech: boolean }) {
+  const [Banner, setBanner] = useState<ComponentType<{ route: Route; project?: Project; view: string }>>()
+  useEffect(() => {
+    if (!speech || Banner) return
+    let here = true
+    void import("./dictation.tsx").then(m => { if (here) setBanner(() => m.WaitingVoiceBanner) }).catch(() => {})
+    return () => { here = false }
+  }, [speech, Banner])
+  return Banner ? <Banner {...props} /> : null
 }
 
 createRoot(document.getElementById("app")!).render(<App />)

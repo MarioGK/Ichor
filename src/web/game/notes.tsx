@@ -2,11 +2,12 @@
  * Shared notes list & composer for quest details and History ("Notes without a quest"),
  * plus pure helpers for partitioning stored notes and resolving old Tavern links.
  */
-import { memo, useMemo, useState, type FormEvent } from "react"
+import { memo, useMemo, useRef, useState, type FormEvent } from "react"
 import { levelOf } from "../../level.ts"
 import { hide } from "../../secret.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Quest, Tavern, User } from "../../types.ts"
+import { Dictation, notifySent } from "../dictation.tsx"
 import { feel } from "../effects/feel.ts"
 import { order } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -227,29 +228,41 @@ export type NoteComposerProps = {
 
 export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps) {
   const [text, setText] = useState(() => readNoteDraft(projectId))
+  const textRef = useRef(text)
+  textRef.current = text
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const noteField = `tavern ${projectId}`
+  const noteTarget = useMemo(() => ({ project: projectId }), [projectId])
 
   if (archived) return null
 
   const update = (next: string) => {
+    textRef.current = next
     setText(next)
     writeNoteDraft(projectId, next)
   }
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const trimmed = text.trim()
+  const send = () => {
+    const trimmed = textRef.current.trim()
     if (!trimmed) return
     const ok = onSend ? onSend(trimmed) : order("tavern", { project: projectId, text: trimmed })
     if (ok) {
+      notifySent(noteField, trimmed)
       feel("send")
+      textRef.current = ""
       setText("")
       clearNoteDraft(projectId)
     }
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    send()
   }
 
   return (
     <form className="gn-form" onSubmit={submit}>
       <textarea
+        ref={areaRef}
         className="gn-input"
         value={text}
         rows={1}
@@ -264,6 +277,7 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
       <Button type="submit" kind="main" disabled={!text.trim()}>
         Write
       </Button>
+      <Dictation field={noteField} target={noteTarget} value={text} onChange={update} textarea={areaRef} onSend={send} />
     </form>
   )
 }
