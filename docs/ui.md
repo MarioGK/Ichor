@@ -30,7 +30,7 @@ War Table is the one look. Use `var(--…)` from `src/web/design/tokens.css` for
 
 Take shared parts from `src/web/game/kit.tsx`. Group content in **Plate** and **List**, show state with **Tag**, and use **Button**, **Field** and **Tabs** for interaction. Open details in **Sheet** and decisions in **Dialog**. Use **Empty** for no results, **Skeleton** while loading and **Toast** for brief feedback.
 
-To move a page, replace its controls with kit parts, keep only layout and token references in its CSS, then add the CSS path to `MOVED` in `deploy/tests/one-look.ts`.
+Use kit parts for actions, tabs and panels. Keep page layout in its CSS. `MOVED` in `deploy/tests/one-look.ts` automatically includes every stylesheet under `src/web`, including lazy pages. The same check rejects duplicate shared parts and inline colours and type sizes in JSX.
 
 ## Feel
 
