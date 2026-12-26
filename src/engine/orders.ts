@@ -108,8 +108,8 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
   })
   const run = x.owner?.run
   if (!run) return t
-  // The one who wrote it knows it best, and goes on in the same thread.
-  return save("task", { ...t, run: over(run), model: x.owner!.model, rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
+  // Reuse the writer's thread only if the repair still calls for that model.
+  return save("task", { ...t, run: over(run), retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
 }
 
 export function leftProblems(q: Kept): string[] {

@@ -36,13 +36,13 @@ await scenario("small quest is built, looked at once and delivered", async c => 
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   need(c.turns.length === 2, `Expected exactly 2 agent turns (builder + Angel), saw ${c.turns.length}: ${c.turns.map(t => t.title).join(", ")}`)
   need(!c.turns.some(t => t.title.includes("[LEADER]") || t.title.includes("[CHECK]")), "Small quest must run neither Leader nor helper check.")
-  need(lookModel === "claudeAgent/claude-opus-5-6:medium", `Expected Angel at medium effort, got ${lookModel}.`)
+  need(lookModel === "claudeAgent/claude-opus-5-6:high", `Expected the selected Angel effort, got ${lookModel}.`)
   need(builderPrompt.includes("fast lane builder") && builderPrompt.includes("done:false, small:false"), `Expected prompts.small:\n${builderPrompt}`)
   need(lookPrompt.includes("quick look") && lookPrompt.includes("git diff origin/main...HEAD"), `Expected prompts.look:\n${lookPrompt}`)
   need(done.commit === c.mainCommit(p) && !!done.onto && done.onto !== done.commit, `Expected commit and onto stored: commit=${done.commit} onto=${done.onto}`)
   need(c.mainFile(p, "copy.txt") === "Hello Ichor\n", "Updated copy.txt must be on main.")
 
-  // Also verify limit hit on medium-effort Angel charges the allowed model (opus:high) and switches to sonnet:medium instead of looping.
+  // Also verify limit hit on the Angel charges the allowed model (opus:high) and switches to sonnet:high instead of looping.
   const judgeModels: string[] = []
   c.agent(byRole({
     builder: t => {
@@ -57,12 +57,12 @@ await scenario("small quest is built, looked at once and delivered", async c => 
     },
   }))
   try {
-    const q2 = c.post(p, { title: "Medium limit fallback", goal: "Update copy.txt", small: true })
+    const q2 = c.post(p, { title: "Angel limit fallback", goal: "Update copy.txt", small: true })
     const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
-    need(judgeModels.join(",") === "claudeAgent/claude-opus-5-6:medium,claudeAgent/claude-sonnet-5-6:medium",
-      `Limit on medium-effort look must charge allowed model and switch to fallback at medium, saw ${judgeModels.join(",")}`)
-    need(done2.judge?.model === "claudeAgent/claude-sonnet-5-6:medium" && done2.judge?.picked === fallbackJudge,
-      `Run must record actual model and picked allowed model: ${JSON.stringify(done2.judge)}`)
+    need(judgeModels.join(",") === "claudeAgent/claude-opus-5-6:high,claudeAgent/claude-sonnet-5-6:high",
+      `Limit on the selected Angel must switch to the allowed fallback, saw ${judgeModels.join(",")}`)
+    need(done2.judge?.model === fallbackJudge && done2.events?.some(e => e.what === "lost" && e.cause === "limit" && e.why?.includes("limit")),
+      `Run must record the fallback and explain the limit: ${JSON.stringify(done2.judge)}`)
   } finally {
     models.clearLimits()
   }

@@ -181,11 +181,11 @@ export const modelGuide = (p: Project, wish = "") => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
   const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n`
   const rules = teachText(rulesOf(p), modelList().models, partyModels, wish)
-  if (rules) return `${tiers}The owner's rules, the first one that fits wins:
+  if (rules) return `${tiers}The owner's Teach cards:
 ${rules}
-For each task set "rule" to the R number whose kind of work it is, and "model" to its model. Rule not usable now: still name it, leave "model" empty; Ichor takes the next that fits. A model that the person names in this quest wins: set "model", leave "rule" empty. No rule fits: leave both empty. When one is at its limit, Ichor takes the next that fits. Leave "judge" empty for the usual Angel; whoever built something never checks it.${p.routing?.trim() ? " These rules win over the owner's older words." : ""}`
+Leave "model" and "rule" empty for builders. The selected builder stays until its provider reports a limit. Only a quest marked small by the God can use the owner's everyday DeepSeek choice. Leave "judge" empty for the usual Angel. The same model can check in a separate thread.`
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `${tiers}${p.routing?.trim() ? "The owner's text about models decides which to name." : `Name the model of each task: ${partyModels[0]} for simple parts (one place, clear words, little to think about), ${partyModels.slice(1).join(" or ") || partyModels[0]} for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
+    ? `${tiers}Leave "model" or "judge" (the model of the Angel) empty to use the selected model of that tier until its provider reports a limit.`
     : undefined
 }
 

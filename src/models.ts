@@ -1,15 +1,15 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
 import { modelList } from "./catalog.ts"
-import { splitModel } from "./model-list.ts"
+import { makerOf, splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { get, listen, save } from "./store.ts"
-import * as t3 from "./t3.ts"
+import type * as t3 from "./t3.ts"
 import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 
 const MIN = 60_000, DAY = 86_400_000
 /** Without a word about when it ends: soon at first, then less often. */
 const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
-export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
+export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|(reached|exceeded|exhausted) (your |the )?.{0,30}quota|quota[ _-]?(reached|exceeded|exhausted)|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance (is )?(too low|exhausted)|out of (credits|quota)/i
 
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key
@@ -55,7 +55,16 @@ function limitUntil(m: string, now: number): number | undefined {
 export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 
 /** The agent did not work, because its model has nothing left. */
-export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
+export function limitHit(l: t3.Look) {
+  if (l.state !== "failed") return false
+  // Prefer T3's error. Only use the provider message when T3 gave no detail.
+  return LIMIT.test(!l.why || l.why === 'The agent ended with "failed".' ? l.text : l.why)
+}
+
+export function deepSeek(model: string) {
+  const { provider, id } = splitModel(model)
+  return makerOf(provider, id).toLowerCase() === "deepseek"
+}
 
 const UNITS: Record<string, number> = { d: DAY, h: 60 * MIN, m: MIN, s: 1000 }
 
@@ -139,14 +148,16 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
-  const list = allowedFor(p, tier)
-  const first = list[0]
+  const list = allowedFor(p, tier).filter(m => !deepSeek(m))
+  const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
   const want = own ?? allow(p, tier, x.wanted) ?? first
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
+  if (deepSeek(want) && !(tier === "party" && x.small === true))
+    return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek is only for small everyday quests.`, cause: "owner", owner: true }
   const until = (m: string) => limitUntil(m, now)
   const free = (m: string) => !until(m)
   const avoided = new Set(x.avoid)
@@ -157,7 +168,8 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
   if (free(want)) return { model: want }
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))
-  const chosen = allow(p, tier, x.instead?.[tier])
+  const alternate = allow(p, tier, x.instead?.[tier])
+  const chosen = alternate && list.includes(alternate) ? alternate : undefined
   // The next fitting one takes over by itself; an explicit "ask" still asks, and so does the owner's own choice.
   const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(free)
   if (p.fallback === "auto" || byRule) {
@@ -166,7 +178,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
     if (found) return { model: found }
     // Nobody named a second model for this tier. Rather than let all work stand still, borrow one that the workspace uses already.
     if (!p.allowed?.[tier]?.length) {
-      const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !list.includes(m) && free(m))
+      const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !deepSeek(m) && !list.includes(m) && free(m))
       if (borrowed) return { model: borrowed }
     }
     return { owner: true, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }

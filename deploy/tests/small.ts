@@ -117,6 +117,11 @@ try {
       "src/userKeys.ts",
       "src/user-keys.ts",
       "src/signIn.tsx",
+      "src/sign-in.ts",
+      "src/log_in.ts",
+      "src/orders/people.ts",
+      "src/undo-data.ts",
+      "src/engine/worker.ts",
       "src/loginPage.tsx",
       "src/OAuthClient.ts",
       "src/sessionStore.ts",
@@ -184,6 +189,9 @@ try {
 
   // 6. extractBlock & parseNameOnlyZ
   {
+    const diff = "M\0docs/@diff-end.txt\0D\0notes.txt\0"
+    const complete = extractBlock(`@diff-start\0${diff}@diff-end\n`, "@diff-start", "@diff-end")
+    need(complete === diff && forbiddenSmall(parseNameStatusZ(complete))?.includes("notes.txt"), "A marker in a path must not hide a deletion.")
     const raw = "@ready\n@head abc\n@qfiles-start\0a.txt\0b dir/c.txt\0@qfiles-end\n"
     const block = extractBlock(raw, "@qfiles-start", "@qfiles-end")
     need(block !== undefined, "extractBlock must find block")

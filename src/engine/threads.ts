@@ -2,13 +2,13 @@
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
-import { canRun, modelList } from "../catalog.ts"
+import { canRun } from "../catalog.ts"
 import { bringFiles } from "../files.ts"
-import { allowedFor, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
+import { atLimit, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
-import { place, run, type Ran, reserve } from "../servers.ts"
+import { place, run, takes, type Ran, reserve } from "../servers.ts"
 import { shopFullest } from "../shop.ts"
 import { limitModelOf, withEffort } from "../small.ts"
 import { all, get, save } from "../store.ts"
@@ -16,8 +16,8 @@ import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run, Server, Task, Tier } from "../types.ts"
 import { splitModel } from "../model-list.ts"
-import { rulesOf } from "../taught.ts"
-import { fitModels } from "../teach.ts"
+import { supportsTask } from "../task-dispatch.ts"
+import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, fresh } from "./kept.ts"
 import { type Event, move, stepEvent } from "./record.ts"
@@ -196,11 +196,19 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
 export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[]) =>
   pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid })
 
-/** The models that the owner's rules give for a task, so that start, parked work and the wait shown agree. */
-export const fitFor = (p: Project, t: Pick<Task, "title" | "brief">) => fitModels(rulesOf(p), `${t.title} ${t.brief}`, modelList().models, allowedFor(p, "party"))
-
-/** The models that wrote the quest, which its Angel should not be. */
+/** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
 export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
+
+export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>
+  routeTask(p, t, q)
+
+export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
+  const selected = q.own?.[tier] || p.models[tier]
+  return selected && selected !== model && atLimit(selected) ? `${selected} reached its limit. Using ${model}.` : undefined
+}
+
+export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
+  t.merge ? routeAngel(p, q, builtWith(q.id)) : dispatchTask(p, t, q)
 
 /** Puts the history of this workspace's quests on a scout's server, and says where. */
 export async function bringHistory(s: Server, q: Quest): Promise<string> {
@@ -215,22 +223,36 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 }
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
-export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
+export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
   if (q?.reviewOnly && tier === "judge") {
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
   }
-  const m = pickFor(p, tier, q, x.model, x.instead, x.fit, x.avoid)
+  const decide = (): { model: string } | Wait => {
+    const project = get("project", p.id) ?? p
+    const now = q && fresh(q)
+    if (x.task) {
+      const task = get("task", x.task.id) as KeptTask | undefined
+      if (!now || !task || task.state !== "waiting") return { wait: "The task changed." }
+      return decisionFor(project, now, task)
+    }
+    if (tier === "party") return { wait: "The task is missing." }
+    if (tier === "judge") return now ? routeAngel(project, now, builtWith(now.id)) : { wait: "The quest is missing." }
+    return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid)
+  }
+  const m = decide()
   if ("wait" in m) return m
+  if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
   const pickedModel = m.model
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
+  const supports = x.task || tier === "judge" ? supportsTask : canRun
   const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
   // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
-  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
-  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
+  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && supports(sv, m.model), true) : undefined
+  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => supports(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   let hold: (() => void) | undefined = reserve(s.id, x.title)
   try {
@@ -240,6 +262,13 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     const extra = await x.extra?.(s)
     if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
     try {
+      if (x.task || tier === "judge") {
+        const current = decide()
+        if ("wait" in current) return current
+        const server = get("server", s.id)
+        if (current.model !== pickedModel || !server?.on || !takes(get("project", p.id) ?? p, server) || !supports(server, pickedModel))
+          return { wait: "Model availability changed. Choosing again." }
+      }
       const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra) })
       hold(); hold = undefined
       const r = await starting
@@ -253,7 +282,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
       if (!LIMIT.test(message(e))) throw e
       spent(pickedModel, message(e))
-      const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead, x.fit, x.avoid)
+      const next = decide()
       return "wait" in next ? next : { wait: `The model ${pickedModel} has reached its limit.`, cause: "limit" }
     }
   } finally {

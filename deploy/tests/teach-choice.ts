@@ -1,7 +1,4 @@
-/**
- * The rules of "Teach" count: the Leader is told them, the same plan answer follows a changed rule,
- * a limit leads to the next fitting model, and the Angel is not the model that built the quest.
- */
+/** The selected role stays until a provider limit, even when a plan names another model. */
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -34,37 +31,17 @@ try {
 
   // 1. The Leader's prompt holds the rules, the examples that fit and "rule".
   for (const [label, text] of [["leader", prompts.leader(p, quest, x)], ["replan", prompts.replan(p, quest, replanX)]] as const) {
-    for (const known of ["The owner's rules, the first one that fits wins:", "R1 x/bee", "R2 x/cee", "Make the start page nicer\"", '"model":"","rule":""'])
+    for (const known of ["The owner's Teach cards:", "R1 x/bee", "R2 x/cee", "Make the start page nicer\"", '"model":"","rule":""'])
       need(text.includes(known), `The ${label} prompt misses ${known}:\n${text}`)
     need(!text.includes("Quests run twice after a restart"), `The ${label} prompt holds an example that does not fit:\n${text}`)
     need(!text.includes("These rules win over"), "Without older words nothing is said about them.")
   }
-  need(prompts.modelGuide({ ...p, routing: "Use bee." })?.includes("These rules win over the owner's older words."), "Older words must be outranked.")
-
-  // 2. Without any rules the text is as it was before there were rules.
+  need(prompts.modelGuide(p)?.includes("Leave \"judge\" empty for the usual Angel"), "The Angel stays selected.")
   const none = { ...p, teach: [] }
-  const before = "Party (scout, builder, tester): x/ant, x/bee, x/cee\nAngel: x/ant, x/bee\nName the model of each task: x/ant for simple parts (one place, clear words, little to think about), x/bee or x/cee for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself. Leave \"model\" or \"judge\" (the model of the Angel) empty to use the usual model of that tier."
-  need(prompts.modelGuide(none) === before, `Without rules the model text changed:\n${prompts.modelGuide(none)}`)
+  need(prompts.modelGuide(none)?.includes("until its provider reports a limit"), "Keep the selected role without cards too.")
   need(!prompts.leader(none, quest, x).includes('"rule"'), "Without rules a task has no rule to name.")
-
-  // 3. readTasks: with a rule, an unusable rule, a named model, nothing.
-  const plan = [
-    { n: 1, title: "Make the start page nicer", brief: "The page", model: "x/bee", rule: "R1" },
-    { n: 2, title: "Shrink the intro video", brief: "Video encoding", model: "", rule: "R3" },
-    { n: 3, title: "Engine data", brief: "Repair the engine data", model: "x/cee" },
-    { n: 4, title: "Zzz", brief: "Qqq" },
-  ]
-  const [ruled, unusable, named, bare] = readTasks(plan, p)
-  need(ruled!.model === "x/bee" && ruled!.rule?.id === "ui" && !ruled!.stands, `A task with a rule: ${JSON.stringify(ruled)}`)
-  need(unusable!.rule?.id === "video" && unusable!.stands?.why === "allow" && unusable!.stands.for === "Dee" && unusable!.model !== "x/dee", `A task with an unusable rule: ${JSON.stringify(unusable)}`)
-  need(named!.model === "x/cee" && named!.rule?.id === "code", `A task with a named model: ${JSON.stringify(named)}`)
-  need(!bare!.model && !bare!.rule && !bare!.stands, `A task with nothing: ${JSON.stringify(bare)}`)
-  need(!readTasks(plan)[0]!.model, "Without a God a task has no model, as before.")
-
-  // 4. A changed rule changes the chosen model for the same plan answer.
-  const answer = [{ n: 1, title: "Make the start page nicer", brief: "The page", rule: "R1" }]
-  const changed = { ...p, teach: [{ ...rules[0]!, model: "x/cee" }, ...rules.slice(1)] }
-  need(readTasks(answer, p)[0]!.model === "x/bee" && readTasks(answer, changed)[0]!.model === "x/cee", "A changed rule must change the chosen model.")
+  const plan = [{ n: 1, title: "Page", brief: "Design", model: "x/bee", rule: "R1" }]
+  need(!("model" in readTasks(plan, p)[0]!), "A plan cannot replace the selected builder.")
 
   // 5. At a limit the next fitting model comes before the next in the list; an explicit "ask" waits.
   clearLimits()
@@ -93,7 +70,7 @@ try {
   need(got(pick(p, "judge", { avoid: ["x/ant"], own: { judge: "x/ant" } })) === "x/ant", "The owner's choice of Angel stays.")
 
   need(prompts.GOD.length <= 400, `The God's fixed text is ${prompts.GOD.length} characters.`)
-  console.log("ok teach-choice: the rules reach the Leader, a changed rule changes the model, a limit takes the next fitting one with a note, the Angel changes only at its limit")
+  console.log("ok teach-choice: the selected role survives plan suggestions, a limit leaves a note, the Angel changes only at its limit")
 } catch (e) {
   console.error(e)
   code = 1

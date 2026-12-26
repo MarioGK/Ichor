@@ -75,6 +75,19 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/stuck.ts",
   "src/suggest.ts",
   "src/takeback.ts",
+  "src/train.ts",
+  "src/model-list.ts",
+  "src/orders/people.ts",
+  "src/orders/quest.ts",
+  "src/orders/model.ts",
+  "src/orders/server.ts",
+  "src/teach-try.ts",
+  "src/taught.ts",
+  "src/teach.ts",
+  "src/undo-data.ts",
+  "src/task-dispatch.ts",
+  "src/task-routing.ts",
+  "src/task-routing-match.ts",
   "src/together.ts",
   "src/tryout.ts",
   "src/turn.ts",
@@ -91,7 +104,7 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
 
 /** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
 export const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
-  "auth", "login", "signin", "session", "oauth", "password",
+  "engine", "auth", "login", "signin", "session", "oauth", "password",
   "secret", "key", "keys", "token", "credential", "permission",
   "store", "storage", "database", "db", "schema", "migration", "sql",
   "payment", "billing", "invoice", "checkout", "price", "pricing",
@@ -196,6 +209,10 @@ export function normalizePath(p: string): string {
 export function pathWords(filePath: string): string[] {
   const out: string[] = []
   const segments = filePath.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  for (let i = 1; i < segments.length; i++) {
+    // sign-in.ts and log_in.ts have the same meaning as signIn.ts and logIn.ts.
+    out.push((segments[i - 1]! + segments[i]!).toLowerCase())
+  }
   for (const seg of segments) {
     const lower = seg.toLowerCase()
     out.push(lower)
@@ -303,8 +320,9 @@ export function extractBlock(out: string, startTag: string, endTag: string): str
   const from = out.indexOf(marker)
   if (from < 0) return undefined
   const start = from + marker.length
-  const end = out.indexOf(endTag, start)
-  if (end < 0) return undefined
+  // A file name can contain the marker, including a newline after it.
+  const end = out.lastIndexOf(endTag)
+  if (end < start || out[end - 1] !== "\0") return undefined
   return out.slice(start, end)
 }
 

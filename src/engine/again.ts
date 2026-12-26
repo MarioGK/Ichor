@@ -22,7 +22,7 @@ export type ResetTaskOpts = {
   parkWork?: boolean
   /** Guidance appended under OVERRIDE_LINE when not already in the brief. */
   repairText?: string
-  /** Optional replacement party model. */
+  /** Allowed alternative if the selected builder reaches a limit. */
   model?: string
 }
 
@@ -37,13 +37,10 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
     : t.brief
   const parked = keptParked(t, opts.parkWork)
-  const nextModel = opts.model || t.model
   return save("task", {
     ...t,
     brief: nextBrief,
-    ...(nextModel && { model: nextModel }),
-    // A model that the owner chose was chosen by no rule.
-    ...(nextModel !== t.model && { rule: undefined, stands: undefined }),
+    ...(opts.model && { limitAlternative: opts.model }),
     state: "waiting",
     tries: 0,
     tried: undefined,
@@ -138,8 +135,6 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const tasks = tasksOf(q) as KeptTask[]
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""
-  const withOverride = (brief: string) =>
-    repairText && !brief.includes(repairText) ? `${brief}\n\n${OVERRIDE_LINE}\n${repairText}` : brief
 
   const planUpdate = opts.model?.tier === "judge"
     ? {
@@ -157,11 +152,8 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     const problems = leftTexts.length ? leftTexts : (repairText ? [repairText] : [])
     if (problems.length) {
       const rt = addRepairTask(q, problems, { files: q.left?.files })
-      const nextBrief = leftTexts.length ? withOverride(rt.brief) : rt.brief
-      const nextModel = opts.model?.tier === "party" ? opts.model.model : rt.model
-      if (nextBrief !== rt.brief || nextModel !== rt.model) {
-        save("task", { ...rt, brief: nextBrief, ...(nextModel && { model: nextModel }), ...(nextModel !== rt.model && { rule: undefined, stands: undefined }) } as KeptTask)
-      }
+      const model = opts.model?.tier === "party" ? opts.model.model : undefined
+      if (repairText || model) resetTaskForRetry(rt, { repairText, model })
     }
     const afterTasks = tasksOf(q)
     const resuming = afterTasks.length > 0 && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
@@ -204,11 +196,12 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   let createdTask = false
   if (!opts.parkStuck && leftTexts.length) {
-    addRepairTask(q, leftTexts, { files: q.left?.files })
+    const rt = addRepairTask(q, leftTexts, { files: q.left?.files })
+    if (opts.model?.tier === "party") save("task", { ...rt, limitAlternative: opts.model.model } as KeptTask)
     createdTask = true
   } else if (!review && opts.parkStuck && !openTasks.length && repairText) {
     const rt = addRepairTask(q, [repairText], { title: "Repair from the God" })
-    if (opts.model?.tier === "party") save("task", { ...rt, model: opts.model.model, rule: undefined, stands: undefined } as KeptTask)
+    if (opts.model?.tier === "party") save("task", { ...rt, limitAlternative: opts.model.model } as KeptTask)
     createdTask = true
   }
 

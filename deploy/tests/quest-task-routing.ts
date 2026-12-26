@@ -1,0 +1,96 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Project, Quest } from "../../src/types.ts"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-quest-routing-"))
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+
+try {
+  const cheap = "opencode/deepseek/deepseek-v4-flash"
+  const astra = "codex/gpt-6.3-astra:medium"
+  const stalePro = "opencode/deepseek/deepseek-v4-pro"
+  const strong = "claudeAgent/claude-opus-5-6:medium"
+  const now = Date.now()
+  const row = (key: string, maker: string) => {
+    const [provider, ...parts] = key.split("/")
+    const id = parts.join("/").split(":")[0]!
+    return { id: provider, driver: provider, canRun: true, more: 0, models: [
+      { id, key: provider + "/" + id, name: id, maker, levels: ["medium"], favorite: false },
+    ] }
+  }
+  writeFileSync(join(home, "models.json"), JSON.stringify({ v: 1, servers: [
+    { id: "stale", at: now - 3_600_000, ok: true, more: 0, providers: [row(stalePro, "DeepSeek")] },
+    { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
+  ] }))
+  const store = await import("../../src/store.ts")
+  const { dispatchTask, readTasks } = await import("../../src/quests.ts")
+  const { supportsTask } = await import("../../src/task-dispatch.ts")
+  const { readTryOutcome } = await import("../../src/teach-try.ts")
+  const { spent, clearLimits, pick, limitHit } = await import("../../src/models.ts")
+  for (const id of ["listed", "unknown", "stale"]) {
+    const s = store.save("server", { id, on: true, ssh: null })
+    store.show("server", { ...s, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
+    assert.equal(supportsTask(s, cheap), id === "listed")
+  }
+  const p: Project = {
+    id: "p", name: "Routing", branch: "main", url: "", rule: "any", servers: [], push: "ask", teach: [], fallback: "auto",
+    models: { god: strong, party: strong, helper: strong, leader: strong, judge: strong }, allowed: { party: [cheap] },
+  }
+  const q: Quest = { id: "q", n: 1, project: p.id, title: "Copy", goal: "Fix spelling", state: "working", round: 1, at: now }
+  const card = { id: "everyday", model: cheap, name: "DeepSeek", for: "Small work", examples: [] }
+  const selected = { ...p, teach: [card] }
+  const small = { ...q, small: true }
+  for (const title of ["Fix a typo", "Review saved data", "Change the engine", "Editar o texto"]) {
+    const [task] = readTasks([{ n: 1, title, brief: title, model: cheap, rule: "R1" }], selected)
+    assert(task)
+    for (const [project, quest, expected] of [
+      [{ ...p, teach: undefined }, small, strong],
+      [p, small, strong],
+      [selected, q, strong],
+      [selected, small, cheap],
+      [{ ...p, models: { ...p.models, party: cheap } }, small, cheap],
+    ] as const) {
+      const actual = dispatchTask(project, task, quest)
+      const preview = readTryOutcome(project, title, JSON.stringify({ small: quest.small, parts: [{ what: title, model: cheap, rule: "R1" }] }))
+      assert("model" in actual && actual.model === expected, JSON.stringify(actual))
+      assert(preview.kind === "done" && preview.parts[0]?.model === actual.model, JSON.stringify(preview))
+    }
+  }
+  const task = { title: "One", brief: "Two" }
+  for (const path of ["src/auth.ts", "src/access.ts", "src/keys.ts", "src/billing.ts", "src/engine/part.ts"]) {
+    const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
+    const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
+    for (const result of [byQuest, byTask]) assert("model" in result && result.model === strong, path)
+    assert("wait" in dispatchTask(selected, { ...task, files: [path] }, { ...small, own: { party: cheap } }))
+  }
+  const stale = { ...selected, teach: [{ ...card, model: stalePro }], allowed: { party: [cheap, stalePro] } }
+  assert("wait" in dispatchTask(stale, task, small))
+  assert("wait" in dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q))
+  const override = dispatchTask(selected, task, { ...small, own: { party: astra } })
+  assert("model" in override && override.model === astra)
+  assert(!limitHit({ state: "done", text: "The API returned 429.", link: "" }))
+  assert(!limitHit({ state: "failed", why: "Connection lost", text: "The API returned 429.", link: "" }))
+  assert(!limitHit({ state: "failed", why: "Server overloaded", text: "", link: "" }))
+  const roles = { ...p, allowed: { party: [cheap, astra], leader: [cheap, astra], helper: [cheap, astra], judge: [cheap, astra] } }
+  for (const tier of ["party", "leader", "helper", "judge"] as const)
+    assert.deepEqual(pick(roles, tier), { model: strong })
+  const repair = dispatchTask(roles, { ...task, role: "repair", limitAlternative: astra }, q)
+  assert("model" in repair && repair.model === strong)
+  spent(strong, "429")
+  for (const tier of ["party", "leader", "helper", "judge"] as const)
+    assert.deepEqual(pick(roles, tier), { model: astra })
+  const fallback = dispatchTask(roles, task, small)
+  assert("model" in fallback && fallback.model === astra && fallback.stands?.why === "limit" && fallback.modelWhy?.includes(strong))
+  assert("wait" in dispatchTask(p, task, small))
+  clearLimits()
+  const back = dispatchTask(roles, task, small)
+  assert("model" in back && back.model === strong && !back.stands)
+  console.log("Role choices, everyday opt-in, Teach, server availability and provider limits agree.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
