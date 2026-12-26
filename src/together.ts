@@ -79,6 +79,13 @@ echo "@main $(git rev-parse "origin/$MAIN")"
 echo "@head $head $(git rev-parse "HEAD^{tree}") $ref"
 printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`
 
+/** The same words about one quest as it is, without joining anything. Its old code is where it began. */
+export const OWN = `git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
+for f in deploy/starts.ts scripts/starts.sh; do if git cat-file -e "$COMMIT:$f" 2>/dev/null; then echo "@starts $f"; break; fi; done
+echo "@in $N"
+echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
+echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
+
 export type Joined = { head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
