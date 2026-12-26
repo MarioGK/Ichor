@@ -49,6 +49,8 @@ import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
+import { allowModel, setTeach } from "./taught.ts"
+import { tryTeach } from "./teach-try.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 
@@ -361,6 +363,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "rent.go": () => { go() },
   words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
+  teach: setTeach, "teach.allow": allowModel, "teach.try": x => tryTeach(x),
   home: setHome,
   "home.list": async x => {
     const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))

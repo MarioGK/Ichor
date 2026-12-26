@@ -32,6 +32,8 @@ export const ORDERS = {
   // Models: quest overrides and favourite stars stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
+  // The rules about models: the God reads them as the owner's own words.
+  teach: owner, "teach.allow": owner, "teach.try": owner,
   // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
   // The God's own folder holds things of all Gods.

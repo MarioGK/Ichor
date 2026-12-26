@@ -1,5 +1,6 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
+import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
@@ -22,6 +23,15 @@ export type Server = {
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
+/** One card of "Teach": a model, or the families to take the best of, what it is for in the owner's words, and examples. */
+export type TeachRule = { id: string; model?: string; families?: Family[]; name: string; for: string; examples: string[] }
+/** The rule by which a model was chosen, as it was then. */
+export type RuleMark = { id: string; name: string; for: string }
+/** Another model does the work: `for` is the name of the one that should have, and why it does not. */
+export type Stands = { for: string; why: "limit" | "allow" | "server" }
+export type TeachPart = { what: string; model: string; rule?: RuleMark; stands?: Stands }
+/** A made-up wish tried on the rules: which model would do which part. */
+export type TeachTry = { id: string; project: string; wish: string; at: number; state: "asking" | "done" | "failed"; parts?: TeachPart[]; by?: string; why?: string }
 /** A picture of a workspace. `id` is the sha256 of its bytes in hex. */
 export type LogoFile = { id: string; type: string; size: number; w?: number; h?: number; /** Where it is in the repository. An own picture has none. */ path?: string }
 export type Logo = {
@@ -64,6 +74,8 @@ export type Project = {
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
   routing?: string
+  /** This God's own rules about models. Missing means those of all Gods. */
+  teach?: TeachRule[]
   /** False: no care at night, only when the owner asks for it. */
   care?: boolean
   /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
@@ -119,6 +131,8 @@ export type RunTold = {
   leaders: Record<string, string>
   gods: Record<string, string>
   routing: string
+  /** The mark of the rules about models that stand in this thread. */
+  teach?: string
   folder: string
   /** The newest message of the chat that this thread was told. What others wrote after it comes with the next turn. */
   chat?: number
@@ -641,6 +655,10 @@ export type Task = {
   brief: string
   role?: Role
   model?: string
+  /** The owner's rule by which the model was chosen. */
+  rule?: RuleMark
+  /** Set when another model does it than the rule names. */
+  stands?: Stands
   /** How the judge knows that it is done. */
   done_means?: string
   /** How this task is proven, named before the work begins. */
@@ -719,6 +737,10 @@ export type Settings = {
   rents?: Record<string, WorkspaceRent>
   /** What was spent, and what is left, as Agent 37 says it. */
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
+  /** The rules about models for all Gods. Missing means the first ones, `START` in teach.ts. */
+  teach?: TeachRule[]
+  /** The last try of a made-up wish. */
+  teachTry?: TeachTry
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
