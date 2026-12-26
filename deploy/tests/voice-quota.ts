@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
+import { fakeTs } from "../fake-ts.ts"
 import { right, type Word } from "../../src/words.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -472,13 +473,15 @@ if (runSection("3")) {
     },
   })
 
+  const ts = fakeTs()
   let asked = new URLSearchParams()
   let oauthUrl = ""
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(r): Promise<Response> {
-      const path = new URL(r.url).pathname
+      const { pathname: path, search } = new URL(r.url)
+      if (!path.startsWith("/oauth/")) return fetch(new Request(ts.url + path + search, r))
       if (path === "/oauth/userinfo") {
         return Response.json({ sub: "late-guest", email: "late@example.invalid", email_verified: true, name: "Sofia" })
       }
@@ -505,6 +508,7 @@ if (runSection("3")) {
       ICHOR_ORIGIN: baseUrl,
       ICHOR_OWNER: "owner@example.invalid",
       ICHOR_EMPTY: "1",
+      ...ts.env,
       TS_URL: oauthUrl,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${fakeStt.port}/v1`, token: "tok" }),
@@ -535,6 +539,14 @@ if (runSection("3")) {
       },
       order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),
       close: () => ws.close(),
+    }
+  }
+
+  async function persisted(what: string, check: () => boolean) {
+    const end = Date.now() + 5000
+    while (!check()) {
+      need(Date.now() < end, what)
+      await Bun.sleep(25)
     }
   }
 
@@ -602,6 +614,11 @@ if (runSection("3")) {
     owner.close()
     guest.close()
 
+    await persisted("Queued jobs have not reached TerraScale", () =>
+      !!ts.get("media", m1.id)?.voice && !!ts.get("media", m2.id)?.voice
+      && !!ts.get("message", msg1Id) && !!ts.get("message", msg2Id),
+    )
+
     // Kill and restart Ichor! Now proxy works -> open jobs MUST resume after restart, oldest first, one after the other!
     app.kill()
     await app.exited
@@ -623,7 +640,7 @@ if (runSection("3")) {
     const waitMsgText = async (ws: ReturnType<typeof connectWs>, initialDocs: any[], id: string, want: string) => {
       const init = initialDocs.find(m => m.id === id)
       if (init?.text === want) return init
-      return await ws.until(`msg ${id} text=${want}`, m => m.kind === "message" && m.doc?.id === id && m.doc?.text === want && m.doc, 8_000)
+      return await ws.until(`msg ${id} text=${want}`, m => m.kind === "message" && (m.doc?.id ?? m.id) === id && (m.doc?.text ?? m.set?.text) === want, 8_000)
     }
 
     await waitMsgText(owner2, hello2.docs.message, msg1Id, "Oldest recording on Ichor")
@@ -637,24 +654,25 @@ if (runSection("3")) {
     owner2.close()
     guest2.close()
 
-    // Restart a SECOND time with an 8-day-old expired job seeded on disk:
+    await persisted("Completed jobs have not reached TerraScale", () =>
+      !ts.get("media", m1.id)?.voice && !ts.get("media", m2.id)?.voice
+      && ts.get("message", msg1Id)?.text === "Oldest recording on Ichor"
+      && ts.get("message", msg2Id)?.text === "Second guest recording on TerraScale",
+    )
+
+    // Restart a SECOND time with an 8-day-old expired job in TerraScale:
     // completed jobs must NOT run twice, and the expired job must be dropped without hitting the proxy.
     app.kill()
     await app.exited
-    const seedExpired = await runEval(`
-      import { openStore, save } from "./src/store.ts"
-      await openStore()
-      save("media", {
-        id: "expired_late_voice_doc",
-        name: "expired.wav",
-        type: "audio/wav",
-        size: 100,
-        by: "owner",
-        at: Date.now() - 8 * 86_400_000,
-        voice: { by: "owner", owner: true, since: Date.now() - 8 * 86_400_000 },
-      })
-    `, { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home })
-    need(seedExpired.exitCode === 0, `Seed expired job failed: ${seedExpired.stderr}${seedExpired.stdout}`)
+    ts.seed("media", {
+      id: "expired_late_voice_doc",
+      name: "expired.wav",
+      type: "audio/wav",
+      size: 100,
+      by: "owner",
+      at: Date.now() - 8 * 86_400_000,
+      voice: { by: "owner", owner: true, since: Date.now() - 8 * 86_400_000 },
+    })
 
     app = spawnApp()
     await waitHealthy(app)
@@ -683,7 +701,7 @@ if (runSection("3")) {
     const msg3Id = "3".repeat(24)
     owner3.order("say", { id: msg3Id, project: proj.id, text: "", media: [m3.id] })
     await owner3.until("msg3 saved", m => m.got === msg3Id)
-    await owner3.until("msg3 transcribed after retry", m => m.kind === "message" && m.doc?.id === msg3Id && m.doc?.text === "Third after retry wait", 6_000)
+    await owner3.until("msg3 transcribed after retry", m => m.kind === "message" && (m.doc?.id ?? m.id) === msg3Id && (m.doc?.text ?? m.set?.text) === "Third after retry wait", 6_000)
 
     owner3.close()
 
@@ -693,6 +711,7 @@ if (runSection("3")) {
     await app.exited
     fakeStt.stop(true)
     fakeOAuth.stop(true)
+    await ts.close()
     rmSync(home, { recursive: true, force: true })
   }
 }

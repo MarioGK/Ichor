@@ -648,7 +648,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
     // Search hits show the logo of their workspace
     await nav(`${baseUrl}/#w/w-amber/chat`)
-    await Bun.sleep(100)
+    await waitFor(`document.querySelector(".sr-trigger")`, "Search trigger available")
     await cdp.eval(`document.querySelector(".sr-trigger").click()`)
     await waitFor(`document.querySelector(".sr-input")`, "Search panel opened")
     await cdp.eval(`(() => {

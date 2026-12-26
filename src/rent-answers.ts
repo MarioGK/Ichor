@@ -4,31 +4,51 @@
  * there is no answer, the agent starts on a server that has the model: a machine is never a reason for another model.
  */
 import * as a37 from "./agent37.ts"
-import { onRented, wished } from "./rent-models.ts"
+import { onRented, probeKey, wished } from "./rent-models.ts"
 import { all, get, save } from "./store.ts"
 import type { Server } from "./types.ts"
 
 /** After no answer the next question comes so much later. What answered is asked again after some hours. */
 export const timing = { againMs: 2 * 60_000, freshMs: 6 * 60 * 60_000 }
-const key = (model: string) => model.split(":")[0]!
 
-/** One line for each model that answered. OpenCode's models speak one of two languages. */
+/** Check the installed adapter's route and require an actual reply, even on HTTP 200. */
 const ASK = `. ~/.ichor/env
-q() { curl -s -m 45 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' "$ANTHROPIC_BASE_URL/v1/$1" -d "$2"; }
-one() { local k=$1 p=$2 m=$3 c=
-  case "$p" in
-    codex) command -v codex >/dev/null && c=$(q responses "{\\"model\\":\\"$m\\",\\"input\\":\\"Say ok.\\"}");;
-    claudeAgent) command -v claude >/dev/null && c=$(q messages "{\\"model\\":\\"$m\\",\\"max_tokens\\":8,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Say ok.\\"}]}");;
-    *) command -v opencode >/dev/null && { c=$(q responses "{\\"model\\":\\"$m\\",\\"input\\":\\"Say ok.\\"}"); [ "$c" = 200 ] || c=$(q chat/completions "{\\"model\\":\\"$m\\",\\"max_tokens\\":8,\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Say ok.\\"}]}"); };;
-  esac
-  [ "$c" = 200 ] && echo "@answers $k" || echo "@silent $k $c"; }
+one() { local k=$1 p=$2 m=$3 c=missing tool
+  case "$p" in codex) tool=codex;; claudeAgent) tool=claude;; *) tool=opencode;; esac
+  if command -v "$tool" >/dev/null; then
+    c=$(node -e '
+const [tool, model] = process.argv.slice(1), env = process.env
+async function probe() {
+  let route = tool === "claude" ? "messages" : "responses"
+  if (tool === "opencode") {
+    const cfg = require(env.HOME + "/.config/opencode/opencode.json").provider.cliproxy
+    if (!Object.hasOwn(cfg.models, model)) return "missing"
+    if ((cfg.models[model].provider?.npm ?? cfg.npm) === "@ai-sdk/openai-compatible") route = "chat/completions"
+  }
+  const prompt = "Say ok."
+  const body = route === "responses" ? { model, input: prompt } :
+    { model, messages: [{ role: "user", content: prompt }], ...(route === "messages" && { max_tokens: 16 }) }
+  const r = await fetch(env.ANTHROPIC_BASE_URL + "/v1/" + route, {
+    method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
+    headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", "anthropic-version": "2023-06-01" }
+  })
+  if (!r.ok) return r.status
+  const data = await r.json()
+  const text = route === "messages" ? data.content?.find(x => x.type === "text")?.text :
+    route === "responses" ? data.output?.flatMap(x => x.content ?? []).find(x => x.type === "output_text")?.text :
+    data.choices?.[0]?.message?.content
+  return !data.error && text?.trim() ? "ok" : "empty"
+}
+probe().then(console.log, () => console.log("failed"))' "$tool" "$m")
+  fi
+  [ "$c" = ok ] && echo "@answers $k" || echo "@silent $k $c"; }
 while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 
 const asking = new Set<string>(), asked = new Map<string, number>()
 /** The models that somebody of this workspace may want there, by the names that everybody knows. */
 export const wants = (project: string | undefined): string[] => {
   const p = project ? get("project", project) : undefined
-  return [...new Set([...Object.values(p?.models ?? {}), ...Object.values(p?.allowed ?? {}).flat(), ...(wished.get(project ?? "") ?? [])].filter((m): m is string => !!m && !!onRented(m)).map(key))]
+  return [...new Set([...Object.values(p?.models ?? {}), ...Object.values(p?.allowed ?? {}).flat(), ...(wished.get(project ?? "") ?? [])].filter((m): m is string => !!m && !!onRented(m)).map(probeKey))]
 }
 
 /** Asks what is not known yet. Beside the start of a machine and at each look. Never throws and is never waited for. */

@@ -14,9 +14,9 @@ const root = mkdtempSync("/tmp/ichor-moved-"), here = join(import.meta.dir, ".."
 // --- The follower ---
 
 const sh = (cmd: string[], cwd = root) => { const p = Bun.spawnSync(cmd, { cwd, env: { PATH: process.env.PATH!, HOME: root, GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@a", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@a" } }); if (p.exitCode) throw new Error(`${cmd.join(" ")}: ${p.stderr}`); return p.stdout.toString().trim() }
-const repo = `${root}/repo`, releases = `${root}/releases`
+const repo = `${root}/repo`, followReleases = `${root}/releases-follow`, hookReleases = `${root}/releases-hook`
 for (const d of ["src/web", "deploy"]) mkdirSync(`${repo}/${d}`, { recursive: true })
-mkdirSync(releases); mkdirSync(`${root}/bin`)
+mkdirSync(followReleases); mkdirSync(hookReleases); mkdirSync(`${root}/bin`)
 sh(["git", "init", "-q", "-b", "main", repo])
 cpSync(`${here}/follow.ts`, `${repo}/deploy/follow.ts`)
 writeFileSync(`${repo}/deploy/starts.ts`, "")
@@ -31,11 +31,11 @@ writeFileSync(`${root}/bin/git`, `#!/bin/sh\n[ "$1" = ls-remote ] && echo x >> $
 const asked = () => existsSync(`${root}/asked`) ? readFileSync(`${root}/asked`, "utf8").length / 2 : 0
 const runs = () => fetch(`http://127.0.0.1:${port}/health`).then(r => r.json() as Promise<{ version: string }>, () => undefined).then(x => x?.version)
 const live = async (c: string, ms = 25_000) => { const at = Date.now(); while (await runs() !== c) { if (Date.now() - at > ms) throw new Error(`${c.slice(0, 7)} does not go live.`); await Bun.sleep(50) } return Date.now() - at }
-const tell = (c: string) => { writeFileSync(`${releases}/moved.part`, c); renameSync(`${releases}/moved.part`, `${releases}/moved`) }
+const tell = (c: string) => { writeFileSync(`${followReleases}/moved.part`, c); renameSync(`${followReleases}/moved.part`, `${followReleases}/moved`) }
 
 const followed = (async () => {
 const first = commit()
-const follower = Bun.spawn([process.execPath, `${here}/follow.ts`], { stdout: process.env.LOUD ? "inherit" : "ignore", stderr: "inherit", env: { PATH: `${root}/bin:${dirname(process.execPath)}:${process.env.PATH}`, HOME: root, ICHOR_REPO: repo, ICHOR_RELEASES: releases, ICHOR_PORT: `${port}`, ICHOR_SELDOM_MS: "6000", ICHOR_FOLLOW_GAP_MS: "0" } })
+const follower = Bun.spawn([process.execPath, `${here}/follow.ts`], { stdout: process.env.LOUD ? "inherit" : "ignore", stderr: "inherit", env: { PATH: `${root}/bin:${dirname(process.execPath)}:${process.env.PATH}`, HOME: root, ICHOR_REPO: repo, ICHOR_RELEASES: followReleases, ICHOR_PORT: `${port}`, ICHOR_SELDOM_MS: "6000", ICHOR_FOLLOW_GAP_MS: "0" } })
 try {
   await live(first)
   // Nothing was ever told: it looks as before.
@@ -62,7 +62,7 @@ try {
 // --- The quests ---
 
 const own = freePort(), origin = `http://127.0.0.1:${own}`
-Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${own}`, ICHOR_ORIGIN: origin, ICHOR_EMPTY: "1", ICHOR_TOGETHER_MS: "3000", ICHOR_RELEASES: releases, ICHOR_REPO: "https://github.com/Owner/One" })
+Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${own}`, ICHOR_ORIGIN: origin, ICHOR_EMPTY: "1", ICHOR_TOGETHER_MS: "3000", ICHOR_RELEASES: hookReleases, ICHOR_REPO: "https://github.com/Owner/One" })
 const { get, save } = await import("../../src/store.ts"), gh = await import("../../src/github.ts"), { fakeGithub } = await import("../github-fake.ts")
 await import("../../src/main.ts")
 const g = fakeGithub()
@@ -77,7 +77,7 @@ const push = async (after: string, message = "Somebody else's work\n\nmore", rep
   return (await fetch(`${origin}/github/hook`, { method: "POST", body, headers: { "x-github-event": "push", "x-github-delivery": `delivery-${++m}`, "x-hub-signature-256": `sha256=${createHmac("sha256", g.hook).update(body).digest("hex")}` } })).status
 }
 need(await push("a".repeat(40)) === 202 && !moved("works"), "A quest hears of what Ichor brought to main itself.")
-need(readFileSync(`${releases}/moved`, "utf8") === "a".repeat(40), "The follower is not told.")
+need(readFileSync(`${hookReleases}/moved`, "utf8") === "a".repeat(40), "The follower is not told.")
 need(await push("b".repeat(40)) === 202 && moved("works")?.by === "main: Somebody else's work" && !!moved("paused"), `An open quest does not hear at once: ${JSON.stringify(moved("works"))}`)
 need(!moved("other") && !moved("over"), "A quest of another workspace, or one that is over, hears it.")
 const at = moved("works")!.at
@@ -87,7 +87,7 @@ await push("a".repeat(40))
 for (const end = Date.now() + 8_000; moved("works")!.at === at && Date.now() < end;) await Bun.sleep(50)
 need(moved("works")!.by === "main: One more", "A push that was held back is lost when Ichor pushes itself.")
 await push("d".repeat(40), "Another repository", "Owner/Two")
-need(readFileSync(`${releases}/moved`, "utf8") === "a".repeat(40) && moved("other")?.by === "main: Another repository", "Another repository puts Ichor live, or its own quests do not hear it.")
+need(readFileSync(`${hookReleases}/moved`, "utf8") === "a".repeat(40) && moved("other")?.by === "main: Another repository", "Another repository puts Ichor live, or its own quests do not hear it.")
 
 await followed
 console.log(`Main has moved: ${passed} checks.`)

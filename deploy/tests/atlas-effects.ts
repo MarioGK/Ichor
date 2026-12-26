@@ -361,6 +361,8 @@ async function performanceRun(page: Page) {
     await Bun.sleep(200)
     live.change("quest", q.id, { state: "delivered", ended: Date.now(), round: 2 })
     await page.waitFor("!!document.querySelector('#effect[data-name=delivered] canvas')")
+    const mistState = "getComputedStyle(document.querySelector('.atlas-mist')).animationPlayState"
+    assert.equal(await page.eval(mistState), "paused", "pause scenery during the delivery")
     const [x,y] = await page.eval<[number,number]>(`(() => {
       const stage = document.querySelector('.atlas-stage').getBoundingClientRect()
       const world = document.querySelector('.atlas-world')
@@ -390,6 +392,7 @@ async function performanceRun(page: Page) {
     console.log("20 cities, 150 quests, 390x640, 4x CPU during bloom", perf, "minimum fps", threshold)
     assert.ok(perf.overflow <= 0)
     await page.waitFor(idle)
+    assert.equal(await page.eval(mistState), "running", "resume scenery after the delivery")
     // A stalled host can exhaust the bloom before the pinch. Never count idle
     // frames or combine the frame rate of one run with movement from another.
     if (!(perf.frames >= 30 && perf.pan > 20 && perf.zoom > 1.15)) return 0

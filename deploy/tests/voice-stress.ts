@@ -25,6 +25,7 @@ import { closeKeep, isMemoryOnly, listTakes, MEMORY_ONLY_NOTE, readPcm, saveTake
 import * as takeMod from "../../src/web/voice/take.ts"
 import { decodeWav, encodeWav, floatToInt16, SAMPLE_RATE } from "../../src/web/voice/wav.ts"
 import { offer } from "../../src/words.ts"
+import { fakeTs } from "../fake-ts.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -626,11 +627,13 @@ function concat(...arrays: Float32Array[]): Float32Array {
 
   let asked = new URLSearchParams()
   let oauthUrl = ""
+  const ts = fakeTs()
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(r): Promise<Response> {
-      const path = new URL(r.url).pathname
+      const { pathname: path, search } = new URL(r.url)
+      if (!path.startsWith("/oauth/")) return fetch(new Request(new URL(path + search, ts.url), r))
       if (path === "/oauth/userinfo") {
         return Response.json({ sub: "stress-guest", email: "guest@example.invalid", email_verified: true, name: "Luna" })
       }
@@ -657,6 +660,7 @@ function concat(...arrays: Float32Array[]): Float32Array {
       ICHOR_ORIGIN: baseUrl,
       ICHOR_OWNER: "owner@example.invalid",
       ICHOR_EMPTY: "1",
+      ...ts.env,
       TS_URL: oauthUrl,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${fakeStt.port}/v1`, token: sttToken }),
@@ -805,6 +809,7 @@ function concat(...arrays: Float32Array[]): Float32Array {
     fakeStt.stop(true)
     fakeModel.stop(true)
     fakeOAuth.stop(true)
+    await ts.close()
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }

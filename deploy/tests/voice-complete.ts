@@ -1,35 +1,39 @@
-/** Isolated speech proxy, real media files and SQLite, two separate processes across a restart. */
+/** Isolated speech proxy, real media operations and fake TerraScale, two separate processes across a restart. */
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fakeTs } from "../fake-ts.ts"
 
 const phase = process.env.ICHOR_VOICE_COMPLETE
 if (!phase) {
   const root = mkdtempSync(join(tmpdir(), "ichor-voice-complete-"))
+  const ts = fakeTs()
   try {
     for (const step of ["send", "resume"]) {
       const child = Bun.spawn([process.execPath, import.meta.path], {
         stdout: "inherit", stderr: "inherit",
         env: {
           PATH: process.env.PATH!, HOME: root, ICHOR_HOME: root, ICHOR_EMPTY: "1", ICHOR_TEST: "1",
-          TS_KEY: "", SPEECH: '{"url":"https://speech.invalid"}', ICHOR_VOICE_COMPLETE: step,
+          ...ts.env, SPEECH: '{"url":"https://speech.invalid"}', ICHOR_VOICE_COMPLETE: step,
         },
       })
       assert.equal(await child.exited, 0, step)
     }
   } finally {
+    await ts.close()
     rmSync(root, { recursive: true, force: true })
   }
   process.exit(0)
 }
 
 const { openKey } = await import("../../src/auth.ts")
-const { all, get, home, save } = await import("../../src/store.ts")
+const { all, get, home, openStore, save, settled } = await import("../../src/store.ts")
 const { keep, read } = await import("../../src/media.ts")
 const { decodeWav, encodeWav, SAMPLE_RATE } = await import("../../src/wav.ts")
 const { PROXY_MAX_BYTES } = await import("../../src/speech.ts")
 const { recorded, mediaWordsPiece, route, start, waitForWords, withText } = await import("../../src/voice.ts")
+await openStore()
 const me = { id: "owner", owner: true, session: "" }
 const cookie = openKey(readFileSync(join(home, "key"), "utf8").trim())!.split(";")[0]!
 const wav = (sample: number) => encodeWav(new Int16Array(8000).fill(sample))
@@ -45,8 +49,11 @@ let largest = 0
 let bad = false
 
 // Read the actual PCM from each outgoing file. Naming a different file cannot change its answer.
-globalThis.fetch = (async (url: string, init: RequestInit) => {
-  const file = init.body instanceof FormData && init.body.get("file")
+const fetchStore = globalThis.fetch
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = input instanceof Request ? input.url : String(input)
+  if (!url.startsWith("https://speech.invalid/")) return fetchStore(input, init)
+  const file = init?.body instanceof FormData && init.body.get("file")
   if (url !== "https://speech.invalid/audio/transcriptions" || !(file instanceof File) || file.size > PROXY_MAX_BYTES) {
     bad = true
     return new Response(null, { status: 400 })
@@ -176,6 +183,7 @@ if (phase === "send") {
   assert.equal(calls.at(-1), 7000)
   assert.ok(get("media", pending.id)?.hearing)
   assert.ok(!bad)
+  await settled()
   process.exit(0)
 }
 
@@ -191,4 +199,6 @@ assert.equal(byName("one.wav").words, "Blue boat")
 assert.equal(byName("two.wav").words, "Green hill")
 assert.equal(byName("long.wav").words, first + " " + last)
 assert.ok(!bad)
+await settled()
 console.log("Completed recordings kept independent words across edits, delay, retry and restart. Missing words preserved audio. Browser pieces resumed in order.")
+process.exit(0)

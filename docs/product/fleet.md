@@ -21,10 +21,14 @@ Ichor follows agent activity and falls back to direct thread lookups when its se
 
 Cleanup settles finished Ichor threads and removes work folders only when their contents are safely saved elsewhere. Inspect the remaining items on the quest before removing anything manually.
 
+Before sleep, Ichor [checks each unsaved file version](../../src/park.ts) for keys. A warning keeps the disk for recovery. On a machine with a save warning and an outdated image or size, **Wake now** retries the backup without accepting jobs, then sleeps. After a successful retry the disk stays until normal expiry. Only the exact reviewed redaction examples in Ichor’s smoke test are recognized as test data. [Backup tests](../../deploy/tests/park-secrets.ts) verify that new matches, including those in earlier commits, stop the upload.
+
 ## Rented machines
 
 Set Agent 37 size, price and spending limits globally and per workspace. **Wake now** displays the price and checks wallet, memory and limits. **Sleep after work** drains active jobs. New demand can wake a machine again. A compatible awake rental can take work when capacity is comparable. Two active builders approaching checks with no free workshop can warm an existing machine after the configured wait, at most once per workspace per half hour. Only actual demand creates new capacity.
 
 An idle workspace can release account memory for another after 30 seconds. Disks and credentials stay separate. Quiet machines sleep within two minutes unless pending checks extend the window. The [relay](../../src/relay.ts) scopes Git and provider access. Treat a connected rental as having network access. **Terminal & logs** runs short commands in a fresh shell on an awake machine. Only the requesting owner session gets output. Commands can change files, so keep credentials out of them.
+
+Rentals use the [Ichor relay](../../src/relay.ts) to reach CLIProxy. Claude Code and Codex use their own clients. OpenCode runs Antigravity Neon at the selected level and uses chat completions for DeepSeek V4.1 Flash. A [model check](../../src/rent-answers.ts) requires a nonempty answer on the configured route. A listed model can still lack quota or fail a longer task. Verify [separate level and adapter checks](../../deploy/tests/agent-model.ts).
 
 Verify [server roles](../../src/server-role.ts), [Angel placement](../../src/engine/angel-place.ts), [God routing](../../deploy/tests/gods-home.ts), [review dispatch](../../deploy/tests/angel-project-dispatch.ts), [rental lifecycle](../../deploy/tests/rent-life.ts) and [console privacy](../../deploy/tests/rent-wire.ts).

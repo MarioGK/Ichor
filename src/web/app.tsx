@@ -282,7 +282,8 @@ function App() {
   const chatShown = seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
 
   const historyNoteDest = useLiveStore(s =>
-    seen && !guest && activeRoute === "workspace-history" && project && viewRoute.quest
+    // A deferred History view can outlive its link. Never redirect a newer navigation.
+    seen && !guest && viewRoute === route && activeRoute === "workspace-history" && project && viewRoute.quest
       ? resolveNoteRoute({
           projectId: project.id,
           noteId: viewRoute.quest,

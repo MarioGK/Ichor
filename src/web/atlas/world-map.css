@@ -450,6 +450,11 @@
   100% { offset-distance: 100%; opacity: 0; }
 }
 .atlas[data-hidden] .atlas-weather * { animation-play-state: paused !important; }
+/* Leave the camera and delivery sparks moving while the delivery plays. */
+:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-world
+  :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i) {
+  animation-play-state: paused;
+}
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) .atlas-weather { display: none; }
 }

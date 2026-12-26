@@ -25,7 +25,7 @@ try {
   const other = { ...p, id: "one-more" }
   const a = save("server", {
     id: "a", ssh: null, on: true,
-    rented: { instance: "a1", state: "awake", made: clock(), answers: { "antigravity/gemini-4-neon": clock() } },
+    rented: { instance: "a1", state: "awake", made: clock(), answers: { [model]: clock() } },
   })
   const b = save("server", { id: "b", ssh: null, on: true, proxied: true })
   const data = (s: Server) => join(home, s.id, "t3", "userdata")
