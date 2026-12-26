@@ -1,4 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { AudioUnavailable } from "./transcript-unavailable.ts"
+import { requireAudioFormat } from "./required-audio.ts"
 import { isFlash } from "./model-sets.ts"
 import { reviewBranch } from "./angel-review.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
@@ -373,9 +375,11 @@ export type SoundAttachment = {
   name: string
   mimeType: string
   sizeBytes: number
+  sha256?: string
 }
 
 export type SoundSendOptions = {
+  audioRequired?: boolean
   attachments: SoundAttachment[]
   /** Words-only message to send via the old CLI route if sound upload/send fails and we confirmed nothing arrived. */
   fallbackMessage?: string
@@ -545,10 +549,17 @@ if (cmd === "prep_req") {
   const idx = Number(a3);
   const req = readJson("req.json");
   const att = req.attachments[idx];
-  const fpath = att.path;
+  let fpath = att.path;
   if (!fs.existsSync(fpath) || !fs.statSync(fpath).isFile()) { console.log("MISSING"); process.exit(2); }
   const size = fs.statSync(fpath).size;
   if (size <= 0) { console.log("EMPTY"); process.exit(2); }
+  if (req.audioRequired) {
+    if (size !== att.sizeBytes) process.exit(2);
+    const bytes = fs.readFileSync(fpath);
+    if (bytes.length !== size || (att.sha256 && require("crypto").createHash("sha256").update(bytes).digest("hex") !== att.sha256)) process.exit(2);
+    fpath = path.join(tmp, "original-" + idx);
+    fs.writeFileSync(fpath, bytes);
+  }
   writeJson("body.json", { jsonrpc: "2.0", id: 100 + idx, method: "tools/call", params: { name: "t3_attachment_prepare_upload", arguments: { upload: { type: "file", name: att.name, mimeType: att.mimeType, sizeBytes: size } } } });
   console.log(fpath);
   console.log(att.mimeType);
@@ -579,6 +590,8 @@ if (cmd === "final_req") {
   const req = readJson("req.json");
   const mode = req.mode;
   const prepared = mode === "interrupt" ? [] : readJson("prepared.json");
+  if (req.audioRequired && (!prepared.length || prepared.length !== req.attachments.length ||
+      new Set(prepared.map(a => a.id)).size !== prepared.length)) { console.log("prepare"); process.exit(1); }
   let tool, args;
   if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
@@ -746,6 +759,17 @@ if cmd == "prep_req":
     if size <= 0:
         print("EMPTY")
         sys.exit(2)
+    if req.get("audioRequired"):
+        import hashlib
+        if size != att["sizeBytes"]:
+            sys.exit(2)
+        with open(path, "rb") as source:
+            data = source.read()
+        if len(data) != size or (att.get("sha256") and hashlib.sha256(data).hexdigest() != att["sha256"]):
+            sys.exit(2)
+        path = os.path.join(tmp, "original-" + str(idx))
+        with open(path, "wb") as snapshot:
+            snapshot.write(data)
     body = {"jsonrpc": "2.0", "id": 100 + idx, "method": "tools/call", "params": {"name": "t3_attachment_prepare_upload", "arguments": {"upload": {"type": "file", "name": att["name"], "mimeType": att["mimeType"], "sizeBytes": size}}}}
     json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
     print(path)
@@ -779,6 +803,9 @@ if cmd == "final_req":
     req = json.load(open(os.path.join(tmp, "req.json")))
     mode = req["mode"]
     prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
+    if req.get("audioRequired") and (not prepared or len(prepared) != len(req["attachments"]) or len(set(a["id"] for a in prepared)) != len(prepared)):
+        print("prepare")
+        sys.exit(1)
     if mode == "interrupt":
         tool = "t3_thread_interrupt"
         args = {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
@@ -896,7 +923,7 @@ while [ "$i" -lt "$att_count" ]; do
   i=$((i + 1))
 done
 
-helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+final_req=$(helper final_req "$tmp" "$project_id") || { echo "@err \${final_req:-$mode}"; exit 1; }
 rm -f "$tmp/res.code" "$tmp/res.out"
 if ! mcp_post "$tmp/body.json"; then
   reason=""
@@ -919,6 +946,31 @@ function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[
     mimeType: SAFE_MIME_RE.test(a.mimeType.split(";")[0]!.trim()) ? a.mimeType.split(";")[0]!.trim() : "audio/wav",
     sizeBytes: a.sizeBytes,
   }))
+}
+
+function soundPayload(sound: SoundSendOptions, model: string) {
+  if (!sound.audioRequired) return { attachments: sanitizeAttachments(sound.attachments) }
+  if (!sound.attachments.length) throw new AudioUnavailable("The recording is missing.")
+  let total = 0
+  const attachments = Array.from(sound.attachments, (a, index) => {
+    if (!a || !a.path?.startsWith("/") || /[\x00-\x1f\x7f]/.test(a.path) || !a.name || !a.mimeType) {
+      throw new AudioUnavailable("An audio attachment is invalid.")
+    }
+    requireAudioFormat({ name: a.name, type: a.mimeType, size: a.sizeBytes }, model, index, total)
+    const clean = sanitizeAttachments([a])[0]!
+    if (clean.name !== a.name || clean.mimeType !== a.mimeType.split(";")[0]!.trim()) {
+      throw new AudioUnavailable("An audio attachment could not be prepared safely.")
+    }
+    total += a.sizeBytes
+    return { ...clean, sha256: a.sha256 }
+  })
+  return { attachments, audioRequired: true }
+}
+
+function audioFailure(tag: string) {
+  if (tag === "sound rejected") return new AudioUnavailable("The server rejected the audio message.")
+  if (tag === "sound missing") return new AudioUnavailable("A copied recording is missing or changed.")
+  return new AudioUnavailable("The server could not upload the audio message.")
 }
 
 async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
@@ -965,6 +1017,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
     const rented = !flashReview && (s.rented || s.proxied) ? rentedName(x.model) : undefined
     const there = rented?.model ?? x.model
+    const launchSound = x.sound && soundPayload(x.sound, there)
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
@@ -1093,7 +1146,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             clientRequestId,
             modelSelection,
             workspaceStrategy: { type: "worktree", baseRef: x.base, branch: x.branch, startFromOrigin: false },
-            attachments: sanitizeAttachments(x.sound!.attachments),
+            ...launchSound,
           }, 180_000)
           if (res.ok && res.threadId) {
             const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
@@ -1101,6 +1154,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
           }
           why = res.ok ? "sound launch returned no thread" : res.err
           if (res.ok || !res.preSend) return await recoverLaunch()
+          if (x.sound?.audioRequired && (!res.noProject || n === 3)) throw audioFailure(why)
           if (res.noProject) {
             known.delete(`${s.id} ${p.id}`)
             await ready(s, p)
@@ -1362,8 +1416,9 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   }
   const plain = text
   text = tellShape(text)
-  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
+  if (!sound || (!sound.audioRequired && !sound.attachments.length)) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
+  const payload = soundPayload(sound, (s.rented || s.proxied ? rentedName(r.model)?.model : undefined) ?? r.model)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
@@ -1378,12 +1433,13 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
         threadId: r.thread,
         message: text,
         clientRequestId,
-        attachments: sanitizeAttachments(sound.attachments),
+        ...payload,
       }, 180_000)
       if (res.ok) return hear.unsure(r)
       if (!res.preSend) {
         return reconcileSend(s, r, d, text, clientRequestId)
       }
+      if (sound.audioRequired) throw audioFailure(res.err)
       const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
       sound.onFallback?.("Could not send sound; sent words instead")
       return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, clientRequestId, curPending, curQIds)
