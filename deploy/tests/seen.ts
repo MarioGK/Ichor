@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
+import { chatArrivals } from "../../src/web/game/chat/arrivals.ts"
 import { lookKey } from "../../src/reply.ts"
 import type { Message, User } from "../../src/types.ts"
 import { project as sampleProject } from "../made-up.ts"
@@ -41,6 +42,27 @@ function eq<T>(actual: T, expected: T, what: string) {
   if (actual !== expected) {
     throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
   }
+}
+
+// Arrival follows message identities, including messages folded inside a quest row.
+{
+  const check = chatArrivals()
+  const a = { id: "a", at: 100 }
+  const old = { id: "old", at: 20 }
+  const grouped = { id: "grouped", at: 100, quest: "q" }
+  const sent = { id: "sent", at: 200 }
+  const saved = { id: "saved", at: 300 }
+  const streamFor = (id: string) => id === saved.id ? "run" : undefined
+  eq(check([a], 100, [], streamFor), false, "opening snapshot is the baseline")
+  eq(check([old, a], 20, [], streamFor), false, "older history preserves reading")
+  eq(check([old, { ...a, at: 110 }], 20, [], streamFor), false, "existing message update preserves reading")
+  eq(check([old, a, grouped], 20, [], streamFor), true, "new grouped message with tied time follows")
+  eq(check([a, grouped, sent], 100, [], streamFor), true, "optimistic send follows")
+  eq(check([a, grouped], 100, [], streamFor), false, "outbox fallback preserves reading")
+  eq(check([a, grouped, sent, old], 20, [], streamFor), false, "confirmation and replay preserve reading")
+  eq(check([a], 100, ["run"], streamFor), true, "first streamed piece follows")
+  eq(check([a], 100, ["run"], streamFor), false, "more pieces preserve reading")
+  eq(check([a, saved], 100, [], streamFor), false, "stream completion preserves reading")
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -1029,13 +1051,49 @@ if (!chromeBin) {
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "line is gone at the next visit")
     }
 
-    // --- 9B. Much is new (does not fit): Phone (`owner`) picks up `ts-owner`'s mark on `many`,
-    //         opens at line near top with read context above it, single >=44px "To the end · 24 new" button,
-    //         clicking button marks all seen, Desktop then sees no line ---
+    // --- 9B. Open at the end without acknowledging skipped messages, even on return.
+    const atBottom = `(() => {
+      const c = document.querySelector(".chat")
+      return c && Math.abs(c.scrollHeight - c.scrollTop - c.clientHeight) <= 2 && !document.querySelector(".fresh")
+    })()`
     {
       await phone.eval(`location.hash = "#w/many/chat"`)
-      await phone.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh")`, "phone opened many at unread line with button")
+      await phone.waitFor(`document.querySelector('[data-msg="m-many-new-24"]') && document.querySelector(".new-line") && ${atBottom}`, "phone opened many at end")
       await Bun.sleep(120)
+      eq(readOwnerMark("w:many"), manyMark, "automatic opening leaves skipped entries unread")
+      await phone.eval(`document.querySelector(".chat").scrollTop -= 550`)
+      await phone.waitFor(`document.querySelector(".fresh")`, "manual browsing offers To the end")
+      const readingTop = await phone.eval<number>(`document.querySelector(".chat").scrollTop`)
+      await phone.eval(`document.querySelector('[data-msg="m-many-new-24"]').style.paddingBottom = "250px"`)
+      await Bun.sleep(120)
+      eq(await phone.eval<number>(`document.querySelector(".chat").scrollTop`), readingTop, "existing content growth preserves manual reading")
+      await phone.eval(`location.hash = "#menu"`)
+      await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "left many while reading")
+      eq(readOwnerMark("w:many"), manyMark, "leaving flushes no skipped mark")
+      await phone.eval(`location.hash = "#w/many/chat"`)
+      await phone.waitFor(`document.querySelector('[data-msg="m-many-new-24"]') && document.querySelector(".new-line") && ${atBottom}`, "reopening returns to end")
+      await phone.eval(`document.querySelector(".chat").scrollTop -= 550`)
+      await phone.waitFor(`document.querySelector(".fresh")`, "button available again")
+      await phone.eval(`(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true })
+        document.dispatchEvent(new Event("visibilitychange"))
+      })()`)
+      await Bun.sleep(80)
+      await phone.eval(`(() => {
+        delete document.hidden
+        document.dispatchEvent(new Event("visibilitychange"))
+      })()`)
+      await phone.waitFor(atBottom, "visible return resumes following")
+      await phone.eval(`document.querySelector(".chat").scrollTop -= 550`)
+      await phone.waitFor(`document.querySelector(".fresh")`, "reading before reconnect")
+      await ichor.stop()
+      await phone.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "disconnected while browsing")
+      await ichor.restart()
+      await phone.eval(`window.dispatchEvent(new Event("online"))`)
+      await phone.waitFor(atBottom, "reconnect hello returns to end without a new message")
+      eq(readOwnerMark("w:many"), manyMark, "reconnect leaves skipped entries unread")
+      await phone.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
+      await phone.waitFor(`document.querySelector(".fresh")`, "reader reached divider")
 
       const manyCheck = await phone.eval<{
         nextId: string | null
@@ -1067,9 +1125,8 @@ if (!chromeBin) {
         };
       })()`)
       eq(manyCheck.nextId, "m-many-new-1", "many line above m-many-new-1 (picked up ts-owner mark)")
-      need(manyCheck.lineTopRel >= 20 && manyCheck.lineTopRel <= 180, `line should open near top with read context above it, got ${manyCheck.lineTopRel}px`)
-      need(manyCheck.prevBottomRel > 0 && manyCheck.prevBottomRel <= manyCheck.lineTopRel + 2, `a little of what was read must show above the line: prevBottom=${manyCheck.prevBottomRel}, lineTop=${manyCheck.lineTopRel}`)
-      eq(manyCheck.atEnd, false, "when much is new, chat must NOT open at the end")
+      need(manyCheck.lineTopRel > 0 && manyCheck.prevBottomRel > 0, "reader can still see context above divider")
+      eq(manyCheck.atEnd, false, "manual browsing stays away from the end")
       eq(manyCheck.btnCount, 1, "never two buttons")
       need(manyCheck.btnText.includes("To the end") && manyCheck.btnText.includes("24"), `button must say To the end with count 24: ${manyCheck.btnText}`)
       need(manyCheck.btnH >= 44, `phone To the end button must be >=44px, got ${manyCheck.btnH}px`)
@@ -1103,38 +1160,21 @@ if (!chromeBin) {
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "desktop sees no line on many after phone finished")
     }
 
-    // --- 9C. More than 300 new messages (`deep`, 315 unread): fetches `older({ since })` and opens at line ---
+    // --- 9C. Older history still supplies the divider for all 315 unread entries.
     {
       await desktop.eval(`location.hash = "#w/deep/chat"`)
-      await desktop.waitFor(`document.querySelector(".new-line") && document.querySelector(".fresh") && !document.querySelector(".chat[data-placing]")`, "desktop opened deep (>300 new) at unread line")
+      await desktop.waitFor(`document.querySelector(".new-line")?.nextElementSibling?.dataset.item === "m-deep-011" &&
+        !document.querySelector(".chat[data-placing]") && ${atBottom}`, "deep history opens at end with divider above entry 11")
       await Bun.sleep(120)
-
-      const deepCheck = await desktop.eval<{
-        nextId: string | null
-        hasPrevRead: boolean
-        lineVisible: boolean
-        atEnd: boolean
-        btnText: string
-      }>(`(() => {
-        const chat = document.querySelector(".chat");
-        const cr = chat.getBoundingClientRect();
-        const line = document.querySelector(".new-line");
-        const lr = line.getBoundingClientRect();
-        const prev = document.querySelector('.gchat-item[data-msg="m-deep-010"]');
-        const pr = prev?.getBoundingClientRect();
-        return {
-          nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
-          hasPrevRead: Boolean(pr && pr.bottom > cr.top && pr.top < lr.top),
-          lineVisible: lr.top >= cr.top - 2 && lr.bottom <= cr.bottom,
-          atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
-          btnText: document.querySelector(".fresh")?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
-        };
-      })()`)
-      eq(deepCheck.nextId, "m-deep-011", ">300 new: line sits directly above m-deep-011")
-      eq(deepCheck.hasPrevRead, true, ">300 new: read message m-deep-010 visible above line")
-      eq(deepCheck.lineVisible, true, ">300 new: line visible on screen")
-      eq(deepCheck.atEnd, false, ">300 new: chat opens at line, not end")
-      need(deepCheck.btnText.includes("To the end") && deepCheck.btnText.includes("315"), `>300 new button text wrong: ${deepCheck.btnText}`)
+      eq(readOwnerMark("w:deep"), deepMark, "automatic deep opening cannot skip unread entries")
+      await desktop.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
+      await desktop.waitFor(`document.querySelector(".fresh")?.textContent.includes("315")`, "deep history has all 315 unread entries")
+      need(await desktop.eval<boolean>(`(() => {
+        const chat = document.querySelector(".chat").getBoundingClientRect()
+        const prev = document.querySelector('[data-msg="m-deep-010"]').getBoundingClientRect()
+        const line = document.querySelector(".new-line").getBoundingClientRect()
+        return prev.bottom > chat.top && prev.top < line.top && line.bottom <= chat.bottom
+      })()`), "previous read entry and divider visible together")
     }
 
     // --- 9D. Search jump, reply jump, and archive + restore do NOT move the mark (`jumps`) ---
@@ -1159,6 +1199,13 @@ if (!chromeBin) {
       await desktop.waitFor(`document.querySelector('.gchat-item[data-item="m-j-old-2"][data-flash]')`, "reply jump reached m-j-old-2")
       await Bun.sleep(200)
       eq(readOwnerMark("w:jumps"), jumpsMark, "reply jump must NOT move the mark")
+      await desktop.eval(`document.querySelector('[data-item="m-j-new-25"]').style.paddingBottom = "350px"`)
+      await Bun.sleep(120)
+      need(await desktop.eval<boolean>(`(() => {
+        const chat = document.querySelector(".chat").getBoundingClientRect()
+        const target = document.querySelector('[data-item="m-j-old-2"]').getBoundingClientRect()
+        return target.bottom > chat.top && target.top < chat.bottom
+      })()`), "existing message growth preserves explicit reply jump")
 
       // Leave `jumps` without scrolling by themself -> mark STILL untouched!
       await desktop.eval(`location.hash = "#w/small/chat"`)

@@ -109,3 +109,10 @@ export const sayingKeys = () => now.map(s => s.key)
 export const stillSaying = (p: Piece) => !finished.has(identity(p.project ?? "", p.key))
 export function forgetSaying() { endSaying(sayingKeys()) }
 export const useSaying = () => useSyncExternalStore(subscribe, () => now, () => now)
+
+// Chat placement needs the start of a reply, without redrawing the log for every token.
+export const streamForMessage = (id: string) => watched.get(id)
+export function useStreamKeys(project: string) {
+  const snapshot = () => JSON.stringify(now.filter(s => s.project === project).map(s => s.key))
+  return useSyncExternalStore(subscribe, snapshot, () => "[]")
+}

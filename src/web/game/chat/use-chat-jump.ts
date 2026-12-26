@@ -405,14 +405,14 @@ export function useChatJump(opts: {
     }
   }, [])
 
-  const onReached = useCallback((itemKey: string) => {
+  const onReached = useCallback((itemKey: string, canPlace: () => boolean, placed: () => void) => {
     cancelInFlight()
     setJumpFeedback(prev => (prev?.kind === "loading" ? undefined : prev))
     const jump = activeJumpRef.current
     if (jump && jump.source === "cite" && jump.key === itemKey && jump.citeReq) {
       const req = jump.citeReq
       const tryHighlight = (attempt: number) => {
-        if (activeJumpRef.current?.seq !== jump.seq) return req.resolve("gone")
+        if (!canPlace() || activeJumpRef.current?.seq !== jump.seq) return req.resolve("gone")
         const root = streamInnerRef.current
         if (!root) {
           req.resolve("gone")
@@ -434,6 +434,7 @@ export function useChatJump(opts: {
           }
         }
         if (targetEl && highlightPassageInElement(targetEl, req.cite.text, () => flash(itemKey))) {
+          placed()
           req.resolve("reached")
           if (jump.viaKeyboard) {
             setRovingKey(itemKey)

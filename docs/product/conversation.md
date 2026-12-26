@@ -16,7 +16,17 @@ If the connection is slow or offline, unsent messages stay in the browser outbox
 
 Every God text reply opens expanded by default—short, long, streamed, completed, newly received or previously unseen—so nothing important hides behind a fold. Each God text reply includes a keyboard- and touch-accessible **Fold message** / **Show full message** button (`aria-expanded`, 44 px minimum height, visible focus ring, focus kept on the toggle). Individual fold choices are remembered per reader, workspace and message through [saying.ts](../../src/web/saying.ts) and survive live updates and reconnect replays; jumping to a message by citation or search reopens it. Long human wishes keep their existing folded preview by default. See [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
 
-In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. The first unseen entry is marked for each reader across devices. Use **To the end** to skip a long backlog. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
+In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
+
+## Reading a conversation
+
+Opening chat, returning to it or reconnecting takes you to the latest message. The end stays visible as a reply streams, content expands or the keyboard changes the space available. While you edit an answer, your draft, focus and selection stay in place.
+
+Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
+
+**New since your last visit** marks the first unread entry for you across devices. Scroll up to find it even in a long conversation. Automatic scrolling and direct jumps leave skipped entries unread. Reading entries in order advances your mark. Deliberately returning to the end acknowledges the backlog. The line stays for the visit.
+
+See [chat scrolling](../../src/web/game/chat/scroll.tsx), [reading marks](../../src/web/game/chat/use-chat-visit.ts), [arrival and unread checks](../../deploy/tests/seen.ts) and [reply jumps](../../deploy/tests/reply-page.ts).
 
 ## One wish, one place to follow it
 
