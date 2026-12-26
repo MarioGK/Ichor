@@ -14,8 +14,9 @@ export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] 
 export const TRY_AGAIN = "Try again"
 export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in this conversation."
 
-const MAX_PARTS = 4
-const MAX_CHOICES = 6
+// Far above what a question tool sends, so that nothing an agent asks is lost.
+const MAX_PARTS = 20
+const MAX_CHOICES = 20
 const HOLD_MS = 60_000
 const EVENTS_MAX = 400
 
@@ -41,6 +42,13 @@ export function asksForSecret(text: string): boolean {
   const scrubbed = text.replace(NON_SECRET_KEY, " ")
   return SECRET_ASK_RE.test(scrubbed)
 }
+
+/** What an agent calls "other" and yet is the owner's alone, told from its words. */
+const RISKY_WORDS: [QuestionAbout, RegExp][] = [
+  ["delete", /\b(?:delet(?:e|es|ed|ing|ion)|remov(?:e|es|ed|ing|al)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|drop(?:s|ped|ping)?|purg(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|truncat(?:e|es|ed|ing)|overwrit(?:e|es|ing|ten)|apagar|excluir)\b/i],
+  ["money", /\b(?:money|buy(?:s|ing)?|purchas(?:e|es|ed|ing)|pay(?:s|ing|ment|ments)?|paid|billing|subscri(?:be|bes|bing|ption|ptions)|rent(?:s|ed|ing)?|spend(?:s|ing)?)\b/i],
+  ["live", /\b(?:deploy(?:s|ed|ing|ment)?|publish(?:es|ed|ing)?|production|go(?:es|ing)? live|push(?:es|ed|ing)? to main)\b/i],
+]
 
 /** Unknown or missing about counts as risky, as do delete, money, keys, live, secrets, and unread/approval prompts. */
 export function isRisky(q: Pick<Question, "about" | "secret" | "kind">): boolean {
@@ -76,7 +84,7 @@ export function approvalParts(who: QuestionWho, task?: number): QuestionPart[] {
 
 /**
  * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
- * Texts and choices go through clean(). At most 4 parts and 6 choices per part.
+ * Texts and choices go through clean(). At most 20 parts and 20 choices per part.
  */
 export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
@@ -110,9 +118,11 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
   if (!parts.length) return undefined
 
   const rawAbout = typeof rec.about === "string" ? rec.about.trim().toLowerCase() : ""
-  const about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(rawAbout)
+  const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(rawAbout)
     ? (rawAbout as QuestionAbout)
     : "unknown"
+  const words = parts.flatMap(p => [p.text, ...p.choices]).join("\n")
+  const about = said === "other" ? RISKY_WORDS.find(([, re]) => re.test(words))?.[0] ?? said : said
 
   const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
   const finalParts = secret
@@ -321,7 +331,7 @@ export function recordQuestion(
 
 /**
  * Stores an answer to an open question and triggers delivery when the quest is not paused.
- * Refuses late/double answers, secrets, and risky answers from the God.
+ * Refuses late/double answers, secrets, risky answers from the God, and free words where only fixed choices count.
  */
 export function answerQuestion(
   questId: string,
@@ -354,11 +364,18 @@ export function answerQuestion(
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
   if (by === "god" && isRisky(question)) return { ok: false, why: "Only the owner can answer this question." }
 
+  // Held here, so that no way in (page, command line, God) can store other words.
+  const retry = question.kind === "unread" || question.kind === "approval"
+  const fixed: readonly string[] | undefined = retry ? [TRY_AGAIN] : question.secret ? SECRET_CHOICES : undefined
+  const plain = (s: string) => s.replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
+  const answer = fixed ? fixed.find(c => plain(c) === plain(trimmed)) : trimmed
+  if (!answer) return { ok: false, why: retry ? `Only "${TRY_AGAIN}" is possible here.` : `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
+
   const now = Date.now()
   const updated: KeptQuestion = {
     ...question,
     state: "answered",
-    answer: trimmed,
+    answer,
     by,
     ...(why ? { why: cleanText(why, 300) } : {}),
     hold: undefined,
@@ -369,7 +386,7 @@ export function answerQuestion(
     what: "answered",
     who: question.who,
     ...(question.task !== undefined && { n: question.task }),
-    why: trimmed,
+    why: answer,
   }, now)
   save("quest", { ...q, questions: nextQuestions, events })
 
