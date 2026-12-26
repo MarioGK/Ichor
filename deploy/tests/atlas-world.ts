@@ -3,7 +3,7 @@
  * - 0, 1, 8 and 20 cities with 3 and 150 quests: one button per city with its full name,
  *   no quest title drawn at rest and no quest id as data-place anywhere, one road per city (calm -> run -> you)
  * - at most one moving glow (.atlas-city-glow) in each running city/citadel and none in calm or gold ones
- * - gold only on places that need the owner
+ * - gold only on places that need the owner and the Cathedral's waiting cues
  * - all three controls named ('Zoom out', 'Whole world', 'Zoom in') outside .atlas-world, Whole world disabled when isWhole
  * - aria-labels on map section, Cities list, citadel, each city, and polite live region
  * - empty-world notes for 0 cities + 0 quests (active & archived) and 0 cities + quests
@@ -320,7 +320,8 @@ for (const cities of CITY_COUNTS) {
         need(quest && readAttr(tag, "aria-label")?.startsWith(`#${quest.n} ${quest.title}.`), `${label}: wrong accessible quest name on a party`)
       }
       const allPlaceIds = new Set([...bodyHtml.matchAll(/data-place="([^"]+)"/g)].map(m => m[1]!))
-      const expectedPlaces = new Set(["citadel", ...world.cities.map(c => c.id)])
+      const expectedPlaces = new Set(["citadel", "cathedral", ...world.cities.map(c => c.id)])
+      need(allPlaceIds.has("cathedral"), `${label}: missing Cathedral`)
       for (const id of allPlaceIds) {
         need(expectedPlaces.has(id), `${label}: unexpected data-place="${id}"`)
       }
@@ -632,7 +633,7 @@ for (const tone of ["you", "run", "calm"] as const) {
   need(touchMatches.length === 1, `Expected touch-action: none once (on .atlas-stage), got ${touchMatches.length}`)
   need(/\.atlas-stage\s*\{[^}]*touch-action\s*:\s*none/.test(css), "touch-action: none must be on .atlas-stage")
 
-  // Every CSS rule mentioning --ask or gold must scope to [data-tone="you"] or [data-kind="needs"]
+  // The Cathedral also uses gold for waiting reviews, including during concurrent reviews.
   const strippedCss = css.replace(/\/\*[\s\S]*?\*\//g, "")
   for (const m of strippedCss.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
     const selList = m[1]!.trim()
@@ -641,8 +642,9 @@ for (const tone of ["you", "run", "calm"] as const) {
     for (const sel of selList.split(",")) {
       const s = sel.trim()
       need(
-        s.includes('[data-tone="you"]') || s.includes('[data-kind="needs"]'),
-        `world-map.css uses gold outside needs-you selector: "${s}"`,
+        s.includes('[data-tone="you"]') || s.includes('[data-kind="needs"]') ||
+          s === '.atlas-cathedral[data-tone="wait"]' || s === '.atlas-cathedral-cue[data-kind="waiting"]',
+        `world-map.css uses gold outside owner or Cathedral waiting cues: "${s}"`,
       )
     }
   }
