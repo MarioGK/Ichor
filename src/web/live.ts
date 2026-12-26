@@ -127,6 +127,10 @@ export const useLiveStore = create<LiveStore>((_set, get, api) => {
 export const liveSnapshot = () => useLiveStore.getState().snap
 /** The quests as last heard, also when the page has not drawn them yet. */
 export const questsHeard = () => maps.quest.values()
+// Effects can arrive before the next React snapshot is published.
+export const projectHeard = (id: string) => maps.project.has(id)
+export const questHeard = (id: string) => maps.quest.get(id)
+export const leaderHeard = (id: string) => maps.leader.get(id)
 export const onLive = (f: () => void) => useLiveStore.subscribe((s, prev) => { if (s.snap !== prev.snap) f() })
 export const useLive = () => useLiveStore(s => s.snap)
 export const useLiveSlice = <T>(selector: (s: State) => T): T => useLiveStore(useShallow(selector))

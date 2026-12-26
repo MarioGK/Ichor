@@ -1,5 +1,5 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
-import { useEffect, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { Button } from "./game/kit.tsx"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
@@ -7,6 +7,7 @@ import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { mapCityLeaders, mapOpen } from "./effects/map-place.ts"
+import { captionMoment, mountCaptions } from "./effects/caption-queue.ts"
 import { claimedByMap, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
@@ -50,8 +51,8 @@ export function loadStage(): Promise<void> {
 export function triggerMoment(m: MomentDetail) {
   if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
-  if (document.hidden) return metMoment(m.name, "hidden")
-  void loadStage().then(() => stage?.triggerMoment(m))
+  if (document.hidden) { captionMoment(m); return metMoment(m.name, "hidden") }
+  void loadStage().then(() => stage ? stage.triggerMoment(m) : captionMoment(m))
 }
 
 // --- Unseen deliveries & live moment wiring ---
@@ -242,7 +243,7 @@ function flushDeliveries() {
   }
   if (!atlas && reducedMotion()) {
     for (const _ of list) metMoment("delivered", "off")
-    announceQuiet(wordsFor(detail))
+    if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
     return
   }
   triggerMoment(detail)
@@ -339,10 +340,13 @@ if (typeof window !== "undefined") {
 
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
+  const captions = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => mountCaptions(captions.current!), [])
   useEffect(restoreDeliveries, [])
   const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
   return (
     <>
+      <div ref={captions} className="effect-captions" role="log" aria-live="polite" aria-relevant="additions" />
       <div className="effect-live-status" role="status" aria-live="polite" aria-atomic="true">
         {ui.status?.text ?? ""}
       </div>

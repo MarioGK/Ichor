@@ -87,7 +87,7 @@ function escapeAttr(v: string): string {
 
 export function questElement(id: string | undefined): Element | null {
   if (!id) return null
-  return largestVisible(`[data-quest="${escapeAttr(id)}"]`)
+  return largestVisible(`[data-quest="${escapeAttr(id)}"]:not([data-effect-caption])`)
 }
 
 export function leaderElement(id: string | undefined): Element | null {

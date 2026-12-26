@@ -334,3 +334,27 @@
 .tap-answer[data-side] > i { inset: 0 auto 0 0; width: 3px; height: auto }
 .tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 40%, transparent), transparent) }
 .gk-count { display: inline-block }
+
+/* Reserve a row outside the clipped stage and the writing area. */
+.app:has(> .effect-captions:not(:empty)),
+.atlas-full[open]:has(> .effect-captions:not(:empty)) { padding-top: var(--caption-height) }
+.effect-captions {
+  position: fixed;
+  z-index: 41;
+  inset: 0 0 auto;
+  background: var(--ground);
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.effect-captions:empty { padding: 0 }
+[data-effect-caption] {
+  margin-inline: auto;
+  max-width: 56rem;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
+  font: 560 var(--size-3)/1.35 var(--font-body);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
