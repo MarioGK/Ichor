@@ -33,7 +33,7 @@ async function requestMic(): Promise<MediaStream> {
   }
 }
 
-export function start(x: { field: string; person: string; target: Target; most?: number }): Promise<void> {
+export function start(x: { field: string; person: string; target: Target; most?: number; recordingOnly?: boolean }): Promise<void> {
   return startSession(x, requestMic)
 }
 

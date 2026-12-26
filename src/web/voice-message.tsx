@@ -307,7 +307,8 @@ export function formatQuestWent(
 export const PROXY_MAX_BYTES = 25 * 1024 * 1024
 
 /** True when an uploaded sound file is > 25 MB and not WAV, so the browser must send WAV pieces to POST /media/<id>/words. */
-export function needsBrowserWords(file: { size: number; type?: string; kind?: string }, serverType?: string): boolean {
+export function needsBrowserWords(file: { skipVoiceSTT?: boolean; size: number; type?: string; kind?: string }, serverType?: string): boolean {
+  if (file.skipVoiceSTT) return false
   const mime = (serverType || file.type || "").split(";")[0]!.trim().toLowerCase()
   const isSound = file.kind === "sound" || mime.startsWith("audio/")
   if (!isSound) return false

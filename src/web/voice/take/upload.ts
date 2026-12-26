@@ -125,9 +125,10 @@ export function reconcileState(rec: TakeRecord) {
   if (rec.state === "asking" || rec.state === "on") return
   if (!rec.finished || !rec.recordingReady) return
 
-  if (rec.whole) {
-    rec.state = "done"
-    rec.why = rec.finalWhy
+  if (rec.recordingOnly || rec.whole) {
+    const offline = rec.recordingOnly && typeof navigator !== "undefined" && navigator.onLine === false
+    rec.state = offline ? "waits" : "done"
+    rec.why = offline ? "Recording saved. Upload resumes when you reconnect." : rec.finalWhy
     touch(rec)
     void persistTakeMeta(rec)
     return
@@ -202,7 +203,7 @@ export function pump() {
     let picked: { rec: TakeRecord; piece: PieceRecord } | undefined
 
     search: for (const rec of ordered) {
-      if (rec.whole || rec.state === "failed") continue
+      if (rec.recordingOnly || rec.whole || rec.state === "failed") continue
       for (const piece of rec.pieces) {
         if (piece.done || piece.inFlight) continue
         const readyAt = Math.max(piece.nextTryAt, state.globalRetryUntil)
@@ -356,7 +357,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
 }
 
 export async function sendEarlyPreview(sess: ActiveSession) {
-  if (state.active !== sess || sess.stopping || sess.rec.whole || sess.earlyInFlight) return
+  if (state.active !== sess || sess.stopping || sess.rec.recordingOnly || sess.rec.whole || sess.earlyInFlight) return
   if (state.usedUntil || state.inFlightCount > 0 || hasQueuedRealPieces()) return
   const now = Date.now()
   if (now - state.last429At < EARLY_COOLDOWN_429_MS || now < state.globalRetryUntil) return
