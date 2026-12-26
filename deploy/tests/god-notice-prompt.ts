@@ -19,14 +19,14 @@ try {
   const prompts = await import("../../src/prompts.ts")
   const god = await import("../../src/god.ts")
   const store = await import("../../src/store.ts")
-  const { NOTICE_PROMPT, noticePrompt } = await import("../../src/god/notice-prompt.ts")
+  const { NOTICE_PROMPT, noticePrompt } = god
   type Message = import("../../src/types.ts").Message
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
 
   need(prompts.FIX.includes('"fix"') && prompts.FIX.includes('"reply"') && !prompts.FIX.includes('"notice"'),
     `Recovery must keep only fix and reply:\n${prompts.FIX}`)
-  need(NOTICE_PROMPT.includes('Optional top-level field "notice":{"kind":"message"|"progress"|"warning"|"request","text":"","quest":N}'),
+  need(typeof NOTICE_PROMPT === "string" && NOTICE_PROMPT.includes('Optional top-level field "notice":{"kind":"message"|"progress"|"warning"|"request","text":"","quest":N}'),
     `Notice contract is missing the exact field shape:\n${NOTICE_PROMPT}`)
   for (const part of [
     "One notice replaces the visible reply for this occurrence",
