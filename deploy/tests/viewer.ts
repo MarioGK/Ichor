@@ -435,6 +435,34 @@ try {
   // Damaged PDF
   fixtures.set("damaged-pdf", { id: "damaged-pdf", name: "broken.pdf", type: "application/pdf", kind: "pdf", bytes: enc.encode("%PDF-1.4\nNOT A VALID PDF BODY") })
 
+  // Fixed reader responses keep the viewer checks independent of script detection.
+  const scripts = [
+    ["clean.py", "#!/usr/bin/env python3\nif True:\n    print('café')"],
+    ["launch", "#!/bin/sh\n\techo launch"],
+    ["clean.sh", "echo clean"],
+    ["clean.bat", "@echo off\r\necho batch"],
+    ["clean.cmd", "@echo command"],
+    ["clean.ps1", "Write-Output '雪'"],
+  ] as const
+  const sourceNote = "Only the beginning of the script is shown."
+  for (const [name, start] of scripts) {
+    const text = [
+      start,
+      '  </code></pre><script>window.__pwned="script"</script>',
+      '  <img src="/program-probe" onerror="window.__pwned=1">',
+      '  &lt;em&gt; &amp; ![probe](/program-probe)',
+      "x".repeat(600),
+      "",
+    ].join("\n")
+    const utf16 = name === "clean.ps1"
+    fixtures.set(name, {
+      id: name, name, kind: "program",
+      type: utf16 ? "application/octet-stream" : "text/plain",
+      bytes: utf16 ? Buffer.from("\uFEFF" + text, "utf16le") : enc.encode(text),
+      view: { kind: "program", text, missing: [sourceNote] },
+    })
+  }
+
   // Program with odd + macros
   fixtures.set("program-exe", {
     id: "program-exe",
@@ -442,6 +470,7 @@ try {
     type: "application/octet-stream",
     kind: "program",
     bytes: new Uint8Array([0x4d, 0x5a, 0x90, 0x00]),
+    view: { kind: "program", text: "", missing: ["This program is binary."] },
     odd: "Named as a PDF, but it is a program.",
     macros: true,
   })
@@ -511,12 +540,19 @@ createRoot(document.getElementById("app")!).render(<Harness />)
 
   const pdfRequests: string[] = []
   const rangeRequests: { id: string; range: string | null }[] = []
+  const programViews = new Set<string>()
+  let probeRequests = 0
+  let failProgramView = true
   let slowAborted = false
 
   server = await serveModule({
     entry: harnessPath,
     title: "Ichor Viewer Test",
     async fetch(req, url) {
+      if (url.pathname === "/program-probe") {
+        probeRequests++
+        return new Response("Unexpected request", { status: 404 })
+      }
       // Serve pdf.js static assets at PDF_PATH
       if (url.pathname.startsWith(PDF_PATH)) {
         pdfRequests.push(url.pathname)
@@ -563,6 +599,8 @@ createRoot(document.getElementById("app")!).render(<Harness />)
         if (!fix) return new Response("Not found", { status: 404 })
 
         if (isView) {
+          if (fix.kind === "program") programViews.add(id)
+          if (id === "clean.py" && failProgramView) return new Response("Unavailable", { status: 503 })
           if (!fix.view) return new Response("No view", { status: 404 })
           return new Response(JSON.stringify(fix.view), {
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
@@ -733,11 +771,35 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   bCheck((await page.eval(`window.__pwned`)) === undefined, "SVG script did not execute")
   bCheck((await page.eval<boolean>(`![...document.querySelectorAll('svg')].some(s => (s.textContent ?? '').includes('SVG-GUARD-22'))`)), "SVG not mounted as live SVG")
 
-  // Program + odd + macros
+  const checkProgram = async (id: string) => {
+    const f = fixtures.get(id)!
+    bCheck(programViews.has(id), `${id} requested /view`)
+    bCheck(await page!.eval<boolean>(`(() => {
+      const dlg = document.querySelector('.vf-sheet');
+      const link = dlg.querySelector('a.vf-download');
+      return dlg.querySelector('.vf-kind[data-warn="true"]')?.innerText === 'Program'
+        && [...dlg.querySelectorAll('.vf-banner[role="alert"]')].some(el => el.innerText.includes('Not run'))
+        && link?.getAttribute('href') === ${JSON.stringify(`/media/${id}?download=1`)}
+        && link.download === ${JSON.stringify(f.name)};
+    })()`), `${id} keeps Program, Not run and the original download`)
+  }
+
+  // A failed reader request must never fall back to the raw text/plain file.
+  await openFixture("clean.py")
+  await page.waitFor(`document.querySelector('.vf-state[role="alert"] button')?.textContent === "Try again"`, { label: "program retry" })
+  await checkProgram("clean.py")
+  bCheck(await page.eval(`!document.querySelector('.vf-body pre, .vf-prose')`), "No source on reader failure")
+  failProgramView = false
+  await page.eval(`document.querySelector('.vf-state[role="alert"] button').click()`)
+  await page.waitFor(`document.querySelector('pre.vf-code > code')?.textContent.startsWith("#!/usr/bin/env python3")`, { label: "program retry recovered" })
+
   await openFixture("program-exe")
-  await page.waitFor(`(document.querySelector('[role="dialog"]')?.innerText ?? "").includes("Named as a PDF, but it is a program.")`, { label: "program odd banner" })
+  await page.waitFor(`document.querySelector('.vf-state p')?.textContent === "This program is binary."`, { label: "binary fallback" })
+  await checkProgram("program-exe")
   const progText = await dialogText()
-  bCheck(progText.includes("Program") && progText.includes("macros"), "Program shows kind mark, odd, and macros warning")
+  bCheck(progText.includes("Named as a PDF, but it is a program.") && progText.includes("macros"), "Binary keeps mismatch and macro warnings")
+  bCheck(progText.split("This program is binary.").length === 2, "Binary reader note appears once")
+  bCheck(await page.eval(`!document.querySelector('.vf-body code, .vf-prose, .vf-doc') && !!document.querySelector('.vf-state a[download]')`), "Binary offers download without source")
 
   // Empty sheet
   await openFixture("empty-excel")
@@ -1009,6 +1071,31 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       await page.setTheme("dark")
     }
 
+    for (const [id] of scripts) {
+      const ctx = `${id} at ${vpName}`
+      const source = JSON.stringify(fixtures.get(id)!.view!.text)
+      await openFixture(id)
+      await page.waitFor(`document.querySelector('pre.vf-code > code')?.textContent === ${source}`, { label: `literal source for ${ctx}` })
+      await checkProgram(id)
+      bCheck(await page.eval(`(() => {
+        const code = document.querySelector('pre.vf-code > code');
+        return getComputedStyle(code).fontFamily.includes('monospace')
+          && code.childElementCount === 0
+          && !document.querySelector('.vf-body script, .vf-body img, .vf-body iframe, .vf-body [onerror]')
+          && document.querySelector('.vf-banner[role="status"]')?.textContent === ${JSON.stringify(sourceNote)}
+          && document.querySelector('.vf-wrap-btn')?.textContent === 'Wrap lines';
+      })()`), `${ctx} shows monospace text, reader note and wrap control without live markup`)
+      await page.eval(`document.querySelector('.vf-wrap-btn').click()`)
+      await page.waitFor(`document.querySelector('.vf-wrap-btn')?.getAttribute('aria-pressed') === 'true'`, { label: `wrap ${ctx}` })
+      bCheck(await page.eval(`(() => {
+        const pre = document.querySelector('pre.vf-code');
+        const code = pre.querySelector('code');
+        return code.textContent === ${source} && getComputedStyle(code).whiteSpace === 'pre-wrap'
+          && pre.scrollWidth <= pre.clientWidth && pre.parentElement.scrollWidth <= pre.parentElement.clientWidth;
+      })()`), `${ctx} wraps without clipping or changing the source`)
+      await checkLayoutAndTargets(ctx)
+    }
+
     // 60×5000 table
     await openFixture("big-csv")
     await page.waitFor(`(document.querySelector('[role="dialog"]')?.innerText ?? "").includes("5,000")`, { label: `big-csv at ${vpName}` })
@@ -1053,6 +1140,10 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       bCheck(true, "Two-finger pinch zooms PDF on touch phone")
     }
   }
+
+  bCheck(!rangeRequests.some(r => fixtures.get(r.id)?.kind === "program"), "No program requested raw bytes")
+  bCheck(probeRequests === 0, "Script markup made no resource requests")
+  bCheck((await page.eval(`window.__pwned`)) === undefined, "No script or event handler executed")
 
   // Zero CSP violations across the entire session
   const violations = await page.eval<string[]>(`window.__cspViolations`)

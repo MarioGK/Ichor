@@ -26,6 +26,8 @@ async function openChat(page: BrowserPage) {
   // usePageGlide translates the whole chat after navigation, including the measured glyphs.
   await page.waitFor('document.querySelector(".app > main.gchat")?.getAnimations().length === 0', "chat slide finished")
   await page.eval("document.fonts.ready.then(() => true)")
+  // Returning from a quest slides chat horizontally, moving both drag endpoints.
+  await page.waitFor('document.querySelector(".app > main")?.getAnimations().length === 0', "chat slide finished")
 }
 
 async function measure(page: BrowserPage, q: Case) {

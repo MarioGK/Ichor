@@ -26,7 +26,7 @@ import { join } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
-import { parseDraftCite, toWireCite } from "../../src/web/outbox.ts"
+import { parseDraftCite, parseDraftCites, toWireCite } from "../../src/web/outbox.ts"
 import { contrastScript, eq, need, parseShotsDir, selectSubstring, seen } from "../cite-helpers.ts"
 import { tapVisible, touchPoint } from "../cite-touch.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
@@ -36,12 +36,14 @@ const shotsDir = parseShotsDir()
 
 // --- 1. Pure unit checks ---
 {
-  const attr = citeAttr({ message: "m1", project: "alpha", where: "God", from: "god" })
+  const sourceAt = Date.UTC(2026, 11, 26, 0, 1, 2, 345)
+  const attr = citeAttr({ message: "m1", sourceAt, project: "alpha", where: "God", from: "god" })
   need(typeof attr["data-cite"] === "string", "citeAttr produces data-cite string")
   const fakeEl = { getAttribute: (k: string) => (k === "data-cite" ? attr["data-cite"]! : null) } as unknown as Element
   const parsed = readCiteSource(fakeEl)
   eq(parsed?.message, "m1", "readCiteSource message")
   eq(parsed?.project, "alpha", "readCiteSource project")
+  eq(parsed?.sourceAt, sourceAt, "data-cite preserves exact source milliseconds")
 
   // Workspace scope checks
   need(citeAllowedInChat("alpha", { message: "m1", project: "alpha" }), "workspace allows own message")
@@ -53,16 +55,36 @@ const shotsDir = parseShotsDir()
 
   // Outbox DraftCite parsing keeps only known fields and toWireCite strips display-only fields
   const dc = parseDraftCite({
+    ...parsed,
     key: "k1",
-    message: "m1",
-    project: "alpha",
-    where: "God",
     text: "Hello world",
     note: "Check this",
     evilExtra: "DROP_ME",
   })
   need(dc && !("evilExtra" in dc), "parseDraftCite drops unknown fields")
-  const wire = toWireCite(dc!)
+  eq(dc.sourceAt, sourceAt, "source time reaches draft")
+  const legacy = { key: "old", message: "m2", where: "God, 00:01 UTC", text: "Earlier passage" }
+  const [restored, old] = parseDraftCites(JSON.parse(JSON.stringify([dc, legacy])))
+  need(restored && old, "both saved drafts survive restoration")
+  eq(restored.sourceAt, sourceAt, "restored draft keeps exact milliseconds")
+  eq(old.message, legacy.message, "old draft keeps its jump target")
+  eq(old.where, legacy.where, "old draft keeps its label")
+  eq(old.sourceAt, undefined, "no date guessed from an old clock label")
+
+  const limit = 8_640_000_000_000_000
+  for (const at of [-limit, -1, 0, limit]) {
+    eq(parseDraftCite({ ...dc, sourceAt: at })?.sourceAt, at, "valid Date boundary")
+  }
+  for (const at of [undefined, null, "123", 1.5, NaN, Infinity, -limit - 1, limit + 1]) {
+    const raw = JSON.stringify({ message: "m1", project: "alpha", sourceAt: at })
+    const source = readCiteSource({ getAttribute: () => raw } as unknown as Element)
+    need(source?.message === "m1" && source.sourceAt === undefined, `ignore invalid attribute time ${at}`)
+    const draft = parseDraftCite({ ...dc, sourceAt: at })
+    need(draft?.message === "m1" && draft.sourceAt === undefined, `ignore invalid draft time ${at}`)
+  }
+
+  const wire = toWireCite(restored)
+  need(!("sourceAt" in wire), "toWireCite strips the source clock")
   need(!("key" in wire) && !("where" in wire) && !("project" in wire), "toWireCite sends only pointer, passage and comment")
   eq(wire.message, "m1", "toWireCite message")
   eq(wire.text, "Hello world", "toWireCite text")

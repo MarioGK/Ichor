@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { buildFakeRawData, FAKE_QUOTA_PASS, FAKE_QUOTA_USER, FAKE_SECRETS, startFakeQuota } from "../quota-fake.ts"
 import { startLive } from "../live-kit.ts"
 import { accounts, glm, readAccount } from "../../src/quota-parse.ts"
-import { memberQuota, runsOut, type Account } from "../../src/quota-member.ts"
+import { memberQuota, runsOut, type Account, type OwnerQuota } from "../../src/quota-member.ts"
 
 const need = (yes: unknown, what: string) => { if (!yes) throw new Error(what) }
 const same = (a: unknown, b: unknown, what: string) => need(JSON.stringify(a) === JSON.stringify(b), `${what}\n  got:  ${JSON.stringify(a)}\n  want: ${JSON.stringify(b)}`)
@@ -54,10 +54,12 @@ try {
   for (const who of ["mem", "nobody"]) need(!(await rules(who)).includes("frame-src") && !(await rules(who)).includes(fake.url), `The page of ${who} names the quota page`)
 
   // The rules of the quota page itself decide whether there is a frame.
-  const own = async () => await (await as("owner", "/quota")).json() as { url: string; why?: string; line: { reads: boolean } }
+  const own = async () => await (await as("owner", "/quota")).json() as OwnerQuota
   need((await own()).why === "refused" && (await own()).url === `${fake.url}/`, "A page that forbids it is shown in a frame")
   fake.setFrame("https://other.example"); need((await own()).why === "refused", "A page that lets in only others is shown")
   fake.setFrame(ichor.url); need((await own()).why === undefined && !(await own()).line.reads, "The page that allows it is not shown")
+  same((await own()).line, { reads: false, spent: [] }, "An empty cache gives the owner invented readings")
+  same(await (await as("mem", "/quota")).json(), { models: [] }, "An empty cache gives a member invented readings")
   fake.setMode("redirect_other_host"); need((await own()).why === "away", "It follows to another host")
   fake.setMode("ok")
 
@@ -66,12 +68,16 @@ try {
   need((await enter(FAKE_QUOTA_USER, "no")).status === 400 && (await enter("", "x")).status === 400, "A wrong login is taken")
   need((await enter(FAKE_QUOTA_USER, FAKE_QUOTA_PASS, "mem")).status === 403 && (await enter(FAKE_QUOTA_USER, FAKE_QUOTA_PASS, "owner", "https://evil.example")).status === 403, "Somebody else can sign Ichor in")
   const good = await enter(FAKE_QUOTA_USER, FAKE_QUOTA_PASS)
-  need(good.status === 200 && (await good.json()).reads === true, "The right login is refused")
+  const line = await good.json()
+  need(good.status === 200 && line.reads === true && !("last" in line), "The right login is refused or still shows old readings")
+  same(await own(), { url: fake.url + "/", line }, "Opening Quota changes the owner's line")
   need((statSync(`${ichor.home}/quota-login.json`).mode & 0o777) === 0o600, "Others on the server can read the login")
 
   const mem = await as("mem", "/quota"), told = await mem.text()
   need(mem.status === 200 && JSON.parse(told).models.length === 5, `A member does not see what is left: ${told}`)
-  const texts = [told, await (await as("owner", "/quota")).text(), readFileSync(`${ichor.home}/quota-last.json`, "utf8")]
+  const cache = readFileSync(`${ichor.home}/quota-last.json`, "utf8"), saved = JSON.parse(cache)
+  same(JSON.parse(told), memberQuota(saved.accounts, saved.at), "A member gets more than the model totals")
+  const texts = [told, JSON.stringify(line), cache]
   for (const t of texts) need(!t.includes("@") && !Object.values(FAKE_SECRETS).some(s => t.includes(s)), `An account or a key goes out: ${t}`)
   need(!told.includes(fake.url), "A member gets the address")
 } finally { await ichor.close() }
@@ -91,10 +97,17 @@ try {
   need(fake.counts.login === 1 && fake.counts.authFiles === 1 && q.quotaNow().reads, "A session that has ended is not made again, once")
   // One account does not answer: its last numbers stay, and so does the time of the last whole reading.
   const at = q.quotaNow().at
+  const codex = q.forMember().models.find(m => m.id === "codex")
+  fake.setClaude1SevenDayUsed(60)
   fake.setFailAccount({ authIndex: FAKE_SECRETS.authIndexCodex, status: 500 }); await Bun.sleep(5); await q.readQuota()
   need(q.forMember().models.length === 5 && q.quotaNow().at === at, "An account that does not answer loses its numbers")
+  const partial = q.forMember(), healthy = q.forOwner()
+  same(partial.models.find(m => m.id === "codex"), codex, "The failed account lost its last reading")
+  need(at !== undefined && partial.at === at && partial.models[0]?.week?.left === 60 && !("last" in healthy), "The partial read missed new numbers or asked for login")
   fake.setMode("refuse_login"); fake.expireSession(); fake.resetCounts(); await q.readQuota(); await q.readQuota()
   need(!q.forOwner().reads && fake.counts.login === 1 && q.forMember().models.length === 5, "A refused login is tried again, or the numbers are gone")
+  same(q.forMember(), partial, "Refusal changes what the member sees")
+  same(q.forOwner(), { ...healthy, reads: false, last: partial }, "Refusal loses the last complete time, partial numbers or warnings")
   fake.stop(); rmSync(dir, { recursive: true, force: true })
 }
 console.log("The quota is read, told to the right people, and framed only for the owner.")
