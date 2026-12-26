@@ -170,6 +170,7 @@ export type DroppedSnapshot = {
 export function cleanTarget(target: Target): Target {
   return {
     ...(target.project ? { project: target.project } : {}),
+    ...(target.questChat ? { questChat: target.questChat } : {}),
   }
 }
 

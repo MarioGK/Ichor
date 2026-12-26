@@ -196,6 +196,11 @@ const tsHome2 = mkdtempSync(join(tmpdir(), "ichor-store-ts2-"))
 const tsEnv = { TS_KEY: "test-key", TS_URL: `http://127.0.0.1:${server.port}`, TS_DATABASE: "main" }
 
 try {
+  col("projects").set("legacy", {
+    rev: 1, name: "Legacy", url: "https://example.invalid/legacy.git",
+    members: ["a", "b", "c"], expected: ["pending@example.invalid"],
+  })
+
   // Writer process: creates collections, writes public + private docs (including coalescing, poison batch, saveQuiet, show, delete).
   await runSub({ HOME: tsHome1, ICHOR_HOME: tsHome1, ...tsEnv }, `
     import { readdirSync } from "node:fs"
@@ -208,6 +213,27 @@ try {
     await store.openStore()
 
     const models = { god: "a/b:c", leader: "a/b:c", party: "a/b:c", judge: "a/b:c", helper: "a/b:c" }
+    const legacy = store.get("project", "legacy")
+    need(legacy && !legacy.owners && legacy.peopleRev === undefined, "legacy access should need no migration")
+    const changes = []
+    const off = store.listen(c => { if (c.kind === "project" && c.doc?.id === "legacy") changes.push(c.doc) })
+    const granted = store.savePeople("legacy", legacy.members, legacy.expected, ["a", "b", "a"], 0)
+    need(granted.peopleRev === 1 && granted.owners.join() === "a,b", "two unique Owners at revision one")
+    store.savePeople("legacy", legacy.members, legacy.expected, undefined, 1)
+    let conflict = false
+    try { store.savePeople("legacy", ["a"], [], [], 0) } catch (e) { conflict = /refresh/i.test(e.message) }
+    need(conflict && store.get("project", "legacy") === granted, "competing revision must fail without writing")
+    need(changes.length === 1 && changes[0] === granted, "only the effective change should notify once")
+    off()
+
+    const invite = store.savePeople("legacy", legacy.members, [], undefined, 1)
+    need(invite.peopleRev === 2 && !invite.expected && invite.owners.join() === "a,b", "invitation change lost grants or revision")
+    for (const replace of [store.save, store.saveQuiet, store.show]) {
+      const saved = replace("project", { ...legacy, name: "Updated" })
+      need(saved.name === "Updated" && saved.owners?.join() === "a,b" && saved.peopleRev === 2 && !saved.expected,
+        replace.name + " restored stale access from before the grant")
+    }
+
     // Coalesce rapid writes
     store.save("project", { id: "p1", name: "v1", url: "https://example.invalid/r.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     store.save("project", { id: "p1", name: "v2", url: "https://example.invalid/r.git", branch: "main", rule: "any", servers: [], push: "ask", models })
@@ -254,6 +280,30 @@ try {
 
     need(store.get("project", "p1")?.name === "v2", "restarted store missing project v2")
     need(JSON.stringify(store.get("project", "p1")?.members) === '["u1"]', "restarted store missing members")
+    const both = store.get("project", "legacy")
+    need(both.owners?.join() === "a,b" && both.peopleRev === 2 && both.members.join() === "a,b,c" && !both.expected,
+      "fresh process lost Owners or restored invitation")
+    need(!store.get("project", "p1").owners, "grants crossed projects")
+    const revoked = store.savePeople("legacy", both.members, [], ["b"], 2)
+    need(revoked.peopleRev === 3 && revoked.owners.join() === "b", "revocation must keep the other Owner")
+    for (const replace of [store.save, store.saveQuiet, store.show]) {
+      replace("project", { ...both, members: ["c"], expected: ["evil@example.invalid"], owners: ["a", "c"] })
+      const p = store.get("project", "legacy")
+      need(p.members.join() === "a,b,c" && !p.expected && p.owners?.join() === "b" && p.peopleRev === 3,
+        replace.name + " forged access or revived a revoked grant")
+    }
+    const changes = []
+    const off = store.listen(c => { if (c.kind === "project" && c.doc?.id === "legacy") changes.push(c.doc) })
+    const removed = store.savePeople("legacy", ["a", "c"], [], undefined, 3)
+    need(changes.length === 1 && changes[0] === removed && removed.members.join() === "a,c" && !removed.owners && removed.peopleRev === 4,
+      "removal must publish membership and grant removal together")
+    off()
+    let rejected = false
+    try { store.savePeople("legacy", both.members, [], ["b"], 4) } catch { rejected = true }
+    need(rejected && store.get("project", "legacy") === removed, "cannot grant ownership on re-entry")
+    const returned = store.savePeople("legacy", both.members, [], undefined, 4)
+    need(!returned.owners && returned.peopleRev === 5, "re-entry revived ownership")
+    store.save("project", both)
     need(store.get("settings", "main")?.secretNote === "s3cr3t", "restarted store missing quiet setting")
     need(store.get("server", "ephemeral") === undefined, "ephemeral show() leaked across restart")
     need(store.all("project").every(p => !("tok1" in p)), "private data leaked into projects")
@@ -273,6 +323,9 @@ try {
     process.exit(0)
   `)
 
+  const final = col("projects").get("legacy")
+  need(final?.peopleRev === 5 && !final.owners && JSON.stringify(final.members) === '["a","b","c"]',
+    "stale save after re-entry persisted revoked grants")
   need(col("private_kv").size === 3, `expected 3 private_kv docs after delWhere, got ${col("private_kv").size}`)
 
   // Ensure our test types match what we expect.
