@@ -4,9 +4,11 @@ import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { gitCmd, scenario, passCheck } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
+import { sharedInfrastructure } from "../trial-help.ts"
 
 await scenario("clean early merge needs no repair turn and the running builder gets no message", async c => {
   const p = c.project({ push: "alone" }, { "shared.txt": "top\n2\n3\n4\n5\nbottom\n" })
+  sharedInfrastructure(c, p)
   let releaseA!: () => void, releaseB1!: () => void
   const b1Running = new Promise<void>(r => { releaseA = r })
   const b1CanFinish = new Promise<void>(r => { releaseB1 = r })

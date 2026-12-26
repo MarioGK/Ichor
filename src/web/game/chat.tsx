@@ -20,7 +20,7 @@ import {
   type RefObject,
 } from "react"
 import { sends } from "../device.ts"
-import { badge, eta, line, say, steps, usual, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
+import { badge, canBeFirst, eta, line, say, steps, usual, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { visibleMarkdown } from "../../cite.ts"
 import { provenCount, provenRows } from "../../proven.ts"
@@ -107,6 +107,7 @@ import { questGlance, type EtaModel } from "./glance.ts"
 import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
+  FirstMark,
   formatEtaParts,
   formatSince,
   Glyph,
@@ -1987,7 +1988,10 @@ export const QuestLineView = memo(function QuestLineView({
   }, [isLiveRow, isUnfolded, q, tasks, owner, project?.push, project?.live, locked, titleOf, now])
 
   const isGoldCard = canAct && (!!status?.needs || needs(q))
-  const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q))
+  const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q) || status?.group === "wait")
+  const canFirst = canAct && canBeFirst(q, tasks, { guest: !owner, archived: locked })
+  const isFirst = canAct && !!q.first && !over(q)
+  const isMovedUp = canAct && q.firstFor !== undefined && !q.first && !over(q)
   const canChange = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const voice = useQuestVoice(q, writeMode, setWriteMode, isGoldCard && canChange, false)
   const sendDraft = () => {
@@ -2098,12 +2102,6 @@ export const QuestLineView = memo(function QuestLineView({
 
       {owner && resolvedGlance && resolvedGlance.stats.length > 0 && (
         <Stats items={resolvedGlance.stats} dense label={`Stats for quest ${q.n}`} />
-      )}
-
-      {owner && isBehind(q) && status?.act?.what !== "anyway" && (
-        <div className="gchat-qcard-actions">
-          <Button kind="quiet" size="sm" onClick={() => tell("anyway")}>Start anyway</Button>
-        </div>
       )}
 
       {owner && history.length > 0 && (
@@ -2254,6 +2252,7 @@ export const QuestLineView = memo(function QuestLineView({
         <span className="gchat-qrow-main">
           <span className="gchat-qrow-title">
             {owner && q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
+            {isFirst && <FirstMark className="gchat-first-mark" />}
             <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
           </span>
           <span className="gchat-qrow-now">{nowText}</span>
@@ -2270,6 +2269,8 @@ export const QuestLineView = memo(function QuestLineView({
         data-tier={isWaitRow ? "wait" : "run"}
         data-quest={q.id}
         data-state={q.state}
+        data-first={isFirst || undefined}
+        data-moved-up={isMovedUp || undefined}
         data-guest={!owner || undefined}
       >
         <div className="gchat-qrow-bar">
@@ -2284,6 +2285,19 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
+        {canFirst && (
+          <div className="gchat-qrow-acts">
+            <Button
+              kind="quiet"
+              size="sm"
+              data-main-button=""
+              tip={status?.next || "Move this quest and what it waits for to the front of the line."}
+              onClick={() => tell("first")}
+            >
+              This one first
+            </Button>
+          </div>
+        )}
         <div
           className="gchat-thin-bar"
           data-way=""
@@ -2303,7 +2317,7 @@ export const QuestLineView = memo(function QuestLineView({
 
   // --- TIER 3: NEEDS THE OWNER -> Forged Gold Card with Buttons ---
   const showChangeBtn = canChange
-  const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
+  const showFirstBtn = canFirst && status?.act?.what !== "first"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
   if (q.state === "push?" && !q.wants) {
@@ -2406,6 +2420,8 @@ export const QuestLineView = memo(function QuestLineView({
       data-tier="you"
       data-quest={q.id}
       data-state={q.state}
+      data-first={isFirst || undefined}
+      data-moved-up={isMovedUp || undefined}
       data-needs="true"
     >
       <div className="gchat-qcard-inner">
@@ -2420,6 +2436,7 @@ export const QuestLineView = memo(function QuestLineView({
             <span className="gchat-qrow-main">
               <span className="gchat-qcard-title">
                 {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
+                {isFirst && <FirstMark className="gchat-first-mark" />}
                 <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
               </span>
               <span className="gchat-qcard-you">{asAngel(status?.you || status?.now || "")}</span>
@@ -2447,9 +2464,9 @@ export const QuestLineView = memo(function QuestLineView({
             </Button>
           )}
 
-          {showStartAnyway && (
-            <Button kind="quiet" size="md" onClick={() => handleAction("anyway")}>
-              Start anyway
+          {showFirstBtn && (
+            <Button kind="quiet" size="md" onClick={() => handleAction("first")}>
+              This one first
             </Button>
           )}
 

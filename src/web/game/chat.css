@@ -901,6 +901,24 @@ a.gchat-sline-text {
   border-left: 2px solid var(--wait);
 }
 
+.gchat-qrow[data-first="true"] {
+  border-color: var(--silver-mid);
+  border-left: 2px solid var(--silver-bright);
+}
+
+.gchat-first-mark {
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.gchat-qrow-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 8px;
+}
+
 .gchat-qrow-bar {
   display: flex;
   align-items: center;
@@ -971,6 +989,16 @@ a.gchat-sline-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gchat-qrow[data-first="true"] .gchat-qrow-now,
+.gchat-qrow[data-moved-up="true"] .gchat-qrow-now {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--silver);
+  line-height: 1.32;
 }
 
 .gchat-qrow-end {

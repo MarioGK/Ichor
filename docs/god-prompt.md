@@ -221,6 +221,8 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
 
+- `steer` offers `"do":"add|pause|resume|stop|first"` (`first=front`), and `quests[]` offers `"first":false` for a new quest that should go first. Only the owner may set `first`; a member or a quest that is already going live or has ended gets one plain refusal sentence.
+
 The nine current ability lines total **1,100 characters** including newlines, at the limit of 860 plus 240 for to-dos. The two measurements below each covered eight abilities.
 
 ### Quest 27 measurement
