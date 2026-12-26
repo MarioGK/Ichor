@@ -279,7 +279,7 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
       <Button type="submit" kind="main" disabled={!text.trim()}>
         Write
       </Button>
-      <Dictation field={noteField} target={noteTarget} value={text} onChange={update} textarea={areaRef} onSend={send} />
+      <Dictation field={noteField} target={noteTarget} value={text} onChange={update} textarea={areaRef} />
     </form>
   )
 }
