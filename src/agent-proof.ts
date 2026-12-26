@@ -47,11 +47,11 @@ resolve_agent
 mapfile -t paths <<< "$resolved"
 mkdir -m 700 "$hd/bin" "$hd/tmp" "$hd/ichor"
 ln -s -- "\${paths[1]}" "$hd/bin/t3"
-cat > "$hd/bin/bash" <<'LAUNCH'
-#!/bin/bash
+printf '#!%s\\n' "$(type -P bash)" > "$hd/bin/bash"
+cat >> "$hd/bin/bash" <<'LAUNCH'
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export TMPDIR="\${0%/bin/bash}/tmp" T3="$(readlink -f -- "\${0%/bash}/t3")"
-exec /bin/bash --noprofile "$@"
+exec "$BASH" --noprofile "$@"
 LAUNCH
 chmod 700 "$hd/bin/bash"
 # The external runtime sees the same absolute repo path outside the private

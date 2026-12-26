@@ -1,6 +1,6 @@
 /** Exercise the real proof runner against a throwaway repository and two local workshops. */
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Project, Server } from "../../src/types.ts"
 
@@ -9,10 +9,13 @@ if (!root) {
   const tmp = mkdtempSync("/tmp/ichor-agent-proof-")
   let code = 1
   try {
+    // Git and Bash may live in a system profile. Keep the host tools, excluding real T3 installations.
+    const dirs = (process.env.PATH ?? "").split(":").filter(dir => dir.startsWith("/") && !existsSync(join(dir, "t3")))
+    symlinkSync(process.execPath, join(tmp, "bun"))
     const child = Bun.spawn([process.execPath, import.meta.path], {
       env: {
         HOME: tmp, ICHOR_HOME: join(tmp, "store"), ICHOR_TEST: "1", ICHOR_REPO: join(tmp, "repo"),
-        ICHOR_AGENT_PROOF_FIXTURE: tmp, PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+        ICHOR_AGENT_PROOF_FIXTURE: tmp, PATH: [tmp, ...dirs].join(":"),
       },
       stdout: "inherit", stderr: "inherit",
     })
@@ -39,10 +42,14 @@ mkdirSync(join(root, "ordinary"))
 mkdirSync(dirname(binary), { recursive: true })
 mkdirSync(join(runtime, "userdata"))
 writeFileSync(join(host, ".gitconfig"), "[user]\nname = Private\n")
-writeFileSync(join(runtime, "userdata/server-runtime.json"), JSON.stringify({ serverVersion: "test", port: 1 }, null, 2))
-writeFileSync(binary, `#!/bin/bash
+const endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") })
+endpoint.unref()
+writeFileSync(join(runtime, "userdata/server-runtime.json"), JSON.stringify({ serverVersion: "test", port: endpoint.port }, null, 2))
+writeFileSync(binary, `#!${Bun.which("bash")}
 set -eu
 case "$1 \${2:-}" in
+  "--version ") echo test ;;
+  "mcp url") echo '{"url":"http://127.0.0.1:${endpoint.port}/mcp"}' ;;
   "project add"|"thread show"|"project remove")
     [[ "$T3CODE_HOME" = "${runtime}" && "$GIT_CONFIG_GLOBAL" = /dev/null ]]
     [[ "$HOME" = "${host}"/ichor/proofs/home-*/tmp/ichor-ask-real-*/home ]]
@@ -50,7 +57,7 @@ case "$1 \${2:-}" in
     [[ "$(readlink -f "$0")" = "${binary}" ]]
     printf '%s %s\\n' "$1" "$2" >> "${trace}"
     ;;
-  *) echo '[]' ;;
+  *) exit 1 ;;
 esac
 `, { mode: 0o700 })
 
@@ -119,7 +126,7 @@ const server = (id: string): Server => save("server", {
 server("ordinary")
 server("agent")
 byAgent.run = async (s, script, env) => {
-  const p = Bun.spawn(["/bin/bash", "-c", script], {
+  const p = Bun.spawn(["bash", "-c", script], {
     env: { HOME: join(root, s.id), PATH: process.env.PATH, ...env }, stdout: "pipe", stderr: "pipe",
   })
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
@@ -165,3 +172,4 @@ for (const name of ["lost", "absent"]) {
 assert(!existsSync(join(host, "repo")))
 assert.equal(readFileSync(join(host, ".gitconfig"), "utf8"), "[user]\nname = Private\n")
 held.leave()
+endpoint.stop(true)
