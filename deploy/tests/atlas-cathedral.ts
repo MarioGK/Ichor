@@ -9,13 +9,7 @@ import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Quest } from "../../src/types.ts"
-import {
-  Cathedral,
-  cathedralLayout,
-  cathedralSummary,
-  pixelCathedral,
-  type CathedralReview,
-} from "../../src/web/atlas/cathedral.tsx"
+import type { CathedralReview } from "../../src/web/atlas/cathedral.tsx"
 import { worldLayout, worldModel, type Box, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { landmarkLayout } from "../../src/web/atlas/landmarks.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
@@ -78,6 +72,25 @@ function snapshotGeometry(layout: WorldLayout) {
     roads: layout.roads,
   })
 }
+
+// Check the map before loading helpers that don't exist on the pre-Cathedral revision.
+{
+  const emptyHtml = renderToStaticMarkup(createElement(WorldView, {
+    project,
+    world: makeWorld([]),
+    layout: landmarkLayout(makeWorld([]), { width: 390, height: 560 }),
+    reviews: [],
+    selectedId: null,
+    onSelectCity: noop,
+    onSelectCitadel: noop,
+    onSelectCathedral: noop,
+  }))
+  assert.ok(emptyHtml.includes('data-place="cathedral"'), "Empty map must render permanent Cathedral")
+  assert.ok(emptyHtml.includes('data-active="0"'), "Empty Cathedral must report 0 active reviews")
+  assert.ok(emptyHtml.includes(">Quiet<"), "Empty Cathedral must show Quiet cue")
+}
+
+const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await import("../../src/web/atlas/cathedral.tsx")
 
 // =========================================================================
 // 1. Original pixel-art SVG and summary counts
@@ -222,7 +235,7 @@ function snapshotGeometry(layout: WorldLayout) {
 }
 
 // =========================================================================
-// 3. Rendered WorldView SSR checks (empty, active, multi-review, expanded)
+// 3. Rendered WorldView SSR checks (active, multi-review, expanded)
 // =========================================================================
 {
   const normalWorld = makeWorld(quests)
@@ -233,21 +246,6 @@ function snapshotGeometry(layout: WorldLayout) {
     makeReview({ id: "r3", n: 103, state: "waiting", active: false }),
     makeReview({ id: "r4", n: 104, state: "failed", active: false, failed: 1 }),
   ]
-
-  // Empty state
-  const emptyHtml = renderToStaticMarkup(createElement(WorldView, {
-    project,
-    world: makeWorld([]),
-    layout: landmarkLayout(makeWorld([]), { width: 390, height: 560 }),
-    reviews: [],
-    selectedId: null,
-    onSelectCity: noop,
-    onSelectCitadel: noop,
-    onSelectCathedral: noop,
-  }))
-  assert.ok(emptyHtml.includes('data-place="cathedral"'), "Empty map must render permanent Cathedral")
-  assert.ok(emptyHtml.includes('data-active="0"'), "Empty Cathedral must report 0 active reviews")
-  assert.ok(emptyHtml.includes(">Quiet<"), "Empty Cathedral must show Quiet cue")
 
   // Multiple reviews + panel outside transformed terrain
   const panelMarker = '<aside class="cathedral-panel-test">PANEL</aside>'
