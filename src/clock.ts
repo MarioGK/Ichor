@@ -23,15 +23,57 @@ export type Clock = {
   again?: number
   /** It waits for the quest that it builds on, so nothing can be decided about it yet. */
   held?: boolean
+  /** The times in which a question of the God to the owner was open. */
+  owner?: { from: number; to?: number }[]
+}
+
+/** True while an open question of the God on a slow or twice-ended step waits for the owner. */
+export function asksOwner(q: Pick<Quest, "state" | "help">): boolean {
+  return q.help?.state === "asked" && !!q.help.case
+    && q.state !== "stuck" && q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped"
+}
+
+/** Records opening/closing of a God-to-owner question on the clock; returns a new Clock only when something changes. */
+export function ownerTime(c: Clock, open: boolean, now = Date.now()): Clock | undefined {
+  const list = c.owner ?? []
+  const last = list.at(-1)
+  if (open) {
+    if (!last || last.to !== undefined) return { ...c, owner: [...list, { from: now }] }
+    return undefined
+  }
+  if (last && last.to === undefined) {
+    return { ...c, owner: [...list.slice(0, -1), { ...last, to: now }] }
+  }
+  return undefined
+}
+
+/** Plain reason recorded when the hour clock replaces a slow Leader, builder or Angel. */
+export function replacedWhy(who: "leader" | "task" | "judge"): string {
+  if (who === "leader") return `The Leader took longer than ${Math.round(HOUR.plan / MIN)} minutes, so another one plans.`
+  if (who === "task") return `It took longer than ${Math.round(HOUR.write / MIN)} minutes, so another one goes on with it.`
+  return `The Angel took longer than ${Math.round(HOUR.angel / MIN)} minutes, so another one looks.`
+}
+
+const REPLACED_BY_CLOCK = /^(?:The Leader took longer than \d+ minutes, so another one plans\.|It took longer than \d+ minutes, so another one goes on with it\.|The Angel took longer than \d+ minutes, so another one looks\.)$/
+
+/** Recognises any of the three clock-replacement reasons, with any number of minutes. */
+export function replacedByClock(why: string | undefined): boolean {
+  return !!why && REPLACED_BY_CLOCK.test(why.trim())
 }
 
 type Timed = Pick<Quest, "at" | "state" | "events" | "ended"> & { clock?: Clock }
 
 /** Milliseconds since `from` in which it waited for the owner. */
 function owners(q: Timed, from: number, now: number): number {
-  let sum = 0, since: number | undefined
+  const ranges: [number, number][] = []
+  const add = (a: number, b: number) => {
+    const start = Math.max(a, from)
+    const end = Math.min(b, now)
+    if (end > start) ranges.push([start, end])
+  }
+  let since: number | undefined
   const open = (at: number) => { since ??= at }
-  const close = (at: number) => { if (since !== undefined) { sum += Math.max(0, at - Math.max(since, from)); since = undefined } }
+  const close = (at: number) => { if (since !== undefined) { add(since, at); since = undefined } }
   const events = q.events ?? []
   events.forEach((e, i) => {
     if (e.what === "waits" && e.cause === "owner") open(e.at)
@@ -45,6 +87,22 @@ function owners(q: Timed, from: number, now: number): number {
   })
   if (since === undefined && (q.state === "asking" || q.state === "push?")) open(events.at(-1)?.at ?? now)
   close(now)
+  for (const r of q.clock?.owner ?? []) add(r.from, r.to ?? now)
+  if (!ranges.length) return 0
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  let sum = 0
+  let [curStart, curEnd] = ranges[0]!
+  for (let i = 1; i < ranges.length; i++) {
+    const [s, e] = ranges[i]!
+    if (s <= curEnd) {
+      if (e > curEnd) curEnd = e
+    } else {
+      sum += curEnd - curStart
+      curStart = s
+      curEnd = e
+    }
+  }
+  sum += curEnd - curStart
   return sum
 }
 

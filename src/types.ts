@@ -544,6 +544,8 @@ export type Quest = {
   help?: QuestHelp
   /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
   looked?: string[]
+  /** Keys of slow steps (`${kind}:${thread}`) that the God or the owner let go on, so the clock does not replace them (newest 50). */
+  goOn?: string[]
   /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
   twiceReset?: Record<string, number>
   /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
