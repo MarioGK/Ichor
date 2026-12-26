@@ -2,7 +2,7 @@
  * Regression checks for sharedFiles and IGNORED_PATH in src/leaders.ts:
  * - source files whose names resemble tests (src/spec-parser.ts, src/start-trial.tsx) count as ordinary source
  * - comparable hyphenated source controls also count without special-casing
- * - README variants, test/trial directories, conventional .test.*/.spec.* files, and trial/smoke scripts stay excluded
+ * - README variants, test/trial directories, conventional .test.* and .spec.* files, and trial/smoke scripts stay excluded
  * - normalization, deduplication, folder coverage, and overlap thresholds keep their existing results
  */
 import { mkdtempSync, rmSync } from "node:fs"
