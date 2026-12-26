@@ -19,6 +19,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { sends } from "../device.ts"
 import { badge, line, say, steps, usual, type ActionWhat, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
@@ -2082,7 +2083,7 @@ export const QuestLineView = memo(function QuestLineView({
               aria-label={writeMode === "change" ? "What to change" : "What to add"}
               placeholder={writeMode === "change" ? "What should be different?" : "What else should the Leader know or do?"}
               onKeyDown={e => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (sends(e)) {
                   e.preventDefault()
                   e.currentTarget.form!.requestSubmit()
                 }

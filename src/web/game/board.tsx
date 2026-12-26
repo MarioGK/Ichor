@@ -15,6 +15,7 @@
  * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
  *   when a quest moves into Live today.
  */
+import { sends } from "../device.ts"
 import { can } from "../../rights.ts"
 import { Leaders, TavernView } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
@@ -64,7 +65,7 @@ import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
-import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
+import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
 import { useGlide } from "./glide.ts"
@@ -701,26 +702,6 @@ function buildSummarySentence({
 }
 
 // ==========================================================================
-// 3. SMALL GEOMETRIC GLYPHS
-// ==========================================================================
-
-function SearchGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4.2-4.2" />
-    </svg>
-  )
-}
-
-function ChainGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M6 5h12v5H6z M12 10v4 M4 14h16v5H4z" />
-    </svg>
-  )
-}
-
-// ==========================================================================
 // 4. SUGGESTION ROW / CARD (Drop-in replacement for src/web/suggestion.tsx)
 // ==========================================================================
 
@@ -1211,7 +1192,7 @@ function CardActionRow({
             aria-label={write === "change" ? "What to change" : "What to add"}
             placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (sends(e)) {
                 e.preventDefault()
                 e.currentTarget.form?.requestSubmit()
               }
@@ -1364,6 +1345,11 @@ export const QuestCardView = memo(function QuestCardView({
     setExpanded(next)
   }
 
+  const helpView = owner && (
+    (q.state === "stuck" && (q.help?.state === "looking" || q.help?.state === "asked"))
+    || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
+  ) ? q.help!.state : undefined
+
   const rowSummary = (
     <>
       <div className="gb-row-head">
@@ -1371,7 +1357,7 @@ export const QuestCardView = memo(function QuestCardView({
         <span className="gb-row-title">{q.title}</span>
       </div>
 
-      {rowKind === "run" ? (
+      {rowKind === "run" && !helpView ? (
         <RunningPartySummary
           hero={owner ? hero : undefined}
           workers={owner ? glance.now : []}
@@ -1395,6 +1381,7 @@ export const QuestCardView = memo(function QuestCardView({
       data-group={status.group}
       data-row={rowKind}
       data-needs={showNeeds || undefined}
+      data-help={helpView}
       data-full={full || undefined}
       data-chosen={chosen || undefined}
       data-selected={selected || chosen || undefined}
@@ -1654,7 +1641,7 @@ const ChainPlate = memo(function ChainPlate({
         {bq && <QuestArt q={bq} size={28} />}
         <div className="gb-chain-main">
           <div className="gb-chain-title">
-            <ChainGlyph />
+            <Icon name="queue" size={14} />
             <span>
               <strong className="gk-num">{chain.quests.length}</strong> wait for Quest {chain.blockerN}
             </span>
@@ -2378,7 +2365,7 @@ export const QuestsView = memo(function QuestsView({
 
           <div className="gb-filter-inputs">
             <div className="gb-search-wrap">
-              <span className="gb-search-icon"><SearchGlyph /></span>
+              <span className="gb-search-icon"><Icon name="search" size={14} /></span>
               <input
                 ref={searchInputRef}
                 type="search"

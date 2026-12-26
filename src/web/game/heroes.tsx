@@ -4,6 +4,7 @@
  * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { sends } from "../device.ts"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
@@ -1307,7 +1308,7 @@ export const TavernFeed = memo(function TavernFeed({
             aria-label="Write into the tavern"
             onChange={e => type(e.target.value)}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
+              if (sends(e)) submit(e)
             }}
           />
           <Button type="submit" kind="main" disabled={!text.trim()}>

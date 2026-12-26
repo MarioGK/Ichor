@@ -1,6 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import type { Server as Listener } from "bun"
 import * as access from "./access.ts"
+import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -146,6 +147,7 @@ function setProject(x: Record<string, unknown>) {
   // Only the named ones change, so that two people who each change another one keep both.
   if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
+  if (x.care !== undefined) change.care = flag(x.care)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
@@ -285,19 +287,17 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "people.remove"(x) { access.removePerson(workspace(x.project).id, id(x.user)) },
   typing(x, me) { shared.typing(me, id(x.project)) },
   feast(x, me) {
-    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
+    const now = Date.now()
+    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), now)
     const old = get("user", me.id)
+    const mine = all("user").filter(u => u.id === me.id || (me.owner && u.role === "owner"))
     let seedNews: number | undefined
-    if (me.owner) {
-      const owners = all("user").filter(u => u.role === "owner" || u.id === me.id)
-      const hasNews = owners.some(u => typeof u.looked?.[NEWS_KEY] === "number")
-      if (!hasNews) {
-        let bestFeast: number | undefined
-        for (const u of owners) {
-          if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
-        }
-        seedNews = bestFeast ?? at
+    if (!mine.some(u => typeof u.looked?.[NEWS_KEY] === "number")) {
+      let bestFeast: number | undefined
+      for (const u of mine) {
+        if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
       }
+      seedNews = bestFeast ?? (me.owner ? at : now)
     }
     const feast = Math.max(old?.feast ?? 0, at)
     if (seedNews === undefined && old && old.feast === feast) return
@@ -306,17 +306,20 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       "user",
       old
         ? { ...old, feast, ...(looked !== undefined && { looked }) }
-        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), feast, ...(looked !== undefined && { looked }) },
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: now, feast, ...(looked !== undefined && { looked }) },
     )
   },
   news(x, me) {
+    if (!me.owner && !isMember(me)) no("Only the owner can do that.")
     const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
     const old = get("user", me.id)
     let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
-    for (const u of all("user")) {
-      if (u.role !== "owner" && u.id !== me.id) continue
-      const v = u.looked?.[NEWS_KEY]
-      if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+    if (me.owner) {
+      for (const u of all("user")) {
+        if (u.role !== "owner" && u.id !== me.id) continue
+        const v = u.looked?.[NEWS_KEY]
+        if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
+      }
     }
     if (prev !== undefined && at <= prev) return
     const looked = { ...old?.looked, [NEWS_KEY]: at }
@@ -324,7 +327,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
       "user",
       old
         ? { ...old, looked }
-        : { id: me.id, name: "", email: "", role: "owner", at: Date.now(), looked },
+        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked },
     )
   },
   look(x, me) {
@@ -601,6 +604,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
+  if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
@@ -822,6 +826,7 @@ if (!all("server").length) {
   }
 }
 ready = true
+void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
 voice.start(() => stopping)

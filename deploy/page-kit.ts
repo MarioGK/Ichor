@@ -352,7 +352,7 @@ export async function startIchor(opts: {
     }
 
     let healthy = false
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 450; i++) {
       if (proc.exitCode !== null) break
       try {
         const r = await fetch(`${url}/health`)

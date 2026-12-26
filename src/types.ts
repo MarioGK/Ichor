@@ -64,6 +64,8 @@ export type Project = {
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
   routing?: string
+  /** False: no care at night, only when the owner asks for it. */
+  care?: boolean
   /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
@@ -425,6 +427,36 @@ export type QuestHelpTried = {
   at: number
 }
 
+export type QuestHelpCaseStep = "plan" | "build" | "repair" | "check" | "judge" | "prepare" | "leader" | "task"
+
+export type QuestHelpCase = {
+  what: "slow" | "twice"
+  key: string
+  step: QuestHelpCaseStep
+  n?: number
+  thread?: string
+  server?: string
+  since: number
+  /** limitWords() for a slow step, or summary line for ended-twice. */
+  line: string
+  fromHistory?: boolean
+  /** Reasons of both ends for an ended-twice case. */
+  reasons?: [string, string]
+  /** Causes of both ends for an ended-twice case. */
+  causes?: ["answer" | "server", "answer" | "server"]
+  /** Last ended run for an ended-twice case, so said/ has its last words even after leader/judge is cleared. */
+  run?: Run
+}
+
+export type QuestHelpPending = {
+  n: number
+  do: "repair" | "model" | "owner" | "smaller"
+  text: string
+  tier?: Tier
+  model?: string
+  reply?: string
+}
+
 export type QuestHelp = {
   state: "looking" | "waiting" | "asked"
   /** Counts wakes for this quest, never reused. */
@@ -446,6 +478,16 @@ export type QuestHelp = {
   question?: string
   /** Short log of what the God already tried for this quest. */
   tried?: QuestHelpTried[]
+  /** Active non-stuck case (slow step or agent ended twice). On non-stuck quests ONLY `case` means help is active. */
+  case?: QuestHelpCase
+  /** Stored async decision for a case, carried out by the tick so a restart neither loses nor repeats it. */
+  pending?: QuestHelpPending
+}
+
+export type QuestGodNote = {
+  step: "plan" | "judge" | "check"
+  n?: number
+  text: string
 }
 
 export type LostTask = {
@@ -511,6 +553,12 @@ export type Quest = {
   lostTasks?: LostTask[]
   /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
   help?: QuestHelp
+  /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
+  looked?: string[]
+  /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
+  twiceReset?: Record<string, number>
+  /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
+  godNote?: QuestGodNote
   /** The God's words for the next Leader when replanning smaller. */
   advice?: string
   /** Id of the stuck quest that this urgent Ichor quest was made for. */
@@ -679,6 +727,8 @@ export type Settings = {
   words?: Word[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
+  /** The last versions of Ichor that ran, the newest first, and what was new in each. */
+  versions?: { version: string; at: number; what?: string }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }

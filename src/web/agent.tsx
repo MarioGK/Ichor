@@ -33,6 +33,7 @@ import {
   type PlaceFn,
   type PlaceScope,
 } from "./places.ts"
+import type { IconName } from "./icons.tsx"
 import { Face, Icon, Sigil, size, span, StateIcon, useNow, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames } from "./way.tsx"
 
@@ -110,16 +111,16 @@ export type DisplayState = AgentState | "waiting"
 export type StateInfo = {
   key: DisplayState
   word: string
-  shape: string
+  icon: IconName
 }
 
-const STATE_SHAPES: Record<DisplayState, string> = {
-  running: "M3 3.5L7.5 8 3 12.5 M8.5 3.5L13 8l-4.5 4.5",
-  waiting: "M8 1.5L14.5 8 8 14.5 1.5 8z M8 4.6v4.1 M8 10.6v1.1",
-  done: "M8 1.5L14.5 8 8 14.5 1.5 8z M5 8.2l2.1 2.1L11.2 6",
-  failed: "M8 1.5L14 4.8v6.4L8 14.5 2 11.2V4.8z M5.5 5.5l5 5 M10.5 5.5l-5 5",
-  lost: "M8 2a6 6 0 015.4 3.4 M14 8a6 6 0 01-3.4 5.4 M8 14a6 6 0 01-5.4-3.4 M2 8a6 6 0 013.4-5.4 M6 6l4 4",
-  stopped: "M3.5 3.5h9v9h-9z",
+const STATE_ICONS: Record<DisplayState, IconName> = {
+  running: "now",
+  waiting: "you",
+  done: "check",
+  failed: "alert",
+  lost: "offline",
+  stopped: "stop",
 }
 
 const STATE_WORDS: Record<DisplayState, string> = {
@@ -133,7 +134,7 @@ const STATE_WORDS: Record<DisplayState, string> = {
 
 export function agentStateInfo(state: AgentState, waiting?: boolean): StateInfo {
   const key: DisplayState = state === "running" && waiting ? "waiting" : state
-  return { key, word: STATE_WORDS[key], shape: STATE_SHAPES[key] }
+  return { key, word: STATE_WORDS[key], icon: STATE_ICONS[key] }
 }
 
 export function agentTitle(
@@ -193,9 +194,7 @@ function AgentStateBadge({ state, waiting }: { state: AgentState; waiting?: bool
   const info = agentStateInfo(state, waiting)
   return (
     <span className="ag-state" data-state={info.key} data-live={info.key === "running" || undefined}>
-      <svg className="ag-state-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-        <path d={info.shape} />
-      </svg>
+      <Icon name={info.icon} size={14} className="ag-state-icon" />
       <span>{info.word}</span>
     </span>
   )
@@ -714,7 +713,7 @@ export const AgentResult = memo(function AgentResult({
         <GenericResult data={safeData} />
       )}
       <details className="ag-raw">
-        <summary>Show the raw data</summary>
+        <summary className="fold-sum"><Icon name="down" size={14} />Show the raw data</summary>
         <pre tabIndex={0}><code>{safeJson(result)}</code></pre>
       </details>
     </section>
@@ -793,6 +792,7 @@ function MessageItem({
     return (
       <details className="ag-told" data-msg={msg.i}>
         <summary>
+          <Icon name="down" size={14} className="ag-told-chev" />
           <span className="ag-told-tag">What it was told</span>
           <span className="ag-told-preview">{preview}</span>
           <span className="ag-told-len">{formatLength(fullText)}</span>

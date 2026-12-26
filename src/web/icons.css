@@ -1,0 +1,19 @@
+/* Forged interface icons: one solid colour (currentColor), no red or grey parts, no stroke. */
+.icon,
+.state-icon,
+.role-icon {
+  flex: none;
+  display: inline-block;
+  fill: currentColor;
+  stroke: none;
+}
+
+:is(.icon, .state-icon, .role-icon) :is(.s1, .s2, .s3, .r1, .r2, .r3) {
+  fill: currentColor;
+  stroke: none;
+}
+
+.fold-sum { display: flex; align-items: center; gap: 8px; list-style: none }
+.fold-sum::-webkit-details-marker { display: none }
+.fold-sum > .icon { flex: none; color: var(--dim); transform: rotate(-90deg) }
+details[open] > .fold-sum > .icon { transform: none }
