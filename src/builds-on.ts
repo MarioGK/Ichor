@@ -27,14 +27,16 @@ const negative = "(?:not|never|without|no|não|nao|nunca|sem|[a-z]+n['’]t)(?: 
 const article = "(?:(?:the|a|o|as|os) )?"
 // Accept a short name linked to its source ("database schema from", "banco de dados da").
 // Don't cross a clause or a personal observation to reach an incidental quest mention.
-const clause = "quests?|if|whether|when|while|why|how|where|what|that|which|i|we|you|they|and|but|not|se|quando|enquanto|porque|como|onde|que|eu|nós|vi|vimos|e|mas|não|nao"
+const clause = "quests?|if|whether|when|while|why|how|where|what|that|which|i|we|you|they|and|or|but|not|se|quando|enquanto|porque|como|onde|que|eu|nós|vi|vimos|e|nem|ou|mas|não|nao"
 const nameWord = String.raw`(?!(?:${clause}) )\p{L}[\p{L}\p{N}_-]* `
-const work = `(?:(?:${nameWord}){1,3}(?:of|from|in|d(?:e|[ao]s?)) ${article}(?=quests?\\b|#))?`
+const completion = "(?:(?:completing|finishing|terminar|concluir|finalizar) )?"
+const work = `(?:(?:${nameWord}){1,3}(?:of|from|in|em|n[ao]s?|d(?:e|[ao]s?)) ${article}(?=quests?\\b|#))?`
 const cue = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])(${negative})?(?:${cues}|(us(?:a|ar|e|ando))) ${article}${work}`,
+  String.raw`(?<![\p{L}\p{N}])(${negative})?(?:${cues}|(us(?:a|ar|e|ando))) ${completion}(?:both )?${article}${work}`,
   "giu",
 )
 
+const alternative = /^(?: *,)? (?:or|nor|nem|ou) $/i
 const separator = /(?: *, *(?:(?:and|e) )?| (?:and|e) | *[&+] *)/iy
 const prep = /(?:(?:the|a|o|as|os|on|upon|of|from|in|n[ao]s?|d[ao]s?|em) ){0,2}/iy
 const label = /(quests?)(?:\s+(?:(?:number|número|numero) +)?#?|#)|#/iy
@@ -44,7 +46,7 @@ const asBase = / como base\b/iy
 // turn into its first number, or hide the next item in a list.
 // A spaced dash introducing prose ends the list. Keep numeric and broken ranges intact.
 const token = /(?:\d[\p{L}\p{N}_]*(?:\.\d+)*|(?=[-–]))(?:(?! [-–] \p{L}) *[-–](?: (?!and |e ))?#?[\p{L}\p{N}_.]*)*/iuy
-const valid = /^(\d+)(?: *[-–] *#?(\d+)\.?)?$/
+const valid = /^(\d+)(?: *[-–] *#?(\d+)(?:\.|\.{3})?)?$/
 const rangeLimit = 100
 
 function appendItem(raw: string, numbers: number[]) {
@@ -58,8 +60,9 @@ function appendItem(raw: string, numbers: number[]) {
   for (let i = 0; i < count; i++) numbers.push(first + i)
 }
 
-function readList(text: string, start: number, needsBase: boolean, add: (n: number) => void) {
+function readList(text: string, start: number, needsBase: boolean) {
   let at = start
+  let end = start
   let allowBare = false
   const numbers: number[] = []
   while (true) {
@@ -71,16 +74,20 @@ function readList(text: string, start: number, needsBase: boolean, add: (n: numb
     token.lastIndex = prefix ? label.lastIndex : at
     const item = token.exec(text)
     if (!item) break
-    at = token.lastIndex
+    end = token.lastIndex
     appendItem(item[0], numbers)
-    separator.lastIndex = at
+    separator.lastIndex = end
     if (!separator.test(text)) break
     prep.lastIndex = separator.lastIndex
     prep.test(text)
     at = prep.lastIndex
   }
-  asBase.lastIndex = at
-  if (!needsBase || asBase.test(text)) numbers.forEach(add)
+  if (needsBase) {
+    asBase.lastIndex = end
+    if (!asBase.test(text)) return { end, numbers: [] }
+    end = asBase.lastIndex
+  }
+  return { end, numbers }
 }
 
 export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">): number[] {
@@ -92,8 +99,14 @@ export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">
     if (!field) continue
     for (const branch of field.matchAll(/\bichor\/q(\d+)(?![\w-])/gi)) add(Number(branch[1]))
     const text = field.replace(quoted, "|").replace(/[ \t]+/g, " ")
+    let negatedEnd: number | undefined
     for (const match of text.matchAll(cue)) {
-      if (!match[1]) readList(text, match.index + match[0].length, !!match[2], add)
+      // Only a direct alternative continues the preceding negation.
+      const negated: boolean = !!match[1] ||
+        (negatedEnd !== undefined && alternative.test(text.slice(negatedEnd, match.index)))
+      const { end, numbers } = readList(text, match.index + match[0].length, !!match[2])
+      if (!negated) numbers.forEach(add)
+      negatedEnd = negated ? end : undefined
     }
   }
   return [...out].sort((a, b) => a - b)

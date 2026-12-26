@@ -1,5 +1,16 @@
-import { markFirstPlan } from "../../src/first.ts"
-import { buildsOnNumbers } from "../../src/quests.ts"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-builds-on-"))
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.on("exit", () => rmSync(home, { recursive: true, force: true }))
+
+const { act, buildsOnNumbers } = await import("../../src/quests.ts")
+const { get, save } = await import("../../src/store.ts")
 
 const failures: string[] = []
 let cases = 0
@@ -91,26 +102,44 @@ checkParse("wait for quest 4", [1, 2, 3, 4], "Build on quest 1", ["depende da qu
 
 checkParse("Build on the changes from quest 3", [3])
 checkParse("Depende da API da quest 3", [3])
+// Exercise the saved priority marks through the same action as "This one first".
+save("project", {
+  id: "p", name: "Project", url: "https://example.invalid/p.git", branch: "main", rule: "any", servers: [], push: "alone",
+  models: { god: "m/g:low", leader: "m/l:low", party: "m/p:low", judge: "m/j:low", helper: "m/h:low" },
+})
+function post(n: number, goal = "") {
+  return save("quest", { id: `q${n}`, n, project: "p", title: "Follow-up", goal, state: "posted", round: 1, at: n })
+}
+const sources = [3, 4, 5].map(n => post(n))
+let next = 20
+function checkPriority(goal: string, want: number[]) {
+  checkParse(goal, want)
+  const target = post(next++, goal)
+  act(target, "first")
+  const moved = get("quest", target.id)?.first?.with
+  const linked = sources.filter(q => get("quest", q.id)?.firstFor === target.n).map(q => q.n)
+  cases++
+  if (moved?.join() !== want.join() || linked.join() !== want.join()) {
+    failures.push(`Priority for ${goal} expected [${want}], got first.with [${moved}] and firstFor on [${linked}]`)
+  }
+}
+checkPriority("Depends on both quest 3 and quest 4", [3, 4])
 for (const goal of [
+  "Depends on completing quest 3",
+  "Depende de terminar a quest 3",
+  "Depende da API criada na quest 3",
   "Depends on the output of quest 3",
   "Build on the schema from quest 3",
   "Depende do resultado da quest 3",
   "Depende do banco da quest 3",
   "Build on the database migration from quest 3",
   "Depende do banco de dados da quest 3",
-]) {
-  checkParse(goal, [3])
-  const posted = { project: "p", state: "posted" } as const
-  const { updates } = markFirstPlan("target", [
-    { ...posted, id: "source", n: 3 },
-    { ...posted, id: "target", n: 4, goal },
-  ], 1)
-  cases++
-  if (updates.find(q => q.id === "target")?.first?.with.join() !== "3"
-    || updates.find(q => q.id === "source")?.firstFor !== 4) {
-    failures.push(`Priority for ${goal} should move up quest 3, got ${JSON.stringify(updates)}`)
-  }
-}
+]) checkPriority(goal, [3])
+checkPriority("Do not build on quest 3 or wait for quest 4, but depend on quest 5", [5])
+checkPriority("Não depende da quest 3 nem vem depois da quest 4. Depende da quest 5", [5])
+checkPriority("Don't wait for quest 3 or build on quest 4 or depend on quest 5", [])
+checkPriority("Depends on quests 3-5...", [3, 4, 5])
+checkParse("Depends on quests 3-5.2... and 6-7..8", [])
 checkParse("Depends on the authentication contract from quests 3-5", [3, 4, 5])
 checkParse("Não depende do banco da quest 3, mas depende do relatório da quest 4", [4])
 checkParse("Based on what we read in quest 3", [])

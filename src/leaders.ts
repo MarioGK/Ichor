@@ -477,6 +477,8 @@ export const IGNORED_PATH: RegExp = new RegExp(
     String.raw`(?:^|/)(?:[^/]+_(?:test|spec)|test_[^/]+)\.[^/]+$`,
     // Bare test.* or tests.* anywhere (e.g. deploy/tests.ts, deploy/rent/test.sh, test.ts)
     String.raw`(?:^|/)tests?\.[^/]+$`,
+    // Root shell tests, without matching hyphenated application modules.
+    String.raw`^(?:\./|/)?(?:test-[^/]+|[^/]+-test)\.sh$`,
     // Root-level trial or smoke scripts (e.g. trial.ts, smoke.ts, smoke-test.sh)
     String.raw`^(?:\./|/)?(?:trials?|smoke)(?:[._-](?:test|spec|check)s?)?\.[^/]+$`,
     // Test, spec, trial or smoke scripts under deploy/script/CI/e2e/qa/bin directories

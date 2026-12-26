@@ -84,6 +84,9 @@ for (const file of [
   "src/smoke-effect.tsx",
   "src/ab-test.ts",
   "src/test-webhook.ts",
+  "test-login.ts",
+  "login-test.ts",
+  "src/login-test.sh",
   "src/readmetadata.ts",
   "deploy/ichor.ts",
   "scripts/build.ts",
@@ -155,6 +158,8 @@ const trialAndSmokeScripts = [
   "trial.ts",
   "smoke.ts",
   "smoke-test.sh",
+  "test-login.sh",
+  "login-test.sh",
 ]
 expectOverlap(
   "genuine trial, smoke, and test scripts alone",
