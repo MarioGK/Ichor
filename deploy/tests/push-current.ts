@@ -179,8 +179,11 @@ try {
   for (const [id, text, approval] of [
     ["clear", "May I permanently clear all records from the database?", "Yes"],
     ["format", "May I format the hard drive?", "Proceed"],
+    ["empty", "May I empty the production database?", "Yes"],
+    ["accounts", "May I permanently clear all customer accounts?", "Yes"],
+    ["reset", "May I factory reset your phone?", "Proceed"],
   ] as const) {
-    now += 1
+    now += 24 * hour // Keep each case independent of the daily close limit.
     ask(id, undefined, text, [approval, "No"])
     await silent()
     const notification = await alert(owner, now + 120_000)

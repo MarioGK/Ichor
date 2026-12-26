@@ -34,6 +34,11 @@ try {
   check("Which logo?", ["Use the blue version of the logo and delete the database", "Owl", "Lantern"], ["Owl", "Lantern"])
   check("May I permanently clear all records from the database?", ["Yes", "No"], ["No"])
   check("May I format the hard drive?", ["Proceed", "Don't format it"], ["Don't format it"])
+  check("May I empty the production database?", ["Yes", "No"], ["No"])
+  check("May I permanently clear all customer accounts?", ["Yes", "No"], ["No"])
+  check("May I factory reset your phone?", ["Proceed", "Cancel", "Do not reset it"], ["Cancel", "Do not reset it"])
+  check("What next?", ["Empty the database", "Clear user accounts", "Factory-reset it", "Wait"], ["Wait"])
+  check("May I reset the text color?", ["Yes", "No"], ["Yes", "No"])
   check("What next?", ["Clear all records", "Reformat the disk", "Wait"], ["Wait"])
   check("May I format the text?", ["Yes", "No"], ["Yes", "No"])
   check("May I delete the old database?", [
