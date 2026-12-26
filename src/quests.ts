@@ -45,6 +45,7 @@ import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
 import { readTouched, unsureNotice } from "./touched.ts"
 import { lookUndo, type UndoLater } from "./undo.ts"
+import { foundTrain, liveMates, madeOf, outQuest, ownTip, trainsOf, type Train } from "./undo-train.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, Shot, StepKind, StuckCause, Task, Tier, Undo, UndoFound } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
@@ -139,6 +140,8 @@ export type Kept = Quest & {
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
   absentAsked?: boolean
+  /** It went live in one train: the others of it, its own version before they were joined, and the quest made to take it out. */
+  train?: Train
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
@@ -3768,7 +3771,7 @@ async function giveBack(p: Project, group: Kept[], saw: string[]): Promise<void>
     const now = fresh(q)
     if (now?.state !== "going") continue
     goingState.delete(q.id)
-    const clean_: Partial<Kept> = { pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined }
+    const clean_: Partial<Kept> = { pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined, train: undefined }
     const ev: Event = { what: "back", n: now.round, cause: "fault", why: saw.join(" ") }
     if ("why" in b) stuck(now, `It broke the live page and is taken back: ${saw.join(" ")} Its work could not be put on its own branch again${b.err ? ` (${b.err.slice(0, 300)})` : ""}.`, "live", clean_, ev)
     // One of several: which one it was shows when each goes live alone.
@@ -3785,7 +3788,7 @@ async function giveBack(p: Project, group: Kept[], saw: string[]): Promise<void>
 
 // --- The owner takes a live quest back ---
 
-/** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found. */
+/** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found, and "quest" only posts a new one. */
 function takeItBack(q: Kept, text: string) {
   const u = q.undo
   const go = (undo: Undo | undefined) => { fails.delete(`undo ${q.id}`); writeQuest(q, { undo }) }
@@ -3798,6 +3801,12 @@ function takeItBack(q: Kept, text: string) {
   if (text === "" && u?.state !== "taking") go({ state: "looking", at: Date.now() })
   else if (text === "no" && (u?.state === "looking" || u?.state === "asks")) go(undefined)
   else if (text === "yes" && u?.state === "asks" && u.found?.can === "yes") go({ ...u, state: "taking", at: Date.now(), why: undefined })
+  else if (text === "quest" && u?.state === "asks" && u.found?.with && u.found.can !== "yes" && !u.made && q.train) {
+    const p = get("project", q.project), quests_ = all("quest") as Kept[]
+    if (!p || p.archived || madeOf(q, quests_)) return
+    const made = post(p, { ...outQuest(q, liveMates(q, quests_)), by: q.by, hero: q.hero })
+    writeQuest(fresh(q) ?? q, { train: { ...q.train, made: made.n }, undo: { ...u, made: made.n } })
+  }
 }
 
 /** The quest as it is now, only while it is still where this step found it. Read anew after every wait. */
@@ -3808,8 +3817,8 @@ function undoing(q: Quest, state: Undo["state"]) {
 
 /** One that rode with another has no `tip`: its own work ends where the Angel passed it. */
 const undoQuest = (q: Kept) => ({ n: q.n, title: q.title, base: q.base, tip: q.tip ?? q.passed, commit: q.commit })
-/** Quests of one train went live inside the last commit of the lead, so nobody knows exactly what is whose, and none is taken out alone. */
-const undoTarget = (q: Kept) => all("quest").some(o => o.project === q.project && o.commit === q.commit && !o.tip) ? { ...undoQuest(q), tip: undefined } : undoQuest(q)
+/** Only what is taken out ends at its own version: the lead of a train has the others inside its `tip`. As newer work it keeps its whole range. */
+const undoTarget = (q: Kept) => ({ ...undoQuest(q), tip: ownTip(q) })
 
 /** What went live at the same time or later, and what is at work and builds on it. */
 function laterThan(q: Kept): UndoLater[] {
@@ -3823,13 +3832,28 @@ function laterThan(q: Kept): UndoLater[] {
     .map(o => ({ ...undoQuest(o), ...(builds(o) && { builds: true }) }))
 }
 
+/** Looks what taking it out would do. A train from before is stored first, and who went live together with it is not newer work. */
+async function lookOwn(p: Project, q: Kept) {
+  for (const [n, train] of foundTrain(q, all("quest") as Kept[])) {
+    const o = (all("quest") as Kept[]).find(o => o.project === q.project && o.n === n)
+    if (o) writeQuest(o, { train })
+  }
+  const now = fresh(q) ?? q, mates_ = liveMates(now, all("quest") as Kept[])
+  const r = await lookUndo(p, undoTarget(now), laterThan(now).filter(o => !mates_.some(m => m.n === o.n)))
+  if ("found" in r && now.train) r.found.with = mates_
+  return r
+}
+
+/** The quest that was made to take it out, so that the question still names it after "Close" and a new look. */
+const madeFor = (q: Kept) => { const made = madeOf(q, all("quest") as Kept[]); return made ? { made } : {} }
+
 /** Whether there is more to lose now than what the owner saw when they said yes. */
 const worse = (now: UndoFound, seen: UndoFound) => now.can !== "yes" || (now.more ?? 0) > (seen.more ?? 0) || now.data !== seen.data || now.payments !== seen.payments
   || now.newer.some(a => !seen.newer.some(b => a.n === b.n && (a.n !== undefined || a.title === b.title)))
 
 /** A yes that did not go through: the question is there again, and the God's chat hears it once. */
 function notTaken(p: Project, q: Kept, found: UndoFound, why: string) {
-  writeQuest(q, { undo: { state: "asks", at: Date.now(), found, why } })
+  writeQuest(q, { undo: { state: "asks", at: Date.now(), found, why, ...madeFor(q) } })
   tellChat(`takeback-no-${q.id}-${q.undo!.at}`, p.id, `Quest ${q.n}: ${why}`, { quest: q.id })
 }
 
@@ -3845,12 +3869,12 @@ function tookOut(p: Project, q: Kept, back: string, found = q.undo?.found) {
 async function lookAtUndo(q: Kept) {
   const was = undoing(q, "looking")
   if (!was) return
-  const r = await lookUndo(was.p, undoTarget(was.q), laterThan(was.q))
+  const r = await lookOwn(was.p, was.q)
   const x = undoing(q, "looking")
   if (!x) return
   if ("wait" in r) throw new Error(r.wait)
   if ("taken" in r) return tookOut(x.p, x.q, r.taken)
-  writeQuest(x.q, { undo: { state: "asks", at: Date.now(), found: r.found } })
+  writeQuest(x.q, { undo: { state: "asks", at: Date.now(), found: r.found, ...madeFor(x.q) } })
 }
 
 async function takeOut(q: Kept) {
@@ -3861,7 +3885,7 @@ async function takeOut(q: Kept) {
     && ((o.state === "going" && Date.now() - (o.pushed ?? 0) < liveTry.tryTiming.checkMs)
       || (o.undo?.state === "taking" && (o.undo.at < was.u.at || (o.undo.at === was.u.at && o.n < was.q.n)))))
   if (busyLive) return
-  const r = await lookUndo(was.p, undoTarget(was.q), laterThan(was.q))
+  const r = await lookOwn(was.p, was.q)
   const seen = undoing(q, "taking")
   if (!seen) return
   if ("wait" in r) throw new Error(r.wait)
@@ -3900,7 +3924,7 @@ async function bringIn(q: Kept) {
   goingState.delete(x.q.id)
   const open = writeQuest(x.q, {
     commit: b.head, pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined,
-    judge: undefined, short: undefined, moved: undefined, passed: undefined, ended: undefined, cleanup: undefined, closed: false, cleaned: false,
+    judge: undefined, short: undefined, moved: undefined, passed: undefined, ended: undefined, cleanup: undefined, closed: false, cleaned: false, train: undefined,
     state: "working", undo: undefined, clock: { from: Date.now() }, round: 1, tries: 0, merges: 0, found: [], why: undefined,
     words: [...(x.q.words ?? []), words].slice(-30),
   }, { what: "added", why: words })
@@ -4001,11 +4025,13 @@ function deliver(p: Project, q: Quest): Kept | undefined {
 function landed(p: Project, group: Kept[], commit?: string, base?: string) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
+  // Read before the loop, which clears who led and who rode, one by one.
+  const trains = trainsOf(group.map(q => fresh(q) ?? q))
   for (const q of group) {
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -4168,7 +4194,7 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   writeQuest(q, {
     ...(q.proofs && { proofs: quiet(q.proofs) }),
     state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
-    before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined, train: undefined,
     ...(clean(gets, 600) && { built: clean(gets, 600) }),
   }, ...closeWait(q), { what: "pushing" })
 }
