@@ -176,7 +176,7 @@ const SCENARIOS: ScenarioSpec[] = [
     workers: {
       w1: {
         online: true, cores: 16, load1: 0, freeGb: 24, totalGb: 32, diskGb: 120, startDelayMs: 4,
-        refuseStart: "worker refused launch: worktree setup denied",
+        refuseStart: "worker refused launch: worktree setup denied. No thread was created.",
       },
       w2: { online: true, cores: 8, load1: 1, freeGb: 8.2, totalGb: 16, diskGb: 100, startDelayMs: 6 },
       w3: { online: true, cores: 8, load1: 1, freeGb: 8.2, totalGb: 16, diskGb: 100, startDelayMs: 6 },
