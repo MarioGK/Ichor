@@ -414,16 +414,21 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       // Unread owner wait about an open note
       if (m.about) {
         if (x.member) continue
-        const target = messageById.get(m.about)
+        const wait = projectById.get(m.project)?.godWait
+        // The first note may close between ticks. Keep the repair open for the rest.
+        const target = wait?.notice === m.id
+          ? wait.owner && wait.notes.map(id => messageById.get(id)).find(n =>
+            n?.project === m.project && n.note === "open" && !n.wake && n.state !== "failed" && (n.missed ?? 0) < 3)
+          : messageById.get(m.about)
         if (!target || target.note !== "open" || target.state === "failed") continue
         if (isArchivedPlace(target.project)) continue
-        const prev = waitsByNote.get(m.about)
+        const prev = waitsByNote.get(target.id)
         if (!prev) {
-          waitsByNote.set(m.about, { firstAt: m.at, latest: m })
+          waitsByNote.set(target.id, { firstAt: m.at, latest: m })
         } else {
           const firstAt = Math.min(prev.firstAt, m.at)
           const latest = inOrder(prev.latest, m) <= 0 ? m : prev.latest
-          waitsByNote.set(m.about, { firstAt, latest })
+          waitsByNote.set(target.id, { firstAt, latest })
         }
         continue
       }
@@ -471,8 +476,16 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (emittedNotes.has(noteId)) continue
       const ws = wsName(latest.project)
       const url = `/#w/${latest.project}/chat/${latest.id}`
+      // Push deduplicates by key. Retargeting one repair must not page the owner
+      // twice, while a later interruption on the same note needs its own key.
+      const wait = projectById.get(latest.project)?.godWait
+      let keyId = noteId
+      if (wait?.notice === latest.id) {
+        const original = latest.id.slice("waits-".length, latest.id.lastIndexOf("-"))
+        keyId = wait.seq === 1 && !emittedNotes.has(original) ? original : latest.id
+      }
       out.push({
-        key: `note:${noteId}`,
+        key: `note:${keyId}`,
         kind: "unread",
         at: firstAt,
         project: latest.project,

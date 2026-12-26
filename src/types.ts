@@ -95,6 +95,9 @@ export type Project = {
   /** Atlas slots by normalized field, including reservations for absent cities. */
   places?: Record<string, { slot: number; founder: string }>
   god?: Run
+  /** One interruption across all lanes. Keep the sequence after recovery. */
+  godWait?: { key: string; since: number; seq: number; owner: boolean; notes: string[]; notice?: string }
+  godWaitSeq?: number
   /** How the live page looked when it was tried last. The next version is compared with it. */
   tried?: Tried & { commit: string }
   /** Quests that broke the live page and were taken back, one after the other. */
@@ -357,6 +360,8 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  ownerOnly?: boolean
+  retrySeq?: number
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -958,7 +963,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[] }
+export type Media = { id: string; ownerOnly?: boolean; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[] }
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
