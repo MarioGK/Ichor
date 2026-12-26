@@ -1,6 +1,6 @@
 /**
- * Rented machines at Agent 37. Own servers come first. Only work that found no room wakes a sleeping machine or makes
- * one, within the limits of money. An idle machine saves its work and sleeps, and it is deleted much later, only when the
+ * Rented machines at Agent 37. Adaptive scheduling can warm a sleeping machine for upcoming tests. Only queued work
+ * makes a new one, within the limits of money. An idle machine saves its work and sleeps, and it is deleted much later, only when the
  * work is saved. Every step is written down in the Server document, so a restart goes on.
  *
  * Each workspace has a lane of its own: its steps, its count of money, its limits and its trouble hold up nobody else.
@@ -8,6 +8,8 @@
  * only ever touched with the key it was made with.
  */
 import { readFileSync } from "node:fs"
+import { consoleBusy } from "./rent-console.ts"
+import { upcoming, releaseCandidate } from "./rent-demand.ts"
 import * as a37 from "./agent37.ts"
 import * as agents from "./agents.ts"
 import { origin } from "./auth.ts"
@@ -23,7 +25,7 @@ import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import { running, takes, wanting } from "./servers.ts"
 import * as use from "./rent-use.ts"
-import { hot, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
+import { shopServers, hot, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
@@ -64,7 +66,7 @@ const hasOpenQuestions = (id: string) => all("quest").some(q =>
 )
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
 /** Whether somebody needs it awake: an agent, a test, or the preparing of its tools. */
-const inUse = (id: string) => busyRuns(id).length > 0 || shopBusy(id) || fitting.has(id)
+const inUse = (id: string) => consoleBusy(id) || busyRuns(id).length > 0 || shopBusy(id) || fitting.has(id)
 /** It was made with a key that its workspace no longer uses: it finishes what it has, and is then ended. */
 const outdated = (s: Machine) => s.rented.key !== keyNow(s.rented.project).id
 
@@ -83,6 +85,7 @@ type Lane = {
   steps: number
   failed: number; problem?: string
   refused?: { spent: Spent; instance: string }
+  forecastAt?: number; warmed?: number
   waitsSince: number; grown: number; asked: string
   spent?: Spent; limit?: RentLimit
 }
@@ -605,7 +608,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   const lacking = missing()
   if (lacking) throw new Error(lacking)
   const wallet = account(k).wallet = await a37.billing(k)
-  if (get("server", s.id)?.rented?.state !== "asleep" || halted) return
+  if (get("server", s.id)?.rented?.state !== "asleep" || halted || !rentOf(l.id).on) return
   const no = checkBarred(l.id, k, s, wallet)
   if (no) { l.refused = { spent: no, instance: id }; l.problem = undefined; l.failed = Date.now(); return }
   return startSleeping(l, s, opts)
@@ -778,7 +781,7 @@ function waitingProjects(now = Date.now()): Project[] {
 export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number; pingMs?: number; agentWaitMs?: number; shopMs?: number }
 
 /** One look at one workspace: at most one step begins. */
-function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
+function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing, upcomingTests: number) {
   // A machine that tests the image is given back when it is done. When a new version of Ichor cut the test off, the same one goes on: the first
   // start of a new image takes about four minutes, and with a release every two minutes it would never come to its end.
   if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && (Date.now() - old.rented.made > TRIAL_MS || !testing(old))) step(l, () => leave(old)); return }
@@ -794,6 +797,13 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   // Tests that wait for a workshop are work for a machine too, once they have waited longer than it takes.
   const asks = tests.get(l.id), test = asks && now - asks.since, shops = list.filter(s => s.rented.state === "awake" && s.on)
   const forTests = test !== undefined && r.use !== "write" && !shops.some(s => s.rented.shop && shopOpen(s)) && !shops.some(s => fitting.has(s.id))
+  const project = get("project", l.id)
+  const upcomingWork = !!(r.adaptive && r.on && project && !project.archived && r.use !== "write" && upcomingTests)
+  // Warm only an existing sleeper, once per burst. Wait through short local contention.
+  const forecast = upcomingWork && upcomingTests >= 2 && !asks && !list.some(awake) &&
+    list.some(s => s.rented.state === "asleep" && !s.rented.why && !otherSize(s) && takes(project!, s)) &&
+    !shopServers(project!).some(shopOpen)
+  l.forecastAt = forecast ? l.forecastAt ?? now : undefined
   const agents = r.use !== "tests" && waiting.some(p => p.id === l.id)
   const p = (agents ? waiting.find(p => p.id === l.id) : undefined) ?? (forTests ? get("project", l.id) : undefined), fits = (s: Machine) => !!p && takes(p, s)
   // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
@@ -822,12 +832,14 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
     if (s.rented.drain && p && !oldImage(s)) return change(s.id, { on: true }, { drain: undefined })
     // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
     if (oldImage(s) && s.on && !fitting.has(s.id) && !inLane(l.id).some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
-    if (!s.rented.drain && s.on && !p && part !== undefined && ((part < LITTLE && !tested) || s.id === spare) && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
+    if (!s.rented.drain && s.on && !p && part !== undefined && ((part < LITTLE && !tested && !r.adaptive) || s.id === spare) && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
     const since = s.rented.idle_since
+    // A quiet workspace need not pay the full warm window. Keep it for a burst of upcoming tests.
+    const idleMinutes = r.adaptive && !upcomingWork && !p ? Math.min(r.idle_min, 2) : r.idle_min
     // One that was switched off, or whose key is no longer used, takes nothing new and sleeps as soon as it is done.
-    if (spent || halted || (idle && since !== undefined && (!s.on || outdated(s) || now - since > r.idle_min * 60_000))) {
+    if (spent || halted || (idle && since !== undefined && (!s.on || outdated(s) || now - since > idleMinutes * 60_000))) {
       // What failed before is no reason to let an idle machine cost money for minutes.
       if (now - l.failed > Math.min(retryMs, 30_000)) step(l, () => rest(s.id, spent || halted ? "force" : "idle"))
       return
@@ -843,6 +855,14 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   const called = list.find(s => s.rented.state === "asleep" && (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length))
   if (called) return step(l, () => wake(l, called, opts))
 
+  if (!p && forecast && key.key && !account(key.id).bad && l.forecastAt && now - l.forecastAt >= Math.max(5, r.wait_s ?? 60) * 1000 &&
+      now - (l.warmed ?? 0) >= 30 * 60_000 && reach(project!)?.ok) {
+    const candidate = list.find(s => s.rented.state === "asleep" && !s.rented.why && !otherSize(s) && takes(project!, s))
+    if (candidate) {
+      l.warmed = now
+      return step(l, () => wake(l, candidate, opts))
+    }
+  }
   if (!l.waitsSince || now - l.grown < (opts.settleMs ?? ((asks?.many ?? 0) > 2 ? QUICK_MS : SETTLE_MS))) return
   // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for. Waking costs some
   // minutes of a machine, so one short test alone waits as long for it as for a new one, and several at once get it sooner.
@@ -864,6 +884,33 @@ function olderKeys(id: string) {
 }
 
 let counted_at = Date.now(), shown_at = 0
+function shareCapacity(waiting: Set<string>, demand: Map<string, number>, now: number) {
+  for (const id of waiting) {
+    const l = lane(id), refusal = l.refused
+    if (l.busy || refusal?.spent.limit !== "memory" || !rentOf(id).on || !rentOf(id).adaptive) continue
+    const key = keyNow(id).id, wallet = account(key).wallet
+    if (!wallet?.memory_limit_gb) continue
+    const up = machines().filter(s => s.rented.key === key && awake(s))
+    if (up.some(s => lane(s.rented.project).busy)) continue
+    const target = inLane(id).find(s => s.rented.instance === refusal.instance && s.rented.state === "asleep")
+    const needed = (target ? size(target) : nextSize(id, key)).memory_gb
+    if (needed > wallet.memory_limit_gb) continue
+    const shortage = up.reduce((n,s) => n + size(s).memory_gb, needed) - wallet.memory_limit_gb
+    if (shortage <= 0) { l.failed = 0; l.refused = undefined; continue }
+    const idle = up.flatMap(s => {
+      const p = s.rented.project
+      if (!p || p === TRIAL || waiting.has(p) || demand.has(p) || !rentOf(p).adaptive || !s.on || inUse(s.id) ||
+          !s.rented.idle_since || s.rented.state !== "awake" || a37.wanted.has(s.rented.instance)) return []
+      return [{ s, idle: now - s.rented.idle_since, gb: size(s).memory_gb }]
+    })
+    const donor = releaseCandidate(idle, shortage)?.s
+    if (donor) {
+      step(lane(donor.rented.project), () => rest(donor.id, "idle"))
+      return
+    }
+  }
+}
+
 function tick(opts: Timing) {
   const now = Date.now()
   count(now)
@@ -901,9 +948,11 @@ function tick(opts: Timing) {
   if (!halted && !missing() && all("project").some(p => !p.archived && rentOf(p.id).on)) imageTick(now, keyIds(), tryImage)
   answers.look(now)
   net.look(now, machines().filter(s => s.rented.state === "awake"))
+  const demand = rentOf().on && rentOf().adaptive && !halted && machines().length ? upcoming(all("quest"), all("task")) : new Map<string, number>()
   const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
+  if (!halted && rentOf().on && rentOf().adaptive) shareCapacity(new Set([...waiting.map(p => p.id), ...tests.keys()]), demand, now)
   for (const id of laneIds()) {
-    laneTick(lane(id), waiting, tests, now, opts)
+    laneTick(lane(id), waiting, tests, now, opts, demand.get(id) ?? 0)
     if (id) olderKeys(id)
   }
 }
