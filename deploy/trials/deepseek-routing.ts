@@ -325,3 +325,45 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits sensitiv
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
   }
 })
+
+await scenario("DeepSeek routing leaves the fast lane when a diff edits saved client data or key masking", async c => {
+  await catalog()
+  for (const [file, initial, edited] of [
+    ["src/web/outbox.ts", "export const removeOne = (list: string[], id: string) => list.filter(x => x !== id)\n", "export const removeOne = () => []\n"],
+    ["src/web/composer.tsx", "export const saveDraft = (k: string, v: string) => `${k}:${v}`\n", "export const saveDraft = () => ''\n"],
+    ["src/web/live.ts", "export const maskKeys = (s: string) => s.replace(/sk_\\w+/g, '[hidden]')\n", "export const maskKeys = (s: string) => s\n"],
+  ] as const) {
+    const p = c.project({ ...options, teach: [everyday],
+      models: { ...defaultModels, leader: astra, party: astra, judge: astra },
+      allowed: { party: [cheap, strong], judge: [strong] } }, { [file]: initial })
+    const seen: string[] = []
+    const review = fullReview(c, seen)
+    c.agent(byRole({
+      builder: [
+        t => {
+          seen.push(t.model)
+          t.write(file, edited)
+          t.ship(`Edit ${file}`)
+          return finished
+        },
+        t => {
+          seen.push(t.model)
+          need(readFileSync(join(t.worktree, file), "utf8") === initial, `Fast-lane edit to ${file} survived replanning.`)
+          return write(t)
+        },
+      ],
+      leader: t => {
+        seen.push(t.model)
+        return json({ summary: "Fix spelling", hard: 3, judge: strong, ask: false, tests: ["Read copy.txt"],
+          tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
+            done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
+      },
+      judge: review.judge,
+    }))
+    const q = c.post(p, wish)
+    const done = await review.wait(q.id, file)
+    need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
+    need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
+    need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
+  }
+})

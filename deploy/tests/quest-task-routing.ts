@@ -71,7 +71,8 @@ try {
     "src/agent.ts", "src/orders/agent.ts", "src/moved.ts", "src/todos.ts",
     "src/orders/home.ts", "src/orders/memory.ts", "src/orders/leader.ts",
     "src/web/settings/tabs/live.tsx", "src/web/settings/tabs/memory.tsx", "src/web/settings/tabs/hire.tsx",
-    "src/web/game/servers.tsx",
+    "src/web/game/servers.tsx", "src/web/outbox.ts", "src/web/composer.tsx", "src/web/live.ts",
+    "src/web/kept-text.ts", "src/web/share-pending.ts", "src/web/sw.js",
   ]) {
     const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
     const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
