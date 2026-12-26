@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Turn } from "../trial-t3.ts"
 import {
-  catalogMod, defaultModels, freshLoad, models, scenario, SERVERS, store,
+  catalogMod, defaultModels, freshLoad, models, scenario, type ScenarioContext, SERVERS, store,
   TRIAL_CAPABILITIES, world,
 } from "../trial-kit.ts"
 
@@ -62,8 +62,11 @@ await scenario("DeepSeek routing waits for listed capacity and sends a spelling 
   const p = c.project({ ...options, teach: [everyday], models: { ...defaultModels, party: astra } })
   c.agent(byRole({ builder: write, judge: passed }))
   const q = c.post(p, wish)
-  const waiting = await c.waitFor(q.id, x => !!x.why && /deepseek/i.test(x.why))
-  need(!c.turns.length && c.tasks(q.id)[0]?.tries === 0, JSON.stringify(waiting))
+  const waiting = await c.waitFor(q.id, x => {
+    need(!c.turns.length, `Started ${c.turns[0]?.model} before any server listed DeepSeek.`)
+    return !!x.why && /deepseek/i.test(x.why)
+  })
+  need(c.tasks(q.id)[0]?.tries === 0, JSON.stringify(waiting))
   await catalog()
   const done = await c.waitFor(q.id, x => x.state === "delivered")
   const task = c.tasks(q.id)[0]!
@@ -134,6 +137,15 @@ await scenario("DeepSeek routing parks on 429 and resumes without an expensive r
   }
 })
 
+// Assertions inside the simulated Angel become HTTP 500 responses and trigger retries.
+function fullReview(c: ScenarioContext, id: string, file: string) {
+  return c.waitFor(id, x => {
+    const quick = c.turns.some(t => /\[(ANGEL|JUDGE)/.test(t.title) && t.message.includes("quick look"))
+    need(!quick, `The Angel must give the full review for ${file}.`)
+    return x.state === "delivered"
+  })
+}
+
 await scenario("DeepSeek routing leaves the fast lane on a real deletion and uses the selected roles", async c => {
   await catalog()
   const p = c.project({ ...options, teach: [everyday],
@@ -162,12 +174,11 @@ await scenario("DeepSeek routing leaves the fast lane on a real deletion and use
     },
     judge: t => {
       seen.push(t.model)
-      need(!t.message.includes("quick look"), "The Angel must give the full review.")
       return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
     },
   }))
   const q = c.post(p, wish)
-  const done = await c.waitFor(q.id, x => x.state === "delivered")
+  const done = await fullReview(c, q.id, "keep.txt")
   need(!done.small && done.large?.why.includes("keep.txt"), JSON.stringify(done.large))
   need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
   need(c.mainFile(p, "keep.txt") === "keep\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
@@ -201,12 +212,11 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits src/agen
     },
     judge: t => {
       seen.push(t.model)
-      need(!t.message.includes("quick look"), "The Angel must give the full review.")
       return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
     },
   }))
   const q = c.post(p, wish)
-  const done = await c.waitFor(q.id, x => x.state === "delivered")
+  const done = await fullReview(c, q.id, "src/agent.ts")
   need(!done.small && done.large?.why.includes("src/agent.ts"), JSON.stringify(done.large))
   need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
   need(c.mainFile(p, "src/agent.ts") === "atomicWrite(p.key, key)\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
@@ -247,12 +257,11 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits saved st
       },
       judge: t => {
         seen.push(t.model)
-        need(!t.message.includes("quick look"), `The Angel must give the full review for ${file}.`)
         return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
       },
     }))
     const q = c.post(p, wish)
-    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    const done = await fullReview(c, q.id, file)
     need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
     need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
@@ -292,12 +301,11 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits sensitiv
       },
       judge: t => {
         seen.push(t.model)
-        need(!t.message.includes("quick look"), `The Angel must give the full review for ${file}.`)
         return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
       },
     }))
     const q = c.post(p, wish)
-    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    const done = await fullReview(c, q.id, file)
     need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
     need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
