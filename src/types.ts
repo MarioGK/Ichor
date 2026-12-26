@@ -74,6 +74,8 @@ export type Project = {
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
+  /** Atlas slots by normalized field, including reservations for absent cities. */
+  places?: Record<string, { slot: number; founder: string }>
   god?: Run
   /** How the live page looked when it was tried last. The next version is compared with it. */
   tried?: Tried & { commit: string }
