@@ -13,11 +13,19 @@ if (!chromeBin) {
 
 // The proof runner only prepares dependencies for repositories with a lockfile.
 const root = resolve(import.meta.dir, "../..")
-if (process.env.ICHOR_PROOF && !await Bun.file(resolve(root, "node_modules/react/package.json")).exists()) {
+const react = resolve(root, "node_modules/react/package.json")
+if (process.env.ICHOR_PROOF && !await Bun.file(react).exists()) {
   const setup = Bun.spawnSync([process.execPath, "install", "--no-save", "--ignore-scripts"], {
     cwd: root, stdout: "inherit", stderr: "inherit",
   })
   assert.equal(setup.exitCode, 0, "prepare the page bundle dependencies")
+  assert.ok(await Bun.file(react).exists(), "React must be installed in the proof checkout")
+
+  // Bun.build can reuse directory listings cached before node_modules existed.
+  const proof = Bun.spawnSync([process.execPath, import.meta.path], {
+    cwd: root, stdout: "inherit", stderr: "inherit",
+  })
+  process.exit(proof.exitCode ?? 1)
 }
 
 const project = "Lantern"
