@@ -27,14 +27,27 @@ async function between(before: string | undefined, version: string): Promise<str
 
 /** Remembers since when this version runs, and what is new in it. It never holds up the start, and is not told twice. */
 export async function noteVersion(version: string, cwd = `${import.meta.dir}/..`, look = between) {
-  const versions = get("settings", "main")?.versions ?? [], at = versions[0]?.version === version ? versions[0].at : Date.now()
-  if (version === "dev" || (versions[0]?.version === version && versions[0].news)) return
+  const settings = get("settings", "main")
+  const versions = settings?.versions ?? []
+  const current = versions[0]?.version === version ? versions[0] : undefined
+  if (version === "dev" || current?.news) return
+  const at = current?.at ?? Date.now()
   const older = versions.filter(v => v.version !== version)
-  const keep = (list: string[]) => { const old = get("settings", "main"); save("settings", { rent: { ...defaults }, ...old, id: "main", versions: [{ version, at, ...(list.length && { news: list }) }, ...older].slice(0, KEEP) }) }
+  if (!current) save("settings", {
+    rent: { ...defaults }, ...settings, id: "main",
+    versions: [{ version, at }, ...older].slice(0, KEEP),
+  })
+
+  function enrich(list: string[]) {
+    if (!list.length) return
+    const latest = get("settings", "main")
+    const entry = latest?.versions?.find(v => v.version === version && v.at === at)
+    if (!latest?.versions || !entry) return
+    save("settings", { ...latest, versions: latest.versions.map(v => v === entry ? { ...v, news: list } : v) })
+  }
   const own = await $`git log -1 --format=%s`.cwd(cwd).nothrow().quiet().then(r => r.exitCode === 0 ? news([r.text()]) : [], () => [])
-  keep(own)
-  const all = await look(older[0]?.version, version).catch(() => [])
-  if (all.length) keep(all)
+  enrich(own)
+  enrich(await look(older[0]?.version, version).catch(() => []))
 }
 
 /** Only whether each is there: never a value, nor a part of one. */
