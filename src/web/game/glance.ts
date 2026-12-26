@@ -12,8 +12,7 @@ import { levelOf } from "../../level.ts"
 import type { ModelNames } from "../../model-words.ts"
 import { noticeOf } from "../../notice.ts"
 import { can } from "../../rights.ts"
-import { caseLookingLine } from "../../slow-words.ts"
-import { inferStuckCause, lookOnly, modelChoiceName, needsYou, shownQuestions, whoLabel } from "../../status.ts"
+import { inferStuckCause, lookingLine, lookOnly, modelChoiceName, needsYou, shownQuestions, whoLabel } from "../../status.ts"
 import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
@@ -1151,7 +1150,7 @@ function buildWhy(
   }
 
   if (q.state === "stuck") {
-    if (q.help?.state === "looking") return "This got stuck and the God is looking into it."
+    if (q.help?.state === "looking") return lookingLine(q.help)
     if (q.help?.state === "waiting") {
       if (q.help.after !== undefined) return `Waits for quest ${q.help.after}, then goes on by itself.`
       if (q.help.until !== undefined) {
@@ -1169,7 +1168,7 @@ function buildWhy(
   }
 
   if (CASE_STATES.has(q.state) && q.help?.case) {
-    if (q.help.state === "looking") return caseLookingLine(q.help.case)
+    if (q.help.state === "looking") return lookingLine(q.help, q.help.case)
     if (q.help.state === "asked" && q.help.question) return questionLine(q.help.question)
   }
 
