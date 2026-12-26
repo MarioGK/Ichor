@@ -161,7 +161,7 @@ await scenario("quest branch moved before join", async c => {
       `Expected combined proof to pass after conflict resolution, got ${JSON.stringify(done1.proofs)}`)
     need((done1.events ?? []).filter(e => e.what === "step" && e.step === "test").length === 1,
       "Expected one combined proof run after conflict resolution.")
-    need(judgeCalls1 === 1, `Expected 1 Angel turn after resolution, saw ${judgeCalls1}`)
+    need(Number(judgeCalls1) === 1, `Expected 1 Angel turn after resolution, saw ${judgeCalls1}`)
     need(c.turns.filter(t => t.title.includes("[CHECK]") || t.title.includes("[HELPER]")).length === 0,
       "No helper check turn may run at any point.")
     need(!(done1.events ?? []).some(e => e.what === "check"), "Quest 1 must record no check event.")

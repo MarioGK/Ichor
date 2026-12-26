@@ -990,6 +990,18 @@ a.gchat-sline-text {
   cursor: default;
 }
 
+a.gchat-qrow-hit,
+a.gchat-qcard-hit {
+  -webkit-user-drag: none;
+}
+
+a .gchat-qtitle-text {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.gchat-qcard-hit:focus-visible,
 .gchat-qrow-hit:focus-visible {
   outline: 2px solid var(--blood-bright);
   outline-offset: -2px;

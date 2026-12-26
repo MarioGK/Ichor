@@ -29,7 +29,7 @@ function Head({ children }: { children?: ReactNode }) {
 }
 
 /** Ichor reads the numbers for the members with a login of its own. It asks for it only when that one does not work any more. */
-function OwnLogin({ done }: { done: (l: OwnerLine) => void }) {
+function OwnerStatus({ line, now, done }: { line: OwnerLine; now: number; done: (l: OwnerLine) => void }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [wrong, setWrong] = useState("")
   const send = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -41,14 +41,65 @@ function OwnLogin({ done }: { done: (l: OwnerLine) => void }) {
       setWrong(await wrongOf(r) ?? "That did not work.")
     } catch { setWrong("Ichor is not reachable right now.") } finally { setBusy(false) }
   }
-  if (!open) return <div className="qf-line"><span>Ichor cannot read these numbers itself, so members do not see what is left.</span><Button kind="quiet" size="sm" onClick={() => setOpen(true)}>Sign Ichor in</Button></div>
-  return <form className="qf-own" onSubmit={send}>
-    <p>The same name and password as for the page below. They stay on Ichor's server.</p>
-    <label>Username<input name="user" autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={200} /></label>
-    <label>Password<input name="password" type="password" autoComplete="off" required maxLength={500} /></label>
-    {wrong && <p role="alert">{wrong}</p>}
-    <div><Button type="submit" kind="main" loading={busy}>Sign Ichor in</Button><Button kind="quiet" onClick={() => setOpen(false)}>Cancel</Button></div>
-  </form>
+  return <QuotaRecovery line={line} now={now} open={open} busy={busy} wrong={wrong} send={send}
+    toggle={() => { setOpen(!open); setWrong("") }} />
+}
+
+function age(at: number | undefined, now: number) {
+  if (at === undefined || !Number.isFinite(at) || at > now) return "age unknown"
+  const minutes = Math.floor((now - at) / 60_000)
+  if (!minutes) return "less than a minute ago"
+  const hours = Math.floor(minutes / 60), days = Math.floor(hours / 24)
+  if (days) return `${days} day${days === 1 ? "" : "s"} ${hours % 24} hr ago`
+  return `${hours ? hours + " hr " : ""}${minutes % 60} min ago`
+}
+
+function LastReadings({ last, now }: { last?: MemberQuota; now: number }) {
+  if (!last?.models.length) return <p>No previous readings.</p>
+  return <>
+    <p>Stale readings · {age(last.at, now)}</p>
+    <dl className="qf-last">
+      {last.models.map(m => <div key={m.id}>
+        <dt>{m.name}</dt>
+        {m.now && <dd>Short term {m.now.left}% left</dd>}
+        {m.week && <dd>Week {m.week.left}% left</dd>}
+      </div>)}
+    </dl>
+  </>
+}
+
+type RecoveryProps = {
+  line: OwnerLine
+  now: number
+  open: boolean
+  busy: boolean
+  wrong: string
+  send: (e: FormEvent<HTMLFormElement>) => void
+  toggle: () => void
+}
+
+export function QuotaRecovery({ line, now, open, busy, wrong, send, toggle }: RecoveryProps) {
+  const said = lineOf(line, now)
+  if (line.reads && !said) return null
+  return <div className="qf-status">
+    {said && <p className="qf-line" role="status">{said}</p>}
+    {!line.reads && <div className="qf-recovery">
+      <div>
+        <div className="qf-line">
+          <span>Ichor needs to sign in to update readings for members.</span>
+          {!open && <Button kind="quiet" size="sm" onClick={toggle}>Sign Ichor in</Button>}
+        </div>
+        <LastReadings last={line.last} now={now} />
+      </div>
+      {open && <form className="qf-own" onSubmit={send}>
+        <p>Use your Quota login. Ichor saves it on its server. The page below signs in separately.</p>
+        <label>Username<input name="user" autoComplete="off" autoCapitalize="none" spellCheck={false} required maxLength={200} /></label>
+        <label>Password<input name="password" type="password" autoComplete="off" required maxLength={500} /></label>
+        {wrong && <p role="alert">{wrong}</p>}
+        <div><Button type="submit" kind="main" loading={busy}>Sign Ichor in</Button><Button kind="quiet" onClick={toggle}>Cancel</Button></div>
+      </form>}
+    </div>}
+  </div>
 }
 
 const WHY = {
@@ -119,14 +170,14 @@ function Framed() {
     setLine(next)
   }
   useEffect(() => onQuota(q => { if ("quota" in q) updateLine(q.quota) }), [])
-  const said = line && lineOf(line, now), frameId = frame?.id
+  const frameId = frame?.id
   function retry() {
     if (frame) setFrame({ url: frame.url })
     read()
   }
   return <div className="qf-page">
     <Head>{frame && <a className="qf-tab" href={frame.url} target="_blank" rel="noopener noreferrer">Open in a new tab</a>}</Head>
-    {said ? <p className="qf-line" role="status">{said}</p> : line && !line.reads && <OwnLogin done={updateLine} />}
+    {line && <OwnerStatus key={String(line.reads)} line={line} now={now} done={updateLine} />}
     <div className="qf-box">
       {frame && frameId !== undefined && (state === "wait" || state === "here") && <iframe key={frameId} src={frame.url} title="Quota" referrerPolicy="no-referrer" data-here={state === "here" || undefined}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" onLoad={() => finish(frameId, "here")} />}
