@@ -12,7 +12,7 @@ delete process.env.TS_KEY_FILE
 
 try {
   const { workerModels: m, workerRules } = await import("../../src/worker-rules.ts")
-  const cheap = "opencode/deepseek/deepseek-v4-flash"
+  const cheap = "opencode/opencode-go/deepseek-v4.1-flash"
   const astra = "codex/gpt-6.3-astra:medium"
   const stalePro = "opencode/deepseek/deepseek-v4-pro"
   const strong = "claudeAgent/claude-opus-5-6:medium"
@@ -95,7 +95,7 @@ try {
   assert("model" in repair && repair.model === strong)
   spent(strong, "429")
   for (const tier of ["party", "leader", "helper", "judge"] as const)
-    assert.deepEqual(pick(roles, tier), { model: astra })
+    assert.deepEqual(pick(roles, tier), { model: tier === "judge" ? cheap : astra })
   const fallback = dispatchTask(roles, task, small)
   assert("model" in fallback && fallback.model === astra && fallback.stands?.why === "limit" && fallback.modelWhy?.includes(strong))
   assert("wait" in dispatchTask(p, task, small))

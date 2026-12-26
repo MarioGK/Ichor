@@ -153,7 +153,7 @@ esac
   await home.prepare(store.get("server", "beta-gods")!)
   const { canRun } = await import("../../src/catalog.ts")
   need(store.get("server", "beta-gods")!.proxied, "A home does not say that it has no logins.")
-  for (const m of ["claudeAgent/claude-opus-5-6:medium", "codex/gpt-6.3-astra:medium", "antigravity/gemini-4-neon:high", "opencode/cliproxy/glm-5.3"]) {
+  for (const m of ["claudeAgent/claude-opus-5-6:medium", "codex/gpt-6.3-astra:medium", "antigravity/gemini-4-neon:high", "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"]) {
     need(canRun("beta-gods", m), `A God with ${m} has no place at home.`)
     need(id(home.placeGod(p(), m, s => canRun(s, m))) === "beta-gods", `A God with ${m} does not go home.`)
   }

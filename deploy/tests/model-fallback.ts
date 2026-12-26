@@ -21,10 +21,11 @@ function rendered(p: Project, expected: "default" | "ask" | "auto") {
   const value = (tag: string) => tag.match(/value="([^"]+)"/)?.[1]
   assert.deepEqual(radios.map(value), ["default", "ask", "auto"])
   assert.deepEqual(radios.filter(tag => /\schecked(?:=|\s|\/?>)/.test(tag)).map(value), [expected])
-  assert.match(group, /Default<\/b><small>When a rule fits, another allowed model can take over automatically if available\. If no rule fits or the owner chose the model for this work, Ichor won’t switch on its own\./)
-  assert.match(group, /Ask me<\/b><small>Wait for the owner to choose another model or for the limit to reset, even when a rule fits\./)
-  assert.match(group, /Go on with another<\/b><small>Switch automatically when possible, even without a matching rule or when the owner chose the model\./)
-  assert.match(MODEL_ITEMS.fallback.help, /borrow a model from another role only if no extra models are listed for this role/)
+  assert.match(group, /Only with a rule<\/b><small>Switch when a rule fits/)
+  assert.match(group, /Ask me<\/b><small>Wait for the owner to choose/)
+  assert.match(group, /Go on with another<\/b><small>Try the next eligible model automatically/)
+  assert.match(MODEL_ITEMS.fallback.help, /busy or out of quota/)
+  assert.match(MODEL_ITEMS.fallback.help, /thinking levels share the same quota/)
 }
 
 async function policies() {
@@ -49,6 +50,9 @@ async function policies() {
     assert.ok("wait" in result && result.owner === true && result.cause === "owner" && result.wants?.models.some(m => m.until === undefined), JSON.stringify(result))
   const waitsForLimit = (result: ReturnType<typeof pick>) =>
     assert.ok("wait" in result && result.owner === false && result.cause === "limit" && !result.wants?.models.some(m => m.until === undefined), JSON.stringify(result))
+  const created = read("auto")
+  rendered(created, "auto")
+  orders.project({ id, fallback: null })
   const original = read()
   rendered(original, "default")
   spent(first)
@@ -78,8 +82,8 @@ async function policies() {
   const reset = read()
   waitsForLimit(pick(reset, "party", fit))
   waitsForLimit(pick({ ...reset, allowed: {} }, "party", fit))
-  console.log("Default, Ask me and Go on with another match the saved project and real model limits.")
-  return reset
+  console.log("New workspaces switch automatically. All three saved choices match provider limits.")
+  return created
 }
 
 async function phone(p: Project) {
@@ -92,8 +96,8 @@ async function phone(p: Project) {
       await enter(page, ichor.url, "owner", `w/${p.id}/setup/models`)
       const row = `document.querySelector('.st-main [data-setting="fallback"]')`
       const selected = `${row}?.querySelector('input:checked')?.value`
-      await page.waitFor(`${selected} === "default"`, { label: "Default before saving" })
-      assert.ok(!Object.hasOwn(stored(ichor.home, "project", p.id), "fallback"))
+      await page.waitFor(`${selected} === "auto"`, { label: "Automatic before saving" })
+      assert.equal(stored(ichor.home, "project", p.id).fallback, "auto")
       const point = await page.eval<{ x: number; y: number }>(`(() => {
         for (const animation of document.getAnimations()) try { animation.finish() } catch {}
         const ask = ${row}.querySelector('input[value=ask]')
@@ -106,7 +110,7 @@ async function phone(p: Project) {
       assert.equal(stored(ichor.home, "project", p.id).fallback, "ask")
       await page.reload()
       await page.waitFor(`${selected} === "ask"`, { label: "Ask me after reload" })
-      console.log("390 px: tapped Ask me from Default and reopened with Ask me selected.")
+      console.log("390 px: tapped Ask me from automatic and reopened with Ask me selected.")
     })
   } finally { await ichor.close() }
 }

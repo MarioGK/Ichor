@@ -1,6 +1,6 @@
 /** Shared model catalog hook and store, kept free of picker UI and CSS so callers like voice-message stay light. */
 import { useEffect, useMemo, useSyncExternalStore } from "react"
-import type { Model, ModelList, ModelServer, ServerCatalog } from "../model-list.ts"
+import { modelChoices, type Model, type ModelList, type ModelServer, type ServerCatalog } from "../model-list.ts"
 import { splitModel } from "../model-words.ts"
 import type { Settings } from "../types.ts"
 import { liveSnapshot, onLive } from "./live.ts"
@@ -250,7 +250,7 @@ export function mergeModels(
 ): { models: CatalogModel[]; servers: ServerCatalog[]; at: number } {
   if (!list) return { models: [], servers: [], at: 0 }
   const ownerStars = Array.isArray(settings?.stars) ? new Set(settings.stars) : undefined
-  const models: CatalogModel[] = (list.models ?? []).map(m => ({
+  const models: CatalogModel[] = modelChoices(list.models ?? []).map(m => ({
     ...m,
     star: ownerStars ? ownerStars.has(m.key) : m.star,
     limit: limitFor(m.key, m.servers, settings?.limits, now),

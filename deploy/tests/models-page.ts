@@ -13,7 +13,7 @@
  * 4. Real headless Chromium verification (when Playwright Chromium is installed):
  *    - Desktop 1440px & Phone 390px, dark & light themes
  *    - Single shared GET /models fetch for the whole page
- *    - Maker rail (maker-Acme, maker-Anthropic, maker-OpenCode, maker-Google) and rail hidden while searching
+ *    - Maker rail (maker-Acme, maker-Anthropic, maker-DeepSeek, maker-Google) and rail hidden while searching
  *    - Search, arrow keys (ArrowDown/ArrowUp on role="radio" levels) + Enter + Escape, focus return to button
  *    - Immediate model pick on value-holding pickers (staying open at .mp-levels; closing at once when level-less)
  *      and mark-then-confirm on "Allow another model"
@@ -24,7 +24,7 @@
  *    - Ready set preview (from -> to and "stays the same"), Cancel and Use this set
  *    - Reordering, removing, adding allowed chips, blocking duplicates
  *    - Example text (direct on empty, asks before replacing when non-empty)
- *    - Missing models notice with Party pre-selected, an optional Helpers checkbox, and no Angel checkbox
+ *    - Missing models notice with Party pre-selected, optional Helpers and Angel checkboxes
  *    - Phone bottom sheet: >=56px rows, >=44px controls, >=16px inputs, no sideways scroll,
  *      background scroll lock, tap outside and back gesture close, recovery after failed refresh
  *    - Offline/empty list: typing still works everywhere
@@ -156,9 +156,9 @@ const sampleList: ModelList = {
       star: false,
     },
     {
-      key: "opencode/plain-helper",
-      name: "Plain Helper",
-      maker: "OpenCode",
+      key: "opencode/cliproxy/opencode-go/deepseek-v4.1-flash",
+      name: "DeepSeek V4.1 Flash",
+      maker: "DeepSeek",
       levels: [],
       servers: [{ id: "gamma", can: true }],
       star: false,
@@ -221,7 +221,7 @@ const sampleList: ModelList = {
   // nextLevelFor: keeps level if supported, else default, else undefined when no levels.
   need(nextLevelFor(neon, "medium") === "medium", "neon keeps supported medium level")
   need(nextLevelFor(neon, "max") === "high", "neon falls back to default high when max unsupported")
-  const plain = merged.models.find(m => m.key === "opencode/plain-helper")!
+  const plain = merged.models.find(m => m.key === "opencode/cliproxy/opencode-go/deepseek-v4.1-flash")!
   need(nextLevelFor(plain, "high") === undefined, "level-less model returns undefined")
 
   // formatServers and unavailableWhy.
@@ -331,7 +331,7 @@ const sampleList: ModelList = {
 
   // Model without levels must show "No levels for this model.", never "How hard it thinks"; opening list shows In use & Favourites.
   const noLvlHtml = renderToStaticMarkup(createElement(ModelPick, {
-    value: "opencode/plain-helper",
+    value: "opencode/cliproxy/opencode-go/deepseek-v4.1-flash",
     onPick: () => {},
     label: "Model of the Helpers",
     catalog: mockCatalog,
@@ -466,7 +466,7 @@ async function checkProviderLogos(cdp: CDP) {
   })()`, "the local provider logos decode")
   const ok = await cdp.eval<boolean>(`(() => {
     const rail = document.querySelector(".mp-panel .mp-rail");
-    const makers = ["Anthropic", "Google", "OpenAI", "OpenCode", "Z.ai"];
+    const makers = ["Anthropic", "Google", "OpenAI", "DeepSeek", "Z.ai"];
     const marks = makers.map(m => rail.querySelector('[data-rail="maker-' + m + '"] img')?.src);
     return marks.every(src => src?.startsWith("data:image/svg+xml,")) && new Set(marks).size === makers.length
       && rail.querySelector('[data-rail="maker-Acme"] .mp-mark')?.textContent === "Ac"
@@ -597,7 +597,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
               more: 4,
               models: [
                 { id: "zai-coding-plan/glm-5.4", key: "opencode/zai-coding-plan/glm-5.4", name: "GLM-5.4", maker: "Z.ai", optionId: "variant", levels: ["none", "low", "high", "max"], level: "high", favorite: false },
-                { id: "plain-helper", key: "opencode/plain-helper", name: "Plain Helper", maker: "OpenCode", levels: [], favorite: false },
+                { id: "cliproxy/opencode-go/deepseek-v4.1-flash", key: "opencode/cliproxy/opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", maker: "DeepSeek", levels: [], favorite: false },
               ],
             },
             {
@@ -925,6 +925,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.type("neon")
     await waitFor(cdp, `!document.querySelector(".mp-rail") && document.querySelectorAll('.mp-row:not([aria-disabled="true"])').length === 1`,
       "search hides rail and filters to Gemini Neon")
+    need(await cdp.eval(`!document.querySelector(".mp-server-notes")?.textContent.includes("left out")`), "A matching search must hide unrelated partial catalog notices")
     await cdp.key("Enter", "Enter") // takes Gemini Neon with medium at once, keeps picker open at .mp-levels and focuses selected level
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Neon") && document.activeElement?.classList.contains("mp-level-btn")`,
       "Neon level column shown and focused")
@@ -950,10 +951,11 @@ async function runBrowserChecks(writeShots: boolean) {
     // Model without levels closes at once on click; reopening shows "No levels for this model.", never "How hard it thinks".
     await cdp.eval(`document.querySelector('[aria-label^="Model of the Helpers"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Helpers popover open")
-    await openMaker(cdp, "OpenCode", "Plain Helper")
-    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Plain Helper")).click()`)
+    await openMaker(cdp, "DeepSeek", "DeepSeek V4.1 Flash")
+    need(await cdp.eval(`document.querySelector(".mp-row .mp-provider img")?.title === "opencode"`), "Flash identifies OpenCode Go with its provider logo")
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("DeepSeek V4.1 Flash")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "level-less model closes picker at once")
-    await waitFor(cdp, `document.querySelector('[aria-label^="Model of the Helpers"]')?.textContent?.includes("Plain Helper")`, "Helpers updated to Plain Helper")
+    await waitFor(cdp, `document.querySelector('[aria-label^="Model of the Helpers"]')?.textContent?.includes("DeepSeek V4.1 Flash")`, "Helpers updated to DeepSeek V4.1 Flash")
 
     // Test "Another one" validation (rejects bad input, accepts valid provider/model:level).
     await cdp.eval(`document.querySelector('[aria-label^="Model of the Helpers"]').click()`)
@@ -968,6 +970,11 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.eval(`document.querySelector(".mp-manual button").click()`)
     await waitFor(cdp, `document.querySelector(".mp-manual .why")?.textContent?.includes("provider/model")`, "invalid typed model rejected")
     await cdp.eval(`(() => { const el = document.querySelector(".mp-manual-input"); el.select(); })()`)
+    await cdp.key("Backspace", "Backspace")
+    await cdp.type("opencode/opencode-go/glm-5.3-fast:high")
+    await cdp.key("Enter", "Enter")
+    await waitFor(cdp, `document.querySelector(".mp-manual .why")?.textContent?.includes("Z.ai Coding Plan")`, "excluded OpenCode route refused")
+    await cdp.eval(`document.querySelector(".mp-manual-input").select()`)
     await cdp.key("Backspace", "Backspace")
     await cdp.type("custom/typed-helper:fast")
     await cdp.key("Enter", "Enter")
@@ -1025,13 +1032,13 @@ async function runBrowserChecks(writeShots: boolean) {
     const tiers = await cdp.eval<{ name: string; checked: boolean }[]>(`[...document.querySelectorAll(".ms-missing-tiers label")].map(row => ({
       name: row.textContent.trim(), checked: row.querySelector("input").checked,
     }))`)
-    need(JSON.stringify(tiers) === JSON.stringify([{ name: "Party", checked: true }, { name: "Helpers", checked: false }]),
-      "Party must be preselected, Helpers optional and the Angel absent from the allowance controls")
+    need(JSON.stringify(tiers) === JSON.stringify([{ name: "Party", checked: true }, { name: "Angel", checked: false }, { name: "Helpers", checked: false }]),
+      "Party must be preselected, Helpers and the Angel optional in the allowance controls")
     await cdp.eval(`[...document.querySelectorAll(".ms-missing-tiers label")].find(row => row.textContent.trim() === "Helpers").querySelector("input").click()`)
     await cdp.eval(`document.querySelector(".ms-missing .go").click()`)
     await waitFor(cdp, `!document.querySelector(".ms-missing")`, "Missing models notice clears after allowing")
 
-    // Party and Helpers accept the additional models. The Angel stays locked to Flash.
+    // Party and Helpers accept the additional models. The unchecked Angel keeps its saved model and allowed list.
     await cdp.eval(`location.hash = "w/w-forge/setup/models"`)
     await waitFor(cdp, `document.querySelector(".ms-section")`, "Models tab remounted")
     for (const [index, role] of [[2, "Party"], [4, "Helpers"]] as const) {
@@ -1040,12 +1047,12 @@ async function runBrowserChecks(writeShots: boolean) {
         return ["Gemini Neon", "Claude Sonnet 5.6"].every(name => [...tier.querySelectorAll(".ms-chip")].some(chip => chip.textContent.includes(name)));
       })()`, `Both missing models added to ${role}`)
     }
-    const lockedAngel = await cdp.eval<boolean>(`(() => {
+    const unchangedAngel = await cdp.eval<boolean>(`(() => {
       const tier = document.querySelectorAll(".ms-tier")[3];
-      return tier.textContent.includes("DeepSeek V4.1 Flash") && tier.textContent.includes("OpenCode Go via CLI Proxy")
-        && !tier.querySelector('[aria-label^="Model of the Angel"], .ms-allowed');
+      return tier.querySelector('[aria-label^="Model of the Angel"]')?.textContent.includes("DeepSeek V4.1 Flash")
+        && !tier.querySelector(".ms-chip");
     })()`)
-    need(lockedAngel, "The Angel must remain locked to Flash with no model picker or allowance controls")
+    need(unchangedAngel, "The Angel picker must keep its model and have no additional models when left unchecked")
 
     // --- Phone 390px verification (dark & light) ---
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })

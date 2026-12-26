@@ -3,9 +3,10 @@ import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { MODEL_SPEC_RE, type Model, type ModelServer, type ModelSound } from "../model-list.ts"
+import { angelAvailable, angelRoute, hasAngelCatalog, MODEL_SPEC_RE, modelChoices, modelRouteAllowed, OPEN_CODE_CHOICE, type Model, type ModelServer, type ModelSound } from "../model-list.ts"
 import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
+import { GOD_HOME } from "../server-role.ts"
 import type { Tier } from "../types.ts"
 import { change, holds, notice, order, useAllTasks, useLiveSlice } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
@@ -290,8 +291,23 @@ export function ModelPick({
   defaultOpen,
 }: ModelPickProps) {
   const fetched = useModels()
-  const cat = catalog ?? fetched
+  const supplied = useMemo(() => catalog && { ...catalog, models: modelChoices(catalog.models) }, [catalog])
   const { settings, quest } = useLiveSlice(s => ({ settings: s.settings.find(x => x.id === "main"), quest: s.quest }))
+  const base = supplied ?? fetched
+  const cat = useMemo(() => {
+    if (tier !== "judge") return base
+    const restrict = hasAngelCatalog(base)
+    const models = base.models.flatMap<CatalogModel>(m => {
+      if (!angelRoute(m.key)) return []
+      if (!restrict) return [m]
+      const home = m.servers.find(s => s.id === GOD_HOME && s.can && s.listed !== false)
+      if (!home) return []
+      const servers = [home]
+      return [{ ...m, servers, levels: home.levels ?? m.levels, level: home.level ?? m.level,
+        limit: limitFor(m.key, servers, settings?.limits, now) }]
+    })
+    return { ...base, models, servers: restrict ? base.servers.filter(s => s.id === GOD_HOME) : base.servers }
+  }, [base, tier, settings?.limits, now])
   const allTasks = useAllTasks()
 
   const valueParts = useMemo(() => splitModel(value), [value])
@@ -757,6 +773,14 @@ export function ModelPick({
       setManualErr("Write it as provider/model or provider/model:level (at most 120 characters).")
       return
     }
+    if (!modelRouteAllowed(trimmed)) {
+      setManualErr(OPEN_CODE_CHOICE)
+      return
+    }
+    if (tier === "judge" && !angelAvailable(base, trimmed)) {
+      setManualErr("Choose an Angel model available on beta.")
+      return
+    }
     setManualErr("")
     commit(trimmed)
   }
@@ -869,7 +893,7 @@ export function ModelPick({
       : (label(value, cat.models) || value)
 
   const downServers = cat.servers.filter(s => !s.ok)
-  const partialServers = cat.servers.filter(s => s.more > 0)
+  const partialServers = searching && visibleGroups.length ? [] : cat.servers.filter(s => s.more > 0)
   const showMaker = searching || effectiveRail === HOME
 
   let optionIdx = 0
@@ -1145,9 +1169,13 @@ export function ModelPick({
           {downServers.map(s => <p key={`down-${s.id}`} className="mp-note">
             Server {s.id} did not answer{s.why && !/did not answer/i.test(s.why) ? ` (${s.why.toLowerCase()})` : ""}.
           </p>)}
-          {partialServers.map(s => <p key={`more-${s.id}`} className="mp-note dim">
-            {s.id} left out {s.more} more {s.more === 1 ? "model" : "models"} — use “Another one” to type one.
-          </p>)}
+          {partialServers.length === 1 && <p className="mp-note dim">
+            {partialServers[0]!.id} left out {partialServers[0]!.more} more {partialServers[0]!.more === 1 ? "model" : "models"}.
+          </p>}
+          {partialServers.length > 1 && <details className="mp-partial">
+            <summary>{partialServers.length} servers sent partial lists</summary>
+            {partialServers.map(s => <p key={s.id}>{s.id} omitted {s.more} {s.more === 1 ? "model" : "models"}</p>)}
+          </details>}
         </div>}
       </div>
 

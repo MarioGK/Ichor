@@ -1,14 +1,15 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { FLASH_ANGEL } from "./model-sets.ts"
+import { isFlash } from "./model-sets.ts"
+import { reviewBranch } from "./angel-review.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
-import { disabledForProject, LIMIT } from "./models.ts"
+import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
-import { pickLevel, splitModel } from "./model-list.ts"
+import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import { tellShape } from "./shapes.ts"
@@ -52,6 +53,7 @@ function cliError(r: Ran, actual: string, selected: string) {
   const display = short(r)
   if (disabledForProject.test(raw) && !disabledForProject.test(display)) return raw.slice(0, 300)
   if (actual === selected && raw.length <= 300) return display
+  if (modelFailure(raw, actual) === "capacity") return "Model is at capacity."
   const limited = LIMIT.test(raw, actual)
   if (limited === LIMIT.test(display, selected)) return display
   return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
@@ -163,6 +165,9 @@ async function titled(s: Server, p: Project, name: string, ms?: number): Promise
 const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 const MULTI_QUESTION_REFUSAL_RE = /\bwaiting on (\d+) questions?\b/i
 const SINGLE_QUESTION_REFUSAL_RE = /\bwaiting on a question\b/i
+
+/** A local branch name is taken and a second lookup confirmed no matching launch. */
+export class BranchTaken extends Error {}
 
 export type GoneKind = "agent" | "server"
 export type RefusalKind = "approval" | "questions"
@@ -577,7 +582,7 @@ if (cmd === "final_req") {
   let tool, args;
   if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
-    args = { threadId: req.threadId, reason: "Angel review moved to DeepSeek Flash on beta." };
+    args = { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
     tool = "t3_thread_send_attachments";
     args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
@@ -776,7 +781,7 @@ if cmd == "final_req":
     prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
     if mode == "interrupt":
         tool = "t3_thread_interrupt"
-        args = {"threadId": req["threadId"], "reason": "Angel review moved to DeepSeek Flash on beta."}
+        args = {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
         args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
         tool = "t3_thread_send_attachments"
@@ -948,9 +953,9 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
+  if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
-  const flashReview = review && p.models.judge === FLASH_ANGEL
-  if (flashReview && x.model !== FLASH_ANGEL) throw new Error("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
+  const flashReview = review && isFlash(x.model)
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
@@ -1047,7 +1052,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
     const hasSound = !!x.sound?.attachments.length
     let fallback: string | undefined
     const clientRequestId = hasSound ? `ichor-start-${crypto.randomUUID()}` : ""
-    const recoveredModel = flashReview ? m : undefined
+    const recoveredModel = review ? m : undefined
     const recoverLaunch = async () => {
       const found = await reconcileSound(clientRequestId, deadline =>
         started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel, deadline))
@@ -1074,6 +1079,9 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
           else if (!res.retryable) {
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
             if (after) return finish(made(after.thread, after.link))
+            if (after === null && why.includes(`Branch "${x.branch}" already exists in project `) && why.includes("No thread was created.")) {
+              throw new BranchTaken(why)
+            }
             break
           }
         } else {
@@ -1326,6 +1334,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 
 export type Look = {
   providerLimited?: boolean
+  providerBusy?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
   text: string
   link: string
@@ -1347,7 +1356,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
-  const review = /^ichor\/q\d+-judge-(?:flash-)?\d+$/.test(r.branch ?? "")
+  const review = reviewBranch(r.branch)
   if (text !== STOP && ((opts?.god || review) ? !forGods(s) : !worker(s))) {
     throw new Error(`This conversation cannot continue on ${s.id}.`)
   }
@@ -1446,13 +1455,14 @@ async function reallyLook(r: Run): Promise<Look> {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
     }
     const diag = rawErr ? rawErr.slice(0, 300) : undefined
-    const providerLimited = LIMIT.test(rawErr, serverModel(s, r.model))
+    const failure = modelFailure(rawErr, serverModel(s, r.model))
+    const providerLimited = failure === "limit"
     const why = providerLimited
       ? "The model reached its limit."
       : rawErr
         ? "The agent failed."
         : `The agent ended with "${status}".`
-    return { state: "failed", text, link, runCount, updatedAt, providerLimited, why, ...(diag && { diagnostic: diag }) }
+    return { state: "failed", text, link, runCount, updatedAt, providerLimited, providerBusy: failure === "capacity", why, ...(diag && { diagnostic: diag }) }
   }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
