@@ -744,6 +744,19 @@ try {
   }
 
   const measureLayout = async (label: string, mobile: boolean) => {
+    // Wait for finite UI animations (such as tap-answer button scale bounce or page glide) to settle before measuring resting rects.
+    await evalPage(`(async () => {
+      const finite = document.getAnimations().filter(a => {
+        if (a.playState !== "running" && a.playState !== "pending") return false;
+        const t = a.effect?.getComputedTiming?.();
+        return Boolean(t && Number.isFinite(t.iterations) && Number.isFinite(t.activeDuration));
+      });
+      if (finite.length === 0) return;
+      await Promise.race([
+        Promise.allSettled(finite.map(a => a.finished)).then(() => new Promise(r => requestAnimationFrame(r))),
+        new Promise(r => setTimeout(r, 600)),
+      ]);
+    })()`)
     const res = await evalPage<{
       overflows: string[]
       smallTargets: string[]
