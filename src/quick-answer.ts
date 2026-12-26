@@ -8,7 +8,7 @@ export function quickAnswers(raw: unknown): string[] {
     if (typeof answer !== "string") continue
     const label = answer.trim()
     // Fold only for comparison. Keep the God's wording and spacing on the button.
-    const folded = label.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Cf}\s]/gu, "")
+    const folded = label.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Cf}\p{Default_Ignorable_Code_Point}\s]/gu, "")
     if (bare.has(folded)) return []
     if (!folded || label.length > 30 || /[\x00-\x1f\x7f]/.test(label)) continue
     if (choices.length < 2 && !choices.includes(label)) choices.push(label)
