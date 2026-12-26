@@ -1,7 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { agentWorkshop } from "./agent-workshop.ts"
-import { agentFailure, agentFinish, agentProof, agentSetup, agentWait } from "./agent-proof.ts"
+import { agentFailure, agentFinish, agentProof, agentSetup, agentUnavailable, agentWait } from "./agent-proof.ts"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
@@ -664,6 +664,8 @@ async function executeRun(
     }
 
     const evidence = probe ? decodeB64(/^@agent (.*)$/m.exec(r.out)?.[1] ?? "") : ""
+    const unavailable = probe && !late ? agentUnavailable(probe, evidence, code) : undefined
+    if (unavailable) return unavailable
     const failure = probe && !late ? agentFailure(probe, evidence) : undefined
     if (probe) outputText = cutMiddle([outputText, sanitizeOutput({ all: evidence }), failure].filter(Boolean).join("\n"), undefined)
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
