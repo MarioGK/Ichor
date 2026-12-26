@@ -1068,7 +1068,7 @@ function projectWait(p: Kept, first: Note, reason: string, owner = false, key = 
 
 // once() passes the same project snapshot to godStep and its failure callback.
 // Keep the original queue so a replacement wake cannot inherit a late failure.
-const failedStarts = new WeakMap<Project, { first: Note; queued: Note[]; carried: Note[] }>()
+const failedStarts = new WeakMap<Project, { first: Note; queued: Note[]; carried: Note[]; model: string }>()
 
 export function godFailed(p: Project, why: string) {
   const attempted = failedStarts.get(p)
@@ -1081,8 +1081,8 @@ export function godFailed(p: Project, why: string) {
     ?? nextCarried(cur)?.notes[0]
   if (!m) { clearGodWait(cur.id); return }
   const stillOpen = affectedWaitNotes(cur, [...queued, ...carriedNotes]).some(n => !n.wake && (n.missed ?? 0) < MISSES)
-  const chat = attempted && get("message", m.id)?.note !== "open" && !stillOpen ? undefined : why
-  const isLimit = !!attempted && /limit|quota/i.test(why)
+  const chat = attempted && get("message", m.id)?.note !== "open" && !stillOpen ? undefined : scrubEngineText(why)
+  const isLimit = !!attempted && LIMIT.test(why, attempted.model)
   const reason = isLimit ? wakeReason.model : wakeReason.start
   projectWait(cur, m, reason, false, isLimit ? "model:limit" : "start:failed", chat, queued)
 }
@@ -1308,6 +1308,11 @@ async function starting(p: Kept, snapshot: Project) {
         const serverGone = !get("server", old.server) || (e instanceof t3.AgentFailure && e.gone === "server")
         const agentGone = e instanceof t3.AgentFailure && e.gone === "agent"
         console.error(`The God of ${p.name} did not get its old thread:`, plainErr)
+        if (LIMIT.test(rawErr, chosen.model)) {
+          godSendRetry.delete(retryKey)
+          spent(chosen.model, rawErr)
+          return projectWait(p, first, wakeReason.model, false, "model:limit", "The selected model has reached its limit.")
+        }
         if (serverGone || agentGone) {
           godSendRetry.delete(retryKey)
           if (serverGone) waits(p, [first], "send:server-gone", e instanceof t3.AgentFailure ? e.message : `The server ${old.server} is gone.`)
@@ -1377,7 +1382,7 @@ async function starting(p: Kept, snapshot: Project) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    failedStarts.set(snapshot, { first, queued: open, carried: allNotes })
+    failedStarts.set(snapshot, { first, queued: open, carried: allNotes, model: chosen.model })
     if (e instanceof Error && LIMIT.test(e.message, chosen.model)) spent(chosen.model, e.message)
     throw e
   }

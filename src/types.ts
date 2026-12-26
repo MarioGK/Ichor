@@ -422,6 +422,8 @@ export type Message = {
   todoOnly?: boolean
   /** True for private owner-only notes, migrated archived-room notes, and their derived replies/notices. Never exposed to members. */
   ownerOnly?: boolean
+  /** Private receipt, never projected to browsers or other members. */
+  ownerAction?: string
   /** Explicit owner retry generation for a failed open note (undefined/0 for the first try). */
   retrySeq?: number
 }

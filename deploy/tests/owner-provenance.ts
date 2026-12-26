@@ -110,7 +110,7 @@ store.save("user", { id: ownerMe.id, name: "Owner", email: "o@test.invalid", rol
 
   const rawMem = "  Always   use\n\tlist  "
   oa.runWithOwnerSocket(ownerMe, "memory.add", { project: p.id, text: rawMem }, () =>
-    memOrders.orders["memory.add"]({ project: p.id, text: rawMem }, ownerMe),
+    memOrders.orders["memory.add"]({ project: p.id, text: rawMem }),
   )
   const savedMem = store.get("project", p.id)?.memory?.at(-1)
   assert.ok(savedMem && savedMem.text === "Always use list")
@@ -119,7 +119,7 @@ store.save("user", { id: ownerMe.id, name: "Owner", email: "o@test.invalid", rol
   const memSecret = `sk_${"live_"}9876543210abcdef1234567890`
   const rawSecMem = `  Avoid ${memSecret} in logs `
   oa.runWithOwnerSocket(ownerMe, "memory.add", { project: p.id, text: rawSecMem }, () =>
-    memOrders.orders["memory.add"]({ project: p.id, text: rawSecMem }, ownerMe),
+    memOrders.orders["memory.add"]({ project: p.id, text: rawSecMem }),
   )
   const savedSecMem = store.get("project", p.id)?.memory?.at(-1)
   assert.ok(savedSecMem && savedSecMem.text === "Avoid (hidden) in logs")
@@ -265,7 +265,7 @@ const cookieOf = (r: Response, name: string) =>
 
 const connectWs = (cookie: string, since?: string) => {
   const qs = since !== undefined ? `?since=${encodeURIComponent(since)}` : ""
-  const ws = new WebSocket(`${wsUrl}/live${qs}`, { headers: { cookie, origin: url } })
+  const ws = new WebSocket(`${wsUrl}/live${qs}`, { headers: { cookie, origin: url } } as never)
   const inbox: Record<string, any>[] = []
   const waiters: Array<() => void> = []
   ws.addEventListener("message", ev => {

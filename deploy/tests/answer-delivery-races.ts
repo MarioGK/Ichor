@@ -7,6 +7,7 @@
  * 3. deliverCorrection stamps fresh t3 thread show runCount (curCount) via SendOpts.guard instead
  *    of stale run.seenCount, so a lost correction is never falsely marked sent after a crash.
  */
+import type { KeptRun } from "../../src/ask-run.ts"
 import assert from "node:assert/strict"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -54,7 +55,7 @@ const ownerUser = store.save("user", { id: "u-owner", name: "Owner", email: "o@t
 const ownerMe = testOwnerSession()
 
 const exactParts = [{ text: ev.REPORT_LAYOUT_QUESTION, choices: [...ev.REPORT_LAYOUT_CHOICES] }]
-const makeRun = (thread: string, started = Date.now(), extra?: Partial<askRun.KeptRun>): askRun.KeptRun => ({
+const makeRun = (thread: string, started = Date.now(), extra?: Partial<KeptRun>): KeptRun => ({
   server: "alpha", thread, link: `t3://${thread}`, model: "m", started, ...extra,
 })
 
@@ -70,11 +71,11 @@ store.save("server", {
 const addMemoryRule = (answer: "List" | "Table") => {
   const text = ev.formatOwnerRule({ scope: `project:${p.id}`, answer })
   oa.runWithOwnerSocket(ownerMe, "memory.add", { project: p.id, text }, () =>
-    memOrders.orders["memory.add"]({ project: p.id, text }, ownerMe),
+    memOrders.orders["memory.add"]({ project: p.id, text }),
   )
 }
 
-const makeQuest = (id: string, n: number, thread: string, started = Date.now(), runExtra?: Partial<askRun.KeptRun>): Quest =>
+const makeQuest = (id: string, n: number, thread: string, started = Date.now(), runExtra?: Partial<KeptRun>): Quest =>
   store.save("quest", {
     id, n, project: p.id, title: `Quest ${n}`, goal: "Report layout", state: "planning", round: 1, at: started,
     leader: makeRun(thread, started, runExtra),

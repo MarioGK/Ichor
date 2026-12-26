@@ -1181,6 +1181,10 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
+  // Only surface the normalized limit signal. Provider details stay private.
+  if (diag && LIMIT.test(diag, r.model)) {
+    throw new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
+  }
   throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 

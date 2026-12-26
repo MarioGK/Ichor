@@ -367,3 +367,6 @@ for (const id of ["superseded", "closed", "late-success"]) {
   assert.deepEqual(replies(id), [])
 }
 console.log("Late starts and failures ignored closed and superseded wakes.")
+// All awaited checks are complete. The test clock is frozen, so a background
+// retry timer from the fake transport cannot expire on its own.
+process.exit(0)
