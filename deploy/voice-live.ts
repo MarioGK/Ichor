@@ -18,6 +18,51 @@ const realHome = (() => {
   try { return userInfo().homedir } catch { return homedir() }
 })()
 const homes = [...new Set([homedir(), realHome])]
+const hasT3Runtime = (dir: string) => existsSync(join(dir, "userdata", "server-runtime.json"))
+
+// Re-exec with an explicit OS environment so child shells (`bash -lc`) and `t3` see the real running T3 Code home
+// and speech config even when the proof runner isolates HOME to an empty temporary directory, while Ichor's store
+// stays completely isolated inside a throwaway directory.
+if (process.env.ICHOR_VOICE_LIVE_RUN !== "1") {
+  const work = mkdtempSync("/tmp/ichor-voice-live-")
+  const ichorHome = join(work, "ichor")
+  mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
+
+  const curT3 = join(homedir(), ".t3")
+  const realT3 = join(realHome, ".t3")
+  const useRealHome = !process.env.T3CODE_HOME && !hasT3Runtime(curT3) && hasT3Runtime(realT3)
+  const t3Home = process.env.T3CODE_HOME ?? (useRealHome ? realT3 : curT3)
+
+  let speechFile = process.env.SPEECH_FILE
+  if (!process.env.SPEECH && !speechFile) {
+    for (const h of homes) {
+      const f = join(h, ".config", "ichor", "speech.json")
+      if (existsSync(f)) { speechFile = f; break }
+    }
+  }
+
+  const childEnv: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined) childEnv[k] = v
+  }
+  childEnv.ICHOR_VOICE_LIVE_RUN = "1"
+  childEnv.ICHOR_VOICE_LIVE_WORK = work
+  childEnv.ICHOR_HOME = ichorHome
+  childEnv.ICHOR_EMPTY = "1"
+  childEnv.T3CODE_HOME = t3Home
+  if (useRealHome) childEnv.HOME = realHome
+  if (speechFile) childEnv.SPEECH_FILE = speechFile
+
+  const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], {
+    cwd: process.cwd(),
+    stdout: "inherit",
+    stderr: "inherit",
+    env: childEnv,
+  })
+  let code = 1
+  try { code = await child.exited } finally { rmSync(work, { recursive: true, force: true }) }
+  process.exit(code)
+}
 
 /** Finds piper / espeak-ng / uvx / nix bin dirs across /nix/store and standard user/system tool paths. */
 function findTtsPathDirs(): string[] {
@@ -104,37 +149,13 @@ function parseArgs(argv: string[]) {
 }
 
 const args = parseArgs(process.argv.slice(2))
-const work = mkdtempSync("/tmp/ichor-voice-live-")
-const ichorHome = join(work, "ichor")
+const work = process.env.ICHOR_VOICE_LIVE_WORK!
 const audioDir = join(work, "audio")
-mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
 mkdirSync(audioDir, { recursive: true, mode: 0o700 })
-
-// Isolate Ichor store in throwaway directory while pointing at the real running T3 Code server and SPEECH config
-// (even when the proof runner isolates HOME to an empty temporary directory).
-process.env.ICHOR_HOME = ichorHome
-process.env.ICHOR_EMPTY = "1"
-const hasT3Runtime = (dir: string) => existsSync(join(dir, "userdata", "server-runtime.json"))
-if (!process.env.T3CODE_HOME) {
-  const curT3 = join(homedir(), ".t3")
-  const realT3 = join(realHome, ".t3")
-  if (!hasT3Runtime(curT3) && hasT3Runtime(realT3)) {
-    process.env.T3CODE_HOME = realT3
-  }
-}
-if (!process.env.SPEECH && !process.env.SPEECH_FILE) {
-  for (const h of homes) {
-    const f = join(h, ".config", "ichor", "speech.json")
-    if (existsSync(f)) {
-      process.env.SPEECH_FILE = f
-      break
-    }
-  }
-}
 
 const { openStore, save, get } = await import("../src/store.ts")
 const { keep } = await import("../src/media.ts")
-const { speech, transcribe } = await import("../src/speech.ts")
+const { speech, transcribe, VoiceRetryError } = await import("../src/speech.ts")
 const { makerHearing, probeModel, readServerHearing } = await import("../src/hearing.ts")
 const { bringFilesWithSound } = await import("../src/files.ts")
 const t3 = await import("../src/t3.ts")
@@ -371,7 +392,23 @@ try {
       }
       const mid = mediaByCase.get(c.id)!
       const tw0 = Date.now()
-      const words = await transcribe(mid, { project: proj.id })
+      let words: string
+      try {
+        words = await transcribe(mid, { project: proj.id })
+      } catch (e) {
+        if (e instanceof VoiceRetryError) {
+          rows.push({
+            lang: c.lang,
+            model: wordsModel,
+            way: "not proven",
+            wordsMs: "-",
+            answerMs: "-",
+            answer: `STT proxy temporarily unavailable (HTTP ${e.status})`,
+          })
+          continue
+        }
+        throw e
+      }
       const wordsMs = Date.now() - tw0
       const cur = get("media", mid)
       if (cur) save("media", { ...cur, words })
@@ -415,5 +452,4 @@ try {
   for (const r of settledRuns) {
     await t3.settle(r, server).catch(() => {})
   }
-  rmSync(work, { recursive: true, force: true })
 }
