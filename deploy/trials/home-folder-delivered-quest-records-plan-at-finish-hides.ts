@@ -45,14 +45,17 @@ await scenario("home folder: delivered quest records plan at finish, hides secre
   need(planText.includes(`# Quest ${q.n}: Ship Plan Feature`), "Plan missing title.")
   need(planText.includes("- Date:") && planText.includes(`- Rounds: ${done.round}`) && planText.includes(`- Commit: ${done.commit}`), "Plan missing date, rounds, or commit.")
   need(planText.includes("Create plan-feature.txt cleanly.") && planText.includes("Write feature") && planText.includes("Created plan-feature.txt."), "Plan missing summary or task details.")
-  need(planText.includes("plan-feature.txt is present on main") && planText.includes("Added plan-feature.txt to the repository.") && planText.includes("Verified plan-feature.txt content on main"), "Plan missing tests, built, or judge proof.")
+  need(planText.includes("plan-feature.txt is present on main") && planText.includes("Added plan-feature.txt to the repository.") && planText.includes("Verified plan-feature.txt content on main"), "Plan missing tests, built, or Angel proof.")
   need(!planText.includes(leaked) && planText.includes("(hidden)") && /secret was hidden/i.test(planText), `Plan must hide secrets and note that something was hidden:\n${planText}`)
   const planTrailer = gitCmd(["--git-dir", homeBare, "log", "-1", "--format=%(trailers:key=Ichor-Save,valueonly=true)", "main", "--", done.planFile!]).trim()
   need(planTrailer === `plan-${done.id}`, `Unexpected plan trailer: ${planTrailer}`)
 
   // Quest document holds only planFile, not a copy of the markdown body, and old quest was not written.
   const rawQuest = JSON.stringify(c.store.get("quest", done.id))
-  need(!rawQuest.includes("## Judge proof"), "Quest document must not duplicate plan file content.")
+  const hasPlanProof = (text: string) => text.includes("## Angel proof")
+  need(hasPlanProof(planText), "Saved plan missing the Angel proof heading.")
+  need(hasPlanProof(JSON.stringify({ plan: planText })), "A serialized copy of the plan must be detected.")
+  need(!hasPlanProof(rawQuest), "Quest document must not duplicate plan file content.")
   const allFiles = await homeMod.list()
   need(!allFiles.some(f => f.path.includes(`/${oldQ.n}-old-delivered`)), "Old already-delivered quests must not be written afterwards.")
 

@@ -32,6 +32,7 @@ export function useWithMine(live: State): Message[] {
       ...(m.cites?.length && {
         cites: m.cites.map((c): Cite => ({
           ...(c.message && { message: c.message }),
+          ...(c.sourceAt !== undefined && { sourceAt: c.sourceAt }),
           ...(c.quest && { quest: c.quest }),
           ...(c.project && { project: c.project }),
           from: c.quest && !c.message ? "quest" : live.message.find(x => x.id === c.message)?.from === "god" ? "god" : "you",

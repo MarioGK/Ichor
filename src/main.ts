@@ -315,7 +315,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   }
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
-  if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
+  if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
   const peer = s.requestIP(r)?.address ?? ""
   const ip = caller(r, peer)

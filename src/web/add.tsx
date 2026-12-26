@@ -1,9 +1,10 @@
 /** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
 import { isOwner } from "../rights.ts"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import type { Look, NewReply, Repo, ReposReply, SeeReply } from "../add.ts"
+import type { Look, NewReply, Repo, ReposReply } from "../add.ts"
 import { hide } from "../secret.ts"
 import type { Project } from "../types.ts"
+import { useAddBranch } from "./add-branch.ts"
 import { Button, Sheet, Tip } from "./game/kit.tsx"
 import { holds, notice, order, useLive } from "./live.ts"
 import { enqueue, useOutbox, type Target } from "./outbox.ts"
@@ -66,6 +67,7 @@ function saveDraftStorage(d: AddDraft) {
     const safe: AddDraft = {
       ...d,
       text: hide(d.text),
+      branch: d.branch.trim(),
       name: hide(d.name),
     }
     const blank = !safe.text && !safe.name && !safe.nameTouched && !safe.branchTouched && safe.rule === "any" && !safe.servers.length && !safe.modelsFrom && safe.push === "ask"
@@ -303,20 +305,19 @@ export function AddWorkspace() {
   const pastedRef = useRef(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lookAbortRef = useRef<AbortController | undefined>(undefined)
-  const seeAbortRef = useRef<AbortController | undefined>(undefined)
   const reposAbortRef = useRef<AbortController | undefined>(undefined)
   const lookSeqRef = useRef(0)
-  const seeSeqRef = useRef(0)
   const lastLookNowRef = useRef(0)
 
   const [reposState, setReposState] = useState<{ loading: boolean; data?: ReposReply; error?: string }>({ loading: false })
-  const [lookState, setLookState] = useState<LookState>({ kind: "idle" })
-  const [seeData, setSeeData] = useState<SeeReply | undefined>()
+  const [lookup, setLookState] = useState<LookState>({ kind: "idle" })
+  const lookState: LookState = lookup.kind !== "idle" && lookup.query === d.text.trim() ? lookup : { kind: "idle" }
   const [active, setActive] = useState(-1)
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState("")
 
   const inputId = useId()
+  const branchMessageId = useId()
   const pushId = useId()
   const listboxId = useId()
   const baseOptId = useId()
@@ -371,47 +372,22 @@ export function AddWorkspace() {
     }
   }, [])
 
-  // Fetch logo & file count via POST /add/see, ignoring late answers from older requests.
-  const runSee = useCallback((url: string, branch: string) => {
-    seeAbortRef.current?.abort()
-    const seeSeq = ++seeSeqRef.current
-    const lookSeq = lookSeqRef.current
-    const seeAc = new AbortController()
-    seeAbortRef.current = seeAc
-    fetch("/add/see", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url, branch }),
-      signal: seeAc.signal,
-    })
-      .then(async r => {
-        if (!r.ok || seeSeq !== seeSeqRef.current || lookSeq !== lookSeqRef.current || seeAc.signal.aborted) return
-        const see = await r.json().catch(() => null) as SeeReply | null
-        if (!see || seeSeq !== seeSeqRef.current || lookSeq !== lookSeqRef.current || seeAc.signal.aborted) return
-        setSeeData(see)
-      })
-      .catch(() => {})
-  }, [])
-
-  // Look at a repository via POST /add/look, then POST /add/see.
+  // Look at a repository via POST /add/look.
   const runLook = useCallback(async (raw: string, fresh = false) => {
     const query = raw.trim()
+    if (!isOpen || query !== draft.text.trim()) return
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
-    seeAbortRef.current?.abort()
-    seeSeqRef.current++
     setAddError("")
     if (!query) {
       lookSeqRef.current++
       setLookState({ kind: "idle" })
-      setSeeData(undefined)
       return
     }
     const seq = ++lookSeqRef.current
     const ac = new AbortController()
     lookAbortRef.current = ac
     setLookState({ kind: "looking", query })
-    setSeeData(undefined)
 
     try {
       const res = await fetch("/add/look", {
@@ -422,6 +398,7 @@ export function AddWorkspace() {
       })
       if (seq !== lookSeqRef.current || ac.signal.aborted) return
       const body = await res.json().catch(() => null) as (Look & { wrong?: string }) | null
+      if (ac.signal.aborted || seq !== lookSeqRef.current || query !== draft.text.trim() || !isOpen) return
       if (!res.ok || !body) {
         setLookState({ kind: "fault", query, text: body?.wrong ?? "Ichor could not look at this repository right now." })
         return
@@ -437,26 +414,20 @@ export function AddWorkspace() {
       }
       setLookState({ kind: "found", query, look: body })
       if (!draft.nameTouched && body.name) setDraft({ name: body.name })
-      if (!draft.branchTouched && body.branch) setDraft({ branch: body.branch })
-
-      if (!body.there && body.url) {
-        runSee(body.url, body.branch ?? "main")
-      }
+      if (!draft.branchTouched) setDraft({ branch: body.branch ?? "main" })
     } catch (e) {
-      if ((e as Error)?.name === "AbortError" || seq !== lookSeqRef.current) return
+      if ((e as Error)?.name === "AbortError" || ac.signal.aborted || seq !== lookSeqRef.current) return
       setLookState({ kind: "fault", query, text: "No connection. Could not look at this repository right now." })
     }
-  }, [runSee])
+  }, [])
 
   // On open: load repos, and auto-look if opened with text or a complete draft address.
   useEffect(() => {
     if (!open || !owner) {
       clearTimeout(debounceRef.current)
       lookAbortRef.current?.abort()
-      seeAbortRef.current?.abort()
       reposAbortRef.current?.abort()
       lookSeqRef.current++
-      seeSeqRef.current++
       setLookState(prev => (prev.kind === "looking" ? { kind: "idle" } : prev))
       return
     }
@@ -468,19 +439,15 @@ export function AddWorkspace() {
     lastLookNowRef.current = lookNowSeq
     if (trimmed && (forced || (parseRepoInput(trimmed) && (lookState.kind === "idle" || lookState.kind === "looking" || lookState.query !== trimmed)))) {
       void runLook(trimmed)
-    } else if (trimmed && lookState.kind === "found" && lookState.query === trimmed && !seeData && !lookState.look.there && lookState.look.url) {
-      runSee(lookState.look.url, lookState.look.branch ?? "main")
     } else if (!trimmed) {
       setLookState({ kind: "idle" })
-      setSeeData(undefined)
     }
-  }, [open, owner, lookNowSeq, loadRepos, runLook, runSee])
+  }, [open, owner, lookNowSeq, loadRepos, runLook])
 
   // Cleanup timers/requests on unmount.
   useEffect(() => () => {
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
-    seeAbortRef.current?.abort()
     reposAbortRef.current?.abort()
   }, [])
 
@@ -533,6 +500,16 @@ export function AddWorkspace() {
   )
 
   const handleTextChange = (next: string) => {
+    const trimmed = next.trim()
+    if (trimmed === draft.text.trim()) {
+      pastedRef.current = false
+      setDraft({ text: next })
+      return
+    }
+    clearTimeout(debounceRef.current)
+    lookAbortRef.current?.abort()
+    lookSeqRef.current++
+    setLookState({ kind: "idle" })
     setDraft({
       text: next,
       ...(!draft.nameTouched ? { name: "" } : {}),
@@ -540,15 +517,7 @@ export function AddWorkspace() {
     })
     setAddError("")
     setActive(-1)
-    clearTimeout(debounceRef.current)
-    const trimmed = next.trim()
     if (!trimmed) {
-      lookAbortRef.current?.abort()
-      seeAbortRef.current?.abort()
-      lookSeqRef.current++
-      seeSeqRef.current++
-      setLookState({ kind: "idle" })
-      setSeeData(undefined)
       pastedRef.current = false
       return
     }
@@ -559,13 +528,6 @@ export function AddWorkspace() {
     }
     if (parseRepoInput(trimmed)) {
       debounceRef.current = setTimeout(() => { void runLook(trimmed) }, DEBOUNCE_MS)
-    } else if (lookState.kind !== "idle") {
-      lookAbortRef.current?.abort()
-      seeAbortRef.current?.abort()
-      lookSeqRef.current++
-      seeSeqRef.current++
-      setLookState({ kind: "idle" })
-      setSeeData(undefined)
     }
   }
 
@@ -612,8 +574,13 @@ export function AddWorkspace() {
   }, [foundLook, live.project, projectByRepoKey])
 
   const effectiveName = d.nameTouched ? d.name : (foundLook?.name ?? d.name)
-  const effectiveBranch = d.branchTouched ? d.branch : (foundLook?.branch ?? d.branch ?? "main")
-  const effectiveBranchLabel = effectiveBranch || "main"
+  const detectedBranch = foundLook?.branch ?? "main"
+  const branchInput = d.branchTouched ? d.branch : (foundLook ? detectedBranch : d.branch)
+  const effectiveBranch = branchInput.trim() || detectedBranch
+  const check = useAddBranch(open && owner && !existingHit ? foundLook : undefined, effectiveBranch, DEBOUNCE_MS)
+  const seeData = check.preview
+  const warning = foundLook?.accessWarning
+  const notes = foundLook?.notes?.filter(note => note !== warning)
 
   const modelsSource = existingWorkspaces.find(p => p.id === d.modelsFrom)
   const serversSummary = d.rule === "any"
@@ -623,18 +590,18 @@ export function AddWorkspace() {
       : (d.servers.length ? `Any but ${d.servers.join(", ")}` : "Any server")
   const modelsSummary = modelsSource ? `Same as ${modelsSource.name}` : "Balanced"
   const pushSummary = d.push === "alone" ? "Goes live by itself" : "Ask me first"
-  const moreSummary = [effectiveName || undefined, effectiveBranchLabel, serversSummary, modelsSummary, pushSummary].filter(Boolean).join(" · ")
+  const moreSummary = [effectiveName || undefined, effectiveBranch, serversSummary, modelsSummary, pushSummary].filter(Boolean).join(" · ")
 
-  const canAdd = !adding && lookState.kind === "found" && !existingHit
+  const canAdd = open && !adding && !!foundLook?.url && !existingHit && check.ready
 
   const submitAdd = async () => {
-    if (!canAdd || !foundLook?.url) return
+    if (!canAdd || !foundLook?.url || !isOpen || draft !== d) return
     setAdding(true)
     setAddError("")
     const payload: Record<string, unknown> = {
       url: foundLook.url,
       ...(effectiveName.trim() ? { name: effectiveName.trim() } : {}),
-      ...(effectiveBranch.trim() ? { branch: effectiveBranch.trim() } : {}),
+      branch: effectiveBranch,
       rule: d.rule,
       ...(d.rule !== "any" ? { servers: d.servers } : {}),
       push: d.push,
@@ -650,6 +617,7 @@ export function AddWorkspace() {
         body: JSON.stringify(payload),
       })
       const body = await res.json().catch(() => null) as (NewReply & { wrong?: string }) | null
+      if (draft !== d || !isOpen) { setAdding(false); return }
       if (!res.ok || !body?.id) {
         setAddError(body?.wrong ?? "Ichor could not add this workspace. Everything you typed is still here.")
         setAdding(false)
@@ -657,13 +625,12 @@ export function AddWorkspace() {
       }
       clearDraft()
       setLookState({ kind: "idle" })
-      setSeeData(undefined)
       setAdding(false)
       expectProject(body.id)
       closeAdd({ keepHistory: true, restoreFocus: false })
       go(`w/${body.id}/chat`, true)
     } catch {
-      setAddError("No connection. Everything you typed is still here. Try again when Ichor reconnects.")
+      if (draft === d && isOpen) setAddError("No connection. Everything you typed is still here. Try again when Ichor reconnects.")
       setAdding(false)
     }
   }
@@ -671,7 +638,6 @@ export function AddWorkspace() {
   const openExisting = (id: string) => {
     clearDraft()
     setLookState({ kind: "idle" })
-    setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
     go(`w/${id}/chat`, true)
   }
@@ -683,17 +649,18 @@ export function AddWorkspace() {
     }
     clearDraft()
     setLookState({ kind: "idle" })
-    setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
     go(`w/${id}/chat`, true)
   }
 
   if (!owner) return null
 
+  const existingStatus = existingHit ? (existingHit.archived ? "Already in Ichor, archived." : "Already in Ichor.") : ""
+  const accessStatus = warning ?? (existingHit ? "" : "Ichor can reach it.")
   const liveAnnouncement = lookState.kind === "looking"
     ? "Looking at the repository."
     : lookState.kind === "found"
-      ? `${lookState.look.name ?? "Repository"} found. ${existingHit ? (existingHit.archived ? "Already in Ichor, archived." : "Already in Ichor.") : "Ichor can reach it."}`
+      ? [`${lookState.look.name ?? "Repository"} found.`, existingStatus, accessStatus].filter(Boolean).join(" ")
       : lookState.kind === "fault"
         ? lookState.text
         : ""
@@ -715,7 +682,7 @@ export function AddWorkspace() {
             className="add-submit"
             disabled={!canAdd}
             loading={adding}
-            tip={!canAdd && !adding ? "Enter a repository Ichor can reach first." : undefined}
+            tip={!canAdd && !adding ? check.message || "Enter a repository first." : undefined}
             onClick={() => void submitAdd()}
           >
             {adding ? "Adding…" : "Add"}
@@ -729,7 +696,7 @@ export function AddWorkspace() {
     open={open}
     onClose={handleClose}
     title="Add a workspace"
-    tone={lookState.kind === "found" ? "done" : "calm"}
+    tone={foundLook && !warning ? "done" : "calm"}
     footer={sheetFooter}
   >
     <div className="add-field">
@@ -798,23 +765,24 @@ export function AddWorkspace() {
     )}
 
     {lookState.kind === "found" && foundLook && (
-      <div className="add-card add-card-found" data-state="found">
+      <div className="add-card add-card-found" data-warning={!!warning || undefined} data-state="found">
         <LookLogo look={foundLook} seeLogo={seeData?.logo} fallbackSeed={foundLook.url ?? foundLook.name ?? lookState.query} />
         <div className="add-card-main">
           <div className="add-card-top">
             <b>{effectiveName || foundLook.name || "Workspace"}</b>
-            <span className="add-ok">{existingHit ? (existingHit.archived ? "Archived here" : "Already here") : "Ichor can reach it"}</span>
+            {(existingHit || !warning) && <span className="add-ok">{existingHit ? (existingHit.archived ? "Archived here" : "Already here") : "Ichor can reach it"}</span>}
           </div>
           <div className="add-facts">
-            <span>Branch {foundLook.branch ?? "main"}</span>
+            <span>Branch {effectiveBranch}</span>
             {sizeLabel && <span>{sizeLabel}</span>}
             {foundLook.private !== undefined && <span>{foundLook.private ? "Private" : "Public"}</span>}
             {seeData?.files !== undefined && <span>{seeData.files} {seeData.files === 1 ? "file" : "files"}</span>}
           </div>
+          {warning && <p className="add-notes">{warning}</p>}
           {foundLook.about && <p className="add-about">{foundLook.about}</p>}
-          {!!foundLook.notes?.length && (
+          {!!notes?.length && (
             <ul className="add-notes">
-              {foundLook.notes.map((n, i) => <li key={i}>{n}</li>)}
+              {notes.map((n, i) => <li key={i}>{n}</li>)}
             </ul>
           )}
         </div>
@@ -894,7 +862,10 @@ export function AddWorkspace() {
       <summary className="fold-sum">
         <Icon name="down" size={14} />
         <span className="add-more-title">More choices</span>
-        <span className="add-more-summary">{moreSummary}</span>
+        <span className="add-more-summary">
+          {check.invalid && <span className="add-branch-warning">{check.message}</span>}
+          {moreSummary}
+        </span>
       </summary>
       <div className="add-more-body">
         <label>
@@ -916,10 +887,18 @@ export function AddWorkspace() {
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            value={effectiveBranch}
-            onChange={e => setDraft({ branch: e.target.value, branchTouched: e.target.value.trim().length > 0 })}
+            value={branchInput}
+            aria-invalid={check.invalid || undefined}
+            aria-describedby={check.message ? branchMessageId : undefined}
+            onChange={e => {
+              const value = e.target.value
+              setAddError("")
+              setDraft({ branch: value.trim() ? value : foundLook ? detectedBranch : "", branchTouched: !!value.trim() })
+            }}
           />
+          {check.message && <span id={branchMessageId} className={check.invalid ? "add-notes" : "add-hint"} role="status">{check.message}</span>}
         </label>
+        {check.retry && <Button kind="quiet" onClick={check.retry}>Check branch again</Button>}
         <label>
           Servers
           <select

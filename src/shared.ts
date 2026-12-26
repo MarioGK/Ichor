@@ -6,6 +6,8 @@ import { agentsOfQuest, turnsOfProject } from "./agents.ts"
 import type { Me } from "./auth.ts"
 import { isSecretPath } from "./changes.ts"
 import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
+import { CHAT_PAGE as PAGE, REACH_MAX } from "./chat-history.ts"
+import { freshNote } from "./fresh-notes.ts"
 import { wish } from "./god.ts"
 import { mark, missed, told, toldOwner } from "./feed.ts"
 import { read as readMedia } from "./media.ts"
@@ -20,9 +22,6 @@ import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
 import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Message, Quest, ReplyRef, Task, User } from "./types.ts"
 
-/** The newest messages that a page starts with, for each workspace. The rest comes when it is asked for. */
-const PAGE = 300
-const REACH_MAX = 5_000
 const REACH_BEFORE = 20
 
 // --- What somebody may see ---
@@ -52,20 +51,29 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
   return me.owner ? doc : partOf(seen(me), kind, doc) as Docs[K] | undefined
 }
 
-function newest(messages: Message[]) {
+function newest(messages: Message[], owner: boolean) {
   const count = new Map<string, number>()
-  return messages.sort((a, b) => b.at - a.at).filter(m => { const n = (count.get(m.project) ?? 0) + 1; count.set(m.project, n); return n <= PAGE }).reverse()
+  return messages.sort((a, b) => b.at - a.at).filter(m => {
+    const n = (count.get(m.project) ?? 0) + 1
+    count.set(m.project, n)
+    return n <= PAGE || (owner && (freshNote(m) || m.suggest?.state === "open"))
+  }).reverse()
 }
 
 /** Every document that somebody starts with. */
 export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
+  const docs = visibleDocs(me)
+  docs.message = newest(docs.message, me.owner)
+  return docs
+}
+
+function visibleDocs(me: Me) {
   const s = me.owner ? undefined : seen(me)
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
     if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
     if (s) docs = docs.flatMap(d => (partOf(s, k, d) as Docs[Kind]) ?? [])
     else docs = docs.map(d => forOwner(k, d))
-    if (k === "message") docs = newest(docs as Message[])
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
 }
@@ -142,8 +150,10 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   const parts = typeof since === "string"
   const feed = me.owner ? undefined : memberFeed(me, send, parts)
   const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) })) }
-  const docs = feed ? feed.start() : docsFor(me), sees = () => feed?.sees() ?? "owner"
+  // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
+  const docs = feed ? feed.start() : visibleDocs(me), sees = () => feed?.sees() ?? "owner"
   const less = missed(since, sees(), docs, me.owner)
+  if (!feed && !less) docs.message = newest(docs.message, me.owner)
   peers.add(peer)
   const tellAll = () => { for (const p of all("project")) if (belongs(me, p.id)) here(p.id) }
   return {
@@ -497,6 +507,7 @@ export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefi
         project: t.project,
         from: t.from,
         ...(t.by && { by: t.by }),
+        sourceAt: t.message.at,
         where: messageWhere(t.visible, t.questId, s),
       }
     } else if (input.quest !== undefined && input.agent !== undefined) {
