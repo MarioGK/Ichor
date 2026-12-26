@@ -27,6 +27,7 @@ try {
   const store = await import("../../src/store.ts")
   const shared = await import("../../src/shared.ts")
   const { setHabit, removeHabit } = await import("../../src/habits.ts")
+  const { setSchedule } = await import("../../src/schedules.ts")
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
   type Leader = import("../../src/types.ts").Leader
@@ -37,14 +38,18 @@ try {
     `GOD fixed prompt exceeds 400 chars: ${prompts.GOD.length} > ${prompts.GOD_LIMIT}`)
   need(!prompts.ABILITIES.todo.includes("\n") && prompts.ABILITIES.todo.length <= prompts.TODO_ABILITY_LIMIT && prompts.TODO_ABILITY_LIMIT === 240,
     `todo ability line exceeds 240 chars: ${prompts.ABILITIES.todo.length} > ${prompts.TODO_ABILITY_LIMIT}`)
+  need(prompts.ABILITIES.cut.length <= prompts.CUT_ABILITY_LIMIT && prompts.CUT_ABILITY_LIMIT === 90,
+    `cut ability line exceeds 90 chars: ${prompts.ABILITIES.cut.length} > ${prompts.CUT_ABILITY_LIMIT}`)
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
-  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 940,
-    `Ability lines exceed 940 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 1_030,
+    `Ability lines exceed 1,030 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
     `ABILITIES.folder must keep skills/<k>/SKILL.md unmistakable: ${prompts.ABILITIES.folder}`)
   need(prompts.ABILITIES.leader.includes('"leader":"Name"'), `ABILITIES.leader must describe leader field: ${prompts.ABILITIES.leader}`)
+  need(prompts.ABILITIES.routines.includes('"schedule"') && prompts.ABILITIES.routines.includes("Schedules page"),
+    `ABILITIES.routines must describe schedule changes and the Schedules page rule for own threads: ${prompts.ABILITIES.routines}`)
   need(prompts.ABILITIES.steer.includes("what changes, falls away") && prompts.ABILITIES.steer.includes('"steer"'),
     `ABILITIES.steer must keep main's steer/improve wording: ${prompts.ABILITIES.steer}`)
 
@@ -142,6 +147,15 @@ try {
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
     need(t1.told.abilities.join(",") === "routines,remember,todo", `Expected only routines,remember,todo in empty workspace; got ${t1.told.abilities.join(",")}`)
     need(t1.message.includes("Now: "), `Full workspace turn must include Now with zone:\n${t1.message}`)
+    for (const schedLabel of [
+      "Schedule memory (Tighten the memory): Every day at 03:00 (",
+      "Schedule learn (Learn): Every day at 03:30 (",
+      "Schedule threads (Clear away threads): Every 6 hours (",
+    ]) {
+      need(t1.message.includes(schedLabel) && t1.message.includes(", on)"), `First turn missing built-in schedule "${schedLabel}":\n${t1.message}`)
+    }
+    need(!!t1.told.routines["schedule:memory"] && !!t1.told.routines["schedule:learn"] && !!t1.told.routines["schedule:threads"],
+      `First turn told.routines must track all 3 schedules: ${JSON.stringify(t1.told.routines)}`)
     for (const absent of ["steer", "leader", "tell", "folder", "shared"]) {
       need(!t1.message.includes(`- ${absent}:`), `Unexpected ability ${absent} in empty workspace:\n${t1.message}`)
     }
@@ -239,6 +253,18 @@ try {
     need(t5.message.includes("(cleared)"), `Cleared routing not reported:\n${t5.message}`)
     need(t5.message.includes("Instructions from the folder:") && t5.message.includes("cleared"), `Cleared instructions not reported:\n${t5.message}`)
 
+    // Schedule changes: only changed schedules appear in Routine changes on later turns, never unchanged ones.
+    setSchedule({ id: "memory", tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "05:00" } })
+    setSchedule({ id: "learn", on: false })
+    const tSched1 = god.buildTurn(store.get("project", p.id)!, [note1], "", { on: true, folder: "lantern", skills: [] }, t5.told)
+    need(tSched1.message.includes("Routine changes:"), `Schedule changes must appear under Routine changes:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule memory (Tighten the memory): Every day at 05:00 (UTC, on)"), `Changed memory schedule missing:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule learn (Learn):") && tSched1.message.includes(", off)"), `Changed learn schedule missing:\n${tSched1.message}`)
+    need(!tSched1.message.includes("Schedule threads"), `Unchanged threads schedule must not be resent:\n${tSched1.message}`)
+    const tSched2 = god.buildTurn(store.get("project", p.id)!, [note1], "", { on: true, folder: "lantern", skills: [] }, tSched1.told)
+    need(!tSched2.message.includes("Routine changes:") && !tSched2.message.includes("Schedule memory"),
+      `Unchanged turn after schedule edit must not repeat schedules:\n${tSched2.message}`)
+
     // 6. Full resend when told is missing (legacy thread or after miss/unreadable answer).
     const tFullAgain = god.buildTurn(store.get("project", p.id)!, [note1], "", folderSnap, undefined as RunTold | undefined)
     need(tFullAgain.full === true && tFullAgain.message.startsWith(prompts.GOD) && tFullAgain.message.includes('Workspace "Lantern"'),
@@ -256,11 +282,12 @@ try {
     said({ id: "c-back", by: "proj-secret", back: true, text: "OTHER_BACK", other: "proj-secret", note: "done" })
     said({ id: "c-sug", from: "god", text: "OWNER_SUGGESTION", suggest: { key: "k", why: "w", state: "open", kind: "wish", text: "x" } })
     const theirNote = god.wish(p, { text: "Remember that guests love dark mode", by: guest.id })
-    const FORBIDDEN = ["Be visual.", "Deploy safely.", "OWNER_ROUTING", "Skylark", "skylark", "OTHER_TELL", "OTHER_BACK", "OWNER_SUGGESTION", "- folder:", "- remember:", "- routines:", "- tell:", "- todo:", "To-do:"]
+    const FORBIDDEN = ["Be visual.", "Deploy safely.", "OWNER_ROUTING", "Skylark", "skylark", "OTHER_TELL", "OTHER_BACK", "OWNER_SUGGESTION", "- folder:", "- remember:", "- routines:", "- tell:", "- todo:", "To-do:", "Schedule memory", "Schedule learn", "Schedule threads", "Tighten the memory", "Clear away threads"]
 
     const now = () => store.get("project", p.id)!
     const r1 = god.buildTurn(now(), [theirNote], "", { on: true, folder: "lantern", workspace: "Only of Lantern", skills: [] }, undefined)
     for (const secret of FORBIDDEN) need(!r1.message.includes(secret), `A member's turn was told "${secret}":\n${r1.message}`)
+    need(Object.keys(r1.told.routines).length === 0, `A member's turn must not track built-in schedules: ${JSON.stringify(r1.told.routines)}`)
     for (const known of ["- shared:", "Sam (member): Remember that guests", "Alex (the owner): We ship on Fridays.", "Buttons are red", "Only of Lantern", "this turn may not read or save files in the folder (only the owner can save there)"])
       need(r1.message.includes(known), `A member's turn misses "${known}":\n${r1.message}`)
     need(!r1.message.includes('go into "remember"'), `A member's turn must not offer to remember:\n${r1.message}`)
@@ -558,7 +585,7 @@ try {
     need(JSON.stringify(store.get("quest", queuePage.id)!.after) === JSON.stringify([heldMade.n]), `What comes after a held part must wait for it: ${JSON.stringify(store.get("quest", queuePage.id)!.after)}`)
   }
 
-  console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 940 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, cut gating & CUT_FORM, campaign prompts, delta turns, removals, full resend, turns with a member's words).")
+  console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 90 cut line, 1,030 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, cut gating & CUT_FORM, campaign prompts, delta turns, removals, full resend, turns with a member's words).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
   code = 1

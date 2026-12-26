@@ -292,6 +292,7 @@ try {
     await waitFor(waitExpr, name)
     await Bun.sleep(100)
     const audit = await evalPage<{ overflow: string[]; small: string[] }>(`(() => {
+      for (const a of document.getAnimations()) try { a.finish() } catch {}
       const overflow = [];
       for (const el of [document.documentElement, document.body, document.querySelector(".app"), document.querySelector("main"), document.querySelector("aside"), document.querySelector(".page"), document.querySelector(".panel"), document.querySelector(".gq-scroll")]) {
         if (!el || getComputedStyle(el).display === "none") continue;
@@ -334,7 +335,8 @@ try {
   await checkPhoneTargets("#w/lantern/history/notes", `document.querySelector(".ghist-notes-fold[open] .gn-form")`, "phone history notes")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
-  await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".habit")`, "phone workspace settings")
+  await checkPhoneTargets("#schedules", `document.querySelector(".sched-page .habit")`, "phone schedules")
+  await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".st-main")`, "phone workspace settings")
   await checkPhoneTargets("#settings/look", `document.querySelector(".st-main")`, "phone device settings")
 
   // --- Test C: WCAG AA contrast (>= 4.5:1) on disabled .go buttons & off/archived cards in dark & light ---
@@ -344,6 +346,7 @@ try {
     await waitFor(waitExpr, `${name} (${theme})`)
     await Bun.sleep(80)
     const bad = await evalPage<{ text: string; ratio: number }[]>(`(() => {
+      for (const a of document.getAnimations()) try { a.finish() } catch {}
       const theme = ${JSON.stringify(theme)};
       const rootBg = theme === "light" ? [1,1,1,1] : [0,0,0,1];
       let ctx = null;
@@ -400,7 +403,7 @@ try {
 
   for (const theme of ["dark", "light"] as const) {
     await checkContrast("#w/lantern/history/notes", `document.querySelector(".gn-form button:disabled")`, theme, ".gn-form button:disabled", "disabled Notes Write button")
-    await checkContrast("#w/lantern/setup/routines", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off]", "Workspace Settings off habit")
+    await checkContrast("#schedules", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off], .sched-page button.go", "Schedules off habit & primary buttons")
     await checkContrast("#w/lantern/setup/memory", `document.querySelector(".st-main button.go:disabled")`, theme, ".st-main button.go", "Workspace Settings disabled Remember")
   }
 

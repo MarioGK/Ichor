@@ -93,6 +93,7 @@ export const RULE = {
     routine: { yes: false, why: "Nightly care runs and suggestions stand in chat; work does not stop." },
     habit: { yes: false, why: "Scheduled routines run on their own." },
     todo: { yes: false, why: "God's own to-do list; the God handles due items itself." },
+    schedule: { yes: false, why: "Built-in schedules run on their own." },
     settings: { yes: true, why: "Rented server billing or missing key can block waiting quests." },
   } satisfies Record<Kind, RuleEntry>,
 

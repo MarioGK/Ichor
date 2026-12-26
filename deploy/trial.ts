@@ -2,6 +2,7 @@
  * Plays the real Ichor engine through whole quests on this machine, without any model or real T3 Code.
  * Everything lives inside one temporary folder that is removed at the end, also after an error.
  */
+import { Database } from "bun:sqlite"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Kept, KeptTask } from "../src/quests.ts"
@@ -38,6 +39,8 @@ if (!root) {
     process.exit(1)
   }
 
+  const hostHome = process.env.HOME ?? ""
+  const hasMise = !!hostHome && existsSync(`${hostHome}/.local/share/mise`)
   const childEnv = (tmp: string, exact: string) => {
     const binDir = `${tmp}/bin`
     mkdirSync(binDir, { recursive: true })
@@ -62,11 +65,18 @@ exec bash -c "$cmd"
       ICHOR_TEST: "1",
       ICHOR_TRIAL_ROOT: tmp,
       ICHOR_TRIAL_EXACT: exact,
-      ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
+      ICHOR_TRIAL_REAL_HOME: hostHome,
       ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
       ...(process.env.ICHOR_TRIAL_TIMES && { ICHOR_TRIAL_TIMES: "1" }),
       // To see quickly where a trial hangs, in milliseconds.
       ...(process.env.ICHOR_TRIAL_PATIENCE && { ICHOR_TRIAL_PATIENCE: process.env.ICHOR_TRIAL_PATIENCE }),
+      ...(hasMise ? {
+        MISE_DATA_DIR: `${hostHome}/.local/share/mise`,
+        MISE_CONFIG_DIR: `${hostHome}/.config/mise`,
+        MISE_STATE_DIR: `${hostHome}/.local/state/mise`,
+        MISE_CACHE_DIR: `${tmp}/mise-cache`,
+        MISE_AUTO_INSTALL: "0",
+      } : {}),
     }
   }
 
@@ -220,13 +230,16 @@ export function byRole(map: RoleMap): Agent {
   }
 }
 
-const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+const FAKE_T3 = `import { Database } from "bun:sqlite"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`, sessionsDir = \`\${home}/sessions\`
 const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, refuseCfgFile = \`\${home}/refuse-configure.json\`, limitsFile = \`\${home}/limits.json\`
+const stateDbFile = \`\${home}/userdata/statev2.sqlite\`
 mkdirSync(threadsDir, { recursive: true })
 mkdirSync(worktreesDir, { recursive: true })
 mkdirSync(sessionsDir, { recursive: true })
+mkdirSync(\`\${home}/userdata\`, { recursive: true })
 
 const args = process.argv.slice(2)
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
@@ -247,6 +260,12 @@ const atomicWrite = (path: string, data: unknown) => { const tmp = \`\${path}.\$
 const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
 const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
 const readInput = async (arg: string | undefined) => arg === "-" ? await Bun.stdin.text() : (arg ?? "")
+const readProjects = (): { id?: string; dir: string; title: string }[] => existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+const bgTasks = (v: unknown) => Array.isArray(v)
+  ? v
+  : typeof v === "number" && Number.isFinite(v) && v > 0
+    ? Array.from({ length: Math.floor(v) }, (_, i) => ({ id: "bg-" + (i + 1) }))
+    : []
 
 async function askAgent(payload: Record<string, unknown>) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
@@ -258,21 +277,50 @@ async function askAgent(payload: Record<string, unknown>) {
 const [cmd, sub] = args
 if (cmd === "project" && sub === "add") {
   const dir = args[2]!, title = flag("--title") ?? ""
-  const list: { dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const list = readProjects()
   if (list.some(p => p.dir === dir)) { console.error("ProjectAlreadyExists"); process.exit(1) }
-  list.push({ dir, title })
+  const id = \`proj-\${crypto.randomUUID().slice(0, 8)}\`
+  list.push({ id, dir, title })
   atomicWrite(projectsFile, list)
+  const db = new Database(stateDbFile, { create: true })
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT, deleted_at TEXT, archived_at TEXT)")
+    db.run("INSERT INTO projection_projects (project_id, title, workspace_root, deleted_at, archived_at) VALUES (?, ?, ?, NULL, NULL) ON CONFLICT(project_id) DO UPDATE SET title=excluded.title, workspace_root=excluded.workspace_root", [id, title, dir])
+  } finally { db.close() }
   process.exit(0)
 }
 
 if (cmd === "thread" && sub === "list") {
   const project = flag("--project")
+  const projects = readProjects()
+  const matchedProj = project ? projects.find(p => p.dir === project || p.id === project) : undefined
   const out = []
   for (const name of readdirSync(threadsDir)) {
     if (!name.endsWith(".json")) continue
     const d = JSON.parse(readFileSync(\`\${threadsDir}/\${name}\`, "utf8"))
-    if (project && d.projectDir !== project) continue
-    out.push({ threadId: d.threadId, title: d.title, status: d.status, link: d.link, updatedAt: d.updatedAt, settled: !!d.settled, pendingBackgroundTasks: d.pendingBackgroundTasks ?? 0 })
+    if (project) {
+      const hit = d.projectDir === project
+        || (d.projectId && d.projectId === project)
+        || (matchedProj && ((matchedProj.dir && d.projectDir === matchedProj.dir) || (matchedProj.id && d.projectId === matchedProj.id)))
+      if (!hit) continue
+    }
+    const proj = projects.find(p => (d.projectId && p.id === d.projectId) || (d.projectDir && p.dir === d.projectDir))
+    out.push({
+      threadId: d.threadId,
+      projectId: d.projectId || proj?.id || "",
+      title: d.title,
+      status: d.status,
+      link: d.link,
+      createdAt: d.createdAt ?? d.updatedAt,
+      updatedAt: d.updatedAt,
+      settled: !!d.settled,
+      pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks),
+      waitingForInput: !!d.waitingForInput || (d.pendingRequestCount ?? 0) > 0,
+      blockedOnThreadWait: !!d.blockedOnThreadWait,
+      pinned: !!d.pinned,
+      snoozed: !!d.snoozed,
+      parentThreadId: d.parentThreadId ?? null,
+    })
   }
   console.log(JSON.stringify(out))
   process.exit(0)
@@ -284,7 +332,7 @@ if (cmd === "thread" && sub === "show") {
   const n = Number(flag("--messages") ?? 0)
   const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
   console.log(JSON.stringify({
-    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0 },
+    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks) },
     messages,
     ...(d.error !== undefined ? { error: d.error } : {}),
   }))
@@ -347,6 +395,10 @@ if (cmd === "thread" && sub === "configure") {
 if (cmd === "thread" && sub === "settle") {
   const id = args[2]!, d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(d.status)) {
+    console.error("Cannot settle thread: thread is currently running")
+    process.exit(1)
+  }
   const rules: Record<string, { left: number; why?: string }> = existsSync(refuseFile) ? JSON.parse(readFileSync(refuseFile, "utf8")) : {}
   const rule = rules[id]
   if (rule && (rule.left < 0 || rule.left > 0)) {
@@ -355,13 +407,23 @@ if (cmd === "thread" && sub === "settle") {
       if (rule.left === 0) delete rules[id]
       atomicWrite(refuseFile, rules)
     }
-    d.pendingBackgroundTasks = 1
+    d.pendingBackgroundTasks = [{ id: "bg-1" }]
     atomicWrite(threadPath(id), d)
     console.error(rule.why ?? "Cannot settle thread: still running background agents or commands")
     process.exit(1)
   }
   d.settled = true
-  d.pendingBackgroundTasks = 0
+  d.pendingBackgroundTasks = []
+  d.updatedAt = new Date().toISOString()
+  atomicWrite(threadPath(id), d)
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+
+if (cmd === "thread" && sub === "unsettle") {
+  const id = args[2]!, d = readThread(id)
+  if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  d.settled = false
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
   console.log(JSON.stringify({ ok: true }))
@@ -382,9 +444,13 @@ old=$(git -C "$DIR" worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '$
 git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const wt = Bun.spawnSync(["bash", "-c", wtScript], { env: { ...process.env, DIR: projectDir, BRANCH: branch, WT: worktree, BASE: base }, stdout: "pipe", stderr: "pipe" })
   if (wt.exitCode !== 0) { console.error(new TextDecoder().decode(wt.stderr) || "worktree add failed"); process.exit(1) }
+  const proj = readProjects().find(p => p.dir === projectDir)
+  const nowIso = new Date().toISOString()
   const doc: any = {
-    threadId, projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
-    link: \`t3://trial/\${threadId}\`, status: "running", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0,
+    threadId, projectId: proj?.id ?? "", projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
+    link: \`t3://trial/\${threadId}\`, status: "running", createdAt: nowIso, updatedAt: nowIso, runCount: 1, pendingRequestCount: 0,
+    pendingBackgroundTasks: [],
+    waitingForInput: false, blockedOnThreadWait: false, pinned: false, snoozed: false, parentThreadId: null,
     messages: [{ role: "user", runId: \`run-\${threadId}:ordinal:1\`, text: message }],
   }
   atomicWrite(threadPath(threadId), doc)
@@ -392,6 +458,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   doc.status = reply.status ?? "completed"
   doc.error = reply.error
   doc.pendingRequestCount = reply.pendingRequestCount ?? 0
+  doc.waitingForInput = doc.pendingRequestCount > 0
   if (doc.status !== "running" ? reply.text !== undefined : reply.text) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
   doc.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(threadId), doc)
@@ -473,6 +540,9 @@ const searchMod = await import("../src/search.ts")
 const habitsMod = await import("../src/habits.ts")
 const todosMod = await import("../src/todos.ts")
 const todowordsMod = await import("../src/todowords.ts")
+const schedulesMod = await import("../src/schedules.ts")
+const threadsMod = await import("../src/threads.ts")
+const whenMod = await import("../src/when.ts")
 const noticeMod = await import("../src/notice.ts")
 const stuckFixtures = await import("./fixtures/stuck.ts")
 
@@ -674,9 +744,113 @@ function refuseConfigure(threadId: string) {
 function clearRefuseConfigure() {
   if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
-function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number } | undefined {
+function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
+}
+type SeedProject = { id: string; dir: string; title?: string; deletedAt?: string | null; archivedAt?: string | null }
+function seedProject(p: SeedProject) {
+  const projectsFile = `${t3Home}/projects.json`
+  const list: { id?: string; dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const title = p.title ?? p.id
+  const entry = { id: p.id, dir: p.dir, title }
+  const idx = list.findIndex(x => x.id === p.id || x.dir === p.dir)
+  if (idx >= 0) list[idx] = entry
+  else list.push(entry)
+  writeFileSync(projectsFile, JSON.stringify(list))
+
+  const dbPath = `${t3Home}/userdata/statev2.sqlite`
+  mkdirSync(dirname(dbPath), { recursive: true })
+  const db = new Database(dbPath, { create: true })
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT, deleted_at TEXT, archived_at TEXT)")
+    db.run(
+      "INSERT INTO projection_projects (project_id, title, workspace_root, deleted_at, archived_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET title=excluded.title, workspace_root=excluded.workspace_root, deleted_at=excluded.deleted_at, archived_at=excluded.archived_at",
+      [p.id, title, p.dir, p.deletedAt ?? null, p.archivedAt ?? null],
+    )
+  } finally {
+    db.close()
+  }
+  return entry
+}
+type SeedThread = {
+  threadId?: string
+  id?: string
+  projectId?: string
+  projectDir?: string
+  title?: string
+  status?: string
+  branch?: string | null
+  worktree?: string
+  link?: string
+  createdAt?: string | number
+  updatedAt?: string | number
+  settled?: boolean
+  pendingBackgroundTasks?: unknown[] | number | null
+  pendingRequestCount?: number
+  waitingForInput?: boolean
+  blockedOnThreadWait?: boolean
+  pinned?: boolean
+  snoozed?: boolean
+  parentThreadId?: string | null
+  provider?: string
+  model?: string
+  effort?: string
+  runCount?: number
+  messages?: { role: string; text: string }[]
+  error?: unknown
+}
+function seedThread(t: SeedThread) {
+  const threadId = t.threadId ?? t.id ?? `thr-${crypto.randomUUID().slice(0, 12)}`
+  const iso = (v: string | number | undefined, fallback: string) =>
+    v === undefined ? fallback : typeof v === "number" ? new Date(v).toISOString() : v
+  const nowIso = new Date().toISOString()
+  const createdAt = iso(t.createdAt, nowIso)
+  const updatedAt = iso(t.updatedAt, createdAt)
+  const threadsDir = `${t3Home}/threads`
+  mkdirSync(threadsDir, { recursive: true })
+  const projectsFile = `${t3Home}/projects.json`
+  const projects: { id?: string; dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const byId = t.projectId ? projects.find(x => x.id === t.projectId) : undefined
+  const byDir = t.projectDir ? projects.find(x => x.dir === t.projectDir) : undefined
+  const projectDir = t.projectDir ?? byId?.dir ?? ""
+  const projectId = t.projectId ?? byDir?.id ?? ""
+  const provider = t.provider ?? "claudeAgent"
+  const model = t.model ?? "claude-opus-5-6"
+  const effort = t.effort ?? ""
+  const doc = {
+    threadId,
+    projectId,
+    projectDir,
+    title: t.title ?? "Untitled thread",
+    provider,
+    model,
+    effort,
+    fullModel: `${provider}/${model}${effort ? `:${effort}` : ""}`,
+    branch: t.branch ?? null,
+    worktree: t.worktree ?? "",
+    link: t.link ?? `t3://trial/${threadId}`,
+    status: t.status ?? "completed",
+    createdAt,
+    updatedAt,
+    settled: !!t.settled,
+    pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks)
+      ? t.pendingBackgroundTasks
+      : typeof t.pendingBackgroundTasks === "number" && Number.isFinite(t.pendingBackgroundTasks) && t.pendingBackgroundTasks > 0
+        ? Array.from({ length: Math.floor(t.pendingBackgroundTasks) }, (_, i) => ({ id: `bg-${i + 1}` }))
+        : [],
+    pendingRequestCount: t.pendingRequestCount ?? (t.waitingForInput ? 1 : 0),
+    waitingForInput: !!t.waitingForInput,
+    blockedOnThreadWait: !!t.blockedOnThreadWait,
+    pinned: !!t.pinned,
+    snoozed: !!t.snoozed,
+    parentThreadId: t.parentThreadId ?? null,
+    runCount: t.runCount ?? 1,
+    messages: t.messages ?? [],
+    ...(t.error !== undefined ? { error: t.error } : {}),
+  }
+  writeFileSync(`${threadsDir}/${threadId}.json`, JSON.stringify(doc))
+  return doc
 }
 function finishFakeThread(threadId: string, text: string) {
   const p = `${t3Home}/threads/${threadId}.json`
@@ -2679,7 +2853,10 @@ try {
     await quests.byHand(c.store.get("quest", q.id)!, commit).catch((e: Error) => { no = e.message })
     need(no === "This commit is not on main." && c.store.get("quest", q.id)?.state === "working", `A commit that is not on main ended the quest: ${no}`)
     gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], dir); rmSync(dir, { recursive: true, force: true })
+    c.store.save("quest", { ...c.store.get("quest", q.id)!, proofs: [{ id: "P1", what: { run: "true" }, state: "runs" }, { id: "P2", what: { run: "true" }, state: "ok" }] })
     await quests.byHand(c.store.get("quest", q.id)!, commit.slice(0, 9), "There is a hand now.")
+    const shown = c.store.get("quest", q.id)!.proofs!
+    need(shown.map(x => x.state).join() === "none,ok" && !!shown[0]!.why?.includes("by hand"), `No proof may run for ever: ${JSON.stringify(shown)}`)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.commit === commit && done.built === "There is a hand now.", "The quest does not name what is live.")
     need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")
@@ -4033,9 +4210,9 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
           carePrompt1 = t.message
           return json({
             changes: [
-              { kind: "memory", leader: leaders.tag(leaderId), text: "Verify file contents match done_means before shipping", why: "Q1 failed check once" },
-              { kind: "model", tier: "party", model: altParty, why: "Q1 needed a second try on party" },
-              { kind: "servers", rule: "only", servers: ["alpha"], why: "Prefer alpha after Q1" },
+              { kind: "memory", leader: leaders.tag(leaderId), text: "Verify file contents match done_means before shipping", why: "Q1 failed check once", source: ["Q1-F1"] },
+              { kind: "model", tier: "party", model: altParty, why: "Q1 needed a second try on party", source: ["Q1"] },
+              { kind: "servers", rule: "only", servers: ["alpha"], why: "Prefer alpha after Q1", source: ["Q1"] },
             ],
           })
         }
@@ -4043,7 +4220,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         // Propose the refused servers rule again: Ichor must drop it.
         return json({
           changes: [
-            { kind: "servers", rule: "only", servers: ["alpha"], why: "Retrying refused server rule" },
+            { kind: "servers", rule: "only", servers: ["alpha"], why: "Retrying refused server rule", source: ["Q2"] },
           ],
         })
       },
@@ -4062,6 +4239,9 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(r1 && r1.state === "done", `Expected improve #1 to succeed, got ${r1?.state}: ${r1?.why}`)
     need(carePrompt1.includes(`Q${done1.n}`) && carePrompt1.includes(historyMod.causeWords.fault) && carePrompt1.includes(altParty), `Improve prompt #1 missing numbers or models:\n${carePrompt1}`)
     need(carePrompt1.length < 30_000, `Improve prompt #1 too long: ${carePrompt1.length}`)
+
+    // Nothing new right after improve #1 -> improve does not start an agent.
+    need(careMod.nothing(c.store.get("project", p.id)!, "improve") !== undefined, "Improve must not start when nothing new happened since last run.")
 
     // Leader memory changed and taken back with Undo.
     const heroAfter1 = c.store.get("leader", leaderId)!
@@ -4083,9 +4263,6 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
     need(modelDone.suggest?.state === "done" && c.store.get("project", p.id)!.models.party === altParty, "Model must update after 'Do it'.")
     const serverNo = suggestMod.answer(serverCard.id, "no")
     need(serverNo.suggest?.state === "no" && c.store.get("project", p.id)!.rule === "any", "Servers must stay unchanged after 'No'.")
-
-    // Nothing new since last run -> improve does not start an agent.
-    need(careMod.nothing(c.store.get("project", p.id)!, "improve") !== undefined, "Improve must not start when no quest ended since last run.")
 
     // Run quest 2 so improve #2 has new data.
     const q2 = c.post(c.store.get("project", p.id)!, { title: "Second quest", goal: "two.txt says ok" })
@@ -12156,6 +12333,10 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(said.length === 1, `The owner hears it in one sentence, got ${said.length}.`)
     const next = c.store.all("quest").find(x => x.n === done.rest!.quest)!
     need(next.after?.includes(q.n) && next.words?.includes("Both of them") && next.goal.includes("BRIEF_late"), `Nothing of the wish may be lost: ${JSON.stringify(next)}`)
+    c.store.save("quest", { ...q, id: "first-open", n: 900, state: "working", rest: { quest: next.n, what: [] } } as never)
+    const pressed = quests.act(c.store.get("quest", next.id)!, "anyway")
+    need(!!pressed && !!pressed.note?.includes("rest of quest 900") && !c.store.get("quest", next.id)?.anyway, `The rest cannot begin without the code of the first: ${JSON.stringify(pressed)}`)
+    c.store.remove("quest", "first-open")
     await c.waitFor(next.id, x => x.state === "delivered" && !!x.cleaned)
     need(c.mainFile(p, "late.txt") === "ok\n" && restPrompt.includes("quick"), "The rest must go live by itself after it.")
   })
@@ -12188,6 +12369,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
     const stuck = await c.waitFor(q.id, x => x.state === "stuck")
     need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
+    clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all
+    c.store.save("quest", { ...stuck, clock: { from: Date.now() - 125 * 60_000, again: 1 } })
+    quests.act(c.store.get("quest", q.id)!, "again")
+    await c.waitUntil("it is written again", () => c.tasks(q.id).some(t => t.state === "running" && t.run && !t.run.ended))
+    await Bun.sleep(1_000)
+    const on = c.store.get("quest", q.id)!
+    need(on.state === "working" && Date.now() - on.clock!.from < 60_000, `Try again gives it a new hour: ${on.state} ${on.why}`)
   })
 
   await scenario("a part that only measures holds up nothing: it is left out when the others are there", async c => {
@@ -13559,6 +13747,28 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(c.mainFile(p, "src/web/style.css") === "button { color: #111; }\n",
       `Unrelated colour change must not reach main: ${c.mainFile(p, "src/web/style.css")}`)
     need(c.mainFile(p, "deploy/push.ts").includes("pdfjs-dist"), "Required deploy/push.ts update must still reach main.")
+  })
+
+  await scenario("a Leader that wants to wait for everything open is told no once, and plans", async c => {
+    const p = c.project({ push: "alone" }), others: number[] = []
+    let asked = 0, told = ""
+    c.agent(byRole({
+      leader: t => {
+        if (!t.title.includes("Afraid")) return { status: "running", text: "" }
+        if (!asked++) return json({ waits: others })
+        told = t.message
+        return json({ summary: "It goes at once.", hard: 1, tasks: [{ n: 1, title: "Brave", brief: "Write brave.txt", role: "builder", done_means: "ok", files: ["brave.txt"], after: [] }], tests: ["ok"], ask: false })
+      },
+      builder: t => { t.write("brave.txt", "ok\n"); t.ship("Brave"); return json({ done: true, summary: "Brave" }) },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    for (const n of [1, 2, 3, 4]) others.push(c.post(p, { title: `Open ${n}`, goal: `Open ${n}` }).n)
+    await c.waitUntil("four are open", () => others.every(n => !!c.store.all("quest").find(x => x.n === n)?.leader))
+    const q = c.post(p, { title: "Afraid", goal: "Afraid of a join" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(!done.after?.length && asked === 2, `It must not wait: ${JSON.stringify(done.after)} asked ${asked}`)
+    need(others.some(n => told.includes(String(n))), `It must hear that nobody waits:\n${told}`)
   })
 
   await scenario("a plan on files of an open quest waits for it", async c => {
@@ -19215,7 +19425,15 @@ throw new Error("Restarted child did not deliver quest: " + JSON.stringify(store
       `Partial recovery part 2 must reuse campaign id and map after: ${JSON.stringify(part2)}`)
   })
 
-  for (const f of trialsIn()) await (await import(`./trials/${f}`)).default({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread } satisfies Trial)
+  // Each file in deploy/trials/ gets what `Trial` promises, and the parts of the engine itself.
+  const kit = {
+    scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread,
+    seq, makeBareRepo, readFakeThread, refuseSettle, setHomeUrl, seedThread, seedProject, t3Home, root, store,
+    cleanup: cleanupMod, god, prompts, quests, going, leaders, media: mediaMod, models, proven: provenMod, proving: provingMod, t3,
+    history: historyMod, status: statusMod, care: careMod, suggest: suggestMod, shared: sharedMod, home: homeMod, elastic: elasticMod,
+    stuck: stuckMod, search: searchMod, schedules: schedulesMod, threads: threadsMod, habits: habitsMod, when: whenMod, servers: serversMod,
+  } satisfies Trial & Record<string, unknown>
+  for (const f of trialsIn()) await (await import(`./trials/${f}`)).default(kit)
 } finally {
   cleanup()
 }

@@ -181,7 +181,7 @@ try {
   need(!("home" in sees), `A member is told of the God's folder: ${JSON.stringify(sees.home)}`)
   need(sees.me.role === "member" && sees.docs.project.length === 1 && sees.docs.project[0].id === hall.id, "The member is not in their God.")
   need(sees.docs.message.length === 1 && sees.docs.message[0].text === "Written before anybody came.", "A member does not see the chat from the first message.")
-  need(["quest", "task", "leader", "tavern", "routine", "habit", "todo", "settings", "room"].every(k => !sees.docs[k].length), "A member sees more than their God.")
+  need(["quest", "task", "leader", "tavern", "routine", "habit", "schedule", "todo", "settings", "room"].every(k => !sees.docs[k].length), "A member sees more than their God.")
   need(!JSON.stringify(sees).includes("owners-own") && !JSON.stringify(sees).includes("Only for the owner"), "A member sees another God.")
 
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64")
@@ -406,7 +406,7 @@ try {
   need(apiArchQuest.status === 400 && /archived/i.test((await apiArchQuest.json() as { wrong?: string }).wrong ?? ""), "POST /api/quest on archived workspace was not refused.")
   owner2.order("tavern", { project: project.id, text: "Refused tavern." })
   await owner2.until("Tavern on archived workspace was not refused.", m => m.wrong && !m.id && /archived/i.test(m.wrong))
-  owner2.order("care", { project: project.id, kind: "tidy" })
+  owner2.order("schedule.run", { id: "memory", project: project.id })
   await owner2.until("Care on archived workspace was not refused.", (_, all) => all.filter(m => m.wrong && !m.id && /archived/i.test(m.wrong)).length >= 2)
   owner2.order("memory.add", { project: project.id, text: "Memory while archived." })
   await owner2.until("Memory could not be added on archived workspace.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.some((x: any) => x.text === "Memory while archived."))

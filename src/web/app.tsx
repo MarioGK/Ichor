@@ -43,6 +43,7 @@ const Servers = later(async () => (await import("./game/servers.tsx")).Servers, 
 const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
+const SchedulesPage = later(async () => (await import("./schedules.tsx")).SchedulesPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
 
@@ -160,6 +161,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
+  schedules: () => <main><SchedulesPage /></main>,
   settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
   "settings-effects": () => <main><EffectsPage /></main>,
 }
@@ -272,7 +274,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, QuotaPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage, QuotaPage]) }, [live.seen])
   useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />

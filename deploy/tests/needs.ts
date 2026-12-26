@@ -172,7 +172,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(RULE.doc.quest.yes, true, "RULE.doc.quest.yes")
   eq(RULE.doc.message.yes, true, "RULE.doc.message.yes")
   eq(RULE.doc.settings.yes, true, "RULE.doc.settings.yes")
-  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit", "todo"] as const) {
+  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit", "schedule", "todo"] as const) {
     eq(RULE.doc[k].yes, false, `RULE.doc.${k}.yes must be false`)
   }
 

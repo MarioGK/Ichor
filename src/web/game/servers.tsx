@@ -119,12 +119,12 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   for (const r of live.routine) {
     if (!isSameDay(r.at, now)) continue
     const p = projectMap.get(r.project)
-    const verb = r.kind === "tidy" ? "Tidied" : "Improved"
+    const verb = r.kind === "tidy" ? "Tidied" : r.kind === "threads" ? "Cleared threads" : r.kind === "fresh" ? "Fresh start" : "Improved"
     const changes = r.changes?.length ?? 0
     out.push({
       id: `routine:${r.id}`,
       at: r.ended ?? r.at,
-      title: `${verb} ${p?.name ?? r.project}`,
+      title: r.project ? `${verb} ${p?.name ?? r.project}` : verb,
       cause:
         r.state === "running"
           ? `Running${r.run?.server ? ` on ${r.run.server}` : ""}.`

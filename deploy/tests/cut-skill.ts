@@ -297,6 +297,8 @@ save("quest", {
   ended: now - 90 * M,
 })
 
+/** The prompt without its one line about the folder, which says whether the folder is on. */
+const noFolderLine = (prompt: string) => prompt.replace(/^God's folder: .*$/m, "")
 const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
 {
   // 6a. Folder off -> no cut section, cut change dropped.
@@ -320,7 +322,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   // 6c. Folder on WITH the skill, but NO delivered quests (only stopped) -> prompt matches folder-off prompt and cut change is dropped.
   await runHomeTickUntilIdle(() => home.readCached(cut.CUT_PATH) === cut.CUT_SKILL)
   const promptNoDeliv = care.ask(proj, "improve")
-  need(promptNoDeliv === promptOff, "Prompt with skill present and 0 delivered quests must match folder-off prompt.")
+  need(noFolderLine(promptNoDeliv) === noFolderLine(promptOff), "Prompt with skill present and 0 delivered quests must match folder-off prompt.")
   const rNoDeliv: Routine = save("routine", { id: "r-nodeliv", project: proj.id, kind: "improve", state: "running", at: now - 79 * M })
   const resNoDeliv = care.apply(proj, rNoDeliv, {
     changes: [{ kind: "cut", old: "One clear topic stays one quest.", new: "Keep one topic as one quest.", why: "Q1" }],
@@ -345,7 +347,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   need(home.takenBackCut().length === 1, "Expected 1 taken-back cut commit in cache.")
   // Skill present + taken-back commit in history + 0 delivered quests -> prompt must NOT leak [taken back]!
   const promptTbNoDeliv = care.ask(proj, "improve")
-  need(promptTbNoDeliv === promptOff, `Prompt with taken-back cut and 0 delivered quests must match folder-off prompt:\n${promptTbNoDeliv}`)
+  need(noFolderLine(promptTbNoDeliv) === noFolderLine(promptOff), `Prompt with taken-back cut and 0 delivered quests must match folder-off prompt:\n${promptTbNoDeliv}`)
 
   // Take back the seed commit itself -> skill absent, history still has 'Take back' commits -> prompt must NOT leak [taken back] even with a delivered quest!
   const tbSeedBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
@@ -371,7 +373,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   setHomeUrl(tbSeedBare)
   await home.refresh()
   const promptAbsentAfterTb = care.ask(proj, "improve")
-  need(promptAbsentAfterTb === promptOffWithDeliv,
+  need(noFolderLine(promptAbsentAfterTb) === noFolderLine(promptOffWithDeliv),
     `Prompt when skill was taken back (absent) must match folder-off prompt:\n${promptAbsentAfterTb}`)
   remove("quest", tempDelivered.id)
 
@@ -480,13 +482,13 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
 
   const outGood = care.apply(proj, rGood, {
     changes: [
-      { kind: "memory", leader: tag(hero.id), text: "Keep single-topic quests small", why: "Q2 finished in 15m work" },
+      { kind: "memory", leader: tag(hero.id), text: "Keep single-topic quests small", why: "Q2 finished in 15m work", source: ["Q2"] },
       { kind: "cut", old: oldPassage, new: newPassage, why: "Q2 is a newer quick example than quest 26" },
       // Second cut in the same night must be dropped!
       { kind: "cut", old: "- Quest 29 (a phone test): about 24 min.", new: "- Quest 29 (phone test): about 24 min.", why: "Q2 second cut" },
-      { kind: "skill", leader: tag(hero.id), name: "Check fast", text: "Run focused tests first.", why: "Q3 took 3 rounds" },
+      { kind: "skill", leader: tag(hero.id), name: "Check fast", text: "Run focused tests first.", why: "Q3 took 3 rounds", source: ["Q3"] },
       // Fourth accepted change must be dropped because cut counted toward the 3-change cap!
-      { kind: "memory", leader: tag(hero.id), text: "Fourth item must be ignored", why: "Q3" },
+      { kind: "memory", leader: tag(hero.id), text: "Fourth item must be ignored", why: "Q3", source: ["Q3"] },
     ],
   })
   save("routine", { ...rGood, state: "done", ended: now - 4 * M, ...outGood })
@@ -589,7 +591,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
       // 11) Quest number NOT in the delivered table (Q1 is stopped, Q999 does not exist)
       { kind: "cut", old: "- One clear topic stays one quest.", new: "- Single topic stays one quest.", why: "Q1 and Q999 were slow" },
       // 12) Valid memory at the end proves refused cuts did NOT consume the 3-change budget!
-      { kind: "memory", leader: tag(hero.id), text: "Invalid cuts did not consume budget", why: "Q3" },
+      { kind: "memory", leader: tag(hero.id), text: "Invalid cuts did not consume budget", why: "Q3", source: ["Q3"] },
     ],
   })
   need(outBad.changes.length === 1 && outBad.changes[0]!.includes("Invalid cuts did not consume budget"),
@@ -693,7 +695,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   }
   const bigPrompt = care.ask(proj, "improve")
   need(bigPrompt.length < 30_000, `Prompt with 60 long quests must stay < 30,000 chars, got ${bigPrompt.length}`)
-  for (const heading of ["## Quest history", "## How wishes are cut", "## Present models", "## Refused", "## Leader [", "## Last quests"]) {
+  for (const heading of ["## Quest history", "## How wishes are cut", "## Present models", "## Refused", "## Leader [", "## Recent quests since last learn"]) {
     need(bigPrompt.includes(heading), `Trimmed prompt missing section: ${heading}`)
   }
   // Table must cap at 15 newest delivered quests (Q63..Q49 present, Q48 absent from table).

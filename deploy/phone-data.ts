@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
 import { NEWS_KEY } from "../src/reply.ts"
-import type { Habit, Leader, Message, Project, Quest, Routine, Server, Settings, Task, Tavern, Todo, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Routine, Schedule, Server, Settings, Task, Tavern, Todo, User } from "../src/types.ts"
 import { makeGoLiveData, writeGoLiveMedia } from "./golive-data.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
@@ -754,11 +754,21 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   ]
   for (const h of habits) put("habit", h)
 
-  // Care routines (done with undo, failed, undone)
+  // Care & thread cleanup routines (done with undo, failed, undone)
   const routines: Routine[] = [
     { id: "rt-1", project: "lantern", kind: "tidy", state: "done", at: min(900), ended: min(894), changes: ["Merged two duplicate phone-layout memories.", "Archived stale draft note."], undo: [{ kind: "project", doc: lanternProject }] },
     { id: "rt-2", project: "lantern", kind: "improve", state: "failed", at: min(1_500), ended: min(1_495), why: "Temporary timeout waiting for model response." },
     { id: "rt-3", project: "lantern", kind: "tidy", state: "undone", at: min(2_400), ended: min(2_392), changes: ["Shortened Sable's first skill description."] },
+    {
+      id: "rt-4",
+      project: "",
+      kind: "threads",
+      state: "done",
+      at: min(240),
+      ended: min(239),
+      changes: ["Settled 3 finished quest threads and removed 2 safe folders."],
+      threads: [{ server: "north", thread: "th-done-1", title: "Quest 4: finished" }],
+    },
   ]
   for (const r of routines) put("routine", r)
 
@@ -846,6 +856,48 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     note: "open",
     at: min(11),
   } satisfies Message)
+
+  const schedules: Schedule[] = [
+    {
+      id: "memory",
+      on: true,
+      tz: "UTC",
+      when: { days: [0, 1, 2, 3, 4, 5, 6], at: "03:00" },
+      from: min(2_000),
+      last: min(900),
+      next: now + 6 * 3_600_000,
+      said: "2 changes.",
+      places: {
+        lantern: { waits: { since: min(35), why: "Quest 12 is being built" } },
+        cinder: { skipped: { at: min(1_440), why: "No own server had room before the next run." } },
+      },
+    },
+    {
+      id: "learn",
+      on: true,
+      tz: "UTC",
+      when: { days: [0, 1, 2, 3, 4, 5, 6], at: "03:30" },
+      from: min(2_000),
+      last: min(1_500),
+      next: now + 6.5 * 3_600_000,
+      said: "Failed: Temporary timeout waiting for model response.",
+    },
+    {
+      id: "threads",
+      on: true,
+      tz: "UTC",
+      when: { days: [0, 1, 2, 3, 4, 5, 6], every: 360 },
+      from: min(2_000),
+      last: min(240),
+      next: now + 2 * 3_600_000,
+      said: "Settled 3 finished quest threads and removed 2 safe folders.",
+      own: {
+        north: { at: min(240), quiet: 41, days: 7 },
+        "west-away": { at: min(240), quiet: 0, days: 7, why: "Could not reach west-away over SSH." },
+      },
+    },
+  ]
+  for (const sc of schedules) put("schedule", sc)
 
   db.close()
 

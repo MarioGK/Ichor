@@ -1,4 +1,4 @@
-# God Prompt Measurement (45 Notes)
+# God Prompt Measurement (49 Notes)
 
 Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
 
@@ -25,13 +25,13 @@ bun deploy/notes.ts --src "$wt"
 git worktree remove --force "$wt"
 ```
 
-Measure only the three to-do notes (`#41`–`#43`, both forms, 3 runs each = 18 turns):
+Measure only the three to-do notes (now `#47`–`#49`; `#41`–`#43` in the measurements of Quest 27 below, both forms, 3 runs each = 18 turns):
 
 ```sh
 bun deploy/notes.ts --src . --only todo
 ```
 
-Measure the present working tree (all 45 notes, both forms, 3 runs each = 270 turns; `#44`–`#45` are the additions to a running quest that main brought):
+Measure the present working tree (all 49 notes, both forms, 3 runs each = 294 turns; `#41`–`#44` change schedules, `#45`–`#46` add to a running quest):
 
 ```sh
 bun deploy/notes.ts --src .
@@ -222,7 +222,7 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 Quest 48 was measured with `skills/cut-a-wish/SKILL.md` seeded in the local bare home repository.
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
-- **After quests 27 and 48 were joined** (counted from the source; the real model has not run on it yet): all 9 ability lines are **940** characters (limit 940), `todo` **240**, `CUT_FORM` **944** (888 before; it now says that a part the person put off becomes a to-do and no quest), the fixed prompt **399**. In a populated workspace that nobody shares 8 lines = **876** characters, in an empty one 3 lines = **373**. The numbers below are of each quest before the join.
+- **After quests 27, 42 and 48 were joined** (counted from the source; the real model has not run on it yet): the fixed prompt stays **399**; all 9 ability lines are **1,025** characters (limit 1,030 = 700 for the lines of main with the schedules, 240 for `todo`, 90 for `cut`), each in the words its own quest measured. `CUT_FORM` is **944** (888 before; it now says that a part the person put off becomes a to-do and no quest). The numbers below are of each quest before the join.
 - **To-do ability line (`prompts.ABILITIES.todo`):** **240** characters (limit: 240; 1 line, no word lists; up from 222 characters after tuning `after N` vs `with N`, deferred wish parts, and asked-only promises).
 - **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **939** characters (limit: 940 = 700 + 240), decided strictly by workspace state and sent once on the first turn of a thread:
   - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on, to-dos on): 7 lines = **871** characters (**884** characters including section header and newlines; was **643** before Quest 27).
@@ -309,3 +309,25 @@ Copied verbatim from `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/01-q
 ```json
 {"reply":"Quest 10 is stuck because the only repair was partial: variant logo names are still missed, and docs/acme.png still wins as a sure logo.\nI'm sending the team one exact repair for both faults, with tests. Not proven fixed yet.","asks":false,"answers":[],"notes":[{"id":"-q10-1","became":"steer","quest":10,"why":"Both must findings stayed open for 3 rounds after a partial repair; sending an exact repair."}],"quests":[],"fix":{"do":"repair","text":"Fix both open findings in src/logo.ts and deploy/tests/logo.ts on the existing quest branch. Finish both; a partial change to normalizeStem is not enough.\n\n1. Variant names (matchLogoName)\n- Keep exact names (logo, icon, <repo>-logo, with size or -light/-dark suffixes) at rank 1. Lowercase repo in every comparison, including `${repo}-logo`.\n- Then split the stem into whole words on '-', '_', '.' and spaces. If one word is logo, icon, brand or favicon and the remaining words are colour, shape or variant words, return a candidate with rank 2, behind all exact names. Cover at least blue, primary, white, black and amarelo, and single letters such as B.\n- Must match: logo-icon-blue.svg (repository root), assets/logo_primary.svg, assets/logo_white.svg, assets/logo_black.svg, docs/brand/logo_B_amarelo.svg. Must not match on part of a word, such as 'catalogo' or 'iconography'.\n- All of these must appear in the settings list. Trace the caller that builds that list and make sure it does not drop rank 2. If logo-icon-blue.svg is the only picture, choice() must pick it.\n\n2. Pictures named only like the repository (base === repo)\n- Stop returning rank 1 with namedLogo=true. Rank them behind real logo names and mark them as repository-named, so the 4:1 allowance in shapeOf does not apply.\n- They may be sure only when nearly square (long side / short side at most 1.25) AND the README alt text does not contain screenshot, diagram, demo or preview, ignoring case. Otherwise choice() must not pick them: keep the sigil, but still offer the picture in the settings list.\n- choice() must respect rank, not input order.\n- Remove the 'BUG:' comment once fixed.\n\n3. Tests in deploy/tests/logo.ts\nReplace the bare name list with real assertions that call the functions in src/logo.ts:\n- each of the five variant names is a candidate, ranked behind logo.svg, and is in the settings list;\n- a repository whose only picture is a root logo-icon-blue.svg gets that logo;\n- repository acme with docs/acme.png, 1280x720, alt 'Screenshot of Acme': not chosen, sigil kept, still offered;\n- a square acme.png with alt 'Screenshot of Acme': not chosen, still offered;\n- a square acme.png with neutral alt text: chosen;\n- exact names logo.svg and icon.png still work.\n\nDone means: `bun deploy/tests/logo.ts` passes with these assertions, and the summary includes its output.","tier":"party","model":"","after":0,"minutes":0}}
 ```
+
+## Schedule changes in chat (Quest 42)
+
+Added `"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true]` and the Schedules-page-only rule for settling the owner's own threads into `ABILITIES.routines`, while keeping both prompt limits unchanged:
+
+- **Fixed prompt (`prompts.GOD`):** **399** characters (limit: **400**, unchanged).
+- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **695** characters (limit: **700**).
+- **New notes in `deploy/notes.ts`:** `#41` (`schedule-time-en`), `#42` (`schedule-interval-pt`), `#43` (`schedule-off`), `#44` (`schedule-run-now`).
+- **Commands to measure before and after (3 runs each):**
+  - After: `bun deploy/notes.ts --src . --runs 3 --only schedule,repeats,how-to,skill,room-fact`
+  - Before (existing kinds on previous commit): `bun deploy/notes.ts --src "$wt" --runs 3 --only repeats,how-to,skill,room-fact`
+- **Status:** not measured (real model runs were not executed in the write-only task step).
+
+| # | Kind | Note | Before (First) | Before (Later) | After (First) | After (Later) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 11, 12, 30 | repeats | Existing routine notes (`repeat-1`, `repeat-2`, `repeat-fr`) | not measured | not measured | not measured | not measured |
+| 21–23, 31, 37–40 | how-to / skill | Existing folder skill notes (`howto-*`, `skill-*`) | not measured | not measured | not measured | not measured |
+| 26–27 | room fact | Existing room fact notes (`room-fact-1`, `room-fact-2`) | not measured | not measured | not measured | not measured |
+| 41 | schedule | Tidy the memory at 5 in the morning. | — | — | not measured | not measured |
+| 42 | schedule | Limpa as threads a cada 3 horas. | — | — | not measured | not measured |
+| 43 | schedule | Stop learning at night. | — | — | not measured | not measured |
+| 44 | schedule | Clear the threads now. | — | — | not measured | not measured |

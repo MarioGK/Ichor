@@ -386,7 +386,7 @@ export function buildAuditScript(opts: {
 
     // --- (a) Sideways scrolling of page or main containers ---
     const mainSelectors = [
-      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
+      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".sched-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
       ".rail", ".rail-list", ".chat", ".stream", ".qp-scroll",
       ".search-panel", ".search-body", ".share", ".share-list", ".gate"
     ];
@@ -467,7 +467,7 @@ export function buildAuditScript(opts: {
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
 
     const origScrolls = [];
-    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")) {
+    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")) {
       origScrolls.push([sc, sc.scrollTop]);
     }
     const origWinY = window.scrollY;
@@ -522,7 +522,7 @@ export function buildAuditScript(opts: {
     }
 
     // Explicitly scroll the active scroll container to the very bottom and verify the last control against the bottom bar.
-    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")].filter(el => {
+    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")].filter(el => {
       const cs = getComputedStyle(el);
       return cs.display !== "none" && cs.visibility !== "hidden" && el.clientHeight > 0;
     });
@@ -1431,6 +1431,8 @@ export function waitExprForRoute(
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card, .folder-empty"))`
         : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card"))`
+    case "schedules":
+      return `${base} && Boolean(document.querySelector(".sched-page .sched-card"))`
     case "settings-effects":
       return `${base} && Boolean(document.querySelector(".fx-lists"))`
     case "settings":
