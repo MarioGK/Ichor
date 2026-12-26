@@ -52,16 +52,20 @@ function computeOutposts(
       const distance = (gate: Point) => Math.hypot(stop.x - gate.x, stop.y - gate.y)
       const nearest = gates.reduce<typeof gates[number] | undefined>((best, g) =>
         !best || distance(g) < distance(best) ? g : best, undefined)
-      // Approach only the outer edge of a label. Roads never pass through the hub.
+      // Approach just outside the city card edge with a natural curve, never entering a city or hub.
       if (nearest && !linked.has(nearest.id) && layout.citadel.art.y < 0 && nearest.y >= floor) {
         const edge = inset(offset)
-        const x = nearest.x + side * nearest.box.w / 2
-        if (i < 2 && Math.abs(edge - x) < layout.width * .22) {
-          const mid = Math.round((stop.x + edge) / 2)
-          roads.push(`M${stop.x} ${stop.y} C${mid} ${stop.y} ${mid} ${nearest.y} ${edge} ${nearest.y} H${x}`)
+        const gateX = Math.round(nearest.x + side * (nearest.box.w / 2 + 6))
+        if (i < 2 && Math.abs(edge - gateX) < layout.width * .22) {
+          const gateY = Math.round(nearest.box.y + 4)
+          const midX = Math.round((stop.x + gateX) / 2)
+          const bend = Math.min(18, Math.round(Math.abs(stop.y - gateY) * 0.25))
+          const midY = Math.round((stop.y + gateY) / 2 + bend * 0.4)
+          roads.push(`M${stop.x} ${stop.y} C${midX} ${stop.y} ${midX} ${midY} ${gateX} ${gateY}`)
           linked.add(nearest.id)
         } else if (i === 3 && nearest.y > home * .68) {
-          roads.push(lane(stop, { x: nearest.x, y: home }) + `V${nearest.y + nearest.box.h / 2}`)
+          const gateY = Math.round(nearest.box.y + nearest.box.h + 4)
+          roads.push(lane(stop, { x: nearest.x, y: gateY }))
           linked.add(nearest.id)
         }
       }
