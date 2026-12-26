@@ -1,5 +1,5 @@
 /**
- * Everything the engine is tried with, on the split version of the newest main, before it goes live: bun deploy/moves/prove.ts engine [--jobs 5] [--at COMMIT]
+ * Everything the engine is tried with, on the split version of the newest main, before it goes live: bun deploy/moves/prove.ts engine [--jobs 5] [--at COMMIT] [--quick: without the scenarios]
  * In a work tree of its own: the moves, the start, the types, all scenarios. What fails is played once more alone, and on main without the move:
  * only what fails there too was not the move.
  */
@@ -8,6 +8,7 @@ import { join } from "node:path"
 
 const root = join(import.meta.dir, "../.."), args = process.argv.slice(2)
 const flag = (name: string) => { const i = args.indexOf(name); return i < 0 ? undefined : args.splice(i, 2)[1] }
+const quick = args.includes("--quick"); if (quick) args.splice(args.indexOf("--quick"), 1)
 const jobs = flag("--jobs") ?? "5", at = flag("--at") ?? "origin/main", names = args
 if (!names.length) throw new Error("Which moves? For example: bun deploy/moves/prove.ts engine")
 const base = join(process.env.HOME!, "ichor/own"), dir = (mkdirSync(base, { recursive: true }), mkdtempSync(join(base, "prove-"))), began = Date.now()
@@ -38,8 +39,9 @@ try {
   const start = existsSync(own) ? await go(now, [process.execPath, "deploy/starts.ts"]) : { ok: true, text: "" }
   say(`start: ${start.ok ? "yes" : start.text.slice(-400)}`); if (!start.ok) bad++
   const tsc = (cwd: string) => go(cwd, [process.execPath, "node_modules/typescript/bin/tsc", "--noEmit"]).then(r => r.text.split("\n").filter(l => l.includes("error TS")))
-  const [mine, before] = [await tsc(now), await tsc(old)], fresh = mine.filter(l => !before.some(b => b.replace(/.*?: error/, "") === l.replace(/.*?: error/, "")))
+  const [mine, before] = await Promise.all([tsc(now), tsc(old)]), fresh = mine.filter(l => !before.some(b => b.replace(/.*?: error/, "") === l.replace(/.*?: error/, "")))
   say(`types: ${fresh.length ? fresh.slice(0, 5).join("\n") : `nothing new (${before.length} on main)`}`); bad += fresh.length
+  if (quick) { say(bad ? "Not proven." : "It starts and its types are right. The scenarios were not played."); process.exitCode = bad ? 1 : 0; throw "quick" }
   const all = await go(now, [process.execPath, "deploy/trial.ts"], { ICHOR_TRIAL_JOBS: jobs })
   await Bun.write(join(base, "prove-last.txt"), all.text)
   say(`scenarios: ${/^\d+\/\d+ passed.*$/m.exec(all.text)?.[0] ?? all.text.slice(-300)}`)
@@ -49,7 +51,7 @@ try {
     say(`${there.ok ? "THE MOVE BREAKS" : "fails on main too"}: ${name}\n${/^FAIL .*$/m.exec(again.text)?.[0].slice(0, 300) ?? ""}`)
   }
   say(bad ? "Not proven." : "Proven: the split version does all that main does.")
-} finally {
+} catch (e) { if (e !== "quick") throw e } finally {
   for (const n of ["split", "main"]) await go(root, ["git", "worktree", "remove", "--force", join(dir, n)])
   rmSync(dir, { recursive: true, force: true })
 }
