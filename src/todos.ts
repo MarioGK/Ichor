@@ -80,7 +80,7 @@ const OPPOSITE_WORDS: readonly [ReadonlySet<string>, ReadonlySet<string>][] = [
 const HYPHEN_PREFIX_PAIRS: readonly [string, string][] = [["on-", "off-"]]
 const HYPHEN_SUFFIX_PAIRS: readonly [string, string][] = [["-on", "-off"], ["-in", "-out"], ["-up", "-down"]]
 const TOPIC_SKIP = new Set((
-  "a an and are as at be been being but by can could did do does for from had has have he her here him his how if in into is it its just " +
+  "a an and are as at be been being but by can could did do does for from had has have he her here him his how i if in into is it its just " +
   "may me more most my no not of off on only or our out over same she should so some such than that the their them then there these they this " +
   "those to too under up us very was we were what when where which while who why will with would you your " +
   "turn turned turning switch switched switching flip flipped flipping toggle toggled toggling power powered powering set setting " +
@@ -96,7 +96,7 @@ type Polarity = "+" | "-" | "both"
 type ParsedClause = { tokens: string[]; topics: Set<string> }
 
 const todoTokens = (s: string): string[] =>
-  s.toLowerCase().match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? []
+  s.toLowerCase().match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+|:\d+)*/gu) ?? []
 
 function effectiveClauseTokens(tokens: readonly string[]): string[] {
   if (!tokens.includes("from") || !tokens.includes("to")) return [...tokens]
@@ -111,14 +111,14 @@ function effectiveClauseTokens(tokens: readonly string[]): string[] {
 function clauseTopics(tokens: readonly string[]): Set<string> {
   const out = new Set<string>()
   for (const w of tokens) {
-    if (w.length < 2 || TOPIC_SKIP.has(w) || POLARITY_WORDS.has(w)) continue
-    out.add(w.includes("-") ? w : w.slice(0, 6))
+    if (!w || TOPIC_SKIP.has(w) || POLARITY_WORDS.has(w)) continue
+    out.add(w.includes("-") || w.includes(":") ? w : w.slice(0, 6))
   }
   return out
 }
 
 function parseTodoClauses(s: string): ParsedClause[] {
-  return s.split(/[,;\n]+|\s+\/\s+|\b(?:and|but|while|then)\b/iu)
+  return s.split(/[,;\n|—–]+|[.!?]+(?:\s+|$)|\s+[/-]\s+|(?:\s+&\s*|\s*&\s+)|\b(?:and|but|while|then|whereas)\b/iu)
     .map(todoTokens)
     .filter(c => c.length > 0)
     .map(raw => {

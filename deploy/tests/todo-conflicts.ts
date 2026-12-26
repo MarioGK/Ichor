@@ -265,6 +265,10 @@ try {
       ["Turn nightly backups off and alerts on", "Turn nightly backups on and alerts off"],
       ["Turn alerts off and nightly backups on", "Turn nightly backups off and alerts on"],
       ["Turn off-site backups on and off-site alerts off", "Turn off-site backups off and off-site alerts on"],
+      ["Turn on nightly backups. Turn off alerts.", "Turn off nightly backups. Turn on alerts."],
+      ["Turn on backups & turn off alerts", "Turn off backups & turn on alerts"],
+      ["Turn on backups at 8 and turn off backups at 9", "Turn off backups at 8 and turn on backups at 9"],
+      ["Turn on backups at 8:00 and turn off backups at 9:00", "Turn off backups at 8:00 and turn on backups at 9:00"],
       ["Switch backups from off to on", "Switch backups from on to off"],
       ["Enable automatic nightly backups", "Disable automatic nightly backups"],
       ["Scale up nightly workers", "Scale down nightly workers"],
@@ -283,6 +287,10 @@ try {
       ["Turn off-site backups off", "Turn off off-site backups"],
       ["Turn nightly backups on and alerts off", "Turn alerts off and nightly backups on"],
       ["Turn nightly backups on and alerts off", "Turn on nightly backups and turn off alerts"],
+      ["Turn on nightly backups. Turn off alerts.", "Turn off alerts. Turn on nightly backups."],
+      ["Turn on backups & turn off alerts", "Turn backups on and alerts off"],
+      ["Turn on backups at 8 and turn off backups at 9", "Turn off backups at 9 and turn on backups at 8"],
+      ["Turn on backups at 8 and turn off backups at 9", "Turn backups on at 8 & turn backups off at 9"],
       ["Turn on the nightly backups", "Turn nightly backups on"],
       ["Turn off the nightly backups", "Turn nightly backups off"],
       ["Turn off nightly backups on staging", "Turn off nightly backups"],
@@ -424,6 +432,85 @@ try {
     eq(tDualAReordered.id, tDualA.id, "reordered same-meaning dual-polarity todo updates matching record")
     eq(wsTodos(pDual.id).filter(t => t.state === "open").length, 2, "reordered dual-polarity update keeps count at 2")
     eq((store.get("todo", tDualB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite dual-polarity schedule untouched")
+
+    // Sentence-separated (full stop) opposing actions preserve distinct IDs and schedules.
+    const pSent = mkProject("p-sent", "SentWs")
+    const tSentA = todos.setOwnerTodo({
+      project: pSent.id,
+      text: "Turn on nightly backups. Turn off alerts.",
+      when: { at: T0 + 60_000 },
+    }, T0)
+    const tSentB = todos.setOwnerTodo({
+      project: pSent.id,
+      text: "Turn off nightly backups. Turn on alerts.",
+      when: { at: T0 + 120_000 },
+    }, T0 + 1_000)
+    check(tSentB.id !== tSentA.id, "full-stop separated opposing actions must create distinct todo IDs")
+    eq(wsTodos(pSent.id).filter(t => t.state === "open").length, 2, "both full-stop opposing todos remain open")
+    eq(store.get("todo", tSentA.id)?.text, "Turn on nightly backups. Turn off alerts.", "first full-stop todo keeps its text")
+    eq((store.get("todo", tSentA.id)?.when as { at: number } | undefined)?.at, T0 + 60_000, "first full-stop todo keeps its 60000 ms schedule")
+    eq(store.get("todo", tSentB.id)?.text, "Turn off nightly backups. Turn on alerts.", "second full-stop todo keeps its text")
+    eq((store.get("todo", tSentB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "second full-stop todo keeps its 120000 ms schedule")
+    const tSentAReordered = todos.setOwnerTodo({
+      project: pSent.id,
+      text: "Turn off alerts. Turn on nightly backups.",
+      when: { at: T0 + 240_000 },
+    }, T0 + 2_000)
+    eq(tSentAReordered.id, tSentA.id, "reordered full-stop duplicate updates only matching record")
+    eq((store.get("todo", tSentB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite full-stop todo untouched")
+
+    // Ampersand-separated opposing actions preserve distinct IDs and schedules.
+    const pAmp = mkProject("p-amp", "AmpWs")
+    const tAmpA = todos.setOwnerTodo({
+      project: pAmp.id,
+      text: "Turn on backups & turn off alerts",
+      when: { at: T0 + 60_000 },
+    }, T0)
+    const tAmpB = todos.setOwnerTodo({
+      project: pAmp.id,
+      text: "Turn off backups & turn on alerts",
+      when: { at: T0 + 120_000 },
+    }, T0 + 1_000)
+    check(tAmpB.id !== tAmpA.id, "ampersand-separated opposing actions must create distinct todo IDs")
+    eq(wsTodos(pAmp.id).filter(t => t.state === "open").length, 2, "both ampersand opposing todos remain open")
+    eq(store.get("todo", tAmpA.id)?.text, "Turn on backups & turn off alerts", "first ampersand todo keeps its text")
+    eq((store.get("todo", tAmpA.id)?.when as { at: number } | undefined)?.at, T0 + 60_000, "first ampersand todo keeps its 60000 ms schedule")
+    eq(store.get("todo", tAmpB.id)?.text, "Turn off backups & turn on alerts", "second ampersand todo keeps its text")
+    eq((store.get("todo", tAmpB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "second ampersand todo keeps its 120000 ms schedule")
+    const tAmpADup = todos.setOwnerTodo({
+      project: pAmp.id,
+      text: "Turn backups on and alerts off",
+      when: { at: T0 + 240_000 },
+    }, T0 + 2_000)
+    eq(tAmpADup.id, tAmpA.id, "equivalent 'and' form updates matching ampersand record")
+    eq((store.get("todo", tAmpB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite ampersand todo untouched")
+
+    // Reversed actions on the same target at single-digit times preserve distinct IDs and schedules.
+    const pTime = mkProject("p-time", "TimeWs")
+    const tTimeA = todos.setOwnerTodo({
+      project: pTime.id,
+      text: "Turn on backups at 8 and turn off backups at 9",
+      when: { at: T0 + 60_000 },
+    }, T0)
+    const tTimeB = todos.setOwnerTodo({
+      project: pTime.id,
+      text: "Turn off backups at 8 and turn on backups at 9",
+      when: { at: T0 + 120_000 },
+    }, T0 + 1_000)
+    check(tTimeB.id !== tTimeA.id, "reversed actions at 8 and 9 must create distinct todo IDs")
+    eq(wsTodos(pTime.id).filter(t => t.state === "open").length, 2, "both timed opposing todos remain open")
+    eq(store.get("todo", tTimeA.id)?.text, "Turn on backups at 8 and turn off backups at 9", "first timed todo keeps its text")
+    eq((store.get("todo", tTimeA.id)?.when as { at: number } | undefined)?.at, T0 + 60_000, "first timed todo keeps its 60000 ms schedule")
+    eq(store.get("todo", tTimeB.id)?.text, "Turn off backups at 8 and turn on backups at 9", "second timed todo keeps its text")
+    eq((store.get("todo", tTimeB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "second timed todo keeps its 120000 ms schedule")
+    const tTimeAReordered = todos.setOwnerTodo({
+      project: pTime.id,
+      text: "Turn off backups at 9 and turn on backups at 8",
+      when: { at: T0 + 240_000 },
+    }, T0 + 2_000)
+    eq(tTimeAReordered.id, tTimeA.id, "reordered same-time duplicate updates matching timed record")
+    eq(wsTodos(pTime.id).filter(t => t.state === "open").length, 2, "reordered timed duplicate keeps count at 2")
+    eq((store.get("todo", tTimeB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite timed todo untouched")
   })
 
   // --- 6. Successful nonconflicting controls & open limit ---
