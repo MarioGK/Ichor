@@ -43,6 +43,25 @@ function withFiles(tree: string, files: Map<string, string>, mode: (path: string
 }
 /** Nobody sees these commits, and the same input must give the same one. */
 const WHO = { GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_AUTHOR_DATE: "1700000000 +0000", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", GIT_COMMITTER_DATE: "1700000000 +0000" }
+const treeOf = (ref: string) => line(["rev-parse", `${ref}^{tree}`])
+function commitOf(tree: string, message: string, parents: string[] = [], at?: number): string {
+  const time = at ?? (parents.length
+    ? Math.max(1700000000, ...git(["show", "-s", "--format=%ct", ...parents]).out.trim().split("\n").map(Number).filter(Number.isFinite)) + 1
+    : 1700000000)
+  const date = `${time} +0000`
+  return line(["commit-tree", tree, ...parents.flatMap(p => ["-p", p]), "-m", message], {
+    env: { ...WHO, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  })
+}
+const emptyCommit = () => commitOf(line(["mktree"], { input: "" }), "Empty", [], 1700000000)
+
+/** Three-way merge without `--merge-base`: deterministic unreferenced commits share the chosen base as parent. */
+function merge3(base: string, ours: string, theirs: string): Said {
+  const from = commitOf(treeOf(base), "Merge base", [], 1700000000)
+  const left = commitOf(treeOf(ours), "Ours", [from], 1700000001)
+  const right = commitOf(treeOf(theirs), "Theirs", [from], 1700000001)
+  return git(["merge-tree", "--write-tree", "--no-messages", left, right], { ok: [0, 1] })
+}
 
 const doneIn = (commit: string) => git(["ls-tree", "--name-only", commit, "deploy/moves/"]).out.split("\n").map(f => /^deploy\/moves\/([\w-]+)\.done$/.exec(f)?.[1]).filter(n => n !== undefined).sort()
 
@@ -72,17 +91,20 @@ export async function reshape(commit: string, moves: { name: string; move: Move 
 }
 
 /** What both came from. Two that joined each other more than once have several; Git makes one of them, and so do we, in the new shape already. */
-async function origin(a: string, b: string, shaped: (commit: string) => Promise<string>): Promise<string | undefined> {
-  let one: string | undefined, before = ""
-  for (const c of git(["merge-base", "--all", a, b], { ok: [0, 1] }).out.trim().split("\n").filter(Boolean)) {
+async function origin(a: string, b: string, shaped: (commit: string) => Promise<string>, memo = new Map<string, string | undefined>()): Promise<string | undefined> {
+  const key = `${a} ${b}`
+  if (memo.has(key)) return memo.get(key)
+  const bases = [...new Set(git(["merge-base", "--all", a, b], { ok: [0, 1] }).out.trim().split("\n").filter(Boolean))]
+  if (!bases.length) { memo.set(key, undefined); return undefined }
+  let one = await shaped(bases[0]!), seen = bases[0]!
+  for (const c of bases.slice(1)) {
     const next = await shaped(c)
-    if (one) {
-      const below = await shaped(line(["merge-base", before, c]))
-      const tree = git(["merge-tree", "--write-tree", "--no-messages", `--merge-base=${below}`, one, next], { ok: [0, 1] }).out.split("\n")[0]!
-      one = line(["commit-tree", tree, "-m", "What both came from"], { env: WHO })
-    } else one = next
-    before = c
+    const below = await origin(seen, c, shaped, memo) ?? emptyCommit()
+    const tree = merge3(below, one, next).out.trim().split("\n")[0]!
+    one = commitOf(tree, "What both came from", [seen, c])
+    seen = one
   }
+  memo.set(key, one)
   return one
 }
 
@@ -103,7 +125,9 @@ export async function look(ours: string, theirs: string, load: (name: string) =>
     // Where main puts things now, and where the old side's things went.
     for (const [c, now] of known) if (c !== now) split.push(...git(["diff", "--name-only", c, now]).out.split("\n").filter(Boolean))
   }
-  const r = git(["merge-tree", "--write-tree", "--no-messages", ...(from ? [`--merge-base=${from}`] : []), sides[0]!, sides[1]!], { ok: [0, 1] })
+  const r = from
+    ? merge3(from, sides[0]!, sides[1]!)
+    : git(["merge-tree", "--write-tree", "--no-messages", sides[0]!, sides[1]!], { ok: [0, 1] })
   const [tree, ...rest] = r.out.trim().split("\n"), stages = rest.filter(Boolean)
   if (from) return settle(tree!, stages, [from, ...sides] as [string, string, string], split)
   return { clean: r.code === 0, tree: tree!, stages, files: [...new Set(stages.map(pathOf))] }
@@ -136,6 +160,15 @@ export const beside = async (name: string): Promise<Move> => (await import(join(
 if (import.meta.main) {
   const args = process.argv.slice(2)
   try {
+    if (args[0] === "--undo-range") {
+      const [main, from, tip] = args.slice(1).map(ref => line(["rev-parse", `${ref}^{commit}`])) as [string, string, string]
+      // Only carry a change across later splits. Never erase a split made by the quest itself.
+      const had = doneIn(from), after = doneIn(tip)
+      if (had.join() !== after.join()) throw new Error("The quest itself changed the file layout.")
+      const moves = await Promise.all(doneIn(main).filter(name => !had.includes(name)).map(async name => ({ name, move: await beside(name) })))
+      console.log(await reshape(from, moves), await reshape(tip, moves))
+      process.exit(0)
+    }
     if (args[0] === "--look") {
       const r = await look(line(["rev-parse", `${args[1]}^{commit}`]), line(["rev-parse", `${args[2]}^{commit}`]), beside)
       console.log([r.tree, ...r.files.map(f => `CONFLICT in ${f}`)].join("\n"))

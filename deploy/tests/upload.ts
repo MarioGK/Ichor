@@ -21,7 +21,7 @@ import type { Me } from "../../src/auth.ts"
 import { MAX_OPEN, MAX_OPEN_BYTES, MOST as LIMIT_MOST, OPEN_TTL_MS, PART } from "../../src/limits.ts"
 import { MOST as MEDIA_MOST, read as readMedia, serve, TooBig, upload as oldUpload } from "../../src/media.ts"
 import { parts, sweep } from "../../src/parts.ts"
-import { all, home, newId, save } from "../../src/store.ts"
+import { all, home, newId, save, savePeople } from "../../src/store.ts"
 import { findChromium, serveModule, withPage } from "../page-kit.ts"
 
 const REPO = resolve(import.meta.dir, "..", "..")
@@ -317,7 +317,7 @@ const upDir = join(home, "media", "up")
   await parts(req(`/media/up/${key}`, "DELETE"), guest1)
 
   // Restore guest1 membership for later tests
-  save("project", { ...memberProj, members: [guest1.id] })
+  savePeople(memberProj.id, [guest1.id], [])
 }
 
 // 2h. Unfinished upload limits (count and announced bytes) + 1-day sweep
@@ -357,7 +357,7 @@ const upDir = join(home, "media", "up")
 // 2i. Rate limits: file brake counts once per file (guest can do 1 file with >10 parts, 11th file trips 429)
 {
   const brakeGuest: Me = { id: "brake-g", owner: false, session: "s-brake" }
-  save("project", { ...memberProj, members: [guest1.id, brakeGuest.id] })
+  savePeople(memberProj.id, [guest1.id, brakeGuest.id], [])
   const data = makePngBytes(12_000, 99)
   const b = await parts(req(`/media/up?name=manyparts.png&size=${data.byteLength}&type=image/png&project=${memberProj.id}`, "POST"), brakeGuest)
   need(b.status === 200, "brakeGuest begin failed")
@@ -965,7 +965,7 @@ try {
       )
       need(!kickedRes.ok && kickedRes.error.retry === false && /no longer belong to this workspace/i.test(kickedRes.error.message), `kicked member mismatch: ${JSON.stringify(kickedRes)}`)
       need(all("media").length === beforeGuestDocs, "kicked member must not store a file")
-      save("project", { ...memberProj, members: [guest1.id] })
+      savePeople(memberProj.id, [guest1.id], [])
 
       // Unreadable phone file
       resetFaults()

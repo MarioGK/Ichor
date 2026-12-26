@@ -3,8 +3,6 @@
  * Uses @pierre/diffs lazily through ./diff-lazy.tsx for all diff lines, word marks, syntax colours,
  * virtualization, and context expansion; draws the surrounding file list, folding, search, preferences,
  * and before/after image views in Ichor's style.
- *
- * Styles live in src/web/changes.css (linked from index.html like src/web/history.css).
  */
 import {
   useCallback,
@@ -24,6 +22,7 @@ import type {
   ChangesSummary,
   ChangesViews,
 } from "../changes.ts"
+import changesCss from "./changes.css" with { type: "text" }
 import { formatChangeWhere } from "../cite.ts"
 import * as diffSelection from "./game/cite-diff.ts"
 import {
@@ -39,6 +38,7 @@ import {
   type RectBox,
 } from "./cite.tsx"
 import { ChangeCount, DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
+import { reducedMotion } from "./effects/prefs.ts"
 import { Icon, type IconName } from "./icons.tsx"
 
 registerDiffSelection(diffSelection)
@@ -529,11 +529,6 @@ function savePrefs(prefs: ChangesPrefs) {
   } catch {}
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined") return false
-  return !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-}
-
 function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
   let cur: HTMLElement | null = el?.parentElement ?? null
   while (cur && cur !== document.documentElement && cur !== document.body) {
@@ -935,7 +930,7 @@ export function ChangesView({
     const raf = requestAnimationFrame(() => {
       const el = fileElMapRef.current.get(p)
       if (el) {
-        el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
       }
     })
     return () => cancelAnimationFrame(raf)
@@ -1366,7 +1361,7 @@ export function ChangesView({
       if (el) {
         const rect = el.getBoundingClientRect()
         if (rect.bottom < 0 || rect.top > window.innerHeight) {
-          el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+          el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
         }
       }
     })
@@ -1439,7 +1434,7 @@ export function ChangesView({
     requestAnimationFrame(() => {
       const el = fileElMapRef.current.get(file.path)
       if (el) {
-        el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
       }
     })
   }, [onPlace, view, fetchFilePart, isWideTree])
@@ -1691,7 +1686,7 @@ export function ChangesView({
           if (el) {
             const rect = el.getBoundingClientRect()
             if (rect.bottom < 0 || rect.top > window.innerHeight) {
-              el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+              el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
             }
           }
         })
@@ -1699,7 +1694,7 @@ export function ChangesView({
         setGoneCite(req.cite)
         requestAnimationFrame(() => {
           const el = rootRef.current
-          if (el) el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+          if (el) el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
         })
       }
 
@@ -1845,6 +1840,7 @@ export function ChangesView({
 
   return (
     <div ref={rootRef} className="chg" data-wide={isWideTree || undefined}>
+      <style>{changesCss}</style>
       {/* Live region for copy & search announcements */}
       <span className="sr-only" aria-live="polite">
         {copiedPath ? `Copied ${copiedPath}` : ""}

@@ -1,5 +1,4 @@
-/* Changes view: picker, uncommitted notice, file tree, folded cards, before/after pictures, and search.
- * Built from Ichor's colour tokens in style.css (light & dark). Linked from index.html like history.css. */
+/* Changes view: picker, uncommitted notice, file tree, folded cards, before/after pictures, and search. */
 
 .chg {
   display: grid;
@@ -33,25 +32,6 @@
   flex: none;
   fill: currentColor;
   stroke: none;
-}
-
-/* --- Inline +12 -3 count --- */
-
-.chg-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  font: 600 12.5px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-.chg-add {
-  color: var(--done);
-}
-
-.chg-del {
-  color: var(--bright);
 }
 
 /* --- Header, picker & uncommitted banner --- */

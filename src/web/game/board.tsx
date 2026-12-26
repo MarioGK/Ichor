@@ -1406,17 +1406,18 @@ export const QuestCardView = memo(function QuestCardView({
   useEffect(() => {
     if (chosen) {
       if (expandable) setExpanded(true)
-      // Go live is in the card below the steps: show the card. Not drawn yet: the effect below does it.
+      // The picture and Details can make the card taller than the panel.
+      // Start at the answers so the decision stays together above the bar.
       const card = rowRef.current?.querySelector('[data-golive-card="true"]')
       if (!card) showGoLive.current = true
-      ;(card ?? rowRef.current)?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+      ;(card ?? rowRef.current)?.scrollIntoView({ block: card ? "start" : "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
     }
   }, [chosen, expandable])
 
   useEffect(() => {
-    if (!showGoLive.current) return
+    if (!expanded || !showGoLive.current) return
     showGoLive.current = false
-    rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+    rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
   }, [expanded])
 
   const liveNames = useLimitNames(q, canAct && !providedNames)

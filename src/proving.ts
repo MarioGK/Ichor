@@ -1,5 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { agentWorkshop } from "./agent-workshop.ts"
+import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { keep, read } from "./media.ts"
 import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
 import {
@@ -22,7 +24,11 @@ export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, 
 export { classifyBeforeOutputFailure, failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
-const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
+const perServer = (id: string) => {
+  if (typeof timing.slots === "number" && Number.isFinite(timing.slots) && timing.slots >= 1) return Math.floor(timing.slots)
+  const s = get("server", id), cores = s?.load?.cores ?? 0
+  return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12))
+}
 const OUT_MAX = 8_000
 /** A command that ran longer than this is tried again side by side with others. */
 const SLOW_MS = 45_000
@@ -38,6 +44,8 @@ export const timing = {
   pruneHours: 2,
   /** How often it looks whether a workshop is free, and for how long. */
   shopMs: 500, shopWaitMs: 20 * 60_000,
+  /** Test-only override for commands allowed side by side on one server. */
+  slots: undefined as number | undefined,
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex")
@@ -75,9 +83,8 @@ function repoId(projectId: string): string {
   return projectId.replace(/[^A-Za-z0-9._-]/g, "_") || "project"
 }
 
-// The commands of the one job on a server: several side by side, or one when it runs alone.
-type SlotEntry = { alone: boolean; run: () => void }
-type ServerSlot = { active: number; exclusive: boolean; queue: SlotEntry[] }
+// The commands running side by side on a server, bounded by perServer(id).
+type ServerSlot = { active: number; queue: (() => void)[] }
 const serverSlots = new Map<string, ServerSlot>()
 
 /** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
@@ -92,7 +99,7 @@ function lookForRoom() {
     let waits = false
     for (const [id, slot] of serverSlots) {
       const head = slot.queue[0]
-      if (head && !head.alone && !slot.exclusive && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head.run() }
+      if (head && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head() }
       queued.set(id, slot.queue.length)
       if (slot.queue.length) waits = true
     }
@@ -101,45 +108,32 @@ function lookForRoom() {
 }
 
 function drainServerSlot(serverId: string, slot: ServerSlot) {
-  while (slot.queue.length > 0 && !slot.exclusive) {
-    const head = slot.queue[0]!
-    if (head.alone) {
-      if (slot.active > 0) break
-      slot.queue.shift()
-      slot.exclusive = true
-      slot.active = 1
-      head.run()
-      break
-    }
-    if (slot.active >= perServer(serverId)) break
-    slot.queue.shift()
+  while (slot.queue.length > 0 && slot.active < perServer(serverId)) {
+    const head = slot.queue.shift()!
     slot.active++
-    head.run()
+    head()
   }
-  if (slot.active === 0 && !slot.exclusive && slot.queue.length === 0) {
+  if (slot.active === 0 && slot.queue.length === 0) {
     serverSlots.delete(serverId)
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false, free = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free = false): Promise<T> {
   if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
-    slot = { active: 0, exclusive: false, queue: [] }
+    slot = { active: 0, queue: [] }
     serverSlots.set(serverId, slot)
   }
-  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < perServer(serverId))
-  if (canStartNow) {
+  if (slot.queue.length === 0 && slot.active < perServer(serverId)) {
     slot.active++
-    if (alone) slot.exclusive = true
   } else {
-    await new Promise<void>(resolve => { slot!.queue.push({ alone, run: resolve }); lookForRoom() })
+    await new Promise<void>(resolve => { slot!.queue.push(resolve); lookForRoom() })
   }
   try {
     return await fn()
   } finally {
     slot.active--
-    if (alone) slot.exclusive = false
     drainServerSlot(serverId, slot)
   }
 }
@@ -156,6 +150,7 @@ type RunSpec = {
   cmd: string
   limitSec: number
   expectedExit?: number
+  bounded?: boolean
 }
 
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
@@ -164,7 +159,7 @@ function findCachedRun(
   spec: Pick<RunSpec, "role" | "key" | "tree" | "fileManifest" | "expectedExit">,
 ): { run: ProofRun; from: string } | undefined {
   const usable = (r: ProofRun | undefined): r is ProofRun =>
-    !!r && r.key === spec.key && canReuseCachedRun(r, {
+    !!r && r.key === spec.key && (spec.role === "before" || r.code === (spec.expectedExit ?? 0)) && canReuseCachedRun(r, {
       role: spec.role,
       tree: spec.tree,
       files: spec.fileManifest,
@@ -187,7 +182,7 @@ function findCachedRun(
   }
 }
 
-type RunResult = { run: ProofRun } | { wait: string; cause?: WaitCause } | { bad: string }
+type RunResult = { run: ProofRun; failure?: string } | { wait: string; cause?: WaitCause } | { bad: string }
 const inflight = new Map<string, Promise<RunResult>>()
 
 // --- Output sanitization, secret hiding and middle cut ---
@@ -352,7 +347,7 @@ fi
 printf '@prep-ok\\n'`
 
 /** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
-const RUN_SCRIPT = `set -e
+const RUN_SCRIPT = (agent: boolean) => `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
@@ -395,7 +390,9 @@ if [ -z "\${AGAIN:-}" ]; then
       [ -s "$f" ] && grep -qx '@prov 3' "$f" 2>/dev/null || return 1
       printf %s "$f"; return 0
     fi
-    for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done
+    f="$root/done/$KEY.e\${EXPECT:-0}"
+    if [ -s "$f" ]; then printf %s "$f"; return 0; fi
+    if [ -n "\${BOUNDED:-}" ] && [ -s "$root/done/$KEY.$LIMIT" ]; then printf %s "$root/done/$KEY.$LIMIT"; return 0; fi
     return 1
   }
   if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
@@ -541,12 +538,12 @@ set_if() { [ -n "\${!1:-}" ] || [ ! -e "$2" ] || keep+=("$1=$2"); }
 set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.config/mise"; set_if MISE_CACHE_DIR "$real/.cache/mise"; set_if MISE_STATE_DIR "$real/.local/state/mise"
 set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
 set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
-set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"
+${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"'}
 t0=$(date +%s%3N)
 set +e
 (
   cd "$wt"
-  own env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" "\${keep[@]}" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
+  own env ${agent ? "-i" : ""} CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" "\${keep[@]}" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null ${agent ? ">>" : ">"}"$out" 2>&1
 )
 trc=$?
 set -e
@@ -570,6 +567,7 @@ elif [ -z "$got" ]; then
   code="$trc"
 fi
 
+${agent ? agentFinish : ""}
 sz=$(wc -c < "$out" | tr -d '[:space:]')
 cap=${SERVER_CAP}
 answer() {
@@ -617,6 +615,7 @@ else
 fi
 printf '@proof-done\\n'
 }
+${agent ? "answer; exit 0" : ""}
 # What was cut off says nothing for one that gives it longer. But it is kept for now runs: tests that were cut off at four minutes began again after each release
 # of Ichor and never came to an end (quests 38 and 57, 26 December 2026). Inconclusive before runs are never cached on disk.
 inconclusive=0
@@ -636,11 +635,15 @@ if [ "\${ROLE:-now}" = before ] && [ "$inconclusive" -eq 0 ] && [ "$code" != "0"
 fi
 if [ "\${ROLE:-now}" = before ] && [ "$inconclusive" -eq 1 ]; then
   answer
-else
-  to="$root/done/$KEY"; [ "$late" -eq 0 ] || to="$to.$LIMIT"
+elif [ "$late" -eq 0 ] || [ -n "\${BOUNDED:-}" ]; then
+  to="$root/done/$KEY.e$code"
+  [ "$ROLE" != before ] || to="$root/done/$KEY"
+  [ "$late" -eq 0 ] || to="$root/done/$KEY.$LIMIT"
   answer > "$to.new"
   mv "$to.new" "$to"
   cat "$to"
+else
+  answer
 fi`
 
 type PrepInfo = {
@@ -768,9 +771,8 @@ async function executeRun(
   p: Project,
   spec: RunSpec,
   job: string,
-  alone = false,
   /** What was found out before does not count. */
-  anew = alone,
+  anew = false,
   /** Another job works on that server, and this one neither waits for it nor ends it. */
   beside = false,
 ): Promise<RunResult> {
@@ -783,6 +785,8 @@ async function executeRun(
       CMD: spec.cmd,
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
+      EXPECT: String(spec.expectedExit ?? 0),
+      ...(spec.bounded ? { BOUNDED: "1" } : {}),
       // Several jobs may run on a rented machine at once, so there none waits for another.
       JOB: server.rented || beside ? "light" : job,
       // Its cores are all for tests, so the whole check may use every one of them.
@@ -792,7 +796,9 @@ async function executeRun(
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
-    const r = await run(server, RUN_SCRIPT, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    const probe = agentProof(p, spec.cmd)
+    const r = await run(server, RUN_SCRIPT(!!probe), env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    if (probe && (!r.ok || /^@agent-unavailable$/m.test(r.out) || !/^@proof-done$/m.test(r.out))) return agentWait
     if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."
@@ -854,7 +860,7 @@ async function executeRun(
     const rawAll = allMatch ? decodeB64(allMatch[1]!) : undefined
     const rawHead = allMatch ? undefined : decodeB64(/^@head (.*)$/m.exec(r.out)?.[1] ?? "")
     const rawTail = allMatch ? undefined : decodeB64(/^@tail (.*)$/m.exec(r.out)?.[1] ?? "")
-    const outputText = rawAll !== undefined
+    let outputText = rawAll !== undefined
       ? sanitizeOutput({ all: rawAll })
       : sanitizeOutput({
           head: rawHead,
@@ -867,6 +873,12 @@ async function executeRun(
         ?? (/^@trial-timeout 1$/m.test(r.out) ? "Trial timed out waiting for a condition." : undefined))
       : undefined
 
+    const evidence = probe ? decodeB64(/^@agent (.*)$/m.exec(r.out)?.[1] ?? "") : ""
+    const unavailable = probe && code === 0 && providerWait(probe, evidence)
+    if (unavailable) return unavailable
+    const failure = !probe || late ? undefined
+      : code !== 0 ? `Agent proof exited with ${code}, expected 0.` : agentFailure(probe, evidence)
+    if (probe) outputText = cutMiddle([outputText, sanitizeOutput({ all: evidence }), failure].filter(Boolean).join("\n"), undefined)
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
     const header = [
       `$ ${hiddenCmd}`,
@@ -904,8 +916,8 @@ async function executeRun(
       last: outputError || lastNonEmptyLine(outputText),
       ...(outId ? { out: outId } : {}),
     }
-    return { run: proofRun }
-  }, alone && !beside, job === "light")
+    return { run: proofRun, failure }
+  }, job === "light")
 }
 
 function runOrReuse(
@@ -914,6 +926,7 @@ function runOrReuse(
   spec: RunSpec,
   job: string,
 ): Promise<RunResult> {
+  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true)
   const cached = findCachedRun(p.id, spec)
   if (cached) {
     return Promise.resolve({
@@ -1020,9 +1033,15 @@ export async function prove(
 
   const baseOf = (i: number) => { const b = x.bases ? x.bases[i] : x.base; return wants[i]!.run && wants[i]!.before && validRef(b) ? b : undefined }
   const qn = x.quest ? get("quest", x.quest)?.n : undefined
-  const shop = x.on ? { server: x.on, leave: () => {} } : x.light ? lightShop(p) : await shopFor(p, qn ? `Quest ${qn}` : "proof")
+  const probes = wants.map(w => agentProof(p, w.run))
+  const onlyAgents = wants.every((w, i) => !w.run?.trim() || probes[i])
+  const label = qn ? `Quest ${qn}` : "proof"
+  const shop = onlyAgents ? await agentWorkshop(p, label, x.on)
+    : x.on ? { server: x.on, leave: () => {} }
+    : x.light ? lightShop(p) : await shopFor(p, label)
   if ("wait" in shop) return shop
   const server = shop.server
+  let extra: Shop | undefined
   // `on` and `light` together: that server is chosen already, and it waits for nobody there.
   const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
   try {
@@ -1048,7 +1067,20 @@ export async function prove(
     const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
     const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
     const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], scanTrials)
-    if ("wait" in prep) return prep
+    if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
+
+    // A mixed batch keeps its ordinary workshop. Acquire at most one other
+    // reservation, and only if the live check actually reaches its turn.
+    const prepareAgent = async () => {
+      const selected = await agentWorkshop(p, label, server)
+      if ("wait" in selected) return selected
+      if (selected.server.id === server.id) return { server }
+      extra = selected
+      const ready = await prepRepo(selected.server, p, x.commit, bases, [...uniqueFiles], scanTrials)
+      if ("wait" in ready) return ready.cause === "room" ? agentWait : ready
+      return { server: selected.server }
+    }
+    let agent: ReturnType<typeof prepareAgent> | undefined
 
     const live: Proof[] = wants.map((w, i) => ({
       id: idOf(i),
@@ -1071,6 +1103,11 @@ export async function prove(
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
     const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
+    const assess = (what: Prove, now: ProofRun, before?: ProofRun) =>
+      !nowFailed(what, now) && tooLong(what, before)
+        ? { state: "none" as const, why: "Not proven: the workshop stopped the check on the code from before." }
+        : verdict(what, now, before)
     const long = (i: number, what: Prove, now: ProofRun, before?: ProofRun): EntryResult => {
       const mins = Math.max(1, Math.round(x.most! / 60)), proof: Proof = { id: idOf(i), ...taskN, what, state: "none", now, ...(before && { before }), why: `Not proven: it takes longer than ${mins} ${mins === 1 ? "minute" : "minutes"}, and that holds up no quest.` }
       publish(i, proof)
@@ -1114,6 +1151,9 @@ export async function prove(
           return { proof }
         }
 
+        const probe = probes[i]
+        const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
+        if ("wait" in target) return target
         const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
         const nowSpec: RunSpec = {
           role: "now",
@@ -1127,6 +1167,7 @@ export async function prove(
           cmd,
           limitSec: lim,
           expectedExit,
+          bounded: x.most !== undefined && x.most <= limitSeconds(w),
         }
 
         if (w.before) {
@@ -1208,8 +1249,8 @@ export async function prove(
           }
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(server, p, nowSpec, job),
-            runOrReuse(server, p, beforeSpec, job),
+            runOrReuse(target.server, p, nowSpec, job),
+            runOrReuse(target.server, p, beforeSpec, job),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -1224,8 +1265,8 @@ export async function prove(
             return { proof }
           }
 
-          if (tooLong(w, nowRes.run)) return long(i, resolvedWhat, nowRes.run, beforeRes.run)
-          const v = verdict(resolvedWhat, nowRes.run, beforeRes.run)
+          if (!probe && tooLong(w, nowRes.run)) return long(i, resolvedWhat, nowRes.run, beforeRes.run)
+          const v = nowRes.failure ? { state: "bad" as const, why: nowRes.failure } : assess(resolvedWhat, nowRes.run, beforeRes.run)
           const proof: Proof = {
             id,
             ...taskN,
@@ -1235,14 +1276,14 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
+          if (!probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
             return { proof, retry: { index: i, id, what: resolvedWhat, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
           return { proof }
         }
 
-        const nowRes = await runOrReuse(server, p, nowSpec, job)
+        const nowRes = await runOrReuse(target.server, p, nowSpec, job)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -1250,8 +1291,8 @@ export async function prove(
           return { proof }
         }
 
-        if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run)
-        const v = verdict(what, nowRes.run)
+        if (!probe && tooLong(w, nowRes.run)) return long(i, what, nowRes.run)
+        const v = nowRes.failure ? { state: "bad" as const, why: nowRes.failure } : verdict(what, nowRes.run)
         const proof: Proof = {
           id,
           ...taskN,
@@ -1260,7 +1301,7 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
-        if (nowFailed(what, nowRes.run) && !nowRes.run.error) {
+        if (!probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
           return { proof, retry: { index: i, id, what, spec: nowSpec } }
         }
         publish(i, proof)
@@ -1281,17 +1322,19 @@ export async function prove(
       .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
       .filter((r): r is RetrySpec => !!r)
 
-    // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
+    // A failing proof gets one more fresh try without locking other work off the server.
     // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
     // again there at once. What fails twice counts only when an own server says the same.
     const slow = (r: RetrySpec) => (proofs[r.index]?.now?.ms ?? 0) > SLOW_MS
     // From the image it has the same tools as our servers. So the same words twice are a fault of the work, and no own server has to say it
     // again: on 26 December most of what failed waited minutes for that, and the machine stood idle. What was only too slow is still asked.
     const alike = !!server.rented?.from && server.rented.from !== "agent37-base"
+    // An own server can confirm rented-machine failures unless the caller asked to stay on this machine or no own server is available.
+    const canConfirmOwn = !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
-    const long_ = server.rented && !x.stay && !alike ? retries.filter(slow) : []
+    const long_ = canConfirmOwn && !alike ? retries.filter(slow) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
-    const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) => {
+    const onMain = (at: Server, tree: string, r: RetrySpec, beside: boolean) => {
       const mainSha = prep.baseShas.get(main!) ?? main!
       return executeRun(at, p, {
         ...r.spec,
@@ -1303,7 +1346,7 @@ export async function prove(
         newCommit: mainSha,
         files: [],
         fileManifest: [],
-      }, job, alone, false, beside)
+      }, job, false, beside)
     }
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */
     const alsoOnMain = async (r: RetrySpec, run_: ProofRun, there: Promise<RunResult>) => {
@@ -1313,11 +1356,11 @@ export async function prove(
       publish(r.index, proofs[r.index]!)
       return true
     }
-    if (server.rented && retries.length > long_.length) {
+    if (canConfirmOwn && retries.length > long_.length) {
       const tree = main && prep.baseTrees.get(main)
       const tried = await Promise.all(retries.filter(r => !long_.includes(r)).map(async r => {
-        const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false, false) : undefined
-        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, false, true) }
+        const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false) : undefined
+        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true) }
       }))
       const sure = new Set<RetrySpec>()
       for (const { r, first, there, x: res } of tried) {
@@ -1325,15 +1368,16 @@ export async function prove(
         if (nowFailed(r.what, res.run)) {
           if (!alike || !first || res.run.late || !await sameFault(first, res.run) || await slowly(res.run)) continue
           sure.add(r)
-          if (asksMain(r, tree) && await alsoOnMain(r, res.run, there ?? onMain(server, tree!, r, false, false))) continue
+          if (asksMain(r, tree) && await alsoOnMain(r, res.run, there ?? onMain(server, tree!, r, false))) continue
         }
-        const v = verdict(r.what, res.run, r.before)
+        const v = assess(r.what, res.run, r.before)
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
         publish(r.index, proofs[r.index]!)
       }
       retries = [...tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r), ...long_]
     }
-    const judged = retries.length > 0 && !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
+    if (retries.length) {
+    const judged = canConfirmOwn
     // An own server may be busy for long. Until it has an answer the place here is free for other tests.
     const finish = async (): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
     const again = judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
@@ -1346,9 +1390,9 @@ export async function prove(
       if ("wait" in ready) return ready
       mainTree = main && ready.baseTrees.get(main)
     }
-    const once = async (r: RetrySpec, alone: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
-      const asks = asksMain(r, mainTree), early = asks && !alone ? onMain(second, mainTree!, r, false, !!again) : undefined
-      const retryRes = await executeRun(second, p, r.spec, job, alone, true, !!again)
+    const once = async (r: RetrySpec, earlyMain: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
+      const asks = asksMain(r, mainTree), early = asks && earlyMain ? onMain(second, mainTree!, r, !!again) : undefined
+      const retryRes = await executeRun(second, p, r.spec, job, true, !!again)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -1364,8 +1408,8 @@ export async function prove(
         return
       }
       if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; return }
-      if (asks && nowFailed(r.what, retryRes.run) && await alsoOnMain(r, retryRes.run, early ?? onMain(second, mainTree!, r, alone, !!again))) return
-      const v = verdict(r.what, retryRes.run, r.before)
+      if (asks && nowFailed(r.what, retryRes.run) && await alsoOnMain(r, retryRes.run, early ?? onMain(second, mainTree!, r, !!again))) return
+      const v = assess(r.what, retryRes.run, r.before)
       const proof: Proof = {
         id: r.id,
         ...taskN,
@@ -1378,20 +1422,22 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
-    // Alone and one after the other, so that load is never the reason. What takes minutes runs side by side, and at the same time on main.
+    // Ordinary retries run fresh one after the other without taking the whole server. What takes minutes runs side by side, and at the same time on main.
     const many = retries.filter(slow), few = retries.filter(r => !many.includes(r))
-    for (const r of few) { const w = await once(r, true); if (w) return w }
-    for (const w of await Promise.all(many.map(r => once(r, false)))) if (w) return w
+    for (const r of few) { const w = await once(r, false); if (w) return w }
+    for (const w of await Promise.all(many.map(r => once(r, true)))) if (w) return w
     } finally { again?.leave() }
     }
     const held = judged ? await elsewhere(server.id, finish) : await finish()
     if (held) return held
+    }
     if (part.some(i => proofs[i]!.state === "bad")) break
     }
 
     return { proofs }
   } finally {
-    shop.leave()
+    extra?.leave()
+    if (!onlyAgents || server.id !== x.on?.id) shop.leave()
   }
 }
 
@@ -1452,15 +1498,38 @@ export function readProve(raw: unknown, max = PROOF_MAX): Prove[] {
   return out
 }
 
+// Only omit whole, literal arguments of a plain search. Keep separators inside quotes inert.
+function withoutSearchLiterals(cmd: string): string {
+  if (/[\\`]|\$\(/.test(cmd) || cmd.replace(/['"]/g, "").includes("--pre")) return cmd
+  const search = /^[ \t]*(?:[ef]?grep|rg|git[ \t]+grep)[ \t]/
+  let plain = search.test(cmd)
+  let uncertain = false
+  const checked = cmd.replace(/'[^']*'|"[^"]*"|&&|\|\||[;|\n]|['"&#<>]/g, (part: string, at: number) => {
+    if (/^(?:&&|\|\||[;|\n])$/.test(part)) {
+      plain = search.test(cmd.slice(at + part.length))
+    } else if (part.length < 2) {
+      uncertain = true
+    } else if (plain && !part.includes("$") && /[ \t]/.test(cmd.charAt(at - 1))
+      && /^(?:[ \t;|\n]|&&|$)/.test(cmd.slice(at + part.length))) {
+      return "''"
+    }
+    return part
+  })
+  // Keep the original checks if another argument could affect HOME, even inside quotes.
+  return uncertain || /\b(?:HOME|env|unset)\b/.test(checked) ? cmd : checked
+}
+
 /** True when a shell command assigns, appends to, unsets, or clears HOME (which breaks mise shims such as bun). */
 export function changesHome(cmd: string): boolean {
   if (!cmd) return false
+  const raw = withoutSearchLiterals(cmd)
+  const plain = raw.replace(/'([^\s'";|&()`\n]*)'|"([^\s'";|&()`\n$]*)"/g, "$1$2")
   // HOME=... or HOME+=... (excluding == comparisons and variables ending in HOME like ICHOR_HOME=)
-  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(cmd)) return true
+  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(raw) || /(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(plain)) return true
   // unset ... HOME
-  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:-[a-zA-Z]+\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
-  // env [opts] -u HOME / --unset=HOME / --unset HOME / -i / --ignore-environment
-  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+\S+|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:(?:-[a-zA-Z]+|--)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(plain)) return true
+  // env [opts] -u HOME / --unset=HOME / --unset HOME / - / -i / --ignore-environment / attached -S / --split-string=
+  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+(?:'[^']*'|"[^"]*"|\S+)|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|(?:-S|--split-string=)(?:HOME(?:\+=|=(?!=))\S*|-|-[a-zA-Z]*i|--ignore-environment|-u\s*HOME|--unset(?:=|\s+)HOME)|-|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(plain)) return true
   return false
 }
 

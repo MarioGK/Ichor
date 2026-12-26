@@ -33,7 +33,7 @@
   outline-offset: 2px;
 }
 
-/* --- TaskRule (one line inside or above a list of task facts) --- */
+/* --- TaskRule (recorded reasons and owner action) --- */
 
 .teach-why {
   margin: 0;
@@ -51,27 +51,21 @@
 }
 
 .teach-why-change {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
   color: var(--text);
   font-weight: 600;
   text-decoration: underline;
   text-decoration-color: var(--blood);
   text-underline-offset: 3px;
-  white-space: nowrap;
 }
 
 .teach-why-change:hover {
   color: var(--silver-bright);
   text-decoration-color: var(--bright);
-}
-
-@media (max-width: 759px), (pointer: coarse) {
-  .teach-why-change {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 4px;
-    vertical-align: baseline;
-  }
 }
 
 /* --- TeachTry (growing wish input, sample taps, dictation, live answer) --- */
@@ -183,6 +177,10 @@
 .teach-try-bar > .dictation {
   flex: 1 1 200px;
   min-width: 0;
+}
+
+.teach-try-bar .voice-auto {
+  min-height: 44px;
 }
 
 .teach-try-bar .dictation :is(.voice-btn, .voice-cancel, .voice-meter, .voice-live, .voice-undo, .voice-status, .voice-offer, .voice-toggle) {

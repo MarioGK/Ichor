@@ -1,5 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { onRented } from "./rent-models.ts"
+import { rentedName } from "./rent-models.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
@@ -56,6 +56,9 @@ export const titles = {
   judge: (q: Quest) => title(`[Q${q.n}][ANGEL R${q.round}]`, q.title),
 }
 
+/** How T3 Code says that it knows a project already, which is what we want. The words changed with 0.1.19: that stopped 17 quests on 26 December 2026. */
+export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
+
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
 export async function ready(s: Server, p: Project) {
   const key = `${s.id} ${p.id}`
@@ -66,7 +69,9 @@ export async function ready(s: Server, p: Project) {
     [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
-    [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in *ProjectAlreadyExists*) ;; *) printf '%s\\n' "$out" | head -3 >&2; exit 1 ;; esac`
+    [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in ${THERE}) ;;
+      # Whatever the words are: a project whose threads T3 Code can list is there.
+      *) "$T3" thread list --project "$d" --json >/dev/null 2>&1 || { printf '%s\\n' "$out" | head -3 >&2; exit 1; } ;; esac`
   for (let n = 1; ; n++) {
     const r = await cli(s, script, { ID: p.id, URL: p.url, NAME: p.name, KNOWN: known.has(key) ? "1" : "" }, "", 180_000)
     if (r.ok) return void known.add(key)
@@ -230,22 +235,564 @@ async function started(s: Server, p: Project, name: string, branch: string, skip
   return null
 }
 
+export type SoundAttachment = {
+  /** Absolute path already on the target server (from bring()). */
+  path: string
+  name: string
+  mimeType: string
+  sizeBytes: number
+}
+
+export type SoundSendOptions = {
+  attachments: SoundAttachment[]
+  /** Words-only message to send via the old CLI route if sound upload/send fails and we confirmed nothing arrived. */
+  fallbackMessage?: string
+  /** Lazy fallback builder (e.g. can wait for late words before falling back). */
+  buildFallback?: () => Promise<string>
+  /** Called if sound upload/send failed and fell back to words on the CLI route. */
+  onFallback?: (why: string) => void
+}
+
+const SAFE_MIME_RE = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i
+
+/**
+ * Runs on the target server in ONE MCP session:
+ * - Issues a short-lived token (orchestration:read + orchestration:operate) kept in bash memory only.
+ * - Opens an MCP session (JSON or SSE), finds projectId when launching in a workspace.
+ * - For each file: calls t3_attachment_prepare_upload, POSTs exact bytes with `curl --data-binary "@path"` (no second copy over ssh).
+ * - Calls t3_thread_send_attachments or t3_thread_launch with clientRequestId.
+ * - Always revokes the session token and deletes temporary files on exit.
+ * Never prints words, recordings, or tokens.
+ */
+const MCP_SOUND_SCRIPT = `set -u
+umask 077
+sid=""
+tok=""
+esc_tok=""
+tmp=""
+cleanup() {
+  if [ -n "$tmp" ]; then
+    rm -rf "$tmp" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$sid" ]; then
+    "$T3" auth session revoke "$sid" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+tmp=$(mktemp -d) || { echo "@err tmp"; exit 1; }
+cat > "$tmp/req.json"
+
+rt=""
+rt_kind=""
+for cand in "\${ICHOR_RT:-}" bun node "$HOME/.bun/bin/bun" "$HOME/.local/share/mise/shims/bun" "$HOME/.local/share/mise/shims/node"; do
+  [ -n "$cand" ] || continue
+  if "$cand" -e 'process.exit(0)' >/dev/null 2>&1; then rt="$cand"; rt_kind="js"; break; fi
+done
+if [ -z "$rt" ]; then
+  for cand in python3 python; do
+    if "$cand" -c 'import json, sys' >/dev/null 2>&1; then rt="$cand"; rt_kind="py"; break; fi
+  done
+fi
+[ -n "$rt" ] || { echo "@err nort"; exit 1; }
+
+out=$("$T3" auth session issue --scope orchestration:read --scope orchestration:operate --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
+re_sid='"sessionId"[[:space:]]*:[[:space:]]*"([^"]+)"'
+re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
+[[ "$out" =~ $re_sid ]] && sid="\${BASH_REMATCH[1]}"
+[[ "$out" =~ $re_tok ]] && tok="\${BASH_REMATCH[1]}"
+unset out
+[ -n "$tok" ] || { echo "@err auth"; exit 1; }
+
+mcp_out=$("$T3" mcp url --json 2>/dev/null) || { echo "@err url"; exit 1; }
+re_url='"url"[[:space:]]*:[[:space:]]*"([^"]+)"'
+url=""
+[[ "$mcp_out" =~ $re_url ]] && url="\${BASH_REMATCH[1]}"
+unset mcp_out
+[ -n "$url" ] || { echo "@err url"; exit 1; }
+
+if [ "$rt_kind" = "js" ]; then
+  origin=$(ICHOR_URL="$url" "$rt" -e 'console.log(new URL(process.env.ICHOR_URL).origin)' 2>/dev/null) || { echo "@err url"; exit 1; }
+else
+  origin=$("$rt" -c 'import sys, urllib.parse as u; p = u.urlparse(sys.argv[1]); print("%s://%s" % (p.scheme, p.netloc))' "$url" 2>/dev/null) || { echo "@err url"; exit 1; }
+fi
+[ -n "$origin" ] || { echo "@err url"; exit 1; }
+
+bs='\\'
+dq='"'
+esc_tok=\${tok//"$bs"/"$bs$bs"}
+esc_tok=\${esc_tok//"$dq"/"$bs$dq"}
+unset tok
+
+if [ "$rt_kind" = "js" ]; then
+cat > "$tmp/helper.cjs" <<'JS'
+const fs = require("fs");
+const path = require("path");
+
+function parseMcp(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return null;
+  try {
+    const o = JSON.parse(t);
+    if (o && typeof o === "object" && !Array.isArray(o)) return o;
+  } catch {}
+  let found = null;
+  for (const block of t.replace(/\\r\\n/g, "\\n").split("\\n\\n")) {
+    const lines = block.split("\\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).replace(/^ /, ""));
+    if (!lines.length) continue;
+    try {
+      const o = JSON.parse(lines.join("\\n"));
+      if (o && typeof o === "object" && !Array.isArray(o)) {
+        if ("result" in o || !found) found = o;
+      }
+    } catch {}
+  }
+  return found;
+}
+
+function toolResult(raw) {
+  const rpc = parseMcp(raw);
+  if (!rpc || typeof rpc !== "object") return [null, "bad_rpc"];
+  if (rpc.error != null) {
+    const msg = typeof rpc.error === "object" ? rpc.error.message : String(rpc.error);
+    return [null, String(msg || "rpc_error").slice(0, 200)];
+  }
+  const res = rpc.result;
+  if (!res || typeof res !== "object") return [null, "no_result"];
+  if (res.isError === true) {
+    let txt = "";
+    for (const item of Array.isArray(res.content) ? res.content : []) {
+      if (item && typeof item === "object" && typeof item.text === "string") txt += item.text + " ";
+    }
+    return [null, (txt.trim() || "tool_error").slice(0, 200)];
+  }
+  if (Array.isArray(res.content)) {
+    for (const item of res.content) {
+      if (item && typeof item === "object" && typeof item.text === "string") {
+        try {
+          const parsed = JSON.parse(item.text);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return [parsed, null];
+        } catch {}
+      }
+    }
+  }
+  return [res, null];
+}
+
+const [cmd, tmp, a3, a4, a5] = process.argv.slice(2);
+const readJson = f => JSON.parse(fs.readFileSync(path.join(tmp, f), "utf8"));
+const writeJson = (f, v) => fs.writeFileSync(path.join(tmp, f), JSON.stringify(v));
+const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
+
+if (cmd === "meta") {
+  const req = readJson("req.json");
+  console.log(req.mode || "");
+  console.log(req.scratch ? "1" : "0");
+  console.log((req.attachments || []).length);
+  process.exit(0);
+}
+if (cmd === "proj_req") {
+  const cursor = Number(a3) || 0;
+  writeJson("body.json", { jsonrpc: "2.0", id: 10 + cursor, method: "tools/call", params: { name: "t3_project_list", arguments: { limit: 50, ...(cursor > 0 ? { cursor } : {}) } } });
+  process.exit(0);
+}
+if (cmd === "proj_parse") {
+  const rawTarget = a3, target = real(a3);
+  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) { console.log("ERR"); process.exit(0); }
+  for (const p of Array.isArray(data.projects) ? data.projects : []) {
+    if (!p || typeof p !== "object") continue;
+    const wr = p.workspaceRoot || p.path || p.cwd || "";
+    if (wr === rawTarget || (wr && real(wr) === target)) {
+      const pid = p.id || p.projectId || "";
+      if (pid) { console.log("FOUND " + pid); process.exit(0); }
+    }
+  }
+  const nc = data.nextCursor;
+  console.log(typeof nc === "number" && nc > 0 ? "NEXT " + nc : "NONE");
+  process.exit(0);
+}
+if (cmd === "prep_req") {
+  const idx = Number(a3);
+  const req = readJson("req.json");
+  const att = req.attachments[idx];
+  const fpath = att.path;
+  if (!fs.existsSync(fpath) || !fs.statSync(fpath).isFile()) { console.log("MISSING"); process.exit(2); }
+  const size = fs.statSync(fpath).size;
+  if (size <= 0) { console.log("EMPTY"); process.exit(2); }
+  writeJson("body.json", { jsonrpc: "2.0", id: 100 + idx, method: "tools/call", params: { name: "t3_attachment_prepare_upload", arguments: { upload: { type: "file", name: att.name, mimeType: att.mimeType, sizeBytes: size } } } });
+  console.log(fpath);
+  console.log(att.mimeType);
+  console.log(size);
+  process.exit(0);
+}
+if (cmd === "prep_parse") {
+  const idx = Number(a3), orig = a4, size = Number(a5);
+  const req = readJson("req.json");
+  const att = req.attachments[idx];
+  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) process.exit(1);
+  const aid = data.attachmentId || data.id;
+  let up = data.uploadUrl || "";
+  if (!up && data.relativeUrl) up = orig.replace(/\\/+$/, "") + "/" + String(data.relativeUrl).replace(/^\\/+/, "");
+  if (!aid || !up) process.exit(1);
+  const pf = path.join(tmp, "prepared.json");
+  const cur = fs.existsSync(pf) ? JSON.parse(fs.readFileSync(pf, "utf8")) : [];
+  cur.push({ type: "file", id: String(aid), name: att.name, mimeType: att.mimeType, sizeBytes: size });
+  fs.writeFileSync(pf, JSON.stringify(cur));
+  console.log(up);
+  process.exit(0);
+}
+if (cmd === "final_req") {
+  const projectId = a3;
+  const req = readJson("req.json");
+  const prepared = readJson("prepared.json");
+  const mode = req.mode;
+  let tool, args;
+  if (mode === "send") {
+    tool = "t3_thread_send_attachments";
+    args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
+  } else {
+    tool = "t3_thread_launch";
+    args = { title: req.title, message: req.message, attachments: prepared, modelSelection: req.modelSelection, clientRequestId: req.clientRequestId };
+    if (req.scratch) args.scratch = true;
+    else {
+      args.projectId = projectId;
+      if (req.workspaceStrategy) args.workspaceStrategy = req.workspaceStrategy;
+    }
+  }
+  writeJson("body.json", { jsonrpc: "2.0", id: 500, method: "tools/call", params: { name: tool, arguments: args } });
+  process.exit(0);
+}
+if (cmd === "final_parse") {
+  const req = readJson("req.json");
+  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) { console.log("ERR " + (err || "failed")); process.exit(1); }
+  if (req.mode === "launch") {
+    const th = data.thread && typeof data.thread === "object" ? data.thread : {};
+    const tid = data.threadId || th.threadId || th.id || data.id || "";
+    const link = data.link || th.link || "";
+    if (!tid) { console.log("ERR no_thread_id"); process.exit(1); }
+    console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
+  } else {
+    console.log(JSON.stringify({ ok: true }));
+  }
+  process.exit(0);
+}
+JS
+helper() { "$rt" "$tmp/helper.cjs" "$@"; }
+else
+cat > "$tmp/helper.py" <<'PY'
+import json, os, sys
+
+def parse_mcp(raw):
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    found = None
+    for block in raw.replace("\\r\\n", "\\n").split("\\n\\n"):
+        lines = [l[5:].lstrip(" ") for l in block.split("\\n") if l.startswith("data:")]
+        if not lines:
+            continue
+        try:
+            obj = json.loads("\\n".join(lines))
+            if isinstance(obj, dict):
+                if "result" in obj or found is None:
+                    found = obj
+        except Exception:
+            pass
+    return found
+
+def tool_result(raw):
+    rpc = parse_mcp(raw)
+    if not isinstance(rpc, dict):
+        return None, "bad_rpc"
+    if "error" in rpc and rpc["error"] is not None:
+        err = rpc["error"]
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        return None, str(msg or "rpc_error")[:200]
+    res = rpc.get("result")
+    if not isinstance(res, dict):
+        return None, "no_result"
+    if res.get("isError") is True:
+        txt = ""
+        for item in res.get("content") or []:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                txt += item["text"] + " "
+        return None, (txt.strip() or "tool_error")[:200]
+    content = res.get("content")
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                try:
+                    parsed = json.loads(item["text"])
+                    if isinstance(parsed, dict):
+                        return parsed, None
+                except Exception:
+                    pass
+    return res, None
+
+cmd = sys.argv[1]
+tmp = sys.argv[2]
+
+if cmd == "meta":
+    req = json.load(open(os.path.join(tmp, "req.json")))
+    print(req.get("mode", ""))
+    print("1" if req.get("scratch") else "0")
+    print(len(req.get("attachments") or []))
+    sys.exit(0)
+
+if cmd == "proj_req":
+    cursor = int(sys.argv[3])
+    body = {"jsonrpc": "2.0", "id": 10 + cursor, "method": "tools/call", "params": {"name": "t3_project_list", "arguments": {"limit": 50, **({"cursor": cursor} if cursor > 0 else {})}}}
+    json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
+    sys.exit(0)
+
+if cmd == "proj_parse":
+    target = os.path.realpath(sys.argv[3])
+    raw_target = sys.argv[3]
+    data, err = tool_result(open(os.path.join(tmp, "res.out")).read())
+    if err or not isinstance(data, dict):
+        print("ERR")
+        sys.exit(0)
+    for p in data.get("projects") or []:
+        if not isinstance(p, dict):
+            continue
+        wr = p.get("workspaceRoot") or p.get("path") or p.get("cwd") or ""
+        if wr == raw_target or (wr and os.path.realpath(wr) == target):
+            pid = p.get("id") or p.get("projectId") or ""
+            if pid:
+                print("FOUND " + str(pid))
+                sys.exit(0)
+    nc = data.get("nextCursor")
+    if isinstance(nc, int) and nc > 0:
+        print("NEXT " + str(nc))
+    else:
+        print("NONE")
+    sys.exit(0)
+
+if cmd == "prep_req":
+    idx = int(sys.argv[3])
+    req = json.load(open(os.path.join(tmp, "req.json")))
+    att = req["attachments"][idx]
+    path = att["path"]
+    if not os.path.isfile(path):
+        print("MISSING")
+        sys.exit(2)
+    size = os.path.getsize(path)
+    if size <= 0:
+        print("EMPTY")
+        sys.exit(2)
+    body = {"jsonrpc": "2.0", "id": 100 + idx, "method": "tools/call", "params": {"name": "t3_attachment_prepare_upload", "arguments": {"upload": {"type": "file", "name": att["name"], "mimeType": att["mimeType"], "sizeBytes": size}}}}
+    json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
+    print(path)
+    print(att["mimeType"])
+    print(size)
+    sys.exit(0)
+
+if cmd == "prep_parse":
+    idx = int(sys.argv[3])
+    origin = sys.argv[4]
+    size = int(sys.argv[5])
+    req = json.load(open(os.path.join(tmp, "req.json")))
+    att = req["attachments"][idx]
+    data, err = tool_result(open(os.path.join(tmp, "res.out")).read())
+    if err or not isinstance(data, dict):
+        sys.exit(1)
+    aid = data.get("attachmentId") or data.get("id")
+    up = data.get("uploadUrl") or ""
+    if not up:
+        rel = data.get("relativeUrl") or ""
+        if rel:
+            up = origin.rstrip("/") + "/" + rel.lstrip("/")
+    if not aid or not up:
+        sys.exit(1)
+    pf = os.path.join(tmp, "prepared.json")
+    cur = json.load(open(pf)) if os.path.exists(pf) else []
+    cur.append({"type": "file", "id": str(aid), "name": att["name"], "mimeType": att["mimeType"], "sizeBytes": size})
+    json.dump(cur, open(pf, "w"))
+    print(up)
+    sys.exit(0)
+
+if cmd == "final_req":
+    project_id = sys.argv[3]
+    req = json.load(open(os.path.join(tmp, "req.json")))
+    prepared = json.load(open(os.path.join(tmp, "prepared.json")))
+    mode = req["mode"]
+    if mode == "send":
+        args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
+        tool = "t3_thread_send_attachments"
+    else:
+        args = {"title": req["title"], "message": req["message"], "attachments": prepared, "modelSelection": req["modelSelection"], "clientRequestId": req["clientRequestId"]}
+        if req.get("scratch"):
+            args["scratch"] = True
+        else:
+            args["projectId"] = project_id
+            if req.get("workspaceStrategy"):
+                args["workspaceStrategy"] = req["workspaceStrategy"]
+        tool = "t3_thread_launch"
+    body = {"jsonrpc": "2.0", "id": 500, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+    json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
+    sys.exit(0)
+
+if cmd == "final_parse":
+    req = json.load(open(os.path.join(tmp, "req.json")))
+    data, err = tool_result(open(os.path.join(tmp, "res.out")).read())
+    if err or not isinstance(data, dict):
+        print("ERR " + str(err or "failed"))
+        sys.exit(1)
+    if req["mode"] == "launch":
+        th = data.get("thread") if isinstance(data.get("thread"), dict) else {}
+        tid = data.get("threadId") or th.get("threadId") or th.get("id") or data.get("id") or ""
+        link = data.get("link") or th.get("link") or ""
+        if not tid:
+            print("ERR no_thread_id")
+            sys.exit(1)
+        print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
+    else:
+        print(json.dumps({"ok": True}))
+    sys.exit(0)
+PY
+helper() { "$rt" "$tmp/helper.py" "$@"; }
+fi
+
+mcp_sid=""
+mcp_post() {
+  local body_file="$1"
+  local code=""
+  if [ -n "$mcp_sid" ]; then
+    code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
+  else
+    code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\n' "$esc_tok" | curl -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
+  fi
+  printf '%s' "$code" > "$tmp/res.code"
+  case "$code" in
+    2*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+printf '%s' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ichor","version":"1"}}}' > "$tmp/body.json"
+if ! mcp_post "$tmp/body.json"; then
+  code=$(cat "$tmp/res.code" 2>/dev/null || echo "")
+  case "$code" in 401|403) echo "@err auth" ;; *) echo "@err init" ;; esac
+  exit 1
+fi
+mcp_sid=$(awk 'tolower($0) ~ /^mcp-session-id:/{sub(/^[^:]*:[ \\t]*/,""); sub(/\\r$/,""); print; exit}' "$tmp/res.hdr")
+
+printf '%s' '{"jsonrpc":"2.0","method":"notifications/initialized"}' > "$tmp/body.json"
+mcp_post "$tmp/body.json" >/dev/null 2>&1 || true
+
+{ IFS= read -r mode; IFS= read -r scratch; IFS= read -r att_count; } < <(helper meta "$tmp")
+mode="\${mode:-}"
+scratch="\${scratch:-0}"
+att_count="\${att_count:-0}"
+
+project_id=""
+if [ "$mode" = "launch" ] && [ "$scratch" != "1" ]; then
+  d="$HOME/ichor/projects/$ID"
+  cursor=0
+  page=0
+  while [ "$page" -lt 20 ]; do
+    helper proj_req "$tmp" "$cursor" || { echo "@err noproject"; exit 1; }
+    mcp_post "$tmp/body.json" || { echo "@err noproject"; exit 1; }
+    pr=$(helper proj_parse "$tmp" "$d")
+    case "$pr" in
+      "FOUND "*) project_id="\${pr#FOUND }"; break ;;
+      "NEXT "*) cursor="\${pr#NEXT }" ;;
+      *) break ;;
+    esac
+    page=$((page + 1))
+  done
+  [ -n "$project_id" ] || { echo "@err noproject"; exit 1; }
+fi
+
+i=0
+while [ "$i" -lt "$att_count" ]; do
+  helper prep_req "$tmp" "$i" > "$tmp/ainfo" || { echo "@err missing"; exit 1; }
+  { IFS= read -r up_path; IFS= read -r up_mime; IFS= read -r up_size; } < "$tmp/ainfo"
+  up_path="\${up_path:-}"
+  up_mime="\${up_mime:-}"
+  up_size="\${up_size:-0}"
+  [ -n "$up_path" ] && [ -f "$up_path" ] || { echo "@err missing"; exit 1; }
+  mcp_post "$tmp/body.json" || { echo "@err prepare"; exit 1; }
+  up_url=$(helper prep_parse "$tmp" "$i" "$origin" "$up_size") || { echo "@err prepare"; exit 1; }
+  up_code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: %s"\\nheader = "Expect:"\\n' "$esc_tok" "$up_mime" | curl -sS -m 120 -K - -o "$tmp/up.out" -w '%{http_code}' -X POST --data-binary "@$up_path" "$up_url") || { echo "@err upload"; exit 1; }
+  case "$up_code" in
+    2*) ;;
+    *) echo "@err upload $up_code"; exit 1 ;;
+  esac
+  i=$((i + 1))
+done
+
+helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+if ! mcp_post "$tmp/body.json"; then
+  echo "@err $mode"
+  exit 1
+fi
+final_out=$(helper final_parse "$tmp") || { echo "@err $mode"; exit 1; }
+printf '@ichor-mcp-ok %s\\n' "$final_out"
+`
+
+type McpSoundResult =
+  | { ok: true; threadId?: string; link?: string }
+  | { ok: false; err: string; preSend: boolean; noProject?: boolean }
+
+function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[] {
+  return atts.map(a => ({
+    path: a.path,
+    name: a.name.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200) || "audio",
+    mimeType: SAFE_MIME_RE.test(a.mimeType.split(";")[0]!.trim()) ? a.mimeType.split(";")[0]!.trim() : "audio/wav",
+    sizeBytes: a.sizeBytes,
+  }))
+}
+
+async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
+  const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
+  const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
+  const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
+  if (r.ok && okLine) {
+    try {
+      const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
+      if (parsed?.ok) return { ok: true, threadId: parsed.threadId, link: parsed.link }
+    } catch {}
+  }
+  const errLine = r.out.match(/^@err ([^\n]+)$/m)?.[1]?.trim()
+  const errTag = errLine?.split(/\s+/)[0] ?? ""
+  const preSend = ["tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload"].includes(errTag)
+  return {
+    ok: false,
+    err: errLine ? `sound ${errLine}` : short(r),
+    preSend,
+    noProject: errTag === "noproject",
+  }
+}
+
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
-export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
+export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
-    const there = s.rented || s.proxied ? onRented(x.model) ?? x.model : x.model
+    const rented = s.rented || s.proxied ? rentedName(x.model) : undefined
+    const there = rented?.model ?? x.model
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
     const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
     const req = splitModel(x.model)
-    const effectiveModel = level ? `${req.key}:${level}` : req.key
+    // An effort that the name there carries is no option, and still the one that ran.
+    const effort = rented?.effort ?? level
+    const effectiveModel = effort ? `${req.key}:${effort}` : req.key
     const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: effectiveModel, branch, started: Date.now() })
     let replaceOld: Listed | undefined
 
@@ -266,7 +813,15 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         if (configured) {
           const run = made(old.threadId, old.link)
           const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
-          await send(run, fresh ? x.message : x.message + OLD_COPY, s)
+          const suffix = fresh ? "" : OLD_COPY
+          const soundOpt = x.sound?.attachments.length
+            ? {
+                ...x.sound,
+                ...(x.sound.fallbackMessage !== undefined && { fallbackMessage: x.sound.fallbackMessage + suffix }),
+                ...(x.sound.buildFallback && { buildFallback: async () => (await x.sound!.buildFallback!()) + suffix }),
+              }
+            : undefined
+          await send(run, x.message + suffix, s, soundOpt)
           const d = await show(s, old.threadId)
           return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
         }
@@ -294,26 +849,78 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       return run
     }
 
+    const cliStart = async (msg: string): Promise<Run | { err: string; retryable: boolean; noProject: boolean }> => {
+      fits(msg)
+      const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
+        { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, msg, 120_000)
+      const id = read(r.out)?.threadId
+      if (typeof id === "string") {
+        const d = await show(s, id)
+        return finish(made(id, "thread" in d ? d.thread.link : ""))
+      }
+      return { err: short(r), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+    }
+
+    const hasSound = !!x.sound?.attachments.length
+    let fallback: string | undefined
+    const clientRequestId = hasSound ? `ichor-start-${crypto.randomUUID()}` : ""
+    const modelSelection: Record<string, unknown> = {
+      instanceId: m.provider,
+      model: m.name,
+      ...(level ? { options: { [opt.id]: level } } : {}),
+    }
+
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
-        const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
-          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, message, 120_000)
-        const id = read(r.out)?.threadId
-        if (typeof id === "string") {
-          const d = await show(s, id)
-          return finish(made(id, "thread" in d ? d.thread.link : ""))
-        }
-        why = short(r)
-        // The project was removed from T3 Code meanwhile: it is added again.
-        if (/no t3 code project/i.test(said(r))) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
-        else if (!passing.test(said(r))) {
-          const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
-          if (after) return finish(made(after.thread, after.link))
-          break
+        if (!hasSound || fallback !== undefined) {
+          const res = await cliStart(fallback ?? message)
+          if ("thread" in res) return res
+          why = res.err
+          if (res.noProject) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
+          else if (!res.retryable) {
+            const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+            if (after) return finish(made(after.thread, after.link))
+            break
+          }
+        } else {
+          const res = await runMcpSound(s, { ID: p.id }, {
+            mode: "launch",
+            scratch: false,
+            title: x.title,
+            message,
+            clientRequestId,
+            modelSelection,
+            workspaceStrategy: { type: "worktree", baseRef: x.base, branch: x.branch, startFromOrigin: false },
+            attachments: sanitizeAttachments(x.sound!.attachments),
+          }, 180_000)
+          if (res.ok && res.threadId) {
+            const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
+            return finish(made(res.threadId, link))
+          }
+          why = res.ok ? "sound launch returned no thread" : res.err
+          if (!res.ok && res.noProject) {
+            known.delete(`${s.id} ${p.id}`)
+            await ready(s, p)
+          } else {
+            // Confirm the message did NOT arrive before ever falling back to words.
+            const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+            if (after) return finish(made(after.thread, after.link))
+            if (after === null) {
+              const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
+              x.sound!.onFallback?.("Could not send sound; sent words instead")
+              // The fallback builder also updates the delivery record. A transient
+              // CLI failure must retry that same message, never switch back to sound.
+              fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              const cliRes = await cliStart(fallback)
+              if ("thread" in cliRes) return cliRes
+              why = cliRes.err
+              if (!cliRes.retryable) break
+            }
+          }
         }
       }
       if (n < 3) await Bun.sleep(n * 5_000)
@@ -322,17 +929,41 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   } finally { free(); begun() }
 }
 
+/** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
+export async function startScratch(s: Server, x: { title: string; message: string; model: string; attachments: SoundAttachment[] }): Promise<Run> {
+  fits(x.message)
+  const m = model(x.model)
+  const opt = optionFor(s.id, x.model)
+  const level = pickLevel(m.effort, opt.levels)
+  const modelSelection: Record<string, unknown> = {
+    instanceId: m.provider,
+    model: m.name,
+    ...(level ? { options: { [opt.id]: level } } : {}),
+  }
+  const res = await runMcpSound(s, {}, {
+    mode: "launch",
+    scratch: true,
+    title: x.title,
+    message: x.message,
+    clientRequestId: `ichor-hear-${crypto.randomUUID()}`,
+    modelSelection,
+    attachments: sanitizeAttachments(x.attachments),
+  }, 180_000)
+  if (!res.ok || !res.threadId) throw new Error(`The server ${s.id} started nothing: ${res.ok ? "no thread id" : res.err}`)
+  const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
+  return { server: s.id, thread: res.threadId, link, model: x.model, started: Date.now() }
+}
+
 const at = (r: Pick<Run, "server">) => {
   const s = all("server").find(s => s.id === r.server)
   if (!s) throw new Error(`The server ${r.server} is gone.`)
   return s
 }
 
-/** Gives a thread its next message. A busy thread gets it as its next turn. */
-export async function send(r: Run, text: string, s = at(r)) {
-  text = tellShape(text)
+/** Gives a thread its next message via the CLI route. */
+async function sendCli(r: Run, text: string, s: Server, initialBefore?: number) {
   fits(text)
-  let before: number | undefined, why = "The server does not answer."
+  let before = initialBefore, why = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
@@ -343,6 +974,50 @@ export async function send(r: Run, text: string, s = at(r)) {
       if (x.ok) return hear.unsure(r)
       why = short(x)
       if (!passing.test(said(x))) break
+    } else {
+      why = short(d)
+      if (!passing.test(said(d))) break
+    }
+    if (n < 3) await Bun.sleep(n * 3_000)
+  }
+  throw new Error(`The server ${r.server} did not take the message: ${why}`)
+}
+
+/** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
+export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOptions) {
+  const plain = text
+  text = tellShape(text)
+  if (!sound?.attachments.length) return sendCli(r, text, s)
+  fits(text)
+  const clientRequestId = `ichor-send-${crypto.randomUUID()}`
+  let before: number | undefined
+  let why = "The server does not answer."
+  for (let n = 1; n <= 3; n++) {
+    const d = await show(s, r.thread)
+    if ("thread" in d) {
+      if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
+      before ??= d.thread.runCount ?? 0
+      const res = await runMcpSound(s, {}, {
+        mode: "send",
+        threadId: r.thread,
+        message: text,
+        clientRequestId,
+        attachments: sanitizeAttachments(sound.attachments),
+      }, 180_000)
+      if (res.ok) return hear.unsure(r)
+      why = res.err
+      // Before falling back, confirm the message did NOT arrive on T3.
+      const check = await show(s, r.thread)
+      if ("thread" in check) {
+        if ((check.thread.runCount ?? 0) > before) return hear.unsure(r)
+        // Confirmed not arrived: fall back to sending words via the old CLI route.
+        const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
+        sound.onFallback?.("Could not send sound; sent words instead")
+        return sendCli(r, fb, s, before)
+      }
+      // Cannot confirm whether the message arrived; retry checking rather than sending twice.
+      why = short(check)
+      if (!passing.test(said(check))) break
     } else {
       why = short(d)
       if (!passing.test(said(d))) break

@@ -28,6 +28,8 @@ import {
 } from "./phone-weight.ts"
 import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
+import { auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
+import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { findWebKit } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
@@ -77,10 +79,12 @@ export type PhoneRunOptions = {
 }
 
 export type PhoneRunResult = {
+  serverChecks: ServerCheck[]
   faults: PhoneFault[]
   sheetPath?: string
   sheetBytes?: number
   sheetTiles?: string[]
+  sheetLayout?: SheetLayout
   chromiumRan: boolean
   webkitRan: boolean
   webkitNote: string
@@ -123,6 +127,7 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      ...(opts.seeded.kind === "much" && { ICHOR_CGROUP: betaCgroup(opts.ichorHome) }),
       // No test asks the real quota page.
       QUOTA_URL: "http://127.0.0.1:9",
       // Deliberately leave ICHOR_ORIGIN empty so ours() validates against Host header.
@@ -795,9 +800,10 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
-  setViewport(width: number, height: number, theme: "dark" | "light", safeArea?: boolean): Promise<void>
+  setViewport(width: number, height: number, theme: "dark" | "light", safeArea?: boolean, mobile?: boolean): Promise<void>
   navigate(url: string): Promise<void>
   eval<T = any>(expression: string): Promise<T>
   waitFor(expr: string, label: string, ms?: number): Promise<void>
@@ -946,9 +952,9 @@ export class ChromiumBrowser {
       async clearCookies() {
         await cdp("Network.clearBrowserCookies")
       },
-      async setViewport(width, height, theme, safeArea = false) {
-        await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true })
-        await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+      async setViewport(width, height, theme, safeArea = false, mobile = true) {
+        await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile })
+        await cdp("Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: 5 })
         await cdp("Emulation.setEmulatedMedia", {
           features: [
             { name: "prefers-color-scheme", value: theme },
@@ -1133,9 +1139,18 @@ export class WebKitBrowser {
       const found = eglCandidates.find(p => existsSync(p))
       if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
     }
+    // Nix puts playbin and wavparse outside GStreamer's core plugin directory.
+    if (webkitBin.startsWith("/nix/store/") && !env.GST_PLUGIN_PATH_1_0 && !env.GST_PLUGIN_PATH) {
+      const plugins = readdirSync("/nix/store")
+        .filter(name => /-gst-plugins-(base|good)-[\d.]+$/.test(name))
+        .map(name => join("/nix/store", name, "lib/gstreamer-1.0"))
+        .filter(dir => existsSync(dir))
+      if (plugins.length) env.GST_PLUGIN_PATH_1_0 = plugins.join(":")
+    }
     const proc = spawn(webkitBin, ["--inspector-pipe", "--headless", "--no-startup-window"], {
       detached: true,
-      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+      // Only the inspector pipes are read. Media diagnostics must never block WebKit.
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
       env,
     })
     const exited = new Promise<void>(resolve => {
@@ -1193,7 +1208,7 @@ export class WebKitBrowser {
       const outerId = this.nextId++
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout`))
-      }, 15_000)
+      }, method === "Runtime.evaluate" ? 30_000 : 15_000)
       this.pending.set(id, {
         targetId,
         ok: v => { clearTimeout(timer); ok(v) },
@@ -1218,7 +1233,9 @@ export class WebKitBrowser {
         return await this.sendToTargetId<T>(pageProxyId, targetId, method, params)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
-        if (attempt === 0 && (msg.includes("replaced") || msg.includes("destroyed") || msg.includes("timeout"))) {
+        // A slow evaluation may already have clicked Play or reloaded the page.
+        const retryTimeout = method !== "Runtime.evaluate" && msg.includes("timeout")
+        if (attempt === 0 && (msg.includes("replaced") || msg.includes("destroyed") || retryTimeout)) {
           await Bun.sleep(100)
           continue
         }
@@ -1247,6 +1264,8 @@ export class WebKitBrowser {
     const evalFn = async <T = any>(expression: string): Promise<T> => {
       const r = await this.sendTarget<any>(pageProxyId, "Runtime.evaluate", {
         expression,
+        // WebKit requires user activation for the play() inside a simulated tap.
+        emulateUserGesture: expression.includes(".click()"),
         returnByValue: true,
         doNotPauseOnExceptionsAndMuteConsole: false,
       })
@@ -1257,6 +1276,7 @@ export class WebKitBrowser {
     const self = this
     return {
       engine: "webkit",
+      desktopPage: () => self.newPage(),
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {
@@ -1276,15 +1296,15 @@ export class WebKitBrowser {
       async clearCookies() {
         await self.send("Playwright.deleteAllCookies", { browserContextId })
       },
-      async setViewport(width, height, theme) {
+      async setViewport(width, height, theme, _safeArea, mobile = true) {
         self.pagePrefs.set(pageProxyId, { width, height, theme })
         await self.send("Emulation.setDeviceMetricsOverride", {
           width,
           height,
-          fixedLayout: true,
+          fixedLayout: mobile,
           deviceScaleFactor: 1,
         }, { pageProxyId })
-        await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: true })
+        await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: mobile })
         await self.sendTarget(pageProxyId, "Page.overrideUserPreference", {
           name: "PrefersColorScheme",
           value: theme === "light" ? "Light" : "Dark",
@@ -1557,19 +1577,15 @@ export async function auditPage(
 
 // --- Proof sheet composer ---
 
-type SheetPanel = { label: string; png: Buffer }
+type SheetPanel = { label: string; png: Buffer; viewport?: { width: number; height: number } }
 
-async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string, shown = "owner &amp; member, dark &amp; light"): Promise<number> {
+async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string, shown = "owner &amp; member, dark &amp; light") {
   const cols = Math.min(8, panels.length)
-  const tileW = 210
-  const tileH = 358
+  const focused = !!panels[0]?.viewport
   const gap = 12
   const pad = 20
-  const headH = 42
-  const labelH = 22
-  const rows = Math.ceil(panels.length / cols)
-  const totalW = pad * 2 + cols * tileW + (cols - 1) * gap
-  const totalH = pad * 2 + headH + rows * (tileH + labelH) + (rows - 1) * gap
+  const widths = Array.from({ length: cols }, (_, i) => panels[i]!.viewport?.width ?? 210)
+  const totalW = pad * 2 + widths.reduce((sum, w) => sum + w, 0) + (cols - 1) * gap
 
   const imgPaths: { label: string; href: string }[] = []
   for (let i = 0; i < panels.length; i++) {
@@ -1579,15 +1595,21 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
   }
 
   const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
-  const html = `<!doctype html><meta charset="utf-8"><style>
+  const html = `<!doctype html><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { background: #101217; color: #eceef3; font: 12px/1.3 system-ui, sans-serif; overflow: hidden; }
-    body { width: ${totalW}px; height: ${totalH}px; padding: ${pad}px; display: grid; gap: 10px; align-content: start; }
+    body { width: ${totalW}px; padding: ${pad}px; display: grid; gap: 10px; align-content: start; }
     h1 { font-size: 16px; font-weight: 650; height: 32px; display: flex; align-items: center; }
-    .grid { display: grid; grid-template-columns: repeat(${cols}, ${tileW}px); gap: ${gap}px; }
-    figure { display: grid; gap: 4px; }
+    .grid { display: grid; grid-template-columns: ${widths.map(w => w + "px").join(" ")}; gap: ${gap}px; }
+    figure { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; gap: 4px; }
+    ${focused ? `
+    figcaption { font: 600 15px/21px system-ui, sans-serif; overflow-wrap: anywhere; }
+    img { display: block; width: 100%; height: auto; }
+    ` : `
     figcaption { font-size: 11px; color: #b5bac7; font-weight: 600; height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    img { width: ${tileW}px; height: ${tileH}px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
+    img { width: 210px; height: 358px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
+    `}
   </style><body><h1>Ichor Phone Proof Sheet (${shown}, ${panels.length} tiles)</h1><div class="grid">${
     imgPaths.map(p => `<figure><figcaption>${esc(p.label)}</figcaption><img src="${p.href}"></figure>`).join("")
   }</div></body>`
@@ -1597,14 +1619,21 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
 
   const page = await browser.newPage()
   try {
-    await page.setViewport(totalW, totalH, "dark", false)
+    // This tab uses mobile emulation too. The viewport meta tag prevents shrink-to-fit.
+    await page.setViewport(totalW, panels[0]?.viewport?.height ?? 800, "dark")
     await page.navigate(pathToFileURL(htmlFile).href)
-    await page.waitFor(`Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)`, "sheet images loaded", 10_000)
-    await page.eval(`Promise.all(Array.from(document.images).map(i => i.decode().catch(() => {}))).then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`)
+    await page.waitFor(`document.images.length === ${panels.length} && Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)`, "sheet images loaded", 10_000)
+    const height = await page.eval<number>(`(async () => {
+      await Promise.all(Array.from(document.images, i => i.decode()))
+      await document.fonts.ready
+      return Math.ceil(document.body.getBoundingClientRect().height)
+    })()`)
+    await page.setViewport(totalW, height, "dark")
+    const sheetLayout = await measureSheet(page)
     const png = await page.screenshot!()
     mkdirSync(dirname(outPath), { recursive: true })
     writeFileSync(outPath, png)
-    return statSync(outPath).size
+    return { sheetBytes: statSync(outPath).size, sheetLayout }
   } finally {
     await page.close()
   }
@@ -1636,6 +1665,7 @@ async function runRoutedMatrix(opts: {
   interactionPanels?: SheetPanel[]
   verifyMemberBlocks?: boolean
   only?: string
+  serverChecks?: ServerCheck[]
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
   const { page, server, role, datasetLabel, width, height, theme, safeArea, openDetails, checkKeyboard, capturePanels, verifyMemberBlocks, only } = opts
   const faults: PhoneFault[] = []
@@ -1696,6 +1726,9 @@ async function runRoutedMatrix(opts: {
       }
     }
     checked++
+    if (def.name === "servers" && opts.serverChecks) {
+      faults.push(...await auditServers(opts, opts.serverChecks))
+    }
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
@@ -1937,9 +1970,9 @@ async function writeProofSheet(
   faults: PhoneFault[],
   outPath = defaultSheetPath(),
   shown?: string,
-): Promise<Pick<PhoneRunResult, "sheetPath" | "sheetBytes" | "sheetTiles">> {
+): Promise<Pick<PhoneRunResult, "sheetPath" | "sheetBytes" | "sheetTiles" | "sheetLayout">> {
   if (panels.length === 0) return {}
-  const sheetBytes = await composeSheet(browser, panels, tmpDir, outPath, shown)
+  const { sheetBytes, sheetLayout } = await composeSheet(browser, panels, tmpDir, outPath, shown)
   if (sheetBytes > MAX_SHEET_BYTES) {
     faults.push({
       engine: "chromium",
@@ -1949,7 +1982,7 @@ async function writeProofSheet(
       detail: `proof sheet ${outPath} is ${(sheetBytes / 1048576).toFixed(2)} MB (> 5 MB limit)`,
     })
   }
-  return { sheetPath: outPath, sheetBytes, sheetTiles: panels.map(p => p.label) }
+  return { sheetPath: outPath, sheetBytes, sheetLayout, sheetTiles: panels.map(p => p.label) }
 }
 
 /** The short check for a small change: one page as the owner, with much data, dark, at both phone widths, in Chromium. */
@@ -1965,6 +1998,7 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     const measured = await measureFirstPageWeight(much.url)
     const spec = opts.budgetOverride ?? loadBudget()
     const faults: PhoneFault[] = [...checkBudget(measured, spec)]
+    const serverChecks: ServerCheck[] = []
 
     const chromium = await ChromiumBrowser.launch(chromeBin, tmp, life)
     const page = await chromium.newPage()
@@ -1972,21 +2006,28 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     const wantSheet = opts.writeSheet !== false
     let checked = 0
     for (const size of [{ width: 390, height: 664, safeArea: true }, { width: 360, height: 640, safeArea: false }]) {
+      const captures: SheetPanel[] = []
       const res = await runRoutedMatrix({
-        ...size, page, server: much, role: "owner", datasetLabel: "much", only: name,
+        ...size, page, server: much, role: "owner", datasetLabel: "much", only: name, serverChecks,
         theme: "dark", openDetails: true, checkKeyboard: true,
-        capturePanels: wantSheet ? panels : undefined,
+        capturePanels: wantSheet ? captures : undefined,
       })
+      const { width, height } = size
+      for (const capture of captures) {
+        panels.push({ ...capture, viewport: { width, height }, label: `${capture.label} · ${width} px` })
+      }
       faults.push(...res.faults)
       checked += res.checked
     }
     await page.close()
 
+    if (name === "servers") faults.push(...missingServerChecks(serverChecks, "chromium"))
     const sheet = wantSheet ? await writeProofSheet(chromium, panels, tmp, faults, opts.sheetPath, "owner, dark") : {}
 
     return {
       faults,
       ...sheet,
+      serverChecks,
       chromiumRan: true,
       webkitRan: false,
       webkitNote: "WebKit skipped: one page only; the whole check runs it.",
@@ -2034,6 +2075,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     const measured = await measureFirstPageWeight(much.url)
     const spec = opts.budgetOverride ?? loadBudget()
     const faults: PhoneFault[] = [...checkBudget(measured, spec)]
+    const serverChecks: ServerCheck[] = []
 
     // 2. Launch Chromium (and WebKit if available) in parallel.
     const [ch, wk] = await Promise.all([
@@ -2066,13 +2108,13 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
         const results = await Promise.all([
           // MUCH owner: 390x664 dark + safe area + open <details> + keyboard + proof sheet panels
           runRoutedMatrix({
-            page: pMuch390Dark, server: much, role: "owner", datasetLabel: "much",
+            page: pMuch390Dark, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 390, height: 664, theme: "dark", safeArea: true, openDetails: true, checkKeyboard: true,
             capturePanels: wantSheet ? ownerDarkPanels : undefined,
           }),
           // MUCH owner: 390x664 light + safe area + open <details> + proof sheet panels
           runRoutedMatrix({
-            page: pMuch390Light, server: much, role: "owner", datasetLabel: "much",
+            page: pMuch390Light, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
             capturePanels: wantSheet ? ownerLightPanels : undefined,
             interactionPanels: wantSheet ? interactions390 : undefined,
@@ -2080,12 +2122,12 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           // MUCH owner: 360x640 dark & light + open <details> + keyboard
           (async () => {
             const a = await runRoutedMatrix({
-              page: pMuch360, server: much, role: "owner", datasetLabel: "much",
+              page: pMuch360, server: much, role: "owner", datasetLabel: "much", serverChecks,
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
               interactionPanels: wantSheet ? interactions360 : undefined,
             })
             const b = await runRoutedMatrix({
-              page: pMuch360, server: much, role: "owner", datasetLabel: "much",
+              page: pMuch360, server: much, role: "owner", datasetLabel: "much", serverChecks,
               width: 360, height: 640, theme: "light", safeArea: false, openDetails: false, checkKeyboard: false,
             })
             return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
@@ -2152,11 +2194,11 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
         const wMuch = await wk.newPage()
         try {
           const a = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much",
+            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
           })
           const b = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much",
+            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 390, height: 664, theme: "light", safeArea: false, openDetails: true, checkKeyboard: false,
           })
           return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
@@ -2195,7 +2237,8 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     }
 
     const [chRes, wkRes] = await Promise.all([chromiumTasks(), webkitTasks()])
-    faults.push(...chRes.faults, ...wkRes.faults)
+    faults.push(...chRes.faults, ...wkRes.faults, ...missingServerChecks(serverChecks, "chromium"))
+    if (wkInfo.bin) faults.push(...missingServerChecks(serverChecks, "webkit"))
 
     const pairThemes = (dark: SheetPanel[], light: SheetPanel[]): SheetPanel[] => {
       const out: SheetPanel[] = []
@@ -2221,6 +2264,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     return {
       faults,
       ...sheet,
+      serverChecks,
       chromiumRan: true,
       webkitRan: !!wk,
       webkitNote,
@@ -2271,6 +2315,7 @@ if (import.meta.main) {
   }
 
   const res = await runPhoneCheck({ writeSheet, sheetPath: outPath, skipWebKit, page: onePage })
+  for (const check of res.serverChecks) console.log("Servers", JSON.stringify(check))
   const report = formatPhoneReport(res)
   for (const line of report.stdout) console.log(line)
   for (const line of report.stderr) console.error(line)

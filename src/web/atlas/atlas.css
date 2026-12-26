@@ -50,7 +50,8 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
   min-width: 0;
 }
 
-.atlas-head-icon {
+main.atlas .atlas-head-icon {
+  display: inline-flex;
   min-width: 44px;
   min-height: 44px;
   padding: 0;
@@ -191,18 +192,20 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
   white-space: nowrap;
 }
 
-.atlas-need-act {
-  flex: 0 1 auto;
-  max-width: 48%;
+main.atlas .atlas-need-act,
+main.atlas .atlas-needs-more {
+  flex: none;
   min-height: 44px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* Leave room for the title even when the action names a long model. */
+.atlas-need > .atlas-need-act {
+  max-width: calc(100% - 64px);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .atlas-needs-more {
-  flex: none;
-  min-height: 44px;
   border-color: var(--atlas-gold-border);
   color: var(--ask);
   white-space: nowrap;
@@ -400,6 +403,14 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
   flex-direction: column;
   gap: 12px;
   overflow-wrap: anywhere;
+}
+
+.atlas-sheet[data-kind="quest"] :is(.gk-now, .gk-left) > .gk-section-head {
+  font-size: max(12px, 0.75rem);
+}
+
+.atlas-sheet[data-kind="quest"] :is(.gk-now, .gk-left) > .gk-section-head > span {
+  font-size: max(12px, 1em);
 }
 
 .atlas-sheet-body .eta-line {
@@ -958,10 +969,9 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
     gap: 6px;
   }
 
-  .atlas-need-act {
+  main.atlas .atlas-need-act {
     padding: 6px 10px;
     font-size: 12.5px;
-    max-width: 44%;
   }
 
   .atlas-reply {

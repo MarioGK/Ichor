@@ -1372,7 +1372,7 @@ export function queueSave(
   why: string,
   who: string,
   id = newId(),
-): { ok: true; id: string } | { ok: false; error: string; secret?: boolean } {
+): { ok: true; id: string; inserted: boolean } | { ok: false; error: string; secret?: boolean } {
   if (!id || typeof id !== "string" || id.length > 120 || /[\x00-\x1f\x7f\s]/.test(id)) return { ok: false, error: "Invalid save id." }
   const checked = checkSave(ops, why, who)
   if (!checked.ok) return checked
@@ -1381,7 +1381,7 @@ export function queueSave(
   const res = runQueueTx(id, url, ops, why, who)
   if (!res.ok) return res
   if (res.inserted) notifyHome()
-  return { ok: true, id: res.id }
+  return res
 }
 
 /**

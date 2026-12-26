@@ -4,16 +4,13 @@
  * scenario files from the candidate commit without copying product code, and plans proveAll batches.
  * No store, server, or filesystem imports.
  */
+import { proveKey, required, type ProofScope } from "./proof-scope.ts"
 import type { Proof, ProofRun, Prove, Task } from "./types.ts"
+
+export { proveKey }
 
 /** The old code that a test must fail on: the main branch without this quest, and for a repair the quest as it was before the repair. */
 export const OLD_MAIN = "main"
-
-export function proveKey(what: Prove, n?: number): string {
-  if (what.run) return `run:${what.run}|${what.exit ?? 0}`
-  if (what.picture) return `pic:${n ?? 0}:${what.picture}`
-  return `page:${what.page ?? ""}`
-}
 
 /** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
 export const checksAll = (run: string) =>
@@ -275,14 +272,19 @@ type ResolvedEntry = QuestProofPlan["entries"][number] & {
   firstRepairBase?: string
 }
 
-/** Collects quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
-export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[]): QuestProofPlan {
+/** Collects the required quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
+export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[], scope?: ProofScope): QuestProofPlan {
   const idByKey = new Map<string, string>()
   let maxId = 0
-  for (const p of existing ?? []) {
+  // A superseded check keeps its ID where no active one has it. Two entries never share one: the later result would hide the other.
+  const claimed = new Set<string>()
+  for (const p of [...(existing ?? []), ...(scope?.history ?? [])]) {
     const m = /^P(\d+)$/.exec(p.id)
     if (m) maxId = Math.max(maxId, Number(m[1]))
-    idByKey.set(proveKey(p.what, p.n), p.id)
+    const k = proveKey(p.what, p.n)
+    if (idByKey.has(k) || claimed.has(p.id)) continue
+    idByKey.set(k, p.id)
+    claimed.add(p.id)
   }
   const idFor = (what: Prove, n?: number) => {
     const k = proveKey(what, n)
@@ -301,6 +303,7 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
     rawWhat: Prove,
     meta?: { before?: ProofRun; shot?: string; status?: number; why?: string },
   ) => {
+    if (!required(scope, t.n, [rawWhat]).length) return
     const what = normalizeProveDecl(rawWhat)
     const k = proveKey(what, t.n)
     const isOriginal = t.role !== "repair"
@@ -361,6 +364,11 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
         why: pr.why,
       })
     }
+  }
+
+  for (const run of scope?.planned ?? []) {
+    if ([...byKey.values()].some(e => e.what.run === run)) continue
+    byKey.set(proveKey({ run }), { id: idFor({ run }), what: { run }, base: OLD_MAIN, hasOriginal: true })
   }
 
   const numOf = (id: string) => Number(/^P(\d+)$/.exec(id)?.[1] ?? 0)
@@ -451,18 +459,24 @@ export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], h
 export type ProveAllQuest = {
   id: string
   tasks: readonly Task[]
+  scope?: ProofScope
   proofs?: readonly Proof[]
 }
 
-export type ProveAllOpts = {
+export type ProveAllOpts<T extends Proof = never> = {
+  merged?: {
+    plan: (collected: QuestProofPlan) => QuestProofPlan
+    key: (what: Prove) => string
+    covered: ReadonlyMap<string, T>
+  }
   main?: string
   starts?: string
   older?: boolean
   landing?: boolean
 }
 
-export type ProveAllPlan = {
-  plans: { id: string; plan: QuestProofPlan; where: number[]; had?: readonly Proof[] }[]
+export type ProveAllPlan<T extends Proof = never> = {
+  plans: { id: string; plan: QuestProofPlan; where: (number | T)[]; had?: readonly Proof[] }[]
   wants: Prove[]
   bases: (string | undefined)[]
   first: number[]
@@ -483,7 +497,7 @@ function comparisonBatchKey(w: Prove, resolvedBase: string | undefined): string 
  * Keeps `before: true` intact outside landing so `prove()` only reuses cached runs with an exact
  * comparison identity (resolved base tree + candidate file blobs + command + time limit).
  */
-export function planProveAll(quests: readonly ProveAllQuest[], opts: ProveAllOpts = {}): ProveAllPlan {
+export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQuest[], opts: ProveAllOpts<T> = {}): ProveAllPlan<T> {
   const wants: Prove[] = []
   const bases: (string | undefined)[] = []
   const first = new Set<number>()
@@ -491,14 +505,18 @@ export function planProveAll(quests: readonly ProveAllQuest[], opts: ProveAllOpt
   const at = new Map<string, number>()
 
   const plans = quests.map(q => {
-    const plan = startFirst(collectQuestProofs(q.tasks, q.proofs), opts.starts, !!opts.landing, !!opts.older)
+    const collected = collectQuestProofs(q.tasks, q.proofs, q.scope)
+    const plan = opts.merged?.plan(collected) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
     const failed = new Set((q.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       const { before: _b, files: _f, ...nowOnly } = full
-      const w: Prove = opts.landing ? nowOnly : full
+      const w: Prove = opts.landing && !opts.merged ? nowOnly : full
       const rawBase = plan.runBases[i]
       const resolvedBase = rawBase === OLD_MAIN ? opts.main : rawBase
-      const key = comparisonBatchKey(w, resolvedBase)
+      const command = opts.merged && !w.before ? opts.merged.key(w) : undefined
+      const hit = command && opts.merged?.covered.get(command)
+      if (hit) return hit
+      const key = command ?? comparisonBatchKey(w, resolvedBase)
       let k = at.get(key)
       if (k === undefined) {
         k = wants.push(w) - 1

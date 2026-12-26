@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -851,6 +852,34 @@ try {
   const tUnknown = readStoredThread("beta", rUnknown.thread)
   need(tUnknown.provider === "codex" && tUnknown.model === "gpt-old-typed" && tUnknown.options[0]?.id === "reasoningEffort" && tUnknown.options[0]?.value === "high" && rUnknown.model === "codex/gpt-old-typed:high", `Unknown typed value: ${JSON.stringify(tUnknown)} run=${rUnknown.model}`)
 
+  // Without logins Neon carries its effort in its name: no option is sent, and the run still records the effort under the familiar key.
+  const servers = await import("../../src/servers.ts")
+  const byAgent = servers.byAgent.run
+  const gamma = { id: "gamma", ssh: "gamma", on: true }
+  // A rented machine is reached over its own service. Here the made-up gamma answers for it.
+  servers.byAgent.run = async (s, ...rest) => s.id === "neon-rented" ? servers.run(gamma, ...rest) : byAgent?.(s, ...rest)
+  const fixtures = [
+    store.save("server", { id: "neon-rented", ssh: "neon-rented", on: true, rented: { instance: "i-neon", state: "awake", made: Date.now() } }),
+    store.save("server", { id: "neon-proxied", ssh: "gamma", on: true, proxied: true }),
+  ]
+  try {
+    for (const at of fixtures) {
+      for (const [wanted, name, recorded] of [
+        ["antigravity/gemini-4-neon:high", "gemini-4-neon-high", "antigravity/gemini-4-neon:high"],
+        ["antigravity/gemini-4-neon:max", "gemini-4-neon-xhigh", "antigravity/gemini-4-neon:xhigh"],
+        ["antigravity/gemini-4-neon", "gemini-4-neon", "antigravity/gemini-4-neon"],
+      ] as const) {
+        const r = await t3.start(at, proj, { title: `[Q1][T10] ${at.id} ${wanted}`, message: "hi", model: wanted, base: "origin/main", branch: `b-${at.id}-${name}` })
+        const sent = JSON.parse(readFileSync(`${root}/t3-gamma/threads/${r.thread}.json`, "utf8"))
+        need(sent.provider === "opencode" && sent.model === `cliproxy/${name}` && sent.rawOptions.length === 0, `${at.id} ${wanted} sent wrong: ${JSON.stringify(sent)}`)
+        need(r.model === recorded, `${at.id} ${wanted} must record ${recorded}: ${r.model}`)
+      }
+    }
+  } finally {
+    servers.byAgent.run = byAgent
+    for (const at of fixtures) store.remove("server", at.id)
+  }
+
   // God's old thread configure + readback:
   // (a) First God start creates thread 1.
   const g1 = await t3.start(alphaServer, proj, { title: "[GOD] Demo", message: "hello 1", model: "claudeAgent/claude-opus-5-6:medium", base: "origin/main", branch: "ichor/god-1" })
@@ -893,8 +922,7 @@ try {
     },
   })
   const oauthUrl = `http://127.0.0.1:${fakeOAuth.port}`
-  const appHome = `${root}/app-home`
-  mkdirSync(appHome, { recursive: true })
+  const appHome = mkdtempSync(`${tmpdir()}/ichor-catalog-app-`)
   const port = freePort()
   const appUrl = `http://127.0.0.1:${port}`
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -924,7 +952,8 @@ try {
   try {
     for (let i = 0; ; i++) {
       if (await fetch(`${appUrl}/health`).then(r => r.ok, () => false)) break
-      need(i < 600 && app.exitCode === null, "Ichor app did not start.")
+      if (app.exitCode !== null) throw new Error(`Ichor exited ${app.exitCode}: ${await appErrP}`)
+      need(i < 600, "Ichor app did not start.")
       await Bun.sleep(25)
     }
 
@@ -942,7 +971,17 @@ try {
     // Open owner WebSocket, register alpha & beta servers, invite a guest.
     const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: ownerCookie, origin: appUrl } } as never)
     const told: any[] = []
-    ws.onmessage = e => told.push(JSON.parse(String(e.data)))
+    const docs = new Map<string, Record<string, unknown>>()
+    ws.onmessage = e => {
+      const m = JSON.parse(String(e.data))
+      const key = m.kind + " " + (m.doc?.id ?? m.id)
+      if (m.set && m.id) {
+        m.doc = { ...docs.get(key), ...m.set }
+        for (const field of m.drop ?? []) delete m.doc[field]
+      }
+      if (m.doc) docs.set(key, m.doc)
+      told.push(m)
+    }
     const until = async <T>(what: string, fn: (m: any) => T): Promise<NonNullable<T>> => {
       for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(10)) {
         for (const m of told) { const hit = fn(m); if (hit) return hit as NonNullable<T> }
@@ -1104,6 +1143,7 @@ try {
   } finally {
     if (app.exitCode === null) app.kill("SIGKILL")
     fakeOAuth.stop(true)
+    rmSync(appHome, { recursive: true, force: true })
   }
 
   origLog("catalog tests passed")

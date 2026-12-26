@@ -3,11 +3,12 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
+import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { all, get } from "./store.ts"
-import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task } from "./types.ts"
+import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task, Went } from "./types.ts"
 
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
@@ -42,9 +43,17 @@ function deep<T>(v: T): T {
   return v
 }
 
+const wentOf = (w: Went[] | undefined): Went[] | undefined => w?.map(x => ({
+  media: x.media,
+  way: x.way,
+  model: x.model,
+  ...(x.why && { why: clean(x.why) }),
+}))
+
 /** An agent at work, without its thread in T3 Code: only a mark that keeps two of them apart. */
 const agent = (r: Run | undefined): Run | undefined => r && {
   ...pick(r, "server", "model", "branch", "started", "ended"),
+  ...(r.went && { went: wentOf(r.went) }),
   thread: createHash("sha256").update(r.thread).digest("hex").slice(0, 12), link: "",
 } as Run
 const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", "path")
@@ -192,11 +201,17 @@ export function ownerOnlyMessage(m: Message): boolean {
 }
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
-const messageOf = (m: Message): Message => ({
-  ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
-  ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
-  ...(m.cites && { cites: m.cites.map(citeOf) }),
-}) as Message
+function messageOf(s: Seen, m: Message): Message {
+  // A reply must survive both privacy filters unchanged, even when an earlier choice disappears.
+  const answers = quickAnswers(m.answers).filter(a => m.answers?.includes(a) && clean(a) === a && unname(s, a) === a)
+  return {
+    ...(answers.length && { answers }),
+    ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
+    ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
+    ...(m.went && { went: wentOf(m.went) }),
+    ...(m.cites && { cites: m.cites.map(citeOf) }),
+  } as Message
+}
 
 /** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
@@ -232,7 +247,13 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "media": {
       const m = doc as Media
-      return !!m.project && s.gods.has(m.project) ? once(s, m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
+      if (!m.project || !s.gods.has(m.project)) return
+      const makeMedia = (): Media => ({
+        ...pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros", "hearing", "seconds", "peaks"),
+        ...(m.voice === true && { voice: true }),
+        ...(m.words !== undefined && { words: m.by === s.me.id ? m.words : clean(m.words) }),
+      }) as Media
+      return m.by === s.me.id ? makeMedia() : once(s, m, makeMedia)
     }
     case "user": {
       const u = doc as Docs["user"]
@@ -244,7 +265,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
+      return m.by === s.me.id ? messageOf(s, m) : once(s, m, () => messageOf(s, m))
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return

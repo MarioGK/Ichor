@@ -4,6 +4,7 @@
  * executes the God's decision safely and idempotently, and falls back to asking the owner.
  */
 import { HOUR } from "./clock.ts"
+import { ownWords, wholeWords } from "./cut.ts"
 import { git } from "./git.ts"
 import { inferCause } from "./history.ts"
 import { alike } from "./leaders.ts"
@@ -17,6 +18,7 @@ import { all, get, save } from "./store.ts"
 import { ichorWorkspace } from "./suggest.ts"
 import * as t3 from "./t3.ts"
 import type { LostTask, Message, Project, Quest, QuestHelp, QuestHelpCase, QuestHelpPending, QuestState, Run, Server, StuckCause, Task, Tier } from "./types.ts"
+import { checkWaitChain, resolveWaitDependency, type WaitLookup } from "./wait-chain.ts"
 
 /**
  * Controls whether stuck quests automatically wake the workspace's God.
@@ -40,8 +42,15 @@ const REASON_MAX_TRIES = 2
 const TOTAL_MAX_TRIES = 6
 const SAID_TIMEOUT_MS = 10_000
 const FIX_LINE_MAX = 200
+const QUESTION_MAX = 160
+const RETRY_CHOICE = "Try once more? Yes or no."
 const WAIT_MIN_MINUTES = 1
 const WAIT_MAX_MINUTES = 720
+
+const storeWaitLookup: WaitLookup<Quest> = {
+  byId: id => get("quest", id),
+  all: () => all("quest"),
+}
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
@@ -423,6 +432,7 @@ export function clearedCaseHelp(help: QuestHelp | undefined): QuestHelp | undefi
     state: "looking",
     case: undefined,
     pending: undefined,
+    blocked: undefined,
     question: undefined,
     mustAsk: undefined,
     after: undefined,
@@ -582,6 +592,32 @@ function formatTwoLines(raw: string | undefined, fallback1: string, fallback2: s
   return lines.slice(0, 2).map(l => cutWord(l, FIX_LINE_MAX)).join("\n")
 }
 
+function blockedFallbackQuestion(q: Pick<Quest, "n" | "title">, rawWhy: string): string | undefined {
+  const cleanWhy = oneLine(hide(rawWhy)).replace(/[.!?]+$/, "").trim()
+  if (!cleanWhy) return undefined
+
+  const tail = ` ${RETRY_CHOICE}`
+  const plainPrefix = `Quest ${q.n} is stuck; the God could not look: `
+  const titleOpen = `Quest ${q.n} "`
+  const titleMid = `" is stuck; the God could not look: `
+  const minReason = 40
+  const maxTitle = QUESTION_MAX - titleOpen.length - titleMid.length - 1 - tail.length - minReason
+  const shortTitle = maxTitle >= 12 ? cutWord(hide(q.title), Math.min(36, maxTitle)) : ""
+  const prefix = shortTitle ? `${titleOpen}${shortTitle}${titleMid}` : plainPrefix
+
+  const reasonBudget = QUESTION_MAX - prefix.length - 1 - tail.length
+  if (reasonBudget < 10) {
+    return cutWord(`Quest ${q.n} is stuck; the God could not look. ${RETRY_CHOICE}`, QUESTION_MAX)
+  }
+  const shortWhy = cutWord(cleanWhy, reasonBudget)
+    .replace(/[.!?]+…$/, "…")
+    .replace(/[.!?]+$/, "")
+    .trim()
+  if (!shortWhy) return undefined
+  const sep = shortWhy.endsWith("…") ? "" : "."
+  return `${prefix}${shortWhy}${sep}${tail}`
+}
+
 /** After 3 misses or a wake note closed without a fix, Ichor asks the owner (stuck) or lets a slow step go on. */
 export function fallbackAsk(questId: string, wakeN: number) {
   const q = get("quest", questId) as Kept | undefined
@@ -607,15 +643,19 @@ export function fallbackAsk(questId: string, wakeN: number) {
     return
   }
   if (q.state !== "stuck") return
+  const blocked = q.help.blocked?.n === wakeN ? q.help.blocked : undefined
+  const blockedQuestion = blocked ? blockedFallbackQuestion(q, blocked.why) : undefined
   const cause = inferStuckCause(q)
   const title = cutWord(q.title, 70)
-  const question = cutWord(`Quest ${q.n} "${title}" is stuck: ${plainCause[cause]}. Try once more? Yes or no.`, 160)
+  const question = blockedQuestion
+    ?? cutWord(`Quest ${q.n} "${title}" is stuck: ${plainCause[cause]}. ${RETRY_CHOICE}`, QUESTION_MAX)
   // Save the chat message first so push.ts sees it and emits exactly one notification.
   saveFixChat(p, q, wakeN, question, true)
   const nextHelp: QuestHelp = {
     ...q.help,
     state: "asked",
     question,
+    blocked: undefined,
     after: undefined,
     afterId: undefined,
     forIchor: undefined,
@@ -632,6 +672,7 @@ function resumeAfterWait(q: Kept) {
   const then = q.help.then
   const nextHelp: QuestHelp = {
     ...q.help,
+    blocked: undefined,
     after: undefined,
     afterId: undefined,
     forIchor: undefined,
@@ -688,8 +729,7 @@ export function stuckTick(q: Quest) {
 
   if (help.state === "waiting") {
     if (help.after !== undefined) {
-      const other = (help.afterId ? get("quest", help.afterId) : undefined)
-        ?? all("quest").find(o => o.n === help!.after)
+      const other = resolveWaitDependency(cur, storeWaitLookup)
       if (help.forIchor) {
         if (other && other.state === "delivered") {
           resumeAfterWait(cur)
@@ -698,7 +738,7 @@ export function stuckTick(q: Quest) {
           saveFixChat(p, cur, help.n + 1, question, true)
           save("quest", {
             ...cur,
-            help: { ...help, state: "asked", question, after: undefined, afterId: undefined, forIchor: undefined, until: undefined, then: undefined },
+            help: { ...help, state: "asked", question, blocked: undefined, after: undefined, afterId: undefined, forIchor: undefined, until: undefined, then: undefined },
           })
         }
         return
@@ -1362,8 +1402,18 @@ export async function buildWakeFiles(
     "## Goal",
     q.goal || "(none)",
   ]
-  if (q.words?.length) {
-    goalParts.push("", "## Person's words", ...q.words.map((w, i) => `${i + 1}. ${w}`))
+  const own = ownWords(q)
+  const whole = wholeWords(q)
+  if (own.length) {
+    goalParts.push("", "## Person's words", ...own.map((w, i) => `${i + 1}. ${w}`))
+  }
+  if (whole.length) {
+    goalParts.push(
+      "",
+      "## Whole campaign wish",
+      "For orientation only. Repair only this quest's goal. Do not repair other parts of the campaign.",
+      ...whole.map(w => `- ${w}`),
+    )
   }
   if (q.plan) {
     goalParts.push("", "## Plan summary", q.plan.summary || "(none)")
@@ -1740,6 +1790,7 @@ function applySlowCaseAnswer(
       question,
       case: hCase,
       pending: undefined,
+      blocked: undefined,
       after: undefined,
       afterId: undefined,
       forIchor: undefined,
@@ -1807,7 +1858,7 @@ function applySlowCaseAnswer(
       text: fixText,
       reply: hide(replyRaw).trim().slice(0, 1_000),
     }
-    save("quest", { ...q, help: { ...q.help!, pending } })
+    save("quest", { ...q, help: { ...q.help!, pending, blocked: undefined } })
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }
@@ -1832,7 +1883,7 @@ function applySlowCaseAnswer(
       model: chosen,
       reply: hide(replyRaw).trim().slice(0, 1_000),
     }
-    save("quest", { ...q, help: { ...q.help!, pending } })
+    save("quest", { ...q, help: { ...q.help!, pending, blocked: undefined } })
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }
@@ -1898,6 +1949,7 @@ function applyTwiceCaseAnswer(
       question,
       case: hCase,
       pending: undefined,
+      blocked: undefined,
       after: undefined,
       afterId: undefined,
       forIchor: undefined,
@@ -1964,7 +2016,7 @@ function applyTwiceCaseAnswer(
       text: fixText,
       reply: hide(replyRaw).trim().slice(0, 1_000),
     }
-    save("quest", { ...q, help: { ...q.help!, pending } })
+    save("quest", { ...q, help: { ...q.help!, pending, blocked: undefined } })
     closeWakeNote(m.id, q.id, "answer")
     executeTwiceSmaller(q.id)
     return { ok: true }
@@ -2135,6 +2187,7 @@ export function applyWakeAnswer(
   const hCase = activeCaseOf(q)
   if (q.state !== "stuck" && !hCase) {
     closeWakeNote(m.id, m.wake.quest, "dropped", "Quest is no longer stuck or wake expired")
+    if (q.help.blocked) save("quest", { ...q, help: { ...q.help, blocked: undefined } })
     return { ok: true }
   }
   if (hCase && (q.help.pending || !isCaseStillActive(q, hCase) || (hCase.what === "twice" && hasTwiceStepMovedOn(q, hCase)))) {
@@ -2177,6 +2230,7 @@ export function applyWakeAnswer(
       reasons,
       total: q.help!.total + 1,
       mustAsk: undefined,
+      blocked: undefined,
       after: undefined,
       afterId: undefined,
       forIchor: undefined,
@@ -2199,6 +2253,7 @@ export function applyWakeAnswer(
       ...q.help!,
       state: "asked",
       question,
+      blocked: undefined,
       after: undefined,
       afterId: undefined,
       forIchor: undefined,
@@ -2276,6 +2331,7 @@ export function applyWakeAnswer(
           ...q.help!,
           state: "asked",
           question: cutWord(question, 160),
+          blocked: undefined,
           after: undefined,
           afterId: undefined,
           forIchor: undefined,
@@ -2306,11 +2362,11 @@ export function applyWakeAnswer(
     const rawAfter = typeof fix.after === "number" && Number.isInteger(fix.after) && fix.after > 0 ? fix.after : undefined
     const rawMinutes = typeof fix.minutes === "number" && Number.isFinite(fix.minutes) ? fix.minutes : undefined
     const other = rawAfter !== undefined
-      ? all("quest").find(o => o.project === p.id && o.n === rawAfter && o.id !== q.id && o.state !== "delivered" && o.state !== "stopped")
+      ? all("quest").find(o => o.project === p.id && o.n === rawAfter && o.state !== "delivered" && o.state !== "stopped")
       : undefined
-    // Avoid trivial A->B->A wait deadlock.
-    const cyclic = !!other && other.state === "stuck" && other.help?.state === "waiting" && other.help.after === q.n
-    if (other && !cyclic) {
+    if (other) {
+      const walk = checkWaitChain(q, other, storeWaitLookup)
+      if (!walk.ok) return { ok: false, why: walk.why }
       const nextHelp: QuestHelp = {
         ...recordTry("wait", `after quest ${other.n}${fixText ? `: ${fixText}` : ""}`),
         state: "waiting",
@@ -2370,6 +2426,8 @@ export function applyWakeAnswer(
 
     let urgent: Quest
     if (existing) {
+      const walk = checkWaitChain(q, existing, storeWaitLookup)
+      if (!walk.ok) return { ok: false, why: walk.why }
       urgent = existing
     } else {
       const goal = buildIchorGoal(p, q, cause, fixText)

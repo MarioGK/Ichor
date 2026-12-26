@@ -180,6 +180,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const openNote: Message = { id: "n-open", project: pLive.id, from: "you", by: ownerUser.id, text: "Hello", at: NOW - 20_000, note: "open" }
   for (const [prefix, entry] of Object.entries(RULE.notice)) {
     need(entry.why.trim().length > 0, `RULE.notice.${prefix} missing why`)
+    eq(entry.yes, prefix === "backs-ask" || prefix === "waits", `RULE.notice.${prefix} can need the owner`)
     const msg: Message = {
       id: `${prefix}-sample-1`,
       project: pLive.id,
@@ -202,7 +203,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
 // 3. Source scan: fail when ANY tellChat( or about( prefix in src/ is not in RULE.notice
 {
   const srcDir = join(root, "src")
-  const tsFiles = readdirSync(srcDir).filter(f => f.endsWith(".ts"))
+  const tsFiles = readdirSync(srcDir, { recursive: true, encoding: "utf8" }).filter(f => f.endsWith(".ts"))
   const found = new Set<string>()
   for (const file of tsFiles) {
     const code = readFileSync(join(srcDir, file), "utf8")
@@ -215,8 +216,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       const beforeInterp = arg.split("${")[0]!.replace(/-$/, "")
       found.add(beforeInterp || prefix)
     }
-    // In src/quests.ts, scan about(q, "key", ...) calls
-    if (file === "quests.ts") {
+    // In the engine, scan about(q, "key", ...) calls
+    if (file === "quests.ts" || file.startsWith("engine/")) {
       for (const m of code.matchAll(/\babout\s*\([^,]+,\s*"([^"]+)"/g)) {
         found.add(m[1]!)
       }
@@ -301,6 +302,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const mOtherAsk: Message = {
     id: "m-r-ask", project: pOther.id, from: "god", asks: true,
     text: "Pick a header style\nMinimal or framed.",
+    answers: ["Minimal", "Framed", "Yes\uFE0F"],
     at: NOW - 25_000,
   }
   const mNoFallback: Message = { id: "m-nofb", project: pLive.id, from: "god", text: "Shall I also clean old logs?", at: NOW - 24_000 }
@@ -408,6 +410,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   checkNeedShape(nQOther, "question-other", "Beta")
   eq(nQOther.title, "Beta: Pick a header style", "question without ? falls back to first line")
   eq(nQOther.body, "Minimal or framed.", "question without ? body is rest")
+  eq(nQOther.answers.length, 0, "A bare Yes with an invisible variation selector must leave only the chat link")
   eq(nQOther.url, `/#w/${pOther.id}/chat/m-r-ask`, "question url")
 
   // unread (failed note + owner waits-about)
@@ -677,7 +680,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(GOD.length < 1_200, `GOD prompt too long: ${GOD.length}`)
   need(GOD.includes('"asks":false'), "GOD prompt must include '\"asks\":false'")
   need(GOD.includes('"answers":'), "GOD prompt must include answers field")
-  need(/Shall I also/i.test(GOD), "GOD prompt must clarify 'Shall I also ...?' is false")
+  need(/asks\s*=\s*blocked only/i.test(GOD), "GOD must reserve asks for blocked work")
+  need(/standalone choices,\s*never yes\/no/i.test(GOD), "GOD must name complete choices and exclude yes/no")
 
   // Store-backed checks for servers.place(), god.apply() answers, and godStep waits(about)
   await openStore()
@@ -727,13 +731,25 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(mAskSaved && mAskSaved.asks === true, "apply asks:true not saved")
   eq(mAskSaved!.answers?.length, 2, "apply answers capped at 2")
   eq(mAskSaved!.answers![0], "Lantern icon", "apply answer 1 trimmed")
-  need(mAskSaved!.answers![1]!.length <= 30, `apply answer 2 must be <= 30 chars: ${mAskSaved!.answers![1]}`)
+  eq(mAskSaved!.answers![1], "Third option", "apply must skip an overlong choice without clipping it")
+
+  // Variation selectors do not change the visible bare answer. Check the saved reply,
+  // including a bare answer that follows two otherwise usable choices.
+  const plain = wish(p, { text: "Choose a logo", by: ownerUser.id })
+  apply(p, [plain], {
+    reply: "Which logo should we use?", asks: true,
+    answers: ["Lantern icon", "Owl icon", "Yes\uFE0F"],
+    notes: [{ id: plain.id.slice(-6), became: "answer" }],
+  }, run)
+  const saved = all("message").find(m => m.id === `reply-${plain.id}-${run.started}`)
+  need(saved?.asks === true, "the question must still open in chat")
+  eq(saved?.answers, undefined, "a visually bare Yes must suppress every notification button")
 
   const nNoAsk = wish(p, { text: "Status", by: ownerUser.id })
   apply(p, [nNoAsk], {
     reply: "All done. Shall I also tidy CSS?",
     asks: false,
-    answers: ["Yes", "No"],
+    answers: ["Tidy CSS", "Leave CSS unchanged"],
     notes: [{ id: nNoAsk.id.slice(-6), became: "answer" }],
   }, { ...run, started: run.started + 1 })
   const mNoAskSaved = all("message").find(m => m.id === `reply-${nNoAsk.id}-${run.started + 1}`)

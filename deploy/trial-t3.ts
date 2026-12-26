@@ -117,8 +117,9 @@ async function askAgent(payload: Record<string, unknown>, onFail?: () => void) {
 const [cmd, sub] = args
 if (cmd === "project" && sub === "add") {
   const dir = args[2]!, title = flag("--title") ?? ""
+  if (existsSync(process.env.T3CODE_HOME + "/refuses")) { console.error("ERROR  This T3 Code says something new for '" + dir + "'."); process.exit(1) }
   const list = readProjects()
-  if (list.some(p => p.dir === dir)) { console.error("ProjectAlreadyExists"); process.exit(1) }
+  if (list.some(p => p.dir === dir)) { console.error("ERROR  An active project already exists for '" + dir + "'."); process.exit(1) }
   const id = \`proj-\${crypto.randomUUID().slice(0, 8)}\`
   list.push({ id, dir, title })
   atomicWrite(projectsFile, list)
@@ -131,6 +132,7 @@ if (cmd === "project" && sub === "add") {
 }
 
 if (cmd === "thread" && sub === "list") {
+  if (existsSync(process.env.T3CODE_HOME + "/refuses")) process.exit(1)
   const project = flag("--project")
   const projects = readProjects()
   const matchedProj = project ? projects.find(p => p.dir === project || p.id === project) : undefined
@@ -309,6 +311,13 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
 if (cmd === "thread" && sub === "send") {
   const id = args[2]!, message = await readInput(args[3]), d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  const refusal = threadPath(id) + ".refuse-send"
+  if (existsSync(refusal)) {
+    const attempts = Number(readFileSync(refusal, "utf8"))
+    writeFileSync(refusal, String(attempts + 1))
+    console.error("Trial rejected the Leader message.")
+    process.exit(1)
+  }
   d.runCount = (d.runCount ?? 1) + 1
   d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })
   d.status = "running"

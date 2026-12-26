@@ -19,6 +19,8 @@ export type Server = {
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
+  /** Workspaces that it cannot start work for now, see ill.ts. */
+  ill?: Record<string, import("./ill.ts").Ill>
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
@@ -239,8 +241,11 @@ export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok
 /** The live page, opened and looked at. */
 export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 
+/** How a sound file reached an agent: directly as audio, as transcribed words, or neither. */
+export type Went = { media: string; way: "sound" | "words" | "none"; model: string; why?: string }
+
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[] }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; /** How each sound file on this run was delivered. */ went?: Went[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -396,6 +401,8 @@ export type Message = {
   saved?: SavedFile[]
   /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
   done?: TurnDone
+  /** How each sound file on this message reached the model. */
+  went?: Went[]
   /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
   wake?: { quest: string; n: number }
   /** Wake note sent by Ichor to the God when a to-do is due. Never sent to members. */
@@ -417,6 +424,8 @@ export type Finding = {
   weight: "must" | "later"
   rounds: number[]
   open: boolean
+  /** It was made into this quest. */
+  quest?: number
   /** Wish numbers from `asked` that were missing with this finding. */
   wishes?: number[]
 }
@@ -524,6 +533,11 @@ export type Cleanup = {
   at: number
   next?: number
   left: LeftOver[]
+  checkRecheck?: {
+    branch: string
+    at: number
+    results: { server: string; outcome: "removed" | "absent" | "retained"; why: string }[]
+  }
 }
 
 export type QuestHelpThen = {
@@ -580,6 +594,8 @@ export type QuestHelp = {
   reasons: { key: string; tries: number }[]
   total: number
   mustAsk?: boolean
+  /** Consecutive blocked starts of this wake, independent of unusable answers. */
+  blocked?: { n: number; since: number; ticks: number; why: string }
   /** Quest number this stuck quest waits for. */
   after?: number
   /** Quest id matching `after`, when known. */
@@ -628,6 +644,8 @@ export type UndoFound = {
   more?: number
   data: "yes" | "unsure" | "no"
   payments: "yes" | "unsure" | "no"
+  /** The quests that went live together with it and are still live as that version; set, also when empty, only for a quest of a train. */
+  with?: { n: number; title: string }[]
 }
 /** A live quest that the owner takes back. */
 export type Undo = {
@@ -637,6 +655,8 @@ export type Undo = {
   found?: UndoFound
   /** The commit on the main branch that took it back. */
   back?: string
+  /** The quest that was made to take this one out. */
+  made?: number
   /** The live page was seen running without it. */
   seen?: boolean
   /** Seen, and it has a problem. Only together with seen. */
@@ -873,7 +893,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: LateVoice }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[] }
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {

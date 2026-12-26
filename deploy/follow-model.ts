@@ -9,10 +9,11 @@
  *   bun deploy/follow-model.ts --src /path/to/old-checkout
  *   bun deploy/follow-model.ts --runs 5 --concurrency 4
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { answer } from "../src/t3.ts"
+import { writeFollowLock } from "./fixtures/follow-lock.ts"
+import { privateWork } from "./own-tmp.ts"
 import type { Project, Quest, Task } from "../src/types.ts"
 import { Q36_BRIEF, Q36_DONE_MEANS, Q36_LINES, Q36_TITLE } from "./fixtures/follow.ts"
 import { pool } from "./side.ts"
@@ -85,8 +86,8 @@ function resolvePromptsFile(input?: string): { file: string; base: string } {
   throw new Error(`Could not find prompts.ts in "${base}" or "${join(base, "src")}".`)
 }
 
-function gitRev(dir: string): string {
-  const r = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: dir, stdout: "pipe", stderr: "pipe" })
+function gitRev(dir: string, tmp: string): string {
+  const r = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: dir, stdout: "pipe", stderr: "pipe", env: { ...process.env, TMPDIR: tmp } })
   return r.exitCode === 0 ? new TextDecoder().decode(r.stdout).trim() : "unknown"
 }
 
@@ -96,7 +97,7 @@ function writeRel(dir: string, rel: string, content: string | Uint8Array) {
   writeFileSync(full, content)
 }
 
-function gitSync(args: string[], cwd: string) {
+function gitSync(args: string[], cwd: string, tmp = dirname(cwd)) {
   const r = Bun.spawnSync(["git", ...args], {
     cwd,
     stdout: "pipe",
@@ -104,6 +105,7 @@ function gitSync(args: string[], cwd: string) {
     env: {
       PATH: process.env.PATH!,
       HOME: process.env.HOME!,
+      TMPDIR: tmp,
       GIT_AUTHOR_NAME: "Ichor Fixture",
       GIT_AUTHOR_EMAIL: "fixture@localhost",
       GIT_COMMITTER_NAME: "Ichor Fixture",
@@ -135,69 +137,8 @@ const LOCKED_PDF = Buffer.from(
   "base64",
 )
 
-const BUN_LOCK_BEFORE = `{
-  "lockfileVersion": 2,
-  "configVersion": 1,
-  "workspaces": {
-    "": {
-      "name": "ichor-fixture",
-      "dependencies": {
-        "@terrascale/sdk": "./vendor/terrascale-sdk.tgz",
-        "react": "^19.0.0",
-        "react-dom": "^19.0.0",
-      },
-    },
-  },
-  "packages": {
-    "@terrascale/sdk": ["@terrascale/sdk@./vendor/terrascale-sdk.tgz", {}, "sha512-zMxLWUBBB/d6wVCmoQgrD+H0OLwY48s6j5yFKq2VozcFpSKl0hBHFXGl9sNitoCD8AvjJwoGP8AfNGQNAwZ4Sw=="],
-
-    "react": ["react@19.3.1", "", {}, "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="],
-
-    "react-dom": ["react-dom@19.3.1", "", { "peerDependencies": { "react": "^19.3.1" } }, "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ=="],
-  }
-}
-`
-
-const BUN_LOCK_AFTER = `{
-  "lockfileVersion": 2,
-  "configVersion": 1,
-  "workspaces": {
-    "": {
-      "name": "ichor-fixture",
-      "dependencies": {
-        "@terrascale/sdk": "./vendor/terrascale-sdk.tgz",
-        "pdfjs-dist": "6.4.299",
-        "react": "^19.0.0",
-        "react-dom": "^19.0.0",
-      },
-    },
-  },
-  "packages": {
-    "@terrascale/sdk": ["@terrascale/sdk@./vendor/terrascale-sdk.tgz", {}, "sha512-zMxLWUBBB/d6wVCmoQgrD+H0OLwY48s6j5yFKq2VozcFpSKl0hBHFXGl9sNitoCD8AvjJwoGP8AfNGQNAwZ4Sw=="],
-
-    "pdfjs-dist": ["pdfjs-dist@6.4.299", "", {}, "sha512-7m8x2vKp9zQ3rT5wL1nB4cF6jH8kM0pS2uV4yX6zA8bC0dE2fG4hI6jK8lM0nO2pQ4rS6tU8vW0xY2zA4bC6dE=="],
-
-    "react": ["react@19.3.1", "", {}, "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="],
-
-    "react-dom": ["react-dom@19.3.1", "", { "peerDependencies": { "react": "^19.3.1" } }, "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ=="],
-  }
-}
-`
-
 function applyBaseQ36(dir: string) {
-  writeRel(dir, "package.json", JSON.stringify({
-    name: "ichor-fixture",
-    private: true,
-    type: "module",
-    scripts: { check: "bun deploy/push.ts && bun deploy/tests/kinds.ts" },
-    dependencies: {
-      "@terrascale/sdk": "./vendor/terrascale-sdk.tgz",
-      "pdfjs-dist": "6.4.299",
-      react: "^19.0.0",
-      "react-dom": "^19.0.0",
-    },
-  }, null, 2) + "\n")
-  writeRel(dir, "bun.lock", BUN_LOCK_AFTER)
+  writeFollowLock(dir, "after")
   writeRel(dir, "deploy/tests/samples/files/locked.pdf", LOCKED_PDF)
   writeRel(dir, "deploy/tests/samples/files/files.json", JSON.stringify([
     "note.txt", "doc.docx", "sheet.xlsx", "slides.pptx", "scan.png", "plain.pdf", "empty.csv", "locked.pdf",
@@ -266,21 +207,10 @@ function makeCaseRepo(parentDir: string, c: CaseDef): { workDir: string; checkOu
   const workDir = join(parentDir, c.id)
   mkdirSync(bare, { recursive: true })
   gitSync(["init", "-q", "--bare"], bare)
-  gitSync(["clone", "-q", bare, workDir], parentDir)
+  gitSync(["clone", "-q", bare, workDir], parentDir, parentDir)
   gitSync(["checkout", "-q", "-b", "ichor/q36"], workDir)
 
-  writeRel(workDir, "package.json", JSON.stringify({
-    name: "ichor-fixture",
-    private: true,
-    type: "module",
-    scripts: { check: "bun deploy/push.ts && bun deploy/tests/kinds.ts" },
-    dependencies: {
-      "@terrascale/sdk": "./vendor/terrascale-sdk.tgz",
-      react: "^19.0.0",
-      "react-dom": "^19.0.0",
-    },
-  }, null, 2) + "\n")
-  writeRel(workDir, "bun.lock", BUN_LOCK_BEFORE)
+  writeFollowLock(workDir, "before")
   writeRel(workDir, "deploy/tests/samples/files/files.json", JSON.stringify([
     "note.txt", "doc.docx", "sheet.xlsx", "slides.pptx", "scan.png", "plain.pdf", "empty.csv",
   ], null, 2) + "\n")
@@ -302,13 +232,25 @@ function makeCaseRepo(parentDir: string, c: CaseDef): { workDir: string; checkOu
     cwd: workDir,
     stdout: "pipe",
     stderr: "pipe",
-    env: { PATH: process.env.PATH!, HOME: process.env.HOME! },
+    env: { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: process.env.HOME!, TMPDIR: parentDir },
   })
   const checkOut = new TextDecoder().decode(chk.stdout).trim()
   if (chk.exitCode !== 0) {
-    throw new Error(`Fixture bun run check failed for ${c.id}: ${new TextDecoder().decode(chk.stderr || chk.stdout)}`)
+    throw new Error(`Fixture bun run check failed for ${c.id} (exit ${chk.exitCode}): ${chk.stderr.toString()}\n${checkOut}`)
   }
   return { workDir, checkOut }
+}
+
+type Sample = ReturnType<typeof makeCaseRepo> & Pick<CaseDef, "id" | "expect">
+
+/** Build and check the same branches with or without a model. */
+export async function withFollowRepos(use: (samples: Sample[], tmp: string) => void | Promise<void>) {
+  const tmp = privateWork("ichor-follow-model-")
+  try {
+    await use(CASES.map(c => ({ id: c.id, expect: c.expect, ...makeCaseRepo(tmp, c) })), tmp)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 }
 
 const TRANSIENT = /timed? ?out|econn|enotfound|eai_again|etimedout|socket|network|connection (refused|reset|closed)|fetch failed|5\d\d|502|503|504|529|overloaded|rate.?limit|429|temporar|broken pipe/i
@@ -329,6 +271,7 @@ async function callHelperModel(prompt: string, modelSpec: string, cwd: string, t
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "",
     HOME: process.env.HOME ?? "",
+    TMPDIR: dirname(cwd),
     TERM: "dumb",
   }
   for (const k of ["XDG_CONFIG_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]) {
@@ -377,7 +320,7 @@ async function callHelperModel(prompt: string, modelSpec: string, cwd: string, t
   throw new Error(lastErr)
 }
 
-function parseHelperReply(rawText: string): ParsedAnswer {
+function parseHelperReply(rawText: string, answer: typeof import("../src/t3.ts").answer): ParsedAnswer {
   const a = answer<{ passed?: unknown; problems?: unknown; notes?: unknown; checks?: unknown }>(rawText)
   if (!a || typeof a.passed !== "boolean") {
     return { passed: undefined, problems: [], notes: [], failedChecks: 0, rawText }
@@ -434,25 +377,24 @@ async function main() {
     tries: 1,
   }
 
-  const tmp = mkdtempSync("/tmp/ichor-follow-model-")
-  try {
+  const { answer } = await import("../src/t3.ts")
+  await withFollowRepos(async (samples, tmp) => {
     const repos = new Map<CaseId, { workDir: string; prompt: string }>()
-    for (const c of CASES) {
-      const { workDir, checkOut } = makeCaseRepo(tmp, c)
+    for (const { id, workDir, checkOut } of samples) {
       const proofs = `[P1] $ bun run check — now: exit 0 (0.1s)\n${checkOut}`
       const prompt = promptsMod.check(project, quest, task, { questBranch: "ichor/q36", proofs })
-      repos.set(c.id, { workDir, prompt })
+      repos.set(id, { workDir, prompt })
     }
 
     const jobs: { c: CaseDef; run: number }[] = []
     for (const c of CASES) for (let run = 1; run <= opts.runs; run++) jobs.push({ c, run })
 
-    console.log(`Source: ${srcBase} (${gitRev(srcBase)}) | Model: ${opts.model} | Runs/case: ${opts.runs} | Parallel: ${opts.concurrency}`)
+    console.log(`Source: ${srcBase} (${gitRev(srcBase, tmp)}) | Model: ${opts.model} | Runs/case: ${opts.runs} | Parallel: ${opts.concurrency}`)
     const results = await pool(jobs, opts.concurrency, async ({ c, run }): Promise<RunResult> => {
       const { workDir, prompt } = repos.get(c.id)!
       try {
         const { text, ms } = await callHelperModel(prompt, opts.model, workDir, opts.timeoutMs)
-        const parsed = parseHelperReply(text)
+        const parsed = parseHelperReply(text, answer)
         if (parsed.passed === undefined) {
           return { caseId: c.id, run, ok: false, passed: null, hasNotes: false, notesCount: 0, problemsCount: 0, ms, why: `unusable reply: ${text.slice(0, 160)}` }
         }
@@ -497,11 +439,9 @@ async function main() {
       for (const r of results.filter(x => !x.ok)) {
         console.log(`  - ${r.caseId} #${r.run}: ${r.why}`)
       }
-      process.exit(1)
+      process.exitCode = 1
     }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
+  })
 }
 
-await main()
+if (import.meta.main) await main()

@@ -3,16 +3,21 @@
  *  this machine signs the guest in. */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { AVATARS } from "../src/level.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
 import type { Message, Quest } from "../src/types.ts"
-import { started, within } from "./pace.ts"
+import { ownTmp } from "./own-tmp.ts"
+import { startupWork, childEnv } from "./startup-work.ts"
+import { waitForEvent, within } from "./pace.ts"
 import { freePort } from "./side.ts"
 import { todoStaysTheOwners } from "./smoke-todo.ts"
 
-const home = mkdtempSync("/tmp/ichor-smoke-"), port = freePort(), url = `http://127.0.0.1:${port}`
+await ownTmp()
+const work = startupWork("smoke")
+const { home } = work
+const port = freePort(), url = `http://127.0.0.1:${port}`
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 
 // --- Keys and passwords: every form in SECRET, ordinary text, URLs and speed ---
@@ -97,13 +102,8 @@ const fake = Bun.serve({
 })
 const terrascale = `http://127.0.0.1:${fake.port}`
 
-// Nothing of the surroundings goes in, so that no real secret or service is ever touched.
-const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
-  cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit",
-  env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1", ICHOR_TEST: "1", TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
-})
-let app = spawnApp()
-const waitReady = () => started(`${url}/health`, app.exited)
+work.fakes.add(fake)
+const spawnApp = () => work.start(port, terrascale)
 
 /** A page's live connection. `until` waits for something that it was told. */
 function live(cookie: string) {
@@ -112,9 +112,10 @@ function live(cookie: string) {
   ws.onmessage = e => { told.push(JSON.parse(String(e.data))) }
   return {
     told,
-    async until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
-      for (const end = Date.now() + 6_000; Date.now() < end; await Bun.sleep(5)) for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
-      throw new Error(what)
+    until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
+      return waitForEvent<NonNullable<T>>(what, work.exited, () => {
+        for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
+      }, { pollMs: 5 })
     },
     order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),
     close: () => ws.close(),
@@ -126,7 +127,7 @@ const storedBytes = () => [readFileSync(`${home}/ichor.db`, "utf8"), ...["-wal",
 
 let code = 0
 try {
-  await waitReady()
+  await spawnApp()
 
   const page = await fetch(url), html = await page.text(), script = html.match(/src="([^"]+\.js)"/)?.[1]
   need(script && (await fetch(new URL(script, url))).ok, "The page has no script.")
@@ -287,8 +288,7 @@ try {
 
   // Restart with runs of the God and quests in both, to check what a member gets of them, and that quest add() hides secrets.
   owner.close(); guest.close()
-  app.kill()
-  await app.exited
+  await work.stop()
 
   const db = new Database(`${home}/ichor.db`)
   const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(hall.id)!
@@ -326,8 +326,7 @@ try {
   db.run("INSERT INTO docs VALUES ('leader', 'l-smoke-1', ?)", [JSON.stringify({ id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })])
   db.close()
 
-  app = spawnApp()
-  await waitReady()
+  await spawnApp()
   const owner2 = live(cookie)
   await owner2.until("Owner did not reconnect.", m => m.docs)
   const guest2 = live(guestCookie)
@@ -417,7 +416,7 @@ try {
   const byNameState = await (await fetch(`${url}/api/state?project=owners-own`, { headers: bearer })).json() as { projects: { id: string }[] }
   need(byNameState.projects.length === 1 && byNameState.projects[0]?.id === dupProj.id, `byName() did not prefer non-archived workspace: ${JSON.stringify(byNameState.projects)}`)
 
-  const cli = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: home, ICHOR_URL: url, ICHOR_KEY: key } })
+  const cli = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd: `${import.meta.dir}/..`, env: { ...childEnv(home), ICHOR_URL: url, ICHOR_KEY: key } })
   const cliOut = cli.stdout.toString()
   need(cli.exitCode === 0 && cliOut.includes("owners-own (archived)") && !cliOut.includes("Q1 "), `Unexpected CLI state output:\n${cliOut}`)
 
@@ -427,7 +426,7 @@ try {
   owner2.order("say", { id: backSayId, project: project.id, text: "Back again." })
   await owner2.until("Say after bringing workspace back did not confirm.", m => m.got === backSayId)
 
-  const cliLive = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: home, ICHOR_URL: url, ICHOR_KEY: key } })
+  const cliLive = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd: `${import.meta.dir}/..`, env: { ...childEnv(home), ICHOR_URL: url, ICHOR_KEY: key } })
   const cliLiveOut = cliLive.stdout.toString()
   need(
     cliLive.exitCode === 0
@@ -466,24 +465,24 @@ try {
   need(!storedBytes().includes(workSecret), "Working quest addition secret leaked into ichor.db.")
 
   // Engine tick: a quest goes on when its workspace is active, while the one of an archived workspace stays held.
-  const tickHome = mkdtempSync("/tmp/ichor-tick-")
-  try {
+  {
     const tickCheck = Bun.spawnSync([process.execPath, "-e", `
       import { get, save } from "./src/store.ts"
       import { tick } from "./src/quests.ts"
+      import { waitForEvent } from "./deploy/pace.ts"
       const models = { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" }
       save("project", { id: "p-active", name: "Active", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "ask", models })
       save("project", { id: "p-arch", name: "Archived", url: "https://example.invalid/b.git", branch: "main", rule: "any", servers: [], push: "ask", models, archived: Date.now() })
       save("quest", { id: "q-active", n: 1, project: "p-active", title: "Active quest", goal: "Still goes on", state: "posted", round: 1, at: Date.now() })
       save("quest", { id: "q-proj-arch", n: 2, project: "p-arch", title: "Workspace quest", goal: "Stays held", state: "posted", round: 1, at: Date.now() })
-      tick()
-      for (const end = Date.now() + 8_000; Date.now() < end && get("quest", "q-active")?.state === "posted";) { await Bun.sleep(20); tick() }
+      await waitForEvent("Active quest stayed posted.", undefined, () => {
+        if (get("quest", "q-active")?.state !== "posted") return true
+        tick()
+      }, { pollMs: 20 })
       const a = get("quest", "q-active")?.state, b = get("quest", "q-proj-arch")?.state
       if (a !== "planning" || b !== "posted") { console.error("Unexpected states:", { a, b }); process.exit(1) }
-    `], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: tickHome, ICHOR_HOME: tickHome } })
+    `], { cwd: `${import.meta.dir}/..`, env: childEnv(work.other) })
     need(tickCheck.exitCode === 0, `Engine archive check failed: ${tickCheck.stderr.toString()}`)
-  } finally {
-    rmSync(tickHome, { recursive: true, force: true })
   }
 
   // Archive, bring back, and owner-name a Leader's field.
@@ -589,8 +588,4 @@ try {
   guest2.close()
   console.log("Ichor starts, keeps strangers out, confirms messages, hides keys, manages memory, archives and restores, and its page, files and API work.")
 } catch (e) { console.error(e instanceof Error ? e.message : e); code = 1 }
-app.kill()
-await app.exited
-fake.stop(true)
-rmSync(home, { recursive: true, force: true })
-process.exit(code)
+await work.finish(code)

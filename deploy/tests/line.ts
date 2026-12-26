@@ -42,66 +42,19 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   }
 }
 
-// 1. Special files stay exclusive while the quest works. Common files remain parallel.
+// 1. The same files are no reason to wait, whoever writes them. Only building on another quest is.
 {
-  const files = Array.from({ length: 20 }, (_, i) => `src/a${i}.ts`)
+  const files = ["checkout.ts", "tax.ts"], opts = { now: NOW, agentsFit: () => 9 }
   for (const over of [{ state: "working" }, { state: "judging" }, { state: "pushing" }, { state: "planning", replanned: true }] as Partial<LineQuest>[]) {
     const working = mk(1, { ...over, begun: true, liveAgent: true, files })
     need(reallyWorking(working), `${over.state} is really working`)
-    const dec = decideLine([working, mk(2, { files }), mk(3, { files, tasks: 1, hard: 1 })], { now: NOW, agentsFit: () => 9 })
-    eq(dec.map(d => d.action).join(), "files,files", `special files are held while the other is ${over.state}`)
+    const dec = decideLine([working, mk(2, { files }), mk(3, { files, tasks: 1, hard: 1 }), mk(4, { files, first: { at: NOW, with: [] } })], opts)
+    eq(dec.map(d => d.action).join(), "admit,admit,admit", `three quests on the same files begin beside one that is ${over.state}`)
+    eq(dec[0]?.id, "q-4", "the marked one first")
   }
-
-  const opts = { now: NOW, agentsFit: () => 9 }
-  const active = mk(1, { begun: true, liveAgent: true, files: ["src/types.ts", "./src/cart/", "README.md"] })
-  const history = [6, 7, 8, 9].map(n => mk(n, { state: "delivered", files: ["src/types.ts", `src/feature-${n}.ts`] }))
-  const common = mk(4, { files: ["src/types.ts", "README.md"] })
-  eq(decideLine([active, ...history, common], opts)[0]?.action, "admit", "common and ignored paths stay parallel")
-  eq(decideLine([{ ...active, files: ["src/types.ts"] }, ...history, common], opts)[0]?.action, "files", "even a common path stays exclusive when it is the whole job")
-  const cart = mk(5, { files: ["src/cart/checkout.ts"], anyway: true })
-  eq(decideLine([active, cart], opts)[0]?.action, "files", "Start anyway cannot bypass an active writer")
-  eq(decideLine([active, { ...cart, project: "elsewhere" }], opts)[0]?.action, "admit", "paths belong to their project")
-
-  const checkout = { files: ["checkout.ts"], tasks: 1 }
-  const writer = mk(1, { ...checkout, begun: true, liveAgent: true })
-  const marked = mk(2, { ...checkout, first: { at: NOW, with: [] } })
-  const waiting = [marked, mk(3, checkout), mk(4, checkout)]
-  eq(decideLine([writer, ...waiting], opts).map(d => d.action).join(), "files,files,files", "three requests cannot make checkout common")
-  const paused = mk(1, { ...writer, state: "paused" })
-  eq(decideLine([paused, marked], opts)[0]?.action, "files", "Pause keeps the active writer's reservation")
-  eq(decideLine([{ ...paused, liveAgent: false }, ...waiting], opts).map(d => d.action).join(), "admit,files,files", "only the mark starts after the writer finishes")
-  const resume = { ...writer, liveAgent: false, resuming: true }
-  const next = { ...marked, begun: true, liveAgent: true }
-  eq(decideLine([resume, next], opts)[0]?.action, "files", "Resume waits for the new writer")
-  eq(decideLine([resume, mk(3, checkout)], opts).map(d => d.action).join(), "admit,files", "Resume reclaims the file before another start")
-
-  const running = mk(3, { ...checkout, begun: true, liveAgent: true })
-  const held = decideLine([resume, marked, running], opts)
-  need(held.length === 2 && held.every(d => d.action === "files" && d.blockers.includes(3)), "Q1 and Q2 wait for the live Q3 writer")
-  const released = decideLine([resume, marked, { ...running, state: "delivered", liveAgent: false }], opts)
-  eq(released.find(d => d.id === marked.id)?.action, "admit", "marked Q2 starts when Q3 finishes")
-  const blocked = released.find(d => d.id === resume.id)
-  need(blocked?.action === "files" && blocked.blockers.join() === "2", "resumed Q1 waits for Q2")
-  eq(decideLine([resume], { now: NOW, agentsFit: () => 0 })[0]?.action, "room", "even an uncontested resume needs room")
-  eq(decideLine([{ ...resume, liveAgent: true }, marked], opts)[0]?.action, "files", "a still-live writer keeps its files during resume")
-
-  // Identical multi-file plans stay exclusive even after delivered history touches both files, while differing plans sharing common infrastructure stay parallel.
-  const pair = ["checkout.ts", "tax.ts"]
-  const pairHistory = [21, 22, 23, 24].map(n => mk(n, { state: "delivered", ended: NOW - 10_000 + n, files: pair }))
-  const runningPair = mk(26, { begun: true, liveAgent: true, files: pair })
-  const markedPair = mk(25, { files: pair, first: { at: NOW, with: [] } })
-  const markedPairReordered = mk(27, { files: ["./tax.ts", "checkout.ts"], first: { at: NOW, with: [] } })
-  const pairDec = decideLine([...pairHistory, runningPair, markedPair], opts)
-  need(pairDec[0]?.action === "files" && pairDec[0].blockers.join() === "26", `identical multi-file plan must wait behind running writer: ${JSON.stringify(pairDec)}`)
-  eq(decideLine([...pairHistory, runningPair, markedPairReordered], opts)[0]?.action, "files", "reordered identical multi-file plan stays exclusive")
-
-  const infraHistory = [31, 32, 33, 34].map(n => mk(n, { state: "delivered", ended: NOW - 10_000 + n, files: ["src/types.ts", "src/shared.ts", `src/feature-${n}.ts`] }))
-  const infraRunning = mk(35, { begun: true, liveAgent: true, files: ["src/types.ts", "src/shared.ts", "src/cart.ts"] })
-  const infraOther = mk(36, { files: ["src/types.ts", "src/shared.ts", "src/profile.ts"] })
-  eq(decideLine([...infraHistory, infraRunning, infraOther], opts)[0]?.action, "admit", "differing plans sharing common infrastructure stay parallel")
-  const infraIdenticalRun = mk(37, { begun: true, liveAgent: true, files: ["src/types.ts", "src/shared.ts"] })
-  const infraIdenticalWait = mk(38, { files: ["src/types.ts", "src/shared.ts"], first: { at: NOW, with: [] } })
-  eq(decideLine([...infraHistory, infraIdenticalRun, infraIdenticalWait], opts)[0]?.action, "files", "identical multi-file plan of common files stays exclusive")
+  const resume = mk(1, { files, begun: true, resuming: true })
+  eq(decideLine([resume, mk(2, { files, begun: true, liveAgent: true })], opts)[0]?.action, "admit", "nor does one that goes on wait")
+  eq(decideLine([resume], { now: NOW, agentsFit: () => 0 })[0]?.action, "room", "it needs room like all others")
 
   // A quest that names another waits for it, also when that one is stuck, but not once it is on the main branch.
   const named = mk(2, { buildsOn: [1], files: ["src/y.ts"] })

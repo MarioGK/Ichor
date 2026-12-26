@@ -1,7 +1,7 @@
 /** What the agents are told. Short on purpose: they are good models. */
 import { campaignContext, canCut, type TooBig } from "./campaign.ts"
+import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
 import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, type CampaignPeer } from "./cut.ts"
-export { CUT_FORM, ownWords, wholeWords, type CampaignPeer } from "./cut.ts"
 import { allowedFor } from "./models.ts"
 import { clip as oneLine } from "./proven.ts"
 import { formatProveList } from "./proving.ts"
@@ -13,6 +13,10 @@ import { modelList } from "./catalog.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
 
+export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
+
+export { CUT_FORM, ownWords, wholeWords, type CampaignPeer } from "./cut.ts"
+
 const json = (shape: string) => `End with one \`\`\`json block, exact shape, nothing after:\n${shape}`
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
 const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\n").slice(-30_000)
@@ -22,13 +26,12 @@ export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240
 export const ABILITIES_LIMIT = 860 + TODO_ABILITY_LIMIT
 export const FIX_LIMIT = 500
-export const FOLDER_LIMIT = 1_500
 export const READ_LIMIT = 20_000
 export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
+export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -53,81 +56,6 @@ export const abilitiesText = (keys: readonly AbilityKey[]) => keys.map(k => ABIL
 const abilityBlock = (keys?: readonly AbilityKey[], fix?: string) => {
   const lines = [...(keys?.length ? [abilitiesText(keys)] : []), ...(fix ? [fix] : [])]
   return lines.length ? lines.join("\n") : undefined
-}
-
-const FOLDER_HEAD = "\nInstructions from the folder:\n"
-const FOLDER_BODY_LIMIT = FOLDER_LIMIT - FOLDER_HEAD.length - 1
-
-function cutAtLine(text: string, max: number, note: string): string {
-  if (text.length <= max) return text
-  const avail = max - note.length - 1
-  if (avail <= 0) return note.slice(0, max)
-  const lines = text.split("\n")
-  let out = ""
-  for (const l of lines) {
-    const next = out ? `${out}\n${l}` : l
-    if (next.length > avail) break
-    out = next
-  }
-  if (out) return `${out}\n${note}`
-  const head = text.slice(0, avail)
-  const sp = head.lastIndexOf(" ")
-  const trimmed = (sp > avail * 0.5 ? head.slice(0, sp) : head).trimEnd()
-  return trimmed ? `${trimmed}\n${note}` : note.slice(0, max)
-}
-
-export type FolderInput = {
-  folder?: string
-  general?: string
-  workspace?: string
-  skills: { name: string; path: string; description: string }[]
-}
-
-/** Formats general instructions, workspace instructions and skill summaries so the whole section fits in FOLDER_LIMIT (1,500) chars. */
-export function formatFolder(x: FolderInput): string {
-  const blocks: { label: string; path: string; body: string }[] = []
-  const gen = x.general?.trim()
-  if (gen) blocks.push({ label: "god/INSTRUCTIONS.md", path: "god/INSTRUCTIONS.md", body: gen })
-  const ws = x.workspace?.trim()
-  if (ws && x.folder) {
-    const p = `god/${x.folder}/INSTRUCTIONS.md`
-    blocks.push({ label: p, path: p, body: ws })
-  }
-  if (x.skills.length) {
-    const list = x.skills.map(s => `- ${s.name}: ${s.description.replace(/\s+/g, " ").trim()}`).join("\n")
-    blocks.push({ label: "Skills (read skills/<name>/SKILL.md)", path: "skills", body: list })
-  }
-  if (!blocks.length) return ""
-
-  const full = blocks.map(b => `[${b.label}]\n${b.body}`)
-  const joined = full.join("\n\n")
-  if (joined.length <= FOLDER_BODY_LIMIT) return joined
-
-  // Water-fill budget across blocks so small files are never starved by one huge file.
-  const sepTotal = 2 * (blocks.length - 1)
-  let rem = FOLDER_BODY_LIMIT - sepTotal
-  const alloc = new Array<number>(blocks.length).fill(0)
-  const order = blocks.map((_, i) => i).sort((a, b) => full[a]!.length - full[b]!.length)
-  for (let idx = 0; idx < order.length; idx++) {
-    const i = order[idx]!
-    const left = order.length - idx
-    const share = Math.floor(rem / left)
-    const take = Math.min(full[i]!.length, share)
-    alloc[i] = take
-    rem -= take
-  }
-
-  const out = blocks.map((b, i) => {
-    const limit = alloc[i]!
-    const prefix = `[${b.label}]\n`
-    const note = `…(cut; read ${b.path})`
-    if (full[i]!.length <= limit) return full[i]!
-    const bodyLimit = limit - prefix.length
-    if (bodyLimit >= note.length) return prefix + cutAtLine(b.body, bodyLimit, note)
-    return note.slice(0, Math.max(0, limit))
-  })
-  const res = out.join("\n\n")
-  return res.length <= FOLDER_BODY_LIMIT ? res : res.slice(0, FOLDER_BODY_LIMIT)
 }
 
 export type GodState = {
@@ -347,10 +275,26 @@ ${json(planJson(p, PLAN_JSON))}`
 }
 
 export const SMALLER = "\u0000whole-quest\n"
-export type Rest = NonNullable<Quest["rest"]> & { movedFindings?: number[]; pageOnly?: boolean; omitted?: string[] }
+export type Rest = NonNullable<Quest["rest"]> & {
+  movedFindings?: number[]
+  /** Original moves, indexed into what, for validating repeated Leader answers. */
+  moves?: { item: number; wait: string; numbers: number[] }[]
+  pageOnly?: boolean
+  omitted?: string[]
+  waits?: string[]
+  /** Prerequisites in the same order as what, including items with no wait. */
+  waitsByItem?: string[][]
+  /** The first items were delivered before further work was left on the page. */
+  delivered?: { quest: number; count: number }
+}
 
-function scope(rest?: Rest) {
+function scope(rest?: Rest): string {
   if (!rest) return ""
+  if (rest.delivered) {
+    const { quest, count } = rest.delivered
+    return scope({ quest, what: rest.what.slice(0, count) }) +
+      scope({ pageOnly: true, what: rest.what.slice(count), omitted: rest.omitted })
+  }
   const where = rest.quest ? `moved to quest ${rest.quest}` : rest.pageOnly ? "left on this quest's page for the owner" : ""
   const omitted = where ? rest.omitted : rest.what
   return (where ? `This was ${where} and is no fault here. This cut overrides the original wishes, tests and earlier findings ONLY for the work below. For a wholly moved wish use "there":true and "saw":"${where}". Prove every retained part, including mixed wishes, as strictly as before.
@@ -384,13 +328,14 @@ Quest: ${q.title}
 ${q.goal}
 ${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
 ${scope(q.rest)}${smaller ? `The God cut this quest smaller. Keep a useful delivery now. Return tasks:[] only if completed implementation is ready for review.
+${part("Checks of finished tasks:", finishedChecks(x.done))}
 ${part("Open findings:", q.findings?.filter(f => f.open).map(f => `#${f.n} [${f.weight}] ${f.text}`).join("\n"))}
-Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
+Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. ${KEEP_RULE} "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
 ` : q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 
-${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","ask":false') : q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
+${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","keep":[],"ask":false') : q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */
@@ -578,6 +523,9 @@ If it is not one clear riskless change in one or two places, or would touch any 
 ${json(shape)}`
 }
 
+/** To the Angel of a small quest after its three minutes. */
+export const LOOK_NOW = `Your three minutes are over. Begin nothing new and answer now, only with the JSON you were asked for, from what you have seen. A fault that you saw stays a "must". What you could not look at is no fault: name it in "findings" with "stops":"later".`
+
 export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
@@ -588,7 +536,7 @@ export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Files:", x.files)}
-Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and one picture of the changed place at 390 px in $HOME/ichor/shots/ (never commit) if visible, in "shots". Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: three minutes are enough.
+Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and, if visible, one picture of the changed place at 390 px and one at 1440 px in $HOME/ichor/shots/ (never commit), in "shots". Look at nothing else: the background check finds the rest after it is live, and taking a small change back takes a minute. Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: you have three minutes, then say what you have seen.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
 Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain", and "live": true when it can only be seen once this is live (real use, real days): that is no reason to fail.
