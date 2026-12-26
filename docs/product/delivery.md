@@ -15,7 +15,9 @@ Previously failing checks run first. If more commands remain than the worker can
 
 ## Release
 
-In [Going live](../../src/web/settings/tabs/live.tsx), choose **Ask me first** to approve a release yourself or **Go live automatically** to publish after the Angel passes it. Set **Live version address** to verify deployment. The [Citadel](../../src/web/atlas/sheet.tsx) distinguishes automatic branch updates from verified deployments. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
+Only the global owner sets the policy in [Going live](../../src/web/settings/tabs/live.tsx). With **Ask me first**, the global owner or a [project Owner](access.md#project-ownership) for that quest’s workspace can approve **Go live** or **Update repository** from the quest or [Inbox](recovery.md#work-needs-a-person). Members cannot approve a release. See the [quest permissions](../../src/rights.ts) and [Inbox approval checks](../../deploy/tests/inbox-golive.ts).
+
+**Go live automatically** publishes after the Angel passes the quest. Set **Live version address** to verify deployment. The [Citadel](../../src/web/atlas/sheet.tsx) distinguishes automatic branch updates from verified deployments. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
 
@@ -27,6 +29,6 @@ If a deployment finishes late or a push confirmation is lost, [delivery tracking
 
 ## Take it back
 
-Open a live quest and choose **Take it back**. Review later dependencies and data warnings before confirming. Ichor creates a reversing commit. Stored data changes remain. If the quest shipped in a group, Ichor tries to remove just its changes. When they cannot be separated safely, it names the related quests and offers follow-up work to preserve them.
+As the global owner, open a live quest and choose **Take it back**. Review later dependencies and data warnings before confirming. Ichor creates a reversing commit. Stored data changes remain. If the quest shipped in a group, Ichor tries to remove just its changes. When they cannot be separated safely, it names the related quests and offers follow-up work to preserve them.
 
 Check [proof comparison](../../src/proof-comparison.ts), [live recovery](../../deploy/tests/live-recovery.ts), [post-delivery checks](../../deploy/tests/after-delivery.ts) and [group reversal](../../deploy/tests/undo-train.ts).

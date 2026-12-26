@@ -555,7 +555,7 @@ const server = Bun.serve<Socket>({
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
         const runOrder = () => orders[order as OrderName](rest, me, ws)
-        const answer = me.owner && !me.trying && ownerActions.has(order as OwnerActionKind)
+        const answer = (me.owner || order === "answer") && !me.trying && ownerActions.has(order as OwnerActionKind)
           ? await runWithOwnerSocket(me, order as OwnerActionKind, ownerSocketTarget(order as OwnerActionKind, rest), runOrder)
           : await runOrder()
         if (answer) { const payload = JSON.stringify(answer); ws.send(payload, payload.length > 300) }

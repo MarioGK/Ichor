@@ -26,7 +26,7 @@ export function myGod(me: Pick<Me, "id" | "owner">, project: string): Project {
   return get("project", project)!
 }
 
-// --- The owner lets people in and takes them out ---
+// --- Owners let people in and take them out ---
 
 const there = (project: string) => get("project", project) ?? (() => { throw new Error(NOT_HERE) })()
 const without = (list: string[] | undefined, x: string) => list?.filter(e => e !== x) ?? []
@@ -55,24 +55,44 @@ export function setProjectRole(me: Me, project: string, user: string, role: "own
   savePeople(p.id, p.members, p.expected ?? [], owners, peopleRev)
 }
 
-/** Lets one person in by address: at once when they are signed in here, else as soon as they sign in with it. */
-export function invitePerson(project: string, email: string) {
+function managedProject(me: Me, project: string) {
   const p = there(project)
+  if (me.trying || projectRole(me, project) !== "owner" || (!me.owner && p.archived)) throw new Error(NOT_HERE)
+  return p
+}
+
+// A verified session can expire while its account still has a protected role.
+function checkAddress(me: Me, p: Project, email: string) {
   const known = signedInAs(email)
   if (isOwnerEmail(email) || (known && globalOwner(known))) throw new Error("The owner is always in.")
+  if (!me.owner && [me.id, ...(p.owners ?? [])].some(id => id === known || get("user", id)?.email === email)) {
+    throw new Error("Only the global owner can change project Owners.")
+  }
+  return known
+}
+
+/** Lets one person in by address: at once when they are signed in here, else as soon as they sign in with it. */
+export function invitePerson(me: Me, project: string, email: string) {
+  const p = managedProject(me, project)
+  const known = checkAddress(me, p, email)
   if (known ? p.members?.includes(known) : p.expected?.includes(email)) return
   if (many(p) >= MOST) throw new Error("This God has too many people already.")
   if (known) changePeople(p, [...(p.members ?? []), known], without(p.expected, email))
   else changePeople(p, p.members ?? [], [...(p.expected ?? []), email])
 }
 /** Takes back an invitation that nobody has used yet. */
-export function uninvitePerson(project: string, email: string) {
-  const p = there(project)
+export function uninvitePerson(me: Me, project: string, email: string) {
+  const p = managedProject(me, project)
+  checkAddress(me, p, email)
   if (p.expected?.includes(email)) changePeople(p, p.members ?? [], without(p.expected, email))
 }
 /** Takes somebody out. An invitation of their address would let them in again, so it ends too. */
-export function removePerson(project: string, user: string) {
-  const p = there(project), email = get("user", user)?.email ?? ""
+export function removePerson(me: Me, project: string, user: string) {
+  const p = managedProject(me, project)
+  if (!me.owner && (user === me.id || !p.members?.includes(user) || p.owners?.includes(user))) {
+    throw new Error("Choose a current Member.")
+  }
+  const email = get("user", user)?.email ?? ""
   if (globalOwner(user)) throw new Error("The owner is always in.")
   if (p.members?.includes(user) || (email && p.expected?.includes(email))) changePeople(p, without(p.members, user), without(p.expected, email))
 }
