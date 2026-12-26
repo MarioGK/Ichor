@@ -17,6 +17,7 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { AgentJoinEntry } from "../../src/agents.ts"
+import { bundleWeb } from "../../src/bundle.ts"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { SkillRow, SkillsView } from "../../src/skills.ts"
 import type { Project, Server } from "../../src/types.ts"
@@ -265,14 +266,7 @@ function makeServersFixture(now = NOW): State {
 // ==========================================================================
 
 {
-  const built = await Bun.build({
-    entrypoints: [join(REPO, "src/web/index.html")],
-    splitting: true,
-    minify: true,
-    publicPath: "/",
-    define: { "process.env.NODE_ENV": '"production"' },
-  })
-  need(built.success, `Client build failed: ${built.logs.map(l => l.message).join("\n")}`)
+  const built = await bundleWeb({ dev: false })
   const forbiddenServerMarkers = [
     "agents.db",
     "skills.db",
@@ -286,11 +280,11 @@ function makeServersFixture(now = NOW): State {
     "BRING_SCRIPT",
     "SCAN_SCRIPT",
   ]
-  for (const out of built.outputs) {
-    if (!out.path.endsWith(".js") && !out.path.endsWith(".html")) continue
-    const content = await out.text()
+  for (const [path, file] of built) {
+    if (!path.endsWith(".js") && !path.endsWith(".html") && path !== "/") continue
+    const content = await file.body.text()
     for (const marker of forbiddenServerMarkers) {
-      need(!content.includes(marker), `Client bundle artifact ${out.path} leaked server code marker "${marker}"!`)
+      need(!content.includes(marker), `Client bundle artifact ${path} leaked server code marker "${marker}"!`)
     }
   }
 }

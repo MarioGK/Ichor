@@ -147,8 +147,11 @@ export function heardLoad(id: string, x: { average: number; cores: number; ticks
   misses.set(id, x.t3 ? 0 : 1)
   show("server", { ...now, load })
 }
+// Hoisted binding (no TDZ) so `hear.ts` can register itself even when evaluated before `servers.ts` in an import cycle.
+var hearsByItself: ((server: string) => boolean) | undefined
+export function setHears(fn: (server: string) => boolean) { hearsByItself = fn }
 /** Servers whose load comes by itself. Set by `hear.ts`, which needs this file. */
-export const byItself = { hears: (_: string) => false }
+export const byItself = { hears: (server: string) => (hearsByItself ? hearsByItself(server) : false) }
 
 const misses = new Map<string, number>()
 const measuring = new Set<string>()
