@@ -1039,7 +1039,7 @@ const RunningPartySummary = memo(function RunningPartySummary({
   ].filter(Boolean)
   // Keep compact status crisp when badge already shows With the Angel / Planning / Going live
   const compactNow = statusNow
-    .replace(/^(?:An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
+    .replace(/^(?:The Angel|An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
     .replace(/^A Leader is writing the plan\.?$/i, "Writing plan")
     .replace(/^The work is added and the live site is updating\.?$/i, "Updating live site")
   const tip = workers.length
