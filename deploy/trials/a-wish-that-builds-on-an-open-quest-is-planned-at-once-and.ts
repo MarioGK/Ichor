@@ -6,7 +6,7 @@ import { json, byRole } from "../trial-t3.ts"
 import { quests, statusMod, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("a wish that builds on an open quest is planned at once and written when that one is live, or anyway", async c => {
-  // 1. "Build on quest N" waits before planning; once N lands, Leader's checkout has N's change.
+  // 1. "Build on quest N" plans immediately; once N lands, the builder's checkout has N's change.
   {
     const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
     let release1!: () => void
@@ -75,7 +75,7 @@ await scenario("a wish that builds on an open quest is planned at once and writt
     need(c.mainFile(p, "base.txt") === "from-q1\nfrom-q2\n", `Unexpected base.txt on main: ${c.mainFile(p, "base.txt")}`)
   }
 
-  // 2. Start anyway frees a quest waiting before planning (also tests Portuguese phrasing).
+  // 2. Start anyway frees a quest waiting before writing (also tests Portuguese phrasing).
   {
     const p = c.project({ push: "alone" }, { "a.txt": "0\n", "b.txt": "0\n" })
     let release1!: () => void
@@ -115,7 +115,7 @@ await scenario("a wish that builds on an open quest is planned at once and writt
     need(q2LeaderStarted && !c.tasks(q2.id)[0]!.run, "PT child must be planned and wait before Start anyway.")
     c.act(waiting, "anyway")
     await c.waitUntil("PT child is written after anyway", () => c.tasks(q2.id)[0]?.run)
-    need(c.store.get("quest", q1.id)?.state === "working", "Base quest must still be running when Start anyway runs Leader.")
+    need(c.store.get("quest", q1.id)?.state === "working", "Base quest must still be running when Start anyway starts the builder.")
     release1()
     await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
@@ -208,13 +208,16 @@ await scenario("a wish that builds on an open quest is planned at once and writt
     checkParse("build on 2 columns and 3 rows", [])
     checkParse("quest 1 got stuck", [], "Build on mobile")
 
-    // End-to-end: open q1 and q2; verify all judge wordings wait before planning, and "Build on quests 1 and 2" waits for BOTH to land.
+    // End-to-end: open q1 and q2; verify all wordings plan immediately and wait before writing, and "Build on quests 1 and 2" waits for BOTH to land.
     const p = c.project({ push: "alone" }, { "one.txt": "0\n", "two.txt": "0\n", "both.txt": "0\n" })
     let release1!: () => void, release2!: () => void
     const gate1 = new Promise<void>(r => { release1 = r })
     const gate2 = new Promise<void>(r => { release2 = r })
-    let q1Started = false, q2Started = false, qBothLeaderStarted = false, qBothLeaderSawBoth = false
-    const unexpectedLeaders: string[] = []
+    let q1Started = false, q2Started = false, qBothPrompt = ""
+    const waitingToWrite = (id: string) => {
+      const tasks = c.tasks(id)
+      return tasks.length === 1 && tasks[0]!.tries === 0 && !tasks[0]!.run
+    }
 
     c.agent(byRole({
       leader: t => {
@@ -236,23 +239,12 @@ await scenario("a wish that builds on an open quest is planned at once and writt
             ask: false,
           })
         }
-        if (t.title.includes("Multi follow-up")) {
-          qBothLeaderStarted = true
-          qBothLeaderSawBoth = readFileSync(join(t.worktree, "one.txt"), "utf8") === "from-1\n"
-            && readFileSync(join(t.worktree, "two.txt"), "utf8") === "from-2\n"
-          return json({
-            summary: "Write both.txt.",
-            hard: 1,
-            tasks: [{ n: 1, title: "MBBoth", brief: "Write both.txt", role: "builder", done_means: "ok", files: ["both.txt"], after: [] }],
-            tests: ["ok"],
-            ask: false,
-          })
-        }
-        unexpectedLeaders.push(t.title)
+        const both = t.title.includes("Multi follow-up")
+        if (both) qBothPrompt = t.message
         return json({
-          summary: "Unexpected.",
+          summary: "Write both.txt.",
           hard: 1,
-          tasks: [{ n: 1, title: "Unexpected", brief: "Noop", role: "builder", done_means: "ok", files: ["both.txt"], after: [] }],
+          tasks: [{ n: 1, title: both ? "MBBoth" : "Probe", brief: "Write both.txt", role: "builder", done_means: "ok", files: ["both.txt"], after: [] }],
           tests: ["ok"],
           ask: false,
         })
@@ -272,7 +264,11 @@ await scenario("a wish that builds on an open quest is planned at once and writt
           t.ship("mb2")
           return json({ done: true, summary: "mb2", checks: [{ what: "ok", passed: true, saw: "ok" }] })
         }
-        t.write("both.txt", `${readFileSync(join(t.worktree, "one.txt"), "utf8")}${readFileSync(join(t.worktree, "two.txt"), "utf8")}`)
+        need(t.title.includes("MBBoth"), "A probe started writing while its dependency was open.")
+        const one = readFileSync(join(t.worktree, "one.txt"), "utf8")
+        const two = readFileSync(join(t.worktree, "two.txt"), "utf8")
+        need(one === "from-1\n" && two === "from-2\n", "The builder must see both changes.")
+        t.write("both.txt", one + two)
         t.ship("mbboth")
         return json({ done: true, summary: "mbboth", checks: [{ what: "ok", passed: true, saw: "ok" }] })
       },
@@ -285,9 +281,10 @@ await scenario("a wish that builds on an open quest is planned at once and writt
     await c.waitUntil("MB1 and MB2 both running", () => q1Started && q2Started)
 
     const qBoth = c.post(p, { title: "Multi follow-up", goal: `Build on quests ${q1.n} and ${q2.n}: combine one.txt and two.txt` })
-    const waitBoth = await c.waitFor(qBoth.id, x => x.state === "planning" && same(x.behind ?? [], [q1.n, q2.n]))
+    const waitBoth = await c.waitFor(qBoth.id, x => x.state === "working" && same(x.behind ?? [], [q1.n, q2.n]))
     need(waitBoth.why === `Comes after quests ${q1.n} and ${q2.n}, which it builds on.`, `Unexpected multi builds-on why: ${waitBoth.why}`)
-    need(!waitBoth.leader && !qBothLeaderStarted, "Multi follow-up must not start Leader while quests 1 and 2 are open.")
+    need(qBothPrompt.includes("Write one.txt.") && qBothPrompt.includes("Write two.txt."), "The Leader must see both plans.")
+    need(waitingToWrite(qBoth.id), "Multi follow-up must wait for both quests before writing.")
 
     const probes: [string, number[]][] = [
       [`Build on quest ${q1.n} and quest ${q2.n}`, [q1.n, q2.n]],
@@ -302,26 +299,24 @@ await scenario("a wish that builds on an open quest is planned at once and writt
     ]
     for (const [goal, want] of probes) {
       const qp = c.post(p, { title: `Probe ${goal}`, goal })
-      const held = await c.waitFor(qp.id, x => x.state === "planning" && same(x.behind ?? [], want))
-      need(!held.leader, `Probe "${goal}" must not start Leader while open quest waits.`)
+      const held = await c.waitFor(qp.id, x => x.state === "working" && same(x.behind ?? [], want))
+      need(waitingToWrite(held.id), `Probe "${goal}" must be planned but wait before writing.`)
       c.act(held, "stop")
       await c.waitFor(qp.id, x => x.state === "stopped")
     }
-    need(unexpectedLeaders.length === 0, `No probe may start a Leader, saw: ${unexpectedLeaders.join(", ")}`)
 
     // Release q1 only: qBoth must STILL wait for q2.
     release1()
     await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    const waitSecond = await c.waitFor(qBoth.id, x => x.state === "planning" && same(x.behind ?? [], [q2.n]))
+    const waitSecond = await c.waitFor(qBoth.id, x => x.state === "working" && same(x.behind ?? [], [q2.n]))
     need(waitSecond.why === `Comes after quest ${q2.n}, which it builds on.`, `Unexpected narrowed why: ${waitSecond.why}`)
     for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(25) }
-    need(!qBothLeaderStarted, "Multi follow-up must still wait until quest 2 also lands.")
+    need(waitingToWrite(qBoth.id), "Multi follow-up must still wait until quest 2 also lands.")
 
-    // Release q2: now qBoth plans on top of BOTH q1 and q2 and delivers.
+    // Release q2: now qBoth writes on top of BOTH q1 and q2 and delivers.
     release2()
     await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     await c.waitFor(qBoth.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(qBothLeaderStarted && qBothLeaderSawBoth, "Multi follow-up Leader must see both q1 and q2 changes.")
     need(c.mainFile(p, "both.txt") === "from-1\nfrom-2\n", `Unexpected both.txt on main: ${c.mainFile(p, "both.txt")}`)
   }
 })
