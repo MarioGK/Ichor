@@ -3,7 +3,7 @@ import { $ } from "bun"
 import { belongs } from "./access.ts"
 import { session, tooMany, type Me } from "./auth.ts"
 import { defaults } from "./elastic.ts"
-import { appThere } from "./github.ts"
+import { appThere, ask, nameOf, tokenFor } from "./github.ts"
 import { partOf } from "./shared.ts"
 import { seen } from "./member.ts"
 import { kinds } from "./schema.ts"
@@ -11,14 +11,30 @@ import { hide } from "./secret.ts"
 import { all, get, save, secret } from "./store.ts"
 import type { Docs, Kind } from "./types.ts"
 
-const KEEP = 10
-/** Remembers since when this version runs, and what was new in it. It never holds up the start. */
-export async function noteVersion(version: string, cwd = `${import.meta.dir}/..`) {
-  if (version === "dev" || get("settings", "main")?.versions?.[0]?.version === version) return
-  const r = await $`git log -1 --format=%s`.cwd(cwd).nothrow().quiet().catch(() => undefined)
-  const said = r?.exitCode === 0 ? hide(r.text().trim()).slice(0, 240) : ""
-  const old = get("settings", "main")
-  save("settings", { rent: { ...defaults }, ...old, id: "main", versions: [{ version, at: Date.now(), ...(said && !/^Merge /.test(said) && { what: said }) }, ...(old?.versions ?? [])].slice(0, KEEP) })
+const KEEP = 10, NEWS = 5
+/** The first lines of what came in, the newest first. Joining branches and half-done work is no news. */
+export const news = (messages: string[]) => [...new Set(messages.map(m => hide(m.split("\n")[0]!.trim())).filter(m => m && !/^(?:merge|join|wip)\b/i.test(m)).map(m => m.length > 240 ? `${m.slice(0, 239)}…` : m))].slice(0, NEWS)
+
+/** What is between two versions, as GitHub knows it: a release holds only its own last commit, which mostly just joins two branches. */
+async function between(before: string | undefined, version: string): Promise<string[]> {
+  const repo = nameOf(process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor")
+  if (!repo) return []
+  const { token } = await tokenFor(repo, "read")
+  const r = await ask(before ? `/repos/${repo}/compare/${before}...${version}` : `/repos/${repo}/commits?sha=${version}&per_page=20`, { token })
+  const list = (before ? [...(r.data?.commits ?? [])].reverse() : r.data) as { commit?: { message?: string } }[]
+  return r.status === 200 && Array.isArray(list) ? news(list.map(c => c.commit?.message ?? "")) : []
+}
+
+/** Remembers since when this version runs, and what is new in it. It never holds up the start, and is not told twice. */
+export async function noteVersion(version: string, cwd = `${import.meta.dir}/..`, look = between) {
+  const versions = get("settings", "main")?.versions ?? [], at = versions[0]?.version === version ? versions[0].at : Date.now()
+  if (version === "dev" || (versions[0]?.version === version && versions[0].news)) return
+  const older = versions.filter(v => v.version !== version)
+  const keep = (list: string[]) => { const old = get("settings", "main"); save("settings", { rent: { ...defaults }, ...old, id: "main", versions: [{ version, at, ...(list.length && { news: list }) }, ...older].slice(0, KEEP) }) }
+  const own = await $`git log -1 --format=%s`.cwd(cwd).nothrow().quiet().then(r => r.exitCode === 0 ? news([r.text()]) : [], () => [])
+  keep(own)
+  const all = await look(older[0]?.version, version).catch(() => [])
+  if (all.length) keep(all)
 }
 
 /** Only whether each is there: never a value, nor a part of one. */

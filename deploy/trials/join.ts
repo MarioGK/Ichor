@@ -113,8 +113,8 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
 
     for (const [i, q] of quests.entries()) {
       const open = quests.slice(i)
-      // Each open quest has looked at what landed, and none of them joins while it is being built.
-      await c.waitUntil("the open quests have looked at the new main", () => open.every(o => !(c.store.get("quest", o.id) as Kept).moved))
+      // Each open quest knows what landed and keeps it for the end: none of them joins while it is being built.
+      if (i) await c.waitUntil("the open quests know of the new main", () => open.every(o => (c.store.get("quest", o.id) as Kept).moved))
       need(open.every(o => !joins(c, o).length), `A join was made before all parts were done: ${open.filter(o => joins(c, o).length).map(o => o.n).join(", ")}.`)
       gateOf(q.n).open()
       await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
