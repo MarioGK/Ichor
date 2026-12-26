@@ -655,11 +655,11 @@ try {
     await waitFor(`document.querySelector(".tabbar")`, "app shell loaded", 25_000)
   })
 
-  // 3a. Board tabs at 390px: Quests, Heroes, Trophies only
+  // 3a. Board tabs at 390px: Quests, To-do, Heroes, Trophies only (no Tavern)
   await evalPage(`location.hash = "#w/lantern/board"`)
-  await waitFor(`document.querySelectorAll('.gb-topbar-tabs [role=tab]').length === 3`, "3 board tabs")
+  await waitFor(`document.querySelectorAll('.gb-topbar-tabs [role=tab]').length === 4`, "4 board tabs")
   const tabLabels = await evalPage<string[]>(`[...document.querySelectorAll('.gb-topbar-tabs [role=tab]')].map(el => (el.textContent || "").trim())`)
-  need(tabLabels.join(",") === "Quests,Heroes,Trophies", `Expected tabs Quests,Heroes,Trophies, got ${JSON.stringify(tabLabels)}`)
+  need(tabLabels.join(",") === "Quests,To-do,Heroes,Trophies", `Expected tabs Quests,To-do,Heroes,Trophies, got ${JSON.stringify(tabLabels)}`)
 
   // 3b. Open old link to the OLDEST of 110 notes on phone (390px): must redirect, show visible note (not desktop hidden copy), and Back must return to board without loop
   await evalPage(`location.hash = "#w/lantern/tavern/tv-many-000"`)
@@ -863,7 +863,7 @@ try {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
 
   ws.close()
-  console.log("Live Chromium checks passed (3 tabs, oldest of 110 notes visible + Back works, 110 pagination, live quest link, History fold + draft persistence + submit, unknown link, archived, old note links keep body scroll 0 and tab bar aligned at 390x844/360x740/1440x900).")
+  console.log("Live Chromium checks passed (4 tabs, oldest of 110 notes visible + Back works, 110 pagination, live quest link, History fold + draft persistence + submit, unknown link, archived, old note links keep body scroll 0 and tab bar aligned at 390x844/360x740/1440x900).")
 } finally {
   await cleanup()
 }
