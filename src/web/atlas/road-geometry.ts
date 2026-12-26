@@ -82,6 +82,29 @@ function gap(p: Point, r: Box) {
   return Math.max(r.x-p.x, p.x-r.x-r.w, r.y-p.y, p.y-r.y-r.h)
 }
 
+// Gate anchors can be a few pixels inside the painted fort. Connect only
+// that last stretch through its wall, then block the entire fort again.
+function gate(p: Point, toward: Point, boxes: Box[], bounds: { width: number; height: number }, floor: number) {
+  const wall = boxes.find(r => gap(p,r) < 0)
+  if (!wall) return p
+  let best = p, score = Infinity
+  for (const pad of [5,2,0]) {
+    const exits = [
+      { x: wall.x-pad,y:p.y }, { x: wall.x+wall.w+pad,y:p.y },
+      { x:p.x,y:wall.y-pad }, { x:p.x,y:wall.y+wall.h+pad },
+    ]
+    for (const q of exits) {
+      if (q.x < 0 || q.x > bounds.width || q.y < floor || q.y > bounds.height) continue
+      const cost = (distance(p,q)-pad)*2 + distance(q,toward) + (5-pad)*2
+      if (cost < score && boxes.every(r => r === wall || gap(q,r) >= Math.min(pad,gap(p,r)))) {
+        best = q
+        score = cost
+      }
+    }
+  }
+  return best
+}
+
 // Some original radial roads run directly through a third settlement. Route
 // those around visible corners, relaxing the shoulder only in tight passages.
 function detour(a: Point, b: Point, boxes: Box[], width: number, height: number, floor: number, party: boolean) {
@@ -241,12 +264,18 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
     const original = parse(path)
     const start = original[0]!.a, end = original.at(-1)!.b
     const obstacles = outside ? full : boxes
-    const blocked = obstacles.filter(r => gap(start,r) >= 0 && gap(end,r) >= 0)
     const bounds = outside ? land : layout
-    const parts = original.flatMap(part => refine(part,blocked,outside ? river : water,
-      bounds.width,bounds.height,sky ? Math.min(ground,part.a.y,part.b.y) : 0,party))
+    const floor = sky ? Math.min(ground,start.y,end.y) : 0
+    const exit = gate(start,end,obstacles,bounds,floor)
+    const entry = gate(end,start,obstacles,bounds,floor)
+    original[0]!.a = exit
+    original.at(-1)!.b = entry
+    const parts = original.flatMap(part => refine(part,obstacles,outside ? river : water,
+      bounds.width,bounds.height,floor,party))
     const spans = outside ? abroad : home
     spans.trace(parts)
+    if (exit !== start) parts.unshift({ a:start,b:exit })
+    if (entry !== end) parts.push({ a:entry,b:end })
     return svg(parts)
   }
   // Split at every branch before bending a shared trunk. Even a route
