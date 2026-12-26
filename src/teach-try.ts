@@ -3,18 +3,18 @@
  * The answer is read the way the tasks of a real plan are, and kept as the last try in the settings.
  */
 import { canRun, modelList } from "./catalog.ts"
-import { label } from "./model-words.ts"
-import { splitModel } from "./model-list.ts"
-import { allow, allowedFor, limited, LIMIT, limitHit, pick, spent } from "./models.ts"
+import { allow, allowedFor, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
 import { hide } from "./secret.ts"
 import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
+import { ASSESSMENT_GUIDE, assessTask } from "./task-assessment.ts"
+import { routeTask } from "./task-routing.ts"
 import { rulesOf } from "./taught.ts"
-import { choose, fitModels } from "./teach.ts"
-import type { Project, Run, Server, TeachPart, TeachTry } from "./types.ts"
+import { stateOf } from "./teach.ts"
+import type { Project, RuleMark, Run, Server, Stands, Task, TeachPart, TeachRule, TeachTry } from "./types.ts"
 
 const MOST_WISH = 1_000, MOST_PARTS = 6, MOST_WHAT = 90
 /** A try that asks for longer than this was lost, for example by a restart of Ichor. */
@@ -27,6 +27,8 @@ export function tryAsk(p: Project, wish: string): string {
   return `You are the Leader of a quest in this workspace, and this is only a trial: open no file, use no tool, change nothing.
 Split this made-up wish into the parts that you would give to builders (1 to ${MOST_PARTS}) and name the model of each as in a real plan. "what" has at most ${MOST_WHAT} characters and is in the language of the wish.
 
+${ASSESSMENT_GUIDE}
+
 The wish:
 ${wish}
 
@@ -34,35 +36,94 @@ Allowed models:
 ${models}
 
 End with one \`\`\`json block, exact shape, nothing after:
-{"parts":[{"what":"","model":"","rule":""}]}`
+{"parts":[{"what":"","model":"","rule":"","hard":1,"risk":"low","riskWhy":""}]}`
 }
 
-const free = (model: string) => (limited.get(splitModel(model).key) ?? 0) <= Date.now()
+export type TryOutcome =
+  | { kind: "done"; parts: TeachPart[] }
+  | { kind: "wait"; what: string; wait: Wait; why: string; blocked: { what: string; wait: Wait }[] }
+  | { kind: "invalid" }
 
-/** The parts of an answer with their models, or nothing when it cannot be read. */
-export function readTry(p: Project, wish: string, text: string): TeachPart[] | undefined {
+const markOf = ({ id, name, for: what }: TeachRule): RuleMark => ({ id, name, for: what })
+
+/** The rule that a Leader named: "R2", "r2" or 2. */
+function namedRule(rules: readonly TeachRule[], said: unknown): TeachRule | undefined {
+  const n = typeof said === "number" ? said : typeof said === "string" ? Number(/^\s*r?(\d+)\s*$/i.exec(said)?.[1]) : NaN
+  return Number.isInteger(n) ? rules[n - 1] : undefined
+}
+
+function partTask(
+  p: Project,
+  wish: string,
+  what: string,
+  x: Record<string, unknown>,
+  rules: readonly TeachRule[],
+  list: ReturnType<typeof modelList>["models"],
+  may: readonly string[],
+): Partial<Task> {
+  const assessment = assessTask(x, { title: what, brief: wish })
+  const namedModel = allow(p, "party", x.model)
+  const matched = namedRule(rules, x.rule)
+  const hasRule = (typeof x.rule === "number" && Number.isFinite(x.rule)) || (typeof x.rule === "string" && x.rule.trim().length > 0)
+
+  if (matched) {
+    const { model, state } = stateOf(matched, list, may)
+    const rule = markOf(matched)
+    if (state === "ok" && model) return { title: what, brief: wish, ...assessment, model, rule, modelSource: "rule" }
+    const stands: Stands = { for: matched.name, why: state === "allow" ? "allow" : "server" }
+    return { title: what, brief: wish, ...assessment, rule, stands, modelSource: "rule" }
+  }
+  if (!hasRule && namedModel) {
+    return { title: what, brief: wish, ...assessment, model: namedModel, modelSource: "owner" }
+  }
+  return { title: what, brief: wish, ...assessment, modelSource: "automatic" }
+}
+
+const formatBlocked = (items: readonly { what: string; wait: Wait }[]) =>
+  hide(items.map(({ what, wait }) => `${what}: ${wait.wait.trim()}`).join(" "))
+
+/** Evaluates the Leader's answer using the shared task assessment and routing rules. */
+export function readTryOutcome(p: Project, wish: string, text: string): TryOutcome {
   const said = t3.answer<{ parts?: unknown }>(text)?.parts
-  if (!Array.isArray(said)) return
+  if (!Array.isArray(said)) return { kind: "invalid" }
   const rules = rulesOf(p), list = modelList().models, may = allowedFor(p, "party")
   const parts: TeachPart[] = []
-  for (const x of said as ({ what?: unknown; model?: unknown; rule?: unknown } | null)[]) {
-    if (parts.length >= MOST_PARTS) break
-    const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
+  const blocked: { what: string; wait: Wait }[] = []
+  let seen = 0
+
+  for (const raw of said) {
+    if (seen >= MOST_PARTS) break
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue
+    const x = raw as Record<string, unknown>
+    const what = typeof x.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
     if (!what) continue
-    const about = `${what} ${wish}`
-    const chosen = choose(rules, { model: allow(p, "party", x!.model), rule: x!.rule }, about, list, may)
-    let { rule, stands } = chosen, model = chosen.model
-    if (!model) { model = p.models.party; rule = undefined; stands = undefined }
-    if (!free(model)) {
-      const next = [...fitModels(rules, about, list, may), ...may].find(free)
-      if (next) {
-        stands ??= { for: label(model, list), why: "limit" }
-        model = next
-      }
+    seen++
+
+    const routed = routeTask(p, partTask(p, wish, what, x, rules, list, may))
+    if ("wait" in routed) {
+      blocked.push({ what, wait: routed })
+      continue
     }
-    parts.push({ what, model, ...(rule && { rule }), ...(stands && { stands }) })
+    parts.push({
+      what,
+      model: routed.model,
+      ...(routed.rule && { rule: routed.rule }),
+      ...(routed.stands && { stands: routed.stands }),
+    })
   }
-  return parts.length ? parts : undefined
+
+  if (!seen) return { kind: "invalid" }
+  if (blocked.length) {
+    const first = blocked[0]!
+    return { kind: "wait", what: first.what, wait: first.wait, why: formatBlocked(blocked), blocked }
+  }
+  return { kind: "done", parts }
+}
+
+/** The parts of an answer with their models, or nothing when it cannot be read or waits. */
+export function readTry(p: Project, wish: string, text: string): TeachPart[] | undefined {
+  const out = readTryOutcome(p, wish, text)
+  return out.kind === "done" ? out.parts : undefined
 }
 
 /** Changes the last try, but only while it is still the one with this id. */
@@ -142,8 +203,10 @@ export async function finishTry(id: string, p: Project, wish: string, run: Run, 
         console.warn("A try failed:", l.why)
         return failed(id, "The Leader could not answer. Try again.")
       }
-      const parts = readTry(get("project", p.id) ?? p, wish, l.text)
-      return end(id, parts ? { state: "done", parts, by: run.model } : { state: "failed", why: "The Leader gave no answer that could be read. Try again." })
+      const out = readTryOutcome(get("project", p.id) ?? p, wish, l.text)
+      if (out.kind === "done") return end(id, { state: "done", parts: out.parts, by: run.model })
+      if (out.kind === "wait") return end(id, { state: "failed", why: out.why, by: run.model })
+      return failed(id, "The Leader gave no answer that could be read. Try again.")
     }
   } catch (e) {
     console.error("A try failed", e)
