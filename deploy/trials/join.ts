@@ -1,6 +1,6 @@
 /**
  * Trials for Quest 58, join once at the end: five quests at the same time, and a part that needs
- * what reached main while its quest is still being built.
+ * what reached main while its quest is still being built, also two parts at the same time.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -302,5 +302,94 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
     need(c.tasks(x.id)[1]!.tries === 1, `Needing new work is no failed try, got tries ${c.tasks(x.id)[1]!.tries}.`)
     need(c.mainFile(p, "y-two.txt") === "half\nwhole\n" && c.mainFile(p, "new-tool.txt") === "tool\n", "A file of one side is wrong on main.")
     need(onMainToo(p, unfinished), "The unfinished commit is not on main.")
+  })
+
+  await scenario("join once: two parts that need the new work at the same time share one join", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    const solve = gate()
+    const held = new Map<number, Turn>()
+    const threads: Record<number, string[]> = { 2: [], 3: [] }
+    const seen: Record<number, { joined: boolean; tool: boolean; wip: string }> = {}
+    const files: Record<number, string> = { 2: "x-two.txt", 3: "x-three.txt" }
+    let repairs = 0
+    let x!: Quest
+
+    c.agent(byRole({
+      leader: t => questOf(t) === x.n
+        ? plan("Change shared.txt, then use the new tool in two files.", [
+          { files: ["shared.txt"], after: [] },
+          { files: ["x-two.txt"], after: [1] },
+          { files: ["x-three.txt"], after: [1] },
+        ])
+        : plan("Change shared.txt and bring the new tool.", [{ files: ["shared.txt", "new-tool.txt"], after: [] }]),
+      builder: async t => {
+        if (questOf(t) !== x.n) {
+          append(t, "from-other")
+          t.write("new-tool.txt", "tool\n")
+          t.ship("Other quest brings the tool")
+          return done("Brought the tool")
+        }
+        const part = partOf(t)
+        if (part === 1) {
+          append(t, "from-x")
+          t.ship("X part 1")
+          return done("Part 1")
+        }
+        threads[part]!.push(t.thread)
+        if (threads[part]!.length === 1) {
+          held.set(part, t)
+          return running
+        }
+        const joined = joins(c, x).length === 1 && joins(c, x)[0]!.state === "done"
+        t.git("fetch", "-q", "origin")
+        t.git("merge", "-q", "--no-edit", `origin/ichor/q${x.n}`)
+        const file = join(t.worktree, files[part]!)
+        const wip = existsSync(file) ? readFileSync(file, "utf8") : ""
+        seen[part] = { joined, tool: existsSync(join(t.worktree, "new-tool.txt")), wip }
+        t.write(files[part]!, `${wip}whole\n`)
+        t.ship(`X part ${part}, finished`)
+        return done(`Part ${part}`)
+      },
+      check: passCheck,
+      repair: async t => {
+        repairs++
+        await solve.shut
+        return keepBoth(t, "from-x")
+      },
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+
+    x = c.post(p, { title: "Two need the tool", goal: "Two need the tool changes shared.txt and uses new-tool.txt in two files" })
+    await c.waitUntil("parts 2 and 3 are being built", () => held.size === 2 && c.tasks(x.id)[1]?.state === "running" && c.tasks(x.id)[2]?.state === "running")
+    const other = c.post(p, { title: "Brings the tool", goal: "Brings the tool changes shared.txt and adds new-tool.txt" })
+    await c.waitFor(other.id, q => q.state === "delivered" && !!q.cleaned)
+    need(!joins(c, x).length, "Nothing asked for the new work yet, so no join may be made.")
+    const unfinished = [2, 3].map(part => {
+      const t = held.get(part)!
+      t.write(files[part]!, "half\n")
+      return t.ship(`X part ${part}, unfinished`)
+    })
+    for (const part of [2, 3]) finishFakeThread(held.get(part)!.thread, json({ done: false, needs_main: "new-tool.txt", summary: "needs the new tool" }))
+
+    await c.waitUntil("parts 2 and 3 wait", () => c.tasks(x.id)[1]?.state === "waiting" && c.tasks(x.id)[2]?.state === "waiting")
+    need(joins(c, x).length === 1, `Both parts must share one join, got ${joins(c, x).length} joins.`)
+    const one = joins(c, x)[0]!.n
+    need(c.tasks(x.id).slice(1, 3).every(t => t.after.includes(one)), `Both parts must wait for join ${one}, got ${JSON.stringify(c.tasks(x.id).map(t => [t.n, t.after]))}.`)
+    solve.open()
+    await c.waitFor(x.id, q => q.state === "delivered" && !!q.cleaned)
+
+    need(joins(c, x).length === 1 && repairs === 1, `Exactly one join and one start of the repair agent, got ${joins(c, x).length} joins and ${repairs} starts.`)
+    for (const part of [2, 3]) {
+      const turns = threads[part]!
+      need(turns.length === 2 && turns[1] === turns[0], `Part ${part} must be sent back once, in the same thread, got ${turns.join(", ")}.`)
+      need(seen[part]!.joined, `Part ${part} was sent back before the join was done.`)
+      need(seen[part]!.tool, `new-tool.txt is not there after the merge of part ${part}.`)
+      need(seen[part]!.wip === "half\n", `The unfinished file of part ${part} was lost, got ${JSON.stringify(seen[part]!.wip)}.`)
+      need(c.tasks(x.id)[part - 1]!.tries === 1, `Needing new work is no failed try, got tries ${c.tasks(x.id)[part - 1]!.tries} of part ${part}.`)
+      need(c.mainFile(p, files[part]!) === "half\nwhole\n", `${files[part]} is wrong on main.`)
+    }
+    const lines = c.mainFile(p, "shared.txt").split("\n").filter(Boolean)
+    need([...lines].sort().join(",") === "base,from-other,from-x", `Both sides must be in shared.txt once, got ${JSON.stringify(lines)}.`)
+    for (const commit of unfinished) need(onMainToo(p, commit), `The unfinished commit ${commit} is not on main.`)
   })
 }

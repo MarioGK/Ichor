@@ -2045,13 +2045,18 @@ async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: string, 
   }
 }
 
+/** A join of this quest that is not done yet, and that neither is this part nor waits for it. */
+const openJoin = (q: Quest, part: Task) => (tasksOf(q) as KeptTask[]).find(t => t.merge && (t.state === "waiting" || t.state === "running") && t.id !== part.id && !t.after.includes(part.n))
+
 /**
  * A part cannot go on without work that is on the main branch: it comes to the quest branch now, by a clean merge
  * or by one join that the part waits for. Then the part goes on in its thread, without a counted try.
+ * Parts of one quest that need it at the same time wait for the same join.
  */
 async function takeMain(p: Project, q: Kept, t: KeptTask, need: string) {
   const B = branchOf(q), r = t.run!
   stepEvent(q, "branch", t.n)
+  const before = openJoin(q, t)
   const m = await git(p, `git checkout -q -B need "origin/$B"
 git merge-base --is-ancestor "origin/$MAIN" HEAD && exit 0
 if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
@@ -2067,12 +2072,17 @@ git push -q origin "HEAD:refs/heads/$B"`, { B })
   const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
   if (!now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (nq?.state !== "working" && nq?.state !== "paused")) return
   const files = parseFiles(m.out), subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim()
-  const join = /^@conflict$/m.test(m.out)
+  // No await from this look to the save below, so two parts cannot both find no join.
+  const clash = /^@conflict$/m.test(m.out)
+  const found = clash ? openJoin(nq, now) ?? (before && get("task", before.id)?.state === "done" ? before : undefined) : undefined
+  const join = found ?? (clash
     ? addRepairTask(nq, [clashWhy(p, B)], { merge: true, files, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
-    : undefined
+    : undefined)
   taskWaits.delete(t.id)
   save("task", {
-    ...now, state: "waiting", run: r, gotMain: true, ...(join && { after: [...now.after, join.n] }),
+    ...now, state: "waiting", run: r, ...(join && { after: [...new Set([...now.after, join.n])] }),
+    // A join that was there before may have begun too early for this part, so then it may ask once more.
+    ...(!found && { gotMain: true }),
     commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
     retryRun: true, retryProof: undefined, retryMerge: { files: [], questBranch: B, need }, parked: undefined,
   } as KeptTask)
