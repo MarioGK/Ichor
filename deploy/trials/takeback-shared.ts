@@ -59,6 +59,8 @@ git() {
         const q = {
           id: `q-same-${n}`, n, project: p.id, title: `Same ${n}`, goal: "The setting is enabled.", state: "delivered" as const,
           round: 1, at: Date.now(), ended: Date.now(), pushed: Date.now(), closed: true, cleaned: true, base, commit, passed: tip, train: { with: [mate], own: tip },
+          // Without a record the engine schedules another cleanup pass for older quests.
+          cleanup: { tries: 1, at: Date.now(), left: [] },
         }
         c.store.save("quest", q)
         return q
