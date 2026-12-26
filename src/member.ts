@@ -377,6 +377,11 @@ export function replyTitle(id: string, text: string) {
   return q ? withoutCopiedTitles(q.project, canCopyQuest(q) ? text : safeQuestTitle(q)) : "Quest"
 }
 
+function visibleMessage(s: Seen, m: Message) {
+  return s.gods.has(m.project) && !m.wake && !ownerOnlyMessage(m)
+    && ![m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))
+}
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 function messageOf(s: Seen, m: Message): Message {
   // A reply must survive both privacy filters unchanged, even when an earlier choice disappears.
@@ -461,9 +466,15 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       const m = doc as Message
       // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
-      if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
+      if (!visibleMessage(s, m)) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
+      const shown = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
+      // Check the target outside the shared projection cache, including after access changes.
+      if (!shown.became?.replyId) return shown
+      const reply = get("message", shown.became.replyId)
+      if (reply?.from === "god" && reply.project === m.project && visibleMessage(s, reply)) return shown
+      const { replyId, ...became } = shown.became
+      return { ...shown, became } as Message
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return
