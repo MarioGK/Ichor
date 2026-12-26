@@ -38,6 +38,7 @@ try {
   assert.throws(() => orders.quest({ ...reply, helpWake: 2 }, owner))
   orders.quest(reply, owner)
   const approved = get("quest", q.id) as Kept
+  assert.equal(approved.commit, q.commit, "The owner reply must preserve the checked commit instead of restarting the quest")
   assert.equal(approved.state, "push?")
   assert.equal(approved.passed, q.commit)
   assert.equal(approved.events?.at(-1)?.who, owner.id)
