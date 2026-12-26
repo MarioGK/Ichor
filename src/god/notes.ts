@@ -1,6 +1,7 @@
 import { applySettledCorrection, hideSecretReply } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { directStatus } from "../direct-status.ts"
+import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
 import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
@@ -163,7 +164,12 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
   return line
 }
 
-export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; about?: string; hops?: number; back?: boolean; habit?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
+export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; questChat?: string; about?: string; hops?: number; back?: boolean; habit?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
+  if (m.questChat !== undefined) {
+    requireChatQuest(p.id, m.questChat, m.by)
+    if (m.about || m.habit || m.todo || m.back || m.hops) throw new Error("Invalid quest chat message.")
+    p = project(p.id)!
+  }
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -176,9 +182,9 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
     : hide(m.text).trim().slice(0, 20_000)
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
-  const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
-  const saved = directStatus(p, note) ?? save("message", note)
-  if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+  const note = { id, ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
+  if (!saved.questChat && saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
     applySettledCorrection(p, [saved], close)
     return get("message", saved.id) ?? saved
   }
@@ -211,8 +217,12 @@ export function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
   // Unrelated pending guest messages are not part of an authenticated correction.
-  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
+  for (const m of currentOpen) if (!m.questChat && m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
+    if (m.questChat && !chatQuest(p.id, m.questChat, m.by)) {
+      close(m, "dropped", undefined, "This quest chat is unavailable.")
+      continue
+    }
     if (m.wake) {
       if (!isWakeActive(m)) {
         const q = get("quest", m.wake.quest)

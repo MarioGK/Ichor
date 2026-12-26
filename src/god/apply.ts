@@ -581,6 +581,7 @@ export function applyStep(
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     save("message", {
       id: replyId,
+      ...(first.questChat && { questChat: first.questChat, ownerOnly: true }),
       project: p.id,
       from: "god",
       text: finalReply,
