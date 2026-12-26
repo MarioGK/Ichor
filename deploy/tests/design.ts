@@ -17,7 +17,7 @@ const LARGE = new Set([
   "src/quota-math.ts", "src/quota-parse.ts", "src/quota.ts", "src/readable.ts", "src/settle.ts", "src/skills.ts", "src/speech.ts", "src/status.ts",
   "src/stuck.ts", "src/threads.ts", "src/tighten.ts", "src/todos.ts", "src/touched.ts", "src/tryout.ts", "src/types.ts", "src/unpack.ts",
   "src/waits.ts", "src/web/add.tsx", "src/web/agent.tsx", "src/web/atlas/camera.ts", "src/web/atlas/cities.ts", "src/web/atlas/index.tsx",
-  "src/web/atlas/layout.ts", "src/web/atlas/sheet.tsx", "src/web/changes.tsx", "src/web/cite.tsx", "src/web/counts.ts", "src/web/dictation.tsx",
+  "src/web/atlas/sheet.tsx", "src/web/changes.tsx", "src/web/cite.tsx", "src/web/counts.ts", "src/web/dictation.tsx",
   "src/web/diff.tsx", "src/web/effects/scenes.ts", "src/web/effects/sound.ts", "src/web/effects/stage.ts", "src/web/folder.tsx",
   "src/web/game/board.tsx", "src/web/game/chat.tsx", "src/web/game/fight.tsx", "src/web/game/gate.tsx", "src/web/game/glance.ts",
   "src/web/game/heroes.tsx", "src/web/game/history.tsx", "src/web/game/kit.tsx", "src/web/game/quest.tsx", "src/web/game/question.tsx",
