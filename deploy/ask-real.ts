@@ -215,7 +215,7 @@ function makeProductionRunner() {
       }
       const body = await textFn()
       if (!body) return false
-      await t3.send(r, body, opts)
+      await t3.send(r, typeof body === "string" ? body : body.text, opts, typeof body === "string" ? undefined : body.sound)
       keep({
         ...r,
         started: Date.now(),
@@ -225,7 +225,7 @@ function makeProductionRunner() {
       } as KeptRun)
       return true
     },
-    bring: async () => "",
+    voiceTurn: async (_r, _project, _ids, format) => format(""),
     halt: async r => { await t3.stop(r).catch(() => {}) },
     settle: async () => {},
     over: (r, link = r.link) => ({ ...r, link, ended: Date.now() }),

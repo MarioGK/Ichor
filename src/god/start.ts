@@ -1,3 +1,6 @@
+import { arrived, receipt, uncertainTurns } from "../voice-receipt.ts"
+import { groupLine } from "../groups.ts"
+import { tellShape } from "../shapes.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
@@ -111,8 +114,8 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
     if (!allNotes.length || allNotes.some(heldWake)) continue
-    if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
+    if ((turn.missed ?? 0) >= MISSES && !open.some(m => m.retrySeq && !m.state && !m.missed)) continue
     if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
     return { lane, turn, notes: open.length ? open : allNotes, allNotes, allClosed: open.length === 0 }
   }
@@ -155,7 +158,8 @@ async function buildCarry(
 }
 
 export async function starting(p: Kept, snapshot: Project) {
-  if (project(p.id)?.archived) return
+  p = project(p.id) ?? p
+  if (p.archived) return
   settleNotes(p)
   const carried = nextCarried(project(p.id) ?? p)
   const open = openNotes(p)
@@ -182,11 +186,13 @@ export async function starting(p: Kept, snapshot: Project) {
     // Failed notes normally travel with the next note. An uncertain dispatch
     // must wait for explicit retry, even after restart or another note.
     let size = 0
-    if (first.wake || first.todo) {
+    if (first.soundUnknown) {
+      notes = open.filter(m => m.soundUnknown === first.soundUnknown && noteLane(m) === lane)
+    } else if (first.wake || first.todo) {
       notes = [first]
     } else {
       notes = []
-      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !(m.soundUnknown && m.state === "failed"))]) {
+      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !m.soundUnknown)]) {
         const len = formatNote(p, m).length + 1
         if (notes.length && size + len >= NOTES_CHARS) continue
         size += len
@@ -210,6 +216,10 @@ export async function starting(p: Kept, snapshot: Project) {
   // Leave the next choice to the normal engine tick if this slot changed.
   function stillDue(cur: Project) {
     if (cur.archived || cur.reading?.length) return false
+    if (media.length) {
+      const selection = pick(cur, "god", { eligible: model => canRun(GOD_HOME, model) })
+      if ("wait" in selection || "wait" in chosen || selection.model !== chosen.model) return false
+    }
     if (carriedTurn || !first.todo) return true
     if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
     settleNotes(cur)
@@ -223,7 +233,7 @@ export async function starting(p: Kept, snapshot: Project) {
       if (cur?.note !== "open") continue
       const failure = error instanceof TranscriptUnavailable
         ? { transcriptFailedAtRetry: cur.retrySeq ?? 0 }
-        : { soundUnknown: error.clientRequestId }
+        : { soundUnknown: error.clientRequestId, soundCheck: uncertainTurns.get(error) ?? cur.soundCheck }
       save("message", { ...cur, missed: MISSES, state: "failed", ...failure } as Note)
       tellChat(missedId(cur), p.id, error.message, { ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
     }
@@ -235,6 +245,22 @@ export async function starting(p: Kept, snapshot: Project) {
     for (const m of open) if (m.wake && m.id !== wakeNote?.id) wakeStarted(p.id, m)
     clearGodWait(p.id)
     return true
+  }
+  // Retry of an ambiguous response checks the original destination, even after
+  // a model change. A missing reply or an unrelated newer turn proves nothing.
+  if (first.soundUnknown) {
+    const run = first.soundCheck && await arrived(p, first.soundCheck).catch(() => undefined)
+    const latest = project(p.id)
+    if (!latest || latest.archived || latest.reading?.length || changed()) return
+    if (!run) return holdDelivery(new t3.SoundDeliveryUnknown(first.soundUnknown))
+    if (!acceptStart()) return
+    for (const note of notes) {
+      const cur = get("message", note.id) as Note | undefined
+      if (cur?.soundUnknown === first.soundUnknown) save("message", { ...cur, state: undefined, missed: undefined, soundUnknown: undefined, soundCheck: undefined } as Note)
+    }
+    saveNotesWent(latest, notes, run.went ?? [])
+    setTurn(latest, theirs, { ...run, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    return
   }
   const chosen = pick(p, "god", { eligible: model => canRun(GOD_HOME, model) })
   if ("wait" in chosen) {
@@ -277,6 +303,7 @@ export async function starting(p: Kept, snapshot: Project) {
         if (changed()) throw new FreshChanged()
         const latest = project(p.id)
         if (!latest || !stillDue(latest)) return ""
+        brought?.validate()
         const suffix = current ? "" : t3.OLD_COPY
         const built = buildTurn(latest, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
         nextTold = built.told
@@ -285,10 +312,12 @@ export async function starting(p: Kept, snapshot: Project) {
         nextHeardMissed = built.heardMissed
         return {
           text: built.message + suffix,
+          validate: brought?.validate,
           went: turnWent,
           ...(brought?.attachments.length ? {
             sound: {
               attachments: brought.attachments,
+              audioRequired: brought.audioRequired,
               buildFallback: async () => {
                 const fbFiles = await brought.buildFallbackText()
                 const fbBuilt = buildTurn(after, notes, fbFiles, folder, old.told, carry, wakeDir)
@@ -387,6 +416,7 @@ export async function starting(p: Kept, snapshot: Project) {
   const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
     ? {
         attachments: brought.attachments,
+        audioRequired: brought.audioRequired,
         buildFallback: async () => {
           const fbFiles = await brought.buildFallbackText()
           built = buildTurn(now, notes, fbFiles, folder, undefined, carry, wakeDir)
@@ -394,8 +424,10 @@ export async function starting(p: Kept, snapshot: Project) {
         },
       }
     : undefined
+  const branch = `ichor/god-${newId().slice(-6)}`
   try {
-    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message, sound: soundOpt })
+    brought?.validate()
+    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch, message: built.message, sound: soundOpt })
     if (changed()) {
       addLeaving(p.id, run)
       return
@@ -409,7 +441,13 @@ export async function starting(p: Kept, snapshot: Project) {
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
-    if (e instanceof t3.SoundDeliveryUnknown) return holdDelivery(e)
+    if (e instanceof t3.SoundDeliveryUnknown) {
+      // A God start can configure and send to an existing titled thread.
+      uncertainTurns.set(e, receipt({ server: s.id, model: chosen.model, thread: "", link: "", started: Date.now(), went: brought?.went },
+        [groupLine(now, title) + tellShape(built.message, now), tellShape(built.message), tellShape(built.message + t3.OLD_COPY)], title))
+      return holdDelivery(e)
+    }
+    if (e instanceof TranscriptUnavailable) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return
     const failure = recordModelError(chosen.model, e)
     if (failure) return projectWait(p, first, wakeReason.model, false, failure.cause === "room" ? "model:capacity" : "model:limit", failure.why, open)

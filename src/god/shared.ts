@@ -27,7 +27,7 @@ export const retryTiming = { baseMs: 1_500, maxMs: 15_000, timeoutMs: TURN_MS }
 
 export type Kept = Project
 /** `back` is the answer of another God, which is not answered to it again. */
-export type Note = Message & { back?: boolean; soundFailed?: boolean; soundUnknown?: string; transcriptFailedAtRetry?: number }
+export type Note = Message & { back?: boolean; soundFailed?: boolean; soundUnknown?: string; soundCheck?: import("../voice-receipt.ts").VoiceReceipt; transcriptFailedAtRetry?: number }
 
 export const heldTranscript = (m: Note) => m.state === "failed" && m.transcriptFailedAtRetry === (m.retrySeq ?? 0)
 

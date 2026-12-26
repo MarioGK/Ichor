@@ -25,6 +25,15 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  voiceHold?: {
+    state: Quest["state"]
+    unknown?: string
+    check?: import("../voice-receipt.ts").VoiceReceipt
+    heard?: number
+    task?: string
+    answer?: { id: string; revision: number; repeat: boolean; correction?: boolean }
+  }
+  voiceLaunch?: { run: Run; task?: string }
   rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */
   earlier?: UndoRange[]

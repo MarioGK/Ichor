@@ -103,8 +103,10 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
   const at = stage(now)
   const explicitChange = clean(x.change, 1_500)
+  const newMedia = x.media?.some(id => !now.media?.includes(id))
+  if (!p || (!x.text.trim() && !newMedia)) return now
+  if (!x.text.trim()) x = { ...x, text: "See the attached files." }
   const change = explicitChange || clean(x.text, 1_500)
-  if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
     const copy = canCopyQuest(now)
@@ -115,7 +117,7 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
     const campaign = joinCampaign(p, now)
     return post(p, { title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
-  if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
+  if (!newMedia && now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
   const joinedFrom = x.from ? [...new Set([...(now.joinedFrom ?? []), x.from])] : now.joinedFrom
   const privateNotes = x.privateSource && x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
   const wish = now.wish ?? now.goal
