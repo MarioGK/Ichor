@@ -8,7 +8,7 @@ const seven = "ichor/q7-3-check-1si6m"
 const eight = "ichor/q8-1-check-3ejcj"
 
 function fixture(c: ScenarioContext) {
-  const p = c.project({}, { ".gitignore": ".env*\n", "tracked": "original\n" })
+  const p = c.project({}, { ".gitignore": ".env*\n*.db*\nnode_modules/\n", "tracked": "original\n" })
   process.env.ICHOR_REPO = p.url
   const projectDir = `${root}/ichor/projects/${p.id}`
   mkdirSync(projectDir, { recursive: true })
@@ -119,6 +119,26 @@ await scenario("old check recheck retains edited files and private files even af
   rmSync(`${b}/.env.local`)
   await noMoreWrites(c, q7, q8)
   need(existsSync(a) && existsSync(b), "Retention was retried")
+})
+
+await scenario("old check recheck preserves an ignored private database", async c => {
+  const { add, seed } = fixture(c)
+  const path = add(seven)
+  mkdirSync(`${path}/local`)
+  const file = `${path}/local/private.db`
+  const db = new Database(file, { create: true })
+  try {
+    db.run("CREATE TABLE notes AS SELECT 'keep this' AS note")
+  } finally { db.close() }
+  gitCmd(["check-ignore", "-q", "local/private.db"], path)
+  need(!gitCmd(["status", "--porcelain", "--untracked-files=all"], path), "Expected a clean Git status")
+  const q = seed(7)
+  await recorded(c, q, "retained", /ignored/)
+  await noMoreWrites(c, q)
+  const saved = new Database(file, { readonly: true })
+  try {
+    need(saved.query<{ note: string }, []>("SELECT note FROM notes").get()?.note === "keep this", "Lost private data")
+  } finally { saved.close() }
 })
 
 await scenario("old check recheck protects unsettled and running threads regardless of title", async c => {

@@ -208,6 +208,17 @@ check_wt() {
     printf '@kept %s\\t%s\\n' "has an ignored .env file" "$w"
     return 0
   fi
+  # The two old checks may contain private databases or other files hidden by Git's ignore rules.
+  if [ -n "$EXACT_BRANCH" ]; then
+    ignored=$(git -C "$w" ls-files -o -i --exclude-standard -- ':(exclude,glob)**/node_modules/**' 2>&1) || {
+      printf '@kept %s\\t%s\\n' "Git could not check ignored files" "$w"
+      return 0
+    }
+    if [ -n "$ignored" ]; then
+      printf '@kept %s\\t%s\\n' "cannot rule out private ignored files outside node_modules" "$w"
+      return 0
+    fi
+  fi
 
   # Rule 4: commit must be contained in a branch of origin after fetch --prune.
   # Exception: untouched plan/judge/check worktrees whose HEAD log starts at HEAD
