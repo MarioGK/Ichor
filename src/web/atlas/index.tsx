@@ -13,7 +13,7 @@ import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
 import { change, order, useAllTasks, useLiveSlice, type State } from "../live.ts"
-import { useOutbox } from "../outbox.ts"
+import { useOutbox, useSendingId } from "../outbox.ts"
 import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
 import { citadelRoute } from "./citadel-route.ts"
@@ -24,6 +24,8 @@ import { CityView } from "./city-view.tsx"
 import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { GrowthPanel, useGrowth } from "./growth.tsx"
 import { MapPriorities } from "./map-priorities.tsx"
+import { messageProgress } from "./message-progress.ts"
+import { MessageProgressList } from "./message-progress.tsx"
 import realmCss from "./realm-style.css" with { type: "text" }
 import { QuestProgress } from "./quest-progress.tsx"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
@@ -368,6 +370,7 @@ export default function Atlas({ project }: { project: Project }) {
   }))
   const tasks = useAllTasks()
   const outbox = useOutbox()
+  const sendingId = useSendingId()
   const wide = useIsWide()
   const pageHidden = usePageHidden()
   const clockNow = useClock()
@@ -498,6 +501,27 @@ export default function Atlas({ project }: { project: Project }) {
   const stripEntries = useMemo(
     () => inCity ? needs.filter(entry => city?.quests.includes(entry.id)) : needs,
     [inCity, needs, city],
+  )
+
+  const questionIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const entry of stripEntries) {
+      if (entry.messageQuestion?.note.id) ids.add(entry.messageQuestion.note.id)
+    }
+    return ids
+  }, [stripEntries])
+
+  const progressRows = useMemo(
+    () => messageProgress({
+      project,
+      person: live.me?.id,
+      messages: live.message,
+      quests: live.quest,
+      outbox,
+      questionIds,
+      sendingId,
+    }),
+    [project, live.me?.id, live.message, live.quest, outbox, questionIds, sendingId],
   )
 
   const questById = useMemo(() => {
@@ -653,6 +677,11 @@ export default function Atlas({ project }: { project: Project }) {
   const openNeedsSheet = useCallback(() => {
     openSelection({ kind: "needs" })
   }, [openSelection])
+
+  const openQuestion = useCallback((messageId: string) => {
+    const entry = stripEntries.find(e => e.messageQuestion?.note.id === messageId)
+    if (entry) openSelection({ kind: "question", key: entry.id })
+  }, [stripEntries, openSelection])
 
   const clearSelection = useCallback(() => {
     if (selection !== null) closeSheet()
@@ -841,6 +870,18 @@ export default function Atlas({ project }: { project: Project }) {
           speech={live.speech}
           open={live.state === "open"}
           placeholder="Ask God…"
+          renderOutbox={onEdit => (
+            <MessageProgressList
+              project={project}
+              projects={live.project}
+              rows={progressRows}
+              open={live.state === "open"}
+              person={live.me?.id}
+              guest={!isOwner(live.me)}
+              onEdit={onEdit}
+              onOpenQuestion={openQuestion}
+            />
+          )}
         />}
       </div>
 
