@@ -9,10 +9,11 @@ import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
 import { levelOf } from "../../level.ts"
+import type { ModelNames } from "../../model-words.ts"
 import { noticeOf } from "../../notice.ts"
 import { can } from "../../rights.ts"
 import { caseLookingLine } from "../../slow-words.ts"
-import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
+import { inferStuckCause, lookOnly, modelChoiceName, needsYou } from "../../status.ts"
 import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
@@ -62,6 +63,7 @@ type QuestWithCampaign = Quest & { campaign?: { id: string; name: string; order:
 // --- Public input & ETA model types ---
 
 export type QuestGlanceCtx = {
+  modelNames?: ModelNames
   tasks: readonly Task[]
   project?: Project
   quests?: readonly Quest[]
@@ -1765,20 +1767,26 @@ function buildDone(q: Quest, qTasks: readonly Task[], an: QuestAnalysis): Line[]
   return out
 }
 
-function buildYou(q: Quest, opts: { live?: boolean; archived?: boolean; guest?: boolean }): { text: string; moves: Move[] } | undefined {
+export function modelFromMove(id: string): string | undefined {
+  return id.startsWith("model:") ? id.slice("model:".length) : undefined
+}
+
+type YouOptions = { live?: boolean; archived?: boolean; guest?: boolean; modelNames?: ModelNames }
+
+function buildYou(q: Quest, opts: YouOptions): { text: string; moves: Move[] } | undefined {
   const you = allYou(q, opts)
-  return you && { ...you, moves: you.moves.filter(m => can(q, (m.id.startsWith("model:") ? "model" : m.id) as ActionWhat)) }
+  return you && { ...you, moves: you.moves.filter(m => can(q, (modelFromMove(m.id) !== undefined ? "model" : m.id) as ActionWhat)) }
 }
 function allYou(
   q: Quest,
-  opts: { live?: boolean; archived?: boolean; guest?: boolean },
+  opts: YouOptions,
 ): { text: string; moves: Move[] } | undefined {
   if (opts.guest || opts.archived || !needsYou(q)) return undefined
 
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
     const free = q.wants.models.filter(m => m.until === undefined)
     const moves: Move[] = free.slice(0, 3).map((m, i) => {
-      const label = shortModel(m.model, 24) ?? "Another model"
+      const label = modelChoiceName(m.model, opts.modelNames)
       return {
         id: `model:${m.model}`,
         say: label,
@@ -2084,6 +2092,7 @@ function getAnalysis(q: Quest, qTasks: readonly Task[], now: number): QuestAnaly
 }
 
 type QuestCacheEntry = {
+  modelNames?: ModelNames
   project?: Project
   guest: boolean
   tasks: readonly Task[]
@@ -2162,6 +2171,7 @@ function questGlanceInternal(
   slots: number,
   now: number,
   guest: boolean,
+  modelNames?: ModelNames,
 ): QuestGlance {
   const closed = q.state === "delivered" || q.state === "stopped"
   const bucket = closed ? 0 : Math.floor(now / TIME_BUCKET_MS)
@@ -2179,6 +2189,7 @@ function questGlanceInternal(
     hit
     && hit.project === project
     && hit.guest === guest
+    && hit.modelNames === modelNames
     && hit.leader === leader
     && hit.behindKey === behindKey
     && hit.etaModel === model
@@ -2202,7 +2213,7 @@ function questGlanceInternal(
   const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
     : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
   const done = buildDone(q, qTasks, an)
-  const you = buildYou(q, { live, archived, guest })
+  const you = buildYou(q, { live, archived, guest, modelNames })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
   const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)
@@ -2226,7 +2237,7 @@ function questGlanceInternal(
     stats,
   }
 
-  questCache.set(q, { project, guest, tasks: qTasks, leader, behindKey, etaModel: model, slots, bucket, value })
+  questCache.set(q, { project, guest, modelNames, tasks: qTasks, leader, behindKey, etaModel: model, slots, bucket, value })
   return value
 }
 
@@ -2263,7 +2274,7 @@ export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
   }
   const model = ctx.etaModel ?? (ctx.quests?.length ? getCachedEtaModel(ctx.quests, ctx.tasks, q.project, undefined, now) : undefined)
   const slots = countSlots(ctx.servers)
-  return questGlanceInternal(q, qTasks, ctx.project, leader, questByN, tasksByQuest, model, slots, now, guest)
+  return questGlanceInternal(q, qTasks, ctx.project, leader, questByN, tasksByQuest, model, slots, now, guest, ctx.modelNames)
 }
 
 // --- GodGlance ---

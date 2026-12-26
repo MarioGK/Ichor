@@ -1,12 +1,12 @@
 /**
  * Pure quest and task status and time estimates in plain words, for somebody who knows no Git.
- * Runs on the server, in the browser and in deploy/ichor.ts; imports only types, src/history.ts,
- * src/needs.ts, src/turn.ts and src/eta.ts.
+ * Runs on the server, in the browser and in deploy/ichor.ts; uses only shared words, calculations and types.
  */
 import { RIDE_WAIT } from "./train.ts"
 import { asOf, buildForecast, estimateOwn, estimateWithBehind, ETA_STEP_MS, lastHappened, workingMs, type Forecast } from "./eta.ts"
 import { TURN_WAIT } from "./turn.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
+import { modelName, type ModelNames } from "./model-words.ts"
 import { needsYou } from "./needs.ts"
 import { can } from "./rights.ts"
 import { isRentWait } from "./rent-words.ts"
@@ -34,6 +34,7 @@ export type Status = {
 }
 
 export type SayOpts = {
+  modelNames?: ModelNames
   guest?: boolean
   ask?: boolean
   live?: boolean
@@ -158,13 +159,9 @@ function firstSentence(text?: string, max = MAX_SENTENCE): string | undefined {
   return clip(m ? m[0]! : s, max)
 }
 
-function shortModel(raw: string, max = 40): string {
-  const s = oneLine(raw)
-  if (!s) return "another model"
-  const last = s.slice(s.lastIndexOf("/") + 1)
-  const colon = last.lastIndexOf(":")
-  const clean = colon > 0 ? `${last.slice(0, colon)} (${last.slice(colon + 1)})` : last
-  return clip(clean, max)
+/** Keep the same name on the status button and the quest's model moves. */
+export function modelChoiceName(raw: string, catalog?: ModelNames): string {
+  return clip(modelName(raw, catalog), 40) || "another model"
 }
 
 function joinList(items: string[]): string {
@@ -1216,7 +1213,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   if (active && !stateNeeds && q.wants) {
     const pick = q.wants.models.find(m => m.until === undefined)
     if (pick) {
-      const label = `Use ${shortModel(pick.model)}`
+      const label = `Use ${modelChoiceName(pick.model, opts.modelNames)}`
       return {
         now: "The current model reached its limit, so a choice is needed.",
         next: "Once you choose a model, work continues.",
