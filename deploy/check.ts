@@ -50,9 +50,10 @@ const track = tracker()
 let results = await runParts(parts, jobs, track)
 
 // Beside many other agents a test can fail only because the server was full. A few failures get one more try, alone and one after the other.
+// In Ichor's own check after going live nearly all do: only what fails twice counts.
 // A real mistake fails again.
 const again = results.filter(r => !r.ok && !r.name.startsWith("tsc"))
-if (again.length && again.length <= 6 && !track.stopping) {
+if (again.length && again.length <= (process.env.ICHOR_PROOF ? 30 : 6) && !track.stopping) {
   console.log(`\nOnce more, alone: ${again.map(r => r.name).join(", ")}`)
   const second = await runParts(parts.filter(p => again.some(r => r.name === p.name)), 1, track)
   for (const r of second) if (r.ok) console.log(`${r.name} passed alone, so it was the load.`)

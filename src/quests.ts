@@ -3333,18 +3333,22 @@ async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept)
   return true
 }
 
-/** The whole check of what is live, when no quest needs the workshop. What it finds is repaired by one quest of its own. */
+const WHOLE = "The whole check of what is live"
+/** So long it waits for a rented machine, which is woken for it. */
+export const afterTiming = { waitMs: 10 * 60_000 }
+/** The whole check of what is live. What it finds is repaired by one quest of its own. */
 function afterTick(p: Project) {
   const a = p.after
-  if (a?.state !== "waits" || landWaits.size || testing.size) return
-  if ((all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge))) return
+  if (a?.state !== "waits") return
   if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
-  const shop = takeShop(p, "The whole check of what is live")
+  // On a rented machine it is through in a minute and disturbs nobody. When none comes, an own server does it once no quest needs it.
+  const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !q.clash))
+  const shop = takeShop(p, WHOLE, "rented") ?? (Date.now() - a.at > afterTiming.waitMs && quiet ? takeShop(p, WHOLE, "own") : undefined)
   if (!shop) return
   const same = () => { const now = get("project", p.id); return now && !now.archived && now.after?.commit === a.commit ? now : undefined }
   once(`after ${p.id}`, async () => {
     try {
-      const res = await prove(p, { commit: a.commit, wants: [a.run], on: shop.server })
+      const res = await prove(p, { commit: a.commit, wants: [a.run], on: shop.server, stay: true })
       const now = same()
       if (!now) return
       if ("wait" in res) throw new Error(res.wait)
@@ -3565,11 +3569,11 @@ function keepHour(p: Project, q: Kept): boolean {
   if (q.clock.held) { move(q, { clock: { from: Date.now(), ...(q.clock.again && { again: q.clock.again }) } }); return true }
   const t = minutesOf(q)
   if (t < HOUR.cut) return false
+  const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
   // Everything is written, and it only waits for its turn, is being joined or repaired. To begin again now would only make it later:
   // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on, for one more hour at most.
   if (q.clash || q.turn) return false
   if (done.length && !open.length && t < HOUR.all * 2) return false
-  const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)

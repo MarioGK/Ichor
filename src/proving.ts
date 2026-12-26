@@ -681,7 +681,7 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
 /** Waits for a free workshop. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what, own)
+    const shop = takeShop(p, what, own ? "own" : undefined)
     if (shop) return shop
     const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
@@ -696,7 +696,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -886,7 +886,7 @@ export async function prove(
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
     // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
-    const again = retries.length && server.rented && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    const again = retries.length && server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {

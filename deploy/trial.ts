@@ -11942,6 +11942,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       "scripts/starts.sh": "if [ -f broken-start ]; then echo 'error: it does not start'; exit 1; fi; echo 'It starts.'\n",
       "Makefile": `check:\n\t@echo run >> ${log}; test ! -f bad.txt || { echo 'error: bad.txt breaks the whole check'; exit 1; }\n`,
     })
+    // No rented machine here, so an own server does it at once.
+    quests.afterTiming.waitMs = 0
     const whole = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
     let judged = 0, judgePrompt = "", wholeAtJudge = -1, repairGoal = ""
     c.agent(byRole({
