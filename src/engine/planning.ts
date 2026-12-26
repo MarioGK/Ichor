@@ -18,11 +18,11 @@ import type { Project, Quest, QuestState } from "../types.ts"
 import { isLeftover, LEFT, makesNone } from "../leftovers.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { reviewDecision, reviewPlanProblem, scoutsOnly } from "../review-only.ts"
-import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
+import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, message, hash, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
 import { writeQuest, move, stepEvent, alreadyTaken, closeWait, times, withThread } from "./record.ts"
 import { short, plainLine, about } from "./say.ts"
 import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
-import { looks, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
+import { sending, pauseTiming, looks, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
 import { restOf, campaignSiblings, applySplit, readCut, applyCut, leaveOver } from "./cut.ts"
@@ -110,6 +110,7 @@ fi`
     if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
     return
   }
+  if (q.leader.absentRetry && Date.now() < q.leader.absentRetry.at) return
   const att = await attend(p, { who: "leader", questId: q.id })
   if (att.handled) return
   const { q: now, run: r, look: l } = att
@@ -142,16 +143,39 @@ fi`
       return true
     }
     if (cannot.length && !cur.absentAsked) {
-      const marked = move(cur, { absentAsked: true })
-      if (!marked) return true
+      const current = () => {
+        const latest = fresh(cur)
+        if (get("project", p.id)?.archived || !latest || latest.absentAsked || !unchanged(latest.leader, r)) return
+        if (latest.state === "planning" || (latest.state === "paused" && latest.before === "planning")) return latest
+      }
+      if (sending.has(r.thread) || current()?.state !== "planning") return true
       try {
-        await tellRun(r, () => absentPrompt(cannot), keepSlot({ who: "leader", questId: marked.id }, r.thread))
+        await tellRun(r, () => {
+          if (current()?.state !== "planning") throw new Error("The Leader is no longer planning.")
+          return absentPrompt(cannot)
+        }, next => {
+          const latest = current()
+          if (!latest) return
+          const leader = {
+            ...next, absentRetry: undefined,
+            seen: next.seen ?? hash(l.text),
+            seenCount: next.seenCount ?? l.runCount,
+          }
+          move(latest, { leader, absentAsked: true, why: undefined })
+        })
       } catch (e) {
+        const latest = current()
+        if (!latest?.leader) return true
         if (e instanceof t3.Asking) {
           looks.delete(r.thread)
-          const reset = move(marked, { absentAsked: undefined })
-          if (reset?.leader) await handleToolAsk(p, reset, { who: "leader", questId: reset.id }, reset.leader, { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests, approval: e.approval })
+          await handleToolAsk(p, latest, { who: "leader", questId: latest.id }, latest.leader, e)
+          return true
         }
+        const at = Date.now(), since = latest.leader.absentRetry?.since ?? at
+        const why = `Could not ask the Leader for a new plan: ${message(e)}`
+        if (latest.state === "planning" && at - since >= pauseTiming.lostMs)
+          unusable(latest, "leader", r, { ...l, state: "failed", why }, "The request for a new plan failed")
+        else move(latest, { leader: { ...latest.leader, absentRetry: { since, at: at + pauseTiming.lookMs } }, why })
       }
       return true
     }

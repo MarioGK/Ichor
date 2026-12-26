@@ -69,6 +69,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     return q && !get("project", q.project)?.archived ? q : undefined
   }
   return patientAnswer(r, {
+    requireFresh: target.who === "leader" && quest()?.absentAsked,
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text)
       if (!a) return false

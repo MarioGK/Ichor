@@ -1,4 +1,5 @@
 /** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
+import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
 
 /** Rewrites legacy engine-written mentions or links of T3 Code in stored documents without touching a person's words. */
@@ -72,9 +73,11 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
         const qs = q.questions.map(item => {
           const rec = item as typeof item & { settleRun?: unknown }
           const why = item.why ? scrubEngineText(item.why) : item.why
-          if (!("settleRun" in rec) && why === item.why) return item
+          const restricted = item.kind === "asked" && secretQuestion(item)
+          if (!restricted && !("settleRun" in rec) && why === item.why) return item
           qChanged = true
           const { settleRun: _, ...qRest } = rec
+          if (restricted) return { ...qRest, why, secret: true, parts: item.parts.map(part => ({ ...part, choices: [] })) }
           return why !== item.why ? { ...qRest, why } : qRest
         })
         if (qChanged) out.questions = qs

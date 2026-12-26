@@ -2555,7 +2555,7 @@ export function QuestPageView({
           {canStartAnyway && (
             <div className="gq-dev-block gq-start-anyway" data-target="anyway" data-flash={flashed === "anyway" || undefined}>
               <h3>Start anyway</h3>
-              <p className="gq-dim">Starts this quest now without waiting for the quests it depends on.</p>
+              <p className="gq-dim">Continue without waiting for the quests it depends on. Tasks in this quest that change the same file still take turns.</p>
               <div className="gq-dev-act">
                 <Button
                   kind="quiet"
