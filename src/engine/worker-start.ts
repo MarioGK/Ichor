@@ -1,0 +1,99 @@
+import { isIll } from "../ill.ts"
+import type { Wait } from "../models.ts"
+import { rentOf } from "../rent-money.ts"
+import { crowd, rentedCan, room, takes } from "../servers.ts"
+import { confirmWrite, get, newId, save } from "../store.ts"
+import { stepIsHeld } from "../stuck.ts"
+import * as t3 from "../t3.ts"
+import type { Project, Run, Server, Task } from "../types.ts"
+import type { Kept, KeptTask } from "./kept.ts"
+
+export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
+export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
+  key: string
+  token: string
+  title: string
+  branch: string
+  base: string
+  had: number
+  fields?: Selection
+}
+
+// Model, host, title and current permissions are deliberately absent from this key.
+export function attemptKey(q: Kept, t?: KeptTask) {
+  return JSON.stringify([q.project, q.id, q.starts ?? 0, t
+    ? [t.id, t.role, t.tries, t.run?.thread, t.branchRetry ?? 0] : "leader"])
+}
+
+export const checking = (server: string): Wait => ({
+  wait: `Checking whether the agent started on ${server}. Waiting for a matching thread before continuing.`, cause: "room",
+})
+
+export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
+  const key = attemptKey(q, t)
+  const quest = () => get("quest", q.id) as Kept | undefined
+  const task = () => t && get("task", t.id) as KeptTask | undefined
+  const pending = () => (t ? task() : quest())?.workerStart
+  function current() {
+    const now = quest(), part = task(), project = get("project", p.id)
+    if (!project || project.archived || project.url !== p.url || project.branch !== p.branch ||
+        !now || now.project !== p.id || now.resuming || attemptKey(now, part) !== key) return false
+    return t ? now.state === "working" && !!part && part.quest === q.id && part.state === "waiting" && part.n === t.n
+      && part.brief === t.brief && part.title === t.title && part.parked?.thread === t.parked?.thread
+      && !stepIsHeld(now, "task", part.n)
+      : now.state === "planning" && !now.leader && !stepIsHeld(now, "leader")
+  }
+  function eligible(s: Server, model: string) {
+    const project = get("project", p.id), server = get("server", s.id)
+    // Placement already counted the reservation. Recheck the measurement
+    // without charging the last available slot for this start a second time.
+    if (!project || !server?.on || server.ssh !== s.ssh || server.proxied !== s.proxied) return false
+    const load = crowd(server.id, q.id)
+    return room(server, q.id, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) }) > 0
+      && takes(project, server) && !isIll(server, p.id) && server.rented?.instance === s.rented?.instance
+      && (!server.rented || (server.rented.state === "awake" && !server.rented.drain
+        && rentedCan(model) && rentOf(p.id).use !== "tests"))
+  }
+  function write(workerStart?: WorkerStart) {
+    const part = task(), now = quest()
+    if (part) save("task", { ...part, workerStart } as KeptTask)
+    else if (!t && now) save("quest", { ...now, workerStart } as Kept)
+  }
+  const confirm = () => t ? confirmWrite("task", t.id) : confirmWrite("quest", q.id)
+  function submission(data: Omit<WorkerStart, "key" | "token">, allowed: () => boolean) {
+    const record = { ...data, key, token: newId() }
+    let submitted = false
+    const owns = () => pending()?.token === record.token
+    const guard = () => current() && (owns() || (!submitted && !pending())) && allowed()
+    // A preflight lookup can itself be ambiguous. Pin that identity too.
+    const uncertain = async () => {
+      if (!pending() && current()) {
+        write(record)
+        await confirm()
+      }
+    }
+    const cancel = () => { if (owns()) write(undefined) }
+    async function beforeSubmit() {
+      if (!guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      write(record)
+      try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      submitted = true
+    }
+    return { guard, beforeSubmit, cancel, uncertain, submitted: () => submitted }
+  }
+  return { current, eligible, submission, pending }
+}
+
+export type WorkerSlot = ReturnType<typeof workerSlot>
+
+/** A missing list entry can be a delayed reply. Only the adapter's exact match
+ * can be adopted. The caller replaces the intent and Run in one document write. */
+export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?: KeptTask): Promise<Run | Wait> {
+  const slot = workerSlot(p, q, t), server = get("server", record.server)
+  const same = () => slot.current() && slot.pending()?.token === record.token && attemptKey(q, t) === record.key
+  if (!server || !same()) return checking(record.server)
+  const run = await t3.findWorkerStart(server, p, record).catch(() => undefined)
+  if (!run || run.server !== record.server || run.branch !== record.branch || !same()) return checking(record.server)
+  return { ...run, here: record.here, picked: record.picked, went: record.went }
+}

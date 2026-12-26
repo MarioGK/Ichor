@@ -18,7 +18,7 @@ import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
 import { forGods } from "../server-role.ts"
-import { place, run, takes, type Ran, reserve } from "../servers.ts"
+import { claimWorker, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
 import { all, get, save } from "../store.ts"
@@ -32,6 +32,7 @@ import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
 import { type Event, move, stepEvent, closeWait } from "./record.ts"
+import { attemptKey, checking, recoverWorker, workerSlot, type Selection, type WorkerSlot } from "./worker-start.ts"
 import { stuck } from "./say.ts"
 
 export const LOOK_MS = 2_500
@@ -311,7 +312,8 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, FLASH_ANGEL, quest)
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
-type Start = { title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+const dispatching = new Set<string>()
+type Start = { had?: number; fields?: Selection; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -335,18 +337,42 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       if (q && !now) return { wait: "The quest is missing." }
       return routeAngel(project, now ?? {}, now ? builtWith(now.id) : [], skip)
     }
-    return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid, skip)
+    return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
   }
   const supports = x.task || tier === "judge" ? supportsTask : canRun
   // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
-    const m = decide()
-    if ("wait" in m) return m
-    if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
-    const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-    const s = place(p, quest, runModel, sv => supports(sv, runModel))
-    if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
-    return launch(p, tier, quest, x, m.model, runModel, s, reserve(s.id, x.title), () => decide(undefined, true), supports)
+    if (!q || q.project !== p.id) return { wait: "The quest is missing." }
+    const slot = workerSlot(p, q, x.task), key = attemptKey(q, x.task)
+    if (dispatching.has(key)) return { wait: "The agent is starting.", cause: "room" }
+    dispatching.add(key)
+    try {
+      const pending = slot.pending()
+      if (pending) return await recoverWorker(p, q, pending, x.task)
+      const exclude = new Set<string>()
+      let selected = x.task ? x.model : undefined
+      for (;;) {
+        const project = get("project", p.id)
+        if (!project || !slot.current() || slot.pending()) return { wait: "The assignment changed." }
+        const m = decide(undefined, true)
+        if ("wait" in m) return m
+        selected ??= m.model
+        if (m.model !== selected) return { wait: "The model changed. Choosing again." }
+        const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
+        const seat = claimWorker(project, quest, runModel, sv => supports(sv, runModel), x.title, exclude)
+        if ("full" in seat) {
+          return { wait: seat.none ? noServer(m.model) : seat.full, ...(seat.cause && { cause: seat.cause }), ...(seat.cause === "owner" && { owner: true }) }
+        }
+        exclude.add(seat.server.id)
+        try {
+          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), supports, slot)
+        } catch (e) {
+          if (!(e instanceof t3.WorkerStartRefused)) throw e
+        }
+      }
+    } finally {
+      dispatching.delete(key)
+    }
   }
   const skip = new Set<string>()
   let waiting: Wait | undefined
@@ -376,13 +402,13 @@ class ProjectRefusal extends Error {}
 
 async function launch(p: Project, tier: Tier, quest: string | undefined, x: Start, pickedModel: string,
   runModel: string, s: Server, release: () => void, decide: () => { model: string } | Wait,
-  supports: (server: Server, model: string) => boolean): Promise<Run | Wait> {
+  supports: (server: Server, model: string) => boolean, slot?: WorkerSlot): Promise<Run | Wait> {
   let hold: (() => void) | undefined = release
-  if (quest && x.n === undefined) {
-    const cur = get("quest", quest) as Kept | undefined
-    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
-  }
   try {
+    if (quest && x.n === undefined) {
+      const cur = get("quest", quest) as Kept | undefined
+      if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+    }
     const { branch, message: prompt } = "review" in x ? await x.review(runModel) : x
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
@@ -400,24 +426,44 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
           buildFallback: async () => prompt(await brought.buildFallbackText(), extra),
         }
       : undefined
+    const metadata = { here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
+    const allowed = () => {
+      const current = decide(), server = get("server", s.id)
+      return !("wait" in current) && current.model === pickedModel && !!server?.on
+        && (slot ? slot.eligible(s, runModel) : forGods(server)) && supports(server, runModel)
+    }
+    const submission = slot?.submission({
+      server: s.id, title: x.title, branch, base: x.base, model: runModel, had: x.had ?? 0, fields: x.fields, ...metadata,
+    }, allowed)
     try {
-      if (x.task || tier === "judge") {
-        const current = decide()
-        if ("wait" in current) return current
-        const server = get("server", s.id)
-        if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, runModel))
-          return { wait: "Model availability changed. Choosing again." }
-      }
-      const starting = t3.start(s, p, { title: x.title, base: x.base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt })
+      if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
+      const starting = t3.start(s, p, { title: x.title, base: x.base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
+        ...(submission && { guard: submission.guard, beforeSubmit: submission.beforeSubmit }) })
       hold(); hold = undefined
       const r = await starting
-      const run: Run = { ...r, here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
+      const run: Run = { ...r, ...metadata }
       if (get("project", p.id)?.archived) {
         await halt(run)
         return { wait: "This workspace is archived." }
       }
       return run
     } catch (e) {
+      const refused = submission && e instanceof t3.WorkerStartRefused
+      const failure = modelFailure(message(e), runModel)
+      if (submission) {
+        if (e instanceof t3.WorkerStartUnknown) {
+          await submission.uncertain()
+          return checking(s.id)
+        }
+        if (e instanceof t3.SendCancelled) {
+          submission.cancel()
+          return { wait: e.message, cause: "room" }
+        }
+        // The adapter reports explicit model rejections separately. An
+        // unclassified exception after the barrier cannot authorize a retry.
+        if (refused || e instanceof t3.BranchTaken || failure !== "other" || !submission.submitted()) submission.cancel()
+        else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
+      }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
         const current = get("quest", quest)
         if (current) stuck(current, e.message, "error")
@@ -437,14 +483,15 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         }
         return { wait: "The branch name is taken. Retrying with a new name.", cause: "room" }
       }
-      const failure = modelFailure(message(e), runModel)
       if (tier === "judge" && !x.task && failure === "disabled") throw new ProjectRefusal(message(e))
       const blocked = recordModelError(pickedModel, e)
       if (blocked) {
         const next = decide()
         return "wait" in next ? next : { wait: blocked.why, cause: blocked.cause }
       }
-      if (blames(s.id, p.id, quest, message(e))) {
+      const blamed = blames(s.id, p.id, quest, message(e))
+      if (refused) throw e
+      if (blamed) {
         const wait = tier === "judge" && !x.task ? "The Angel could not start on beta. I will try again." : `${s.id} could not start it. It goes to another server.`
         return { wait, cause: "room" }
       }

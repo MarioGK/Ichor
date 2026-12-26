@@ -27,6 +27,7 @@ export function currentWait(p: Project, q: Quest): Wait | undefined {
   for (const t of tasks) {
     if (t.state === "waiting" && t.after.every(done)) {
       if (stepIsHeld(q, "task", t.n)) continue
+      if ((t as KeptTask).workerStart) continue
       const m = decisionFor(p, q, t)
       if ("wait" in m) {
         if (m.wants) return m
