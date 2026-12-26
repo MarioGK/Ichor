@@ -298,7 +298,7 @@ function checkStaticSsr() {
     initial: { views, summary: { ...richSummary, view: "commit-abcdef1234567890abcdef1234567890abcdef12", open: false } },
   }))
   need(commitHtml.includes('<code class="chg-sha"'), "Commit view missing small short-hash badge")
-  need(!commitHtml.includes("chg-open-banner"), "Commit view should not show uncommitted banner")
+  need(!commitHtml.includes('class="chg-open-banner"'), "Commit view should not show uncommitted banner")
 
   // 6. Pure helpers: buildFileTree & searchLoadedPatches
   const tree = buildFileTree(richFiles)
@@ -425,7 +425,7 @@ function sh(cwd: string, cmd: string[]) {
 
 function writeTestPage(dir: string, questId: string): string {
   const stylePath = join(REPO, "src/web/style.css")
-  const changesCssPath = join(REPO, "src/web/changes.css")
+  const countCssPath = join(REPO, "src/web/change-count.css")
   const changesPath = join(REPO, "src/web/changes.tsx")
 
   const htmlFile = join(dir, "index.html")
@@ -458,7 +458,7 @@ function writeTestPage(dir: string, questId: string): string {
     `import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import ${JSON.stringify(stylePath)}
-import ${JSON.stringify(changesCssPath)}
+import ${JSON.stringify(countCssPath)}
 import { ChangesView } from ${JSON.stringify(changesPath)}
 
 function App() {

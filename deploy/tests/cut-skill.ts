@@ -629,25 +629,45 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
 
 // 10. Two runs of the same routine id make exactly ONE commit (in-process AND across a second process).
 {
-  const commitsBeforeDup = Number(gitCmd(["--git-dir", learnBare, "rev-list", "--count", "main"]).trim())
-  const oldLine = "- One clear topic stays one quest."
-  const newLine = "- One clear topic stays a single quest."
+  const commitCount = () => Number(gitCmd(["--git-dir", learnBare, "rev-list", "--count", "main"]).trim())
+  const gitSkill = () => gitCmd(["--git-dir", learnBare, "show", `main:${cut.CUT_PATH}`])
+  const commitsBeforeDup = commitCount()
+  const first = {
+    kind: "cut", source: ["Q2"], why: "Q2 confirms one topic stays one quest",
+    old: "- One clear topic stays one quest.",
+    new: "- One clear topic stays a single quest.",
+  }
+  const second = {
+    kind: "cut", source: ["Q2"], why: "Q2 shows unrelated wishes can ship separately",
+    old: "- Unrelated wishes become separate quests with no campaign.",
+    new: "- Give unrelated wishes separate quests without a campaign.",
+  }
   const sameId = "r-dup-cut-once"
-
-  // First process applies routine `sameId` and pushes.
   const rDup1: Routine = save("routine", { id: sameId, project: proj.id, kind: "improve", state: "running", at: now - 30_000 })
-  const outDup1 = care.apply(proj, rDup1, {
-    changes: [{ kind: "cut", source: ["Q2"], old: oldLine, new: newLine, why: "Q2 confirms one topic stays one quest" }],
-  })
-  need(outDup1.changes.length === 1, `Expected first run to accept cut change, got: ${JSON.stringify(outDup1.changes)}`)
+  const checkedFirst = cut.checkCutChange(first, home.readCached(cut.CUT_PATH)!, new Set([2]), home.takenBackCut(), home.parseSkill)
+  need(checkedFirst.ok, `Invalid first proposal: ${JSON.stringify(checkedFirst)}`)
+  const outDup1 = care.apply(proj, rDup1, { changes: [first] })
+  need(outDup1.changes.length === 1 && outDup1.changes[0] === checkedFirst.proposal.changeLine,
+    `Expected the first cut change, got: ${JSON.stringify(outDup1.changes)}`)
 
-  // Second call in the same process BEFORE flushing must NOT queue a second commit.
-  care.apply(proj, rDup1, {
-    changes: [{ kind: "cut", source: ["Q2"], old: oldLine, new: newLine, why: "Q2 confirms one topic stays one quest" }],
-  })
+  // The retry must be valid on top of the pending edit so only the save id prevents it.
+  const pending = home.readCached(cut.CUT_PATH)
+  need(pending === checkedFirst.proposal.updated && pending.includes(first.new) &&
+    pending.includes(second.old) && !pending.includes(second.new), "Expected only the first replacement pending.")
+  const checkedSecond = cut.checkCutChange(second, pending, new Set([2]), home.takenBackCut(), home.parseSkill)
+  need(checkedSecond.ok, `Invalid retry proposal: ${JSON.stringify(checkedSecond)}`)
+  const op = { op: "replace" as const, path: cut.CUT_PATH, old: second.old, text: second.new }
+  const why = `Update cut-a-wish: ${second.why}`
+  const valid = home.checkSave([op], why, "Ichor")
+  need(valid.ok, `Invalid retry save: ${JSON.stringify(valid)}`)
+  const retry = care.apply(proj, rDup1, { changes: [second] })
+  need(retry.changes.length === 0, `Duplicate routine reported a change: ${JSON.stringify(retry.changes)}`)
+  const duplicate = home.queueSave([op], why, "Ichor", `cut-${sameId}`)
+  need(duplicate.ok && duplicate.inserted === false, `Expected a successful duplicate: ${JSON.stringify(duplicate)}`)
+  need(home.status().pending === 1 && home.readCached(cut.CUT_PATH) === pending, "Duplicate changed the pending save.")
   await home.refresh()
-  const commitsAfterFirst = Number(gitCmd(["--git-dir", learnBare, "rev-list", "--count", "main"]).trim())
-  need(commitsAfterFirst === commitsBeforeDup + 1, `Expected 1 commit after in-process duplicate, got ${commitsAfterFirst - commitsBeforeDup}`)
+  need(gitSkill() === pending, "Git must contain only the first replacement.")
+  need(commitCount() === commitsBeforeDup + 1, "Expected one commit after the in-process retry.")
 
   // Second process simulating a restart that queues the SAME save id `cut-${sameId}` against the already-pushed repo.
   const isoDup = mkdtempSync(`${ownTmp}/dup-proc-`)
@@ -655,15 +675,14 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   const dupScript = `
     import * as store from ${JSON.stringify(join(repoRoot, "src/store.ts"))}
     import * as home from ${JSON.stringify(join(repoRoot, "src/home.ts"))}
-    import { CUT_PATH } from ${JSON.stringify(join(repoRoot, "src/cut.ts"))}
     import { defaults } from ${JSON.stringify(join(repoRoot, "src/elastic.ts"))}
     store.save("server", { id: "local", ssh: null, on: true })
     store.show("server", { id: "local", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 8, totalGb: 16, diskGb: 50 } })
     store.save("settings", { id: "main", rent: { ...defaults }, home: ${JSON.stringify(learnBare)} })
     home.onAddressChange()
     // Queue directly with the same routine save id before syncing, mimicking a pre-sync crash replay.
-    const q = home.queueSave([{ op: "replace", path: CUT_PATH, old: ${JSON.stringify(oldLine)}, text: ${JSON.stringify(newLine)} }], "Update cut-a-wish: Q2 replay", "Ichor", ${JSON.stringify(`cut-${sameId}`)})
-    if (!q.ok) { console.error(q); process.exit(1) }
+    const q = home.queueSave([${JSON.stringify(op)}], ${JSON.stringify(why)}, "Ichor", ${JSON.stringify(`cut-${sameId}`)})
+    if (!q.ok || q.inserted !== true) { console.error(q); process.exit(1) }
     const st = await home.refresh()
     if (st.state !== "ok" || st.pending !== 0) { console.error(st); process.exit(1) }
   `
@@ -674,9 +693,16 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
     env: { PATH: process.env.PATH!, HOME: isoDup, ICHOR_HOME: `${isoDup}/ichor`, T3CODE_HOME: `${isoDup}/t3` },
   })
   need((await pDup.exited) === 0, `Duplicate-routine restart check failed: ${await new Response(pDup.stderr).text()}`)
-  const commitsAfterSecond = Number(gitCmd(["--git-dir", learnBare, "rev-list", "--count", "main"]).trim())
-  need(commitsAfterSecond === commitsAfterFirst,
-    `Second run of same routine made an extra commit: ${commitsAfterFirst} -> ${commitsAfterSecond}`)
+  need(gitSkill() === pending, "Restart replay changed the saved skill.")
+  need(commitCount() === commitsBeforeDup + 1, "Restart replay made an extra commit.")
+
+  const fresh: Routine = save("routine", { ...rDup1, id: "r-distinct-cut", at: now })
+  const accepted = care.apply(proj, fresh, { changes: [second] })
+  need(accepted.changes.length === 1 && accepted.changes[0] === checkedSecond.proposal.changeLine,
+    `Expected the second cut change under a new routine id, got: ${JSON.stringify(accepted.changes)}`)
+  await home.refresh()
+  need(gitSkill() === pending.replace(second.old, second.new), "Git must contain both replacements.")
+  need(commitCount() === commitsBeforeDup + 2, "Expected exactly one further commit for the new routine.")
 }
 
 // 11. Prompt stays strictly under 30,000 characters with 60 long delivered quests and preserves all key sections.

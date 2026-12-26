@@ -12,6 +12,8 @@ export const HOUR = {
   cut: 45 * MIN,
   /** An agent that is at work for longer than this is replaced, once, and the next one goes on with its work. */
   plan: 15 * MIN, write: 30 * MIN, angel: 20 * MIN,
+  /** The look at a small quest: then the Angel is asked for what it has seen, and gets as long again to say it. */
+  look: 3 * MIN,
   /** An addition later than this would not fit into the hour any more. */
   add: 20 * MIN,
 }
@@ -62,10 +64,10 @@ export function ownerTime(c: Clock, open: boolean, now = Date.now()): Clock | un
 export const writeTime = (joins = 0) => HOUR.write + Math.min(joins, 4) * HOUR.write / 3
 
 /** Plain reason recorded when the hour clock replaces a slow Leader, builder or Angel. */
-export function replacedWhy(who: "leader" | "task" | "judge"): string {
+export function replacedWhy(who: "leader" | "task" | "judge", angel = HOUR.angel): string {
   if (who === "leader") return `The Leader took longer than ${Math.round(HOUR.plan / MIN)} minutes, so another one plans.`
   if (who === "task") return `It took longer than ${Math.round(HOUR.write / MIN)} minutes, so another one goes on with it.`
-  return `The Angel took longer than ${Math.round(HOUR.angel / MIN)} minutes, so another one looks.`
+  return `The Angel took longer than ${Math.round(angel / MIN)} minutes, so another one looks.`
 }
 
 const REPLACED_BY_CLOCK = /^(?:The Leader took longer than \d+ minutes, so another one plans\.|It took longer than \d+ minutes, so another one goes on with it\.|The Angel took longer than \d+ minutes, so another one looks\.)$/

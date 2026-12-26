@@ -185,6 +185,10 @@
   min-width: 0;
 }
 
+.teach-try-bar .voice-auto {
+  min-height: 44px;
+}
+
 .teach-try-bar .dictation :is(.voice-btn, .voice-cancel, .voice-meter, .voice-live, .voice-undo, .voice-status, .voice-offer, .voice-toggle) {
   border-radius: 3px;
 }
