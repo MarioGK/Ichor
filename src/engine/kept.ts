@@ -1,4 +1,5 @@
 /** What the engine keeps with a quest, a task and an agent, and the small helpers of every step. Knows only the store. */
+import type { WorkerStart } from "./worker-start.ts"
 import type { ShorterPending } from "../ask-run.ts"
 import * as prompts from "../prompts.ts"
 import type { ProofScope } from "../proof-scope.ts"
@@ -25,6 +26,7 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  workerStart?: WorkerStart
   rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */
   earlier?: UndoRange[]
@@ -100,6 +102,7 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  workerStart?: WorkerStart
   /** Bump only after a definitive branch collision, never for a lost launch response. */
   branchRetry?: number
   /** True after a non-limit failed sound turn so the next try uses words. */
@@ -172,7 +175,7 @@ export const unchanged = (now: Run | undefined, r: Run) => now?.thread === r.thr
 export const sameNums = (a?: number[], b?: number[]) => (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((v, i) => v === b?.[i])
 export const hasBegun = (q: Quest, tasks = tasksOf(q)) =>
   !!q.replanned || q.round > 1
-  || tasks.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
+  || tasks.some(t => (t as KeptTask).workerStart || t.state !== "waiting" || t.tries > 0 || !!t.run)
   || eventsAfterLarge(q).some(e => e.what === "begun" || e.what === "done")
 export const hasLiveAgent = (q: Quest, tasks: Task[]) =>
   !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended)

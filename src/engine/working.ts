@@ -65,7 +65,7 @@ export async function working(p: Project, q: Kept) {
   {
     // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
     const all_ = tasksOf(q), left = all_.filter(t => t.state !== "done" && onlyTries(t, all_))
-    if (left.length && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
+    if (left.length && !left.some(t => (t as KeptTask).workerStart) && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
       for (const t of left) {
         if (t.run && !t.run.ended) void halt(t.run)
         taskWaits.delete(t.id)
@@ -118,7 +118,7 @@ export async function working(p: Project, q: Kept) {
       q = cleared
     }
   }
-  for (const t of tasks) if (t.state === "running") startTask(q.id, t.id)
+  for (const t of tasks) if (t.state === "running" || (t as KeptTask).workerStart) startTask(q.id, t.id)
   // Main comes in early only for parts that have not begun: they start from it. Where all are being written already it would only make them
   // clash with their own quest, so it comes once, at the end.
   if (q.moved && !q.small && !q.reviewOnly && tasks.some(t => t.state === "waiting" && !t.run && t.role !== "repair")) {

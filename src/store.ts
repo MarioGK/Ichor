@@ -125,6 +125,16 @@ function take(kind: Kind, id: string, data: Record<string, unknown>) {
   tell({ kind, doc } as unknown as Change)
 }
 
+/** A coalesced replacement must also be acknowledged. A timeout is a failed
+ * barrier, never permission to submit. The caller rechecks the saved identity. */
+export async function confirmWrite(kind: Kind, id: string) {
+  const key = `${kind} ${id}`, deadline = Date.now() + 15_000
+  while (pending.has(key)) {
+    if (Date.now() >= deadline) throw new Error("Waiting for storage to confirm the worker start.")
+    await Bun.sleep(10)
+  }
+}
+
 function sentIfSame(x: Pending) {
   const key = `${x.kind} ${x.id}`, cur = pending.get(key)
   if (cur && cur.rev === x.rev) pending.delete(key)
