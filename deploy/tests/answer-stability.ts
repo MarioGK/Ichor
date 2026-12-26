@@ -124,6 +124,8 @@ function assertSteady(label: string, before: Snapshot, after: Snapshot, opts?: {
 }
 
 async function simulateInputAndComposition(page: EnginePage, inputSel: string, text: string, selStart: number, selEnd: number, selDir: "forward" | "backward") {
+  // usePageGlide translates the whole page while the editor is already mounted.
+  await page.waitFor('document.querySelector(".app > main")?.getAnimations().length === 0', `Page slide finished before answering ${inputSel}`)
   await page.eval(`(() => {
     const el = document.querySelector(${JSON.stringify(inputSel)});
     if (!el) throw new Error("Missing input: " + ${JSON.stringify(inputSel)});
