@@ -32,7 +32,7 @@ export function required(scope: ProofScope | undefined, n: number | undefined, w
 }
 
 /** One command of a known runner with flags or quoted words, and nothing else. */
-const COMMAND = /^(?:[A-Z_][A-Z0-9_]*=[\w./-]* )*(?:bun (?:(?:run|test) [\w./:-]+|(?:[\w.-]+\/)+[\w.-]+)|(?:npm|pnpm|yarn) (?:run [\w.:-]+|test)|(?:make|just) (?:check|test|ci)|cargo test|go test \.\/\.\.\.|dotnet test|pytest)(?: (?:--?[\w.=:/-]+|'[^'`]*'|"[^"`$]*"))*$/
+const COMMAND = /^(?:[A-Z_][A-Z0-9_]*=[\w./-]* )*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify|phone)|bun (?:(?:run|test) [\w./:-]+|(?:[\w.-]+\/)+[\w.-]+)|(?:npm|pnpm|yarn) run [\w.:-]+|make(?: (?:check|test|ci))?|just (?:check|test|ci)|cargo test|go test \.\/\.\.\.|dotnet test|pytest)(?: (?:--?[\w.=:/-]+|'[^'`]*'|"[^"`$]*"))*$/
 
 /** An entry of the plan's tests that is a command alone, also with "passes" after it. Any other words make it prose, which never runs. */
 export function planCommand(entry: string): string | undefined {
@@ -85,8 +85,9 @@ export function cutScope(x: { tasks: readonly Part[]; keep: readonly string[]; t
   // What an earlier plan named itself and this one does not is superseded too.
   for (const run of x.before?.planned ?? []) if (!retained.has(run)) retired.add(proveKey({ run }))
   for (const run of planned) retired.delete(proveKey({ run }))
-  const said = [...(x.before?.history ?? []), ...(x.had ?? []), ...x.tasks.flatMap(t => t.proofs ?? [])]
-  const history = evidence(said.filter(p => retired.has(proveKey(p.what, p.n)) && (p.now || p.before || p.shot || p.status !== undefined)))
+  const said = [...(x.had ?? []), ...x.tasks.flatMap(t => t.proofs ?? [])]
+  // What was archived once stays, also when this cut requires its check again.
+  const history = evidence([...(x.before?.history ?? []), ...said.filter(p => retired.has(proveKey(p.what, p.n)) && (p.now || p.before || p.shot || p.status !== undefined))])
   return { tasks: [...new Set([...(x.before?.tasks ?? []), ...done.map(t => t.n)])], retired: [...retired], planned, history }
 }
 

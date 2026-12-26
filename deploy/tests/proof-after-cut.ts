@@ -19,7 +19,7 @@ const reload = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T
 try {
   const store = await import("../../src/store.ts")
   const quests = await import("../../src/quests.ts")
-  const { collectQuestProofs, mergeQuestProofs, startFirst } = await import("../../src/proving.ts")
+  const { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } = await import("../../src/proving.ts")
   // Loaded softly, so that on the old code the first thing to fail is what it selects.
   const scopes = await import("../../src/proof-scope.ts").catch(() => undefined)
 
@@ -110,6 +110,21 @@ try {
   const second = reload(scopes.cutScope({ tasks: old, keep: [proxy], tests: [], had: [], before: first }))
   eq([chosen(old, [], second), second.history.map(p => p.what.run).sort()], [[proxy], [live, sound].sort()], "a repeated cut keeps the choice and the evidence")
   eq(chosen(old, [], reload(scopes.cutScope({ tasks: old, keep: [], tests: [], before: second }))), [], "and can leave nothing")
+
+  // A command of the plan alone, retired by a second cut and required again by a third, keeps what it said.
+  const named = reload(scopes.cutScope({ tasks: [], keep: [], tests: [proxy] }))
+  const dropped = reload(scopes.cutScope({ tasks: [], keep: [], tests: [], had: [ran(proxy, 1)], before: named }))
+  store.save("quest", reload({ id: "again", n: 3, project: "p", title: "again", goal: "g", state: "paused", round: 1, merges: 0, at: 1, scope: reload(scopes.cutScope({ tasks: [], keep: [], tests: [proxy], before: dropped })) } as unknown as Kept))
+  const again = reload(store.get("quest", "again") as Kept).scope!
+  eq([chosen([], [], again), again.history.map(p => [p.what.run, p.now?.code])], [[proxy], [[proxy, 1]]], "a reinstated check is required and its old result is still there")
+
+  // Every command that checks the whole project can be named by a smaller plan, and is scheduled as such.
+  const whole = ["bun test", "bun check", "bun run check", "bun run phone", "bun ci", "bun verify", "npm test", "pnpm verify", "yarn check", "bun deploy/check.ts", "bun run ./deploy/tests.ts", "make", "make check", "cargo test", "go test ./...", "dotnet test", "pytest", "just ci"]
+  eq(whole.filter(run => scopes.planCommand(run) !== run || !checksAll(run)), [], "each is a command of the plan and a whole check")
+  const three = collectQuestProofs([], [], scopes.cutScope({ tasks: [], keep: [], tests: ["bun test", "bun run phone", proxy] }))
+  eq(three.runWants.map(w => w.run), ["bun test", "bun run phone", proxy], "all three are required")
+  const starting = startFirst(three, "bun run starts")
+  eq([starting.runWants.map(w => w.run), starting.entries.filter(e => e.after).map(e => e.what.run)], [["bun run starts", proxy], ["bun test", "bun run phone"]], "the whole checks run after delivery")
 
   // No cut, or an old cut whose plan names no command exactly: everything stays.
   for (const [id, more] of [["plain", {}], ["unclear", { rest: { what: [], movedFindings: [] }, events: [{ at: 1, what: "done", n: 1 }, { at: 2, what: "done", n: 2 }, { at: 3, what: "planned" }], plan: { tests: [`${proxy} prints both transcripts`] } }]] as const) {
