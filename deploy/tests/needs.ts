@@ -677,7 +677,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(GOD.length < 1_200, `GOD prompt too long: ${GOD.length}`)
   need(GOD.includes('"asks":false'), "GOD prompt must include '\"asks\":false'")
   need(GOD.includes('"answers":'), "GOD prompt must include answers field")
-  need(/Shall I also/i.test(GOD), "GOD prompt must clarify 'Shall I also ...?' is false")
+  need(/asks\s*=\s*blocked only/i.test(GOD), "GOD must reserve asks for blocked work")
+  need(/standalone choices,\s*never yes\/no/i.test(GOD), "GOD must name complete choices and exclude yes/no")
 
   // Store-backed checks for servers.place(), god.apply() answers, and godStep waits(about)
   await openStore()
@@ -727,13 +728,13 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(mAskSaved && mAskSaved.asks === true, "apply asks:true not saved")
   eq(mAskSaved!.answers?.length, 2, "apply answers capped at 2")
   eq(mAskSaved!.answers![0], "Lantern icon", "apply answer 1 trimmed")
-  need(mAskSaved!.answers![1]!.length <= 30, `apply answer 2 must be <= 30 chars: ${mAskSaved!.answers![1]}`)
+  eq(mAskSaved!.answers![1], "Third option", "apply must skip an overlong choice without clipping it")
 
   const nNoAsk = wish(p, { text: "Status", by: ownerUser.id })
   apply(p, [nNoAsk], {
     reply: "All done. Shall I also tidy CSS?",
     asks: false,
-    answers: ["Yes", "No"],
+    answers: ["Tidy CSS", "Leave CSS unchanged"],
     notes: [{ id: nNoAsk.id.slice(-6), became: "answer" }],
   }, { ...run, started: run.started + 1 })
   const mNoAskSaved = all("message").find(m => m.id === `reply-${nNoAsk.id}-${run.started + 1}`)
