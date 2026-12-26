@@ -8,6 +8,7 @@ import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
+import { reconcile, reconcileAll, settleKept } from "./thread-pending.ts"
 import type { LeftOver, Project, Quest, Routine, Run, ScheduleOwn, Server } from "./types.ts"
 
 export const MIN_AGE_MS = 30 * 60_000
@@ -170,7 +171,7 @@ export function collectStoreThreads(docs: {
     if ((r.kind === "tidy" || r.kind === "improve") && running && r.project && (!r.run || !r.run.branch)) {
       unknownActiveBranchProjects.add(r.project)
     }
-    for (const item of r.threads ?? []) {
+    for (const item of [...(r.threads ?? []), ...(r.pendingThread ? [r.pendingThread] : [])]) {
       if (!item.own && item.thread) knownIds.add(item.thread)
     }
   }
@@ -640,13 +641,20 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
     addMapSet(serversByHost, key, s.id)
   }
 
+  // What an earlier run was settling when it was cut off is counted on its own record first.
+  await reconcileAll()
+
   const settled: NonNullable<Routine["threads"]> = []
-  const remember = (item: (typeof settled)[number]) => {
-    settled.push(item)
-    const latest = get("routine", r.id)
-    if (latest?.kind === "threads" && latest.state === "running") {
-      save("routine", { ...latest, threads: [...settled] })
+  let unsure = false
+  /** Settles one thread and counts it. Resolves to why it was not cleared, or nothing. */
+  const clear = async (item: (typeof settled)[number]): Promise<string | undefined> => {
+    const res = await settleKept(r.id, item)
+    if (res.ok) {
+      settled.push(item)
+      return
     }
+    if (res.unsure) unsure = true
+    return sanitize(res.why || "could not be settled") + (res.unsure ? " (the server did not say whether it was cleared, so no more threads were cleared in this run)" : "")
   }
   const changes: string[] = []
   const quietNotes: string[] = []
@@ -721,7 +729,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
           failedLines.push(`Left ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: could not verify its branch`)
           continue
         }
-        if (cls !== "ichor") continue
+        if (cls !== "ichor" || unsure) continue
 
         const decision = chooseIchorThread(t, { now, project: p, byId, branches: branchMap, snapshot: snap0, godProtected, keepIds })
         if (decision.action === "skip") {
@@ -773,10 +781,9 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
         })
         if (recheckDecision.action === "skip") continue
 
-        const res = await t3.settle({ server: s.id, thread: t.threadId })
-        if (res.ok) {
+        const why = await clear({ server: s.id, thread: t.threadId, title: sanitize(t.title, 120) })
+        if (why === undefined) {
           settledOnServer.add(t.threadId)
-          remember({ server: s.id, thread: t.threadId, title: sanitize(t.title, 120) })
           if (recheckDecision.category === "ended-quest") {
             settledCounts.endedQuest++
             if (recheckDecision.questN !== undefined) touchedEndedQuests.add(recheckDecision.questN)
@@ -790,7 +797,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
             settledCounts.lost++
           }
         } else {
-          failedLines.push(`Could not settle ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: ${sanitize(res.why || "could not be settled")}`)
+          failedLines.push(`Could not settle ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: ${why}`)
         }
       }
 
@@ -942,6 +949,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
         } else {
           let remainingQuiet = quietOwn.length
           for (const t of quietOwn) {
+            if (unsure) break
             const freshInfo = await t3.threadInfo(s, t.threadId)
             if (!freshInfo.ok) {
               if (freshInfo.gone) { remainingQuiet--; continue }
@@ -964,14 +972,13 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
               else failedLines.push(`Left your thread ${t.threadId} on ${s.id}: ${recheck.why}`)
               continue
             }
-            const res = await t3.settle({ server: s.id, thread: t.threadId })
-            if (res.ok) {
+            const why = await clear({ server: s.id, thread: t.threadId, title: "", own: true })
+            if (why === undefined) {
               settledOnServer.add(t.threadId)
-              remember({ server: s.id, thread: t.threadId, title: "", own: true })
               settledCounts.own++
               remainingQuiet--
             } else {
-              failedLines.push(`Could not settle your thread ${t.threadId} on ${s.id}: ${sanitize(res.why || "could not be settled")}`)
+              failedLines.push(`Could not settle your thread ${t.threadId} on ${s.id}: ${why}`)
             }
           }
           ownResults[s.id] = { at: now, quiet: Math.max(0, remainingQuiet), days }
@@ -1014,14 +1021,24 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
 /**
  * Unsettles exactly the threads settled by `r`, records any failures, and adds unsettled thread IDs to
  * `Schedule.keep` (newest 500) so the next run leaves them alone. Removed folders never come back.
+ * A run that was cut off, or still has a thread in doubt, keeps its state and its retry: only what came back
+ * leaves its list.
  */
 export async function takeBackThreads(r: Routine): Promise<Routine> {
-  const cur = get("routine", r.id)
-  if (!cur || cur.kind !== "threads" || (cur.state !== "done" && cur.state !== "failed")) {
-    throw new Error("There is nothing to take back here.")
+  const takeable = () => {
+    const found = get("routine", r.id)
+    if (!found || found.kind !== "threads" || !["done", "failed", "interrupted"].includes(found.state)) {
+      throw new Error("There is nothing to take back here.")
+    }
+    return found
   }
+  takeable()
+  await reconcile(r.id)
+  const cur = takeable()
   if (!cur.threads?.length) {
-    throw new Error("There are no settled threads to take back here. Removed folders do not come back.")
+    throw new Error(cur.pendingThread
+      ? "Its server does not answer, so it is not known yet whether a thread was cleared. Try again later."
+      : "There are no settled threads to take back here. Removed folders do not come back.")
   }
 
   const okIds: string[] = []
@@ -1031,18 +1048,14 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
     const res = await t3.unsettle({ server: item.server, thread: item.thread })
     if (res.ok) {
       okIds.push(item.thread)
+      // Protected at once, so that a retry or a restart in the middle of this leaves it alone.
+      const sched = get("schedule", "threads")
+      if (sched) save("schedule", { ...sched, keep: mergeKeep(sched.keep, [item.thread], KEEP_LIMIT) })
     } else {
       const label = item.own
         ? `your thread ${item.thread} on ${item.server}`
         : `${item.title ? `${sanitize(item.title, 80)} (${item.thread})` : item.thread} on ${item.server}`
       failed.push(`${label}: ${sanitize(res.why || "could not be unsettled")}`)
-    }
-  }
-
-  if (okIds.length) {
-    const sched = get("schedule", "threads")
-    if (sched) {
-      save("schedule", { ...sched, keep: mergeKeep(sched.keep, okIds, KEEP_LIMIT) })
     }
   }
 
@@ -1055,13 +1068,20 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   } else {
     parts.push(`Could not bring back: ${failed.join("; ")}.`)
   }
+
+  const latest = get("routine", r.id) ?? cur
+  const open = latest.state === "interrupted" || !!latest.pendingThread
+  // Why it was cut off stays in front of what Take back says.
+  const history = open ? (latest.why ?? "").split(/ ?(?:Brought back|Could not bring back)/)[0] : ""
   const warning = " Removed folders do not come back."
-  const report = parts.join(" ")
+  const report = [history, ...parts].filter(Boolean).join(" ")
   const limit = 600 - warning.length
 
   return save("routine", {
-    ...cur,
-    state: okIds.length > 0 ? "undone" : cur.state,
+    ...latest,
+    ...(open
+      ? { threads: (latest.threads ?? []).filter(item => !okIds.includes(item.thread)) }
+      : { state: okIds.length > 0 ? "undone" as const : latest.state }),
     why: (report.length > limit ? report.slice(0, limit - 1) + "…" : report) + warning,
   })
 }
