@@ -53,8 +53,19 @@ for (const city of finished.cities) {
 }
 
 const entries = world.cities.flatMap(c => c.parties.map(p => ({ id: p.id, cityId: c.id, checkpoint: p.progress })))
+// Two live builds share Interface while an Angel checks a Quest page change.
+const active = entries.filter(e => parties.find(p => p.id === e.id)!.workers.length > 0)
+const concurrent = [
+  ...active.filter(e => e.cityId === world.cities[0]!.id).slice(0, 2),
+  ...active.filter(e => e.cityId === world.cities[1]!.id).slice(0, 1),
+]
+assert.equal(concurrent.length, 3)
 for (const width of [360, 390, 1440]) {
   const layout = landmarkLayout(world, { width, height: 844 })
+  const visible = partyLayout(layout, concurrent, new Map())
+  for (const { id } of concurrent) {
+    assert.equal(visible.get(id)?.overflow, false, `${id} needs its own map target at ${width}px`)
+  }
   const placed = partyLayout(layout, entries, new Map())
   assert.deepEqual(placed, partyLayout(layout, [...entries].reverse(), new Map()))
   assert.deepEqual([...placed.keys()].sort(), entries.map(e => e.id).sort())
