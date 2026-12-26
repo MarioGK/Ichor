@@ -704,9 +704,10 @@ function measureAttempt(
 ): PlanAttempt {
   const normal = size === "normal"
   const gapX = compact ? 3 : normal ? 12 : 8
-  const gapY = gapX
+  // Seven rows share the space left by the phone header, composer and controls.
+  const gapY = compact ? 2 : gapX
   const padX = compact ? 2 : normal ? 12 : 4
-  const padY = padX
+  const padY = compact ? 1 : padX
   const inX = compact ? 1 : normal ? 8 : 3
   const inY = compact ? 1 : normal ? 6 : 3
   const artGapX = compact ? 1 : normal ? 8 : 4

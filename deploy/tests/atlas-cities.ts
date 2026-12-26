@@ -413,11 +413,15 @@ busy.citadel = { ...busy.citadel, tone: "you", needs: 2, running: 10, waiting: 3
 busy.cities[0]!.name = "Authentication"
 {
   const crowded = buildWorld(madeUpWorld({ cities: 20, quests: 150 })).world
-  const compact = worldLayout(crowded, { width: 360, height: 414 })
-  need(compact.whole, "20 cities, 150 quests must open whole on the compact phone")
   const city = crowded.cities.find(c => c.name === "Conversations")
-  const lines = compact.cities.find(c => c.id === city?.id)?.nameLines
-  need(lines?.length === 1 && lines[0] === "Conversations", `compact Conversations split or missing: ${JSON.stringify(lines)}`)
+  // Allow for the taller Needs you strip on the full 360×640 page.
+  for (const height of [393, 414]) {
+    const compact = worldLayout(crowded, { width: 360, height })
+    need(compact.whole, `20 cities, 150 quests must open whole at 360x${height}`)
+    checkTargets(compact, `20 cities 360x${height}`)
+    const lines = compact.cities.find(c => c.id === city?.id)?.nameLines
+    need(lines?.length === 1 && lines[0] === "Conversations", `360x${height} Conversations split or missing: ${JSON.stringify(lines)}`)
+  }
   for (const stage of STAGES) {
     checkTargets(worldLayout(crowded, stage), `20 cities ${stage.width}x${stage.height}`)
   }
