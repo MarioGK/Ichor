@@ -84,7 +84,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vGuestHome = resolveView({ route: rHome, seen: true, guest: true, lastViews })
   need(vGuestHome.view === "chat" && !vGuestHome.showAtlas, "Guest at # must see Chat.")
 
-  // #w/ID/board, /board/QUEST, /leaders, /tavern, /quest/..., /history, /setup stay unchanged
+  // #w/ID/board, /board/QUEST, /leaders, /quest/..., /history, /setup stay unchanged; old /tavern leads to History
   const vBoard = resolveView({ route: parseRoute(`#w/${project.id}/board`), seen: true, guest: false, project, lastViews })
   need(vBoard.view === "board" && !vBoard.showAtlas && vBoard.showBoard, "#w/ID/board must show Board.")
   const rBoardQ = parseRoute(`#w/${project.id}/board/q-asking`)
@@ -92,7 +92,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vLeaders = resolveView({ route: parseRoute(`#w/${project.id}/leaders`), seen: true, guest: false, project, lastViews })
   need(vLeaders.view === "board" && !vLeaders.showAtlas && vLeaders.showBoard, "#w/ID/leaders must show Board.")
   const vTavern = resolveView({ route: parseRoute(`#w/${project.id}/tavern`), seen: true, guest: false, project, lastViews })
-  need(vTavern.view === "board" && !vTavern.showAtlas && vTavern.showBoard, "#w/ID/tavern must show Board.")
+  need(vTavern.page === "history" && vTavern.view === "page" && !vTavern.showAtlas && !vTavern.showBoard, "#w/ID/tavern must open History.")
   const rQuest = parseRoute(`#w/${project.id}/quest/q-working/task/t1`)
   need(rQuest.view === "quest" && rQuest.quest === "q-working" && rQuest.target === "task/t1", "#w/ID/quest/... parse failed.")
   const vQuest = resolveView({ route: rQuest, seen: true, guest: false, project, lastViews })
@@ -124,7 +124,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     `Wrong back from Board: ${JSON.stringify(backFromBoard)}`)
 
   // Escape leads to Atlas from workspace views
-  for (const view of ["chat", "board", "leaders", "tavern", "history", "setup"]) {
+  for (const view of ["chat", "board", "leaders", "trophies", "history", "setup"]) {
     const dest = escapeTarget(parseRoute(`#w/${project.id}/${view}`), false, `w/${project.id}`)
     need(dest === `w/${project.id}`, `Escape from #w/ID/${view} should go to Atlas, got ${dest}`)
   }

@@ -1,0 +1,380 @@
+/* ==========================================================================
+   PRE-"GO LIVE" GOLD CARD (src/web/game/golive.css)
+   Built strictly on kit.css tokens. Dark only. Gold reserved for owner action.
+   Icons are one colour only; never green for "nothing found".
+   ========================================================================== */
+
+.gl-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 12px;
+}
+
+.gl-header {
+  min-width: 0;
+}
+
+.gl-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 780;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+/* (a) Three short plain-English answer rows */
+.gl-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.gl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 6px 9px;
+  border-left: 2px solid var(--seam-2);
+  background: color-mix(in srgb, var(--plate) 88%, var(--ground));
+  min-width: 0;
+}
+
+.gl-row[data-state="touched"],
+.gl-row[data-state="no"] {
+  border-left-color: var(--blood-bright);
+}
+
+.gl-row[data-state="partly"],
+.gl-row[data-state="unsure"] {
+  border-left-color: var(--silver);
+}
+
+.gl-row[data-state="reading"] {
+  border-left-color: var(--wait);
+}
+
+.gl-q {
+  font-size: 11px;
+  font-weight: 720;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dim);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.gl-a {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 560;
+  line-height: 1.32;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.gl-row[data-state="touched"] .gl-a,
+.gl-row[data-state="no"] .gl-a {
+  color: var(--silver-bright);
+  font-weight: 640;
+}
+
+.gl-row-icon {
+  flex: none;
+  align-self: center;
+}
+
+/* (b) Owner action buttons */
+.gl-moves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gl-moves .gk-btn {
+  min-height: 44px;
+  padding: 0 11px;
+  font-size: 13.5px;
+}
+
+/* (c) Single tappable Before/After picture with fixed aspect ratio (zero height jump) */
+.gl-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--gold-border) 45%, var(--seam));
+  min-width: 0;
+}
+
+.gl-pair-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.gl-pair-tabs {
+  border-bottom: 0;
+}
+
+.gl-pair-hint {
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.gl-pair-btn {
+  padding: 0;
+  min-height: 44px;
+  height: auto;
+  border: 1px solid var(--seam-2);
+  background: var(--ground);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.gl-pair-btn:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.gl-pair-btn .gk-btn-label {
+  display: block;
+  width: 100%;
+}
+
+.gl-pair-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: var(--ground);
+  overflow: hidden;
+}
+
+.gl-pair-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.gl-pair-missing {
+  display: block;
+  padding: 12px 14px;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--dim);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gl-pair-state {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gl-pair-which {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.gl-pair-next {
+  color: var(--dim);
+}
+
+/* Folded Details (changed files and reasons strictly below) */
+.gl-details {
+  border-top: 1px solid color-mix(in srgb, var(--gold-border) 45%, var(--seam));
+  min-width: 0;
+}
+
+.gl-details-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--silver);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.gl-details-head::-webkit-details-marker {
+  display: none;
+}
+
+.gl-details-head:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.gl-details-chev {
+  transition: transform 140ms ease;
+}
+
+.gl-details[open] > .gl-details-head .gl-details-chev {
+  transform: rotate(180deg);
+}
+
+.gl-details-body {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 4px;
+  min-width: 0;
+}
+
+.gl-details-note {
+  margin: 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--silver);
+  background: var(--plate);
+  font-size: 12.5px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gl-details-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.gl-details-item {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--seam);
+  border-radius: 2px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.gl-details-term {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.gl-details-state {
+  font-size: 11px;
+  font-weight: 660;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+  flex: none;
+}
+
+.gl-details-item[data-state="yes"] .gl-details-state,
+.gl-details-item[data-state="no"] .gl-details-state {
+  color: var(--blood-bright);
+}
+
+.gl-details-desc {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gl-details-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gl-details-files code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 5px;
+  border: 1px solid var(--seam-2);
+  border-radius: 2px;
+  background: var(--ground);
+  color: var(--silver);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+/* Compact mobile rhythm so all 3 answers + Go live fit above bottom bar at 360x640 */
+@media (max-width: 760px) {
+  .gl-card {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .gl-rows {
+    gap: 4px;
+  }
+
+  .gl-row {
+    padding: 5px 8px;
+    gap: 1px;
+  }
+
+  .gl-q {
+    font-size: 10.5px;
+  }
+
+  .gl-a {
+    font-size: 13px;
+    line-height: 1.28;
+  }
+
+  .gl-moves {
+    gap: 6px;
+  }
+
+  .gl-moves .gk-btn {
+    padding: 0 11px;
+    font-size: 13.5px;
+  }
+
+  .gl-pair-hint {
+    font-size: 11.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gl-details-chev {
+    transition: none !important;
+  }
+}

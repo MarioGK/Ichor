@@ -352,11 +352,10 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="anyway"]) {
   .voice-btn:active:not(:disabled) {
     transform: none;
-  }
-}
+  } } }
 
 /* After the phone rules: the sentence flows as text, and stays a target of 44 px. */
 .voice-waiting-bar a.voice-waiting-later {
@@ -368,16 +367,16 @@
 
 /* In the forms of the game look: across the whole row, with its sharp corners. */
 
-.gh-tavern-form > .dictation {
+.gn-form > .dictation {
   grid-column: 1 / -1;
 }
 
-:is(.gb-inline-form, .gchat-qcard-form, .gq-composer, .gh-tavern-form) .dictation :is(.voice-btn, .voice-cancel, .voice-meter, .voice-live, .voice-undo, .voice-status, .voice-offer, .voice-toggle) {
+:is(.gb-inline-form, .gchat-qcard-form, .gq-composer, .gn-form) .dictation :is(.voice-btn, .voice-cancel, .voice-meter, .voice-live, .voice-undo, .voice-status, .voice-offer, .voice-toggle) {
   border-radius: 3px;
 }
 
 /* Dictated notes are longer than one line: the box grows with them. */
-.gh-tavern-input {
+.gn-input {
   field-sizing: content;
   max-height: 34vh;
 }

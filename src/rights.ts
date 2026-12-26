@@ -28,7 +28,7 @@ export const ORDERS = {
   "habit.gone": member("habit", "id"),
   // Servers and money.
   "agent.say": owner,
-  "server.gone": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
+  "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
   // Models: quest overrides, favourite stars and hearing checks stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner, "model.hear": owner,
@@ -36,6 +36,8 @@ export const ORDERS = {
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
+  // Skills: the library and server sync stay owner-only.
+  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.
   "people.add": owner, "people.unadd": owner, "people.remove": owner,
 } as const satisfies Record<string, Right>

@@ -13,13 +13,14 @@ import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
-import { openSearch, SearchPanel } from "./game/search.tsx"
+import { usePageGlide } from "./game/pages.ts"
+import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
-import { oldLink, type RouteName } from "./routes.ts"
+import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import { device, godAt } from "./device.ts"
 import "./worker.ts"
@@ -37,6 +38,7 @@ const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage
 const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "div")
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
+const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
@@ -58,8 +60,7 @@ function labelForBack(to: string, live: State): string {
   if (segs[2] === "board") return "Back to the quest board"
   if (segs[2] === "leaders") return "Back to Heroes"
   if (segs[2] === "trophies") return "Back to the Trophy hall"
-  if (segs[2] === "tavern") return "Back to the tavern"
-  if (segs[2] === "history") return "Back to History"
+  if (segs[2] === "history" || segs[2] === "tavern") return "Back to History"
   if (segs[2] === "chat") return "Back to the God"
   if (segs[0] === "w") return "Back to the map"
   return "Back"
@@ -133,9 +134,8 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
   "workspace-leaders": renderChatOrEmpty,
-  "workspace-tavern": renderChatOrEmpty,
   "workspace-trophies": renderChatOrEmpty,
-  "workspace-history": ({ project }) => <main><HistoryRoute key={project!.id} project={project!} /></main>,
+  "workspace-history": ({ project, route }) => <main><HistoryRoute key={project!.id} project={project!} noteTarget={route.quest || undefined} /></main>,
   "workspace-quest": ({ route, project, backTo, backLabel, backShort }) =>
     <QuestPage key={route.quest} project={project} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
   "workspace-agent": renderAgent,
@@ -149,6 +149,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     />,
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
+  skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
@@ -201,12 +202,28 @@ function App() {
     ? live.message.reduce((max, m) => (m.project === project.id && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
+  const historyNoteDest = live.seen && !guest && activeRoute === "workspace-history" && project && route.quest
+    ? resolveNoteRoute({
+        projectId: project.id,
+        noteId: route.quest,
+        entries: live.tavern,
+        quests: live.quest,
+      })
+    : undefined
+  const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
+
+  usePageGlide({ page: live.seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
   useNotify({ live, route, page, view, project, asks })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
     const to = live.seen ? oldLink(location.hash, live.project) : undefined
     if (to) location.replace(`#${to}`)
   }, [live.seen, live.project, route])
+  useEffect(() => {
+    if (!historyNoteDest) return
+    const want = `#${historyNoteDest}`
+    if (location.hash !== want) location.replace(want)
+  }, [historyNoteDest])
   useEffect(() => {
     if (!live.seen || !isOwner(live.me)) return
     if (route.at === "settings" && route.id === "add") {
@@ -253,6 +270,7 @@ function App() {
 
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
+    : redirectingNoteToQuest ? null
     : pageRenderers[activeRoute]({ live, route, guest, project, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <div className="app" data-page={page} data-view={view}>
@@ -384,20 +402,28 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
   </main>
 }
 
-function HistoryRoute({ project }: { project: Project }) {
+function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: string }) {
   const live = useLive()
   const tasks = useAllTasks()
+  const jumpSeq = useJumpSeq()
   const tick = useNow()
+  const guest = live.me?.role === "guest"
   const hasRunning = live.quest.some(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
   const now = hasRunning ? Math.floor(tick / 5_000) * 5_000 : undefined
   return <HistoryPage
     project={project}
     quests={live.quest}
     tasks={tasks}
+    notes={guest ? undefined : live.tavern}
+    leaders={guest ? [] : live.leader}
+    me={guest ? undefined : live.me}
+    noteTarget={guest ? undefined : noteTarget}
+    jumpSeq={jumpSeq}
     now={now}
     picture={<Tile kind="workspace" id={project.id} size={36} />}
     onBack={() => go(`w/${project.id}`)}
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
+    guest={guest}
   />
 }
 

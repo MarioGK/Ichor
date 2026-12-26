@@ -5,6 +5,7 @@
 import { newsSince, questMoments, streakOf, taskMoments, tellsStreak } from "../../src/web/effects/happened.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
+import { wayTo } from "../../src/web/game/pages.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 let passed = 0
@@ -30,6 +31,10 @@ need(!taskMoments(t(1, "done"), t(1, "done"), undefined, []).length, "A part tha
 const news = newsSince([won(1), won(5), quest(6, "A", "asking", { events: [{ at: 900, what: "waits" }] }), quest(7, "A", "working", { events: [{ at: 900, what: "done", n: 1 }] }), quest(8, "A", "working", { events: [{ at: 10, what: "done", n: 1 }] })] as unknown as Quest[], 2000, 500)
 same(news.map(n => `${n.quest} ${n.kind}`).sort().join(), "q5 live,q6 you,q7 part", "What is news")
 need(!newsSince([won(5)] as unknown as Quest[], undefined, 500).length, "The first visit ever plays the whole past.")
+const on = (page: string, view: string, more: object = {}) => ({ page, view, ...more })
+need(wayTo(on("chat", "atlas", { id: "A" }), on("chat", "board", { id: "A" })) === 1 && wayTo(on("chat", "board", { id: "A" }), on("chat", "chat", { id: "A" })) === -1, "Pages beside each other come from the wrong side.")
+need(wayTo(on("chat", "board"), on("chat", "quest", { quest: "q" })) === 1 && wayTo(on("chat", "quest", { quest: "q" }), on("chat", "board")) === -1, "Into a quest and back go the same way.")
+need(wayTo(undefined, on("world", "chat")) === 0 && wayTo(on("chat", "board", { id: "A" }), on("chat", "board", { id: "A" })) === 0, "The same page glides.")
 if (process.env.ONLY === "rules") { console.log(`Moments: ${passed} rules hold.`); process.exit(0) }
 if (!findChromium()) { console.log("Moments: no browser here, only the rules were checked."); process.exit(0) }
 
@@ -132,8 +137,13 @@ try {
     live.change("quest", "q8", { state: "delivered", ended: now + 2 })
     await plays(page, "delivered", "q8"); await plays(page, "streak", "q8")
 
-    // --- On the page of a quest each plays once ---
-    await page.eval(`location.hash = "w/Lantern/quest/q4"`)
+    // The one offer of sound: after the first that went live, kept as offered at once, with the way to the switch.
+    await page.waitFor(`document.querySelector(".effect-offer")?.innerText.includes("Look and sound")`, { label: "the offer of sound", timeout: 5000 })
+    need(await page.eval(`JSON.parse(localStorage.getItem("effects")).offered === true && JSON.parse(localStorage.getItem("effects")).sound === false`), "The offer would come again, or sound is on without a yes.")
+    // --- On the page of a quest each plays once. The page itself comes from the right. ---
+    await page.eval(`window.__moves.length = 0; location.hash = "w/Lantern/quest/q4"`)
+    await page.waitFor(`window.__moves.some(m => m[1].includes("translate"))`, { label: "the page to glide in", timeout: 5000 })
+    await page.waitFor(`!document.querySelector(".effect-offer")`, { label: "the offer to go with its page", timeout: 3000 })
     await page.waitFor(`!!document.querySelector('.gq-page[data-quest="q4"]')`, { label: "the page of the quest" })
     const n = (await played(page)).length
     live.change("quest", "q4", { state: "judging" })

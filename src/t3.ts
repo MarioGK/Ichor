@@ -5,6 +5,7 @@ import { optionFor } from "./catalog.ts"
 import { pickLevel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
@@ -737,7 +738,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
-  const message = groupLine(p, x.title) + x.message
+  const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
@@ -864,7 +865,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
-              const cliRes = await cliStart(groupLine(p, x.title) + fbBody)
+              const cliRes = await cliStart(groupLine(p, x.title) + tellShape(fbBody, p))
               if ("thread" in cliRes) return cliRes
               why = cliRes.err
               if (!cliRes.retryable) break
@@ -934,6 +935,8 @@ async function sendCli(r: Run, text: string, s: Server, initialBefore?: number) 
 
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOptions) {
+  const plain = text
+  text = tellShape(text)
   if (!sound?.attachments.length) return sendCli(r, text, s)
   fits(text)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
@@ -958,7 +961,7 @@ export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOpt
       if ("thread" in check) {
         if ((check.thread.runCount ?? 0) > before) return hear.unsure(r)
         // Confirmed not arrived: fall back to sending words via the old CLI route.
-        const fb = sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? text)
+        const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
         sound.onFallback?.("Could not send sound; sent words instead")
         return sendCli(r, fb, s, before)
       }

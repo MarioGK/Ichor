@@ -3,7 +3,8 @@
  * Runs on the server, in the browser and in deploy/ichor.ts; imports only types, src/history.ts,
  * src/needs.ts, src/turn.ts and src/eta.ts.
  */
-import { asOf, buildForecast, estimateOwn, estimateWithBehind, workingMs, type Forecast } from "./eta.ts"
+import { RIDE_WAIT } from "./train.ts"
+import { asOf, buildForecast, estimateOwn, estimateWithBehind, ETA_STEP_MS, lastHappened, workingMs, type Forecast } from "./eta.ts"
 import { TURN_WAIT } from "./turn.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
@@ -104,7 +105,7 @@ export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 /** Our own fixed sentences about a place, which may be shown as they are. */
-const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || !!why?.startsWith(TURN_WAIT) || isRentWait(why)
+const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || !!why?.startsWith(TURN_WAIT) || !!why?.startsWith(RIDE_WAIT) || isRentWait(why)
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
@@ -610,7 +611,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
       const last = lastEvent(q)
-      if (last?.what === "step" && last.step === "join") {
+      if (last?.what === "step" && last.step === "join" && last.n === undefined) {
         return { now: "Joining finished work with other changes.", next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       if (pendingRepairs.length) {
@@ -689,7 +690,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     const last = lastEvent(q)
-    if (!q.judge && last?.what === "step" && last.step === "join") {
+    if (!q.judge && last?.what === "step" && last.step === "join" && last.n === undefined) {
       return {
         now: "Joining finished work with other changes before the Angel runs.",
         next,
@@ -787,7 +788,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         group: "wait",
       }
     }
-    if (q.help?.state === "asked") {
+    if (!q.may && q.help?.state === "asked") {
       return {
         now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
         next: "It waits for your answer before going on.",
@@ -943,8 +944,8 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
     return {
       now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
       next: hCase.what === "twice"
-        ? "It waits for your answer before going on."
-        : "Work goes on while it waits for your answer.",
+        ? (q.may ? "It waits for the owner's answer before going on." : "It waits for your answer before going on.")
+        : (q.may ? "Work goes on while it waits for the owner's answer." : "Work goes on while it waits for your answer."),
       you: "Answer in chat.",
       needs: true,
       group: "you",
@@ -1194,7 +1195,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1206,7 +1207,7 @@ export function badge(
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
   if (!opts?.guest && activeCase(q)) {
     if (q.help!.state === "looking") return "Looking"
-    if (q.help!.state === "asked") return "Needs you"
+    if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
   return stateBadges[q.state]
 }
@@ -1286,7 +1287,7 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
     }
     case "judging": {
       const last = q.events?.at(-1)
-      return make(!q.judge && last?.what === "step" && (last.step === "test" || last.step === "join") ? 2 : 3, "now")
+      return make(!q.judge && last?.what === "step" && (last.step === "test" || (last.step === "join" && last.n === undefined)) ? 2 : 3, "now")
     }
     case "push?":
     case "pushing":
@@ -1551,7 +1552,8 @@ export function eta(
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }
 
-  const now = opts.now ?? Date.now()
+  // Cut to one clock step: the server, the God, the command line and each page then say the same.
+  const now = Math.floor((opts.now ?? Date.now()) / ETA_STEP_MS) * ETA_STEP_MS
   const qTasks = tasks.filter(t => t.quest === q.id)
   const est = estimateWithBehind(q, qTasks, forecast, now)
 
@@ -1619,7 +1621,8 @@ export function eta(
     MAX_SENTENCE,
   )
   const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
-  const longer = detectLonger(q, qTasks, forecast, est, now)
+  // Up to the last thing that happened, which may be a moment after the cut clock.
+  const longer = detectLonger(q, qTasks, forecast, est, Math.max(now, lastHappened(q, qTasks, now)))
 
   return {
     known: true,

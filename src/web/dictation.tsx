@@ -1314,8 +1314,8 @@ export function WaitingVoiceBanner({ route, project, view }: { route: Route; pro
   } else if (other.field.startsWith("tavern ")) {
     const pid = other.field.slice(7)
     const p = live.project.find(x => x.id === pid)
-    label = p ? `${p.name} tavern` : "the tavern"
-    href = `#w/${pid}/tavern`
+    label = p ? `${p.name} notes` : "notes"
+    href = `#w/${pid}/history/notes`
   } else {
     const p = live.project.find(x => x.id === other.field)
     label = p ? `${p.name} (God)` : "a God"

@@ -207,7 +207,7 @@ let app = spawnApp()
 async function waitReady() {
   for (let i = 0; ; i++) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-    need(i < 1_000 && app.exitCode === null, "Ichor did not start.")
+    need(i < 3_000 && app.exitCode === null, "Ichor did not start.")
     await Bun.sleep(20)
   }
 }

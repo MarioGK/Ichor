@@ -91,7 +91,9 @@ function projectOf(p: Project): Project {
 }
 
 const helpOf = (h: Quest["help"]): Quest["help"] => h && {
-  ...deep(pick(h, "state", "n", "reasons", "total", "after", "afterId", "forIchor", "until", "then", "mustAsk", "question", "tried")),
+  ...deep(pick(h, "state", "n", "after", "afterId", "forIchor", "until")),
+  reasons: [],
+  total: 0,
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 

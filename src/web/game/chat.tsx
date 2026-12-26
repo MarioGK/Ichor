@@ -86,6 +86,7 @@ import {
   WorkspaceLogo,
 } from "../ui.tsx"
 import { questGlance, type EtaModel } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
   formatEtaParts,
@@ -100,8 +101,10 @@ import {
   TipAnnouncer,
   useClock,
   useKeys,
+  useSlowClock,
   type Eta,
   type GodGlance,
+  type Move,
   type QuestGlance,
   type Stat,
   type Tone,
@@ -840,6 +843,7 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
@@ -879,11 +883,11 @@ export const GodHead = memo(function GodHead({
         u = usual(quests, tasks, q.project, { live: !!p?.live })
         byProj.set(q.project, u)
       }
-      const est = eta(q, tasks, u, { now: overrideNow, live: !!p?.live, guest, archived })
+      const est = eta(q, tasks, u, { now: etaNow, live: !!p?.live, guest, archived })
       if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
     }
     return best
-  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, overrideNow])
+  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, etaNow])
 
   const runningCount = scope.running
   const waitingCount = scope.waiting
@@ -1813,7 +1817,7 @@ export const QuestLineView = memo(function QuestLineView({
   now: overrideNow,
   linkOf,
 }: QuestLineProps) {
-  const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
+  const now = useSlowClock(overrideNow ?? (over(q) ? (q.ended ?? q.at) : undefined))
   const foldId = useId()
   const canAct = owner && !locked
 
@@ -1924,7 +1928,7 @@ export const QuestLineView = memo(function QuestLineView({
       {q.built && !q.report && <p className="gchat-qfold-built">{q.built}</p>}
       {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
-      {owner && !!q.evidence?.length && (
+      {owner && q.state !== "push?" && !!q.evidence?.length && (
         <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
           {q.evidence.slice(0, 4).map((ev, i) => (
             <div key={i} className="gchat-proof-item">
@@ -2135,6 +2139,96 @@ export const QuestLineView = memo(function QuestLineView({
   const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
+  if (q.state === "push?" && !q.wants) {
+    const mainSay = project?.live ? "Go live" : (status?.act?.label ?? "Add it to the project")
+    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+    const goLiveMoves: Move[] = [
+      { id: "push", say: mainSay, tip: mainTip, main: true },
+      { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+      { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+    ]
+    return (
+      <GoLiveCard
+        as="article"
+        className="gchat-qcard"
+        data-tier="you"
+        data-quest={q.id}
+        data-state={q.state}
+        data-needs="true"
+        quest={q}
+        moves={goLiveMoves}
+        expandedMoveId={writeMode === "change" ? "change" : undefined}
+        onMove={m => {
+          if (m.id === "change") {
+            setWriteMode(w => (w === "change" ? undefined : "change"))
+            return
+          }
+          if (m.id === "push") handleAction("push")
+          else if (m.id === "stop") handleAction("stop")
+        }}
+        header={(
+          <header className="gchat-qcard-top">
+            <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+              <SigilFrame
+                kind="quest"
+                quest={questSigilProp}
+                tone="you"
+                size={34}
+              />
+              <span className="gchat-qrow-main">
+                <span className="gchat-qcard-title">
+                  {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
+                  {q.title}
+                </span>
+              </span>
+            </a>
+            {chevronBtn}
+          </header>
+        )}
+        composer={writeMode ? (
+          <form
+            className="gchat-qcard-form"
+            onSubmit={e => {
+              e.preventDefault()
+              const text = draft.trim()
+              if (text && tell("say", text)) {
+                feel("send")
+                setDraft("")
+                setWriteMode(undefined)
+              }
+            }}
+          >
+            <textarea
+              name="text"
+              rows={3}
+              autoFocus
+              maxLength={8000}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              aria-label="What to change"
+              placeholder="What should be different?"
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form!.requestSubmit()
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation()
+                  setWriteMode(undefined)
+                }
+              }}
+            />
+            <div className="gchat-qcard-actions">
+              <Button type="submit" kind="main" disabled={!draft.trim()}>Send</Button>
+              <Button kind="quiet" onClick={() => setWriteMode(undefined)}>Cancel</Button>
+            </div>
+          </form>
+        ) : undefined}
+        footer={foldDrawer}
+      />
+    )
+  }
+
   return (
     <Plate
       as="article"
@@ -2170,17 +2264,6 @@ export const QuestLineView = memo(function QuestLineView({
         {q.state === "asking" && q.plan?.summary && (
           <div className="gchat-qcard-context">
             <p>{firstSentenceOf(q.plan.summary, 180)}</p>
-          </div>
-        )}
-
-        {q.state === "push?" && !!q.evidence?.length && (
-          <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
-            {q.evidence.slice(0, 2).map((ev, i) => (
-              <div key={i} className="gchat-proof-item">
-                <Glyph name={proven ? "check" : "next"} size={13} />
-                <span>{firstSentenceOf(ev, 140)}</span>
-              </div>
-            ))}
           </div>
         )}
 

@@ -522,7 +522,7 @@ function seedAll(homeDir: string) {
             optionId: "effort",
             levels: ["low", "medium", "high"],
             level: "medium",
-            favorite: false,
+            favorite: true, // the selector opens on what is in use and the favourites
           }],
         },
       ],
@@ -917,7 +917,7 @@ async function main() {
       await cdp.waitFor("model selector open with rows", `!!document.querySelector(".mp-panel") && document.querySelectorAll(".mp-row").length >= 2`, 8_000)
       const modelCheck = await cdp.eval(`(() => {
         const marks = [...document.querySelectorAll(".mp-sound-mark")].map(e => e.textContent?.trim());
-        const neonHistBtn = document.querySelector('[aria-label="History for Gemini Neon"]');
+        const neonHistBtn = document.querySelector('[aria-label="Details for Gemini Neon"]');
         neonHistBtn?.click();
         return { marks, hasHistBtn: !!neonHistBtn };
       })()`)
