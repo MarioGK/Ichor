@@ -164,3 +164,42 @@ await scenario("DeepSeek routing leaves the fast lane on a real deletion and use
   need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
   need(c.mainFile(p, "keep.txt") === "keep\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
 })
+
+await scenario("DeepSeek routing leaves the fast lane when a diff edits src/agent.ts", async c => {
+  await catalog()
+  const p = c.project({ ...options, teach: [everyday],
+    models: { ...defaultModels, leader: astra, party: astra, judge: astra },
+    allowed: { party: [cheap, strong], judge: [strong] } }, { "src/agent.ts": "atomicWrite(p.key, key)\n" })
+  const seen: string[] = []
+  c.agent(byRole({
+    builder: [
+      t => {
+        seen.push(t.model)
+        t.write("src/agent.ts", "atomicWrite(p.key, nextKey)\n")
+        t.ship("Edit agent key persistence")
+        return finished
+      },
+      t => {
+        seen.push(t.model)
+        need(readFileSync(join(t.worktree, "src/agent.ts"), "utf8") === "atomicWrite(p.key, key)\n", "The fast-lane src/agent.ts edit survived replanning.")
+        return write(t)
+      },
+    ],
+    leader: t => {
+      seen.push(t.model)
+      return json({ summary: "Fix spelling", hard: 3, judge: strong, ask: false, tests: ["Read copy.txt"],
+        tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
+          done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
+    },
+    judge: t => {
+      seen.push(t.model)
+      need(!t.message.includes("quick look"), "The Angel must give the full review.")
+      return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
+    },
+  }))
+  const q = c.post(p, wish)
+  const done = await c.waitFor(q.id, x => x.state === "delivered")
+  need(!done.small && done.large?.why.includes("src/agent.ts"), JSON.stringify(done.large))
+  need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
+  need(c.mainFile(p, "src/agent.ts") === "atomicWrite(p.key, key)\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
+})
