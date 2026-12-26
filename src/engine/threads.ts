@@ -5,8 +5,8 @@ import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
 import { canRun, modelList } from "../catalog.ts"
-import { bringFiles } from "../files.ts"
-import { LIMIT, limitHit, noServer, pick, spent, type Wait, allowedFor } from "../models.ts"
+import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "../files.ts"
+import { allowedFor, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
@@ -15,7 +15,7 @@ import { shopFullest } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
-import type { Project, Quest, Run, Server, Task, Tier } from "../types.ts"
+import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
 import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
 import { rulesOf } from "../taught.ts"
@@ -70,6 +70,8 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (look.state !== "busy") looks.delete(r.thread)
   return look
 }
+
+export type TellPayload = string | { text: string; sound?: t3.SoundSendOptions; went?: Went[] }
 
 /**
  * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
@@ -172,7 +174,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
 export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 
 /** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
-export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
+export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
     if (opts?.guardAsk) {
@@ -185,12 +187,15 @@ export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: 
         return false
       }
     }
-    const body = await text()
+    const payload = await text()
+    const body = typeof payload === "string" ? payload : payload.text
+    const sound = typeof payload === "string" ? undefined : payload.sound
+    const went = typeof payload === "string" ? undefined : payload.went
     if (!body) return false
-    await t3.send(r, body, opts)
+    await t3.send(r, body, opts, sound)
     looks.delete(r.thread)
     keep({
-      ...r,
+      ...r, ...(went?.length ? { went: [...went] } : {}),
       asked: undefined,
       started: Date.now(),
       ended: undefined,
@@ -215,6 +220,11 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
   return bringFiles(s, ids)
 }
 
+/** Puts files on a server and routes audio files as sound or words for the target model. */
+export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
+  return bringFilesWithSound(s, ids, opts)
+}
+
 export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[]) =>
   pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid })
 
@@ -237,7 +247,7 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 }
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
-export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
+export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
   if (q?.reviewOnly && tier === "judge") {
@@ -262,14 +272,25 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   try {
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
-    const files = await bring(s, x.media)
+    // Quest history can be shortened or omitted in an agent prompt. Only suppress
+    // a transcript if the actual prompt already carries the complete words.
+    const brought = x.media?.length
+      ? await bringWithSound(s, x.media, { model: runModel, noteText: x.noteText && x.message("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
+      : undefined
+    const files = brought ? brought.text : ""
     const extra = await x.extra?.(s)
     if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
+    const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
+      ? {
+          attachments: brought.attachments,
+          buildFallback: async () => x.message(await brought.buildFallbackText(), extra),
+        }
+      : undefined
     try {
-      const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra) })
+      const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra), sound: soundOpt })
       hold(); hold = undefined
       const r = await starting
-      const run: Run = runModel !== pickedModel ? { ...r, picked: pickedModel, here } : { ...r, here }
+      const run: Run = { ...r, here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
       if (get("project", p.id)?.archived) {
         await halt(run)
         return { wait: "This workspace is archived." }
@@ -289,7 +310,15 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
 
 /** Writes added words into a thread that no step of its own feeds, which is the Angel. */
 export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
-  tellRun(r, async () => prompts.steer(text, await bring(serverOf(r), q.media)), keep, { guardAsk: "judge" })
+  tellRun(r, async () => {
+    if (!q.media?.length) return prompts.steer(text, "")
+    const brought = await bringWithSound(serverOf(r), q.media, { model: r.model, noteText: text })
+    return {
+      text: prompts.steer(text, brought.text),
+      went: brought.went,
+      ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => prompts.steer(text, await brought.buildFallbackText()) } } : {}),
+    }
+  }, keep, { guardAsk: "judge" })
     .catch(e => console.error(`Quest ${q.n}: a thread did not get the message:`, message(e)))
 }
 export const keepJudge = (q: Quest) => (r: Run) => {
@@ -325,14 +354,15 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
   const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why }
+  const soundFailed = r.went?.some(w => w.way === "sound") ? { ...q.soundFailed, [tier]: true } : q.soundFailed
   if (tries < TRIES) {
-    const saved = move(q, { [tier]: undefined, ...clearAsked, tries, why }, lost)
+    const saved = move(q, { [tier]: undefined, ...clearAsked, ...(soundFailed && { soundFailed }), tries, why }, lost)
     if (saved) maybeOpenTwiceCase(saved.id, { step: tier, run: over(r, l.link) })
   } else stuck(
     q,
     tier === "leader" && q.replanned ? `No new plan came (${why}). Tried before: ${q.replanned.slice(0, 900)}` : why,
     tier === "leader" && q.replanned ? "plans" : "answer",
-    { [tier]: over(r, l.link), ...clearAsked, tries: 0 },
+    { [tier]: over(r, l.link), ...clearAsked, ...(soundFailed && { soundFailed }), tries: 0 },
     lost,
   )
 }

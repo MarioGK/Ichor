@@ -83,11 +83,15 @@ export type Kept = Quest & {
   absentAsked?: boolean
   /** Pending shorter() feedback saved when a Leader tool question interrupted it. */
   retryShorter?: ShorterPending
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: { leader?: boolean; judge?: boolean }
   leader?: Run & { absentRetry?: { since: number; at: number } }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & {
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: boolean
   /** It was given to another agent once because it took too long. */
   slow?: boolean
   /** Goes on in the thread of the part that it repairs, while others repair other failures. */

@@ -55,6 +55,7 @@ import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { feel } from "../effects/feel.ts"
 import { FileAttachment } from "../filecard.tsx"
+import { WentLine, type QuestRunEntry } from "../voice-message.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
@@ -1346,8 +1347,22 @@ export const DayMark = memo(function DayMark({ at, count, className }: DayMarkPr
 // 5. ATTACHMENT — Media & file display
 // ==========================================================================
 
-export function Attachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
-  return <FileAttachment id={id} media={media} onMark={onMark} />
+export function Attachment({
+  id,
+  media,
+  messageText,
+  wentLine,
+  onMark,
+  questRuns,
+}: {
+  id: string
+  media?: Media
+  messageText?: string
+  wentLine?: string
+  onMark?: (file: File) => true | string | Promise<true | string>
+  questRuns?: readonly QuestRunEntry[]
+}) {
+  return <FileAttachment id={id} media={media} messageText={messageText} wentLine={wentLine} questRuns={questRuns} onMark={onMark} />
 }
 
 // ==========================================================================
@@ -1756,10 +1771,12 @@ export const Message = memo(function Message({
         ) : null}
 
         {m.media?.map(id => (
-          <Attachment key={id} id={id} media={media.find(x => x.id === id)} onMark={onMark} />
+          <Attachment key={id} id={id} media={media.find(x => x.id === id)} messageText={m.text} onMark={onMark} />
         ))}
       </div>
       )}
+
+      {!!m.went?.length && <WentLine went={m.went} />}
 
       {god && !guest && !archived && !!m.wishes?.length && chat && target && (
         <FirstWishes wishes={m.wishes} chat={chat} target={target} person={meId} sentTexts={sentWishes} />
