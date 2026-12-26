@@ -29,6 +29,21 @@ try {
     { title: "Bonus", goal: "Add charts", notes: [m.id] },
   ] }, run)
   assert.deepEqual(all("quest").map(o => o.title), ["Export", "CSV"])
+  const question = wish(p, { text: "What did the last export do?" })
+  apply(p, [question], {
+    notes: [{ id: question.id, became: "answer" }], reply: "It exported text.",
+    steer: [{ quest: q.n, do: "add", text: "Add another format" }],
+  }, run)
+  assert.deepEqual(all("quest").map(o => o.title), ["Export", "CSV"], "An answer cannot commission a follow-up through steer.add")
+
+  // A late response can call a completed request a campaign with completely new titles.
+  for (const original of [m, answer]) {
+    apply(p, [original], {
+      notes: [{ id: original.id, became: "quest" }],
+      quests: ["Weekly reports", "Charts"].map(title => ({ title, goal: title, campaign: "Bonus", notes: [original.id] })),
+    }, run)
+    assert.deepEqual(all("quest").map(o => o.title), ["Export", "CSV"], "Closed requests must stay closed across replays")
+  }
   const status = wish(p, { text: "Status Q1?" })
   assert.equal(status.note, "done")
   assert.equal(status.became?.kind, "answer")

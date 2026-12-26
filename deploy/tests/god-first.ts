@@ -172,7 +172,7 @@ try {
       `new quest reply must include say() sentence, got: ${replies[0]!.text}`)
 
     // Several entries carry "first":true -> only the first entry counts.
-    const multiNote = god.wish(alpha, { id: "a00000000000000000000004", text: "Make A and B, both first", by: owner.id })
+    const multiNote = god.wish(alpha, { id: "a00000000000000000000004", text: "Webhook copy button and Mobile footer link, both first", by: owner.id })
     const multiRun: Run = { server: "local", thread: "thr-4", link: "t3://4", model: models.god, started: NOW + 4 }
     const multiLeft = god.apply(alpha, [multiNote], {
       reply: "Started both quests.",

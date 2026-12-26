@@ -2152,6 +2152,9 @@ function applyStep(
     // An answer, decision or suggestion must not silently turn into background work.
     // Independent campaign parts share a source. Ordinary quests need their own wish.
     from = from.filter(m => {
+      // A delayed answer cannot turn a settled note into a new campaign.
+      // Only a still-pending clarification from this turn may use it again.
+      if (preClosed.has(m.id) && !turn.held?.some(h => h.notes.includes(m.id))) return false
       const dispositions = said.filter(s => s.m === m)
       const wishes = dispositions.filter(s => s.kind === "quest").length
       if (dispositions.length && !wishes) return false
@@ -2165,8 +2168,6 @@ function applyStep(
     })
     if (!title || !goal || !from.length) continue
     for (const m of from) claimed.add(m.id)
-    // Do not create a quest from single-wish notes already settled as steer/dropped (e.g., after fallback or restart).
-    if (from.every(m => preClosed.has(m.id) && preClosed.get(m.id)?.kind !== "quest" && !several(m) && !turn.held?.some(h => h.notes.includes(m.id)))) continue
     const afterPlaces = [...new Set(
       list(x?.after, 25)
         .map(v => typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN)
@@ -2361,7 +2362,7 @@ function applyStep(
     }
     const saidForN = said.filter(s => s.kind === "steer" && s.quest === n && !ansRes.touchedNotes.has(s.m.id))
     const from = [...new Set(saidForN.filter(s => {
-      if (preClosed.get(s.m.id)?.kind === "steer" && !several(s.m)) return false
+      if (preClosed.has(s.m.id)) return false
       return !closed.has(s.m.id) || get("message", s.m.id)?.became?.quest !== q.id
     }).map(s => s.m))]
     const steerNotesAll = [...new Set(saidForN.map(s => s.m))]
@@ -2397,7 +2398,9 @@ function applyStep(
         }
         continue
       }
-      if (s.do === "add" && !from.length && ansRes.answeredQuests.has(n)) continue
+      // An addition to a closed quest creates a new one. Require the note that
+      // actually requested this change, even when the model supplied its own text.
+      if (s.do === "add" && !from.length) continue
       // Of a message with several wishes only the part that is meant goes in.
       const joined = joinQuestWords(from)
       const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
@@ -2427,6 +2430,7 @@ function applyStep(
         ranBasicSteer = true
         otherAccepted = true
       } else if (s.do === "first") {
+        ranBasicSteer = true
         if (!trusted) {
           turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
           firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: n })

@@ -120,7 +120,7 @@ try {
   {
     const p = project()
     quest(p, ...INBOX)
-    const r = await talk(p, [{ text: "make the logo bigger, and the logo on the phone too" }], (_, [a]) => ({ reply: "Two.", notes: [{ id: a, became: "quest" }], quests: [{ title: "A bigger logo", goal: "The logo is bigger.", notes: [a] }, { title: "A bigger logo on the phone", goal: "The logo is bigger on the phone.", notes: [a] }] }))
+    const r = await talk(p, [{ text: "A bigger logo, and a bigger logo on the phone too" }], (_, [a]) => ({ reply: "Two.", notes: [{ id: a, became: "quest" }], quests: [{ title: "A bigger logo", goal: "The logo is bigger.", notes: [a] }, { title: "A bigger logo on the phone", goal: "The logo is bigger on the phone.", notes: [a] }] }))
     need(r.of().length === 3, "Something else was held back.")
   }
   // It goes live while the God decides.
