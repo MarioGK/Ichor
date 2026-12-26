@@ -1,5 +1,6 @@
 /** Reads the real model catalog and usage limits from each server over T3 Code's MCP endpoint, and caches the last good list. */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { soundSummary } from "./hearing.ts"
 import {
   CATALOG_FRESH_MS,
   defaultOptionId,
@@ -595,6 +596,7 @@ export function modelList(now = Date.now()): ModelList {
       ...(m.level ? { level: m.level } : {}),
       servers: serverEntries,
       star: ownerStars ? ownerStars.has(m.key) : m.favorite,
+      sound: soundSummary(m.key, serverEntries.filter(s => s.listed !== false && s.can).map(s => s.id), now),
     }
   })
   models.sort((a, b) => Number(b.star) - Number(a.star) || a.maker.localeCompare(b.maker) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key))

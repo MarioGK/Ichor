@@ -1,4 +1,4 @@
-/** Exercise the live catalog and order with a private store and only a fake SSH transport. */
+/** Exercise the catalog and owner-triggered hearing order with a private store and only a fake SSH transport. */
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import type { Order } from "../../src/orders.ts"
@@ -32,7 +32,7 @@ END
     assert.equal(readFileSync(`${tmp}/hearing.json`, "utf8"), evidence)
     // Importing main would start the service. Check its loop registration directly.
     assert.doesNotMatch(readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8"), /\bwatchHearing\b/)
-    console.log("One catalog request, zero hearing probes, cached evidence preserved, no sound advertised, retry refused.")
+    console.log("One catalog request, zero automatic hearing probes, cached evidence preserved, truthful sound shown, member refused.")
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
@@ -53,10 +53,18 @@ END
   assert.equal(canRun("alpha", model), true)
   assert.throws(() => allow({ id: "member" }, "model.hear", { model }), /Only the owner can do that/)
   const retry: Order = orders["model.hear"]
-  assert.throws(() => retry({ model }, { id: "owner", owner: true, session: "test" }), /paused/)
+  await assert.rejects(
+    async () => await retry({ model }, { id: "member", owner: false, session: "test" }),
+    /Only the owner can do that/,
+  )
+  await assert.rejects(
+    async () => await retry({ model, server: "missing" }, { id: "owner", owner: true, session: "test" }),
+    /That server cannot check this model right now/,
+  )
   for (const list of [refreshed, modelList()]) {
     assert.deepEqual(list.models.map(m => m.key), [model])
     assert.equal(list.models[0]!.star, true)
-    assert.equal("sound" in list.models[0]!, false)
+    assert.equal(list.models[0]!.sound?.way, "sound")
+    assert.equal(list.models[0]!.sound?.real, "heard")
   }
 }
