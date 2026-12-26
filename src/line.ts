@@ -115,7 +115,7 @@ function fileConflicts(quests: readonly LineQuest[]) {
     }
     return list
   }
-  const samples = new Map<string, string[][]>()
+  const samples = new Map<string, LineQuest[]>()
   const commonPaths = new Map<string, Map<string, boolean>>()
   const common = (project: string, path: string) => {
     let cached = commonPaths.get(project)
@@ -128,16 +128,20 @@ function fileConflicts(quests: readonly LineQuest[]) {
     let sample = samples.get(project)
     if (!sample) {
       const plans = quests.filter(q => q.project === project && files(q).length)
-      sample = plans.filter(q => !isEnded(q.state)).map(files)
+      sample = plans.filter(q => !isEnded(q.state))
       if (sample.length < 12) {
         const recent = plans.filter(q => isEnded(q.state))
           .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
-        sample.push(...recent.slice(0, 12 - sample.length).map(files))
+        sample.push(...recent.slice(0, 12 - sample.length))
       }
       samples.set(project, sample)
     }
-    const count = sample.filter(plan => plan.some(f => touches(f, path))).length
-    const result = count >= 4 && count * 3 > sample.length
+    const matching = sample.filter(q => files(q).some(f => touches(f, path)))
+    // A queue targeting just this path cannot make it common, even as its first writers finish.
+    const oldest = Math.min(...matching.filter(q => !isEnded(q.state)).map(q => q.at))
+    const result = matching.length >= 4 && matching.length * 3 > sample.length
+      && matching.some(q => files(q).some(f => !touches(f, path))
+        || (q.state === "delivered" && (q.ended === undefined || q.ended < oldest)))
     cached.set(path, result)
     return result
   }
@@ -160,7 +164,7 @@ export function decideLine(
   const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
   const candidates = [...inGroup, ...others]
 
-  const reserved = allQuests.filter(reallyWorking)
+  const reserved = allQuests.filter(q => reallyWorking(q) || (q.state === "paused" && q.liveAgent))
   const conflicts = fileConflicts(allQuests)
   let starting = reserved.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
 

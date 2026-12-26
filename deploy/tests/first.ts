@@ -210,6 +210,17 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   const older = mkLine(2, { files, tasks: 1 })
   const first = mkLine(3, { files: ["./checkout.ts"], first: { at: NOW, with: [] } })
   const opts = { now: NOW, agentsFit: () => 9 }
+  const paused = { ...running, state: "paused" as const }
+  eq(decideLine([paused, older, first], opts)[0]?.action, "files", "paused builder still owns checkout")
+  eq(decideLine([{ ...paused, liveAgent: false }, older, first], opts)[0]?.action, "admit", "paused builder releases checkout on exit")
+
+  const writers = [older, first, mkLine(4, { files }), mkLine(5, { files })]
+  const batch = decideLine(writers, opts)
+  eq(batch[0]?.id, first.id, "marked writer leads the four checkout plans")
+  eq(batch.map(d => d.action).join(), "admit,files,files,files", "four checkout plans cannot make checkout common")
+  const after = decideLine(writers.map(q => q === first ? { ...q, state: "delivered" as const, ended: NOW } : q), opts)
+  eq(after.map(d => d.action).join(), "admit,files,files", "finishing the marked writer still leaves one writer at a time")
+
   const held = decideLine([running, older, first, mkLine(4)], opts)
   const wait = held.find(d => d.id === first.id)
   need(wait?.action === "files" && wait.blockers.join() === "1", "marked checkout waits for the running writer")
