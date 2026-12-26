@@ -182,7 +182,9 @@ export async function going(p: Project, q: Kept) {
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
     if (/^[0-9a-f]{7,64}$/.test(running) && seen !== running) {
       const g = await git(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
+if git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN"; then echo @live
+elif git merge-base --is-ancestor "$c" "$COMMIT"; then echo @older
+else echo @not; fi`,
         { RUN: running, COMMIT: want })
       now = fresh(now)
       curProj = get("project", p.id) ?? curProj
@@ -190,7 +192,8 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
       if (!curProj.live) return void deliver(curProj, now)
       if (g.ready && g.ok) {
         if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
-        seen = running
+        // A side commit can reach main, or an unknown commit become available, between polls.
+        if (/^@older$/m.test(g.out)) seen = running
       }
     }
   }

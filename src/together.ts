@@ -53,6 +53,11 @@ export function halves<T>(all: readonly T[], suspects: readonly T[]): [likely: T
   return [all.slice(half), all.slice(0, half)]
 }
 
+const INCLUDED_PARTS = `# Another release can include individual tasks while this quest still has work left.
+for part in \${PROOF_PARTS:-}; do
+  if git merge-base --is-ancestor "$part" "$comparison"; then echo "@included $part"; fi
+done`
+
 /**
  * Joins the commits of LIST ("number commit" on each line) on top of the newest main. One that is on main already is @there, one that
  * clashes with main is @clash with its files, and one that only clashes with another of the list waits for the next time (@later).
@@ -72,6 +77,8 @@ while read -r n c; do
   if git merge-tree --write-tree "origin/$MAIN" "$c" >/dev/null 2>&1; then echo "@later $n"
   else echo "@clash $n"; printf '%s\\n' "$clash" | sed "s/^/@with $n /"; fi
 done <<< "$LIST"
+comparison=$(git rev-parse "origin/$MAIN")
+${INCLUDED_PARTS}
 head=$(git rev-parse HEAD)
 ref=""
 if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -q " $head$" <<< "$LIST"; then
@@ -80,7 +87,7 @@ if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -q " $head$" <<< "
 fi
 for f in deploy/starts.ts scripts/starts.sh; do if git cat-file -e "HEAD:$f" 2>/dev/null; then echo "@starts $f"; break; fi; done
 ${CHECK_TARGETS}
-echo "@main $(git rev-parse "origin/$MAIN")"
+echo "@main $comparison"
 echo "@head $head $(git rev-parse "HEAD^{tree}") $ref"
 printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`
 
@@ -92,10 +99,12 @@ for f in deploy/starts.ts scripts/starts.sh; do
   if git cat-file -e "origin/$MAIN:$f" 2>/dev/null; then echo "@older"; break; fi
 done
 echo "@in $N"
-echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
+comparison=$(git merge-base "origin/$MAIN" "$COMMIT")
+${INCLUDED_PARTS}
+echo "@main $comparison"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
-export type Joined = { newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
@@ -109,5 +118,6 @@ export function readJoin(out: string): Joined | undefined {
   const clash = lists("with")
   const starts = /^@starts (\S+)$/m.exec(out)?.[1]
   for (const n of nums("clash")) if (!clash.has(n)) clash.set(n, [])
-  return { newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
+  const included = new Set([...out.matchAll(/^@included ([0-9a-f]{40,64})$/gm)].map(m => m[1]!))
+  return { included, newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
 }
