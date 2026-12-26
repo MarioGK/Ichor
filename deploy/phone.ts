@@ -1756,7 +1756,7 @@ async function runRoutedMatrix(opts: {
   }
 
   // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
-  if (role === "owner" && server.seeded.goLiveQuests?.length) {
+  if (!only && role === "owner" && server.seeded.goLiveQuests?.length) {
     const ws = server.seeded.placeholders.workspace
     for (const item of server.seeded.goLiveQuests) {
       const hash = `#w/${ws}/quest/${item.id}`
