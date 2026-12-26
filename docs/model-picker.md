@@ -40,6 +40,8 @@ Checked on 25 December 2026 against installed T3 Code build `0.1.18-nightly.2026
 - **Phone levels as a bottom row of buttons:** keeps them within thumb reach and leaves more vertical room for the model list.
 - **Tap only marks at a limit and in "Allow another model":** picking in those flows triggers an action, so a tap highlights the choice first instead of firing immediately.
 - **`Alt+1` to `Alt+9` instead of `Ctrl` or `Cmd`:** browsers reserve `Ctrl`/`Cmd`+`1`–`9` for switching tabs.
+- **The mark stands for the maker's name on the desktop:** so that model names fit; screen readers still hear the name, and the phone still shows it.
+- **Details begins with the whole "good for" sentence:** the line in the row may be cut.
 - **Always dark:** Ichor has no light mode (`AGENTS.md`, enforced by `deploy/tests/dark-only.ts`).
 - **No `Show more` fold:** Ichor's model catalogue does not tag which models are older.
 
@@ -59,6 +61,7 @@ Checked on 25 December 2026 against installed T3 Code build `0.1.18-nightly.2026
 - Picker core: `src/web/models.tsx`, `src/web/model-rail.ts`, `src/web/model-levels.tsx`, `src/web/models.css`.
 - Call sites: `src/web/model-places.tsx` and `src/web/model-settings.tsx`.
 - Screenshots: run `bun deploy/tests/model-picker.ts --shots`; outputs are written to `$HOME/ichor/shots`.
+- Fit: `bun deploy/tests/model-picker-fit.ts` checks whole names at 1440 px, the typed field above a low phone window and the whole sentence in Details. With `--shots` it writes `q85-1440-head.png`, `q85-1440-settings.png`, `q85-390-typed.png`, `q85-360-typed.png` and `q85-390-details.png`.
 
 ## 6. Not tried
 
