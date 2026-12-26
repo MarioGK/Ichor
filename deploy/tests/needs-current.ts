@@ -33,7 +33,7 @@ assert.equal(key(start), original)
 assert.equal(key([...start, disk(2 * gap)]), original)
 assert.equal(key([...start, { what: "step", at: 4 }, disk(2 * gap)]), original)
 assert.equal(key([...start, { what: "on", at: gap }, disk(2 * gap - 1)]), original)
-assert.equal(key([{ what: "on", at: 4 }, disk(gap + 4)]), original)
+assert.equal(key([{ what: "go", at: 2 }, { what: "on", at: 4 }, disk(gap + 4)]), original)
 assert.equal(key([...start, { what: "on", at: 4 }, disk(5), disk(gap + 6)]), original)
 assert.equal(key(start, { why: "Permission denied" }), "q:owner:git-access:2")
 
