@@ -6,11 +6,18 @@
 import { mkdirSync } from "node:fs"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, made, start, stored } from "../settings-kit.ts"
+import { checkTeachCards } from "../teach-card-checks.ts"
 import { AUDIT, size } from "../settings-shots.ts"
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
-if (!findChromium()) { console.log("Teach page: no browser here, skipped."); process.exit(0) }
+const cardOnly = process.argv.includes("--card-limits"), voiceOnly = process.argv.includes("--voice-limits")
+if (cardOnly && voiceOnly) throw new Error("Choose one focused Teach check or omit both flags for the full suite.")
+if (!findChromium()) {
+  if (cardOnly || voiceOnly) throw new Error("Chromium is required for the focused Teach browser checks.")
+  console.log("Teach page: no browser here, skipped.")
+  process.exit(0)
+}
 const q = JSON.stringify, out = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : undefined
 const MODEL = "codex/teach-me", LEVELS = "codex/teach-levels", GODS = ["harbor", "long", "cinder"]
 const LIST = { at: Date.now(), servers: [], models: [{ key: MODEL, name: "Teach Me", maker: "OpenAI", levels: [], star: false, servers: [{ id: "delta", can: true }] },
@@ -371,9 +378,203 @@ async function deepseek() {
   } finally { await ichor.close() }
 }
 
+/** Keep real audio capture, speech processing and card saves. Only the microphone source,
+ * speech services and the order that would launch a Leader are replaced. */
+const microphone = `{
+  navigator.mediaDevices.getUserMedia = async () => {
+    const ctx = new AudioContext(), sink = ctx.createMediaStreamDestination()
+    const source = ctx.createBufferSource(), buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < data.length; i++) {
+      const t = i / ctx.sampleRate, phase = 2 * Math.PI * 160 * t * (1 + .08 * Math.sin(2 * Math.PI * t))
+      data[i] = (.14 + .1 * Math.sin(8 * Math.PI * t)) *
+        (.55 * Math.sin(phase) + .35 * Math.sin(2 * phase + .3) + .26 * Math.sin(4 * phase + .8) + .16 * Math.sin(7 * phase + 1.1))
+    }
+    source.buffer = buffer
+    source.loop = true
+    source.connect(sink)
+    source.start()
+    await ctx.resume()
+    const track = sink.stream.getAudioTracks()[0], stop = track.stop.bind(track)
+    track.stop = () => { stop(); source.stop(); void ctx.close() }
+    return sink.stream
+  }
+  window.triesSent = []
+  const send = WebSocket.prototype.send
+  WebSocket.prototype.send = function(data) {
+    const msg = typeof data === "string" && data.startsWith("{") && JSON.parse(data)
+    if (msg.order !== "teach.try") return send.call(this, data)
+    window.triesSent.push(msg.wish)
+    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ ack: msg.ack }) }))
+  }
+}`
+const element = (s: string) => `document.querySelector(${q(s)})`
+const wish = element(".teach-try-input")
+const notice = `document.getElementById(${wish}.getAttribute("aria-describedby"))?.innerText || ""`
+const wishLimit = `/wish/i.test(${notice}) && /1000/.test(${notice})`
+
+async function wishLimits(page: Page) {
+  const full = "short word".repeat(100)
+  const draft = (text: string) => `${wish}.value === ${q(text)} && localStorage.getItem("text teach.try") === ${q(text)}`
+  const submit = async () => {
+    await page.eval(`${wish}.focus()`)
+    await page.press("Enter", { ctrl: true })
+    await page.eval(`${wish}.form.requestSubmit(); document.querySelector(".teach-try-again button").click()`)
+    need(await page.eval("triesSent.length === 0"), "An invalid or stale wish was submitted")
+  }
+  await page.eval(`localStorage.setItem("ichor.teach.try.god", "cinder"); localStorage.setItem("text teach.try", ${q(full + "xy")})`)
+  await page.reload()
+  await shown(page)
+  await page.waitFor(`${draft(full + "xy")} && ${wishLimit}`, { label: "the entire oversized restored wish and its limit" })
+  await submit()
+  await page.eval(`${wish}.focus(); ${wish}.setSelectionRange(1002, 1002)`)
+  await page.press("Backspace")
+  need(await page.eval(draft(full + "x")), "The old wish cannot be shortened gradually")
+  await page.eval(`${wish}.select()`)
+  await page.cdp("Input.insertText", { text: full.slice(0, -1) })
+  await page.keys("d")
+  need(await page.eval(`${draft(full)} && !(${notice})`), "Typing exactly 1000 characters")
+  await page.keys("x")
+  await page.waitFor(`${draft(full)} && ${wishLimit}`, { label: "typing beyond 1000" })
+  await submit()
+  await page.cdp("Browser.grantPermissions", { origin: await page.eval("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] })
+  const paste = async (text: string) => {
+    await page.eval(`navigator.clipboard.writeText(${q(text)})`)
+    await page.press("v", { ctrl: true })
+  }
+  await page.eval(`${wish}.select()`)
+  await paste("left right")
+  await page.waitFor(draft("left right"), { label: "correcting by paste" })
+  await page.eval(`${wish}.setSelectionRange(5, 5)`)
+  await paste("p".repeat(991))
+  await page.waitFor(`${draft("left right")} && ${wishLimit}`, { label: "oversized paste leaves both sides intact" })
+  await submit()
+  const corrected = "left " + "p".repeat(990) + "right"
+  await page.eval(`${wish}.focus(); ${wish}.setSelectionRange(5, 5)`)
+  await paste("p".repeat(990))
+  await page.waitFor(`${draft(corrected)} && !(${notice})`, { label: "paste to exactly 1000" })
+  await page.press("Enter", { ctrl: true })
+  await page.waitFor(`triesSent.length === 1 && triesSent[0] === ${q(corrected)}`, { label: "only the corrected wish sent" })
+  await page.eval(`triesSent.length = 0; ${wish}.select()`)
+  await page.press("Backspace")
+}
+
+async function microphones(page: Page, ichor: Ichor, speech: { text: string; calls: number }) {
+  const id = (await cards(page))[0]!, rule = card(id)
+  const purpose = element(rule + ' textarea[data-field="for"]')
+  const examples = `[...document.querySelectorAll(${q(rule + ' textarea[data-field="example"]')})].map(e => e.value)`
+  const open = async () => {
+    await touch.press(page, element(rule + " .tc-head"))
+    await page.waitFor(`!!${purpose}`, { label: "purpose field" })
+  }
+  const say = async (field: string, words: string) => {
+    const box = field === wish ? element(".teach-try-form") : `${field}.closest(".tc-field")`
+    const mic = `${box}.querySelector(".dictation")`
+    const calls = speech.calls
+    speech.text = words
+    await touch.press(page, `${box}.querySelector(".voice-btn")`)
+    await page.waitFor(`${mic}?.dataset.state === "on"`, { label: "recording in " + field })
+    await Bun.sleep(1700)
+    await touch.press(page, `${box}.querySelector(".voice-stop")`)
+    await page.waitFor(`${mic}?.dataset.state === "done" && !${mic}.innerText.includes("Tidying up")`, { label: "finished recording in " + field })
+    need(speech.calls > calls, "No audio reached local speech for " + field)
+  }
+  await open()
+  const before = await page.eval<string[]>(examples)
+  const example = element(rule + ` textarea[data-field="example"][data-row="${before.length}"]`)
+  const purposeWords = "Compare rendering times.", exampleWords = "Measure the first frame.", wishWords = "Speed up the gallery."
+  const expected = [...before, exampleWords]
+  const matches = (rows: string[], text: string) =>
+    `${purpose}.value === ${q(purposeWords)} && JSON.stringify(${examples}) === ${q(q(rows))} && ${wish}.value === ${q(text)}`
+  await touch.press(page, purpose)
+  await page.eval(`${purpose}.select()`)
+  await page.press("Backspace")
+  await say(purpose, purposeWords)
+  await page.waitFor(matches(before, ""), { label: "only the purpose changed" })
+  await touch.press(page, element(rule + " .tc-add-example"))
+  await page.waitFor(`document.activeElement === ${example} && !${example}.value`, { label: "new empty example focused" })
+  await say(example, exampleWords)
+  await page.waitFor(matches(expected, ""), { label: "only the new example changed" })
+  const saved = () => rulesOf(ichor)?.find(r => r.id === id)
+  await until("dictated purpose and examples", () => saved()?.for === purposeWords && q(saved()?.examples) === q(expected))
+  await touch.press(page, wish)
+  await say(wish, wishWords)
+  await page.waitFor(`${matches(expected, wishWords)} && localStorage.getItem("text teach.try") === ${q(wishWords)}`, { label: "only the wish draft changed" })
+  await page.eval('document.querySelector(".teach-try .voice-auto input").click()')
+  await page.waitFor('document.querySelector(".teach-try .voice-auto input").checked', { label: "send right away enabled" })
+  await say(wish, "Much longer words ".repeat(60))
+  await page.waitFor(wishLimit, { label: "wish voice limit" })
+  await Bun.sleep(150)
+  need(await page.eval(`${matches(expected, wishWords)} && !triesSent.length && localStorage.getItem("text teach.try") === ${q(wishWords)}`), "Voice overflow replaced or sent the draft")
+  for (const [field, name, limit] of [[purpose, "Purpose", 300], [example, "Example", 160]] as const) {
+    await touch.press(page, field)
+    await say(field, ("More " + name + " words ").repeat(22))
+    await page.waitFor(`${field}.value.length <= ${limit} && document.body.innerText.split("\\n").some(line =>
+      /${name}/i.test(line) && line.includes("${limit}"))`, { label: name + " voice limit" })
+    const original = field === purpose ? purposeWords : exampleWords
+    if (await page.eval(`${field}.value !== ${q(original)}`)) await touch.write(page, field, original)
+  }
+  await page.eval("document.activeElement.blur()")
+  await until("saved card after voice limits", () => saved()?.for === purposeWords && q(saved()?.examples) === q(expected))
+  await page.reload()
+  await shown(page)
+  await open()
+  need(await page.eval(matches(expected, wishWords)), "Dictated edits did not survive reload")
+}
+
+async function limits(voice: boolean) {
+  const speech = { text: "", calls: 0 }
+  const local = voice ? Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname
+      if (path === "/v1/audio/transcriptions") {
+        const file = (await req.formData()).get("file")
+        if (!(file instanceof File) || file.size <= 44) return new Response("No audio", { status: 400 })
+        speech.calls++
+        const text = speech.text
+        return Response.json({ text, language: "english", segments: [{ text, no_speech_prob: 0.02, avg_logprob: -0.18, compression_ratio: 1.1 }] })
+      }
+      if (path === "/v1/messages") {
+        const body = await req.json() as { messages: { content: string }[] }
+        const text = body.messages[0]!.content.split("<transcript>")[1]?.split("</transcript>")[0]?.trim()
+        return Response.json({ content: [{ type: "text", text }] })
+      }
+      return new Response("Unknown request", { status: 404 })
+    },
+  }) : undefined
+  try {
+    const settings = made.settings!
+    const teachTry = { id: "previous", project: "cinder", wish: "An earlier wish", at: Date.now(), state: "failed" }
+    if (voice) made.settings = settings.map(s => ({ ...s, teachTry }))
+    const ichor = await start(local ? {
+      SPEECH: q({ url: local.url.origin + "/v1", token: "fake" }), MODEL_URL: local.url.origin, MODEL_KEY: "fake",
+    } : {}).finally(() => { made.settings = settings })
+    try {
+      await withPage({}, async page => {
+        await ready(page, 390)
+        if (voice) await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: microphone })
+        await enter(page, ichor.url, "owner", "settings/teach")
+        await shown(page)
+        if (!voice) {
+          await checkTeachCards(page, ichor.home)
+          passed++
+          return
+        }
+        await wishLimits(page)
+        await microphones(page, ichor, speech)
+      })
+    } finally { await ichor.close() }
+  } finally { local?.stop(true) }
+}
+
 const failed: string[] = []
-await Promise.all(Object.entries({ touch: () => change(touch, 390, "touch"), keyboard: () => change(keyboard, 1440, "keyboard"), rest }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) })))
-await deepseek().catch(e => failed.push("DeepSeek: " + e))
+if (!cardOnly && !voiceOnly) {
+  await Promise.all(Object.entries({ touch: () => change(touch, 390, "touch"), keyboard: () => change(keyboard, 1440, "keyboard"), rest }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) })))
+  await deepseek().catch(e => failed.push("DeepSeek: " + e))
+}
+if (!voiceOnly) await limits(false).catch(e => failed.push("Card limits: " + e))
+if (!cardOnly) await limits(true).catch(e => failed.push("Voice and wish limits: " + e))
 if (failed.length) { console.error(failed.join("\n")); process.exit(1) }
 console.log(`Teach in the browser: ${passed} checks.`)
 process.exit(0)
