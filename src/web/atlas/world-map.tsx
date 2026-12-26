@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from "react"
 import type { Project } from "../../types.ts"
@@ -30,6 +31,8 @@ import { landmarkLayout } from "./landmarks.ts"
 import { fortParts } from "./fort-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
+import { Cathedral, cathedralLayout, type CathedralReview } from "./cathedral.tsx"
+import { CathedralPanel } from "./cathedral-panel.tsx"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
   CONTROLS_H,
@@ -174,10 +177,15 @@ export type WorldViewProps = {
   layout: WorldLayout
   land?: ReturnType<typeof territory>
   network?: RoadNetwork
+  reviews?: readonly CathedralReview[]
   selectedId: string | null
+  cathedralOpen?: boolean
   announcement?: string
   onSelectCity: (id: string) => void
   onSelectCitadel: () => void
+  onSelectCathedral?: () => void
+  cathedralRef?: RefObject<HTMLButtonElement | null>
+  cathedralPanel?: ReactNode
   stageRef?: RefObject<HTMLDivElement | null>
   layerRef?: RefObject<HTMLDivElement | null>
   onFocusPlace?: (box: Box) => void
@@ -189,6 +197,9 @@ export type WorldViewProps = {
   onWhole?: () => void
 }
 
+const NOOP = () => {}
+const EMPTY_REVIEWS: readonly CathedralReview[] = []
+
 /** Pure world map view (props in, no live store) so tests render it directly with renderToStaticMarkup. */
 export const WorldView = memo(function WorldView({
   project,
@@ -197,10 +208,15 @@ export const WorldView = memo(function WorldView({
   layout: layoutProp,
   land: landProp,
   network: networkProp,
+  reviews,
   selectedId,
+  cathedralOpen,
   announcement,
   onSelectCity,
   onSelectCitadel,
+  onSelectCathedral,
+  cathedralRef,
+  cathedralPanel,
   stageRef,
   layerRef,
   onFocusPlace,
@@ -251,6 +267,7 @@ export const WorldView = memo(function WorldView({
     [networkProp, layoutProp, land],
   )
   const layout = network.layout
+  const cathedral = useMemo(() => cathedralLayout(layout), [layout])
   const worldStyle: CSSProperties = {
     width: land.width, height: land.height,
     transform: layerRef ? undefined : `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
@@ -281,6 +298,15 @@ export const WorldView = memo(function WorldView({
               selected={selectedId === "citadel"}
               onSelect={onSelectCitadel}
               onFocus={onFocusPlace}
+            />
+
+            <Cathedral
+              layout={cathedral}
+              reviews={reviews}
+              open={Boolean(cathedralOpen)}
+              onSelect={onSelectCathedral ?? NOOP}
+              onFocus={onFocusPlace}
+              buttonRef={cathedralRef}
             />
 
             <ul className="atlas-cities" aria-label="Cities">
@@ -350,6 +376,8 @@ export const WorldView = memo(function WorldView({
         </div>
       </div>
 
+      {cathedralPanel}
+
       <div className="atlas-sr-only" aria-live="polite" aria-atomic="true">
         {announcement ?? ""}
       </div>
@@ -361,6 +389,7 @@ export type WorldMapProps = {
   project: Project
   realmStyle?: RealmStyle
   world: WorldModel
+  reviews?: readonly CathedralReview[]
   selectedId: string | null
   announcement: string
   onSelectCity: (id: string) => void
@@ -389,9 +418,56 @@ function worldKey(w: WorldModel): string {
 
 export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
   const [expanded, setExpanded] = useState(false)
+  const [cathedralOpen, setCathedralOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
+  const cathedralRef = useRef<HTMLButtonElement | null>(null)
+  const cathedralReturnRef = useRef<HTMLElement | null>(null)
   const show = useCallback(() => setExpanded(true), [])
   const close = useCallback(() => setExpanded(false), [])
+
+  const closeCathedral = useCallback(() => {
+    setCathedralOpen(false)
+    const back = cathedralReturnRef.current
+    cathedralReturnRef.current = null
+    const target = back && back.isConnected ? back : cathedralRef.current
+    if (target && target.isConnected) {
+      requestAnimationFrame(() => target.focus({ preventScroll: true }))
+    }
+  }, [])
+
+  const toggleCathedral = useCallback(() => {
+    if (cathedralOpen) {
+      closeCathedral()
+      return
+    }
+    if (typeof document !== "undefined") {
+      const active = document.activeElement
+      cathedralReturnRef.current = active instanceof HTMLElement && active !== document.body
+        ? active
+        : cathedralRef.current
+    }
+    setCathedralOpen(true)
+  }, [cathedralOpen, closeCathedral])
+
+  // Clear stale Cathedral panel state when switching workspaces.
+  useEffect(() => {
+    setCathedralOpen(false)
+    cathedralReturnRef.current = null
+  }, [props.project.id])
+
+  // Close the Cathedral panel on Escape when the map is not expanded.
+  useEffect(() => {
+    if (!cathedralOpen || expanded) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return
+      e.preventDefault()
+      e.stopPropagation()
+      closeCathedral()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [cathedralOpen, expanded, closeCathedral])
+
   useLayoutEffect(() => {
     if (!expanded) return
     const el = dialog.current!
@@ -399,12 +475,52 @@ export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
     el.querySelector<HTMLElement>(".atlas-size")?.focus({ preventScroll: true })
     return () => el.close()
   }, [expanded])
-  if (!expanded) return <MapSurface {...props} expanded={false} toggleSize={show} />
-  return <dialog className="atlas-full" ref={dialog} aria-label={props.project.name + " map"} onCancel={close}
-    onKeyDown={e => { if (e.key === "Escape") e.stopPropagation() }}>
-    <MapSurface {...props} expanded toggleSize={close}
-      onSelectCity={id => { close(); props.onSelectCity(id) }}
-      onSelectCitadel={() => { close(); props.onSelectCitadel() }} />
+
+  const cathedralPanel = cathedralOpen ? (
+    <CathedralPanel
+      portalTarget={dialog.current}
+      project={props.project}
+      reviews={props.reviews ?? EMPTY_REVIEWS}
+      onClose={closeCathedral}
+    />
+  ) : null
+
+  const surfaceProps = {
+    ...props,
+    cathedralOpen,
+    onSelectCathedral: toggleCathedral,
+    cathedralRef,
+    cathedralPanel,
+  }
+
+  if (!expanded) {
+    return (
+      <MapSurface
+        {...surfaceProps}
+        expanded={false}
+        toggleSize={show}
+        onSelectCity={id => { setCathedralOpen(false); props.onSelectCity(id) }}
+        onSelectCitadel={() => { setCathedralOpen(false); props.onSelectCitadel() }}
+      />
+    )
+  }
+  return <dialog className="atlas-full" ref={dialog} aria-label={props.project.name + " map"} onCancel={e => {
+    if (cathedralOpen) { e.preventDefault(); closeCathedral(); return }
+    close()
+  }}
+    onKeyDown={e => {
+      if (e.key === "Escape") {
+        e.stopPropagation()
+        if (cathedralOpen) { e.preventDefault(); closeCathedral() }
+      }
+    }}>
+    <MapSurface
+      {...surfaceProps}
+      expanded
+      toggleSize={close}
+      onSelectCity={id => { setCathedralOpen(false); close(); props.onSelectCity(id) }}
+      onSelectCitadel={() => { setCathedralOpen(false); close(); props.onSelectCitadel() }}
+    />
   </dialog>
 })
 
@@ -413,12 +529,24 @@ const MapSurface = memo(function MapSurface({
   project,
   realmStyle,
   world,
+  reviews,
   selectedId,
+  cathedralOpen,
   announcement,
   onSelectCity,
   onSelectCitadel,
+  onSelectCathedral,
+  cathedralRef,
+  cathedralPanel,
   onClearSelection,
-}: WorldMapProps & { expanded: boolean; toggleSize: () => void }) {
+}: WorldMapProps & {
+  expanded: boolean
+  toggleSize: () => void
+  cathedralOpen?: boolean
+  onSelectCathedral?: () => void
+  cathedralRef?: RefObject<HTMLButtonElement | null>
+  cathedralPanel?: ReactNode
+}) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
@@ -537,10 +665,15 @@ const MapSurface = memo(function MapSurface({
         layout={layout}
         land={land}
         network={network}
+        reviews={reviews}
         selectedId={selectedId}
+        cathedralOpen={cathedralOpen}
         announcement={announcement}
         onSelectCity={onSelectCity}
         onSelectCitadel={onSelectCitadel}
+        onSelectCathedral={onSelectCathedral}
+        cathedralRef={cathedralRef}
+        cathedralPanel={cathedralPanel}
         stageRef={stageRef}
         layerRef={layerRef}
         onFocusPlace={cam.show}
