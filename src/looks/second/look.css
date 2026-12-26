@@ -394,6 +394,12 @@ a {
   line-height: 1.2;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ch-btn svg {
+  flex-shrink: 0;
+  max-width: none;
 }
 
 .ch-btn:hover:not(:disabled) {

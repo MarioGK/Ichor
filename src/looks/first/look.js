@@ -323,10 +323,10 @@
   // 8. Teach Models page: update primary/backup rules & 1-field 1-tap Add Example
   const teachStatus = document.querySelector("[data-teach-status]")
 
-  function updateJobCard(jobId) {
+  function paintJobCard(jobId) {
     const card = document.querySelector('[data-job-card="' + jobId + '"]')
     const sel = document.querySelector('[data-job-primary="' + jobId + '"]')
-    if (!card || !sel) return
+    if (!card || !sel) return false
     const isOften = sel.value === "deepseek"
     card.classList.toggle("is-often", isOften)
     card.classList.toggle("is-needed", !isOften)
@@ -335,13 +335,25 @@
       badge.className = "wt-cost-badge " + (isOften ? "is-cost-low" : "is-cost-high")
       badge.textContent = isOften ? "OFTEN · LOW COST" : "ONLY WHEN NEEDED"
     }
-    if (teachStatus) teachStatus.textContent = "RULE UPDATED " + nowTime()
+    return true
+  }
+
+  function updateJobCard(jobId) {
+    if (paintJobCard(jobId) && teachStatus) teachStatus.textContent = "RULE UPDATED " + nowTime()
   }
 
   for (const sel of document.querySelectorAll("[data-job-primary], [data-job-backup]")) {
+    const id = sel.getAttribute("data-job-primary") || sel.getAttribute("data-job-backup")
+    if (!id) continue
+    const key = "job-" + id + (sel.hasAttribute("data-job-primary") ? "-primary" : "-backup")
+    const saved = load(key)
+    if (saved !== null && Array.from(sel.options).some(o => o.value === saved)) {
+      sel.value = saved
+      paintJobCard(id)
+    }
     sel.addEventListener("change", () => {
-      const id = sel.getAttribute("data-job-primary") || sel.getAttribute("data-job-backup")
-      if (id) updateJobCard(id)
+      save(key, sel.value)
+      updateJobCard(id)
     })
   }
 
@@ -355,6 +367,40 @@
     if (cnt) cnt.textContent = String(items.length)
   }
 
+  // Only the examples one added are kept; the built-in ones come with the page.
+  function saveAdded(jobId, list) {
+    const texts = Array.from(list.querySelectorAll("li[data-added] .wt-ex-txt")).map(el => el.textContent || "")
+    save("added-ex-" + jobId, JSON.stringify(texts))
+  }
+
+  function appendExample(jobId, list, text) {
+    const li = document.createElement("li")
+    li.className = "wt-ex-item"
+    li.setAttribute("data-added", "")
+
+    const idx = document.createElement("span")
+    idx.className = "wt-ex-idx"
+
+    const txt = document.createElement("span")
+    txt.className = "wt-ex-txt"
+    txt.textContent = text
+
+    const del = document.createElement("button")
+    del.type = "button"
+    del.className = "wt-ex-del"
+    del.setAttribute("aria-label", "Remove example")
+    del.textContent = "×"
+    del.addEventListener("click", () => {
+      li.remove()
+      renumberExamples(jobId, list)
+      saveAdded(jobId, list)
+    })
+
+    li.append(idx, txt, del)
+    list.append(li)
+    renumberExamples(jobId, list)
+  }
+
   for (const form of document.querySelectorAll("[data-ex-form]")) {
     const jobId = form.getAttribute("data-ex-form")
     if (!jobId) continue
@@ -362,34 +408,24 @@
     const input = form.querySelector("input")
     if (!list || !input) continue
 
+    try {
+      const prior = JSON.parse(load("added-ex-" + jobId) || "[]")
+      if (Array.isArray(prior)) {
+        for (const item of prior) {
+          if (typeof item === "string" && item.trim()) appendExample(jobId, list, item)
+        }
+      }
+    } catch {
+      // Ignore malformed stored examples.
+    }
+
     form.addEventListener("submit", e => {
       e.preventDefault()
       const text = input.value.trim()
       if (!text) return
 
-      const li = document.createElement("li")
-      li.className = "wt-ex-item"
-
-      const idx = document.createElement("span")
-      idx.className = "wt-ex-idx"
-
-      const txt = document.createElement("span")
-      txt.className = "wt-ex-txt"
-      txt.textContent = text
-
-      const del = document.createElement("button")
-      del.type = "button"
-      del.className = "wt-ex-del"
-      del.setAttribute("aria-label", "Remove example")
-      del.textContent = "×"
-      del.addEventListener("click", () => {
-        li.remove()
-        renumberExamples(jobId, list)
-      })
-
-      li.append(idx, txt, del)
-      list.append(li)
-      renumberExamples(jobId, list)
+      appendExample(jobId, list, text)
+      saveAdded(jobId, list)
       input.value = ""
       save("ex-" + jobId, "")
       if (teachStatus) teachStatus.textContent = "EXAMPLE ADDED " + nowTime()
