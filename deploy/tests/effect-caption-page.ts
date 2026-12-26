@@ -15,7 +15,9 @@ import { join } from "node:path"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
+import type { Quest, Task } from "../../src/types.ts"
 import { MOMENT_FACTS, MOVE_FACTS, MOTION_FACTS } from "../../src/web/effects/catalogue.ts"
+import { taskMoments } from "../../src/web/effects/happened.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor } from "../../src/web/effects/types.ts"
 
 const RECORD = process.argv.includes("--record")
@@ -360,6 +362,14 @@ function makeSeedDocs() {
 }
 
 async function verifyCatalogue(report: CoverageReport) {
+  // The board's first live update must carry the quest title into the part caption.
+  const seed = makeSeedDocs()
+  const running = seed.task[0] as Task
+  const owner = seed.quest.find(q => q.id === running.quest) as Quest
+  const done = { ...running, state: "done" } as const
+  const [moment] = taskMoments(running, done, owner, [done, seed.task[1] as Task])
+  need(moment?.questTitle === owner.title, "Part completion caption is missing its quest title")
+
   for (const m of MOMENTS) {
     const fact = MOMENT_FACTS[m.name]
     const sampleWords = wordsFor({ name: m.name, questN: 9, questTitle: "Sample", leaderName: "Sable", level: 4, taskN: 2, count: 3 })
