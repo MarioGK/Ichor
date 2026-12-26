@@ -93,7 +93,8 @@ const work = process.env.ICHOR_VOICE_LIVE_WORK!
 const { openStore, save } = await import("../src/store.ts")
 const { keep } = await import("../src/media.ts")
 const { speech, transcribe, VoiceRetryError } = await import("../src/speech.ts")
-const { makerHearing, probeModel, readServerHearing } = await import("../src/hearing.ts")
+const { getHearing, makerHearing, probeModel, readServerHearing, scheduleProbe } = await import("../src/hearing.ts")
+const { decideSound } = await import("../src/sound.ts")
 const { bringFilesWithSound } = await import("../src/files.ts")
 const t3 = await import("../src/t3.ts")
 
@@ -235,7 +236,11 @@ try {
         if (!words.trim()) throw new Error("Empty proxy transcript")
         save("media", { ...doc, words })
       }
-      const brought = await bringFilesWithSound(server!, [doc.id], { model, noteText: "" })
+      const brought = await bringFilesWithSound(server!, [doc.id], {
+        model,
+        noteText: "",
+        directSound: { decideSound, getHearing, scheduleProbe },
+      })
       if (brought.attachments.length !== (sound ? 1 : 0) || brought.went[0]?.way !== way) {
         throw new Error(brought.went[0]?.why ?? "Missing delivery route")
       }
