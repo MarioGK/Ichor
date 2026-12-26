@@ -496,9 +496,18 @@ const WORLD_AUDIT_EXPR = (opts: {
     nameErrors.push("expected " + expectedFields.length + " cities, got " + cities.length);
   }
 
-  const cityTexts = cities.map(c => (c.textContent || "").replace(/\\s+/g, " ").trim());
+  // A line break can replace a space or split one long word. Preserve spaces within lines.
   for (const f of expectedFields) {
-    if (!cityTexts.some(t => t.includes(f))) nameErrors.push('missing full city name "' + f + '"');
+    let rest = f.replace(/\\s+/g, " ").trim();
+    const city = cities.find(c => c.dataset.place === "city:" + rest.toLowerCase());
+    const lines = [...(city?.querySelectorAll(".atlas-city-line") ?? [])];
+    const matches = lines.every(line => {
+      const text = line.textContent.trim();
+      if (!text || isHidden(line) || !rest.startsWith(text)) return false;
+      rest = rest.slice(text.length).trimStart();
+      return true;
+    });
+    if (!matches || rest) nameErrors.push('missing full city name "' + f + '"');
   }
 
   const boxes = [];
