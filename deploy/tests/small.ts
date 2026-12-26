@@ -141,6 +141,26 @@ try {
       "src/cleanupJob.ts",
       "src/purgeCache.ts",
       "src/releaseTag.ts",
+      "src/rent-money.ts",
+      "src/rent-orders.ts",
+      "src/rent-reach.ts",
+      "src/rent-sizes.ts",
+      "src/access.ts",
+      "src/rights.ts",
+      "src/allow.ts",
+      "src/member.ts",
+      "src/quota-member.ts",
+      "src/github-app.ts",
+      "src/github.ts",
+      "src/shared.ts",
+      "src/takeback.ts",
+      "src/web/settings/tabs/rent.tsx",
+      "src/web/settings/tabs/people.tsx",
+      "src/web/game/gate.tsx",
+      "src/payments.ts",
+      "src/secrets.ts",
+      "src/tokens.ts",
+      "src/members.tsx",
       ...ICHOR_ENGINE_PATHS,
     ]
     for (const p of mustRefuse) {
@@ -149,6 +169,17 @@ try {
     }
     // Exact src/ path rule: non-src path with same basename is not refused by ICHOR_ENGINE_PATHS.
     eq(forbiddenSmall([{ status: "M", path: "docs/quests.md" }]), undefined, "docs/quests.md must not be refused as src/quests.ts")
+    for (const p of [
+      "src/web/style.css",
+      "src/web/accessibility.css",
+      "src/web/current.tsx",
+      "src/web/game/board.tsx",
+      "src/web/game/quest.tsx",
+      "src/web/game/news.tsx",
+      "src/status.ts",
+      "src/slow-words.ts",
+      "docs/ui.md",
+    ]) eq(forbiddenSmall([{ status: "M", path: p }]), undefined, `${p} must stay allowed in the fast lane`)
   }
 
   // 6. extractBlock & parseNameOnlyZ

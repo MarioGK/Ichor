@@ -8,7 +8,10 @@ export type ChangedFile = { status: string; path: string }
 
 export const SMALL_MAX_FILES = 8
 
-/** Exact src/ paths of Ichor's own engine and sensitive core modules. */
+/**
+ * Exact src/ paths that never go the fast lane: the engine, who may enter and see,
+ * keys, money, saved data, deleting and going live.
+ */
 export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/quests.ts",
   "src/god.ts",
@@ -29,6 +32,61 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/webpush.ts",
   "src/push.ts",
   "src/quota.ts",
+  "src/about.ts",
+  "src/absent.ts",
+  "src/add.ts",
+  "src/after.ts",
+  "src/agent-say.ts",
+  "src/agents.ts",
+  "src/behind.ts",
+  "src/care.ts",
+  "src/catalog.ts",
+  "src/changes.ts",
+  "src/clock.ts",
+  "src/feed.ts",
+  "src/files.ts",
+  "src/github.ts",
+  "src/github-app.ts",
+  "src/groups.ts",
+  "src/habits.ts",
+  "src/hear.ts",
+  "src/leaders.ts",
+  "src/line.ts",
+  "src/live-try.ts",
+  "src/logo.ts",
+  "src/model-view.ts",
+  "src/move.ts",
+  "src/near.ts",
+  "src/own.ts",
+  "src/owner-view.ts",
+  "src/proof.ts",
+  "src/proving.ts",
+  "src/quota-live.ts",
+  "src/quota-parse.ts",
+  "src/same.ts",
+  "src/saying.ts",
+  "src/search.ts",
+  "src/shared.ts",
+  "src/shop.ts",
+  "src/slow.ts",
+  "src/speech.ts",
+  "src/spread.ts",
+  "src/structure.ts",
+  "src/stuck.ts",
+  "src/suggest.ts",
+  "src/takeback.ts",
+  "src/together.ts",
+  "src/tryout.ts",
+  "src/turn.ts",
+  "src/types.ts",
+  "src/voice.ts",
+  "src/hear.py",
+  "src/web/game/gate.tsx",
+  "src/web/game/github.tsx",
+  "src/web/settings/save.ts",
+  "src/web/settings/tabs/github.tsx",
+  "src/web/settings/tabs/people.tsx",
+  "src/web/settings/tabs/end.tsx",
 ])
 
 /** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
@@ -39,6 +97,8 @@ export const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
   "payment", "billing", "invoice", "checkout", "price", "pricing",
   "delete", "remove", "cleanup", "purge",
   "deploy", "release",
+  "authentication", "authorization", "signup", "signout", "logout", "access",
+  "rights", "allow", "member", "invite", "money", "rent", "wallet", "cost",
 ])
 
 const LOCK_FILES = new Set([
@@ -209,7 +269,8 @@ export function forbiddenPathReason(rawPath: string): string | undefined {
 
   const allowDeploy = isDeployTestException(lower)
   for (const w of pathWords(norm)) {
-    if (FORBIDDEN_WORDS.has(w) && !(allowDeploy && w === "deploy")) {
+    const forbidden = FORBIDDEN_WORDS.has(w) || (w.endsWith("s") && FORBIDDEN_WORDS.has(w.slice(0, -1)))
+    if (forbidden && !(allowDeploy && w === "deploy")) {
       return `Touches forbidden area "${w}" (${norm}).`
     }
   }
