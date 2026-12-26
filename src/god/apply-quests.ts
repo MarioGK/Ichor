@@ -89,8 +89,15 @@ export type QuestsAndSteersResult = {
 
 // A pickup owns one wake and can hand it to one quest. A saved quest or
 // improvement can survive a crash before close() or the next turn checkpoint.
-export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, noteOf: (id: unknown) => Note | undefined): Answer {
+export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, noteOf: (id: unknown) => Note | undefined, asked?: Message): Answer {
   const targets = new Set<number>()
+  for (const outcome of [m.became, ...(m.became?.also ?? [])]) {
+    if (!outcome || outcome.kind === "answer" || outcome.kind === "dropped") continue
+    const id = outcome.quest ?? m.quest
+    const q = id && get("quest", id)
+    if (!q || q.project !== p.id) return {}
+    targets.add(q.n)
+  }
   for (const q of all("quest")) {
     if (q.project === p.id && (q.notes?.includes(m.id) || q.better?.some(b => b.notes?.includes(m.id)))) targets.add(q.n)
   }
@@ -102,6 +109,8 @@ export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, note
     if (targets.size !== 1 || !previous || previous.state === "stopped") return {}
     return { notes: [{ id: m.id, became: "same", quest }] }
   }
+
+  if (asked || m.note === "done" || m.became) return { asks: true, reply: asked?.text || m.became?.why }
 
   // A wake cannot grant permission, change priority, or mark its own work done.
   if (a.asks === true) return { asks: true, reply: a.reply, answers: a.answers }
@@ -375,8 +384,14 @@ export function applyQuestsAndSteers(x: {
     }
     const near = existing || campaign || after.length || turn.asked ? undefined : twin(p, made)
     if (pickup && near && !askable) continue
-    if (pickup && turn.asked && (!turn.held?.some(h => h.notes.includes(first.id))
-      || !said.some(s => s.kind === "quest" && s.why))) continue
+    if (pickup && turn.asked) {
+      const hold = turn.held?.find(h => h.notes.includes(first.id))
+      if (!hold || !pendingHeld(p, turn, hold) || !said.some(s => s.kind === "quest" && s.why)) continue
+      const prior = byNumber(hold.near)
+      if (!prior || prior.state === "stopped") continue
+      // An explanation alone cannot distinguish two identical requests.
+      if (prior.title === title && prior.goal === goal) continue
+    }
     if (near && askable) {
       const visible = theirs ? publicQuest(near) : near
       held.push({ ...made, near: near.n })

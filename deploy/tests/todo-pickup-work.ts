@@ -35,6 +35,7 @@ try {
     ok(m, "an undated owner request must wake the idle God")
     equal(m.todo?.why, "now")
     const due = get("todo", item.id)!
+    equal(due.pickup, true)
     equal(due.due?.note, m.id)
     const run: Run = { started: now + 2, thread: p.id, server: "local", link: "", model: models.god }
     const id = m.id
@@ -50,12 +51,16 @@ try {
       equal(current().state, "open")
       deepStrictEqual(current().when, { with: qid })
       equal(current().due, undefined)
+      equal(current().pickup, undefined)
       equal(get("message", id)?.became?.quest, qid)
+      ok(view(member, "quest", get("quest", qid)!))
+      ok(!view(member, "message", get("message", id)!))
       ok(!JSON.stringify(docsFor(member)).includes(marker))
     }
     function blocked() {
       equal(current().state, "open")
       equal(current().due, undefined)
+      equal(current().pickup, undefined)
       equal(current().when, undefined)
       equal(get("message", id)?.note, "done")
       const question = all("message").find(r => r.project === p.id && r.asks && r.todoOnly)
@@ -112,7 +117,9 @@ try {
     const held = applyStep(p, [m], answer, run, true, now + 3)
     equal(held.follow?.kind, "near")
     equal(quests().length, 1)
-    applyStep(p, [m], answer, { ...run, turn: held.turn }, true, now + 4)
+    applyStep(p, [m], {
+      ...answer, notes: [{ id: m.id, became: "quest", why: "Please do it again." }],
+    }, { ...run, turn: held.turn }, true, now + 4)
     equal(quests().length, 1)
     blocked()
   }
@@ -125,6 +132,38 @@ try {
       done: { quests: [{ n: q.n, notes: [id], title: q.title }] },
     } }, now + 3)
     linked(q.id)
+  }
+
+  // A "same" link lives on the note alone. Replaying a changed model
+  // response must respect it even if the note was reopened during recovery.
+  for (const note of ["open", "done"] as const) {
+    const { p, m, run, answer, linked } = fixture()
+    const q = post(p, { title: "Update navigation", goal: "Polish the menu" })
+    save("message", { ...m, note, became: { kind: "same", quest: q.id } })
+    apply(p, [m], answer, run, now + 3)
+    linked(q.id)
+  }
+
+  {
+    const { p, m, run, answer, blocked, quests } = fixture()
+    const foreign = post(fixture().p, { title, goal })
+    save("message", { ...m, note: "done", became: { kind: "quest", quest: foreign.id } })
+    apply(p, [m], answer, run, now + 3)
+    equal(quests().length, 0)
+    blocked()
+  }
+
+  {
+    const { p, m, run, answer, blocked, quests, marker } = fixture()
+    const question = save("message", {
+      id: `reply-${m.id}-${run.started}`, project: p.id, from: "god", at: now + 3,
+      text: `Which menu should I change for ${marker}?`, asks: true, todoOnly: true,
+    })
+    apply(p, [m], answer, { ...run, started: now + 4 }, now + 5)
+    equal(quests().length, 0)
+    blocked()
+    deepStrictEqual(all("message").filter(r => r.project === p.id && r.asks), [question])
+    equal(get("message", m.id)?.became?.why, question.text)
   }
 
   for (const state of ["push?", "stopped"] as const) {
