@@ -1189,6 +1189,7 @@ export const HistoryView = memo(function HistoryView({
   })
   const [notesOpen, setNotesOpen] = useState<boolean>(() => !guest && !!noteTarget)
   const [flashedNote, setFlashedNote] = useState<string | undefined>()
+  const questsHeading = useRef<HTMLHeadingElement>(null)
   const notesFoldRef = useRef<HTMLDetailsElement>(null)
 
   const rows = useMemo(() => [...running, ...data.quests], [running, data.quests])
@@ -1309,6 +1310,17 @@ export const HistoryView = memo(function HistoryView({
             <span className="ghist-pass-num">The Angel passed {firstTryDelivered} of {totalDelivered} at the first try</span>
           )}
         </p>
+        <a
+          className="gk-btn" data-kind="quiet" data-size="sm"
+          href="#hist-quests-head"
+          onClick={event => {
+            event.preventDefault()
+            questsHeading.current?.focus({ preventScroll: true })
+            questsHeading.current?.scrollIntoView({ block: "start" })
+          }}
+        >
+          Jump to quests
+        </a>
       </header>
 
       {/* 4-Question Strategy Cockpit on clean hairline ground (zero nested boxes) */}
@@ -1444,7 +1456,7 @@ export const HistoryView = memo(function HistoryView({
       {/* Single quests below */}
       <section className="hist-section" aria-labelledby="hist-quests-head">
         <div className="ghist-quests-head">
-          <h2 id="hist-quests-head">Single quests</h2>
+          <h2 id="hist-quests-head" ref={questsHeading} tabIndex={-1}>Single quests</h2>
           {rows.length > 0 && (
             <Tabs
               label="Filter quests"

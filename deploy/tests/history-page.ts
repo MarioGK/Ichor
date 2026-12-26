@@ -204,6 +204,10 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
     initialExpanded: ["q-full"],
   }))
 
+  const summary = html.match(/<header class="ghist-topbar"[^>]*>(.*?)<\/header>/s)?.[1] ?? ""
+  need(/<a [^>]*href="#hist-quests-head"[^>]*>Jump to quests<\/a>/.test(summary), "Missing History summary shortcut")
+  need(/<h2 id="hist-quests-head" tabindex="-1">Single quests<\/h2>/i.test(html), "Single quests must accept focus")
+
   // Table with caption and restored ARIA roles
   need(html.includes('<table class="hist-table" role="table">'), "Missing real <table> with role=table.")
   need(html.includes("<caption>") && html.includes("</caption>"), "Missing <caption> inside <table>.")
