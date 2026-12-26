@@ -21,6 +21,7 @@ import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.
 import { feel } from "../effects/feel.ts"
 import { useAllTasks, useLive, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
+import { scheduleStatus } from "../schedule-status.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
 import { SigilFrame, Tag } from "./kit.tsx"
@@ -110,23 +111,16 @@ export function Menu({
 
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
-  const archivedProjects = useMemo(() => new Set(live.project.filter(p => p.archived).map(p => p.id)), [live.project])
   const scheduleMark = useMemo(() => {
     if (!owner) return undefined
-    const failed = live.schedule.some(s => s.said?.startsWith("Failed"))
-      || (["tidy", "improve", "threads"] as const).some(kind => {
-        const latest = live.routine
-          .filter(r => r.kind === kind && r.state !== "running" && (!r.project || !archivedProjects.has(r.project)))
-          .sort((a, b) => b.at - a.at)[0]
-        return latest?.state === "failed"
-      })
-    if (failed) return { tone: "bad" as const, text: "Failed" }
-    const waiting = live.schedule.some(s =>
-      Object.entries(s.places ?? {}).some(([pid, pl]) => !!pl.waits && !archivedProjects.has(pid)),
+    const statuses = (["memory", "learn", "threads"] as const).map(id =>
+      scheduleStatus(id, live.schedule.find(s => s.id === id), live.routine, live.project),
     )
-    if (waiting) return { tone: "you" as const, text: "Waiting" }
+    if (statuses.some(s => s.failed)) return { tone: "bad", text: "Failed" }
+    if (statuses.some(s => s.retryAt !== undefined)) return { tone: "quiet", text: "Waiting" }
+    if (statuses.some(s => s.workspaceWait)) return { tone: "you", text: "Waiting" }
     return undefined
-  }, [owner, live.schedule, live.routine, archivedProjects])
+  }, [owner, live.schedule, live.routine, live.project])
 
   const isWorldPage = route.at === "home" && !current
 

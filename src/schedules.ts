@@ -6,6 +6,7 @@
 import * as care from "./care.ts"
 import { wish } from "./god.ts"
 import { defaultZone, habitMessageId, parseWhen } from "./habits.ts"
+import { original, recoveries, slotStatus, type Launch, type Recovery } from "./schedule-recovery.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as threads from "./threads.ts"
 import type { Message, Project, Routine, Schedule, ScheduleId, SchedulePlace, When } from "./types.ts"
@@ -28,7 +29,7 @@ const CARE_KIND: Record<"memory" | "learn", "tidy" | "improve"> = {
 
 /** Replaceable in unit tests so tests never start real models or touch real T3 threads. */
 export const scheduleHooks = {
-  begin: (p: Project, kind: "tidy" | "improve", opts?: { at?: number }) => care.begin(p, kind, opts),
+  begin: (p: Project, kind: "tidy" | "improve", opts?: { at?: number } & Partial<Launch>) => care.begin(p, kind, opts),
   clearThreads: (r: Routine) => threads.clearThreads(r),
 }
 
@@ -160,18 +161,6 @@ function computeSlot(s: Schedule, now: number): { slot?: number; next: number } 
   return { slot, next }
 }
 
-type SlotStatus = "running" | "done" | "retry" | "gave-up" | "pending"
-
-function slotStatus(project: string, kind: Routine["kind"], slot: number): SlotStatus {
-  const inSlot = all("routine").filter(r => r.project === project && r.kind === kind && r.at >= slot)
-  if (inSlot.some(r => r.state === "running")) return "running"
-  if (inSlot.some(r => r.state === "done" || r.state === "undone")) return "done"
-  const fails = inSlot.filter(r => r.state === "failed").length
-  if (fails >= 2) return "gave-up"
-  if (fails === 1) return "retry"
-  return "pending"
-}
-
 const isStatusNote = (c: string) => c.startsWith("God's folder ") || c.startsWith("Note: ")
 
 function runSummary(parts: string[]): string {
@@ -194,7 +183,7 @@ function failedSummary(why?: string): string {
 }
 
 function summarizeCareSlot(kind: "tidy" | "improve", since: number, fallback?: Routine): string {
-  const rs = all("routine").filter(r => r.kind === kind && r.at >= since && r.state !== "running")
+  const rs = all("routine").filter(r => r.kind === kind && (r.slot ?? r.at) >= since && r.state !== "running" && r.state !== "interrupted")
   const list = rs.length ? rs : fallback ? [fallback] : []
   if (!list.length) return "Nothing to do."
   const done = list.filter(r => r.state === "done" || r.state === "undone")
@@ -295,29 +284,32 @@ function clearWait(id: "memory" | "learn", projectId: string, last: number, said
       if (prev.skipped) places[projectId] = { skipped: prev.skipped }
       else delete places[projectId]
     }
-    return { ...s, last: Math.max(s.last ?? 0, last), said, places }
+    if (s.last !== undefined && s.last > last) return { ...s, places }
+    return { ...s, last, said, places }
   })
 }
 
-function recordNothingToDo(id: "memory" | "learn", p: Project, kind: "tidy" | "improve", now: number, why: string, slot?: number): Routine {
-  const r = save("routine", { id: newId(), project: p.id, kind, state: "done", at: now, ended: now, changes: [], why })
+function recordNothingToDo(id: "memory" | "learn", p: Project, kind: "tidy" | "improve", now: number, why: string, launch: Launch): Routine {
+  const r = save("routine", { id: newId(), project: p.id, kind, ...launch, state: "done", at: now, ended: now, changes: [], why })
   care.pruneRoutines(p.id, kind)
-  clearWait(id, p.id, now, summarizeCareSlot(kind, slot ?? now, r))
+  clearWait(id, p.id, now, summarizeCareSlot(kind, launch.slot, r))
   return r
 }
 
-async function stepCareWorkspace(id: "memory" | "learn", slot: number, projectId: string, now: number): Promise<void> {
+async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, projectId: string, now: number): Promise<void> {
   const kind = CARE_KIND[id]
+  const { slot, manual, restartAttempt } = launch
   const p = get("project", projectId)
-  if (!p || !byItself(p)) return
-
-  const st = slotStatus(p.id, kind, slot)
-  if (st === "done" || st === "running" || st === "gave-up") return
-
+  if (!p || p.archived || (!manual && !byItself(p))) return
   const sched = get("schedule", id)
-  const waitedSince = sched?.places?.[p.id]?.waits?.since ?? slot
-  const force = now - waitedSince >= FORCE_MS
+  if (!restartAttempt) {
+    if (!sched?.on || sched.slot !== slot) return
+    const st = slotStatus(p.id, kind, slot)
+    if (st !== "pending" && st !== "retry") return
+  }
 
+  const waitedSince = sched?.places?.[p.id]?.waits?.since ?? slot
+  const force = manual || now - waitedSince >= FORCE_MS
   const busy = care.idle(p, { force })
   if (busy) {
     setWait(id, p.id, now, busy)
@@ -326,7 +318,7 @@ async function stepCareWorkspace(id: "memory" | "learn", slot: number, projectId
 
   const nothingWhy = care.nothing(p, kind)
   if (nothingWhy) {
-    recordNothingToDo(id, p, kind, now, nothingWhy, slot)
+    recordNothingToDo(id, p, kind, now, nothingWhy, launch)
     return
   }
 
@@ -345,58 +337,74 @@ async function stepCareWorkspace(id: "memory" | "learn", slot: number, projectId
     return { ...s, places }
   })
 
-  try {
-    const { routine, done } = scheduleHooks.begin(p, kind, { at: now })
-    const res = (await done) ?? get("routine", routine.id) ?? routine
-    clearWait(id, p.id, now, summarizeCareSlot(kind, slot, res))
-  } catch (e) {
-    const why = String(e instanceof Error ? e.message : e).slice(0, 300)
-    const r = save("routine", { id: newId(), project: p.id, kind, state: "failed", at: now, ended: now, why })
-    care.pruneRoutines(p.id, kind)
-    clearWait(id, p.id, now, summarizeCareSlot(kind, slot, r))
-  }
+  await beginCare(id, p, launch, now).done
 }
 
-async function runThreads(now: number, slot?: number): Promise<Routine> {
-  if (all("routine").some(r => r.kind === "threads" && r.state === "running")) {
-    return no("Clearing threads is already under way.")
-  }
-  const r = save("routine", { id: newId(), project: "", kind: "threads", state: "running", at: now })
-  care.pruneRoutines("", "threads")
+function beginCare(id: "memory" | "learn", p: Project, launch: Launch, now: number) {
+  const { routine, done } = scheduleHooks.begin(p, CARE_KIND[id], { at: now, ...launch })
+  return { routine, done: finishCare(id, routine, done, launch, now) }
+}
+
+async function finishCare(id: "memory" | "learn", routine: Routine, done: Promise<Routine | undefined>, launch: Launch, now: number) {
+  const kind = CARE_KIND[id]
+  const { slot, manual } = launch
   let final: Routine
   try {
-    const res = await scheduleHooks.clearThreads(r)
-    const ended = Math.max(Date.now(), now)
-    final = save("routine", { ...(get("routine", r.id) ?? r), state: "done", ended, ...res })
+    final = (await done) ?? get("routine", routine.id) ?? routine
   } catch (e) {
-    const ended = Math.max(Date.now(), now)
-    final = save("routine", {
-      ...(get("routine", r.id) ?? r),
-      state: "failed",
-      ended,
-      why: String(e instanceof Error ? e.message : e).slice(0, 300),
-    })
+    const cur = get("routine", routine.id)
+    if (cur?.state !== "running") return
+    final = save("routine", { ...cur, state: "failed", ended: Math.max(Date.now(), now), why: reason(e) })
+    care.pruneRoutines(routine.project, kind)
   }
-  care.pruneRoutines("", "threads")
-  const finishedAt = final.ended ?? Math.max(Date.now(), now)
-  patchSchedule("threads", s => ({
-    ...s,
-    last: Math.max(s.last ?? 0, slot !== undefined ? now : finishedAt),
-    said: summarizeThreads(final),
-  }))
-  return final
+  if (final.state !== "done" && final.state !== "failed") return
+  const said = final.state === "failed" ? failedSummary(final.why) : summarizeCareSlot(kind, slot, final)
+  clearWait(id, routine.project, manual ? final.ended ?? now : now, said)
 }
 
-async function stepThreads(slot: number, now: number): Promise<void> {
-  const st = slotStatus("", "threads", slot)
-  if (st === "done" || st === "running" || st === "gave-up") return
-  await runThreads(now, slot)
+const reason = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 300)
+const clearing = () => all("routine").some(r => r.kind === "threads" && r.state === "running")
+
+function beginThreads(now: number, launch: Launch) {
+  if (clearing()) return no("Clearing threads is already under way.")
+  const routine = save("routine", { id: newId(), project: "", kind: "threads", state: "running", at: now, ...launch })
+  care.pruneRoutines("", "threads")
+  return { routine, done: finishThreads(routine) }
+}
+
+async function finishThreads(r: Routine) {
+  let result: Partial<Routine>
+  try {
+    result = { state: "done", ...await scheduleHooks.clearThreads(r) }
+  } catch (e) {
+    result = { state: "failed", why: reason(e) }
+  }
+  const cur = get("routine", r.id)
+  if (cur?.state !== "running") return
+  const ended = Math.max(Date.now(), r.at)
+  const final = save("routine", { ...cur, ...result, ended })
+  care.pruneRoutines("", "threads")
+  patchSchedule("threads", s => ({
+    ...s, last: Math.max(s.last ?? 0, r.manual ? ended : r.at), said: summarizeThreads(final),
+  }))
+}
+
+// No await between checking ownership and saving the new running record.
+async function recover({ id, source, launch, due }: Recovery, now: number) {
+  if (due > now || get("routine", source.id) !== source) return
+  if (id === "threads") {
+    if (!clearing()) await beginThreads(now, launch).done
+  } else {
+    await stepCareWorkspace(id, launch, source.project, now)
+  }
 }
 
 /** One clock step across all built-in schedules. Tests may call this with any timestamp `now`. */
 export async function look(now = Date.now()): Promise<void> {
   ensureDefaults(now)
 
+  const waiting = recoveries()
+  const retries = waiting.map(job => recover(job, now))
   const careTask = (async () => {
     const readyCare: { id: "memory" | "learn"; slot: number }[] = []
     for (const id of ["memory", "learn"] as const) {
@@ -414,7 +422,8 @@ export async function look(now = Date.now()): Promise<void> {
     // One run at a time per workspace; different workspaces may run side by side.
     await Promise.all(active.map(async p => {
       for (const { id, slot } of readyCare) {
-        await stepCareWorkspace(id, slot, p.id, now)
+        if (waiting.some(job => job.id === id && job.source.project === p.id)) continue
+        await stepCareWorkspace(id, original(slot), p.id, now)
       }
     }))
   })()
@@ -422,10 +431,12 @@ export async function look(now = Date.now()): Promise<void> {
   // The threads job never waits for care.
   const threadsTask = (async () => {
     const slot = advanceSlot("threads", now)
-    if (slot !== undefined) await stepThreads(slot, now)
+    if (slot === undefined || waiting.some(job => job.id === "threads")) return
+    const st = slotStatus("", "threads", slot)
+    if (st === "pending" || st === "retry") await beginThreads(now, original(slot)).done
   })()
 
-  await Promise.all([careTask, threadsTask])
+  await Promise.all([careTask, threadsTask, ...retries])
 }
 
 /** Runs one built-in schedule or an owner habit ("habit:<id>") right now. */
@@ -447,31 +458,11 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
   if (!isScheduleId(id)) return no("There is no such schedule.")
   ensureDefaults(now)
 
+  const launch = original(now, true)
   if (id === "threads") {
-    if (all("routine").some(r => r.kind === "threads" && r.state === "running")) {
-      return no("Clearing threads is already under way.")
-    }
-    const r = save("routine", { id: newId(), project: "", kind: "threads", state: "running", at: now })
-    care.pruneRoutines("", "threads")
-    void (async () => {
-      let final: Routine
-      try {
-        const res = await scheduleHooks.clearThreads(r)
-        const ended = Math.max(Date.now(), now)
-        final = save("routine", { ...(get("routine", r.id) ?? r), state: "done", ended, ...res })
-      } catch (e) {
-        const ended = Math.max(Date.now(), now)
-        final = save("routine", {
-          ...(get("routine", r.id) ?? r),
-          state: "failed",
-          ended,
-          why: String(e instanceof Error ? e.message : e).slice(0, 300),
-        })
-      }
-      care.pruneRoutines("", "threads")
-      patchSchedule("threads", s => ({ ...s, last: Math.max(s.last ?? 0, final.ended ?? now), said: summarizeThreads(final) }))
-    })().catch(e => console.error("Thread cleanup failed", e))
-    return r
+    const { routine, done } = beginThreads(now, launch)
+    done.catch(e => console.error("Thread cleanup failed", e))
+    return routine
   }
 
   const kind = CARE_KIND[id]
@@ -479,12 +470,9 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
     if (p.archived) return no("This workspace is archived. Bring it back first.")
     if (all("routine").some(r => r.project === p.id && r.state === "running")) return no("A routine of this workspace runs already.")
     const nothingWhy = care.nothing(p, kind)
-    if (nothingWhy) return recordNothingToDo(id, p, kind, now, nothingWhy)
-    const { routine, done } = scheduleHooks.begin(p, kind, { at: now })
-    done.then(res => {
-      const final = res ?? get("routine", routine.id) ?? routine
-      clearWait(id, p.id, final.ended ?? Math.max(Date.now(), now), summarizeCareSlot(kind, now, final))
-    }).catch(e => console.error("A scheduled care run failed", e))
+    if (nothingWhy) return recordNothingToDo(id, p, kind, now, nothingWhy, launch)
+    const { routine, done } = beginCare(id, p, launch, now)
+    done.catch(e => console.error("A scheduled care run failed", e))
     return routine
   }
 
@@ -513,6 +501,9 @@ export async function takeBack(routineId: string): Promise<Routine> {
 
 function nextSleepMs(now = Date.now()): number {
   let wait = RETRY_MS
+  for (const { due } of recoveries()) {
+    wait = Math.min(wait, Math.max(5_000, due - now))
+  }
   for (const id of SCHEDULE_IDS) {
     const s = get("schedule", id)
     if (s?.on && s.next !== undefined && s.next > now) {
@@ -526,7 +517,8 @@ function nextSleepMs(now = Date.now()): number {
 export async function schedules(): Promise<never> {
   ensureDefaults()
   for (;;) {
-    await look().catch(e => console.error("Schedules:", e))
+    // Running records guard overlapping ticks while unrelated jobs are still awaiting their agents.
+    void look().catch(e => console.error("Schedules:", e))
     await Bun.sleep(nextSleepMs())
   }
 }

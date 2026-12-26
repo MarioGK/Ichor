@@ -882,7 +882,12 @@ export type Routine = {
   id: string
   project: string
   kind: "tidy" | "improve" | "fresh" | "threads"
-  state: "running" | "done" | "failed" | "undone"
+  state: "running" | "done" | "failed" | "undone" | "interrupted"
+  slot?: number
+  manual?: boolean
+  restartAttempt?: number
+  retryAt?: number
+  pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run
   at: number
   ended?: number

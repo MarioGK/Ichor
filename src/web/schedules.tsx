@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { threadText } from "../schedule-text.ts"
 import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
-import { ALL_DAYS, normalizeWhen, sayWhen } from "../when.ts"
+import { ALL_DAYS, normalizeWhen, sayWhen, validZone } from "../when.ts"
 import { feel } from "./effects/feel.ts"
 import { ArtIcon } from "./game/world.tsx"
 import {
@@ -20,15 +20,15 @@ import {
   type WhenDraft,
 } from "./habits.tsx"
 import { order, useLive } from "./live.ts"
+import { interruptedReason, scheduleKinds, scheduleStatus } from "./schedule-status.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
-import "./schedules.css"
+import schedulesCss from "./schedules.css" with { type: "text" }
 
 type BuiltinMeta = {
   id: ScheduleId
   title: string
   what: string
-  kind: "tidy" | "improve" | "threads"
   fallbackWhen: Schedule["when"]
 }
 
@@ -37,21 +37,18 @@ const BUILTINS: readonly BuiltinMeta[] = [
     id: "memory",
     title: "Tighten the memory",
     what: "Shortens notes and instructions, joins doubles, and drops what is outdated.",
-    kind: "tidy",
     fallbackWhen: { days: [...ALL_DAYS], at: "03:00" },
   },
   {
     id: "learn",
     title: "Learn",
     what: "Reads ended quests, Angel findings, and your corrections to propose lessons and skills.",
-    kind: "improve",
     fallbackWhen: { days: [...ALL_DAYS], at: "03:30" },
   },
   {
     id: "threads",
     title: "Clear away threads",
     what: "Settles finished Ichor threads and clears safe folders.",
-    kind: "threads",
     fallbackWhen: { days: [...ALL_DAYS], every: 360 },
   },
 ]
@@ -63,8 +60,14 @@ function lowerLead(why: string): string {
   return s
 }
 
+function retryTime(at: number, tz: string) {
+  const day = new Intl.DateTimeFormat([], { timeZone: validZone(tz) ? tz : undefined })
+  return day.format(at) === day.format(Date.now()) ? clockInZone(at, tz) : formatRun(at, tz)
+}
+
 function canTakeBack(r: Routine): boolean {
-  if (r.kind === "threads") return (r.state === "done" || r.state === "failed") && Boolean(r.threads?.length)
+  if (r.undoneAt !== undefined) return false
+  if (r.kind === "threads") return (r.state === "done" || r.state === "failed" || r.state === "interrupted") && Boolean(r.threads?.length)
   return r.state === "done" && Boolean(r.undo?.length || r.folder?.save || r.threads?.length)
 }
 
@@ -139,6 +142,7 @@ export function SchedulesPage() {
 
   return (
     <div className="sched-page" data-page-root="schedules">
+      <style>{schedulesCss}</style>
       <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
 
       <header className="sched-head">
@@ -203,13 +207,14 @@ export function SchedulesPage() {
                 from: 0,
               }
               const runs = live.routine
-                .filter(r => r.kind === meta.kind)
+                .filter(r => r.kind === scheduleKinds[meta.id])
                 .sort((a, b) => b.at - a.at)
               return (
                 <ScheduleCard
                   key={meta.id}
                   meta={meta}
                   schedule={sched}
+                  status={scheduleStatus(meta.id, sched, live.routine, live.project)}
                   runs={runs}
                   projectById={projectById}
                   activeProjects={activeProjects}
@@ -286,6 +291,7 @@ export function SchedulesPage() {
 function ScheduleCard({
   meta,
   schedule,
+  status,
   runs,
   projectById,
   activeProjects,
@@ -294,6 +300,7 @@ function ScheduleCard({
 }: {
   meta: BuiltinMeta
   schedule: Schedule
+  status: ReturnType<typeof scheduleStatus>
   runs: readonly Routine[]
   projectById: ReadonlyMap<string, Project>
   activeProjects: readonly Project[]
@@ -303,9 +310,7 @@ function ScheduleCard({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
 
-  const running = runs.some(r => r.state === "running")
-  const latestDone = runs.find(r => r.state !== "running")
-  const failed = schedule.said?.startsWith("Failed") || latestDone?.state === "failed"
+  const { running, failed, workspaceWait, retryAt, retryReason, lastAt, summary } = status
 
   const placeEntries = useMemo(() => {
     const out: { pid: string; name: string; waits?: { since: number; why: string }; skipped?: { at: number; why: string } }[] = []
@@ -318,19 +323,6 @@ function ScheduleCard({
     }
     return out.sort((a, b) => a.name.localeCompare(b.name))
   }, [schedule.places, projectById])
-
-  const hasWaits = placeEntries.some(e => !!e.waits)
-  const lastAt = schedule.last ?? latestDone?.ended ?? latestDone?.at
-  const summary = schedule.said
-    ?? (latestDone
-      ? latestDone.state === "failed"
-        ? (latestDone.why ? `Failed: ${latestDone.why}` : "Failed.")
-        : latestDone.state === "undone"
-          ? "Taken back."
-          : latestDone.changes?.length
-            ? latestDone.changes.join("; ")
-            : latestDone.why || "Nothing had to change."
-      : undefined)
 
   const lastSaid = meta.id === "threads" && summary ? threadText(summary) : summary
   const needsWorkspace = meta.id === "memory" || meta.id === "learn"
@@ -367,7 +359,7 @@ function ScheduleCard({
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [meta.id, runs, projectById])
 
-  const cardState = running ? "running" : failed ? "failed" : undefined
+  const cardState = running ? "running" : failed ? "failed" : retryAt !== undefined ? "waiting" : undefined
 
   return (
     <article
@@ -382,7 +374,9 @@ function ScheduleCard({
             <span>{meta.title}</span>
             {running && <span className="sched-pill" data-tone="run">Running</span>}
             {!running && failed && <span className="sched-pill" data-tone="bad">Failed</span>}
-            {!running && !failed && hasWaits && <span className="sched-pill" data-tone="wait">Waiting</span>}
+            {!running && !failed && (workspaceWait || retryAt !== undefined) && (
+              <span className="sched-pill" data-tone={retryAt !== undefined ? "quiet" : "wait"}>Waiting</span>
+            )}
           </h3>
           <p className="sched-card-desc">{meta.what}</p>
         </div>
@@ -407,7 +401,9 @@ function ScheduleCard({
           <span className="sched-tz">{schedule.tz}</span>
         </p>
         <p className="sched-run-line" data-failed={failed || undefined}>
-          {lastAt ? (
+          {retryAt !== undefined ? (
+            <span role="status">{meta.id === "threads" ? threadText(retryReason) : retryReason} Trying again at {retryTime(retryAt, schedule.tz)}.</span>
+          ) : lastAt ? (
             <><b>Last:</b> {formatRun(lastAt, schedule.tz)}{lastSaid ? ` — ${lastSaid}` : ""}</>
           ) : (
             <>Not run yet.</>
@@ -516,7 +512,7 @@ function ScheduleCard({
 }
 
 function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: boolean }) {
-  const statusText = r.state === "running"
+  const statusText = r.state === "interrupted" ? "interrupted" : r.state === "running"
     ? "under way"
     : r.state === "failed"
       ? "failed"
@@ -527,6 +523,7 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
           : "done"
 
   const undoable = canTakeBack(r)
+  const reason = r.state === "interrupted" ? interruptedReason : r.why
 
   return (
     <li className="sched-run-item" data-state={r.state} data-routine={r.id}>
@@ -564,8 +561,8 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
         <small>Nothing had to change.</small>
       ) : null}
 
-      {r.state === "undone" && <small>Taken back.</small>}
-      {r.why && <p className={r.state === "failed" ? "why" : "dim"}>{r.kind === "threads" ? threadText(r.why) : r.why}</p>}
+      {(r.state === "undone" || r.undoneAt !== undefined) && <small>Taken back.</small>}
+      {reason && <p className={r.state === "failed" ? "why" : "dim"}>{r.kind === "threads" ? threadText(reason) : reason}</p>}
     </li>
   )
 }

@@ -25,6 +25,8 @@ import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Habit, Message, Project, Quest, Routine, Schedule, Server, Settings, User } from "../../src/types.ts"
 import { escapeTarget } from "../../src/web/atlas/route.ts"
 import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
+import { scheduleStatus } from "../../src/web/schedule-status.ts"
+import { recoveryFixture } from "../schedule-recovery-fixture.ts"
 import { SuggestionCard } from "../../src/web/suggestion.tsx"
 import { findChromium } from "../logo-shots.ts"
 import { started } from "../pace.ts"
@@ -126,6 +128,32 @@ const REPO = resolve(import.meta.dir, "../..")
       && skillHtml.includes(">No<"),
     `Skill SuggestionCard missing expected content: ${skillHtml}`,
   )
+}
+
+{
+  const { schedule, routines } = recoveryFixture("waiting")
+  for (const attempt of [0, 1, 2]) {
+    const run = routines.find(r => r.restartAttempt === attempt)!
+    const status = scheduleStatus("threads", schedule, [run, ...routines.slice(0, 2)], [])
+    need(!status.failed && status.retryAt === run.retryAt, `Expected retry after attempt ${attempt}`)
+  }
+  const queued = recoveryFixture("queued")
+  const second = queued.routines.at(-1)!
+  const retry = scheduleStatus("threads", queued.schedule, queued.routines, [])
+  need(!retry.failed && !retry.summary && retry.retryAt === Date.UTC(2026, 11, 26, 15, 14),
+    "A failed second recovery still has a third try five minutes after it ended")
+  const earlier = { ...second, id: "earlier", at: second.at - 1000, ended: second.at, restartAttempt: 1 }
+  const spent = scheduleStatus("threads", queued.schedule, [earlier, second], [])
+  need(spent.failed && spent.retryAt === undefined, "Two real failures in one slot must end recovery")
+  const attached: Routine = {
+    id: "attached", kind: "tidy", project: "ichor", state: "done", at: 1, ended: 5,
+    run: { started: 1, ended: 5, thread: "attached", server: "gamma", model: "test", link: "" },
+    changes: ["Joined two notes."],
+  }
+  const failed: Routine = { id: "failure", kind: "tidy", project: "other", state: "failed", at: 2, ended: 3 }
+  const memory = { ...schedule, id: "memory" as const, last: 3, said: "Failed: Model timed out." }
+  const status = scheduleStatus("memory", memory, [failed, attached], [])
+  need(!status.failed && status.summary === "Joined two notes.", "Attached completion must clear the old summary")
 }
 
 // --- 2. Live server + headless Chromium checks ---
@@ -965,6 +993,65 @@ try {
     await browser.waitFor(`document.querySelector(".sched-page .sched-card")`, "desktop schedules")
     const deskOverflow = await browser.evalPage<boolean>(`document.documentElement.scrollWidth > window.innerWidth + 1`)
     need(!deskOverflow, "Desktop 1440px Schedules page must not scroll sideways")
+
+    for (const state of ["waiting", "queued", "failed", "success", "independent"] as const) {
+      const fixture = recoveryFixture(state)
+      const srv = await startTestServer(join(tmp, state), tmp, procs, put => {
+        put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: min(1000) } satisfies User)
+        put("project", {
+          id: "ichor", name: "Ichor", url: "https://example.invalid/ichor.git",
+          branch: "main", rule: "any", servers: [], push: "alone", models,
+        } satisfies Project)
+        put("schedule", fixture.schedule)
+        for (const r of fixture.routines) put("routine", r)
+      })
+      await browser.clearCookies()
+      await browser.setCookie("ichor", srv.ownerToken, srv.url)
+      await browser.navigate(`${srv.url}/#schedules`)
+      await browser.waitFor(`document.querySelector('[data-routine="cut-2"]')`, state)
+      const result = await browser.evalPage<string>(`(() => {
+        const state = ${JSON.stringify(state)};
+        const card = document.querySelector('[data-schedule="threads"]');
+        const menu = [...document.querySelectorAll(".mn-foot button")].find(b => b.textContent.includes("Schedules"));
+        const mark = menu?.querySelector("[data-mark]");
+        const pill = card.querySelector(".sched-pill");
+        const expected = state === "failed" ? "Failed" : state === "success" ? "" : "Waiting";
+        if (!menu || (mark?.textContent || "") !== (state === "independent" ? "Failed" : expected)) return "Wrong menu mark";
+        if ((pill?.textContent || "") !== expected) return "Wrong cleanup mark";
+        if (state === "independent" && document.querySelector('[data-schedule="learn"] .sched-pill')?.textContent !== "Failed")
+          return "Learn failure hidden";
+        const [last, next] = card.querySelectorAll(".sched-run-line");
+        if (!next.textContent.includes("18:00")) return "Regular next time missing";
+        if (last.hasAttribute("data-failed") !== (state === "failed")) return "Wrong warning color";
+        if (expected === "Waiting") {
+          const interrupted = state === "waiting";
+          const reason = interrupted ? "Ichor restarted during this run." : "Could not reach gamma.";
+          if (!last.textContent.includes(reason + " Trying again at ") ||
+              !last.textContent.includes(interrupted ? "12:12" : "12:14") || last.textContent.includes("Failed"))
+            return "Wrong retry deadline";
+        } else if (last.textContent.includes("Trying again")) return "Stale deadline";
+        if (state === "failed" && !last.textContent.includes("Failed: Could not reach gamma.")) return "Final reason missing";
+        if (state === "success" && (!last.textContent.includes("Cleared two finished threads.") || last.textContent.includes("Failed")))
+          return "Stale summary after Run now";
+        card.querySelector(".sched-fold").open = true;
+        const row = id => card.querySelector('[data-routine="' + id + '"]');
+        if (card.textContent.includes("before the agent began")) return "Old agent wording";
+        for (const id of ["dec-26-0", "dec-26-3"]) {
+          if (!row(id)?.textContent.includes("Ichor restarted during this run.") || row(id).dataset.state !== "failed")
+            return "Lost December history";
+        }
+        if (row("cut-0").querySelector("button") || row("cut-1").querySelector("button")) return "Unconfirmed or undone action";
+        const partial = row("cut-2");
+        const undo = partial.querySelector("button");
+        const historyState = state === "queued" || state === "independent" ? "failed" : "interrupted";
+        if (!partial.textContent.includes(historyState) || undo?.textContent !== "Take back") return "Missing partial Take back";
+        undo.click();
+        return "ok";
+      })()`)
+      need(result === "ok", `${state}: ${result}`)
+      await browser.waitFor(`document.querySelector('[data-routine="cut-2"] button')?.textContent === "Bring threads back?"`, "confirm interrupted cleanup")
+      srv.app.kill("SIGTERM")
+    }
 
     console.log("All schedules-page checks passed (routes, guest isolation, server persistence, wrong-time refusal, live draft preservation, rule/skill cards, waits/skipped, Take back, own servers, 20 routines, no workspace, offline, 360/390px dark & light, 1440px).")
   } finally {
