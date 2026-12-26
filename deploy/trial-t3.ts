@@ -33,6 +33,19 @@ export type Reply =
 export type Agent = (t: Turn) => Reply | Promise<Reply>
 export type Step = Agent | Reply
 
+/** Check a saved question through the status API shared with versions before the answer API existed. */
+export async function agentQuestion() {
+  const { needsYou } = await import("../src/status.ts")
+  const question = {
+    id: "saved", n: 1, who: "leader", thread: "saved", server: "alpha", at: Date.now(),
+    parts: [{ text: "Which format?", choices: ["JSON", "Text"] }], kind: "asked", about: "other", state: "open",
+  } satisfies import("../src/types.ts").Question
+  if (!needsYou({ state: "working", questions: [question] })) {
+    throw new Error("An open agent question on a working quest must appear in Needs you")
+  }
+  return import("../src/ask.ts")
+}
+
 /** Formats a value inside a ```json fence, as agents answer Ichor. */
 export const json = (v: unknown) => `\`\`\`json\n${JSON.stringify(v)}\n\`\`\``
 

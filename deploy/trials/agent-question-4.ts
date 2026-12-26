@@ -2,17 +2,18 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import * as store from "../../src/store.ts"
-import * as askMod from "../../src/ask.ts"
 import * as god from "../../src/god.ts"
 import * as quests from "../../src/quests.ts"
+import { agentQuestion } from "../trial-t3.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const { scenario, json, byRole, passCheck } = t
-  const { root, askOnNextSend, readFakeThread } = t.rig
 
   await scenario("agent question: words added when builder finishes, more than 30 words, and two restarts arrive once in order", async c => {
+    await agentQuestion()
+    const { root, readFakeThread } = t.rig
     // Part A: words added in the exact moment a builder finishes must not be lost.
     {
       const p = c.project({ push: "alone" })
@@ -158,6 +159,8 @@ throw new Error("Quest did not deliver in restart 2: " + JSON.stringify(store.ge
   })
 
   await scenario("agent question: God tool ask counts no miss, caps at two retries, and shorter Asking survives", async c => {
+    const askMod = await agentQuestion()
+    const { askOnNextSend } = t.rig
     // Part A: God asks twice with its tool and then answers -> no miss counted.
     {
       const p = c.project({ push: "alone" })
