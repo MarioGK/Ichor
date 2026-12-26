@@ -11,7 +11,7 @@
  *      - picture in a room as a guest (uploads with that room, guest cannot read owner's workspace files)
  *      - proof picture on QuestPage (same Picture viewer, Attach opens God's workspace with quest prefix, keeps existing draft, unsent)
  *      - God's [pictures 12] and the Proof tab's standalone Pictures plate in another workspace
- *        (exact prefix, draft and original kept, unsent copy, discard keeps tray, archived viewers have no Mark)
+ *        (exact prefix, draft and original kept, unsent copy, discard keeps tray, long drafts keep drawing, archived viewers have no Mark)
  *   4. Cancel upload mid-flight, go offline mid-upload and resume when online, reload survival (ready vs in-flight),
  *      >50 MB pre-upload refusal (0 requests), SVG/HTML safety, voice recording transcription via /media/up,
  *      and hanging speech service bounded wait (early Send waits then sends with stills + missing note).
@@ -273,6 +273,37 @@ async function openQuestPicture(page: Page, quest: Quest, selector: string) {
     { label: `${hash} picture ready` })
 }
 
+async function discardQuestDrawing(page: Page, quest: Quest, selector: string) {
+  await clickCenter(page, '.mark-dialog[open] .mark-top button[aria-label="Close"]', { touch: true })
+  await page.waitFor(`!!document.querySelector(".mark-confirm")`, { label: "Confirm discard" })
+  await clickCenter(page, ".mark-confirm .mark-btn-go", { touch: true })
+  await page.waitFor(`!document.querySelector(".mark-dialog[open]")`, { label: "Drawing discarded" })
+  await clickCenter(page, closePicture, { touch: true })
+  await page.waitFor(`!document.querySelector(".pic-dialog[open]")`, { label: "Picture closed" })
+  if (selector === plateShot) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
+  await page.waitFor(`!!document.querySelector(".say textarea")`, { label: "Back to draft" })
+}
+
+async function checkLongQuestDraft(page: Page, quest: Quest, selector: string) {
+  const words = "Note ".repeat(3994) + "ENDOFNOTES" // 19,980 characters before the quest line
+  await setDraft(page, words)
+  await openQuestPicture(page, quest, selector)
+  await clickCenter(page, markButton, { touch: true })
+  await drawOnOpenMark(page, { touch: true })
+  const uploads = () => page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media/up")).length`)
+  const before = await uploads()
+  await clickCenter(page, ".mark-dialog[open] .mark-top .mark-btn-go", { touch: true })
+  await page.waitFor(`document.querySelector('.mark-dialog[open] .mark-banner[role="alert"]')?.textContent.includes("20,000") &&
+    document.querySelector('.mark-dialog[open] button[aria-label="Undo"]:enabled') &&
+    !!document.querySelector('.mark-dialog[open] .mark-top .mark-btn-go:enabled')`,
+    { label: `${selector} explains the draft limit and keeps the drawing editable` })
+  await discardQuestDrawing(page, quest, selector)
+  need(await page.eval<string>(`document.querySelector(".say textarea").value`) === words, `${selector} truncated the long draft`)
+  need(await page.eval<boolean>(`!document.querySelector(".tray li")`) && await uploads() === before,
+    `${selector} attached or uploaded despite the draft limit`)
+  await setDraft(page, "")
+}
+
 async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, selector: string, message: Message, original: Uint8Array, chat: string) {
   const words = `Keep these notes for ${quest.title}.`
   const expected = `About quest ${quest.n}, "${quest.title}": \n${words}`
@@ -312,17 +343,12 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
   await openQuestPicture(page, quest, selector)
   await clickCenter(page, markButton, { touch: true })
   await drawOnOpenMark(page, { touch: true })
-  await clickCenter(page, '.mark-dialog[open] .mark-top button[aria-label="Close"]', { touch: true })
-  await page.waitFor(`!!document.querySelector(".mark-confirm")`, { label: "Confirm discard" })
-  await clickCenter(page, ".mark-confirm .mark-btn-go", { touch: true })
-  await page.waitFor(`!document.querySelector(".mark-dialog[open]")`, { label: "Drawing discarded" })
-  await clickCenter(page, closePicture, { touch: true })
-  await page.waitFor(`!document.querySelector(".pic-dialog[open]")`, { label: "Picture closed" })
-  if (selector === plateShot) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
-  await page.waitFor(`!!document.querySelector(".say textarea")`, { label: "Back to draft" })
+  await discardQuestDrawing(page, quest, selector)
   await checkDraft()
   need(media().length === uploaded, `${selector} discard uploaded a copy`)
   await clearDraft(page)
+  await checkLongQuestDraft(page, quest, selector)
+  need(media().length === uploaded && messages().length === sent, `${selector} long draft uploaded or sent`)
 }
 
 async function main() {
@@ -1295,7 +1321,7 @@ async function main() {
       `PASS media-page: HEIC(${heicJpgInfo.width}x${heicJpgInfo.height}, ${heifRequests} heif req), ` +
       `turned(${turnedJpgInfo.width}x${turnedJpgInfo.height}), screen.png(exact), ` +
       `talk.mp4(${stTalk.doc.film!.stills.length} stills + words), silent.mp4(${stSilent.doc.film!.stills.length} stills), ` +
-      `broken(jpg/heic/mp4), 6x Mark(tray/msg/guest-room/proof/God pictures/Proof plate), discard, archived read-only, cancel, offline-resume(5MB), reload, >50MB(0 req), ` +
+      `broken(jpg/heic/mp4), 6x Mark(tray/msg/guest-room/proof/God pictures/Proof plate), discard, long draft preserved, archived read-only, cancel, offline-resume(5MB), reload, >50MB(0 req), ` +
       `hanging-speech(${hangElapsed}ms), voice-via-up, SVG/HTML, guest-isolation, ` +
       `lazy-chunks(0->pic->mark->photo+up->film, fail+retry, stall-timeout(film ${filmStallMs}ms, pic ${picStallMs}ms)+retry, idle-prefetch=5/5)` +
       (WANT_SHOTS ? `, shots -> ${SHOTS_DIR}` : ""),
