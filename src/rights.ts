@@ -20,6 +20,7 @@ export const ORDERS = {
   // The daily work.
   quest: member("quest", "id", "what", "text"),
   project: member("project", "id", ...SETTINGS),
+  places: member("project", "project", "places"),
   logo: member("project", "project", "pick", "file"),
   server: member("server", "id", "on"),
   leader: member("leader", "id", "name", "field", "avatar"),
