@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef } from "react"
-import { HORIZON, SUN_HEIGHT, SUN_RADIUS } from "./sky.ts"
+import { riverShape, terrainSize } from "./river-field.ts"
+import { SUN_HEIGHT, SUN_RADIUS } from "./sky.ts"
 import type { RealmStyle } from "./growth.ts"
 
 // Keep the sunset across the realm styles. The river, hills and forest reflect
@@ -24,10 +25,7 @@ export const PixelTerrain = memo(function PixelTerrain({ width, height, homeland
   sky?: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const step = Math.max((homeland?.width ?? width) < 600 ? 1.6 : 2, width / (homeland ? 1080 : 680), height / (homeland ? 860 : 510))
-  const w = Math.round(width / step), h = Math.round(height / step)
-  const homeW = homeland ? Math.round(homeland.width / step) : w
-  const homeH = homeland ? Math.round(homeland.height / step) : h
+  const { w, h, homeW, homeH } = terrainSize(width, height, homeland)
   useLayoutEffect(() => {
     const context = canvas.current?.getContext("2d")
     if (context) paint(context, w, h, seed, realmStyle, sky, homeW, homeH)
@@ -51,7 +49,8 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
     palette.forEach((color, i) => colors.addColorStop(i / (palette.length - 1), color))
     rect(0, top, w, bottom-top, colors)
   }
-  const mid = w/2, horizon = Math.round(homeH * HORIZON), base = sky ? horizon + 7 : 0
+  const mid = w/2
+  const { horizon, base, river, bank, rows, branches } = riverShape({ w, h, homeW, homeH }, sky)
   if (sky) {
     gradient(0, base, ["#150f25", "#581730", "#b52940", "#ff955c"])
     for (let i = 0; i < w/2; i++) rect(pick(w), pick(horizon), 1, 1, pick(3) ? "#ffded58a" : "#ffdde9")
@@ -76,31 +75,26 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
     })
   }
   gradient(base, h, land[style])
-  const river = (y: number) => mid + Math.sin((y-homeH*.42)/23)*homeW*.08 + Math.sin(y/14)*homeW*.045
-  const bank = (y: number) => Math.round(4+10*y/h+4*Math.sin(y/11))
-  // Two valleys drain toward the main river beyond the first screen.
-  if (homeH < h) for (const side of [-1, 1]) {
-    const join = Math.round(homeH + (h-homeH)*(side < 0 ? .35 : .75))
-    const end = river(join)
-    for (let i = 0; i < w; i++) {
-      const x = end + side*i, y = join - i*.42 + Math.sin(i/21)*12 + Math.sin(i/6)*2
-      if (y < base + 10 || x < 0 || x >= w) break
-      const a = 3 + pick(3) + Math.sin(i/12)*2
-      rect(x, y-a-2, 1, a*2+5, "#150f23")
-      rect(x, y-a, 1, a*2+1, "#5183a0")
-      rect(x, y-a+1, 1, a*2, water[style])
-    }
-  }
-  for (let y = base; y < h; y++) {
-    const x = river(y), a = bank(y)+pick(4)
-    rect(x-a-4, y, 2*a+9, 1, "#150f23")
-    rect(x-a-2, y, 2*a+5, 1, "#953d50")
-    rect(x-a, y, 2*a+1, 1, "#263558")
-    rect(x-a+1, y, 2*a-1, 1, water[style])
-    rect(x-a+pick(a*2), y, 1+pick(7), 1, "#5183a088")
-    rect(x-a+pick(a), y, 2+pick(6), 1, "#9e6b8588")
-    if (y > h*.68) rect(x-2+pick(4), y, pick(7), 1, "#dc6b6068")
-  }
+  // Seed the inner shoreline and glints without moving the water boundary.
+  // Keep the number of random draws unchanged for the forest that follows.
+  for (const columns of branches) columns.forEach(({ start, length }, x) => {
+    const rim = 1 + (pick(3) === 0 ? 1 : 0)
+    rect(x, start-2, 1, length+4, "#150f23")
+    rect(x, start, 1, length, "#5183a0")
+    rect(x, start+rim, 1, length-rim, water[style])
+  })
+  rows.forEach(({ start, length }, y) => {
+    const rim = 1 + pick(4)%2
+    rect(start-4, y, length+8, 1, "#150f23")
+    rect(start-2, y, length+4, 1, "#953d50")
+    rect(start, y, length, 1, "#263558")
+    rect(start+rim, y, length-2*rim, 1, water[style])
+    const glint = (offset: number, width: number, color: string) =>
+      rect(start+offset, y, Math.min(width, length-offset), 1, color)
+    glint(pick(length-1), 1+pick(7), "#5183a088")
+    glint(pick((length-1)/2), 2+pick(6), "#9e6b8588")
+    if (y > h*.68) glint((length-1)/2-2+pick(4), pick(7), "#dc6b6068")
+  })
   // Leave open space between copses on the wider maps.
   const area = w * (h-base) * (homeH < h ? .56 : 1)
   const grass = ["#68304499", "#8651564a", "#200f2f99"]
