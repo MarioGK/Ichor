@@ -328,7 +328,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     const now = q && fresh(q)
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
-      if (!now || !task || task.state !== "waiting") return { wait: "The task changed." }
+      if (!now || now.project !== p.id || !task || task.quest !== now.id || task.state !== "waiting") return { wait: "The task changed." }
       return decisionFor(project, now, task)
     }
     if (tier === "party") return { wait: "The task is missing." }
@@ -419,6 +419,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       }
       return run
     } catch (e) {
+      if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
         const current = get("quest", quest)
         if (current) stuck(current, e.message, "error")

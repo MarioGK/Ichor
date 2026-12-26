@@ -9,7 +9,7 @@ import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, listen, manualOnly, save } from "./store.ts"
+import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -138,6 +138,7 @@ export function wakeQuest(id: string) {
 }
 
 export function wakeTask(questId: string, taskId: string) {
+  if (!taskForQuest(questId, taskId)) return
   const key = `task ${taskId}`
   if (busy.has(key)) rerun.set(key, () => startTask(questId, taskId))
   else startTask(questId, taskId)

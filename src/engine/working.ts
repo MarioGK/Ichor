@@ -3,7 +3,7 @@ import { closeQuestions } from "../ask.ts"
 import { fixLine, withCommands, type CommandFix } from "../command-fix.ts"
 import { git } from "../git.ts"
 import { proveKey } from "../proving.ts"
-import { get, remove, save } from "../store.ts"
+import { get, taskForQuest, remove, save } from "../store.ts"
 import { recordLostTasks, stepIsHeld } from "../stuck.ts"
 import type { Project, Task } from "../types.ts"
 import { taskFailStore, waitTiming } from "../waits.ts"
@@ -177,19 +177,22 @@ export function rightCommands(q: Kept, fixes: CommandFix[]) {
 }
 
 /** Each task is stepped on its own, so that a slow start holds up nobody. */
-export const startTask = (quest: string, id: string) => once(`task ${id}`, () => taskStep(quest, id), (why, n) => {
-  const t = get("task", id)
-  if (!t || t.state === "done") return
-  const curQ = get("quest", quest) as Kept | undefined
-  if (n < waitTiming.stepTries) {
-    wait(curQ, why, id)
-    return
-  }
-  save("task", { ...t, state: "stuck", stepFails: undefined, why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
-  if (curQ && curQ.state !== "delivered" && curQ.state !== "stopped" && curQ.state !== "stuck") {
-    stuck(curQ, `Task ${t.n} failed after ${n} errors: ${why}`, "error")
-  }
-}, taskFailStore(id))
+export function startTask(quest: string, id: string) {
+  if (!taskForQuest(quest, id)) return
+  once(`task ${id}`, () => taskStep(quest, id), (why, n) => {
+    const t = taskForQuest(quest, id)
+    if (!t || t.state === "done") return
+    const curQ = get("quest", quest) as Kept | undefined
+    if (n < waitTiming.stepTries) {
+      wait(curQ, why, id)
+      return
+    }
+    save("task", { ...t, state: "stuck", stepFails: undefined, why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
+    if (curQ && curQ.state !== "delivered" && curQ.state !== "stopped" && curQ.state !== "stuck") {
+      stuck(curQ, `Task ${t.n} failed after ${n} errors: ${why}`, "error")
+    }
+  }, taskFailStore(quest, id))
+}
 
 export function readPair(x: unknown): { before: string; after: string } | undefined {
   if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
