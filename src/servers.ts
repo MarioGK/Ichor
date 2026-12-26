@@ -6,6 +6,7 @@ import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait, settings } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
 import { best as bestOf } from "./spread.ts"
+import { privateTable } from "./private-store.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
 import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
@@ -141,12 +142,32 @@ async function measure(s: Server): Promise<Load> {
   return t3 && t3 !== "000" ? load : { ...load, online: false, error: "T3 Code does not run there." }
 }
 
+const loadCache = privateTable<{ load: Load }>("server_loads")
+const loadCachedAt = new Map<string, number>()
+function keepLoad(id: string, load: Load) {
+  if (!load.online) return
+  const now = Date.now()
+  if (now - (loadCachedAt.get(id) ?? 0) < 10_000) return
+  loadCachedAt.set(id, now)
+  loadCache.set(id, { load })
+}
+
+/** Restores fresh (<60s) server loads cached before restart so Gods and quests never stall on "measuring". */
+export function restoreLoads(now = Date.now()) {
+  for (const s of all("server")) {
+    if (!s.on || s.load) continue
+    const saved = loadCache.get(s.id)?.load
+    if (saved?.online && now - saved.at < STALE_MS) show("server", { ...s, load: saved })
+  }
+}
+
 /** What a server says of its load by itself, every two seconds. Then nobody has to ask. */
 export function heardLoad(id: string, x: { average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }) {
   const now = get("server", id)
   if (!now?.on) return
   const load: Load = { at: Date.now(), online: x.t3, cores: x.cores, load1: busyCores(x.cores, x.average, x.ticks, now.load?.online ? now.load.load1 : undefined), freeGb: x.free / 1048576, totalGb: x.total / 1048576, diskGb: x.disk / 1048576, ...(!x.t3 && { error: "T3 Code does not run there." }) }
   misses.set(id, x.t3 ? 0 : 1)
+  keepLoad(id, load)
   show("server", { ...now, load })
 }
 // Hoisted binding (no TDZ) so `hear.ts` can register itself even when evaluated before `servers.ts` in an import cycle.
@@ -172,6 +193,7 @@ export async function watchServers(): Promise<never> {
         misses.set(s.id, missed)
         // One miss is not yet a server that is away.
         if (missed === 1 && now.load?.online) return
+        keepLoad(s.id, load)
         show("server", { ...now, load })
       }).catch(e => console.error("Measuring", s.id, e)).finally(() => measuring.delete(s.id))
     }

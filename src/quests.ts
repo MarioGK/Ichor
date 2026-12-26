@@ -74,10 +74,22 @@ async function step(q: Kept) {
 // --- The engine ---
 
 export const busy = new Set<string>()
+let engineHalted = false
 const rerun = new Map<string, () => void>()
 export const fails = new Map<string, { n: number; until: number }>()
+
+/** Stops launching new engine steps during a graceful deploy restart. */
+export function haltEngine() {
+  engineHalted = true
+  rerun.clear()
+}
+/** Waits briefly for in-flight God/quest steps to reach their next persisted checkpoint before exit. */
+export async function drainEngine(ms = 5_000) {
+  for (const end = Date.now() + ms; busy.size > 0 && Date.now() < end;) await Bun.sleep(25)
+}
 /** One step at a time for each thing, and longer pauses after each error. Persists counts when `x` is a store; `x` may also set the pauses. */
 export function once(key: string, f: () => unknown, failed: (why: string, n: number) => void, x?: FailStore | ((n: number) => number)) {
+  if (engineHalted) return
   const failStore = typeof x === "function" ? undefined : x, delay = typeof x === "function" ? x : failBackoffMs
   const prev = failStore ? failStore.read() : fails.get(key)
   if (busy.has(key) || (prev?.until ?? 0) > Date.now()) return
@@ -95,6 +107,7 @@ export function once(key: string, f: () => unknown, failed: (why: string, n: num
     failed(message(e), n)
   }).catch(e => console.error(key, e)).finally(() => {
     busy.delete(key)
+    if (engineHalted) return
     const next = rerun.get(key)
     if (next) {
       rerun.delete(key)
@@ -242,7 +255,7 @@ export function tick() {
 
 export async function engine(): Promise<never> {
   for (;;) {
-    tick()
+    if (!engineHalted) tick()
     await ended(TICK_MS)
   }
 }
