@@ -1,8 +1,9 @@
 /**
- * The workshop: installing, compiling, tests and browsers are what fills a server, not writing. So each server does one such job
- * at a time, over all quests and workspaces. Inside a job the independent commands may use all cores. Any server that is on may take a job.
+ * The workshop: installing, compiling, tests and browsers are what fills a server, not writing. So each own server does one such job
+ * at a time, over all quests and workspaces, and a rented machine as many as fill its cores, because it costs money each minute. Inside a job the independent commands may use all cores. Any server that is on may take a job.
  */
 import { rentOf } from "./rent-money.ts"
+import { tested } from "./rent-use.ts"
 import { shopFits, takes } from "./servers.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all } from "./store.ts"
@@ -11,48 +12,76 @@ import type { Project, Server, WaitCause } from "./types.ts"
 export type Job = { server: string; project: string; what: string; since: number }
 export type Shop = { server: Server; leave: () => void }
 
-const jobs = new Map<string, Job>()
-const asked = new Map<string, { since: number; last: number }>()
+const jobs = new Map<string, Job[]>()
+const at = (id: string) => jobs.get(id) ?? []
+/** A server above this part of its cores is busy: then a rented machine goes first. */
+export const BUSY = 0.85
+export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
+/** What has just begun is not in the numbers yet. */
+const NEW_MS = 30_000, NEW_CORES = 2
+/** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
+const open = (s: Server) => {
+  const here = at(s.id)
+  if (!s.rented) return !here.length
+  if (s.rented.drain) return false
+  const cores = s.load?.cores ?? 1, fresh = here.filter(j => Date.now() - j.since < NEW_MS).length
+  return here.length < Math.max(1, Math.floor(cores / 2)) && (s.load?.load1 ?? 0) + fresh * NEW_CORES < cores * BUSY
+}
+/** What waits in each workspace, by its name: since when, and when it asked last. */
+const asked = new Map<string, Map<string, { since: number; last: number }>>()
 /** Work that did not ask again for so long does not wait any more. */
-const ASKS_MS = 15_000
+const ASKS_MS = 5_000
 
 /** What works now, one for each server at most. */
-export const shopJobs = (): Job[] => [...jobs.values()]
+export const shopJobs = (): Job[] => [...jobs.values()].flat()
 /** Since when each workspace has work for a workshop and found all of them taken. A rented machine may be worth it then. */
-export function shopWaiting(): { project: string; since: number }[] {
-  for (const [project, a] of asked) if (Date.now() - a.last > ASKS_MS) asked.delete(project)
-  return [...asked].map(([project, a]) => ({ project, since: a.since }))
+export function shopWaiting(): { project: string; since: number; /** How many different ones wait. */ many: number }[] {
+  const now = Date.now()
+  return [...asked].flatMap(([project, all]) => {
+    for (const [what, a] of all) if (now - a.last > ASKS_MS) all.delete(what)
+    return all.size ? [{ project, since: Math.min(...[...all.values()].map(a => a.since)), many: all.size }] : []
+  })
 }
 
 const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop && rentOf(p.id).use !== "write")))
 
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
+/** Rented ones that are awake come first, because they are paid anyway, then own ones, the busy ones last. */
+const order = (s: Server) => s.rented ? 0 : hot(s) ? 2 : 1
 /** The servers that could take a job, best first, whether they have one or not. */
-export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => (rentOf(p.id).always ? 0 : Number(!!a.rented) - Number(!!b.rented)) || idle(b) - idle(a))
+export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || idle(b) - idle(a))
+/** Whether a rented machine could take one more job now. */
+export const shopOpen = (s: Server) => open(s) && shopFits(s)
+/** Whether a rented machine is awake with cores left: then it gets what is useful anyway. */
+export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s))
 
-/** Takes a free workshop at once, or nothing. Own servers first, then the one whose cores have the least to do. */
+/** Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. */
 export function takeShop(p: Project, what: string, own = false): Shop | undefined {
-  const server = shopServers(p).find(s => !jobs.has(s.id) && !(own && s.rented))
+  const server = shopServers(p).find(s => open(s) && !(own && s.rented))
   if (!server) {
     // A rented machine would not help here.
     if (own) return
-    const now = Date.now(), a = asked.get(p.id)
-    asked.set(p.id, { since: a && now - a.last <= ASKS_MS ? a.since : now, last: now })
+    const now = Date.now(), all = asked.get(p.id) ?? new Map<string, { since: number; last: number }>(), a = all.get(what)
+    asked.set(p.id, all.set(what, { since: a && now - a.last <= ASKS_MS ? a.since : now, last: now }))
     return
   }
-  asked.delete(p.id)
+  asked.get(p.id)?.delete(what)
   const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
-  jobs.set(server.id, job)
-  return { server, leave: () => { if (jobs.get(server.id) === job) jobs.delete(server.id) } }
+  jobs.set(server.id, [...at(server.id), job])
+  return { server, leave: () => {
+    if (!at(server.id).includes(job)) return
+    jobs.set(server.id, at(server.id).filter(j => j !== job))
+    if (server.rented) tested(server.id, Date.now() - job.since)
+  } }
 }
 
 /** Whether a workshop could be taken right now. */
-export const shopFree = (p: Project) => may(p).some(s => !jobs.has(s.id) && shopFits(s))
+export const shopFree = (p: Project) => may(p).some(s => open(s) && shopFits(s))
 
 /** Why no workshop is free. */
 export function shopWait(p: Project): { wait: string; cause: WaitCause } {
   const on = may(p)
-  if (on.some(s => jobs.has(s.id))) return { wait: WAIT_SHOP, cause: "room" }
+  if (on.some(s => at(s.id).length)) return { wait: WAIT_SHOP, cause: "room" }
   if (on.some(s => !s.load)) return { wait: "The servers are being measured.", cause: "room" }
   if (!on.length) return { wait: "This project allows no server that is on.", cause: "room" }
   if (!on.some(s => s.load?.online)) return { wait: "No server answers.", cause: "room" }

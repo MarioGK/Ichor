@@ -31,7 +31,7 @@ import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
 import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
-import { shopFree, shopWait, takeShop } from "./shop.ts"
+import { shopFree, shopOpen, shopSpare, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
@@ -498,7 +498,9 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const q = quest ? get("quest", quest) : undefined
   const m = pickFor(p, tier, q, x.model, x.instead)
   if ("wait" in m) return m
-  const s = place(p, quest, m.model, sv => canRun(sv, m.model))
+  // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
+  const angel = tier === "judge" ? place(p, quest, m.model, sv => !!sv.rented && canRun(sv, m.model) && shopOpen(sv), true) : undefined
+  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
@@ -2548,7 +2550,7 @@ function testTick(p: Project) {
   const going_ = ready.find(q => q.trying)?.trying?.commits
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
   const group = same.length && same.length === going_!.split("\n").length ? same : ready.slice(0, TOGETHER_MOST)
-  const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`)
+  const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`)
   if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
   for (const q of group) testing.add(q.id)
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
@@ -3336,8 +3338,10 @@ async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept)
 /** The whole check of what is live, when no quest needs the workshop. What it finds is repaired by one quest of its own. */
 function afterTick(p: Project) {
   const a = p.after
-  if (a?.state !== "waits" || landWaits.size || testing.size) return
-  if ((all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge))) return
+  // A rented machine that is awake with cores left is paid anyway, so there it need not wait until nobody else tests.
+  const spare = shopSpare(p)
+  if (a?.state !== "waits" || (!spare && (landWaits.size || testing.size))) return
+  if (!spare && (all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge))) return
   if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
   const shop = takeShop(p, "The whole check of what is live")
   if (!shop) return
@@ -3568,8 +3572,8 @@ function keepHour(p: Project, q: Kept): boolean {
   // Everything is written, and it only waits for its turn, is being joined or repaired. To begin again now would only make it later:
   // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on, for one more hour at most.
   if (q.clash || q.turn) return false
-  if (done.length && !open.length && t < HOUR.all * 2) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
+  if (done.length && !open.length && t < HOUR.all * 2) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)

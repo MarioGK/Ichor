@@ -61,7 +61,9 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
   second.leave()
   put("two", { load: { ...load(), freeGb: 1 } })
-  eq(takeShop(a, "Quest 5"), undefined, "no job where memory is short")
+  eq(takeShop(a, "Quest 5")?.server.id, "rent", "a rented machine takes one more while its cores have room")
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true }, load: { ...load(), load1: 7 } })
+  eq(takeShop(a, "Quest 6"), undefined, "no job where memory is short, and none where the cores are busy")
 }
 
 {

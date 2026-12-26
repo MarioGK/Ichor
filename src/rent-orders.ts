@@ -12,9 +12,9 @@ const number = (v: unknown, least: number, most: number) => typeof v === "number
 const whole = (least: number, most: number) => (v: unknown) => Math.round(number(v, least, most))
 const usd = (most: number) => (v: unknown) => number(v, 0, most)
 
-const FIELDS: { [K in keyof Rent]-?: (v: unknown) => NonNullable<Rent[K]> } = {
+const FIELDS: { [K in Exclude<keyof Rent, "most">]-?: (v: unknown) => NonNullable<Rent[K]> } = {
   on: v => typeof v === "boolean" ? v : no("That is yes or no."),
-  most: whole(0, 20), day_usd: usd(1_000), month_usd: usd(10_000), all_day_usd: usd(10_000), all_month_usd: usd(100_000),
+  day_usd: usd(1_000), month_usd: usd(10_000), all_day_usd: usd(10_000), all_month_usd: usd(100_000),
   type: v => TYPES.includes(v as RentType) ? v as RentType : no("Agent 37 has no such kind of machine."),
   cpu: whole(1, 64), memory_gb: whole(1, 256), disk_gb: whole(1, 2_000), idle_min: whole(1, 10_080), delete_days: whole(0, 365), wait_s: whole(0, 3_600),
   always: v => typeof v === "boolean" ? v : no("That is yes or no."),
@@ -22,7 +22,7 @@ const FIELDS: { [K in keyof Rent]-?: (v: unknown) => NonNullable<Rent[K]> } = {
 }
 const SIZE = ["type", "cpu", "memory_gb", "disk_gb"] as const
 /** Only what is named is changed. Null takes a value away, so that the one for all, or the usual one, counts again. */
-function read(x: Record<string, unknown>, names: (keyof Rent)[]) {
+function read(x: Record<string, unknown>, names: (keyof typeof FIELDS)[]) {
   const set: Partial<Rent> = {}, gone: (keyof Rent)[] = []
   for (const k of names) {
     if (x[k] === undefined) continue
@@ -35,7 +35,7 @@ const without = <T extends object>(o: T, gone: (keyof T)[]) => { const n = { ...
 
 /** The rules for all workspaces. */
 export function setRent(x: Record<string, unknown>) {
-  const { set, gone, size } = read(x, Object.keys(FIELDS) as (keyof Rent)[])
+  const { set, gone, size } = read(x, Object.keys(FIELDS) as (keyof typeof FIELDS)[])
   const rent: Rent = { ...defaults, ...without({ ...defaults, ...get("settings", "main")?.rent }, gone), ...set }
   const why = size && notOffered(rent)
   if (why) no(why)
@@ -47,7 +47,7 @@ const named = (v: unknown) => (typeof v === "string" ? get("project", v) : undef
 /** The rules of one workspace. */
 export function setRentOf(x: Record<string, unknown>) {
   const p = named(x.project)
-  const { set, gone, size } = read(x, (Object.keys(FIELDS) as (keyof Rent)[]).filter(k => !k.startsWith("all_")))
+  const { set, gone, size } = read(x, (Object.keys(FIELDS) as (keyof typeof FIELDS)[]).filter(k => !k.startsWith("all_")))
   const own = { ...without({ ...get("settings", "main")?.rents?.[p.id]?.own }, gone), ...set }
   const why = size && notOffered({ ...rentOf(), ...own })
   if (why) no(why)

@@ -9,7 +9,7 @@ import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. */
-const perServer = (id: string) => Math.max(3, Math.floor((get("server", id)?.load?.cores ?? 0) / 12))
+const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? cores : Math.floor(cores / 12)) }
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -547,7 +547,10 @@ async function executeRun(
       CMD: spec.cmd,
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
-      JOB: job,
+      // Several jobs may run on a rented machine at once, so there none waits for another.
+      JOB: server.rented ? "light" : job,
+      // Its cores are all for tests, so the whole check may use every one of them.
+      ...(server.rented && { ICHOR_RENTED: "1" }),
       ...(alone ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }

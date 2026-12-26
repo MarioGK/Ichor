@@ -23,7 +23,7 @@ const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
 const now = Date.now(), H = 3_600_000, big = { type: "performance", cpu: 8, memory_gb: 32, disk_gb: 40 }
 const long = "It is kept: harbor-with-a-long-name: it could not be pushed: remote: Ichor: GitHub refused a-very-long-owner/a-very-long-repository-name-without-any-space (403)."
 made.server!.push(
-  { id: "a37-one111", ssh: null, on: true, load: { at: now, online: true, cores: 8, load1: 5, freeGb: 20, totalGb: 32, diskGb: 30 }, rented: { instance: "i1", state: "awake", made: now - H, project: "harbor", size: big, shop: true, job: "Test of quest 12 and 14" } } as never,
+  { id: "a37-one111", ssh: null, on: true, load: { at: now, online: true, cores: 8, load1: 5, freeGb: 20, totalGb: 32, diskGb: 30 }, rented: { instance: "i1", state: "awake", made: now - H, project: "harbor", size: big, shop: true, job: "Test of quest 12 and 14", used: { today: 0.82, now: 0.9, tests: 14, usd: 0.21 } } } as never,
   { id: "a37-two222", ssh: null, on: false, rented: { instance: "i2", state: "asleep", made: now - 9 * H, idle_since: now - 5 * H, project: "long", size: { type: "default", cpu: 4, memory_gb: 8, disk_gb: 20 }, why: long } } as never)
 Object.assign(made.settings![0]!, { rent: { on: false, most: 2, day_usd: 4, month_usd: 30, ...big, idle_min: 10, delete_days: 3 },
   rent_state: { at: now, balance_usd: 29.65, day_usd: 0.42, month_usd: 1.9, memory_gb: 40 },
@@ -49,22 +49,19 @@ const everything = () => withPage({}, async page => {
   await enter(page, ichor.url, "owner", "settings/rent")
   await open(page, "settings/rent")
   // --- For all of Ichor ---
-  await says(page, "machines", "Harbor"); await says(page, "machines", "Test of quest 12 and 14"); await says(page, "machines", "$0.16 an hour")
+  await says(page, "machines", "Harbor"); await says(page, "machines", "Test of quest 12 and 14"); await says(page, "machines", "$0.16 an hour"); await says(page, "machines", "90 % of its processors at work now · 82 % today while awake · 14 tests today, $0.015 each")
   await page.waitFor(`document.querySelector(".st-main").innerText.includes("The day is enough for 24 hours, the month for about 6.2 hours a day")`, { label: "how far the limits reach" }); passed++
   const sizes = () => page.eval<string>(`${row("size")}.innerText`)
   need((await sizes()).includes("$0.16 an hour, $3.89 for 24 hours") && !(await sizes()).includes("64 GB"), `The price is missing, or a size is offered that this account may not have: ${await sizes()}`)
   await press(page, "type", "Shared"); await until("shared", () => main().rent.type === "default" && main().rent.cpu <= 4)
   await press(page, "size", "4 processors, 16 GB"); await until("its size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
-  await press(page, "use", "Tests"); await until("what for", () => main().rent.use === "tests")
-  await press(page, "always", "checkbox"); await until("beside", () => main().rent.always === true)
-  await page.waitFor(`!${row("wait_s")}`, { label: "nothing to wait for" }); await press(page, "always", "checkbox")
-  for (const [k, v] of Object.entries({ wait_s: 90, day_usd: 5, month_usd: 50, most: 3, idle_min: 20, delete_days: 2 })) { await number(page, k, v); await until(k, () => main().rent[k] === v) }
+  await press(page, "use", "Only tests"); await until("what for", () => main().rent.use === "tests")
+  for (const [k, v] of Object.entries({ wait_s: 90, day_usd: 5, month_usd: 50, idle_min: 20, delete_days: 2 })) { await number(page, k, v); await until(k, () => main().rent[k] === v) }
 
   // --- For one God ---
   await open(page, "w/cinder/setup/rent")
   await page.waitFor(`document.querySelector(".st-main").innerText.includes("Renting is off for all Gods")`, { label: "It is not said that renting is off for all" }); passed++
   await number(page, "day_usd", 1); await until("its day", () => rents()?.own?.day_usd === 1 && main().rent.day_usd === 5)
-  await number(page, "most", 1); await until("its number", () => rents()?.own?.most === 1)
   await press(page, "type", "Fast"); await until("its own kind", () => rents()?.own?.type === "performance" && main().rent.type === "default")
   await press(page, "type", "Shared"); await until("the same as for all is not its own", () => rents()?.own && !("type" in rents().own) && !("cpu" in rents().own))
   await number(page, "day_usd", 5); await until("as for all again", () => rents()?.own && !("day_usd" in rents().own))

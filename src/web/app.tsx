@@ -13,6 +13,7 @@ import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
+import { usePageGlide } from "./game/pages.ts"
 import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
@@ -166,7 +167,7 @@ function App() {
   const place = !guest ? parsePlace(rawHash) : undefined
   const asks = useOpenNeeds(live).length
   // An address that names a God that is not there says so, instead of showing another one.
-  const missing = live.seen && route.at === "w" && !!route.id && !project
+  const missing = live.seen && route.at === "w" && !!route.id && !project && !guest
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
     route, seen: live.seen, guest, member, project, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
@@ -201,6 +202,7 @@ function App() {
     ? live.message.reduce((max, m) => (m.project === project.id && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
+  usePageGlide({ page: live.seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
   useNotify({ live, route, page, view, project, asks })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {

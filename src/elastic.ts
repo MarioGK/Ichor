@@ -12,12 +12,13 @@ import { origin } from "./auth.ts"
 import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
-import { limitOf, rentOf, settings, together, type Spent } from "./rent-money.ts"
+import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
 import { reach } from "./rent-reach.ts"
-import { hourly, type Size } from "./rent-sizes.ts"
+import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import { running, takes, wanting } from "./servers.ts"
-import { shopJobs, shopWaiting } from "./shop.ts"
+import * as use from "./rent-use.ts"
+import { hot, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
 import type { Project, Server, Settings } from "./types.ts"
@@ -33,6 +34,8 @@ const RETRY_MS = 5 * 60_000
 /** Waking a machine is quick, so nobody waits longer than this for an own server when one sleeps. */
 const WAKE_MS = 20_000
 const PING_MS = 8 * 60_000
+/** Below this part of its cores a machine is not worth its money. */
+const LITTLE = 0.1
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
 /** An order whose answer was lost can still make a machine for a while. Until then it counts as one. */
@@ -81,11 +84,13 @@ const laneIds = () => [...new Set([...machines().map(s => s.rented.project ?? ""
 /** What a machine has. It is in its document, so that the count is right from the first moment after a restart. */
 const size = (s: Machine): Size => s.rented.size ?? rentOf(s.rented.project)
 const wish = (project: string | undefined): Size => { const { type = "default", cpu, memory_gb, disk_gb } = rentOf(project); return { type, cpu, memory_gb, disk_gb } }
+/** What the next machine of a workspace has. Beside one that is awake it is a small one, unless a smaller one was chosen anyway. */
+const nextSize = (project: string | undefined, k: a37.KeyId): Size => { const w = wish(project); return w.memory_gb > MORE.memory_gb && machines().some(s => awake(s) && s.rented.key === k) ? MORE : w }
 /** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
 /** The owner chose another size since it was made. It is used up to its next sleep, and then a new one takes its place. */
-const otherSize = (s: Machine) => { const a = size(s), b = wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
+const otherSize = (s: Machine) => { const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
@@ -161,14 +166,20 @@ const PAST_DUE = "The account at Agent 37 is past due."
 
 /** Why no machine may be woken or made: the limits, or the account. `s` is the one to wake, nothing for a new one. */
 function checkBarred(id: string, k: a37.KeyId, s: Machine | undefined, b: a37.Billing): Spent | undefined {
-  const next = s ? size(s) : wish(id), all_ = k === undefined ? { shared: true } : {}
+  const next = s ? size(s) : nextSize(id, k), all_ = k === undefined ? { shared: true } : {}
   const limit = over(id, [next], rentOf(id).idle_min + 5)
   if (limit) return limit
   if (b.past_due) return { why: PAST_DUE, owner: true, ...all_ }
   if (b.balance_usd < hourly(next) * 24) return { why: `The balance at Agent 37 (${b.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`, owner: true, ...all_ }
+  // The first machine is held back only by the limits, each further one also by the time of the day.
+  const others = machines().filter(o => awake(o) && o.id !== s?.id)
+  if (others.length) {
+    const early = tooEarly({ ...sum(), more: hourly(next) + costs(others.map(size), 60), ...together() })
+    if (early) return { ...early, ...all_ }
+  }
   const up = machines().filter(o => awake(o) && o.rented.key === k && o.id !== s?.id).reduce((n, o) => n + size(o).memory_gb, 0)
   if (b.memory_limit_gb && up + next.memory_gb > b.memory_limit_gb) {
-    return { why: `Agent 37 lets this account have ${b.memory_limit_gb} GB of memory awake at once. ${up ? `${up} GB are awake already, and one more machine needs ${next.memory_gb} GB.` : `One machine of this size needs ${next.memory_gb} GB.`}`, owner: !up, ...all_ }
+    return { why: `Agent 37 lets this account have ${b.memory_limit_gb} GB of memory awake at once. ${up ? `${up} GB are awake already, and one more machine needs ${next.memory_gb} GB.` : `One machine of this size needs ${next.memory_gb} GB.`}`, owner: !up, limit: "memory", ...all_ }
   }
 }
 
@@ -261,7 +272,6 @@ function laneStatus(id: string): { why?: string; owner: boolean } {
   if (k.own && account(k.id).bad) return { why: REFUSED, owner: true }
   const s = l.spent ?? l.refused?.spent
   if (s && !s.shared) return { why: s.why, owner: s.owner }
-  if (l.limit === "most") return { why: `This workspace already has the ${r.most === 1 ? "one rented machine" : `${r.most} rented machines`} it may have at once.`, owner: false }
   return { why: l.problem ?? (k.own ? account(k.id).problem : undefined), owner: false }
 }
 
@@ -374,10 +384,10 @@ async function make(l: Lane, p: Project) {
   const no = checkBarred(p.id, k, undefined, wallet)
   if (no) { l.refused = { spent: no, instance: "" }; l.problem = undefined; l.failed = Date.now(); return }
   l.refused = undefined
-  const want = wish(p.id)
+  const want = nextSize(p.id, k), more = want === MORE
   const id = `a37-${crypto.randomUUID().slice(0, 6)}`
   // Before it is ordered, so that whatever happens somebody knows whose it is and with which key.
-  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, ...(k && { key: k }) } })
+  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, ...(more && { more }), ...(k && { key: k }) } })
   let instance = ""
   try {
     const made = await a37.create(k, { template: "agent37-base", name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: p.id, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
@@ -443,7 +453,8 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined })
   }
   // Said before the call, so that nothing wakes it with a command meanwhile.
-  change(id, { load: undefined }, { state: "asleep", idle_since: Date.now(), why: unsaved })
+  use.forget(id)
+  change(id, { load: undefined }, { state: "asleep", drain: undefined, job: undefined, idle_since: Date.now(), why: unsaved })
   a37.wanted.delete(s.rented.instance)
   try { await a37.sleep(s.rented.key, s.rented.instance) } catch (e) {
     change(id, {}, { state: "awake", why: why(e) })
@@ -547,7 +558,7 @@ function waitingProjects(now = Date.now()): Project[] {
 export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number; shopMs?: number }
 
 /** One look at one workspace: at most one step begins. */
-function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: number, opts: Timing) {
+function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
   const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
@@ -558,8 +569,8 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   const due = list.filter(awake).find(s => account(s.rented.key).wallet?.past_due)
   const spent = l.spent = over(l.id, [], 2) ?? (due && { why: PAST_DUE, owner: true, ...(due.rented.key === undefined && { shared: true }) })
   // Tests that wait for a workshop are work for a machine too, once they have waited longer than it takes.
-  const since = tests.get(l.id), test = since === undefined ? undefined : now - since, shops = list.filter(s => s.rented.state === "awake" && s.on)
-  const forTests = test !== undefined && r.use !== "write" && !shops.some(s => s.rented.shop && !shopJobs().some(j => j.server === s.id)) && !shops.some(s => fitting.has(s.id))
+  const asks = tests.get(l.id), test = asks && now - asks.since, shops = list.filter(s => s.rented.state === "awake" && s.on)
+  const forTests = test !== undefined && r.use !== "write" && !shops.some(s => s.rented.shop && shopOpen(s)) && !shops.some(s => fitting.has(s.id))
   const agents = r.use !== "tests" && waiting.some(p => p.id === l.id)
   const p = (agents ? waiting.find(p => p.id === l.id) : undefined) ?? (forTests ? get("project", l.id) : undefined), fits = (s: Machine) => !!p && takes(p, s)
   // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
@@ -568,7 +579,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   const sleeper = list.find(s => s.rented.state === "asleep" && fits(s))
   l.limit = !p || !r.on ? undefined
     : key.own && account(key.id).bad ? "key"
-    : spent?.limit ?? l.refused?.spent.limit ?? (!sleeper && list.length >= r.most && !list.some(s => s.rented.state === "making") ? "most" : undefined)
+    : spent?.limit ?? l.refused?.spent.limit 
 
   if (l.problem && now - l.failed > retryMs) l.problem = undefined
   if (l.busy) return
@@ -576,6 +587,11 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   const ready = now - l.failed > (spent || halted ? 30_000 : retryMs)
 
   for (const s of list.filter(s => s.rented.state === "awake")) {
+    // Hardly used for some minutes: it takes nothing new, its agents go on elsewhere after their turn, and it sleeps. Work that waits opens it again.
+    const part = use.full(s.id, now), tested = shopJobs().some(j => j.server === s.id)
+    // It is awake and paid, so nobody else is woken for that work.
+    if (s.rented.drain && p) return change(s.id, { on: true }, { drain: undefined })
+    if (!s.rented.drain && s.on && !p && part !== undefined && part < LITTLE && !tested && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
     const since = s.rented.idle_since
@@ -597,12 +613,14 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   if (called) return step(l, () => wake(l, called))
 
   if (!l.waitsSince || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
-  // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for.
-  const own = all("server").some(s => s.on && !s.rented && p && takes(p, s)), wait = !own || r.always ? 0 : (r.wait_s ?? 60) * 1_000
+  // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for. Waking costs some
+  // minutes of a machine, so one short test alone waits as long for it as for a new one, and several at once get it sooner.
+  const own = all("server").some(s => s.on && !s.rented && p && takes(p, s)), patience = (r.wait_s ?? 60) * 1_000, several = (asks?.many ?? 0) > 1
+  const wait = !own ? 0 : agents || several ? patience / 3 : patience
   const waited = (n: number) => (agents && now - l.waitsSince >= (opts.patienceMs ?? n)) || (test !== undefined && test >= (opts.shopMs ?? n))
-  if (!waited(sleeper ? Math.min(WAKE_MS, wait) : wait)) return
+  if (!waited(sleeper && several ? Math.min(WAKE_MS, wait) : wait)) return
   if (sleeper) step(l, () => wake(l, sleeper))
-  else if (list.length < r.most && grows) step(l, () => make(l, grows))
+  else if (grows && !list.some(s => s.rented.state === "making" || fitting.has(s.id))) step(l, () => make(l, grows))
 }
 
 /** What is wrong with an older key, for the settings of its workspace. */
@@ -614,6 +632,7 @@ function olderKeys(id: string) {
     : kept ? `${kept.id} is not ended yet. ${kept.rented.why}` : undefined)
 }
 
+let counted_at = Date.now(), shown_at = 0
 function tick(opts: Timing) {
   const now = Date.now()
   count(now)
@@ -628,13 +647,24 @@ function tick(opts: Timing) {
       void a37.exec(s.rented.instance, "true")
     }
   }
-  for (const s of machines()) { const job = shopJobs().find(j => j.server === s.id)?.what; if (job !== s.rented.job) change(s.id, {}, { job }) }
+  for (const s of machines()) { const job = shopJobs().filter(j => j.server === s.id).map(j => j.what).join(", ") || undefined; if (job !== s.rented.job) change(s.id, {}, { job }) }
+  // How full they are, for the page and to know when one is hardly used.
+  const ms = Math.min(ALONE_MS, now - counted_at)
+  counted_at = now
+  use.count(machines().filter(s => s.rented.state === "awake" && s.load?.online).map(s => ({ server: s.id, project: s.rented.project ?? "", kind: `${size(s).type} ${size(s).cpu}/${size(s).memory_gb}`, made: s.rented.made, ms, part: s.load!.load1 / Math.max(1, s.load!.cores), usd: hourly(size(s)) * ms / 3_600_000 })), now)
+  if (now - shown_at > 60_000) {
+    shown_at = now
+    for (const s of machines()) {
+      const u = use.usedOf(s.id, now), lately = use.full(s.id, now, 0)
+      if (u?.awake_ms) change(s.id, {}, { used: { today: +(u.work_ms / u.awake_ms).toFixed(2), tests: u.tests, usd: +u.usd.toFixed(4), ...(lately !== undefined && s.rented.state === "awake" && { now: +lately.toFixed(2) }) } })
+    }
+  }
   sweepKeys()
   for (const k of keyIds()) {
     const a = account(k)
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
-  const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x.since]))
+  const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
   for (const id of laneIds()) {
     laneTick(lane(id), waiting, tests, now, opts)
     if (id) olderKeys(id)

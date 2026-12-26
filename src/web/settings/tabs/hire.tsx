@@ -9,7 +9,6 @@ const S = items({
   on: { name: "May use rented machines", what: "Off means that this God works only on your own servers.", help: "Renting itself is switched on for all Gods in their common settings. This only takes this God out of it.", words: "agent 37 cloud rent" },
   day_usd: { name: "Most money in a day", what: "Only what this God rents counts.", help: "When it is reached, only this God waits. The others go on.", words: "limit cost budget dollars" },
   month_usd: { name: "Most money in a month", what: "All days of a month together.", help: "Whatever is reached first, the day or the month, stops the renting for this God.", words: "limit cost budget dollars" },
-  most: { name: "Machines at the same time", what: "How many it may have awake together.", help: "More finish more at once, and spend its money sooner.", words: "amount number count" },
   machines: { name: "Its machines", what: "They work for this God and for no other.", help: "Its code and its work lie on them, so they are never shared.", words: "list awake asleep" },
   type: { name: "Kind of machine", what: "Whether it shares its processors with strangers.", help: "Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes.", words: "shared vm performance fast dedicated" },
   size: { name: "Size", what: "Bigger ones compile and test faster, and cost more.", help: "Usual is the size for all Gods. A machine of another size is ended at its next sleep, and a new one takes its place.", words: "cpu cores processors memory ram gb big small" },
@@ -22,7 +21,7 @@ function View({ p }: ViewProps) {
   const live = useLive(), { all, own, now, own_key, most_gb } = of({ live, p })
   if (!p) return null
   // The value for all is the usual one. Going back to it takes the own one away, so that it follows again.
-  const keep = (k: "day_usd" | "month_usd" | "most") => ({ s: S[k], value: own[k] ?? all[k], usual: all[k], save: (v: number) => change("rent.of", { project: p.id, [k]: v === all[k] ? null : v }) })
+  const keep = (k: "day_usd" | "month_usd") => ({ s: S[k], value: own[k] ?? all[k], usual: all[k], save: (v: number) => change("rent.of", { project: p.id, [k]: v === all[k] ? null : v }) })
   const kind = (r: Rent) => r.type ?? "default", rent: Rent = { ...all, ...own }
   return <>
     <Section title="Renting">
@@ -35,7 +34,6 @@ function View({ p }: ViewProps) {
     <Section title="Its own limits">
       <Num {...keep("day_usd")} least={0} most={1000} before="$" />
       <Num {...keep("month_usd")} least={0} most={10000} before="$" step={5} />
-      <Num {...keep("most")} least={0} most={20} />
     </Section>
     <Section title="Its own key"><OwnKey key={p.id} p={p} s={S.key} /></Section>
     <Section title="Its own size" note={reaches(rent)}>

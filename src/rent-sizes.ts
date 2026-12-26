@@ -2,7 +2,13 @@
 
 export type RentType = "default" | "vm" | "performance"
 /** What counts until somebody chooses something else: the biggest machine that an account may have at the beginning. */
-export const defaults = { on: false, most: 2, day_usd: 4, month_usd: 30, type: "performance" as RentType, cpu: 8, memory_gb: 32, disk_gb: 40, idle_min: 10, delete_days: 3, use: "both" as "both" | "tests" | "write", always: false, wait_s: 60 }
+export const defaults = { on: false, day_usd: 4, month_usd: 30, type: "performance" as RentType, cpu: 8, memory_gb: 32, disk_gb: 40, idle_min: 2, delete_days: 3, use: "both" as "both" | "tests" | "write", always: false, wait_s: 60 }
+/**
+ * What a machine beside another one has. Measured on 25 December 2026 with 36 of our own test runs: the biggest took 43 s for
+ * $0.0019, this one 82 s for $0.0007. So two of these do the same work for less than half the money, and it fits beside the
+ * biggest into the 40 GB that an account may have awake.
+ */
+export const MORE = { type: "vm" as RentType, cpu: 4, memory_gb: 8, disk_gb: 20 }
 export type Size = { type?: RentType; cpu: number; memory_gb: number; disk_gb: number }
 
 const MONTH_HOURS = 730

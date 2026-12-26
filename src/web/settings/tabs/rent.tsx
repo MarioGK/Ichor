@@ -13,13 +13,11 @@ const S = items({
   month_usd: { name: "Most money in a month", what: "For each God. The limit for all days of a month together.", help: "It counts beside the limit of a day. Whatever is reached first stops the renting. A God can have its own limits, in its own settings.", words: "limit cost budget dollars price" },
   all_day_usd: { name: "All Gods together in a day", what: "However many Gods rent, it is never more than this.", help: "Usual is as much as one God may spend. Raise it when several should rent on the same day.", words: "limit cost budget dollars total" },
   all_month_usd: { name: "All Gods together in a month", what: "The most that renting can cost you in a month.", help: "Usual is as much as one God may spend in a month.", words: "limit cost budget dollars total" },
-  most: { name: "Machines at the same time", what: "How many one God may have awake together.", help: "More machines finish more at once, and spend the money of the day sooner.", words: "amount number count servers" },
   type: { name: "Kind of machine", what: "Whether it shares its processors with strangers.", help: "Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes.", words: "shared vm performance fast dedicated" },
   size: { name: "Size", what: "Bigger ones compile and test faster, and cost more.", help: "Only sizes that Agent 37 really has. A machine of another size is ended at its next sleep, and a new one takes its place.", words: "cpu cores processors memory ram gb big small" },
   disk_gb: { name: "Disk of each", what: "Room for the repository and what is built from it.", help: "It costs a little also while a machine sleeps. Counts for new machines.", words: "size storage gb space" },
   machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Ichor makes them, puts them to sleep and ends them by itself. You never have to do it.", words: "list awake asleep instances" },
-  use: { name: "What they are for", what: "Tests, writing, or both.", help: "Tests fill your servers most, so there a machine helps soonest. Agents that write with Gemini cannot work on rented machines.", words: "purpose compile testing agents" },
-  always: { name: "Use them beside your own servers", what: "On: at once and equally. Off: only when yours are busy.", help: "On finishes work sooner and costs more. Nothing is ever rented while there is no work.", words: "always first parallel" },
+  use: { name: "What they are for", what: "They test. Agents write there only in need, if you like.", help: "Tests use processors, writing hardly does. So agents that write only go there when your own servers are short of memory.", words: "purpose compile testing agents" },
   wait_s: { name: "Wait for your own servers", what: "So long work waits before a machine is made for it.", help: "Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest.", words: "patience seconds delay" },
   idle_min: { name: "Sleep when idle for", what: "A sleeping machine costs only its disk.", help: "Waking takes up to two minutes, so very short times slow the work down.", words: "pause idle time minutes" },
   delete_days: { name: "Delete after sleeping for", what: "Then it costs nothing any more.", help: "What was worked on is saved before. The next work gets a new machine.", words: "remove days end" },
@@ -45,14 +43,13 @@ function View() {
       {now?.why && !now.halted && <div className="st-note" data-bad="" role="status"><p>{now.why}</p>{fix(now.why) && <div>{fix(now.why)}</div>}</div>}
       {troubles.map(({ p, why }) => <div key={p.id} className="st-note"><p><b>{p.name}:</b> {why}</p><div><a className="button" href={`#w/${p.id}/setup/rent`}>Its own limits</a></div></div>)}
       <Switch s={S.on} value={rent.on} usual={usual.on} save={v => change("rent", { on: v })} ask={v => v ? `Ichor may then spend up to ${money(rent.all_day_usd ?? rent.day_usd)} a day and ${money(rent.all_month_usd ?? rent.month_usd)} a month.` : undefined} />
-      <div className="st-facts"><div><small>An hour now</small><b>{price(costs)}</b></div><div><small>Left</small><b>{money(now?.balance_usd)}</b></div><div><small>Today</small><b>{money(now?.day_usd)}</b></div><div><small>This month</small><b>{money(now?.month_usd)}</b></div></div>
+      <div className="st-facts"><div><small>An hour now</small><b>{price(costs)}</b></div><div><small>In the wallet</small><b>{money(now?.balance_usd)}</b></div><div><small>Today</small><b>{money(now?.day_usd)}</b></div><div><small>Left for today</small><b>{money(Math.max(0, (rent.all_day_usd ?? rent.day_usd) - (now?.day_usd ?? 0)))}</b></div><div><small>This month</small><b>{money(now?.month_usd)}</b></div></div>
       <Own s={S.machines}><Machines list={list} named /></Own>
       <Own s={S.stop}><div className="orders"><Button kind="danger" confirmLabel="Yes, stop all of it" onClick={() => order("rent.stop")}>Stop and sleep all</Button><Button kind="danger" confirmLabel="Yes, stop all and end them" onClick={() => order("rent.end")}>End all machines now</Button></div></Own>
     </Section>
-    <Section title="Limits">
+    <Section title="Limits" note={`Only money limits how many there are. Agent 37 itself lets this account have ${now?.memory_gb ?? 40} GB of memory awake at once.`}>
       <Num {...keep("day_usd")} least={0} most={1000} before="$" />
       <Num {...keep("month_usd")} least={0} most={10000} before="$" step={5} />
-      <Num {...keep("most")} least={0} most={20} />
       <Num follows {...keep("all_day_usd")} value={rent.all_day_usd ?? rent.day_usd} usual={rent.day_usd} least={0} most={10000} before="$" />
       <Num follows {...keep("all_month_usd")} value={rent.all_month_usd ?? rent.month_usd} usual={rent.month_usd} least={0} most={100000} before="$" step={5} />
     </Section>
@@ -60,9 +57,8 @@ function View() {
       <MachineRows rent={rent} usual={usual} most_gb={now?.memory_gb} s={S} send={m => change("rent", m)} />
     </Section>
     <Section title="When they work">
-      <Choice s={S.use} value={rent.use ?? "both"} usual={usual.use} options={[["both", "Both"], ["tests", "Tests"], ["write", "Writing"]]} save={use => change("rent", { use })} />
-      <Switch s={S.always} value={!!rent.always} usual={usual.always} save={always => change("rent", { always })} />
-      {!rent.always && <Num {...keep("wait_s")} least={0} most={3600} unit="seconds" step={15} />}
+      <Choice s={S.use} value={rent.use ?? "both"} usual={usual.use} options={[["both", "Tests, and writing in need"], ["tests", "Only tests"]]} save={use => change("rent", { use })} />
+      <Num {...keep("wait_s")} least={0} most={3600} unit="seconds" step={15} />
     </Section>
     <Section title="When there is nothing to do">
       <Num {...keep("idle_min")} least={1} most={10080} unit="minutes" step={5} />

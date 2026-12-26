@@ -6,6 +6,7 @@
  * - Quiet two-tap Remove; rented machines with inline spend & folded limits.
  * - Orders of today in plain human words.
  */
+import { Usage } from "../settings/rent-parts.tsx"
 import { useMemo, useState } from "react"
 import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
@@ -466,9 +467,12 @@ function ForgeCard({
   const turns = up ? agents.length + other : 0
   const shownAgents = expandAgents ? agents : agents.slice(0, 4)
 
+  const workParts: string[] = []
+  if (up && agents.length > 0) workParts.push(agentsLabel(agents.length))
+  if (up && other > 0) workParts.push(`${other} other work`)
   const stateLabel =
     away ? "Away"
-    : up && turns > 0 ? agentsLabel(turns)
+    : workParts.length > 0 ? workParts.join(" · ")
     : sg.state
 
   const cpuRatio = up && l ? l.load1 / Math.max(1, l.cores) : 0
@@ -530,6 +534,7 @@ function ForgeCard({
       {l?.error && !r && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
+      {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}
       {r && (
         <p className="sv-m-meta">
           Made {span(now - r.made)} ago

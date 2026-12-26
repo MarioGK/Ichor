@@ -56,6 +56,14 @@ export function reaches(rent: Rent): string {
   return `The day is enough for ${day >= 24 ? "24" : h(day)} hours, the month for ${month >= 24 ? "all of them" : `about ${h(month)} hours a day`}`
 }
 
+/** How full it was while it was awake, and what each test cost. */
+export function Usage({ r }: { r: NonNullable<Server["rented"]> }) {
+  const u = r.used
+  if (!u) return null
+  const part = (n: number) => `${Math.round(n * 100)} %`
+  return <>{u.now !== undefined && `${part(u.now)} of its processors at work now · `}{part(u.today)} today while awake{u.tests > 0 && ` · ${u.tests} ${u.tests === 1 ? "test" : "tests"} today, $${(u.usd / u.tests).toFixed(3)} each`}</>
+}
+
 const STATE = { making: "Being made ready", awake: "Awake", asleep: "Asleep", leaving: "Being ended" } as const
 /** The machines that are there now, what they do and what they cost. */
 export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
@@ -63,12 +71,13 @@ export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
   if (!list.length) return <p className="dim">No machine is there now. That is normal: one comes when there is work for it.</p>
   return <ul className="st-machines">{list.map(s => {
     const r = s.rented!, size = r.size, asleep = r.state === "asleep", n = running(live, tasks, s.id)
-    const does = r.job ? r.job : n ? `${n} ${n === 1 ? "agent works" : "agents work"} there` : r.state === "awake" ? "Nothing to do, so it sleeps soon" : undefined
+    const does = r.job ? r.job : n ? `${n} ${n === 1 ? "agent works" : "agents work"} there` : r.drain ? "Hardly used, so it sleeps soon" : r.state === "awake" ? "Nothing to do, so it sleeps soon" : undefined
     return <li key={s.id} data-awake={!asleep || undefined}>
       <b>{named ? live.project.find(p => p.id === r.project)?.name ?? "From before" : s.id}</b>
       <span>{STATE[r.state]}{asleep && r.idle_since ? ` for ${span(now - r.idle_since)}` : ` · ${span(now - r.made)} old`}</span>
       {does && <p>{does}</p>}
       {size && <small>{words(size)} · {price(hourly(size, asleep))} an hour{asleep ? " while asleep" : ""}</small>}
+      {r.used && <small><Usage r={r} /></small>}
       {r.why && <p className="st-note" data-bad="">{r.why}</p>}
     </li>
   })}</ul>
