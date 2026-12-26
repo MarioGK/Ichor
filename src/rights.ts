@@ -4,9 +4,12 @@ import type { ActionWhat } from "./status.ts"
 import type { Project, Quest, User } from "./types.ts"
 
 /** "all": whoever is signed in and in some God; the order itself looks at what they name.
- *  "member": only for a God of theirs, and only with the fields that are named here. "owner": nobody else. */
-export type Right = { who: "all" } | { who: "owner" } | { who: "member"; of: "project" | "quest" | "leader" | "server"; fields: readonly string[] }
+ *  "member": only for a God of theirs, and only with the fields that are named here. "projectOwner": the same scope with a current grant. "owner": global only. */
+export type Right = { who: "all" } | { who: "owner" }
+  | { who: "projectOwner"; of: "project" | "quest"; fields: readonly string[] }
+  | { who: "member"; of: "project" | "quest" | "leader" | "server"; fields: readonly string[] }
 const all = { who: "all" } as const, owner = { who: "owner" } as const
+const projectOwner = <const O extends "project" | "quest">(of: O, ...fields: string[]) => ({ who: "projectOwner", of, fields }) as const
 const member = <const O extends "project" | "quest" | "leader" | "server">(of: O, ...fields: string[]) => ({ who: "member", of, fields }) as const
 
 /** What of a God's settings a member may change. Not here, so only for the owner: the repository and its branch, whether and
@@ -26,8 +29,8 @@ export const ORDERS = {
   server: member("server", "id", "on"),
   leader: member("leader", "id", "name", "field", "avatar"),
   tavern: member("project", "project", "text"),
+  answer: projectOwner("quest", "quest", "question", "text"),
   // Servers and money.
-  answer: owner,
   "agent.say": owner,
   "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.console": owner, "rent.sleep": owner, "rent.wake": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner,
   // Models: quest overrides, favourite stars and hearing checks stay owner-only.
@@ -44,7 +47,10 @@ export const ORDERS = {
   // Skills: the library and server sync stay owner-only.
   "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.
-  "people.add": owner, "people.unadd": owner, "people.remove": owner, "people.role": owner,
+  "people.add": projectOwner("project", "project", "email"),
+  "people.unadd": projectOwner("project", "project", "email"),
+  "people.remove": projectOwner("project", "project", "user"),
+  "people.role": owner,
 } as const satisfies Record<string, Right>
 export type OrderName = keyof typeof ORDERS
 
@@ -52,14 +58,15 @@ export type OrderName = keyof typeof ORDERS
 export const MOVES = {
   say: "member", change: "member", pause: "member", resume: "member", again: "member", anyway: "member", later: "member", make: "member",
   go: "own", model: "own", stop: "own",
-  push: "owner", join: "owner", first: "owner", back: "owner",
-} as const satisfies Record<ActionWhat, "member" | "own" | "owner">
+  push: "projectOwner", join: "owner", first: "owner", back: "owner",
+} as const satisfies Record<ActionWhat, "member" | "own" | "projectOwner" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 
 /** The moves of a member on this quest. What the owner stopped is started again only by the owner, and what was taken back is never just started again. */
-export function moves(q: Pick<Quest, "by" | "state" | "undo">, me: string): ActionWhat[] {
+export function moves(q: Pick<Quest, "by" | "state" | "undo">, me: string, projectOwner = false): ActionWhat[] {
   const own = q.by === me
-  return NAMES.filter(m => MOVES[m] === "member" ? m !== "again" || (!q.undo && (q.state !== "stopped" || own)) : MOVES[m] === "own" && own)
+  return NAMES.filter(m => MOVES[m] === "member" ? m !== "again" || (!q.undo && (q.state !== "stopped" || own))
+    : MOVES[m] === "own" ? own : MOVES[m] === "projectOwner" && projectOwner)
 }
 
 /** Whether the one who looks may do this. Only what a member is sent says what they may; the owner may do all. */
