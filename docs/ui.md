@@ -20,7 +20,17 @@ No file names, branches, "merge", "helper check" above the details. Short senten
 
 ## Look
 
-True black, forged silver, arterial red for what lives, one gold that means only "you". `design/game` (branch `origin/design/game`, folder `design/game/`) is the source: atlas, citadel, sheets, the Judge's fight. Sharp frames with cut corners, engraved lines, sigils; no emoji, no stock pictures, no soft glass cards, no gradients for their own sake. Numbers in tabular figures.
+War Table is the one look. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
+
+- Put the page on `--ground`, panels on `--plate`, grouped controls on `--plate-2` and pressed controls on `--raise`. Use `--seam` between rows and `--seam-2` around controls. Use `--round` for corners.
+- Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use `--font-head` for headings and buttons, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
+- **Gold means only what waits for the owner.** Use `--gold` or `--ask` on `--gold-soft`, with `--gold-border`. A solid gold button takes `--gold-ink`. Work waiting in a queue takes `--wait`.
+- Running work takes `--blood-bright` on `--blood-soft`. Reserve `--live` for thin lines and bars, never behind text. Use `--text` on solid `--blood` buttons. Faults take `--bad-bright`, delivered results take `--done-ink`, and ordinary status takes `--calm`. Pair each with its matching `-soft` background and `-border` edge.
+- Use `--space-1` through `--space-6` for gaps and padding, from related labels to separate sections. Keep phone targets at least `--tap` high. Use `--move-fast` for tap feedback and `--move` for entrances. Reduced motion shows the final state immediately.
+
+Take shared parts from `src/web/game/kit.tsx`. Group content in **Plate** and **List**, show state with **Tag**, and use **Button**, **Field** and **Tabs** for interaction. Open details in **Sheet** and decisions in **Dialog**. Use **Empty** for no results, **Skeleton** while loading and **Toast** for brief feedback.
+
+To move a page, replace its controls with kit parts, keep only layout and token references in its CSS, then add the CSS path to `MOVED` in `deploy/tests/one-look.ts`.
 
 ## Feel
 

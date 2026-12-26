@@ -671,6 +671,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     else assets.set(`/${name}`, { body: buf, type: out.type || "application/octet-stream" })
   }
   const cssBundle = [
+    readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8"),
     readFileSync(join(REPO, "src/web/style.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/kit.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/golive.css"), "utf8"),

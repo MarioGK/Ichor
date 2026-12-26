@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { ChromiumBrowser, findChromium, type PageHandle, REPO } from "../phone.ts"
 import { shareIssues } from "../phone-share.ts"
 
-const css = ["style.css", "game/kit.css", "game/gate.css"]
+const css = ["design/tokens.css", "style.css", "game/kit.css", "game/gate.css"]
   .map(file => readFileSync(join(REPO, "src/web", file), "utf8")).join("\n")
 const note = `Shared mobile reading note
 Check how shared content looks on a 360px and 390px phone screen.

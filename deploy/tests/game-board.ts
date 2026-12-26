@@ -719,12 +719,13 @@ const built = await Bun.build({
 need(built.success, `Failed to build browser harness: ${built.logs.map(l => l.message).join("\n")}`)
 
 const distDir = join(tmp, "dist")
+const tokensCss = readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8")
 const styleCss = readFileSync(join(REPO, "src/web/style.css"), "utf8")
 const nowCss = readFileSync(join(REPO, "src/web/now.css"), "utf8")
 const kitCss = readFileSync(join(REPO, "src/web/game/kit.css"), "utf8")
 const goliveCss = readFileSync(join(REPO, "src/web/game/golive.css"), "utf8")
 const boardCss = readFileSync(join(REPO, "src/web/game/board.css"), "utf8")
-const htmlPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Board Test</title><style>${styleCss}\n${nowCss}\n${kitCss}\n${goliveCss}\n${boardCss}</style></head><body><div id="app"></div><script type="module" src="/assets/harness.js"></script></body></html>`
+const htmlPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Board Test</title><style>${tokensCss}\n${styleCss}\n${nowCss}\n${kitCss}\n${goliveCss}\n${boardCss}</style></head><body><div id="app"></div><script type="module" src="/assets/harness.js"></script></body></html>`
 
 const port = await freePort()
 const srv = Bun.serve({

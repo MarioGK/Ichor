@@ -1,0 +1,94 @@
+/* War Table. Shared by the page, the kit and standalone fixtures. */
+:root {
+  color-scheme: dark;
+  --ground: #050608;
+  --plate: #0d0f14;
+  --plate-2: #141820;
+  --raise: #1c222d;
+  --seam: #282e3a;
+  --seam-2: #414a5c;
+  --text: #f2f5fa;
+  --text-2: #b4bece;
+  --dim: #94a0b5;
+  --silver-mid: var(--dim);
+  --silver: var(--text-2);
+  --silver-bright: var(--text);
+
+  /* Only what waits for the owner. */
+  --gold: #f2b632;
+  --ask: #f2b632;
+  --gold-soft: #1b1507;
+  --gold-border: #b88922;
+  --gold-ink: #050608;
+
+  /* Light text goes on blood. Live is only for lines and bars. */
+  --blood: #b81124;
+  --live: #e01b34;
+  --bright: #ff5c6c;
+  --blood-bright: #ff5c6c;
+  --blood-border: #a8182b;
+  --blood-soft: #1c0b10;
+  --blood-deep: #4c0610;
+  --blood-mid: #a00d20;
+  --mine: #2b070d;
+  --mine-seam: #6a111e;
+
+  --bad: #e05230;
+  --bad-bright: #ff7a59;
+  --bad-border: #b83b1d;
+  --bad-soft: #1f0e0a;
+  --done: #6ee7b7;
+  --done-ink: #6ee7b7;
+  --done-border: #2b7a5b;
+  --done-soft: #0c1b15;
+  --wait: var(--text-2);
+  --wait-soft: var(--plate-2);
+  --wait-border: var(--seam-2);
+  --calm: var(--dim);
+  --calm-soft: var(--plate);
+  --calm-border: var(--seam);
+
+  --hist-planning: var(--dim);
+  --hist-preparing: #6fb7c4;
+  --hist-building: var(--blood-bright);
+  --hist-repairing: var(--bad-bright);
+  --hist-judging: #d5d9e3;
+  --hist-room: #a8b9ed;
+  --hist-quest: #b89de4;
+  --hist-owner: var(--ask);
+  --hist-live: var(--done);
+  --hist-other: #ab9e91;
+  --hist-unknown: var(--seam-2);
+
+  --font-head: "Bahnschrift", "DIN Condensed", "Roboto Condensed", "Arial Narrow", "Liberation Sans Narrow", "DejaVu Sans Condensed", ui-sans-serif, system-ui, sans-serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --size-1: 12px;
+  --size-2: 13px;
+  --size-3: 14px;
+  --size-4: 16px;
+  --size-5: 20px;
+  --size-6: 28px;
+  font: var(--size-4)/1.45 var(--font-body);
+  font-variant-numeric: tabular-nums;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --tap: 44px;
+  --round: 2px;
+  --cut-sm: 6px;
+  --cut-md: 10px;
+  --cut-lg: 14px;
+  --move-fast: 90ms linear;
+  --move: 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) {
+    &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+  }
+}

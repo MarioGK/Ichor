@@ -168,7 +168,7 @@ const layouts = [
 ]
 
 function layoutFixtures() {
-  const css = ["style.css", "game/gate.css", "folder.css"].map(name => readFileSync(join(REPO, "src/web", name), "utf8")).join("\n")
+  const css = ["design/tokens.css", "style.css", "game/gate.css", "folder.css"].map(name => readFileSync(join(REPO, "src/web", name), "utf8")).join("\n")
   const head = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style>`
   const share = head + `<div class="gt-share-back"><div class="gt-share" role="dialog">
     <div class="gt-share-head"><h2>Share into Ichor</h2></div>
