@@ -57,6 +57,10 @@ export type DiffFileProps = {
   markedLine?: number | SelectedLineRange | null
   /** Increment to scroll the marked line into view (including inside virtualized files). */
   scrollToMarked?: number
+  /** Enable interactive line-number selection (mouse, touch, keyboard). */
+  enableLineSelection?: boolean
+  /** Fires when the user finishes selecting a line or range of line numbers. */
+  onLineSelectionEnd?: (range: SelectedLineRange | null) => void
   /** Show the file header bar (defaults to true). */
   header?: boolean
   /** Show line numbers (defaults to true). */
@@ -208,6 +212,11 @@ const SHADOW_CSS = [
   `[data-separator-content], [data-expand-button] { color: var(--diffs-fg-number); }`,
   `[data-line][data-line-type="change-addition"] [data-diff-span] { background-color: var(--diffs-bg-addition-emphasis); }`,
   `[data-line][data-line-type="change-deletion"] [data-diff-span] { background-color: var(--diffs-bg-deletion-emphasis); }`,
+  `[data-interactive-line-numbers] [data-column-number] { cursor: pointer; }`,
+  `[data-interactive-line-numbers] [data-column-number]:focus-visible { outline: 2px solid var(--bright, #fff); outline-offset: -2px; }`,
+  `[data-selected-line] { background-color: color-mix(in srgb, var(--blood, #c41e3a) 24%, transparent) !important; }`,
+  `[data-column-number][data-selected-line] { box-shadow: inset 3px 0 0 var(--blood, #c41e3a); }`,
+  `@media (max-width: 759px), (pointer: coarse) { [data-interactive-line-numbers] [data-column-number] { min-width: 44px; padding-inline: 8px; } }`,
 ].join("\n")
 
 // --- Single shared worker pool (<= 2 workers, torn down when last diff unmounts) ---
@@ -473,6 +482,8 @@ function DiffFileInner({
   loadFiles,
   markedLine,
   scrollToMarked,
+  enableLineSelection = false,
+  onLineSelectionEnd,
   header = true,
   lineNumbers = true,
   expandUnchanged = false,
@@ -483,6 +494,9 @@ function DiffFileInner({
 }: Omit<DiffFileProps, "scrollContainer" | "virtualize">) {
   const theme = useTheme()
   const wrapRef = useRef<HTMLDivElement>(null)
+  const onLineSelEndRef = useRef(onLineSelectionEnd)
+  onLineSelEndRef.current = onLineSelectionEnd
+  const kbdAnchorRef = useRef<{ line: number; side: "deletions" | "additions" } | null>(null)
 
   // Keep parsed FileDiffMetadata identity stable so loadDiffFiles hydration persists across re-renders.
   const parsed = useMemo(() => {
@@ -509,14 +523,121 @@ function DiffFileInner({
     disableFileHeader: !header,
     disableLineNumbers: !lineNumbers,
     expandUnchanged,
+    enableLineSelection,
+    ...(enableLineSelection ? {
+      onLineSelectionEnd: (range: SelectedLineRange | null) => {
+        onLineSelEndRef.current?.(range)
+      },
+    } : {}),
     hunkSeparators: "line-info",
     preferredHighlighter: "shiki-js",
     parseDiffOptions: { preferredDiffLib: "jsdiff" },
     loadDiffFiles: loader,
     unsafeCSS: SHADOW_CSS,
-  }), [theme, style, wrap, folded, header, lineNumbers, expandUnchanged, loader])
+  }), [theme, style, wrap, folded, header, lineNumbers, expandUnchanged, enableLineSelection, loader])
 
   const selectedLines = useMemo(() => toSelectedLines(markedLine), [markedLine])
+
+  // Keyboard line-number selection (roving tabindex + ArrowUp/Down + Enter/Space + Shift+Arrow range).
+  useEffect(() => {
+    if (!enableLineSelection || folded || !lineNumbers || !parsed || !wrapRef.current) return
+    let disposed = false
+    let raf = 0
+    let observer: MutationObserver | undefined
+    let attachedRoot: ShadowRoot | undefined
+
+    const sideOfNumber = (el: HTMLElement): "deletions" | "additions" => {
+      const lt = el.getAttribute("data-line-type")
+      if (lt === "change-deletion") return "deletions"
+      if (lt === "change-addition") return "additions"
+      return el.closest("[data-deletions]") ? "deletions" : "additions"
+    }
+
+    const syncFocusable = (sr: ShadowRoot) => {
+      const nums = sr.querySelectorAll<HTMLElement>("[data-column-number]")
+      if (!nums.length) return
+      let preferred: HTMLElement | null = null
+      for (let i = 0; i < nums.length; i++) {
+        const el = nums[i]!
+        if (!el.hasAttribute("role")) el.setAttribute("role", "button")
+        const n = el.getAttribute("data-column-number")
+        if (n && !el.hasAttribute("aria-label")) el.setAttribute("aria-label", `Select line ${n}`)
+        if (sr.activeElement === el) preferred = el
+        else if (!preferred && el.hasAttribute("data-selected-line")) preferred = el
+      }
+      if (!preferred) preferred = nums[0]!
+      for (let i = 0; i < nums.length; i++) {
+        const el = nums[i]!
+        const want = el === preferred ? 0 : -1
+        if (el.tabIndex !== want) el.tabIndex = want
+      }
+    }
+
+    const onKeyDown = (e: Event) => {
+      const ke = e as KeyboardEvent
+      const target = ke.target instanceof HTMLElement ? ke.target : null
+      if (!target || !target.hasAttribute("data-column-number")) return
+      const col = target.closest("[data-code]") ?? attachedRoot
+      if (!col) return
+      const colNums = [...col.querySelectorAll<HTMLElement>("[data-column-number]")]
+      const idx = colNums.indexOf(target)
+      if (idx < 0) return
+
+      if (ke.key === "ArrowDown" || ke.key === "ArrowUp") {
+        const nextIdx = ke.key === "ArrowDown" ? Math.min(colNums.length - 1, idx + 1) : Math.max(0, idx - 1)
+        const nextEl = colNums[nextIdx]
+        if (!nextEl || nextEl === target) return
+        ke.preventDefault()
+        target.tabIndex = -1
+        nextEl.tabIndex = 0
+        nextEl.focus()
+        if (ke.shiftKey && kbdAnchorRef.current) {
+          const nextNum = Number(nextEl.getAttribute("data-column-number"))
+          const nextSide = sideOfNumber(nextEl)
+          if (Number.isInteger(nextNum) && nextNum >= 1 && nextSide === kbdAnchorRef.current.side) {
+            onLineSelEndRef.current?.({
+              start: Math.min(kbdAnchorRef.current.line, nextNum),
+              end: Math.max(kbdAnchorRef.current.line, nextNum),
+              side: nextSide,
+            })
+          }
+        }
+        return
+      }
+
+      if (ke.key === "Enter" || ke.key === " ") {
+        const n = Number(target.getAttribute("data-column-number"))
+        if (!Number.isInteger(n) || n < 1) return
+        ke.preventDefault()
+        ke.stopPropagation()
+        const side = sideOfNumber(target)
+        kbdAnchorRef.current = { line: n, side }
+        onLineSelEndRef.current?.({ start: n, end: n, side })
+      }
+    }
+
+    const attach = () => {
+      if (disposed) return
+      const sr = wrapRef.current?.querySelector("diffs-container")?.shadowRoot
+      if (!sr) {
+        raf = requestAnimationFrame(attach)
+        return
+      }
+      attachedRoot = sr
+      syncFocusable(sr)
+      sr.addEventListener("keydown", onKeyDown)
+      observer = new MutationObserver(() => syncFocusable(sr))
+      observer.observe(sr, { childList: true, subtree: true })
+    }
+
+    raf = requestAnimationFrame(attach)
+    return () => {
+      disposed = true
+      cancelAnimationFrame(raf)
+      observer?.disconnect()
+      attachedRoot?.removeEventListener("keydown", onKeyDown)
+    }
+  }, [enableLineSelection, folded, lineNumbers, parsed, style])
 
   useEffect(() => {
     if (!scrollToMarked || !selectedLines || folded || !parsed || !wrapRef.current) return

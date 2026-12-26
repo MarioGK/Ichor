@@ -314,9 +314,23 @@ try {
   const ownerRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'user' AND id = ?").get("owner")!
   putDoc("user", { ...JSON.parse(ownerRow.json), name: "Mario" })
 
+  const godTurnAt = now - 120_000
+  const alphaRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(alpha.id)!
+  putDoc("project", {
+    ...JSON.parse(alphaRow.json),
+    godTurns: [{ started: godTurnAt, ended: godTurnAt + 5_000, thread: "thr-god-alpha-1", server: "local", model: "claude/opus", state: "done" }],
+  })
+  const hallRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(hall.id)!
+  putDoc("project", {
+    ...JSON.parse(hallRow.json),
+    godTurns: [{ started: now, ended: now + 5_000, thread: "thr-god-hall-1", server: "local", model: "claude/opus", state: "done" }],
+  })
+
   const alphaOwnerMsg: Message = { id: "100000000000000000000001", project: alpha.id, from: "you", by: "owner", text: "Owner private secret message in Alpha.", at: now - 60_000 }
   const alphaGodMsg: Message = { id: "reply-alpha-god-1", project: alpha.id, from: "god", text: "The God checked **header spacing** and [the spec](https://secret-docs.example/spec).", at: now }
   const betaOwnerMsg: Message = { id: "100000000000000000000002", project: beta.id, from: "you", by: "owner", text: "Owner message in Beta.", at: now - 50_000 }
+  const qAlphaTip = "1111111222222233333334444444555555566666"
+  const tAlpha3Commit = "9999999888888877777776666666555555544444"
   const qAlpha: Quest = {
     id: "q-alpha-12", n: 12, project: alpha.id, title: "Larger font", goal: "Increase heading size across pages.",
     words: ["Make titles readable on phone."],
@@ -324,11 +338,15 @@ try {
     built: "Increased heading sizes to 24px.",
     evidence: ["Verified on phone sheet."],
     findings: [{ n: 1, text: "Sidebar title still 14px.", weight: "must", rounds: [1, 2], open: true }],
+    tip: qAlphaTip,
+    commit: "aaaaaaa1111111bbbbbbb2222222ccccccc33333",
+    agents: [{ thread: "thr-alpha-builder-3", role: "builder", n: 3, server: "local", model: "claude/opus", started: now - 35_000, ended: now - 30_000, state: "done" }],
     state: "working", round: 2, at: now - 40_000,
   }
   const tAlpha3: Task = {
     id: "q-alpha-12-3", quest: qAlpha.id, n: 3, title: "Update header CSS",
     brief: "Set heading font-size to 24px in style.css.", done_means: "Headings are 24px.",
+    commit: tAlpha3Commit,
     after: [], state: "done", tries: 1,
   }
   const stateLineAlpha: Message = { id: `stuck-${qAlpha.id}-1-1-aaa`, project: alpha.id, from: "god", quest: qAlpha.id, text: "Quest 12 is waiting.", at: now + 60_000 }
@@ -340,6 +358,8 @@ try {
     plan: { summary: "Add a **search input** to the hall header.", tests: [], risks: [], assumed: [] },
     built: "Added the search input to the top bar.",
     findings: [{ n: 1, text: "Search input alignment off by 2px.", weight: "must", rounds: [1], open: true }],
+    tip: "2222222333333344444445555555666666677777",
+    agents: [{ thread: "thr-1", role: "builder", n: 1, server: "local", model: "claude/opus", started: now - 25_000, ended: now - 20_000, state: "done" }],
     state: "working", round: 1, at: now - 30_000,
   }
   const tHall1: Task = {
@@ -489,16 +509,46 @@ try {
   need(apiRes.ok && apiDoc.cites?.[0]?.where === "Mario, 14:04 UTC" && apiDoc.cites[0].by === "owner",
     `POST /api/say cite failed: ${JSON.stringify(apiDoc)}`)
 
-  // 2c. Quest 15 missing: agent, turn, change refused in own chat with plain sentence (final, no again).
-  for (const [label, cite] of [
-    ["agent", { quest: qAlpha.id, agent: "thr-123", text: "Agent output line" }],
-    ["turn", { turn: now, text: "God turn text" }],
-    ["change", { quest: qAlpha.id, change: { view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "fake" }, text: "const x = 1" }],
+  // 2c. Quest 15 live: owner cites agent work, God's turn, and changed lines (with server-resolved commit & where).
+  const q15OkId = "310000000000000000000001"
+  o1.order("say", {
+    id: q15OkId,
+    project: alpha.id,
+    text: "Check agent, turn, and diff lines.",
+    cites: [
+      { quest: qAlpha.id, agent: "thr-alpha-builder-3", text: "Builder verified 24px heading.", note: "Check spacing", where: "SPOOFED_AGENT" },
+      { turn: godTurnAt, text: "God planned quest 12.", note: "Check reasoning", where: "SPOOFED_TURN" },
+      { quest: qAlpha.id, change: { view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "fakecommit" }, text: "+const headingPx = 24", note: "Keep constant exported" },
+      { quest: qAlpha.id, change: { view: "task-3", path: "src/style.css", line: 22, side: "old" }, text: "font-size: 14px;" },
+    ],
+  })
+  const q15Msg = await o1.until("Q15 owner cites saved", m => m.kind === "message" && m.doc?.id === q15OkId && m.doc) as Message
+  need(q15Msg.cites?.length === 4, `Expected 4 Q15 cites: ${JSON.stringify(q15Msg.cites)}`)
+  need(q15Msg.cites[0]!.agent === "thr-alpha-builder-3" && q15Msg.cites[0]!.where === "Quest 12: Larger font, Task 3" && q15Msg.cites[0]!.note === "Check spacing",
+    `Agent cite wrong: ${JSON.stringify(q15Msg.cites[0])}`)
+  need(q15Msg.cites[1]!.turn === godTurnAt && q15Msg.cites[1]!.from === "god" && q15Msg.cites[1]!.where.startsWith("God's turn, ") && q15Msg.cites[1]!.note === "Check reasoning",
+    `God turn cite wrong: ${JSON.stringify(q15Msg.cites[1])}`)
+  need(q15Msg.cites[2]!.change?.commit === qAlphaTip && q15Msg.cites[2]!.change?.path === "src/a.ts" && q15Msg.cites[2]!.change?.line === 10 && q15Msg.cites[2]!.change?.to === 14 && q15Msg.cites[2]!.where === "src/a.ts, lines 10 to 14, changes of quest 12",
+    `Quest change cite wrong: ${JSON.stringify(q15Msg.cites[2])}`)
+  need(q15Msg.cites[3]!.change?.commit === tAlpha3Commit && q15Msg.cites[3]!.change?.side === "old" && q15Msg.cites[3]!.where === "src/style.css, line 22, old, changes of quest 12",
+    `Task change cite wrong: ${JSON.stringify(q15Msg.cites[3])}`)
+  need(!JSON.stringify(q15Msg.cites).includes("SPOOFED") && !JSON.stringify(q15Msg.cites).includes("fakecommit"),
+    `Spoofed fields leaked in Q15 cites: ${JSON.stringify(q15Msg.cites)}`)
+  const q15Formatted = formatCites(q15Msg.cites)
+  need(q15Formatted.includes(`src/a.ts, lines 10 to 14, changes of quest 12 (commit ${qAlphaTip}):`) && q15Formatted.includes("Person's comment: Keep constant exported"),
+    `Formatted Q15 change cite wrong:\n${q15Formatted}`)
+
+  // Owner invalid Q15 cites (unknown agent, unknown turn, secret path, traversal path, unknown task view) refused with BAD_CITE.
+  for (const [label, pid, cite] of [
+    ["unknown-agent", "310000000000000000000002", { quest: qAlpha.id, agent: "thr-missing", text: "x" }],
+    ["unknown-turn", "310000000000000000000003", { turn: godTurnAt - 55_000, text: "x" }],
+    ["secret-env", "310000000000000000000004", { quest: qAlpha.id, change: { view: "quest", path: ".env", line: 1, side: "new" }, text: "API_KEY=1" }],
+    ["traversal-path", "310000000000000000000005", { quest: qAlpha.id, change: { view: "quest", path: "../etc/passwd", line: 1, side: "new" }, text: "root" }],
+    ["unknown-task-view", "310000000000000000000006", { quest: qAlpha.id, change: { view: "task-99", path: "src/a.ts", line: 1, side: "new" }, text: "x" }],
   ] as const) {
-    const pid = `31000000000000000000000${label.length}`
     o1.order("say", { id: pid, project: alpha.id, text: "Check", cites: [cite] })
-    const err = await o1.until(`Q15 refusal for ${label}`, m => m.wrong && m.id === pid && m)
-    need(!err.again && typeof err.wrong === "string" && err.wrong.length > 0, `Expected final plain refusal for ${label}: ${JSON.stringify(err)}`)
+    const err = await o1.until(`Q15 invalid refusal for ${label}`, m => m.wrong && m.id === pid && m)
+    need(!err.again && err.wrong === "What you cited is not here.", `Expected BAD_CITE for ${label}: ${JSON.stringify(err)}`)
   }
 
   // 2d. Secret key in passage and comment is hidden; comment > 500 chars trimmed to 500.

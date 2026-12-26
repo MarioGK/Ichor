@@ -1,11 +1,12 @@
 /** Cited passages: sources (`data-cite`), page-wide selection listener, chips with comments, sent cite cards, and `openCite`.
  *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
-import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
+import { cut, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
 import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
 import type { Cite, CiteChange, Quest, Task } from "../types.ts"
 import { makeId, parseDraftCite, parseDraftCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
+import { agentHref, changesHref, godTurnHref } from "./places.ts"
 import { go, Icon } from "./ui.tsx"
 
 export type { DraftCite, DraftCiteChange }
@@ -449,9 +450,318 @@ function isInField(node: Node | null): boolean {
   return !!el?.closest(EDITABLE_SELECTOR)
 }
 
+type DiffCiteMeta = {
+  quest: string
+  project: string
+  questN?: number
+  view: string
+  path: string
+}
+
+let lastDiffAnchor: { host: HTMLElement; side: "deletions" | "additions" } | undefined
+
+function findOpenShadowRoot(host: HTMLElement): ShadowRoot | null {
+  if (host.shadowRoot) return host.shadowRoot
+  const nodes = host.querySelectorAll("*")
+  for (let i = 0; i < nodes.length; i++) {
+    const sr = nodes[i]!.shadowRoot
+    if (sr) return sr
+  }
+  return null
+}
+
+function readDiffCiteMeta(host: HTMLElement): DiffCiteMeta | undefined {
+  const raw = host.getAttribute("data-cite-diff")
+  if (!raw) return undefined
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>
+    if (
+      typeof o.quest === "string" && o.quest &&
+      typeof o.project === "string" && o.project &&
+      typeof o.view === "string" && o.view &&
+      typeof o.path === "string" && o.path
+    ) {
+      return {
+        quest: o.quest,
+        project: o.project,
+        ...(typeof o.questN === "number" && Number.isInteger(o.questN) ? { questN: o.questN } : {}),
+        view: o.view,
+        path: o.path,
+      }
+    }
+  } catch {}
+  return undefined
+}
+
+function clampedRowRange(row: HTMLElement, liveRange: Range): Range | undefined {
+  try {
+    const r = document.createRange()
+    r.selectNodeContents(row)
+    const cmpStart = r.comparePoint(liveRange.startContainer, liveRange.startOffset)
+    const cmpEnd = r.comparePoint(liveRange.endContainer, liveRange.endOffset)
+    if (cmpStart > 0 || cmpEnd < 0) return undefined
+    if (cmpStart === 0) r.setStart(liveRange.startContainer, liveRange.startOffset)
+    if (cmpEnd === 0) r.setEnd(liveRange.endContainer, liveRange.endOffset)
+    return r.collapsed ? undefined : r
+  } catch {
+    return undefined
+  }
+}
+
+function unionRectBoxes(boxes: readonly RectBox[]): RectBox | undefined {
+  if (!boxes.length) return undefined
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const b of boxes) {
+    if (b.width <= 0 && b.height <= 0) continue
+    if (b.left < left) left = b.left
+    if (b.top < top) top = b.top
+    if (b.right > right) right = b.right
+    if (b.bottom > bottom) bottom = b.bottom
+  }
+  if (!Number.isFinite(left)) return undefined
+  return { left, top, right, bottom, width: right - left, height: bottom - top }
+}
+
+function clearShadowSelections() {
+  if (typeof document === "undefined") return
+  const hosts = document.querySelectorAll<HTMLElement>("[data-cite-diff]")
+  for (let i = 0; i < hosts.length; i++) {
+    const sr = findOpenShadowRoot(hosts[i]!)
+    if (!sr) continue
+    const srGetSel = (sr as unknown as { getSelection?: () => Selection | null }).getSelection
+    if (typeof srGetSel === "function") {
+      try { srGetSel.call(sr)?.removeAllRanges() } catch {}
+    }
+  }
+}
+
+/**
+ * Reads a text selection inside a shadow-rooted diff (`[data-cite-diff]`) via
+ * `Selection.getComposedRanges({ shadowRoots })` with `shadowRoot.getSelection()` fallback.
+ * Single-line selections keep the selected words; multi-line selections return whole patch lines
+ * with `+`/`-`/` ` prefixes and without line numbers. In split mode, only the starting side counts.
+ */
+function readShadowDiffSelection(mode: "mouse" | "touch"): ActiveSelection | undefined {
+  const hostEls = document.querySelectorAll<HTMLElement>("[data-cite-diff]")
+  if (!hostEls.length) return undefined
+
+  const hosts: { host: HTMLElement; shadowRoot: ShadowRoot; meta: DiffCiteMeta }[] = []
+  for (let i = 0; i < hostEls.length; i++) {
+    const host = hostEls[i]!
+    const meta = readDiffCiteMeta(host)
+    if (!meta) continue
+    const shadowRoot = findOpenShadowRoot(host)
+    if (!shadowRoot) continue
+    hosts.push({ host, shadowRoot, meta })
+  }
+  if (!hosts.length) return undefined
+
+  const shadowRoots = hosts.map(h => h.shadowRoot)
+  let startContainer: Node | null = null
+  let startOffset = 0
+  let endContainer: Node | null = null
+  let endOffset = 0
+  let anchorNode: Node | null = null
+
+  const sel = window.getSelection?.() as (Selection & {
+    getComposedRanges?: (opts: { shadowRoots: ShadowRoot[] }) => StaticRange[]
+  }) | null
+
+  // 1. Standard getComposedRanges({ shadowRoots }) (Chromium & Safari; also supports Safari's rest-arg signature).
+  if (sel && typeof sel.getComposedRanges === "function") {
+    let ranges: StaticRange[] = []
+    try {
+      ranges = sel.getComposedRanges({ shadowRoots })
+    } catch {
+      try {
+        ranges = (sel.getComposedRanges as unknown as (...srs: ShadowRoot[]) => StaticRange[])(...shadowRoots)
+      } catch {}
+    }
+    const r = ranges?.[0]
+    if (r && !r.collapsed) {
+      startContainer = r.startContainer
+      startOffset = r.startOffset
+      endContainer = r.endContainer
+      endOffset = r.endOffset
+      anchorNode = sel.anchorNode
+    }
+  }
+
+  // 2. Fallback: shadowRoot.getSelection() when getComposedRanges is missing or returned nothing.
+  if (!startContainer) {
+    for (const h of hosts) {
+      const srGetSel = (h.shadowRoot as unknown as { getSelection?: () => Selection | null }).getSelection
+      if (typeof srGetSel !== "function") continue
+      try {
+        const srSel = srGetSel.call(h.shadowRoot)
+        if (srSel && srSel.rangeCount > 0 && !srSel.isCollapsed) {
+          const r = srSel.getRangeAt(0)
+          if (!r.collapsed) {
+            startContainer = r.startContainer
+            startOffset = r.startOffset
+            endContainer = r.endContainer
+            endOffset = r.endOffset
+            anchorNode = srSel.anchorNode
+            break
+          }
+        }
+      } catch {}
+    }
+  }
+
+  if (!startContainer || !endContainer) return undefined
+  const startRoot = startContainer.getRootNode()
+  const endRoot = endContainer.getRootNode()
+  if (startRoot !== endRoot) return undefined
+  const matched = hosts.find(h => h.shadowRoot === startRoot)
+  if (!matched) return undefined
+
+  let liveRange: Range
+  try {
+    liveRange = document.createRange()
+    liveRange.setStart(startContainer, startOffset)
+    liveRange.setEnd(endContainer, endOffset)
+  } catch {
+    return undefined
+  }
+  if (liveRange.collapsed) return undefined
+
+  const { host, shadowRoot, meta } = matched
+  const pre = shadowRoot.querySelector("pre")
+  const isSplit = pre?.getAttribute("data-diff-type") === "split"
+
+  const allLineEls = shadowRoot.querySelectorAll<HTMLElement>("[data-line]")
+  let activeRows: { row: HTMLElement; range: Range }[] = []
+  for (let i = 0; i < allLineEls.length; i++) {
+    const row = allLineEls[i]!
+    if (!liveRange.intersectsNode(row)) continue
+    const rr = clampedRowRange(row, liveRange)
+    if (!rr) continue
+    if (rr.toString().length === 0) continue
+    activeRows.push({ row, range: rr })
+  }
+  if (!activeRows.length) return undefined
+
+  let chosenSplitCol: "deletions" | "additions" = "additions"
+  if (isSplit) {
+    const anchorEl = anchorNode
+      ? (anchorNode.nodeType === Node.ELEMENT_NODE ? (anchorNode as Element) : anchorNode.parentElement)
+      : null
+    const anchorCol = anchorEl?.closest("[data-deletions], [data-additions]")
+    if (lastDiffAnchor && lastDiffAnchor.host === host) {
+      chosenSplitCol = lastDiffAnchor.side
+    } else if (anchorCol) {
+      chosenSplitCol = anchorCol.hasAttribute("data-deletions") ? "deletions" : "additions"
+    } else {
+      chosenSplitCol = activeRows[0]!.row.closest("[data-deletions]") ? "deletions" : "additions"
+    }
+    const colSelector = chosenSplitCol === "deletions" ? "[data-deletions]" : "[data-additions]"
+    activeRows = activeRows.filter(({ row }) => !!row.closest(colSelector))
+    if (!activeRows.length) return undefined
+  }
+
+  let text: string
+  let line: number
+  let to: number | undefined
+  let side: "old" | "new"
+
+  if (activeRows.length === 1) {
+    const { row, range: rr } = activeRows[0]!
+    text = rr.toString().replace(/\r\n?/g, "\n").trim()
+    if (!text) return undefined
+    const n = Number(row.getAttribute("data-line"))
+    if (!Number.isInteger(n) || n < 1) return undefined
+    line = n
+    side = isSplit
+      ? (chosenSplitCol === "deletions" ? "old" : "new")
+      : (row.getAttribute("data-line-type") === "change-deletion" ? "old" : "new")
+  } else {
+    const prefixOf = (el: HTMLElement) => {
+      const lt = el.getAttribute("data-line-type")
+      if (lt === "change-addition") return "+"
+      if (lt === "change-deletion") return "-"
+      return " "
+    }
+    const patchLines = activeRows.map(({ row }) => {
+      const raw = (row.textContent ?? "").replace(/\r?\n$/, "")
+      return `${prefixOf(row)}${raw}`
+    })
+    text = patchLines.join("\n").replace(/\n+$/, "")
+    if (!text.trim()) return undefined
+
+    const allDel = activeRows.every(({ row }) => row.getAttribute("data-line-type") === "change-deletion")
+    side = isSplit
+      ? (chosenSplitCol === "deletions" ? "old" : "new")
+      : (allDel ? "old" : "new")
+    const numRows = side === "old"
+      ? activeRows
+      : activeRows.filter(({ row }) => row.getAttribute("data-line-type") !== "change-deletion")
+    const nums = (numRows.length ? numRows : activeRows)
+      .map(({ row }) => Number(row.getAttribute("data-line")))
+      .filter(n => Number.isInteger(n) && n >= 1)
+    if (!nums.length) return undefined
+    line = Math.min(...nums)
+    const last = Math.max(...nums)
+    if (last > line) to = last
+  }
+
+  const change: DraftCiteChange = {
+    view: meta.view,
+    path: meta.path,
+    line,
+    ...(to !== undefined ? { to } : {}),
+    side,
+  }
+  const where = formatChangeWhere(change, meta.questN !== undefined ? { n: meta.questN } : undefined)
+  const source: CiteSource = {
+    quest: meta.quest,
+    project: meta.project,
+    from: "quest",
+    change,
+    where,
+  }
+  const chat = citeChatOf(source)
+  if (!chat) return undefined
+  if (activeChatScope) {
+    if (activeChatScope.archived && activeChatScope.chat === chat) return undefined
+    if (!citeAllowedInChat(activeChatScope.chat, source)) return undefined
+  } else if (!citeAllowedInChat(chat, source)) {
+    return undefined
+  }
+
+  const clientRects: RectBox[] = []
+  for (const { range: rr } of activeRows) {
+    const rects = [...rr.getClientRects()].map(toRectBox).filter(r => r.width > 0 && r.height > 0)
+    if (rects.length) clientRects.push(...rects)
+    else {
+      const br = toRectBox(rr.getBoundingClientRect())
+      if (br.width > 0 && br.height > 0) clientRects.push(br)
+    }
+  }
+  const rect = unionRectBoxes(clientRects)
+  if (!rect) return undefined
+  const endRect = clientRects.at(-1) ?? rect
+
+  return {
+    source,
+    chat: activeChatScope ? activeChatScope.chat : chat,
+    text,
+    rect,
+    endRect,
+    clientRects,
+    sourceEl: host,
+    mode,
+    at: Date.now(),
+  }
+}
+
 /**
  * Reads the current DOM selection, trimming ends that only reach into whitespace of a neighbour.
- * Returns undefined if selection is collapsed, inside a field, outside a `[data-cite]` source,
+ * Checks light-DOM `[data-cite]` sources first, then shadow-rooted diff sources (`[data-cite-diff]`).
+ * Returns undefined if selection is collapsed, inside a field, outside a citable source,
  * or spans across two separate sources.
  */
 export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | undefined {
@@ -466,9 +776,13 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
   }
 
   const sel = window.getSelection?.()
-  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return undefined
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+    return readShadowDiffSelection(mode)
+  }
   const range = sel.getRangeAt(0)
-  if (range.collapsed) return undefined
+  if (range.collapsed) {
+    return readShadowDiffSelection(mode)
+  }
   if (isInField(range.startContainer) || isInField(range.endContainer) || isInField(range.commonAncestorContainer)) {
     return undefined
   }
@@ -505,7 +819,7 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
     }
   }
 
-  if (!textHits.length) return undefined
+  if (!textHits.length) return readShadowDiffSelection(mode)
 
   const firstHit = textHits[0]!
   const lastHit = textHits[textHits.length - 1]!
@@ -515,9 +829,9 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
   while (candidate && !candidate.contains(lastHit.node)) {
     candidate = candidate.parentElement?.closest<HTMLElement>("[data-cite]") ?? null
   }
-  if (!candidate) return undefined
+  if (!candidate) return readShadowDiffSelection(mode)
   for (const hit of textHits) {
-    if (!candidate.contains(hit.node)) return undefined
+    if (!candidate.contains(hit.node)) return readShadowDiffSelection(mode)
   }
 
   const source = readCiteSource(candidate)
@@ -559,9 +873,21 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
 
 // --- Shared reactive selection state ---
 
+export type LineCiteSelection = Omit<ActiveSelection, "mode" | "at"> & {
+  mode?: "mouse" | "touch"
+  onClear?: () => void
+  measureRects?: () => { rect: RectBox; endRect: RectBox; clientRects: RectBox[] } | undefined
+}
+
+type StoredLineSelection = ActiveSelection & {
+  onClear?: () => void
+  measureRects?: () => { rect: RectBox; endRect: RectBox; clientRects: RectBox[] } | undefined
+}
+
 let activeSel: ActiveSelection | undefined
 let lastValidSel: ActiveSelection | undefined
 let pinnedSel: ActiveSelection | undefined
+let externalSel: StoredLineSelection | undefined
 let mouseDragging = false
 let lastTouchAt = 0
 let graceTimer: ReturnType<typeof setTimeout> | undefined
@@ -580,12 +906,54 @@ function clearGrace() {
   graceTimer = undefined
 }
 
-function clearSelectionState() {
+function clearSelectionState(opts?: { notifyExternal?: boolean }) {
   clearGrace()
+  const prevExt = externalSel
+  externalSel = undefined
   activeSel = undefined
   lastValidSel = undefined
   pinnedSel = undefined
+  if (opts?.notifyExternal && prevExt?.onClear) prevExt.onClear()
   emitSel()
+}
+
+/** Publishes a line-number selection from a diff view so the same Cite button/bar handles it. */
+export function setLineCiteSelection(sel: LineCiteSelection | undefined) {
+  if (!sel) {
+    clearLineCiteSelection({ notify: false })
+    return
+  }
+  const chat = activeChatScope ? activeChatScope.chat : sel.chat
+  if (!chat || !citeAllowedInChat(chat, sel.source)) return
+  if (activeChatScope && activeChatScope.archived && activeChatScope.chat === chat) return
+  try { window.getSelection()?.removeAllRanges() } catch {}
+  clearShadowSelections()
+  clearGrace()
+  const stored: StoredLineSelection = {
+    ...sel,
+    chat,
+    mode: sel.mode ?? currentMode(),
+    at: Date.now(),
+  }
+  externalSel = stored
+  lastValidSel = stored
+  pinnedSel = undefined
+  activeSel = stored
+  emitSel()
+}
+
+/** Clears the active line-number selection if one is published. */
+export function clearLineCiteSelection(opts?: { notify?: boolean }) {
+  const prev = externalSel
+  if (!prev) return
+  externalSel = undefined
+  if (opts?.notify && prev.onClear) prev.onClear()
+  if (activeSel === prev) {
+    activeSel = undefined
+    if (lastValidSel === prev) lastValidSel = undefined
+    if (pinnedSel === prev) pinnedSel = undefined
+    emitSel()
+  }
 }
 
 function setActiveSelection(next: ActiveSelection | undefined) {
@@ -614,6 +982,9 @@ export function pinCiteSelection() {
   if (fresh) {
     lastValidSel = fresh
     pinnedSel = fresh
+  } else if (externalSel && externalSel.sourceEl.isConnected) {
+    lastValidSel = externalSel
+    pinnedSel = externalSel
   } else if (lastValidSel && lastValidSel.sourceEl.isConnected) {
     pinnedSel = lastValidSel
   }
@@ -627,17 +998,18 @@ export function citeCurrentSelection(opts?: {
   mode?: "mouse" | "touch"
 }): AddCiteResult {
   const mode = opts?.mode ?? currentMode()
-  const chosen = readValidSelection(mode) ?? pinnedSel ?? lastValidSel
+  const chosen = readValidSelection(mode) ?? (externalSel?.sourceEl.isConnected ? externalSel : undefined) ?? pinnedSel ?? lastValidSel
   if (!chosen || !chosen.sourceEl.isConnected) return { status: "invalid" }
   const chat = opts?.targetChat ?? chosen.chat
   if (!citeAllowedInChat(chat, chosen.source)) {
-    clearSelectionState()
+    clearSelectionState({ notifyExternal: true })
     return { status: "invalid" }
   }
   const openComment = opts?.openComment ?? (chosen.mode !== "touch")
   const res = addCite(chat, { ...chosen.source, text: chosen.text }, { openComment })
   try { window.getSelection()?.removeAllRanges() } catch {}
-  clearSelectionState()
+  clearShadowSelections()
+  clearSelectionState({ notifyExternal: true })
   return res
 }
 
@@ -653,8 +1025,9 @@ export function citeWholeItem(
 }
 
 export function dismissCiteSelection() {
-  clearSelectionState()
+  clearSelectionState({ notifyExternal: true })
   try { window.getSelection()?.removeAllRanges() } catch {}
+  clearShadowSelections()
 }
 
 /** Computes a floating button position near the end of the selection, inside the viewport and never overlapping selected words. */
@@ -759,8 +1132,18 @@ export function CiteLayer() {
       const next = readValidSelection(mode)
       if (next) {
         clearGrace()
+        if (externalSel) {
+          const prev = externalSel
+          externalSel = undefined
+          prev.onClear?.()
+        }
         lastValidSel = next
         setActiveSelection(next)
+        return
+      }
+      if (externalSel && externalSel.sourceEl.isConnected) {
+        lastValidSel = externalSel
+        setActiveSelection(externalSel)
         return
       }
       // Selection collapsed or left citable source.
@@ -788,6 +1171,9 @@ export function CiteLayer() {
           if (again) {
             lastValidSel = again
             setActiveSelection(again)
+          } else if (externalSel && externalSel.sourceEl.isConnected) {
+            lastValidSel = externalSel
+            setActiveSelection(externalSel)
           } else {
             activeSel = undefined
             lastValidSel = undefined
@@ -808,9 +1194,34 @@ export function CiteLayer() {
       if (e.pointerType === "touch") {
         lastTouchAt = Date.now()
       }
+      const path = typeof e.composedPath === "function" ? e.composedPath() : []
+      let hitDiffGutter = false
+      let diffHost: HTMLElement | undefined
+      let diffSide: "deletions" | "additions" | undefined
+      for (let i = 0; i < path.length; i++) {
+        const node = path[i]
+        if (!(node instanceof Element)) continue
+        if (!hitDiffGutter && node.hasAttribute("data-column-number")) hitDiffGutter = true
+        if (!diffSide && (node.hasAttribute("data-deletions") || node.hasAttribute("data-additions"))) {
+          diffSide = node.hasAttribute("data-deletions") ? "deletions" : "additions"
+        }
+        if (!diffHost && node instanceof HTMLElement && node.hasAttribute("data-cite-diff")) {
+          diffHost = node
+          break
+        }
+      }
+      lastDiffAnchor = diffHost && diffSide ? { host: diffHost, side: diffSide } : undefined
+
       if (targetEl?.closest(".cite-float, .hold-btn-cite, .cite-touch-btn")) {
         pinCiteSelection()
         return
+      }
+      if (hitDiffGutter) {
+        // Line-number click/tap/drag is owned by the diff component's onLineSelectionEnd.
+        return
+      }
+      if (externalSel) {
+        clearLineCiteSelection({ notify: true })
       }
       if (e.pointerType === "mouse" && e.button === 0) {
         mouseDragging = true
@@ -844,6 +1255,15 @@ export function CiteLayer() {
 
     const onScrollOrResize = () => {
       if (!activeSel || mouseDragging) return
+      if (externalSel && externalSel.sourceEl.isConnected) {
+        const measured = externalSel.measureRects?.()
+        if (measured) {
+          externalSel = { ...externalSel, ...measured }
+          lastValidSel = externalSel
+          setActiveSelection(externalSel)
+        }
+        return
+      }
       const fresh = readValidSelection(activeSel.mode)
       if (fresh) {
         lastValidSel = fresh
@@ -853,8 +1273,9 @@ export function CiteLayer() {
 
     const onHashChange = () => {
       // Never carry a selection from one chat into another.
-      clearSelectionState()
+      clearSelectionState({ notifyExternal: true })
       try { window.getSelection()?.removeAllRanges() } catch {}
+      clearShadowSelections()
       // Clear the away bar if navigation enters a different workspace.
       if (awayBarState) {
         const raw = (location.hash || "").replace(/^#/, "")
@@ -869,9 +1290,11 @@ export function CiteLayer() {
     const onKeyDown = (e: KeyboardEvent) => {
       const targetEl = e.target instanceof Element ? e.target : null
       const inField = !!targetEl?.closest(EDITABLE_SELECTOR)
+      const path = typeof e.composedPath === "function" ? e.composedPath() : []
+      const onDiffLineNumber = path.some(n => n instanceof Element && n.hasAttribute("data-column-number"))
 
       // With an active selection: Tab focuses floating Cite button, Enter cites, Escape closes.
-      const hasSel = Boolean(activeSel || readValidSelection(currentMode()))
+      const hasSel = Boolean(activeSel || externalSel || readValidSelection(currentMode()))
       if (hasSel && !inField) {
         if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const btn = floatRef.current
@@ -891,7 +1314,7 @@ export function CiteLayer() {
         }
         if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const onFloat = document.activeElement === floatRef.current
-          const onOtherInteractive = !onFloat && !!targetEl?.closest("a, button, summary")
+          const onOtherInteractive = !onFloat && (onDiffLineNumber || !!targetEl?.closest("a, button, summary"))
           if (!onOtherInteractive) {
             e.preventDefault()
             e.stopPropagation()
@@ -904,7 +1327,7 @@ export function CiteLayer() {
 
       // Key Q (without Ctrl/Meta/Alt, not in a field) cites the active selection.
       if ((e.key === "q" || e.key === "Q") && !e.ctrlKey && !e.metaKey && !e.altKey && !inField) {
-        const fresh = readValidSelection(currentMode()) ?? activeSel
+        const fresh = readValidSelection(currentMode()) ?? (externalSel?.sourceEl.isConnected ? externalSel : undefined) ?? activeSel
         if (fresh) {
           e.preventDefault()
           e.stopPropagation()
@@ -959,7 +1382,7 @@ export function CiteLayer() {
     if (!bar) return
     const barRect = bar.getBoundingClientRect()
     if (sel.rect.bottom <= barRect.top - 4) return
-    const scroller = sel.sourceEl.closest<HTMLElement>(".gq-scroll, .scroller, main")
+    const scroller = sel.sourceEl.closest<HTMLElement>(".gq-scroll, .ag-scroll, .scroller, main")
     if (scroller) scroller.scrollTop += Math.ceil(sel.rect.bottom - barRect.top + 16)
   }, [showStandaloneTouch, sel?.sourceEl, sel?.rect.bottom])
 
@@ -1170,18 +1593,34 @@ export function openCite(
       !!target.task || !!target.agent || !!target.change ||
       (!!target.part && target.part !== "plan" && target.part !== "built")
     )
-    if (target.message) {
+    if (target.turn !== undefined) {
+      if (target.project) dest = godTurnHref(target.project, target.turn).slice(1)
+    } else if (target.message) {
       if (target.project) dest = `w/${target.project}/chat/${target.message}`
     } else if (target.quest) {
-      const questSub = target.task
-        ? `/task/${encodeURIComponent(target.task)}`
-        : target.part
-          ? `/${encodeURIComponent(target.part)}`
-          : ""
-      if (isQuestPageTarget || (!!target.project && activeChatScope?.chat === target.project)) {
-        dest = target.project ? `w/${target.project}/quest/${target.quest}${questSub}` : undefined
-      } else if (target.project) {
-        dest = `w/${target.project}/chat`
+      if (target.agent) {
+        if (target.project) dest = agentHref({ at: "w", id: target.project }, target.quest, target.agent).slice(1)
+      } else if (target.change) {
+        if (target.project) {
+          dest = changesHref(
+            { at: "w", id: target.project },
+            target.quest,
+            target.change.view || "quest",
+            target.change.path,
+            target.change.line,
+          ).slice(1)
+        }
+      } else {
+        const questSub = target.task
+          ? `/task/${encodeURIComponent(target.task)}`
+          : target.part
+            ? `/${encodeURIComponent(target.part)}`
+            : ""
+        if (isQuestPageTarget || (!!target.project && activeChatScope?.chat === target.project)) {
+          dest = target.project ? `w/${target.project}/quest/${target.quest}${questSub}` : undefined
+        } else if (target.project) {
+          dest = `w/${target.project}/chat`
+        }
       }
     }
     if (!dest) {

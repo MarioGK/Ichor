@@ -1790,6 +1790,8 @@ export function QuestPageView({
     return registerCiteHandler(req => {
       const c = req.cite
       if (c.quest !== effectiveQuestId) return false
+      if (c.agent) return false
+      if (c.change && qRef.current && inner) return false
 
       citeClaimedRef.current = true
       const curQ = qRef.current
@@ -2722,6 +2724,9 @@ export function QuestPageView({
               <section className="qp-changes-tab" aria-label="Changes">
                 <LazyChangesView
                   questId={q.id}
+                  projectId={project?.id}
+                  questN={q.n}
+                  citeDisabled={citeDisabled}
                   view={changesParsed.view}
                   path={changesParsed.path}
                   line={changesParsed.line}

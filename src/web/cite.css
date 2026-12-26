@@ -811,6 +811,20 @@
   padding-bottom: 124px;
 }
 
-.app:has(.cite-touch-bar, .cite-away-bar) .gq-scroll {
+.app:has(.cite-touch-bar, .cite-away-bar) .gq-scroll,
+.app:has(.cite-touch-bar, .cite-away-bar) .ag-scroll,
+.app:has(.cite-touch-bar, .cite-away-bar) .chg {
   padding-bottom: 210px;
+}
+
+.ag-stream [data-cite-lit],
+.ag-msg[data-flash],
+.ag-told[data-flash] {
+  outline: 1px solid color-mix(in srgb, var(--blood) 75%, transparent);
+  outline-offset: 4px;
+  border-radius: 3px;
+}
+
+.chg-part[data-cite-lit] {
+  box-shadow: inset 3px 0 0 var(--blood);
 }

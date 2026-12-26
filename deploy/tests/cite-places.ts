@@ -1,20 +1,23 @@
 /**
  * Browser & SSR tests for citing passages from Quest Pages, Angel Findings, Proofs, Tasks,
- * multi-page drafts, and Room Quest Pages (Quest 37 Task 3).
- *
- * Note: agent pages, God turns, and changed lines are not wired as cite sources yet,
- * so this suite covers quest pages, findings, proofs, tasks, multi-page drafts, and shared-God quest pages.
+ * Agent Pages, God's Turns, Changed Lines (shadow-rooted @pierre/diffs), multi-page drafts,
+ * and Shared-God Quest Pages (Quest 37 Task 3).
  *
  * Runs independent places side by side, each with its own browser page and throwaway Ichor server.
  * Pass `--shots DIR` to write desktop & phone (dark & light OS preference) screenshots of the bar,
  * composer chips, and lit target places.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import type { StoredTranscript } from "../../src/agents.ts"
 import { formatCites } from "../../src/cite.ts"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Message, Quest, Task } from "../../src/types.ts"
+import { AgentView } from "../../src/web/agent.tsx"
+import { ChangesView, extractPatchLines } from "../../src/web/changes.tsx"
 import { GONE_OR_CHANGED_LINE, questCiteAttr } from "../../src/web/cite.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { JudgeRounds } from "../../src/web/quest.tsx"
@@ -126,6 +129,88 @@ const shotsDir = parseShotsDir()
   // 1c. Archived/disabled guard in questCiteAttr itself
   need(Boolean(questCiteAttr(ssrQuest, { part: "plan" })["data-cite"]), "questCiteAttr allows plan summary")
   eq(Object.keys(questCiteAttr(ssrQuest, { part: "asked", disabled: true })).length, 0, "questCiteAttr blocks disabled/archived quest")
+
+  // 1d. AgentView (quest agent & God's turn) + ChangesView SSR data-cite / data-cite-diff + extractPatchLines
+  const agHtml = renderToStaticMarkup(createElement(AgentView, {
+    project: sampleProject,
+    questId: ssrQuest.id,
+    questN: ssrQuest.n,
+    questTitle: ssrQuest.title,
+    data: {
+      agent: { thread: "thr-ssr-1", role: "builder", n: 1, server: "local", model: "claude/opus", started: NOW - 10_000, ended: NOW - 5_000, state: "done" },
+      messages: [
+        { i: 0, turn: 1, who: "told", text: "SSR agent prompt" },
+        { i: 1, turn: 1, who: "owner", text: "SSR owner note" },
+        { i: 2, turn: 1, who: "agent", text: "SSR agent answer", result: { done: true, result: "SSR result line" } },
+      ],
+      first: 0,
+      total: 3,
+      mark: "m1",
+    },
+    now: NOW,
+  }))
+  need(agHtml.includes("data-cite=") && agHtml.includes("thr-ssr-1"), "AgentView SSR must emit data-cite with agent thread")
+  const agDisabledHtml = renderToStaticMarkup(createElement(AgentView, {
+    project: sampleProject,
+    questId: ssrQuest.id,
+    citeDisabled: true,
+    data: {
+      agent: { thread: "thr-ssr-1", role: "builder", n: 1, server: "local", model: "claude/opus", started: NOW - 10_000, ended: NOW - 5_000, state: "done" },
+      messages: [{ i: 0, turn: 1, who: "agent", text: "Archived agent answer" }],
+      first: 0,
+      total: 1,
+      mark: "m1",
+    },
+    now: NOW,
+  }))
+  need(!agDisabledHtml.includes("data-cite="), "Archived AgentView must emit zero data-cite")
+
+  const godHtml = renderToStaticMarkup(createElement(AgentView, {
+    project: sampleProject,
+    data: {
+      agent: { role: "god", thread: "thr-god-ssr", server: "local", model: "claude/opus", started: NOW - 20_000, ended: NOW - 15_000, state: "done" },
+      messages: [{ i: 0, turn: 1, who: "agent", text: "SSR God turn text", result: { reply: "SSR God reply" } }],
+      first: 0,
+      total: 1,
+      mark: "m2",
+    },
+    now: NOW,
+  }))
+  need(godHtml.includes("data-cite=") && godHtml.includes(`&quot;turn&quot;:${NOW - 20_000}`), "God turn AgentView SSR must emit data-cite with turn")
+
+  const samplePatch = [
+    "--- a/src/demo.ts",
+    "+++ b/src/demo.ts",
+    "@@ -1,3 +1,3 @@",
+    " export const a = 1",
+    "-export const b = 2",
+    "+export const b = 20",
+    " export const c = 3",
+  ].join("\n")
+  eq(extractPatchLines(samplePatch, 2, 2, "additions").text, "export const b = 20", "extractPatchLines single addition line")
+  eq(extractPatchLines(samplePatch, 2, 2, "deletions").text, "export const b = 2", "extractPatchLines single deletion line")
+  eq(extractPatchLines(samplePatch, 1, 3, "additions").text, " export const a = 1\n+export const b = 20\n export const c = 3", "extractPatchLines multi-line with prefixes")
+
+  const chgHtml = renderToStaticMarkup(createElement(ChangesView, {
+    questId: ssrQuest.id,
+    projectId: sampleProject.id,
+    questN: ssrQuest.n,
+    view: "quest",
+    onPlace: () => {},
+    initial: {
+      summary: {
+        view: "quest",
+        title: "Whole quest",
+        mark: "m-chg",
+        files: [{ path: "src/demo.ts", state: "changed", added: 1, removed: 1, kind: "text" }],
+        total: 1,
+        added: 1,
+        removed: 1,
+      },
+      patches: { "src/demo.ts": { path: "src/demo.ts", patch: samplePatch, whole: false } },
+    },
+  }))
+  need(chgHtml.includes("data-cite-diff=") && chgHtml.includes("src/demo.ts"), "ChangesView SSR must emit data-cite-diff")
 }
 
 // ==========================================================================
@@ -945,6 +1030,543 @@ try {
         proofSummaryLines.push("scene 4 (two pages in one message + shared-God quest page cites): PASS")
       } finally {
         await Promise.all([ownerPage.close(), guestPage.close(), ichor.close()])
+      }
+    })(),
+
+    // =========================================================================
+    // SCENE 5: AGENT'S WORK (incl. long multi-part jump-back) & GOD'S TURN
+    // =========================================================================
+    (async () => {
+      const godTurnAt = ago(25)
+      const qAg: Quest = {
+        id: "q-ag-1",
+        n: 31,
+        project: "lantern",
+        title: "Metrics badge builder",
+        goal: "Render live metrics badge.",
+        state: "working",
+        round: 1,
+        at: ago(30),
+        agents: [
+          {
+            thread: "thr-ag-1",
+            role: "builder",
+            n: 1,
+            server: "local",
+            model: "claude/opus",
+            started: ago(28),
+            ended: ago(26),
+            state: "done",
+            transcript: "tr-ag-1",
+            size: 20_000,
+          },
+        ],
+      }
+      const tAg: Task = {
+        id: "t-ag-1",
+        quest: qAg.id,
+        n: 1,
+        title: "Build metrics badge",
+        brief: "Add the metrics badge component.",
+        after: [],
+        state: "done",
+        tries: 1,
+      }
+      const docs = baseDocs().map(d =>
+        d.kind === "project" && d.doc.id === "lantern"
+          ? {
+              kind: "project",
+              doc: {
+                ...d.doc,
+                godTurns: [
+                  {
+                    started: godTurnAt,
+                    ended: godTurnAt + 8_000,
+                    thread: "thr-god-turn-1",
+                    server: "local",
+                    model: "claude/opus",
+                    state: "done",
+                    transcript: "tr-god-1",
+                    size: 400,
+                  },
+                ],
+              },
+            }
+          : d,
+      )
+      const ichor = await startIchor({
+        docs: [
+          ...docs,
+          { kind: "quest", doc: qAg },
+          { kind: "task", doc: tAg },
+        ],
+      })
+      mkdirSync(join(ichor.homeDir, "transcripts"), { recursive: true })
+      const longPartBody = `${"Checking narrow layout line.\n".repeat(720)}\nTAIL_PART_MARKER_912_IN_PART_TWO verified cleanly.\n`
+      const agTranscript: StoredTranscript = {
+        v: 1,
+        messages: [
+          { turn: 1, who: "told", text: "Implement the metrics badge cleanly." },
+          { turn: 1, who: "agent", text: longPartBody },
+          {
+            turn: 2,
+            who: "agent",
+            text: "Verified badge alignment AGENT_SAID_901 across viewports.",
+            result: { done: true, result: "AGENT_RESULT_902 ready for check." },
+          },
+        ],
+        size: longPartBody.length + 300,
+      }
+      const godTranscript: StoredTranscript = {
+        v: 1,
+        messages: [
+          { turn: 1, who: "told", text: "Owner asked for a metrics badge." },
+          {
+            turn: 1,
+            who: "agent",
+            text: "Reviewed workspace notes GOD_TURN_903 before posting.",
+            result: { reply: "GOD_REPLY_904 posted quest 31." },
+          },
+        ],
+        size: 320,
+      }
+      writeFileSync(join(ichor.homeDir, "transcripts", "tr-ag-1"), Bun.gzipSync(Buffer.from(JSON.stringify(agTranscript), "utf8")))
+      writeFileSync(join(ichor.homeDir, "transcripts", "tr-god-1"), Bun.gzipSync(Buffer.from(JSON.stringify(godTranscript), "utf8")))
+
+      const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
+      try {
+        // 5a. Agent page: mouse drag on message + keyboard Q on AgentResult + load part 2 & cite long tail
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-ag-1/agent/thr-ag-1", `.ag-said`, "s5 agent page")
+        await assertNoOverflow(page, "s5 agent desktop 1440px")
+
+        await mouseDragSubstring(page, ".ag-said", "AGENT_SAID_901")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 mouse float on agent message")
+        await clickVisible(page, ".cite-float", "s5 click Cite on agent message")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s5 away bar count 1")
+        await page.type("Double check mobile alignment.")
+        await page.key("Enter")
+
+        await selectSubstring(page, ".ag-result", "AGENT_RESULT_902")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 keyboard float on agent result")
+        await page.key("q")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "2"`, "s5 away bar count 2")
+        await page.type("Good summary.")
+        await page.key("Enter")
+
+        // Load part 2 of message 1 and cite TAIL_PART_MARKER_912_IN_PART_TWO
+        await clickVisible(page, ".ag-more-part", "s5 load part 2")
+        await page.waitFor(`document.body.innerText.includes("TAIL_PART_MARKER_912_IN_PART_TWO")`, "s5 part 2 loaded")
+        await selectSubstring(page, '[data-msg="1"] .ag-said', "TAIL_PART_MARKER_912_IN_PART_TWO")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 float on part 2 text")
+        await page.key("q")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "3"`, "s5 away bar count 3")
+
+        // 5b. God's turn page: mouse + keyboard
+        await page.eval(`location.hash = ${JSON.stringify(`#w/lantern/god/${godTurnAt}`)}`)
+        await page.waitFor(`document.body.innerText.includes("GOD_TURN_903")`, "s5 god turn loaded")
+        await assertNoOverflow(page, "s5 god turn desktop 1440px")
+        await mouseDragSubstring(page, ".ag-said", "GOD_TURN_903")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 mouse float on god turn")
+        await clickVisible(page, ".cite-float", "s5 click Cite on god turn")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "4"`, "s5 away bar count 4")
+        await page.type("Why did you pick quest 31?")
+        await page.key("Enter")
+
+        // Send all 4 cites to the God
+        await clickVisible(page, ".cite-away-go", "s5 Write to the God")
+        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 4`, "s5 4 chips in chat")
+        await page.type("Review these agent and God turn passages.")
+        await page.key("Enter")
+        await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these agent and God turn passages."))`, "s5 sent message")
+
+        const msgId = await page.eval<string>(`(() => {
+          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review these agent and God turn passages."));
+          return item?.getAttribute("data-msg") || "";
+        })()`)
+        const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
+        eq(stored.cites?.length, 4, "s5 stored 4 cites")
+        eq(stored.cites![0]!.agent, "thr-ag-1", "s5 cite 0 agent thread")
+        eq(stored.cites![0]!.text, "AGENT_SAID_901", "s5 cite 0 text")
+        eq(stored.cites![0]!.note, "Double check mobile alignment.", "s5 cite 0 note")
+        eq(stored.cites![1]!.agent, "thr-ag-1", "s5 cite 1 agent result thread")
+        eq(stored.cites![1]!.text, "AGENT_RESULT_902", "s5 cite 1 text")
+        eq(stored.cites![2]!.text, "TAIL_PART_MARKER_912_IN_PART_TWO", "s5 cite 2 part 2 marker")
+        eq(stored.cites![3]!.turn, godTurnAt, "s5 cite 3 god turn timestamp")
+        eq(stored.cites![3]!.text, "GOD_TURN_903", "s5 cite 3 text")
+        eq(stored.cites![3]!.note, "Why did you pick quest 31?", "s5 cite 3 note")
+
+        // 5c. Way back to long multi-part agent message: auto-loads part 2 and lights it up!
+        await page.eval(`(() => {
+          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
+          item.querySelectorAll(".cite-card-main")[2].click();
+        })()`)
+        await page.waitFor(`location.hash === "#w/lantern/quest/q-ag-1/agent/thr-ag-1"`, "s5 jumped to agent page")
+        await page.waitFor(`document.body.innerText.includes("TAIL_PART_MARKER_912_IN_PART_TWO") && (Boolean(document.querySelector('[data-cite-lit], [data-flash]')) || Boolean(window.CSS?.highlights?.get("ichor-cite")?.size))`, "s5 auto-loaded part 2 and lit passage", 10_000)
+
+        // 5d. Way back to God's turn: lights up passage
+        await page.eval(`location.hash = "#w/lantern/chat"`)
+        await page.waitFor(`document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]')`, "s5 back in chat")
+        await page.eval(`(() => {
+          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
+          item.querySelectorAll(".cite-card-main")[3].click();
+        })()`)
+        await page.waitFor(`location.hash === ${JSON.stringify(`#w/lantern/god/${godTurnAt}`)}`, "s5 jumped to god turn")
+        await page.waitFor(`Boolean(document.querySelector('[data-cite-lit], [data-flash]')) || Boolean(window.CSS?.highlights?.get("ichor-cite")?.size)`, "s5 god turn passage lit")
+
+        // 5e. Phone (390px touch) on agent page & God's turn
+        await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+        await page.eval(`location.hash = "#w/lantern/quest/q-ag-1/agent/thr-ag-1"`)
+        await page.waitFor(`document.querySelector('[data-msg="2"] .ag-said')`, "s5 phone agent loaded")
+        const tp = await page.eval<{ x: number; y: number }>(`(() => {
+          const el = document.querySelector('[data-msg="2"] .ag-said');
+          el.scrollIntoView({ block: "center" });
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.left + 20), y: Math.round(r.top + 12) };
+        })()`)
+        await page.touchStart(tp.x, tp.y)
+        await selectSubstring(page, '[data-msg="2"] .ag-said', "AGENT_SAID_901")
+        await page.touchEnd()
+        await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s5 phone touch bar on agent")
+        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "s5 phone tap Cite on agent")
+        await page.waitFor(`Boolean(document.querySelector(".cite-away-bar"))`, "s5 phone away bar on agent")
+        await checkAwayBarPhoneGeometry(page, "s5 phone agent bar")
+
+        // 5f. Gone agent (no kept transcript / deleted quest) still shows kept passage with gone line
+        await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+        rmSync(join(ichor.homeDir, "transcripts", "tr-ag-1"), { force: true })
+        rmSync(join(ichor.homeDir, "transcripts", "tr-god-1"), { force: true })
+        deleteSeedDoc(ichor.homeDir, "quest", qAg.id)
+        await ichor.restart()
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]`, "s5 chat after delete")
+        await page.eval(`(() => {
+          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
+          item.querySelectorAll(".cite-card-main")[0].click();
+        })()`)
+        await page.waitFor(`Boolean(document.querySelector(".cite-gone-banner"))`, "s5 gone agent banner")
+        const agGoneText = await page.eval<string>(`document.querySelector(".cite-gone-banner")?.textContent || ""`)
+        need(agGoneText.includes(GONE_OR_CHANGED_LINE) && agGoneText.includes("AGENT_SAID_901"), `s5 gone agent banner missing passage: ${agGoneText}`)
+
+        await assertNoPageErrors(page, "scene 5 agent & god turn")
+        proofSummaryLines.push("scene 5 (agent page + long part auto-load + God's turn + mouse/keyboard/touch + gone): PASS")
+      } finally {
+        await Promise.all([page.close(), ichor.close()])
+      }
+    })(),
+
+    // =========================================================================
+    // SCENE 6: LINES OF A CHANGE (local bare Git repo, shadow-root selection,
+    //          single/multi-line, split starting side, line-number mouse/kbd/touch,
+    //          way back lit lines, changed/gone line banner, shots)
+    // =========================================================================
+    (async () => {
+      const tmpGit = mkdtempSync(join(tmpdir(), "ichor-cite-changes-"))
+      const gitSh = (cwd: string, args: string[]) => {
+        const r = Bun.spawnSync(["git", ...args], {
+          cwd,
+          env: {
+            PATH: process.env.PATH!,
+            HOME: tmpGit,
+            GIT_AUTHOR_NAME: "Builder",
+            GIT_AUTHOR_EMAIL: "builder@example.test",
+            GIT_COMMITTER_NAME: "Builder",
+            GIT_COMMITTER_EMAIL: "builder@example.test",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        if (r.exitCode !== 0) {
+          throw new Error(`git ${args.join(" ")} failed: ${r.stderr.toString() || r.stdout.toString()}`)
+        }
+        return r.stdout.toString().trim()
+      }
+
+      const bare = join(tmpGit, "bare.git")
+      const work = join(tmpGit, "work")
+      mkdirSync(bare, { recursive: true })
+      mkdirSync(join(work, "src"), { recursive: true })
+      gitSh(bare, ["init", "--bare", "-b", "main"])
+      gitSh(work, ["init", "-b", "main"])
+      gitSh(work, ["remote", "add", "origin", bare])
+
+      const baseCalc = [
+        "export const header = 'calc'",
+        "export const version = 1",
+        "export const enabled = true",
+        "export const rate = 10 // ALPHA_OLD_4",
+        "export const unit = 'ms' // ALPHA_OLD_5",
+        "export const cap = 50 // ALPHA_OLD_6",
+        "export const footer = 'end'",
+      ].join("\n") + "\n"
+      writeFileSync(join(work, "src/calc.ts"), baseCalc)
+      gitSh(work, ["add", "."])
+      gitSh(work, ["commit", "-m", "Base main commit"])
+      const M0 = gitSh(work, ["rev-parse", "HEAD"])
+      gitSh(work, ["push", "-u", "origin", "main"])
+
+      gitSh(work, ["checkout", "-b", "ichor/q15"])
+      const nextCalc = [
+        "export const header = 'calc'",
+        "export const version = 1",
+        "export const enabled = true",
+        "export const rate = 24 // BETA_NEW_4",
+        "export const unit = 'px' // GAMMA_NEW_5",
+        "export const cap = 96 // DELTA_NEW_6",
+        "export const footer = 'end'",
+      ].join("\n") + "\n"
+      writeFileSync(join(work, "src/calc.ts"), nextCalc)
+      writeFileSync(join(work, ".env"), "SECRET_KEY=never_show_123456\n")
+      gitSh(work, ["add", "."])
+      gitSh(work, ["commit", "-m", "Update calc constants"])
+      const Q1 = gitSh(work, ["rev-parse", "HEAD"])
+      gitSh(work, ["push", "-u", "origin", "ichor/q15"])
+
+      const qChg: Quest = {
+        id: "q-chg-1",
+        n: 37,
+        project: "lantern",
+        title: "Adjust calc constants",
+        goal: "Update rate, unit, and cap in src/calc.ts.",
+        state: "working",
+        round: 1,
+        at: ago(20),
+        base: M0,
+        tip: Q1,
+        commit: Q1,
+      }
+      const docs = baseDocs().map(d =>
+        d.kind === "project" && d.doc.id === "lantern"
+          ? { kind: "project", doc: { ...d.doc, url: bare } }
+          : d,
+      )
+      const ichor = await startIchor({
+        docs: [...docs, { kind: "quest", doc: qChg }],
+      })
+      const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
+
+      const waitShadowLines = () => page.waitFor(`(() => {
+        const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
+        const sr = part?.querySelector("diffs-container")?.shadowRoot;
+        return Boolean(sr && sr.querySelectorAll("[data-line]").length >= 4);
+      })()`, "s6 diff shadow lines rendered", 12_000)
+
+      const dragInShadow = async (startSub: string, endSub: string, startCol?: string, endCol?: string) => {
+        const pts = await page.eval<{ sx: number; sy: number; ex: number; ey: number } | null>(`(() => {
+          const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
+          const sr = part?.querySelector("diffs-container")?.shadowRoot;
+          if (!sr) return null;
+          const findBox = (sub, colSel, doScroll) => {
+            const root = colSel ? sr.querySelector(colSel) : sr;
+            if (!root) return null;
+            const rows = [...root.querySelectorAll("[data-line]")];
+            for (const row of rows) {
+              const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+              let text = "";
+              const nodes = [];
+              let n;
+              while ((n = walker.nextNode())) {
+                nodes.push([n, text.length, text.length + n.data.length]);
+                text += n.data;
+              }
+              const idx = text.indexOf(sub);
+              if (idx < 0) continue;
+              const end = idx + sub.length;
+              const a = nodes.find(([, s, e]) => idx >= s && idx < e);
+              const b = nodes.find(([, s, e]) => end > s && end <= e);
+              if (!a || !b) continue;
+              if (doScroll) row.scrollIntoView({ block: "center" });
+              const r = document.createRange();
+              r.setStart(a[0], idx - a[1]);
+              r.setEnd(b[0], end - b[1]);
+              const rect = r.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) return rect;
+            }
+            return null;
+          };
+          const a = findBox(${JSON.stringify(startSub)}, ${JSON.stringify(startCol ?? null)}, true);
+          const b = findBox(${JSON.stringify(endSub)}, ${JSON.stringify(endCol ?? null)}, false);
+          if (!a || !b) return null;
+          return {
+            sx: Math.round(a.left + 2),
+            sy: Math.round(a.top + a.height / 2),
+            ex: Math.round(b.right - 1),
+            ey: Math.round(b.top + b.height / 2),
+          };
+        })()`)
+        need(pts, `Could not locate shadow text "${startSub}".."${endSub}"`)
+        await Bun.sleep(40)
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.sx, y: pts.sy })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: pts.sx, y: pts.sy, button: "left", buttons: 1, clickCount: 1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round((pts.sx + pts.ex) / 2), y: Math.round((pts.sy + pts.ey) / 2), button: "left", buttons: 1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.ex, y: pts.ey, button: "left", buttons: 1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: pts.ex, y: pts.ey, button: "left", buttons: 0, clickCount: 1 })
+      }
+
+      try {
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-chg-1/changes/quest", `[data-file-card="src/calc.ts"]`, "s6 changes view")
+        await waitShadowLines()
+        await assertNoOverflow(page, "s6 changes desktop 1440px")
+
+        // 6a. Single-line mouse selection inside shadow root (split mode additions column)
+        await dragInShadow("BETA_NEW_4", "BETA_NEW_4", "[data-additions]", "[data-additions]")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 float on single shadow line")
+        await clickVisible(page, ".cite-float", "s6 cite single shadow line")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s6 away bar count 1")
+        await page.type("Check rate value.")
+        await page.key("Enter")
+
+        // 6b. Split view starting-side rule: start in [data-deletions] (ALPHA_OLD_4), drag across into [data-additions] -> ONLY old side counts!
+        await dragInShadow("ALPHA_OLD_4", "BETA_NEW_4", "[data-deletions]", "[data-additions]")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 float on split deletions drag")
+        await page.key("q")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "2"`, "s6 away bar count 2")
+
+        // 6c. Switch to Unified and select multiple lines (lines 4..6) -> gives whole patch lines with + and without line numbers!
+        await page.eval(`(() => {
+          const btn = [...document.querySelectorAll('.chg-seg button')].find(b => b.textContent.trim() === "Unified");
+          btn?.click();
+        })()`)
+        await waitShadowLines()
+        await dragInShadow("BETA_NEW_4", "DELTA_NEW_6")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 float on multi-line shadow selection")
+        await page.key("q")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "3"`, "s6 away bar count 3")
+        await page.type("Keep all three constants grouped.")
+        await page.key("Enter")
+
+        // 6d. Keyboard line-number selection: wait for roving tabindex, focus line number 4, Enter -> ArrowDown -> Enter -> Q
+        await page.waitFor(`(() => {
+          const sr = document.querySelector('[data-file-card="src/calc.ts"] .chg-part diffs-container')?.shadowRoot;
+          return Boolean(sr?.querySelector('[data-column-number="4"][tabindex]'));
+        })()`, "s6 kbd line numbers focusable")
+        await page.eval(`(() => {
+          const sr = document.querySelector('[data-file-card="src/calc.ts"] .chg-part diffs-container').shadowRoot;
+          const num = sr.querySelector('[data-column-number="4"][data-line-type="change-addition"]') || sr.querySelector('[data-column-number="4"]');
+          num.focus();
+        })()`)
+        await page.key("Enter")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 kbd line 4 float")
+        await page.key("ArrowDown")
+        await page.key("Enter")
+        await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 kbd line 4..5 range float")
+        await page.key("q")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "4"`, "s6 away bar count 4 from kbd line range")
+
+        // 6e. Phone (390px touch): tap line number 5, tap line number 6 -> range in touch bar -> Cite -> away bar!
+        await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+        await waitShadowLines()
+        const tapLineNumber = async (n: number) => {
+          const pt = await page.eval<{ x: number; y: number } | null>(`(() => {
+            const sr = document.querySelector('[data-file-card="src/calc.ts"] .chg-part diffs-container').shadowRoot;
+            const el = sr.querySelector('[data-column-number="${n}"][data-line-type="change-addition"]') || sr.querySelector('[data-column-number="${n}"]');
+            if (!el) return null;
+            el.scrollIntoView({ block: "center" });
+            const r = el.getBoundingClientRect();
+            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+          })()`)
+          need(pt, `Could not find line number ${n} on phone`)
+          await page.touchTap(pt.x, pt.y)
+        }
+        await tapLineNumber(5)
+        await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s6 phone touch bar on line 5")
+        await tapLineNumber(6)
+        await page.waitFor(`document.querySelector(".cite-touch-head")?.textContent?.includes("lines 5 to 6")`, "s6 phone touch bar extended to lines 5 to 6")
+        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "s6 phone tap Cite on lines 5 to 6")
+        await page.waitFor(`Boolean(document.querySelector(".cite-away-bar")) && document.querySelector(".cite-away-count")?.textContent?.trim() === "5"`, "s6 phone away bar after line range count 5")
+        await checkAwayBarPhoneGeometry(page, "s6 phone diff away bar")
+        if (shotsDir) {
+          await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+          await page.screenshot(join(shotsDir, "cite-places-diff-bar-phone-dark.png"))
+          await page.setViewport({ width: 390, height: 844, mobile: true, theme: "light" })
+          await page.screenshot(join(shotsDir, "cite-places-diff-bar-phone-light.png"))
+        }
+
+        // Go to chat and send all cited diff passages
+        await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+        await clickVisible(page, ".cite-away-go", "s6 Write to the God")
+        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 5`, "s6 5 diff chips in chat")
+        await page.type("Review these changed lines.")
+        await page.key("Enter")
+        await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these changed lines."))`, "s6 diff message sent")
+
+        const diffMsgId = await page.eval<string>(`(() => {
+          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review these changed lines."));
+          return item?.getAttribute("data-msg") || "";
+        })()`)
+        const diffStored = await fetchStoredMessage(ichor.url, ichor.key, diffMsgId)
+        eq(diffStored.cites?.length, 5, "s6 stored 5 diff cites")
+
+        // Verify single-line cite
+        eq(diffStored.cites![0]!.text, "BETA_NEW_4", "s6 cite 0 single-line words")
+        eq(diffStored.cites![0]!.change?.path, "src/calc.ts", "s6 cite 0 path")
+        eq(diffStored.cites![0]!.change?.view, "quest", "s6 cite 0 view")
+        eq(diffStored.cites![0]!.change?.line, 4, "s6 cite 0 line")
+        eq(diffStored.cites![0]!.change?.side, "new", "s6 cite 0 side")
+        eq(diffStored.cites![0]!.change?.commit, Q1, "s6 cite 0 server commit")
+        eq(diffStored.cites![0]!.note, "Check rate value.", "s6 cite 0 comment")
+
+        // Verify split starting-side cite (only old side!)
+        eq(diffStored.cites![1]!.change?.side, "old", "s6 cite 1 split old side")
+        need(diffStored.cites![1]!.text.includes("ALPHA_OLD_4") && !diffStored.cites![1]!.text.includes("BETA_NEW_4"),
+          `s6 split cite leaked other side: ${diffStored.cites![1]!.text}`)
+
+        // Verify multi-line cite has + prefixes and no line numbers
+        eq(diffStored.cites![2]!.change?.line, 4, "s6 cite 2 multi-line start")
+        eq(diffStored.cites![2]!.change?.to, 6, "s6 cite 2 multi-line end")
+        need(diffStored.cites![2]!.text.includes("+export const rate = 24 // BETA_NEW_4") && diffStored.cites![2]!.text.includes("+export const cap = 96 // DELTA_NEW_6"),
+          `s6 multi-line patch text wrong:\n${diffStored.cites![2]!.text}`)
+        need(!/^\d+\s/m.test(diffStored.cites![2]!.text), `s6 multi-line text included line numbers:\n${diffStored.cites![2]!.text}`)
+
+        // Verify keyboard line-number range (lines 4..5) and phone touch line-number range (lines 5..6)
+        eq(diffStored.cites![3]!.change?.line, 4, "s6 cite 3 kbd line start")
+        eq(diffStored.cites![3]!.change?.to, 5, "s6 cite 3 kbd line end")
+        eq(diffStored.cites![4]!.change?.line, 5, "s6 cite 4 touch line start")
+        eq(diffStored.cites![4]!.change?.to, 6, "s6 cite 4 touch line end")
+        eq(diffStored.cites![4]!.change?.commit, Q1, "s6 cite 4 touch commit")
+
+        // Verify what the God really gets for file + line + commit
+        const diffGodText = formatCites(diffStored.cites!)
+        need(diffGodText.includes(`src/calc.ts, lines 4 to 6, changes of quest 37 (commit ${Q1}):`) && diffGodText.includes("Person's comment: Keep all three constants grouped."),
+          `s6 God formatted text missing file/line/commit:\n${diffGodText}`)
+
+        // 6f. Way back lights up the marked lines in the diff!
+        await page.eval(`(() => {
+          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
+          item.querySelectorAll(".cite-card-main")[2].click();
+        })()`)
+        await page.waitFor(`location.hash.includes("/quest/q-chg-1/changes/quest/src/calc.ts")`, "s6 jumped to changes file")
+        await page.waitFor(`(() => {
+          const litPart = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-lit="true"]');
+          const sr = litPart?.querySelector("diffs-container")?.shadowRoot;
+          return Boolean(litPart && sr && sr.querySelectorAll("[data-selected-line]").length > 0);
+        })()`, "s6 diff lines marked and lit", 12_000)
+        if (shotsDir) {
+          await page.screenshot(join(shotsDir, "cite-places-diff-lit-desktop-dark.png"))
+        }
+
+        // 6g. Changed line -> jump back shows kept passage with plain gone/changed line!
+        const rewrittenCalc = nextCalc.replace("export const rate = 24 // BETA_NEW_4", "export const rate = 999 // COMPLETELY_REWRITTEN_4")
+        writeFileSync(join(work, "src/calc.ts"), rewrittenCalc)
+        gitSh(work, ["add", "src/calc.ts"])
+        gitSh(work, ["commit", "-m", "Rewrite rate line"])
+        const Q2 = gitSh(work, ["rev-parse", "HEAD"])
+        gitSh(work, ["push", "-u", "origin", "ichor/q15"])
+        replaceSeedDoc(ichor.homeDir, "quest", { ...qChg, tip: Q2, commit: Q2 })
+        await ichor.restart()
+
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]`, "s6 chat after line rewrite")
+        await page.eval(`(() => {
+          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
+          item.querySelectorAll(".cite-card-main")[0].click();
+        })()`)
+        await page.waitFor(`Boolean(document.querySelector(".cite-gone-banner"))`, "s6 changed line gone banner", 12_000)
+        const chgGoneText = await page.eval<string>(`document.querySelector(".cite-gone-banner")?.textContent || ""`)
+        need(chgGoneText.includes(GONE_OR_CHANGED_LINE) && chgGoneText.includes("BETA_NEW_4"), `s6 changed line banner missing passage: ${chgGoneText}`)
+
+        await assertNoPageErrors(page, "scene 6 changed lines")
+        proofSummaryLines.push(`scene 6 (changed lines shadow root + split side + kbd/touch line range + lit back + gone):\n${diffGodText}`)
+      } finally {
+        await Promise.all([page.close(), ichor.close()])
+        rmSync(tmpGit, { recursive: true, force: true })
       }
     })(),
   ])

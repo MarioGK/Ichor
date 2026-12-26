@@ -2,8 +2,10 @@
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { belongs, myGod } from "./access.ts"
+import { agentsOfQuest, turnsOfProject } from "./agents.ts"
 import type { Me } from "./auth.ts"
-import { cut, fitCites, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
+import { isSecretPath } from "./changes.ts"
+import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { wish } from "./god.ts"
 import { mark, missed, told, toldOwner } from "./feed.ts"
 import { forOwner } from "./owner-view.ts"
@@ -13,7 +15,7 @@ import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { Change, Cite, CiteChange, Docs, Kind, LogoFile, Message, Quest, ReplyRef, Task } from "./types.ts"
+import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, LogoFile, Message, Quest, ReplyRef, Task } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace. The rest comes when it is asked for. */
 const PAGE = 300
@@ -213,8 +215,6 @@ export type CiteInput = {
 export const BAD_REPLY = "What you replied to is not here."
 /** Same sentence for missing, out-of-scope, disallowed and non-matching cite targets so nobody can probe. */
 export const BAD_CITE = "What you cited is not here."
-/** Plain sentence when citing Quest 15 items (agent work, turns, changes) while Quest 15 is not in this checkout. */
-export const NO_Q15_CITE = "Citing agent work, turns or changes is not available yet."
 
 type ResolvedTarget =
   | { kind: "message"; message: Message; visible: Message; questId?: string; project: string; from: "you" | "god"; by?: string }
@@ -367,6 +367,83 @@ function matchesMemberQuest(passage: string, q: Quest, part: string | undefined,
   return matchesTextList(passage, [q.title, q.goal, q.plan?.summary, q.built, q.look])
 }
 
+const VIEW_TASK_RE = /^task-([1-9]\d{0,5})$/
+const VIEW_OPEN_RE = /^open-([1-9]\d{0,5})$/
+const VIEW_COMMIT_RE = /^commit-([0-9a-f]{7,64})$/
+
+function agentRoleLabel(q: Quest, a: Pick<AgentRun, "role" | "n" | "round">): string {
+  switch (a.role) {
+    case "leader": {
+      const name = q.hero ? get("leader", q.hero)?.name : undefined
+      return name ? `Leader ${name}` : "Leader"
+    }
+    case "judge":
+      return a.round ? `Angel in round ${a.round}` : "Angel"
+    case "short":
+      return "Short check"
+    case "check":
+      return a.n !== undefined ? `Check of task ${a.n}` : "Check"
+    case "builder":
+    case "scout":
+    case "tester":
+    case "repair":
+      return a.n !== undefined ? `Task ${a.n}` : `${a.role[0]!.toUpperCase()}${a.role.slice(1)}`
+  }
+}
+
+function agentWhere(q: Quest, a: Pick<AgentRun, "role" | "n" | "round">): string {
+  return `Quest ${q.n}: ${snippet(q.title, 60)}, ${agentRoleLabel(q, a)}`
+}
+
+function isSafeChangePath(path: string): boolean {
+  if (!path || path.length > 400 || path.includes("\0") || path.startsWith("/") || path.endsWith("/") || path.includes("\\")) {
+    return false
+  }
+  if (path.split("/").some(seg => seg === "" || seg === "." || seg === "..")) return false
+  if (isSecretPath(path)) return false
+  return true
+}
+
+function resolveChangeCite(q: Quest, ch: Omit<CiteChange, "commit">): CiteChange {
+  if (!isSafeChangePath(ch.path)) throw new Error(BAD_CITE)
+  if (!Number.isInteger(ch.line) || ch.line < 1 || ch.line > 10_000_000) throw new Error(BAD_CITE)
+  if (ch.to !== undefined && (!Number.isInteger(ch.to) || ch.to < ch.line || ch.to > 10_000_000)) throw new Error(BAD_CITE)
+  if (ch.side !== "new" && ch.side !== "old") throw new Error(BAD_CITE)
+
+  let commit: string | undefined
+  const taskMatch = VIEW_TASK_RE.exec(ch.view)
+  const openMatch = VIEW_OPEN_RE.exec(ch.view)
+  const commitMatch = VIEW_COMMIT_RE.exec(ch.view)
+
+  if (ch.view === "quest") {
+    const tasks = all("task").filter(t => t.quest === q.id)
+    commit = q.tip ?? q.commit ?? [...tasks].reverse().find(t => t.commit)?.commit
+  } else if (taskMatch) {
+    const n = Number(taskMatch[1])
+    const task = all("task").find(t => t.quest === q.id && t.n === n)
+    if (!task) throw new Error(BAD_CITE)
+    commit = task.commit
+  } else if (openMatch) {
+    const n = Number(openMatch[1])
+    const task = all("task").find(t => t.quest === q.id && t.n === n)
+    if (!task) throw new Error(BAD_CITE)
+    commit = undefined
+  } else if (commitMatch) {
+    commit = commitMatch[1]
+  } else {
+    throw new Error(BAD_CITE)
+  }
+
+  return {
+    view: ch.view,
+    path: ch.path,
+    line: ch.line,
+    ...(ch.to !== undefined && ch.to !== ch.line ? { to: ch.to } : {}),
+    side: ch.side,
+    ...(commit ? { commit } : {}),
+  }
+}
+
 /** Resolves and validates cited passages within a God's scope as this user sees it, building server-trusted snapshots and hiding secrets. */
 export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string): Cite[] | undefined {
   if (!inputs?.length) return undefined
@@ -378,14 +455,29 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
     const rawText = input.text.replace(/\r\n?/g, "\n").trim()
     if (!rawText) throw new Error(BAD_CITE)
 
-    if (input.agent !== undefined || input.turn !== undefined || input.change !== undefined) {
-      throw new Error(me.owner ? NO_Q15_CITE : BAD_CITE)
+    if ((input.agent !== undefined || input.turn !== undefined || input.change !== undefined) && !me.owner) {
+      throw new Error(BAD_CITE)
     }
-    if ((input.message !== undefined) === (input.quest !== undefined)) throw new Error(BAD_CITE)
 
     let base: Omit<Cite, "text" | "of" | "note">
-    if (input.message !== undefined) {
-      if (input.part !== undefined || input.task !== undefined) throw new Error(BAD_CITE)
+    if (input.turn !== undefined) {
+      if (input.message !== undefined || input.quest !== undefined || input.part !== undefined || input.task !== undefined || input.agent !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const p = get("project", project)
+      if (!p) throw new Error(BAD_CITE)
+      const turnRec = turnsOfProject(p).find(x => x.started === input.turn)
+      if (!turnRec) throw new Error(BAD_CITE)
+      base = {
+        project: p.id,
+        from: "god",
+        turn: turnRec.started,
+        where: `God's turn, ${hhmmUtc(turnRec.started)}`,
+      }
+    } else if (input.message !== undefined) {
+      if (input.quest !== undefined || input.part !== undefined || input.task !== undefined || input.agent !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
       const t = resolveTarget(me, { message: input.message }, project, BAD_CITE)
       if (t.kind !== "message") throw new Error(BAD_CITE)
       if (!me.owner && !standsInMarkdown(rawText, t.visible.text)) throw new Error(BAD_CITE)
@@ -397,8 +489,37 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
         ...(t.by && { by: t.by }),
         where: messageWhere(t.message, t.questId),
       }
-    } else {
-      const t = resolveTarget(me, { quest: input.quest! }, project, BAD_CITE)
+    } else if (input.quest !== undefined && input.agent !== undefined) {
+      if (input.part !== undefined || input.task !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
+      if (t.kind !== "quest") throw new Error(BAD_CITE)
+      const found = agentsOfQuest(t.quest).find(a => a.thread === input.agent)
+      if (!found) throw new Error(BAD_CITE)
+      base = {
+        quest: t.quest.id,
+        project: t.project,
+        from: "quest",
+        agent: found.thread,
+        where: agentWhere(t.quest, found),
+      }
+    } else if (input.quest !== undefined && input.change !== undefined) {
+      if (input.part !== undefined || input.task !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
+      if (t.kind !== "quest") throw new Error(BAD_CITE)
+      const resolvedChange = resolveChangeCite(t.quest, input.change)
+      base = {
+        quest: t.quest.id,
+        project: t.project,
+        from: "quest",
+        change: resolvedChange,
+        where: formatChangeWhere(resolvedChange, t.quest),
+      }
+    } else if (input.quest !== undefined) {
+      const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
       if (t.kind !== "quest") throw new Error(BAD_CITE)
       let task: Task | undefined
       let visibleTask: Task | undefined
@@ -416,6 +537,8 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
         ...(task && { task: task.id }),
         where: questWhere(t.quest, input.part, task),
       }
+    } else {
+      throw new Error(BAD_CITE)
     }
 
     const hiddenText = hide(rawText).replace(/\r\n?/g, "\n").trim()
