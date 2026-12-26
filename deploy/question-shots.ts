@@ -311,11 +311,12 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
           await Bun.sleep(300)
           const metrics = await cdp.eval(`(() => {
             const card = document.querySelector('${selector}')
-            const links = [...document.querySelectorAll("a.gask-quest")]
+            // Cached views remain mounted but have no layout box.
+            const links = [...document.querySelectorAll("a.gask-quest")].filter(a => a.getClientRects().length)
             const rect = card.getBoundingClientRect()
             return {
-              height: Math.min(...links.map(a => a.getBoundingClientRect().height)),
-              fits: rect.left >= -1 && rect.right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1,
+              height: links.length ? Math.min(...links.map(a => a.getBoundingClientRect().height)) : 0,
+              fits: rect.width > 0 && rect.left >= -1 && rect.right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1,
               fields: card.querySelectorAll("input, textarea").length,
               warnings: card.innerText.split("Never type keys or passwords here. Put them in Settings.").length - 1,
               settings: !!card.querySelector(".gask-secret-note") && !card.innerText.includes("Type it here"),
