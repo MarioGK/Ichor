@@ -27,19 +27,22 @@ export function QuestDetails({ label, children, open, reveal }: {
 }
 
 export function QuestFindings({ quest, wounds }: { quest: Quest; wounds: readonly Wound[] }) {
-  const rank = (w: Wound) => w.state === "healed" ? 2 : w.weight === "later" ? 1 : 0
-  const shown = [...wounds].sort((a, b) => rank(a) - rank(b)).slice(0, 3)
   if (!wounds.length) return null
+  const unresolved = wounds.filter(w => w.state !== "healed")
+  const cleared = wounds.length - unresolved.length
+  const rank = (w: Wound) => w.weight === "later" ? 1 : 0
+  const shown = unresolved.sort((a, b) => rank(a) - rank(b)).slice(0, 3)
   const plain = new Map(quest.findings?.map(f => [f.n, f.plain] as const))
   return <section className="gq-findings" aria-label="Problems found">
     <style>{css}</style>
     <h2>Problems found</h2>
     {shown.length > 0 && <ul>
       {shown.map(w => <li key={w.key}>
-        <span data-weight={w.weight} data-state={w.state}>{w.state === "healed" ? "Cleared" : w.state === "repairing" ? "Fixing" : w.weight === "must" ? "Open" : "Optional"}</span>
+        <span data-weight={w.weight} data-state={w.state}>{w.state === "repairing" ? "Fixing" : w.weight === "must" ? "Open" : "Optional"}</span>
         {snippet(plain.get(w.n)?.trim() || w.text, 160)}
       </li>)}
     </ul>}
-    {wounds.length > shown.length && <p>{wounds.length - shown.length} more in verification details</p>}
+    {unresolved.length > shown.length && <p>{unresolved.length - shown.length} more in verification details</p>}
+    {cleared > 0 && <p>Cleared ({cleared})</p>}
   </section>
 }
