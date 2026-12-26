@@ -12,6 +12,8 @@ export type After = {
   state: "waits" | "ok" | "bad"
   /** The quest that repairs what the last one found. While it is open, no second one is made. */
   quest?: number
+  /** Where it runs now. */
+  on?: { server: string; since: number }
 }
 
 /** What stands on the project once new work is on its main branch. */

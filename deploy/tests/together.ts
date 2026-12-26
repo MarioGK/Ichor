@@ -57,7 +57,9 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(shopJobs().length, 3, "three servers, three jobs")
   first.leave(); first.leave()
   eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
-  eq(takeShop(a, "Whole check", "rented"), undefined, "the rented one is at work")
+  const beside = takeShop(a, "Whole check", "rented")!
+  eq(beside.server.id, "rent", "a rented one with idle cores takes one more job beside the first")
+  beside.leave()
   third.leave()
   eq(takeShop(a, "Whole check", "rented")?.server.id, "rent", "the long check asks for the rented one alone")
   eq(takeShop(b, "Whole check", "rented"), undefined, "which is not there for another workspace")
@@ -87,7 +89,9 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
     nine.leave(); store.remove("server", "soft")
   }
   put("two", { load: { ...load(), freeGb: 1 } })
-  eq(takeShop(a, "Quest 5"), undefined, "no job where memory is short")
+  eq(takeShop(a, "Quest 5")?.server.id, "rent", "a rented machine takes one more while its cores have room")
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true }, load: { ...load(), load1: 7 } })
+  eq(takeShop(a, "Quest 6"), undefined, "no job where memory is short, and none where the cores are busy")
 }
 
 {
