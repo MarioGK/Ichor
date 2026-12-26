@@ -104,7 +104,7 @@ export type Kept = Quest & {
   /** The exact version that was compiled and tested, and the quests that were in it. */
   tested?: { commit: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
-  trying?: { join: string; commits: string }
+  trying?: { join: string; commits: string; server?: string }
   /** It is finished and clashes with main. It is joined once, when it has the turn. */
   clash?: Clash
   /** It has the turn: until it is live nothing lands that would clash with it. */
@@ -2631,10 +2631,11 @@ async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
   const ready = group.filter(same)
   if (!ready.length) return
   const commits = ready.map(q => `${q.n} ${q.commit}`).join("\n")
-  const was = ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
+  // What one quest is by itself is read anew each time: it costs nothing, and what Ichor makes of it may have changed.
+  const was = !(ready.length === 1 && ready[0]!.clash) && ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
   const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
-  if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits } } as Kept)
+  if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits, server: on.id } } as Kept)
   // It clashes with the main branch: judging() joins it again and finds the same, so it is solved there.
   for (const q of ready) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = ready.filter(q => (j.in.includes(q.n) || j.there.includes(q.n)) && same(q))
@@ -2685,7 +2686,7 @@ function testTick(p: Project) {
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`)
+  const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
   if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
   for (const q of group) testing.add(q.id)
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
