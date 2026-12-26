@@ -14,28 +14,31 @@ function above({ item, card }: WaitCard, cards: readonly WaitCard[]): [Point, Po
   return [[x, card.top], [x, item.top - gap / 2]]
 }
 
-// The left half of the 12px scroll padding stays free across all sections,
+// Center the lane in the measured body padding shared by all sections,
 // even when auto-fit gives each section a different number of columns.
-function toLane(end: WaitCard, cards: readonly WaitCard[]): Point[] {
+function toLane(end: WaitCard, cards: readonly WaitCard[], firstLeft: number): Point[] {
   const { item, card } = end
-  if (item.left === 0) {
+  const lane = firstLeft / 2
+  if (item.left === firstLeft) {
     const y = (card.top + card.bottom) / 2
-    return [[card.left, y], [-6, y]]
+    return [[card.left, y], [lane, y]]
   }
   const [edge, turn] = above(end, cards)
-  return [edge, turn, [-6, turn[1]]]
+  return [edge, turn, [lane, turn[1]]]
 }
 
 export function cityWaitPaths(cards: readonly WaitCard[], sourceId: string, targetIds: readonly string[]): WaitPath[] {
   const byId = new Map(cards.map(c => [c.id, c]))
   const source = byId.get(sourceId)
   if (!source) return []
+  const firstLeft = Math.min(...cards.map(c => c.item.left))
   const paths: WaitPath[] = []
   for (const targetId of new Set(targetIds)) {
     const target = byId.get(targetId)
     if (!target || target === source) continue
-    const approach = source.item.top === target.item.top ? above : toLane
-    const points = [...approach(source, cards), ...approach(target, cards).reverse()]
+    const approach = (end: WaitCard) => source.item.top === target.item.top
+      ? above(end, cards) : toLane(end, cards, firstLeft)
+    const points = [...approach(source), ...approach(target).reverse()]
     paths.push({ targetId, d: "M" + points.map(([x, y]) => x + " " + y).join(" L") })
   }
   return paths
