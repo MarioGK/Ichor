@@ -114,9 +114,11 @@ export type Project = {
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
   names?: string[]
   named?: number
+  /** To-do texts that could not be noted because the workspace already had 20 open, until the God hears them. */
+  todoMissed?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared"
+export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared" | "todo"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -129,6 +131,7 @@ export type RunTold = {
   routines: Record<string, string>
   leaders: Record<string, string>
   gods: Record<string, string>
+  todos?: Record<string, string>
   routing: string
   folder: string
   /** The newest message of the chat that this thread was told. What others wrote after it comes with the next turn. */
@@ -183,6 +186,7 @@ export type TurnDone = {
   routines?: string[]
   schedules?: string[]
   tell?: { god: string; text: string }[]
+  todos?: { id: string; what: "added" | "changed" | "done" | "dropped"; text: string }[]
 }
 
 export type RunTurn = {
@@ -220,7 +224,7 @@ export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok
 export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -346,6 +350,12 @@ export type Message = {
   done?: TurnDone
   /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
   wake?: { quest: string; n: number }
+  /** Wake note sent by Ichor to the God when a to-do is due. Never sent to members. */
+  todo?: { id: string; why: TodoDueWhy }
+  /** Small chat line summarizing changes to the God's to-do list. Never sent to members. */
+  todos?: TodoLine[]
+  /** True for a God reply or notice about the God's to-do list (wake answer, wake turn notice, or full-list notice). Only for the owner. */
+  todoOnly?: boolean
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -762,6 +772,7 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
+export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
 /** A recording whose text comes later, because the speech service was away or used up. */
 export type LateVoice = {
   /** Who sent it, and whether that was the owner: their words are known then. */
@@ -773,7 +784,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: LateVoice }
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
@@ -796,6 +807,30 @@ export type Routine = {
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
 export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+
+export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
+export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
+export type TodoDue = { at: number; why: TodoDueWhy; quest?: string; note?: string }
+export type TodoLine = { what: "added" | "changed" | "done" | "dropped" | "due"; text: string }
+/** One item on a God's own to-do list. */
+export type Todo = {
+  id: string
+  project: string
+  text: string
+  by: "god" | "you"
+  from?: string
+  state: "open" | "done" | "dropped"
+  when?: TodoWhen
+  order: number
+  at: number
+  changed: number
+  due?: TodoDue
+  asked?: number
+  touched?: number
+  news?: string
+  ended?: number
+  closed?: string
+}
 
 export type ScheduleId = "memory" | "learn" | "threads"
 export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: { at: number; why: string } }
@@ -853,6 +888,6 @@ export type Settings = {
   versions?: { version: string; at: number; news?: string[] }[]
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; settings: Settings }
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; todo: Todo; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

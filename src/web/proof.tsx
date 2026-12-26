@@ -204,10 +204,12 @@ function ProofRowItem({
   row,
   defaultOpen,
   outputs,
+  onMark,
 }: {
   row: Row
   defaultOpen?: boolean
   outputs?: Readonly<Record<string, string>>
+  onMark?: (file: File) => true | string | Promise<true | string>
 }) {
   const [open, setOpen] = useState(!!defaultOpen)
   const lead = pickSummaryProof(row)
@@ -315,7 +317,7 @@ function ProofRowItem({
             <p className="proof-pic-cap">{p.what.picture}</p>
             {p.what.why && <p className="proof-note">{p.what.why}</p>}
             {p.shot
-              ? <Shots shots={[{ id: p.shot, what: p.what.picture || row.what, by: "judge" }]} heading={false} />
+              ? <Shots shots={[{ id: p.shot, what: p.what.picture || row.what, by: "judge" }]} heading={false} onMark={onMark} />
               : <p className="proof-detail-why">{p.why || "No picture was saved by Ichor."}</p>}
           </div>}
 
@@ -329,7 +331,7 @@ function ProofRowItem({
             </dl>}
             {p.what.why && <p className="proof-note">{p.what.why}</p>}
             {p.why && <p className="proof-detail-why">{p.why}</p>}
-            {p.shot && <Shots shots={[{ id: p.shot, what: p.what.page, by: "judge" }]} heading={false} />}
+            {p.shot && <Shots shots={[{ id: p.shot, what: p.what.page, by: "judge" }]} heading={false} onMark={onMark} />}
           </div>}
         </div>)}
 
@@ -347,6 +349,7 @@ export type ProofListProps = {
   now?: number
   initialOpenKeys?: ReadonlySet<string>
   outputs?: Readonly<Record<string, string>>
+  onMark?: (file: File) => true | string | Promise<true | string>
 }
 
 /** Quest-page proof section: heading with count, rows from provenRows(), non-proven first when > 6. */
@@ -356,6 +359,7 @@ export const ProofList = memo(function ProofList({
   now: _now,
   initialOpenKeys,
   outputs,
+  onMark,
 }: ProofListProps) {
   const [showAll, setShowAll] = useState(false)
   const rows = provenRows(q, tasks)
@@ -391,6 +395,7 @@ export const ProofList = memo(function ProofList({
               row={row}
               defaultOpen={initialOpenKeys?.has(row.key)}
               outputs={outputs}
+              onMark={onMark}
             />
           ))}
         </ol>

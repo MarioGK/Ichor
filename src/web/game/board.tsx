@@ -57,8 +57,11 @@ import type {
   Suggest,
   Task,
   Tier,
+  Todo,
   User,
 } from "../../types.ts"
+import { dueCount } from "../../todowords.ts"
+import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import type { Need } from "../../needs.ts"
 import { counts, liveCounts, needsLabel, type AgentEntry, type Counts } from "../counts.ts"
 import { feel, vibrateMoment } from "../effects/feel.ts"
@@ -113,6 +116,7 @@ const DONE_PAGE = 6
 const CHAIN_PREVIEW = 3
 export const BOARD_TABS = [
   { id: "board", label: "Quests" },
+  { id: "todo", label: "To-do" },
   { id: "leaders", label: "Heroes" },
   { id: "trophies", label: "Trophies" },
 ] as const
@@ -1827,12 +1831,14 @@ export function OpenNotesSection({
   notes,
   projects,
   users,
+  todos,
   me,
   now: overrideNow,
 }: {
   notes: readonly Message[]
   projects?: readonly Project[]
   users?: readonly User[]
+  todos?: readonly Todo[]
   me?: User
   now?: number
 }) {
@@ -1852,15 +1858,18 @@ export function OpenNotesSection({
           const proj = projects?.find(p => p.id === m.project)
           const fromProject = projects?.find(p => p.id === m.by)
           const user = users?.find(u => u.id === m.by)
-          const who = fromProject
-            ? `The God of ${fromProject.name}`
-            : !m.by || m.by === me?.id
-              ? "You"
-              : user?.name ?? "Somebody"
+          const who = m.todo
+            ? "Ichor"
+            : fromProject
+              ? `The God of ${fromProject.name}`
+              : !m.by || m.by === me?.id
+                ? "You"
+                : user?.name ?? "Somebody"
           const reading = !!proj?.reading?.includes(m.id)
           const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
           const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
           const to = `w/${m.project}/chat/${m.id}`
+          const text = m.todo ? `Due: ${wakeTodoTitle(m, todos)}` : (m.text.trim() || "Attached a file")
           return (
             <li key={m.id}>
               <a className="gb-note open-note" href={`#${to}`} data-state={state}>
@@ -1868,7 +1877,7 @@ export function OpenNotesSection({
                   <b>{who}</b>
                   <small className="gb-age" style={{ marginLeft: "auto" }}>{span(Math.max(0, now - m.at))} ago</small>
                 </header>
-                <p className="gb-note-text">{m.text.trim() || "Attached a file"}</p>
+                <p className="gb-note-text">{text}</p>
                 <small className="gb-note-state" data-state={state}>{label}</small>
               </a>
             </li>
@@ -1941,6 +1950,7 @@ export type QuestsViewProps = {
   projects?: Project[]
   servers?: Server[]
   notes: Message[]
+  todos?: Todo[]
   messages?: Message[]
   suggestions?: Message[]
   routines?: Routine[]
@@ -1971,6 +1981,7 @@ export const QuestsView = memo(function QuestsView({
   projects,
   servers = [],
   notes,
+  todos,
   messages,
   suggestions = [],
   routines,
@@ -2734,6 +2745,7 @@ export const QuestsView = memo(function QuestsView({
                   notes={remainingNotes}
                   projects={projects ?? (project ? [project] : undefined)}
                   users={users}
+                  todos={todos}
                   me={me}
                   now={overrideNow}
                 />
@@ -2903,8 +2915,13 @@ export function Board({
   const allTasks = propTasks ?? allTasksStore
   const nav = onGo ?? go
   const guest = live.me?.role === "guest"
+  const owner = isOwner(live.me)
   const archived = !!project?.archived
-  const tab = !guest && project && BOARD_TABS.some(t => t.id === view) ? view : "board"
+  const visibleTabs = useMemo(
+    () => (owner ? BOARD_TABS : BOARD_TABS.filter(t => t.id !== "todo")),
+    [owner],
+  )
+  const tab = !guest && project && visibleTabs.some(t => t.id === view) ? view : "board"
   const base = `w/${project!.id}`
   const projectId = project?.id
 
@@ -2913,9 +2930,33 @@ export function Board({
   const notes = useMemo(
     () =>
       live.message
-        .filter(m => m.from === "you" && m.note === "open" && !m.wake && m.project === projectId)
+        .filter(m =>
+          m.from === "you"
+          && m.note === "open"
+          && !m.wake
+          && (owner || !m.todo)
+          && m.project === projectId,
+        )
         .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
-    [live.message, projectId],
+    [live.message, projectId, owner],
+  )
+
+  const dueTodosCount = useMemo(
+    () =>
+      !owner || !projectId
+        ? 0
+        : dueCount(live.todo.filter(t => t.project === projectId)),
+    [live.todo, owner, projectId],
+  )
+
+  const boardTabs = useMemo(
+    () =>
+      visibleTabs.map(t =>
+        t.id === "todo"
+          ? { ...t, count: dueTodosCount > 0 ? dueTodosCount : undefined, tone: "run" as const }
+          : t,
+      ),
+    [visibleTabs, dueTodosCount],
   )
 
   const suggestions = useMemo(
@@ -2961,7 +3002,7 @@ export function Board({
         ) : (
           <div className="gb-topbar-tabs">
             <Tabs
-              items={BOARD_TABS}
+              items={boardTabs}
               value={tab}
               onChange={id => nav(`${base}/${id}`)}
               label="Board sections"
@@ -2988,7 +3029,8 @@ export function Board({
           </div>
         )}
 
-        {tab === "leaders" ? <Leaders project={project!} chosen={quest} />
+        {tab === "todo" && owner && project ? <TodoTab project={project} />
+          : tab === "leaders" ? <Leaders project={project!} chosen={quest} />
           : tab === "trophies" ? <TrophyHall project={project!} />
           : <QuestsView
           quests={boardQuests}
@@ -2998,6 +3040,7 @@ export function Board({
           projects={live.project}
           servers={live.server}
           notes={notes}
+          todos={owner ? live.todo : undefined}
           messages={live.message}
           suggestions={suggestions}
           routines={live.routine}

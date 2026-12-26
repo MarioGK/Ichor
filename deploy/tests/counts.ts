@@ -627,6 +627,7 @@ function makeFixture(withMoney = false): { live: State; tasks: Task[] } {
     routine: routines,
     habit: [],
     schedule: [],
+    todo: [],
     settings: [
       {
         id: "main",

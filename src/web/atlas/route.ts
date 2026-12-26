@@ -60,16 +60,18 @@ export function resolveView({
   const agentOpen = seen && activeRoute === "workspace-agent"
   const godOpen = seen && activeRoute === "workspace-god"
   const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
+  const backTo = prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
     ? `${base}/${prevView}`
     : base
   const backLabel = prevView === "board" ? "Back to the quest board"
+    : prevView === "todo" ? "Back to To-do"
     : prevView === "leaders" ? "Back to the Heroes"
     : prevView === "trophies" ? "Back to the Trophy hall"
     : prevView === "history" ? "Back to History"
     : prevView === "chat" ? "Back to the God"
     : "Back to the map"
   const backShort = prevView === "board" ? "Board"
+    : prevView === "todo" ? "To-do"
     : prevView === "leaders" ? "Heroes"
     : prevView === "trophies" ? "Trophies"
     : prevView === "history" ? "History"
