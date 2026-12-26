@@ -3,6 +3,7 @@
  * Only the step that reads an agent writes to it; keepers always re-read the stored run
  * and update only stamp/heard/tool fields, never overwriting with a stale Run copy.
  */
+import { secretQuestion } from "./ask-risk.ts"
 import {
   allowedAnswer, approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
   formatAnswerForAgent, hasUnreadAsk, hear, markQuestionSent, normalizeRequestIds,
@@ -151,7 +152,7 @@ function reopenInvalidAnswer(questId: string, questionId: string) {
   let reopened: EngineQuestion | undefined
   const next = (cur.questions as EngineQuestion[]).map(item => {
     if (item.id !== questionId || item.state !== "answered" || item.sent) return item
-    if (allowedAnswer(item, item.answer ?? "").ok) return item
+    if (item.by === "owner" && allowedAnswer(item, item.answer ?? "").ok) return item
     const { answer: _a, by: _b, why: _w, ended: _e, sent: _s, sentHeard: _h, ...rest } = item
     reopened = { ...rest, state: "open" as const }
     return reopened
@@ -523,14 +524,14 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (!question || question.state !== "answered" || question.sent || question.thread !== run.thread) return
 
     const checked = allowedAnswer(question, question.answer ?? "")
-    if (!checked.ok) {
+    if (question.by !== "owner" || !checked.ok) {
       answerLost.delete(question.id)
       answerRetryAt.delete(question.id)
       reopenInvalidAnswer(q.id, question.id)
       return
     }
 
-    if (question.kind === "unread" || question.kind === "approval") {
+    if (!secretQuestion(question) && (question.kind === "unread" || question.kind === "approval")) {
       answerLost.delete(question.id)
       answerRetryAt.delete(question.id)
       markQuestionSent(q.id, question.id)
@@ -630,7 +631,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const curQ = curSlot?.q ?? d.fresh(q) ?? q
           const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id) ?? question
           const curChecked = allowedAnswer(curQuestion, curQuestion.answer ?? "")
-          if (!curChecked.ok) return ""
+          if (curQuestion.by !== "owner" || !curChecked.ok) return ""
           const sendQuestion = curChecked.text === curQuestion.answer ? curQuestion : { ...curQuestion, answer: curChecked.text }
           const curRun = curSlot?.run ?? run
           const curTask = curSlot?.task

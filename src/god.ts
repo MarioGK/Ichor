@@ -372,10 +372,14 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  const text = hideSecretReply(p.id, m.text, m.re?.message)
+  const hidden = hideSecretReply(p.id, m.text, m.re?.message)
+    || m.cites?.some(c => c.message && hideSecretReply(p.id, m.text, c.message))
+  const cites = m.cites?.map(c => c.note && hideSecretReply(p.id, c.note, c.message)
+    ? { ...c, note: "(hidden)" } : c)
+  const text = hidden
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
-  return save("message", { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(m.cites?.length && { cites: m.cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note)
+  return save("message", { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]

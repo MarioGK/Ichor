@@ -4,13 +4,14 @@
  * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
  */
 import { memo, useEffect, useId, useState, type FormEvent } from "react"
+import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
 import { whoLabel } from "../../status.ts"
 import type { Quest, Question, QuestionPart } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 
-export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] as const
-export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in this conversation."
+export { SECRET_CHOICES, SECRET_NOTICE }
+const WARNING = "Never type keys or passwords here. Put them in Settings."
 export const TRY_AGAIN = "Try again"
 
 // Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
@@ -146,6 +147,7 @@ export const QuestionCard = memo(function QuestionCard({
   onTryAgain,
 }: QuestionCardProps) {
   const inputId = useId()
+  const isSecret = secretQuestion(question)
   const [busyTag, setBusyTag] = useState<string | null>(null)
   const [localError, setLocalError] = useState("")
   const [draft, setDraft] = useState(() => (question.state === "open" ? getQuestionDraft(question.id) : ""))
@@ -160,7 +162,7 @@ export const QuestionCard = memo(function QuestionCard({
 
   // Clear local drafts once the question is no longer open, or sync when switching question id.
   useEffect(() => {
-    if (question.state !== "open") {
+    if (isSecret || question.state !== "open") {
       clearQuestionDraft(question.id)
       setDraft("")
       setPicks({})
@@ -171,13 +173,12 @@ export const QuestionCard = memo(function QuestionCard({
       setPicks(getStoredPicks(question.id))
       setPartTexts(partDraftStore.get(question.id) ?? {})
     }
-  }, [question.id, question.state])
+  }, [question.id, question.state, isSecret])
 
   const isOpen = question.state === "open"
   const isAnswered = question.state === "answered"
   const isClosed = question.state === "closed"
-  const isFallbackKind = question.kind === "unread" || question.kind === "approval"
-  const isSecret = !!question.secret && !isFallbackKind
+  const isFallbackKind = !isSecret && (question.kind === "unread" || question.kind === "approval")
   const parts: readonly QuestionPart[] = question.parts.length > 0
     ? question.parts
     : [{
@@ -191,13 +192,6 @@ export const QuestionCard = memo(function QuestionCard({
   const multiPart = !isFallbackKind && !isSecret && parts.length > 1
   const singlePart = parts[0]!
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
-  const secretChoices = isSecret
-    ? (() => {
-        const listed = parts.flatMap(p => p.choices).filter(Boolean)
-        return listed.length ? listed.slice(0, 2) : [...SECRET_CHOICES]
-      })()
-    : []
-
   const who = whoLabel(question.who, question.task)
   const headingWho = isFallbackKind
     ? who
@@ -362,7 +356,7 @@ export const QuestionCard = memo(function QuestionCard({
             </p>
             {isOpen && owner && (
               <div className="gask-choices" role="group" aria-label="Reply choices">
-                {secretChoices.map((choice, idx) => (
+                {SECRET_CHOICES.map((choice, idx) => (
                   <Button
                     key={choice}
                     kind={idx === 0 ? "you" : "quiet"}
@@ -378,7 +372,7 @@ export const QuestionCard = memo(function QuestionCard({
             )}
             {isOpen && !owner && (
               <ul className="gask-guest-choices" aria-label="Choices">
-                {secretChoices.map(choice => <li key={choice}>{choice}</li>)}
+                {SECRET_CHOICES.map(choice => <li key={choice}>{choice}</li>)}
               </ul>
             )}
           </>
@@ -421,15 +415,18 @@ export const QuestionCard = memo(function QuestionCard({
                         </ul>
                       ) : null
                     ) : isOpen && owner && hasAnyChoices ? (
-                      <input
-                        type="text"
-                        className="gask-input gask-part-input"
-                        value={partTexts[i] ?? ""}
-                        disabled={disabled}
-                        aria-label={`Answer for part ${i + 1}`}
-                        placeholder={`Answer for part ${i + 1}`}
-                        onChange={e => updatePartText(i, e.target.value)}
-                      />
+                      <label className="gask-field-label">
+                        {WARNING}
+                        <input
+                          type="text"
+                          className="gask-input gask-part-input"
+                          value={partTexts[i] ?? ""}
+                          disabled={disabled}
+                          aria-label={`Answer for part ${i + 1}`}
+                          placeholder={`Answer for part ${i + 1}`}
+                          onChange={e => updatePartText(i, e.target.value)}
+                        />
+                      </label>
                     ) : null}
                   </li>
                 )
@@ -513,7 +510,9 @@ export const QuestionCard = memo(function QuestionCard({
             <label htmlFor={inputId} className="gask-field-label">
               {hasAnyChoices ? "Or answer in your own words" : "Answer in your own words"}
             </label>
+            <span className="gask-field-label" id={inputId + "-warning"}>{WARNING}</span>
             <textarea
+              aria-describedby={inputId + "-warning"}
               id={inputId}
               className="gask-input"
               rows={2}

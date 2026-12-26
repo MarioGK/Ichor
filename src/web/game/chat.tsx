@@ -689,7 +689,7 @@ export function buildChatStream(opts: {
         ? !guest && (() => {
             if (qForMsg.state === "delivered" || qForMsg.state === "stopped") return false
             const qn = qForMsg.questions?.find(x => x.id === m.question)
-            return !!qn && qn.state === "open" && (!qn.hold || qn.hold <= Date.now())
+            return !!qn && qn.state === "open"
           })()
         : unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
       const follows =

@@ -523,7 +523,6 @@ export type Question = {
   about: QuestionAbout
   kind: QuestionKind
   secret?: boolean
-  hold?: number
   state: "open" | "answered" | "closed"
   answer?: string
   by?: "owner" | "god"

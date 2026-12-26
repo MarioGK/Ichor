@@ -1,5 +1,6 @@
 /** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
+import { secretQuestion, settingsParts } from "./ask-risk.ts"
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
@@ -169,25 +170,23 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
-/** Visible questions on a quest for a member: omits held questions and strips internal/secret fields. */
+/** Visible questions on a quest for a member: strips internal/secret fields. */
 function visibleQuestionsOf(s: Seen, q: Quest): Question[] | undefined {
   if (!q.questions?.length) return undefined
-  const now = Date.now()
   const visible = q.questions
-    .filter(x => !(x.hold && x.hold > now))
     .map(x => ({
       id: x.id,
       n: x.n,
       who: x.who,
       ...(x.task !== undefined && { task: x.task }),
       at: x.at,
-      parts: x.parts.map(p => ({
+      parts: (secretQuestion(x) ? settingsParts(x.parts) : x.parts).map(p => ({
         text: unname(s, clean(p.text)),
         choices: p.choices.map(c => unname(s, clean(c))),
         ...(p.multi && { multi: true }),
       })),
       kind: x.kind,
-      ...(x.secret !== undefined && { secret: x.secret }),
+      ...(secretQuestion(x) && { secret: true }),
       state: x.state,
       ...(x.answer !== undefined && { answer: unname(s, clean(x.answer)) }),
       ...(x.by !== undefined && { by: x.by }),

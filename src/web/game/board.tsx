@@ -1406,8 +1406,8 @@ export const QuestCardView = memo(function QuestCardView({
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
   const visibleQuestions = useMemo(
-    () => (q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped" && (!x.hold || x.hold <= refNow))),
-    [q.questions, q.state, refNow],
+    () => (q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped")),
+    [q.questions, q.state],
   )
   const openQuestions = useMemo(
     () => visibleQuestions.filter(x => x.state === "open"),

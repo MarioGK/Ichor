@@ -1,45 +1,20 @@
 /**
- * Agent questions: parsing JSON asks, secret/risk rules, open-question queries,
+ * Agent questions: parsing JSON asks, credential rules, open-question queries,
  * crash-safe chat messages, storing answers, and closing questions.
  */
-import {
-  asksForSecret,
-  canAutoSettle,
-  canEstablishSafeForGod,
-  hasNonAsciiText,
-  inferRiskFromText,
-  isRisky,
-  isSafeGodReply,
-  questionRisk,
-  secretQuestion,
-} from "./ask-risk.ts"
+import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
 import { all, get, save } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run, Task } from "./types.ts"
 
-export {
-  asksForSecret,
-  canAutoSettle,
-  canEstablishSafeForGod,
-  hasNonAsciiText,
-  inferRiskFromText,
-  isRisky,
-  isSafeGodReply,
-  questionRisk,
-  secretQuestion,
-  shownQuestions,
-  waitsForOwner,
-  whoLabel,
-}
+export { formatAnswerForAgent } from "./answer-text.ts"
+export { asksForSecret, secretQuestion, SECRET_CHOICES, SECRET_NOTICE, shownQuestions, waitsForOwner, whoLabel }
 
 export const ABOUT_VALUES = ["delete", "money", "keys", "live", "other"] as const
-export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] as const
 export const TRY_AGAIN = "Try again"
-export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in this conversation."
 
-const HOLD_MS = 60_000
 const EVENTS_MAX = 400
 const MAX_QUESTION_TEXT = 20_000
 const MAX_CHOICE_TEXT = 2_000
@@ -66,18 +41,6 @@ function fullCleanText(x: unknown, max: number): string | undefined {
   const cleaned = hide(trimmed).trim()
   if (!cleaned || cleaned.length > max) return undefined
   return cleaned
-}
-/** Replaceable hook: task 2 lets the God look first through `hold`, a time until which nothing is shown. */
-export const askHooks = {
-  mayHold: (_q: Quest, _question: Question): boolean | number => false,
-}
-
-export function mayHold(q: Quest, question: Question): boolean | number {
-  return askHooks.mayHold(q, question)
-}
-
-export function setMayHold(fn: (q: Quest, question: Question) => boolean | number) {
-  askHooks.mayHold = fn
 }
 
 let onAnswerHook: ((questId: string, questionId: string) => void) | undefined
@@ -173,20 +136,18 @@ function finalizeParsedAsk(
   const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
     ? (normAbout as QuestionAbout)
     : "unknown"
-  let about: QuestionAbout = said
-  const secret = secretQuestion({ about, parts })
-  if (secret) {
-    about = "keys"
-  } else if (about === "other" || about === "unknown") {
-    const inferred = questionRisk(parts)
-    if (inferred) about = inferred
-    else if (said === "other" && parts.some(p => hasNonAsciiText(p.text) || p.choices.some(hasNonAsciiText))) about = "unknown"
-  }
-  const finalParts = secret
-    ? parts.map((p, i) => ({ text: p.text, choices: i === parts.length - 1 ? [...SECRET_CHOICES] : [] }))
-    : parts
+  return secretQuestion({ about: said, parts })
+    ? { parts: settingsParts(parts), about: "keys", secret: true }
+    : { parts, about: said }
+}
 
-  return { parts: finalParts, about, ...(secret && { secret: true }) }
+// Providers may put the flag on the request, its input, a part or an option.
+function markedSecret(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(markedSecret)
+  if (!value || typeof value !== "object") return false
+  const obj = value as Record<string, unknown>
+  return obj.secret === true || (typeof obj.about === "string" && obj.about.trim().toLowerCase() === "keys")
+    || ["ask", "questions", "choices", "options", "input", "args", "arguments", "payload", "params"].some(k => markedSecret(obj[k]))
 }
 
 /**
@@ -205,7 +166,7 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
     parts.push(part)
   }
 
-  return finalizeParsedAsk(parts, rec.about)
+  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about)
 }
 
 function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {
@@ -283,7 +244,7 @@ export function parsePendingRequests(
 
   const minParts = Math.max(1, Number.isFinite(expectedMinParts) ? Math.floor(expectedMinParts) : 1)
   if (parts.length < minParts) return undefined
-  return finalizeParsedAsk(parts, rawAbout)
+  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rawAbout)
 }
 
 /** True when a parsed JSON turn holds an unread ask and not a finished role answer (a finished answer beats an ask). */
@@ -338,7 +299,8 @@ export function questionMessageText(q: Quest, question: Question): string {
   const head = question.kind === "asked"
     ? `Quest ${q.n}: ${title} — ${whoLabel(question.who, question.task)} asks:`
     : `Quest ${q.n}: ${title}`
-  const body = question.parts.map((p, i) => {
+  const secret = secretQuestion(question)
+  const body = (secret ? settingsParts(question.parts) : question.parts).map((p, i) => {
     const prefix = question.parts.length > 1 ? `${i + 1}. ` : ""
     const suffix = p.multi && p.choices.length ? " (pick one or more)" : ""
     const lines = [`${prefix}${p.text}${suffix}`]
@@ -347,17 +309,21 @@ export function questionMessageText(q: Quest, question: Question): string {
     }
     return lines.join("\n")
   }).join("\n\n")
-  const secretLine = question.secret ? `\n\n${SECRET_NOTICE}` : ""
+  const secretLine = secret ? `\n\n${SECRET_NOTICE}` : ""
   return `${head}\n${body}${secretLine}`
 }
 
-/** Posts the chat message `ask-${question.id}` once when the question is open and not held. */
+/** Posts the chat message `ask-${question.id}` once when the question is open. */
 export function ensureQuestionMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
   if (question.state !== "open") return undefined
-  if (question.hold && now < question.hold) return undefined
   const id = `ask-${question.id}`
   const existing = get("message", id)
-  if (existing) return existing
+  if (existing) {
+    if (secretQuestion(question) && !existing.text.includes(SECRET_NOTICE)) {
+      return save("message", { ...existing, text: questionMessageText(q, question) })
+    }
+    return existing
+  }
   const lineAt = get("project", q.project)?.fresh?.at(-1)?.at ?? 0
   return save("message", {
     id,
@@ -371,7 +337,7 @@ export function ensureQuestionMessage(q: Quest, question: Question, now = Date.n
   })
 }
 
-/** Ensures chat messages exist for every open, non-held question of a quest (also after restart or crash between saves). */
+/** Ensures chat messages exist for every open question of a quest (also after restart or crash between saves). */
 export function ensureOpenMessages(q: Quest, now = Date.now()) {
   if (q.state === "delivered" || q.state === "stopped") return
   if (get("project", q.project)?.archived) return
@@ -383,7 +349,7 @@ export function ensureOpenMessages(q: Quest, now = Date.now()) {
 /** Lists all open questions, for one workspace or across all workspaces when `project` is omitted. */
 export function openQuestions(
   project?: string,
-  opts?: { includeHeld?: boolean; now?: number },
+  opts?: { now?: number },
 ): { quest: Quest; question: Question }[] {
   const now = opts?.now ?? Date.now()
   const out: { quest: Quest; question: Question }[] = []
@@ -391,10 +357,7 @@ export function openQuestions(
     if (q.state === "delivered" || q.state === "stopped") continue
     if (project && q.project !== project) continue
     if (get("project", q.project)?.archived) continue
-    const qs = opts?.includeHeld
-      ? (q.questions ?? []).filter(x => x.state === "open")
-      : shownQuestions(q, now)
-    for (const question of qs) out.push({ quest: q, question })
+    for (const question of shownQuestions(q, now)) out.push({ quest: q, question })
   }
   out.sort((a, b) => a.question.at - b.question.at || a.question.id.localeCompare(b.question.id))
   return out
@@ -425,7 +388,7 @@ function appendEvent(q: Quest, ev: Omit<Happened, "at">, now = Date.now()): Happ
   return [...(q.events ?? []), entry].slice(-EVENTS_MAX)
 }
 
-/** Records a new open question on `q` (deduplicated per thread), records an "asks" event, and posts its chat message unless held. */
+/** Records a new open question on `q` (deduplicated per thread), records an "asks" event, and posts its chat message. */
 export function recordQuestion(
   q: Quest,
   x: {
@@ -448,10 +411,8 @@ export function recordQuestion(
   }
   const now = Date.now()
   const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
-  const secret = x.kind === "asked" && secretQuestion({ about: x.about, secret: x.secret, parts: x.parts })
-  const parts = secret
-    ? x.parts.map((p, i) => ({ text: p.text, choices: i === x.parts.length - 1 ? [...SECRET_CHOICES] : [] }))
-    : x.parts
+  const secret = secretQuestion(x)
+  const parts = secret ? settingsParts(x.parts) : x.parts
   const about: QuestionAbout = secret ? "keys" : x.about
   const question: KeptQuestion = {
     id: `${cur.id}-q${n}`,
@@ -468,14 +429,6 @@ export function recordQuestion(
     state: "open",
     ...(x.atRunCount !== undefined && { atRunCount: x.atRunCount }),
     ...(x.atTextHash && { atTextHash: x.atTextHash }),
-  }
-  if (!isRisky(question)) {
-    const holdRes = mayHold(cur, question)
-    if (typeof holdRes === "number" && Number.isFinite(holdRes) && holdRes > 0) {
-      question.hold = holdRes > now ? holdRes : now + holdRes
-    } else if (holdRes === true) {
-      question.hold = now + HOLD_MS
-    }
   }
   const events = appendEvent(cur, {
     what: "asks",
@@ -498,9 +451,15 @@ export function allowedAnswer(
   question: Pick<Question, "kind" | "secret" | "about"> & Partial<Pick<Question, "parts">>,
   text: string,
 ): { ok: true; text: string } | { ok: false; why: string } {
-  const trimmed = text.trim().slice(0, 20_000)
+  const trimmed = text.trim()
   if (!trimmed) return { ok: false, why: "Write an answer first." }
+  if (trimmed.length > 20_000) return { ok: false, why: "This answer is too long." }
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
+  if (secretQuestion(question)) {
+    const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
+    if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
+    return { ok: true, text: choice }
+  }
   if (question.kind === "unread" || question.kind === "approval") {
     if (normChoice(trimmed) !== normChoice(TRY_AGAIN)) {
       return {
@@ -512,25 +471,21 @@ export function allowedAnswer(
     }
     return { ok: true, text: TRY_AGAIN }
   }
-  if (secretQuestion(question)) {
-    const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
-    if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
-    return { ok: true, text: choice }
-  }
   return { ok: true, text: trimmed }
 }
 
 /**
  * Stores an answer to an open question and triggers delivery when the quest is not paused.
- * Refuses late/double answers, secrets, risky answers from the God, and free words where only fixed choices count.
+ * Refuses late/double answers, secrets, non-owner answers, and free words where only fixed choices count.
  */
 export function answerQuestion(
   questId: string,
   questionId: string,
   text: string,
   by: "owner" | "god",
-  why?: string,
+  _why?: string,
 ): { ok: boolean; why?: string } {
+  if (by !== "owner") return { ok: false, why: "Only the owner can answer this question." }
   const q = get("quest", questId)
   if (!q) return { ok: false, why: "There is no such quest." }
   if (get("project", q.project)?.archived) return { ok: false, why: "This workspace is archived. Bring it back first." }
@@ -550,14 +505,7 @@ export function answerQuestion(
     return { ok: false, why: question.why ? `This question is already closed (${question.why}).` : "This question is already closed." }
   }
 
-  const trimmed = text.trim().slice(0, 20_000)
-  if (!trimmed) return { ok: false, why: "Write an answer first." }
-  if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
-  if (by === "god" && (!canAutoSettle(question) || !isSafeGodReply(trimmed, why))) {
-    return { ok: false, why: "Only the owner can answer this question." }
-  }
-  // Held here, so that no way in (page, command line, God) can store other words.
-  const allowed = allowedAnswer(question, trimmed)
+  const allowed = allowedAnswer(question, text)
   if (!allowed.ok) return { ok: false, why: allowed.why }
 
   const now = Date.now()
@@ -566,8 +514,6 @@ export function answerQuestion(
     state: "answered",
     answer: allowed.text,
     by,
-    ...(why ? { why: cleanText(why, 300) } : {}),
-    hold: undefined,
     ended: now,
   }
   const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
@@ -597,7 +543,7 @@ export function closeQuestions(quest: Quest | string, why: string, filter?: (q: 
     if (q.state === "open") {
       closed++
       changed = true
-      return { ...q, state: "closed" as const, why: reason, hold: undefined, ended: now }
+      return { ...q, state: "closed" as const, why: reason, ended: now }
     }
     if (q.state === "answered" && !q.sent) {
       changed = true
@@ -620,61 +566,6 @@ export function markQuestionSent(questId: string, questionId: string) {
     return { ...q, sent: true }
   })
   if (changed) save("quest", { ...cur, questions: next })
-}
-
-function splitPartAnswers(answer: string, count: number): string[] | undefined {
-  if (count <= 1) return undefined
-  const lines = answer.split(/\r?\n/)
-  const byNum = new Map<number, string[]>()
-  let cur = 0
-  let hasNumbered = false
-  let leadingText = false
-  for (const rawLine of lines) {
-    const m = /^\s*(\d+)\s*[.):\-]\s*(.*)$/.exec(rawLine)
-    if (m) {
-      const num = Number(m[1])
-      if (num >= 1 && num <= count && !byNum.has(num)) {
-        hasNumbered = true
-        cur = num
-        byNum.set(num, m[2]!.trim() ? [m[2]!.trim()] : [])
-        continue
-      }
-      if (hasNumbered) return undefined
-    }
-    if (cur > 0) {
-      const trimmed = rawLine.trim()
-      if (trimmed) byNum.get(cur)!.push(trimmed)
-    } else if (rawLine.trim()) {
-      leadingText = true
-    }
-  }
-  if (hasNumbered && !leadingText && byNum.size === count) {
-    const out: string[] = []
-    for (let i = 1; i <= count; i++) {
-      const txt = (byNum.get(i) ?? []).join("\n").trim()
-      if (!txt) return undefined
-      out.push(txt)
-    }
-    return out
-  }
-  const nonEmpty = lines.map(l => l.trim()).filter(Boolean)
-  if (!hasNumbered && nonEmpty.length === count) return nonEmpty
-  return undefined
-}
-
-/** Formats the exact answer text sent into the agent's thread (pairing each question with its own answer when available). */
-export function formatAnswerForAgent(question: KeptQuestion, steerBlock?: string): string {
-  const answer = question.answer ?? ""
-  let base: string
-  if (question.parts.length > 1) {
-    const perPart = splitPartAnswers(answer, question.parts.length)
-    base = perPart
-      ? question.parts.map((p, i) => `${i + 1}. ${p.text}\nAnswer: ${perPart[i]!}`).join("\n\n")
-      : `Questions:\n${question.parts.map((p, i) => `${i + 1}. ${p.text}`).join("\n")}\n\nAnswer:\n${answer}`
-  } else {
-    base = answer
-  }
-  return steerBlock ? `${base}\n\n${steerBlock}` : base
 }
 
 /** True when a quest currently has open questions and no other active or ready work left. */

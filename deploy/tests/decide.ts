@@ -79,6 +79,29 @@ try {
     }],
   })
 
+  for (const [i, text] of [
+    "Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN",
+  ].entries()) {
+    const q = mkQuestWithQuestion("credential-" + i, 50 + i, "unread")
+    const item = { ...q.questions![0]!, kind: "asked" as const, parts: [{ text, choices: ["Type it here"] }] }
+    store.save("quest", { ...q, questions: [item] })
+    const re = { message: "ask-" + item.id, from: "god" as const, text }
+    const value = "violet river meadow"
+    const reply = god.wish(p, { text: value, by: owner.id, re })
+    need(reply.text === "(hidden)" && !JSON.stringify(store.get("message", reply.id)).includes(value), "Direct reply leaked")
+    const note = reply.id.slice(-6)
+    god.apply(p, [reply], {
+      notes: [{ id: note, became: "steer", quest: q.n }],
+      answer: [{ question: item.id, note, text: ask.SECRET_CHOICES[0] }],
+    }, fakeRun())
+    need(store.get("quest", q.id)?.questions?.[0]?.state === "open", "Model substituted a fixed choice")
+    need(god.wish(p, { text: "4827", by: owner.id }).text === "(hidden)", "Bare PIN retained")
+    const ordinary = "Please approve the plan for quest 4."
+    need(god.wish(p, { text: ordinary, by: owner.id }).text === ordinary, "Owner decision lost")
+    need(god.wish(p, { text: ask.SECRET_CHOICES[1], by: owner.id, re }).text === ask.SECRET_CHOICES[1], "Fixed choice lost")
+    store.remove("quest", q.id)
+  }
+
   // 1. Prompt data instructs the God to set "again":true only for clear retry requests and not negative/ambiguous replies.
   for (const kind of ["unread", "approval"] as const) {
     const q1 = mkQuestWithQuestion(`q-prompt-${kind}`, kind === "unread" ? 1 : 2, kind)

@@ -15,7 +15,7 @@ const LARGE = new Set([
   "src/agents.ts", "src/ask-run.ts", "src/care.ts", "src/catalog.ts", "src/changes.ts", "src/elastic.ts", "src/eta.ts", "src/files.ts", "src/god.ts",
   "src/hearing.ts", "src/history.ts", "src/home.ts", "src/lessons.ts", "src/logo.ts", "src/looks/data.ts", "src/looks/first/pages-core.ts",
   "src/looks/first/pages-more.ts", "src/looks/third/pages.ts", "src/main.ts", "src/parts.ts", "src/proving.ts", "src/push.ts", 
-  "src/readable.ts", "src/settle.ts", "src/skills.ts", "src/speech.ts", "src/status.ts",
+  "src/readable.ts", "src/skills.ts", "src/speech.ts", "src/status.ts",
   "src/stuck.ts", "src/suggest.ts", "src/t3.ts", "src/threads.ts", "src/tighten.ts", "src/todos.ts", "src/touched.ts", "src/tryout.ts", "src/types.ts", "src/unpack.ts",
   "src/waits.ts", "src/web/add.tsx", "src/web/agent.tsx", "src/web/atlas/camera.ts", "src/web/atlas/cities.ts", "src/web/atlas/index.tsx",
   "src/web/atlas/sheet.tsx", "src/web/changes.tsx", "src/web/cite.tsx", "src/web/counts.ts", "src/web/dictation.tsx",

@@ -8,7 +8,6 @@ import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
 import { checksAll, collectQuestProofs, endProof, proofText, prove } from "../proving.ts"
-import { stopSettleRuns } from "../settle.ts"
 import { questsWait, shopFree, shopSpare, shopWait, takeShop, began } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
@@ -236,7 +235,6 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   if (!q) throw new Error("This quest is over or goes live already.")
   if (reviewDecision(q, tasksOf(q))) throw new Error(scoutsOnly)
   clearQuestHelp(q.id)
-  stopSettleRuns(q)
   closeQuestions(q, "Finished by hand.")
   goingState.delete(q.id)
   const qNow = fresh(q) ?? q

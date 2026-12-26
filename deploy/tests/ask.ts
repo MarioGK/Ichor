@@ -1,5 +1,5 @@
 /**
- * Unit checks for agent questions: parsing, secret/risk detection, prompts,
+ * Unit checks for agent questions: parsing, credential detection, prompts,
  * status/waitsForOwner/needsYou, history owner-time accounting, and server/elastic rules.
  */
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -42,7 +42,6 @@ const {
   formatAnswerForAgent,
   hasUnreadAsk,
   hear,
-  isRisky,
   onlyQuestions,
   openQuestions,
   parseAsk,
@@ -50,7 +49,6 @@ const {
   questionMessageText,
   recordQuestion,
   setAnswerHandler,
-  setMayHold,
   unheard,
   unreadParts,
   waitsForOwner,
@@ -77,7 +75,7 @@ function eq<T>(actual: T, expected: T, what: string) {
 const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|worktree|worktrees|thread|threads|rebase|rebased|rebasing|undefined|nan|t3 code)\b/i
 
 try {
-  // 1. parseAsk: boolean ask ignored, array ask parsed without truncating parts or choices, clean() hides keys, unknown/missing about is risky.
+  // 1. parseAsk: boolean ask ignored, array ask parsed without truncating parts or choices, clean() hides keys, unknown/missing about is preserved.
   eq(parseAsk({ ask: true, tasks: [] }), undefined, "boolean ask=true is not an agent question")
   eq(parseAsk({ ask: false, tasks: [] }), undefined, "boolean ask=false is not an agent question")
   eq(parseAsk({ ask: [] }), undefined, "empty ask array is ignored")
@@ -107,7 +105,6 @@ try {
   eq(parsed.parts[4]!.text, "Fifth (must be kept)?", "fifth part preserved")
   need(!parsed.parts[1]!.text.includes("sk_live_"), "clean() must hide secrets in question text")
   eq(parsed.about, "other", "known about preserved")
-  eq(isRisky({ about: parsed.about, secret: parsed.secret, kind: "asked" }), false, "about=other non-secret is not risky")
 
   // Template [""] in JSON ask yields free-text; incomplete parts or choices return undefined instead of silently dropping.
   const freeFromTemplate = parseAsk({ ask: [{ question: "Which port?", choices: [""] }], about: "other" })
@@ -151,7 +148,7 @@ try {
   eq(recovered.parts[0]!.choices[6], longChoice, "choice label > 200 chars preserved without silent clipping")
   eq(recovered.parts[1]!.multi, true, "parsePendingRequests preserves multiSelect")
   eq(JSON.stringify(recovered.parts[1]!.choices), JSON.stringify(["Otter", "otter", "Fox"]), "case-distinct provider choices survive")
-  eq(recovered.about, "unknown", "tool requests default to unknown (risky, owner-only)")
+  eq(recovered.about, "unknown", "tool requests default to unknown")
 
   const recoveredMultiEntries = parsePendingRequests([
     { question: "First?", choices: ["Yes", "No"] },
@@ -176,14 +173,23 @@ try {
   const unknownAbout = parseAsk({ ask: [{ question: "Do thing?" }], about: "mystery" })
   need(unknownAbout, "unknown about still parses")
   eq(unknownAbout.about, "unknown", "unknown about stored as unknown")
-  eq(isRisky({ about: unknownAbout.about, kind: "asked" }), true, "unknown about counts as risky")
 
   const missingAbout = parseAsk({ ask: [{ question: "Do thing?" }] })
-  need(missingAbout && missingAbout.about === "unknown" && isRisky({ about: missingAbout.about, kind: "asked" }),
-    "missing about counts as risky")
+  need(missingAbout?.about === "unknown", "missing about stays unknown")
 
-  for (const risky of ["delete", "money", "keys", "live"] as const) {
-    eq(isRisky({ about: risky, kind: "asked" }), true, `about=${risky} is risky`)
+  for (const question of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"]) {
+    for (const part of [{ question }, { question: "Choose", choices: [question] }]) {
+      need(parseAsk({ ask: [part], about: "other" })?.secret, question)
+      need(parsePendingRequests([{ input: { questions: [part] } }])?.secret, question)
+    }
+  }
+  for (const flag of [{ secret: true }, { about: "keys" }]) {
+    const part = { question: "Continue?", choices: ["Unsafe"] }
+    need(parseAsk({ ask: [part], ...flag })?.secret, "outer flag")
+    need(parseAsk({ ask: [{ ...part, ...flag }] })?.secret, "part flag")
+    const parsed = parsePendingRequests([{ ...part, about: "other" }, { input: { questions: [part], ...flag } }])
+    need(parsed?.secret && parsed.parts[0]!.choices.length === 0, "later nested flag protects all parts")
+    eq(JSON.stringify(parsed.parts[1]!.choices), JSON.stringify(SECRET_CHOICES), "fixed choices only")
   }
 
   // 2. Secret detection: positive and negative cases across supported languages, fixed choices.
@@ -226,7 +232,6 @@ try {
   const secAsk = parseAsk({ ask: [{ question: "What is the webhook secret?", choices: ["a", "b", "c"] }], about: "other" })
   need(secAsk && secAsk.secret === true, "question asking for secret marks secret=true")
   eq(JSON.stringify(secAsk.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]), "secret question gets only two fixed choices")
-  eq(isRisky({ about: secAsk.about, secret: secAsk.secret, kind: "asked" }), true, "secret question is risky")
 
   // 3. Unread & approval parts have plain text (no T3 Code, no thread) and fixed Try again choice.
   for (const parts of [unreadParts("leader"), unreadParts("task", 2), unreadParts("task", 2, 2), unreadParts("check", 2), unreadParts("judge"), approvalParts("task", 1)]) {
@@ -323,28 +328,17 @@ try {
   need(guestStatus.you.includes("owner"), `guest reads owner answers: ${guestStatus.you}`)
   need(!FORBIDDEN.test(guestStatus.now) && !FORBIDDEN.test(guestStatus.you), "guest status clean")
 
-  // Held question (hold in the future) is not shown yet!
-  const qHeld: Quest = { ...qBase, questions: [{ ...openBuilderQ, hold: now + 30_000 }] }
-  eq(waitsForOwner(qHeld, now), false, "held question does not wait for owner yet")
-  eq(needsYou(qHeld, now), false, "held question needsYou=false")
-  eq(say(qHeld, [task1], { now }).needs, false, "held question say.needs=false")
-  // Once hold time passes, it IS shown!
-  eq(waitsForOwner(qHeld, now + 31_000), true, "expired hold waits for owner")
-
-  // 6. mayHold hook + openQuestions across workspaces & rooms + closeQuestions.
-  setMayHold(() => 30_000)
-  const recHeld = recordQuestion(qBase, {
-    who: "task", task: 1, run: task1.run!, parts: [{ text: "Held question?", choices: [] }],
+  // Legacy timestamps must not delay publication or Needs you.
+  const qHeld = { ...qBase, questions: [{ ...openBuilderQ, hold: now + 30_000 }] }
+  need(waitsForOwner(qHeld, now) && needsYou(qHeld, now) && say(qHeld, [task1], { now }).needs, "legacy question visible now")
+  const rec = recordQuestion(qBase, {
+    who: "task", task: 1, run: task1.run!, parts: [{ text: "Which format?", choices: ["JSON", "Text"] }],
     about: "other", kind: "asked",
   })
-  need(recHeld.created && !!recHeld.question.hold, "mayHold sets hold")
-  need(!store.get("message", `ask-${recHeld.question.id}`), "held question posts no chat message yet")
-  eq(openQuestions(proj.id).length, 0, "openQuestions hides held by default")
-  eq(openQuestions(proj.id, { includeHeld: true }).length, 1, "openQuestions includeHeld shows held")
-  // After hold expires, ensureQuestionMessage posts it once.
-  const posted = ensureQuestionMessage(recHeld.quest, recHeld.question, recHeld.question.hold! + 1)
-  need(posted && posted.id === `ask-${recHeld.question.id}` && posted.asks === true, "message posted once hold expires")
-  setMayHold(() => false)
+  const posted = store.get("message", "ask-" + rec.question.id)
+  need(rec.created && posted?.asks, "posted immediately")
+  eq(openQuestions(proj.id).length, 1, "visible immediately")
+  eq(ensureQuestionMessage(rec.quest, rec.question), posted, "publication is idempotent")
 
   // formatAnswerForAgent: single part, free-form multi-part, numbered multi-part, line-per-part multi-part.
   eq(formatAnswerForAgent({ ...openBuilderQ, state: "answered", answer: "Yes, use vars" }), "Yes, use vars", "single-part exact words")
@@ -558,7 +552,7 @@ process.exit(1)
     eq(readFileSync(logFile, "utf8").split("---").filter(s => s.trim()).length, 1, "t3.send must not send on try 2 after thread became pending")
   }
 
-  // 13. Member view of a quest in src/member.ts exposes ONLY the 12 allowed question fields and omits held questions.
+  // 13. Member view of a quest in src/member.ts exposes ONLY the 12 allowed question fields including previously held questions.
   {
     const guestUser: User = store.save("user", { id: "u-guest", name: "Guest", email: "g@example.test", role: "guest", at: now })
     store.save("user", { id: "u-owner", name: "Owner", email: "o@example.test", role: "owner", at: now })
@@ -575,7 +569,7 @@ process.exit(1)
         {
           id: "q-rg-2", n: 2, who: "leader", thread: "thr-secret-2", server: "alpha-secret",
           at: now - 3_000, parts: [{ text: "Held by God?", choices: [] }],
-          about: "other", kind: "asked", hold: now + 60_000, state: "open",
+          about: "other", kind: "asked", ...{ hold: now + 60_000 }, state: "open",
         },
         {
           id: "q-rg-3", n: 3, who: "task", task: 2, thread: "thr-secret-3", server: "alpha-secret",
@@ -594,8 +588,8 @@ process.exit(1)
     const guestMe = { id: guestUser.id, name: guestUser.name, email: guestUser.email, role: "member" as const, owner: false, session: "s-guest" }
     const view = memberMod.member(memberMod.seen(guestMe), "quest", sharedQuest) as Quest | undefined
     need(view && Array.isArray(view.questions), `Guest quest view must include visible questions: ${JSON.stringify(view)}`)
-    eq(view.questions!.length, 3, "Guest quest view must omit held questions")
-    need(!view.questions!.some(x => x.id === "q-rg-2"), "Held question must be left out of guest view")
+    eq(view.questions!.length, 4, "Guest sees all questions")
+    need(view.questions!.some(x => x.id === "q-rg-2"), "Legacy question is visible")
 
     const ALLOWED = ["id", "n", "who", "task", "at", "parts", "kind", "secret", "state", "answer", "by", "ended"]
     const ALLOWED_SET = new Set(ALLOWED)
@@ -615,7 +609,7 @@ process.exit(1)
       "Fully populated guest question must have the exact 12 allowed fields",
     )
     const rawJson = JSON.stringify(view)
-    for (const secretStr of ["thr-secret", "alpha-secret", "internal-why", "Held by God", "The agent went on"]) {
+    for (const secretStr of ["thr-secret", "alpha-secret", "internal-why", "The agent went on"]) {
       need(!rawJson.includes(secretStr), `Guest quest JSON leaked "${secretStr}": ${rawJson}`)
     }
   }
@@ -691,10 +685,7 @@ process.exit(1)
     )
   }
 
-  // "other" that speaks of deleting, paying or going live is the owner's. Secret and retry-only questions take fixed choices only.
-  for (const [question, about] of [["Delete the old records?", "delete"], ["Should I buy a second server?", "money"], ["Deploy it now?", "live"], ["Which dropdown style?", "other"]] as const) {
-    eq(parseAsk({ ask: [{ question }], about: "other" })?.about, about, `about of "${question}"`)
-  }
+  // Secret and retry-only questions take fixed choices only.
   const one = (n: number, kind: Question["kind"], secret?: boolean): Question => ({ id: `q-fixed-q${n}`, n, who: "leader", thread: `thr-fixed-${n}`, server: "alpha", at: Date.now(), parts: [{ text: "Q?", choices: [] }], about: "unknown", kind, ...(secret && { secret }), state: "open" })
   store.save("quest", { id: "q-fixed", n: 90, project: proj.id, title: "Fixed", goal: "Fixed", state: "paused", round: 1, at: Date.now(), questions: [one(1, "asked", true), one(2, "unread"), one(3, "approval")] } as Quest)
   for (const n of [1, 2, 3]) eq(answerQuestion("q-fixed", `q-fixed-q${n}`, "Use hunter two", "owner").ok, false, `free words refused for question ${n}`)
@@ -891,6 +882,24 @@ process.exit(1)
       eq(store.get("task", badApprRun.t.id)?.state, "running", "approval task must remain running when stored answer is invalid")
       eq(store.get("quest", badApprRun.q.id)?.questions?.[0]?.state, "open", "invalid stored approval answer must reopen question")
       eq(store.get("quest", badApprRun.q.id)?.questions?.[0]?.answer, undefined, "invalid stored approval answer must be cleared")
+
+      for (const [i, patch] of ([
+        { parts: [{ text: "Please type your Stripe key here", choices: [] }] },
+        { parts: [{ text: "What is your account passcode?", choices: [] }] },
+        { parts: [{ text: "Choose", choices: ["Please enter your banking PIN"] }] },
+        { secret: true }, { about: "keys" }, { by: "god" },
+      ] satisfies Partial<Question>[]).entries()) {
+        const id = "q-legacy-" + i
+        const { q, t } = mkRestricted(id, 800 + i, {
+          ...one(1, "asked"), id: id + "-q1", who: "task", task: 1, thread: id, state: "answered",
+          answer: "violet river meadow", by: "owner", ended: now - 1_000, ...patch,
+        })
+        need(!prompts.answeredQuestions(q), "Unsafe legacy answer must not enter a new prompt")
+        await runner.attend(proj, { who: "task", questId: q.id, taskId: t.id })
+        eq(told.length, 0, "Invalid stored reply must never reach the agent")
+        const item = store.get("quest", id)?.questions?.[0]
+        need(item?.state === "open" && !item.answer, "Invalid stored reply must be cleared")
+      }
 
       const badSecRun = mkRestricted("q-deliver-secret", 75, {
         id: "q-deliver-secret-q1", n: 1, who: "task", task: 1, thread: "thr-d-sec", server: "alpha", at: now - 4_000,

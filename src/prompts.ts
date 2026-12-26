@@ -1,4 +1,6 @@
 /** What the agents are told. Short on purpose: they are good models. */
+import { secretQuestion, SECRET_CHOICES } from "./ask-risk.ts"
+import { looksSecret } from "./secret.ts"
 import { campaignContext, canCut, type TooBig } from "./campaign.ts"
 import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, type CampaignPeer } from "./cut.ts"
 import { allowedFor } from "./models.ts"
@@ -29,7 +31,8 @@ export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is no
 
 /** Answered agent questions of a quest, included in every agent prompt of that quest. */
 export function answeredQuestions(q: Pick<Quest, "questions">): string | undefined {
-  const list = (q.questions ?? []).filter(x => x.state === "answered" && x.kind === "asked" && x.answer)
+  const list = (q.questions ?? []).filter(x => x.state === "answered" && x.kind === "asked" && x.answer
+    && x.by === "owner" && !looksSecret(x.answer) && (!secretQuestion(x) || SECRET_CHOICES.some(c => c === x.answer)))
   if (!list.length) return undefined
   return list.map(x => {
     const qText = x.parts.map(p => p.text).join(" / ")

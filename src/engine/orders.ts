@@ -11,7 +11,6 @@ import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
 import { apart, joinInto } from "../same.ts"
 import { hide } from "../secret.ts"
-import { stopSettleRuns } from "../settle.ts"
 import { forgetWaiting, clearFirstClaim } from "../servers.ts"
 import { all, get, newId, remove, save } from "../store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, twiceResetMark, twiceStepKey } from "../stuck.ts"
@@ -139,7 +138,6 @@ export function archiveProject(project: Project) {
   for (const q of all("quest") as Kept[]) {
     if (q.project !== p.id) continue
     goingState.delete(q.id)
-    stopSettleRuns(q)
     closeQuestions(q, "The workspace was archived.")
     clearQuestHelp(q.id)
     const curQ = fresh(q) ?? q
@@ -356,12 +354,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
     const stopped = set({ state: "stopped", resuming: undefined, before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, stepFails: undefined, finishFails: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
-    stopSettleRuns(stopped)
     closeQuestions(stopped, "The quest was stopped.")
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
     if (q.help?.case) clearQuestHelp(q.id)
-    const paused = set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused" })
-    stopSettleRuns(paused)
+    set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused" })
   }
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()

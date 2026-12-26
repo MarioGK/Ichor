@@ -7,8 +7,8 @@ import { due, sweepOld } from "./cleanup.ts"
 import { due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
+import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { expireHeldQuestions, settleStep } from "./settle.ts"
 import { all, get, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
@@ -141,7 +141,6 @@ export function tick() {
   waitsTick()
   for (const p of all("project")) if (!p.archived) {
     once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
-    once(`settle ${p.id}`, () => settleStep(p), () => {})
   }
   const allQuests = (all("quest") as Kept[]).sort((a, b) => (a.small ? 0 : 1) - (b.small ? 0 : 1))
   const ordered = groupIds.size
@@ -157,6 +156,7 @@ export function tick() {
       })()
     : allQuests
   for (let q of ordered) {
+    q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
     // Do this synchronously, before the independent landing and shared test queues run.
     if (q.reviewOnly !== false && !["delivered", "stopped", "stuck"].includes(q.state)) {
@@ -166,7 +166,6 @@ export function tick() {
       const why = reviewOnly && reviewProblem(q, tasks)
       if (why) { stuck(q, why, "plans"); continue }
     }
-    expireHeldQuestions(q)
     const undo = q.undo?.state
     if (undo === "looking" || undo === "taking" || undo === "bringing") {
       undoTick(q)

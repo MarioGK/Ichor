@@ -11,6 +11,7 @@ import {
   secretQuestion,
   whoLabel,
 } from "./ask.ts"
+import { settingsParts } from "./ask-risk.ts"
 import { alike } from "./leaders.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
@@ -56,11 +57,14 @@ export const questionTag = (q: Pick<Quest, "n">, question: Pick<Question, "n">) 
 /** Shield direct replies and short passwords that general key detection misses, before saving a note. */
 export function hideSecretReply(project: string, text: string, replyTo?: string): boolean {
   if (matchSecretChoice(text)) return false
-  const secrets = openQuestions(project).filter(x => secretQuestion(x.question))
-  if (!secrets.length) return false
-  return secrets.some(x => replyTo === `ask-${x.question.id}`) || looksSecret(text)
+  // A direct reply can race a close or another device's answer.
+  if (replyTo && all("quest").some(q => q.project === project && q.questions?.some(x =>
+    replyTo === "ask-" + x.id && secretQuestion(x)))) return true
+  if (!openQuestions(project).some(x => secretQuestion(x.question))) return false
+  return looksSecret(text)
+    || /^\s*\p{Nd}{3,12}\s*$/u.test(text)
     || /^\s*(?=\S{6,}\s*$)(?=\S*\p{L})\S*[\d@#$%!*_-]\S*\s*$/u.test(text)
-    || /\b(?:contrase[ñn]a|password|senha)\s*(?:es\b|is\b|é|[:=])/i.test(text)
+    || /\b(?:contrase[ñn]a|password|senha|passcode|pin|stripe key|api key)\s*(?:es\b|is\b|é|[:=])/i.test(text)
 }
 
 const safeData = (s: string | undefined, max = 300) =>
@@ -142,7 +146,7 @@ export function decidePromptData(
         : question.kind === "unread" || question.kind === "approval"
           ? ' [only retry possible: add "again":true in "answer" only if the owner clearly asks to try again; if negative, ambiguous, or other words, do not retry and explain or ask]'
           : ""
-      const partsText = question.parts.map((part, i) => {
+      const partsText = (secretQuestion(question) ? settingsParts(question.parts) : question.parts).map((part, i) => {
         const num = question.parts.length > 1 ? `${i + 1}) ` : ""
         const choices = part.choices.length
           ? ` choices: ${part.choices.map(c => safeData(c, 120)).join(", ")}${part.multi ? " (pick one or more)" : ""}`

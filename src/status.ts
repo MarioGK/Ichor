@@ -187,9 +187,9 @@ const isWaitCause = (x: unknown): x is WaitCause =>
 const isStuckCause = (x: unknown): x is StuckCause =>
   x === "plans" || x === "rounds" || x === "merge" || x === "send" || x === "live" || x === "answer" || x === "error"
 
-/** Open questions on a quest that are currently visible to the owner (not held by the God). */
+/** Open questions on a quest visible to the owner. */
 export function shownQuestions(q: Pick<Quest, "questions">, now = Date.now()): Question[] {
-  return (q.questions ?? []).filter(x => x.state === "open" && (!x.hold || x.hold <= now))
+  return (q.questions ?? []).filter(x => x.state === "open")
 }
 
 /** One function deciding whether a quest currently waits for the owner. */

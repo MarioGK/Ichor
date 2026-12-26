@@ -1,0 +1,54 @@
+/** Copy this file alone to the previous revision. The public answer boundary used to accept the first call. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Question } from "../../src/types.ts"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-owner-answers-"))
+try {
+  process.env.ICHOR_HOME = home
+  process.env.ICHOR_TEST = "1"
+  delete process.env.TS_KEY
+  delete process.env.TS_KEY_FILE
+  const store = await import("../../src/store.ts")
+  const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk } = await import("../../src/ask.ts")
+  const at = Date.now()
+  const question: Question = {
+    id: "owner-q1", n: 1, who: "leader", thread: "leader", server: "alpha", at,
+    parts: [{ text: "Which color?", choices: ["Blue", "Gold"] }],
+    kind: "asked", about: "other", state: "open",
+  }
+  const q = store.save("quest", {
+    id: "owner", n: 1, project: "isolated", title: "Palette", goal: "Choose", state: "working",
+    round: 1, at, questions: [question],
+  })
+  let writes = 0
+  const unlisten = store.listen(() => { writes++ })
+  for (const by of ["god", "guest", undefined, null]) {
+    assert.equal(answerQuestion(q.id, question.id, "Blue", by as "god", "Use Blue").ok, false,
+      "Only the owner can answer an ordinary choice")
+  }
+  assert.equal(writes, 0)
+  unlisten()
+  const legacy = { ...question, hold: at + 60_000 }
+  const held = store.save("quest", { ...q, questions: [legacy] })
+  assert.equal(openQuestions().length, 1)
+  ensureOpenMessages(held)
+  ensureOpenMessages(held)
+  assert.equal(store.all("message").length, 1)
+  for (const text of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"]) {
+    assert.equal(parseAsk({ ask: [{ question: text }] })?.secret, true)
+    const raw = { ...question, parts: [{ text: "Choose", choices: [text] }] }
+    store.save("quest", { ...q, questions: [raw] })
+    assert.equal(answerQuestion(q.id, question.id, "4827", "owner").ok, false)
+    assert.ok(!JSON.stringify(store.get("quest", q.id)).includes('"4827"'))
+  }
+  store.save("quest", q)
+  assert.equal(answerQuestion(q.id, question.id, "Azul, por favor", "owner").ok, true)
+  assert.equal(answerQuestion(q.id, question.id, "Gold", "owner").ok, false)
+  assert.equal(store.get("quest", q.id)?.questions?.[0]?.answer, "Azul, por favor")
+  console.log("Owner only, immediate publication, credential choices and duplicate protection passed.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

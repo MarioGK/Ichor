@@ -233,6 +233,38 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
   eq([...html.matchAll(/<button\b/g)].length, 2, "secret: must have exactly its two fixed choice buttons")
 }
 
+// Stored questions can predate both the detector and the fixed choices.
+const credentials = [
+  "Please type your Stripe key here",
+  "What is your account passcode?",
+  "Please enter your banking PIN",
+]
+const protectedQuestions = [
+  ...credentials.flatMap(text => [
+    mkQ({ parts: [{ text, choices: ["Agent option"] }] }),
+    mkQ({ parts: [{ text: "Choose", choices: [text, "Agent option"] }] }),
+  ]),
+  mkQ({ secret: true, parts: [{ text: "Choose", choices: ["Agent option"] }] }),
+  mkQ({ about: "keys", parts: [{ text: "Choose", choices: ["Agent option"] }] }),
+].map((x, i) => ({ ...x, id: "protected-" + i, n: i + 1, thread: "agent-" + i }))
+for (const question of protectedQuestions) {
+  const html = drawCard(question, { compact: true })
+  need(hasText(html, SECRET_NOTICE) && SECRET_CHOICES.every(c => hasText(html, c)), "Missing Settings controls")
+  need(!/<(?:input|textarea)\b|Agent option/.test(html), "Credential card exposed arbitrary input")
+  eq([...html.matchAll(/<button\b/g)].length, 2, "Only the two Settings choices")
+}
+const warning = "Never type keys or passwords here. Put them in Settings."
+const ordinary = drawCard(mkQ({ parts: [{ text: "Please type your primary key here", choices: [] }] }))
+need(ordinary.includes("<textarea") && ordinary.includes(">" + warning + "<"), "Primary key needs ordinary controls and warning")
+const mixed = drawCard(mkQ({ parts: [
+  { text: "Which format?", choices: ["CSV", "JSON"] },
+  { text: "Which title?", choices: [] },
+] }))
+need(mixed.includes("<input") && mixed.includes("<textarea"), "Multipart free text missing")
+eq(mixed.split(warning).length - 1, 2, "Each multipart field needs its own warning")
+const css = readFileSync(join(REPO, "src/web/game/question.css"), "utf8")
+need(/\.gask-quest\s*\{[^}]*min-height:\s*44px/.test(css), "The full quest anchor must be at least 44px high")
+
 // 1h. Unread
 {
   const html = drawCard(mkQ({
@@ -597,7 +629,14 @@ const qCliTwo: Quest = {
 
 putDoc.run("user", "owner", JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now - 86_400_000 } satisfies User))
 putDoc.run("project", pDoc.id, JSON.stringify(pDoc))
-for (const q of [qWs, qApi, qCliOne, qCliTwo]) putDoc.run("quest", q.id, JSON.stringify(q))
+const protectedQuest = { ...qApi, id: "protected", n: 5, questions: protectedQuestions }
+for (const question of protectedQuestions) {
+  const id = "ask-" + question.id
+  putDoc.run("message", id, JSON.stringify({
+    id, project: pDoc.id, from: "god", text: "Use Settings", quest: protectedQuest.id, question: question.id, asks: true, at: now,
+  }))
+}
+for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
 db.close()
 
 let oauthAsked = new URLSearchParams()
@@ -765,6 +804,41 @@ try {
   eq(apiSecondBody.wrong, "This question was already answered.", "Second API answer plain error")
   const apiCheck = await (await fetch(`${baseUrl}/api/quest/${qApi.id}`, { headers: { authorization: `Bearer ${key}` } })).json() as Quest
   eq(apiCheck.questions![0]!.answer, "Keep it dark", "Second API answer must not change stored answer")
+
+  const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" }
+  const url = baseUrl + "/api/quest/" + protectedQuest.id
+  const value = "violet river meadow"
+  for (const question of protectedQuestions) {
+    const payload = { quest: protectedQuest.id, question: question.id, text: value }
+    const refused = await fetch(url, { method: "POST", headers, body: JSON.stringify({ ...payload, what: "answer" }) })
+    eq(refused.status, 400, "HTTP must refuse arbitrary credential text")
+    need((await refused.text()).includes(SECRET_NOTICE), "HTTP refusal must point to Settings")
+    wsOwner1.seen.length = 0
+    wsOwner1.send("answer", payload)
+    await wsOwner1.until("Missing WS Settings refusal", m => m.wrong?.includes(SECRET_NOTICE))
+    wsOwner1.seen.length = 0
+    wsOwner1.send("agent.say", { quest: protectedQuest.id, thread: question.thread, text: value })
+    await wsOwner1.until("Agent message must not bypass Settings", m => m.wrong?.includes(SECRET_NOTICE))
+    const reply = await fetch(baseUrl + "/api/say", {
+      method: "POST", headers, body: JSON.stringify({ project: pDoc.id, text: value, re: { message: "ask-" + question.id } }),
+    })
+    const note = await reply.json() as MessageDoc
+    eq(note.text, "(hidden)", "Conversation must hide even ordinary-looking credential replies")
+    const stored = await fetch(baseUrl + "/api/message/" + note.id, { headers })
+    need(stored.ok && !(await stored.text()).includes(value), "Stored conversation leaked a reply")
+  }
+  const protectedState = await (await fetch(url, { headers })).json() as Quest
+  need(protectedState.questions?.every(x => x.state === "open" && !x.answer), "Restricted question changed")
+  need(!JSON.stringify(protectedState).includes(value), "Submitted credential retained in quest or events")
+  const unrelated = "Please stop quest 9 and explain what happened."
+  const other = await fetch(baseUrl + "/api/say", {
+    method: "POST", headers, body: JSON.stringify({ project: pDoc.id, text: unrelated }),
+  })
+  eq((await other.json() as MessageDoc).text, unrelated, "Unrelated owner note must survive")
+  const fixed = await fetch(url, { method: "POST", headers, body: JSON.stringify({
+    what: "answer", question: protectedQuestions[0]!.id, text: SECRET_CHOICES[1],
+  }) })
+  eq(fixed.status, 200, "Settings choice accepted")
 
   // 3e. CLI deploy/ichor.ts: watch prints question in full and exits 3; quest shows question; answer handles 1 and 2 open questions.
   const cliEnv = { PATH: process.env.PATH!, HOME: home, ICHOR_URL: baseUrl, ICHOR_KEY: key }

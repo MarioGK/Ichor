@@ -91,7 +91,6 @@ export const slowMod = await import("../src/slow.ts")
 export const needsMod = await import("../src/needs.ts")
 export const glanceMod = await import("../src/web/game/glance.ts")
 export const searchMod = await import("../src/search.ts")
-export const settleMod = await import("../src/settle.ts")
 export const decideMod = await import("../src/decide.ts")
 export const waitsMod = await import("../src/waits.ts")
 export const schedulesMod = await import("../src/schedules.ts")
@@ -273,7 +272,6 @@ export const origPauseTiming = pauseTiming ? { ...pauseTiming } : undefined
 export const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 export const origHomeTiming = { ...homeMod.homeTiming }
 export const origAskTiming = { ...askMod.askTiming }
-export const origSettleTiming = { ...settleMod.settleTiming }
 export const origWaitTiming = { ...waitsMod.waitTiming }
 export const origStopTiming = { ...t3.stopTiming }
 export const origFreshTiming = { ...god.freshTiming }
@@ -531,7 +529,7 @@ export async function waitFor(questId: string, pred: (q: Quest) => boolean, ms =
 export let failed = 0
 /** What the fake T3 Code and the fake servers can do, for trials in files of their own. */
 export const rig = {
-  root: root!, t3Home, syncServerLoads, defaultModels, setHomeUrl, dropAfterSend, askOnNextSend, readFakeThread, deleteFakeThread, makeBareRepo, assertPartsAddUp,
+  root: root!, t3Home, syncServerLoads, defaultModels, setHomeUrl, dropAfterSend, askOnNextSend, seedThread, readFakeThread, deleteFakeThread, makeBareRepo, assertPartsAddUp,
   set offlineServers(v: boolean) { offlineServers = v },
   set fullServers(v: boolean) { fullServers = v },
   set customLoad(v: typeof customLoad) { customLoad = v },
@@ -554,9 +552,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(askMod.askTiming, origAskTiming)
-  Object.assign(settleMod.settleTiming, origSettleTiming)
   Object.assign(waitsMod.waitTiming, origWaitTiming)
-  askMod.setMayHold(() => false)
   Object.assign(t3.stopTiming, origStopTiming)
   Object.assign(god.freshTiming, origFreshTiming)
   todosMod.todoClock.now = origTodoClock
@@ -646,9 +642,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(askMod.askTiming, origAskTiming)
-    Object.assign(settleMod.settleTiming, origSettleTiming)
     Object.assign(waitsMod.waitTiming, origWaitTiming)
-    askMod.setMayHold(() => false)
     Object.assign(t3.stopTiming, origStopTiming)
     Object.assign(god.freshTiming, origFreshTiming)
     todosMod.todoClock.now = origTodoClock

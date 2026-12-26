@@ -113,6 +113,25 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       }),
     }))
 
+    const multipart = pickedQuests[1]!
+    multipart.questions![0]!.parts = [
+      { text: "Which format?", choices: ["Text", "Markdown"] },
+      { text: "Which title?", choices: [] },
+    ]
+    const credential = pickedQuests[3]!
+    const request = credential.questions![0]!
+    request.about = "other"
+    delete request.secret
+    request.parts = [{ text: "Please enter your banking PIN", choices: ["Type it here"] }]
+    for (const q of [multipart, credential]) {
+      const question = q.questions![0]!
+      const id = "ask-" + question.id
+      putDoc.run("message", id, JSON.stringify({
+        id, project: project.id, from: "god", asks: true, quest: q.id, question: question.id,
+        text: question.parts[0]!.text, at: question.at,
+      }))
+    }
+
     const pickedIds = new Set(pickedQuests.map(q => q.id))
     for (const q of pickedQuests) putDoc.run("quest", q.id, JSON.stringify(q))
     for (const t of tasks.filter(x => pickedIds.has(x.quest))) putDoc.run("task", t.id, JSON.stringify(t))
@@ -276,6 +295,50 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     await nav(`${baseUrl}/open/${key}`)
     await waitFor(`document.querySelector(".rail, .gchat, .gb-shell, .atlas-shell")`, "app loaded")
 
+    const saved: string[] = []
+    for (const width of [360, 390, 1440]) {
+      await setView(width, width === 360 ? 800 : width === 390 ? 844 : 900, "dark")
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: width < 900 })
+      for (const q of [multipart, credential]) {
+        const secret = q === credential
+        for (const surface of ["chat", "quest"]) {
+          const label = `q14-44-${surface}-${secret ? "settings" : "multipart"}-${width}`
+          const route = surface === "chat" ? "chat" : "quest/" + q.id
+          await nav(`${baseUrl}/#w/${project.id}/${route}`)
+          const selector = `[data-question="${q.questions![0]!.id}"]`
+          await waitFor(`document.querySelector('${selector} .gask-quest')`, label)
+          await cdp.eval(`document.querySelector('${selector}').scrollIntoView({ block: "center" })`)
+          await Bun.sleep(300)
+          const metrics = await cdp.eval(`(() => {
+            const card = document.querySelector('${selector}')
+            const link = card.querySelector("a.gask-quest").getBoundingClientRect()
+            const rect = card.getBoundingClientRect()
+            return {
+              height: link.height,
+              fits: rect.left >= -1 && rect.right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1,
+              fields: card.querySelectorAll("input, textarea").length,
+              warnings: card.innerText.split("Never type keys or passwords here. Put them in Settings.").length - 1,
+              settings: !!card.querySelector(".gask-secret-note") && !card.innerText.includes("Type it here"),
+              choices: [...card.querySelectorAll("button")].map(b => b.innerText.trim()),
+            }
+          })()`)
+          console.log(label, JSON.stringify(metrics))
+          need(metrics.fits && metrics.height >= 44, label + " overflow or short quest link")
+          if (secret) {
+            need(metrics.settings && !metrics.fields && metrics.choices.length === 2, label + " needs Settings choices only")
+          } else {
+            need(metrics.fields === 2 && metrics.warnings === 2, label + " needs two visible warnings")
+          }
+          if (writeShots) {
+            const path = join(shotsDir, label + ".png")
+            await cdp.shot(path)
+            saved.push(path)
+          }
+        }
+      }
+    }
+    await setView(390, 844, "dark")
+
     // 1. Open question in conversation at 390px (dark & light) and 360px (dark)
     await nav(`${baseUrl}/#w/${project.id}/chat`)
     await waitFor(`document.querySelector('[data-question="${qChoicesAsk.id}"] .gask-choice')`, "open question in conversation")
@@ -365,7 +428,6 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     const chat360Answered = join(tmp, "chat-360-answered.png")
     if (writeShots) await cdp.shot(chat360Answered)
 
-    const saved: string[] = []
     if (writeShots) {
       const compose = async (outFile: string, title: string, panels: { label: string; file: string; w: number; h: number }[], cols: number) => {
         const gap = 20, pad = 24, headH = 44, labelH = 26
