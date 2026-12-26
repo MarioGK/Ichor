@@ -82,14 +82,17 @@ Each small quest lists `order`, `after` (earlier order numbers, `-` if startable
 
 Follow-up refinement of `CUT_SKILL` (`src/cut.ts`, 3,348 / 3,500 chars; fixed `prompts.GOD` remains 399 / 400 chars) adding a concrete general procedure for widespread changes: enumerate affected pages, fields, entities or style sheets and count wiring, tests and docs; put only the smallest useful shared base first and split the rest into named bounded groups of at most about 10 files running side by side; never hide a sweep in the base, a setting or a final catch-all; recount every group and split again above 15 files or 3 parts; reserve room within the 25-quest limit by grouping related small items within budget; for every `after`, identify the new thing that would be absent without that earlier quest (never shared naming habits/conventions, already existing helpers, order or incidental file overlap); and check every demand, qualifier, edge case and proof against the resulting goals before replying.
 
-- **Measurement command:**
+- **Measure and publish commands (Angel):** measure into a fresh external directory outside the repository, then publish from its summary:
 
 ```sh
-bun deploy/god-cut.ts --wishes ~/.cache/ichor-notes/wishes-q48.json --only 4,17,20,35
+bun deploy/god-cut.ts --wishes ~/.cache/ichor-notes/wishes-q48.json --only 4,17,20,35 --raw ~/.cache/ichor-notes/cut-q82-<run>
+bun deploy/cut-report.ts ~/.cache/ichor-notes/cut-q82-<run>/summary.json
 ```
 
-- **Raw answers:** stored outside this repository under `~/.cache/ichor-notes/` once run. No wish texts or raw answers are committed.
-- **Measurement status:** **Unmeasured** (pending the single post-integration run supplied by Ichor or the Angel; genuine numbers and any missed targets will be recorded here in this quest's repair pass).
+- **Raw answers:** stored outside this repository under `~/.cache/ichor-notes/` once run. No wish texts, replies, titles, raw answers, or private paths are committed.
+- **Failed measurement attempt (separate record):** Angel run at revision `4a96ecb8` failed with HTTP 429 (monthly spending limit reached) before a complete four-wish measurement could finish; no partial, simulated, or substituted numbers were published.
+<!-- cut-report:q82:start -->
+- **Measurement status:** **Unmeasured** (pending a complete four-wish run via the two commands above; once measured, `deploy/cut-report.ts` fills every cell below and marks any missed targets).
 
 ### Targets vs previous baseline (Q4, Q17, Q20, Q35)
 
@@ -114,3 +117,4 @@ bun deploy/god-cut.ts --wishes ~/.cache/ichor-notes/wishes-q48.json --only 4,17,
 | Q20 | 8q, 7/8 <=10, max 12f, max 2p, 2 miss, after ok | 10q, 10/10 <=10, max 9f, max 2p, 0 miss, after ok | Unmeasured (pending post-integration run) |
 | Q35 | 24q, 12/24 <=10, max 43f, max 4p, 0 miss, 2 unneeded after | 24q, 21/24 <=10, max 33f, max 4p, 0 miss, 1 unneeded after | Unmeasured (pending post-integration run) |
 | **Total** | **61q, 40/61 <=10, max 43f, max 4p, 3 miss, 5 unneeded after** | **66q, 60/66 <=10, max 33f, max 4p, 0 miss, 7 unneeded after** | **Unmeasured (pending post-integration run)** |
+<!-- cut-report:q82:end -->
