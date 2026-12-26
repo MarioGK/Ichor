@@ -29,7 +29,7 @@ try {
   const text = prompts.small(p, q, t, branch)
 
   const expected = [
-    "deleting any file, changing more than 8 files",
+    "No deletions, over 8 files",
     "package.json, lock files, .env*",
     "rent-*.ts",
     "access.ts",
@@ -37,20 +37,22 @@ try {
     "allow.ts",
     "member.ts",
     "github-app.ts",
-    "money (money, rent, wallet",
+    "money (rent, wallet",
     "Ichor checks the files you really changed",
     "fast lane builder",
     "Only write",
-    "Start no browser and no app",
-    "Ichor runs your command on both",
-    "HEAD:ichor/q1-1 (no other branch)",
-    "change nothing more and answer done:false, small:false",
-    "exactly one short, repeatable command",
-    "demonstrates this particular change",
+    "no app, browser or screenshots",
+    "Ichor runs proof and the Angel checks the page",
+    "HEAD:ichor/q1-1 only",
+    "Stop and answer done:false, small:false",
+    "one short, repeatable command proving this change",
     "fresh checkout with dependencies installed and no running server",
-    'before:true and list in "files" only the test files',
-    "fail there and pass on the change",
+    'before:true, list only copied test files in "files"',
+    "fail on old code and pass on new",
     "before:false and files:[]",
+    "Read AGENTS.md and the relevant files",
+    "Keep existing actions and access",
+    "src/orders/ and src/web/settings/",
   ]
   for (const needle of expected) {
     need(text.includes(needle), `prompts.small() missing "${needle}":\n${text}`)
@@ -104,6 +106,9 @@ try {
   }
 
   need(prompts.GOD.length <= 400, `prompts.GOD exceeds 400 characters: ${prompts.GOD.length}`)
+  need(prompts.GOD_RULES.includes("Only requested work becomes quests"), "Current God threads must get the scope rule")
+  need(prompts.ABILITIES.cut.includes("To split one wish, first"), "Use the campaign read only when splitting one wish")
+  console.log(`Fixture size (characters): small builder ${text.length}, God rules ${prompts.GOD_RULES.length}.`)
 
   console.log("All small-prompt checks passed.")
 } catch (e) {

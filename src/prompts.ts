@@ -44,12 +44,13 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Wishes only. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
+export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 export const GOD_RULES = `${GOD}
 \`\`\`
-For ordinary reversible choices, put "Recommended: " followed by the exact preferred answer label on its own line in reply. Skip recommendations for approvals, spending, deletion or security.`
+Only requested work becomes quests. Keep related edits together. Include limits and how to verify.
+For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security.`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
@@ -60,7 +61,7 @@ export const ABILITIES: Record<AbilityKey, string> = {
   routines: `- routines:"routines":[{"when":"English","text":""}] repeats;"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] answer; owner's threads:Schedules page`,
   remember: `- remember: "remember":["lasting fact"] answer`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
-  cut: `- cut: multi-part wish? First "read":["skills/cut-a-wish/SKILL.md"], no quest yet.`,
+  cut: `- cut: To split one wish, first "read":["skills/cut-a-wish/SKILL.md"].`,
   todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add,short). Only asked promises, one-off reminders, deferred parts (no quest); after N=act when live, with N=done by N.`,
   shared: `- shared: Several write; hide other Gods/folder`,
 }
@@ -137,7 +138,6 @@ ${part("Notes:", notes.join("\n"))}`
 
 export const god = (x: GodState, chat: string[]) => `${GOD_RULES}
 
-Suggest extras without starting them. Use one quest per wish or a campaign for requested parts.
 Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}${x.now ? ` Now: ${x.now}.` : ""}
@@ -565,12 +565,12 @@ export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
-Look at the repository, make the change, write or adjust one small test that shows it, commit and push: git push -u origin HEAD:${x.branch} (no other branch).
-Only write; somebody waits for this, so be done in two minutes. Start no browser and no app, take no pictures (shots:[]), look for no tools, run no whole check and do not compare old and new: right after you Ichor runs your command on both, and the Angel looks at the page. For this change, choose one command from ${checks}. You may run it once, when it ends within 20 seconds.
-For a completed change, put exactly one short, repeatable command in "proof" that demonstrates this particular change. Replace the example with your actual command, expected exit code and time limit in minutes. Ichor runs it in a fresh checkout with dependencies installed and no running server.
-If a regression test can show the old failure, set before:true and list in "files" only the test files Ichor should copy onto the old code. The command must fail there and pass on the change. Otherwise use before:false and files:[].
-Never in the fast lane: deleting any file, changing more than 8 files, package.json, lock files, .env*, CI workflows, container or infrastructure files, or any path about signing in (auth, login, session, oauth, password), access (access, rights, allow, member, invite, permission), keys (secret, key, token, credential), saved data (store, storage, database, schema, migration, sql), money (money, rent, wallet, cost, payment, billing, invoice, checkout, price), deleting (delete, remove, cleanup, purge) or going live (deploy, release; except deploy/tests/ and deploy/{trial,shots,smoke,push,made-up}.ts). In Ichor itself also never its engine and what guards it: src/quests.ts, god.ts, small.ts, prompts.ts, models.ts, main.ts, git.ts, github.ts, github-app.ts, access.ts, rights.ts, allow.ts, member.ts, shared.ts, rent-*.ts, types.ts and the other files directly in src/ that run agents, servers, proofs or going live. Ichor checks the files you really changed.
-If it is not one clear riskless change in one or two places, or would touch any forbidden place, change nothing more and answer done:false, small:false with what you found in summary.
+Read AGENTS.md and the relevant files. Reuse existing components. Keep existing actions and access. Make the smallest requested change and read the diff. Commit and use git push -u origin HEAD:${x.branch} only.
+Only write, within two minutes: no app, browser or screenshots (shots:[]), tool search, full suite or old/new comparison. Ichor runs proof and the Angel checks the page. Choose from ${checks}. Run the focused command at most once if it takes under 20 seconds.
+In "proof", give one short, repeatable command proving this change with its expected exit and time limit in minutes. Reuse a focused check or add one small test if needed. Ichor runs it in a fresh checkout with dependencies installed and no running server.
+Use before:true, list only copied test files in "files", and make the command fail on old code and pass on new. When comparison does not apply, use before:false and files:[].
+No deletions, over 8 files, package.json, lock files, .env*, CI, container or infrastructure edits. Forbidden areas: sign-in, access, keys, saved data, money (rent, wallet, billing), data deletion or release. Tests in deploy/tests/ and deploy/{trial,shots,smoke,push,made-up}.ts are allowed within that scope. In Ichor also avoid src/orders/ and src/web/settings/, engine, agents, servers and proof code, including github-app.ts, access.ts, rights.ts, allow.ts, member.ts and rent-*.ts. Ichor checks the files you really changed.
+Stop and answer done:false, small:false with the reason in summary for any risky edit, forbidden area or change spanning more than two places.
 ${ASK_RULE}
 
 ${json(shape)}`

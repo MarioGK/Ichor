@@ -5,9 +5,9 @@ import { isLeftover } from "../leftovers.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightShop, mergeQuestProofs, planProveAll, proofText, prove, proveKey } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, planProveAll, proofText, prove, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { hot, shopOpen, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
 import type { Project, Proof, Server } from "../types.ts"
@@ -253,13 +253,19 @@ export function testTick(p: Project) {
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
-  // One line of a page has one short test. It waits for no workshop and for no other test: two small quests waited four minutes for 40 seconds
-  // of work (26 December 2026).
-  const small = ready.filter(q => q.small && !q.joinedMain && !q.trying && !q.clash && !q.turn?.with?.length), quick = small.length ? lightShop(p) : undefined
-  if (quick && !("wait" in quick)) {
-    for (const q of small) testing.add(q.id)
-    once(`test ${small[0]!.id}`, async () => { try { await sift(p, quick.server, small, true) } finally { for (const q of small) testing.delete(q.id) } },
-      (why, n) => { if (n < 6) wait(fresh(small[0]!), why); else stuck(fresh(small[0]!) ?? small[0]!, why, "error") })
+  // Spread short proofs over eligible workers so an unrelated check cannot hold up every Angel.
+  // With one worker, keep batching so a shared check still runs only once.
+  const small = ready.filter(q => q.small && !q.joinedMain && !q.trying && !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
+  const workers = small.length ? lightServers(p).filter((s, i) => i === 0 || (shopOpen(s) && !hot(s))).slice(0, small.length) : []
+  if (workers.length) {
+    for (const [i, server] of workers.entries()) {
+      const batch = small.filter((_, j) => j % workers.length === i)
+      const lead = batch[0]!
+      for (const q of batch) testing.add(q.id)
+      once(`test ${lead.id}`, async () => {
+        try { await sift(p, server, batch, true) } finally { for (const q of batch) testing.delete(q.id) }
+      }, (why, n) => { if (n < 6) wait(fresh(lead), why); else stuck(fresh(lead) ?? lead, why, "error") })
+    }
     return
   }
   // Ichor was started again in the middle of a test: the same quests go on with the same version.

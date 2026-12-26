@@ -1048,10 +1048,14 @@ function nowFailed(what: Prove, now: ProofRun): boolean {
   return !!now.error || !!now.late || now.code === null || now.code !== expected
 }
 
-export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause; owner?: boolean } => {
+export const lightServers = (p: Project) => {
   // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
   const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
-  const server = shopServers(p).sort((a, b) => part(a) - part(b))[0]
+  return shopServers(p).sort((a, b) => part(a) - part(b))
+}
+
+export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause; owner?: boolean } => {
+  const server = lightServers(p)[0]
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
