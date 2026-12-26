@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import { findWebKit, WebKitBrowser } from "./phone.ts"
 import type { StoredTake } from "../src/web/voice/keep.ts"
 
@@ -19,32 +20,36 @@ export async function webKitRecovery(url: string): Promise<string> {
       since: now, updated: now, seconds: 4, finished: true, whole: false, rawSamples: 64000, mediaCount: 0,
       pieces: [{ n: 0, startSample: 0, endSample: 64000, overlapped: false, text: "Recover my recording", done: true }],
     }
-    // The button can render before useVoice opens IndexedDB. Never let the
-    // fixture create an empty version 1 database ahead of the recorder.
-    await page.eval(`(function seed() {
-      const req = indexedDB.open("ichor-voice");
-      req.onupgradeneeded = () => {
-        req.onerror = () => setTimeout(seed, 40);
-        req.transaction.abort();
-      };
-      req.onerror = () => { window.saveError = String(req.error); };
-      req.onsuccess = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains("takes") || !db.objectStoreNames.contains("chunks")) {
-          db.close();
-          window.saveError = "Missing voice stores";
-          return;
-        }
-        const tx = db.transaction(["takes", "chunks"], "readwrite");
-        tx.onabort = () => { db.close(); window.saveError = String(tx.error || "Transaction aborted"); };
-        const take = ${JSON.stringify(take)};
-        tx.objectStore("takes").put(take);
+    // Use the recorder's own schema and writes even if its React effect has
+    // not run yet. Memory-only success cannot prove recovery across reload.
+    const built = await Bun.build({
+      entrypoints: [join(import.meta.dir, "../src/web/voice/keep.ts")],
+      target: "browser", format: "cjs",
+    })
+    if (!built.success || !built.outputs[0]) throw new Error(`Cannot bundle voice storage: ${built.logs.join("\n")}`)
+    const storage = await built.outputs[0].text()
+    await page.eval(`(() => {
+      const module = { exports: {} };
+      ((module, exports) => {
+        ${storage}
+      })(module, module.exports);
+      const { appendPcm, saveTake } = module.exports;
+      const take = ${JSON.stringify(take)};
+      window.saveStage = "writing PCM";
+      (async () => {
         const pcm = Int16Array.from({length: take.rawSamples}, (_, i) => 5000 * Math.sin(i * 0.07));
-        tx.objectStore("chunks").put({take: take.id, kind: "pcm", seq: 0, data: pcm.buffer});
-        tx.oncomplete = () => { db.close(); window.savedTake = true; };
-      };
+        if (!await appendPcm(take.id, 0, pcm)) throw new Error("PCM was only saved in memory");
+        window.saveStage = "writing metadata";
+        if (!await saveTake(take)) throw new Error("Take was only saved in memory");
+        window.savedTake = true;
+      })().catch(e => { window.saveError = String(e); });
     })()`)
-    await page.waitFor("window.savedTake || window.saveError", "saved recording")
+    try {
+      await page.waitFor("window.savedTake || window.saveError", "saved recording")
+    } catch (e) {
+      const stage = await page.eval("window.saveStage || 'page changed'")
+      throw new Error(`${e} (${stage}): ${(await page.takeErrors()).join(", ")}`)
+    }
     const error = await page.eval<string | undefined>("window.saveError")
     if (error) throw new Error(`WebKit could not save recording: ${error}`)
     await page.eval("location.reload()")
