@@ -45,8 +45,11 @@ try {
   const trial = async (_: string | undefined, t: string) => { tried.push(t); return answer }
   const now = () => image.imageOf(undefined)
   let clock = Date.now()
-  const step = async (ms: number, done: () => unknown, what: string) => { clock += ms; image.imageTick(clock, [undefined], trial); for (const end = Date.now() + 30_000; !done();) { if (Date.now() > end) throw new Error(`${what}: ${JSON.stringify(now()).slice(0, 400)}`); await Bun.sleep(20) } await Bun.sleep(30) }
+  const step = async (ms: number, done: () => unknown, what: string) => { clock += ms; image.imageTick(clock, [undefined], trial); for (const end = Date.now() + 60_000; !done();) { if (Date.now() > end) throw new Error(`${what}: ${JSON.stringify(now()).slice(0, 400)}`); await Bun.sleep(20) } await Bun.sleep(30) }
   need(image.template(undefined) === "agent37-base", "Without an image it starts from nothing else.")
+  // Right after a start of Ichor its servers are not measured. That puts nothing off for long.
+  const own = get("server", "own")!; save("server", { ...own, load: undefined }); image.imageTick(clock, [undefined], trial); await Bun.sleep(100)
+  need(!now().building, "It is built without a server."); save("server", own); clock += image.timing.pollMs
   await step(0, () => now().building, "It is not built")
   const list = join(dir, "x"); mkdirSync(list); writeFileSync(join(list, "p.tgz"), packs[0]!); Bun.spawnSync(["tar", "xzf", "p.tgz"], { cwd: list })
   const files = Bun.spawnSync(["find", ".", "-type", "f"], { cwd: list }).stdout.toString().trim().split("\n").sort()

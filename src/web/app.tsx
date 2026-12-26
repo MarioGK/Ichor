@@ -7,6 +7,7 @@ import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
+import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
@@ -297,19 +298,35 @@ function App() {
     <SearchPanel project={project} />
     <AddWorkspace />
     <TipAnnouncer />
+    <CiteLayer />
     <Feast />
     <ToastStack />
   </div>
 }
 
-function MissingPlace({ title, text, backTo, backLabel, project, scopeName }: {
+function MissingPlace({ title, text, backTo, backLabel, project, scopeName, citeMatch }: {
   title: string
   text: string
   backTo: string
   backLabel: string
   project?: Project
   scopeName?: string
+  citeMatch?: (cite: CiteTarget) => boolean
 }) {
+  const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
+  const citeMatchRef = useRef(citeMatch)
+  citeMatchRef.current = citeMatch
+
+  useEffect(() => {
+    if (!citeMatchRef.current) return
+    return registerCiteHandler(req => {
+      if (!citeMatchRef.current?.(req.cite)) return false
+      setGoneCite(req.cite)
+      req.resolve("reached")
+      return true
+    })
+  }, [Boolean(citeMatch)])
+
   return <main className="questpage" data-missing="">
     <header className="bar-top">
       <button type="button" className="quiet qp-back" aria-label={backLabel} onClick={() => go(backTo)}>
@@ -322,6 +339,7 @@ function MissingPlace({ title, text, backTo, backLabel, project, scopeName }: {
     </header>
     <div className="qp-scroll">
       <div className="nothing qp-missing">
+        {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
         <img src={mark} alt="" width={56} height={56} />
         <h1>{title}</h1>
         <p>{text}</p>
@@ -366,6 +384,7 @@ function QuestAgentRoute({ scope, questId, thread, backTo, backLabel }: {
       backLabel={project ? "Back to the God" : "Back"}
       project={project}
       scopeName={project?.name}
+      citeMatch={c => c.quest === questId && c.agent === thread}
     />
   }
 
@@ -375,8 +394,10 @@ function QuestAgentRoute({ scope, questId, thread, backTo, backLabel }: {
       scope={scope}
       hero={hero}
       tasks={tasks}
+      questN={q.n}
       questTitle={q.title}
       project={project}
+      citeDisabled={Boolean(project?.archived)}
       questThreads={questThreads}
       onBack={() => go(backTo)}
       backLabel={backLabel}
@@ -401,6 +422,7 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
       backLabel={project ? "Back to the God" : "Back"}
       project={project}
       scopeName={project?.name}
+      citeMatch={c => c.turn !== undefined && (!c.project || c.project === projectId)}
     />
   }
 
@@ -408,6 +430,7 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
     <AgentPage
       target={{ kind: "god", projectId: project.id, started: validStarted }}
       project={project}
+      citeDisabled={Boolean(project.archived)}
       onBack={() => go(backTo)}
       backLabel={backLabel}
     />

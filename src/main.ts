@@ -52,7 +52,7 @@ import * as voice from "./voice.ts"
 import { all, get, listen, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
-import { Retry, no, again, text, msgId, one, opt, SERVER, SSH, replyTarget, WHAT } from "./asked.ts"
+import { Retry, no, again, text, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
 import { setProject } from "./orders/project.ts"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
@@ -261,8 +261,11 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const mid = opt(x.id, msgId)
       const existing = mid ? get("message", mid) : undefined
       if (existing) return Response.json(existing)
+      const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
-      return Response.json(wish(to, { id: mid, text: text(x.text, 20_000).trim() || no("Say something."), re }))
+      const cites = shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
+      if (!words && !cites?.length) no("Say something.")
+      return Response.json(wish(to, { id: mid, text: words, re, cites }))
     }
     if (what === "quest") {
       const q = find(ref, p)
@@ -449,7 +452,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
     // Reading models from all servers can take longer than Bun's 10 s default idle limit.
     s.timeout(r, 120)
-    return Response.json(await refreshModels())
+    await refreshModels()
+    return Response.json(modelsFor(me))
   }
   if (first === "agents") {
     if (r.method !== "GET") return missing()

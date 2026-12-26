@@ -263,10 +263,13 @@ try {
     need(prompts.GOD.length <= 400 && prompts.GOD_LIMIT === 400, `GOD prompt exceeds 400: ${prompts.GOD.length}`)
     need((prompts.ABILITIES_ORDER as readonly string[]).includes("small"), "ABILITIES_ORDER must include small")
     need(prompts.ABILITIES.small.includes('"small":true'), "ABILITIES.small must describe small:true")
-    const totalAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER.filter(key => key !== "todo")).length
+    const totalAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER).length
+    need(totalAbilities <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT <= 1_100,
+      `Abilities ${totalAbilities} / limit ${prompts.ABILITIES_LIMIT} must fit within 1100`)
+    const withoutTodo = prompts.abilitiesText(prompts.ABILITIES_ORDER.filter(key => key !== "todo")).length
     const budget = prompts.ABILITIES_LIMIT - prompts.TODO_ABILITY_LIMIT
-    need(totalAbilities <= budget && budget <= 880,
-      `Abilities excluding the separately budgeted todo line must fit within ${budget}, got ${totalAbilities}`)
+    need(withoutTodo <= budget && budget <= 880,
+      `Abilities excluding the separately budgeted todo line must fit within ${budget}, got ${withoutTodo}`)
 
     const p = store.save("project", {
       id: "p-god-small",

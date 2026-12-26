@@ -609,6 +609,8 @@ function lastEvent(q: Quest): Happened | undefined {
   return best
 }
 
+const JOINING_BEFORE_ANGEL = "Joining finished work with other changes before the Angel runs."
+
 function isJoinRepair(q: Quest, repairs: Task[]): boolean {
   if (repairs.some(t => /bring it together|what others changed|join/i.test(t.title))) return true
   const events = q.events ?? []
@@ -786,7 +788,9 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         return { now: "Preparing the tasks for this quest.", next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       const now = done === total
-        ? `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Angel.`
+        ? (isJoinRepair(q, [])
+            ? JOINING_BEFORE_ANGEL
+            : `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Angel.`)
         : `${done} of ${total} tasks are done, preparing the next.`
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
@@ -858,7 +862,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const last = lastEvent(q)
     if (!q.judge && last?.what === "step" && last.step === "join" && last.n === undefined) {
       return {
-        now: "Joining finished work with other changes before the Angel runs.",
+        now: JOINING_BEFORE_ANGEL,
         next,
         you: "You have nothing to do.",
         needs: false,
@@ -874,7 +878,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   },
 
   "push?": (_q, _qTasks, opts) => {
-    const label = opts.live ? "Put it live" : "Add it to the project"
+    const label = opts.live ? "Go live" : "Add it to the project"
     return {
       now: "The Angel passed this quest and it is ready.",
       next: opts.live ? "Once you approve, it will be added and go live." : "Once you approve, it will be added to the project.",

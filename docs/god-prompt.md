@@ -1,13 +1,13 @@
-# God Prompt Measurement (49 Notes)
+# God Prompt Measurement (50 Notes)
 
-Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
+Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese), 4 schedule changes and 3 additions.
 
 - **Tool:** `deploy/notes.ts` (run by hand, not part of `bun run check`, because it calls a real model).
 - **Original baseline (BEFORE, notes #1–#33):** `6348f0f1` (`GOD` fixed constant: 1,111 characters; no God's folder / `home.ts`, no `todos.ts`).
 - **Pre-repair keyword-gated baseline (notes #28–#33):** `538843bc` (Quest 11 repair task 6; `GOD`: 399 chars, keyword regexes gated abilities so note #1 first turn looked like 2,204 chars while untriggered/multilingual notes failed 36 of 36 runs).
 - **Prior `noSavePromptLine` regression:** `02d0f210` (Quest 11 repair task 9) added `"This turn may not save to the folder (...)"` without clarifying that it applies only to files in the folder and that plain lasting facts still go into `"remember"`, breaking room facts #26–#27 and facts from another God.
 - **Prior multi-step read/save regression (notes #37–#40):** `476fbaf9` (before Quest 11 task 13) closed `"answer"` / `"quest"` notes before checking `read` and held back `apply()` on a refused save; Judge round 3 measured 32 of 48 multi-step runs losing the read. Unified multi-step turn handling in `src/god.ts` (`RunTurn`) applies every action at once and once only, keeps `"answer"` notes open while a read or save retry follows, suppresses in-between replies, and persists turn progress across restarts.
-- **Model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE and AFTER).
+- **Original comparison model:** `claudeAgent/claude-opus-5-6:medium` (same model for BEFORE and AFTER).
 - **Raw answers (BEFORE, `6348f0f1`, notes #1–#33):** saved outside the repository (`~/.cache/ichor-notes/before-6348f0f1-q11-7/`).
 - **Raw answers (BEFORE, `538843bc`, notes #28–#33):** saved outside the repository (`~/.cache/ichor-notes/before-538843bc-q11-7/`).
 - **Raw answers (AFTER, Quest 11 task 13, all 40 notes):** saved outside the repository (`~/.cache/ichor-notes/after-q11-13/`).
@@ -31,7 +31,7 @@ Measure only the three to-do notes (`#47`–`#49`, both forms, 3 runs each = 18 
 bun deploy/notes.ts --src . --only todo
 ```
 
-Measure the present working tree (all 49 notes, both forms, 3 runs each = 294 turns):
+Measure the present working tree (all 50 notes, both forms, 3 runs each = 300 turns):
 
 ```sh
 bun deploy/notes.ts --src .
@@ -78,7 +78,7 @@ Every note starts from the same fictional standing state (no real owner data):
 - **Leaders (2):** `Mira (Billing)`, `Tobias (Emails)`.
 - **Short chat (4 done messages):** one question/answer about Q1, one request/reply that posted Q2 and Q3.
 
-Two forms per note (3 runs each = 240 measured turns across all 40 notes):
+Two forms per note give 300 measured turns across 50 notes at three runs each. The original 40-note comparison covered 240 turns.
 - **First:** the note is the first turn of a fresh God thread (`prompts.god`).
 - **Later:** the note is the second turn in the same thread (`prompts.godOn`, via `claude -p --resume`) after one fixed neutral first turn (`"Hello, just saying hi."`) that contains no quest words, no leader/God names, and no trigger keywords.
 
@@ -221,7 +221,7 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
 
-The combined limit is 1,100 characters (860 plus 240 for to-dos). The two measurements below predate this merge.
+The nine current ability lines total **1,100 characters** including newlines, at the limit of 860 plus 240 for to-dos. The two measurements below each covered eight abilities.
 
 ### Quest 27 measurement
 
@@ -304,6 +304,215 @@ Measured on the fixed standing state with note #1 (`wish-1`) for both the first 
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 | 286 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 | 121 | 121 |
 | **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** | **3,357** | **172** |
+
+## Quest 49: additions become the next quest
+
+An overdue-invoice Slack alert is a separate topic from exporting invoices. The God returns `notes[].became="quest"` and an entry in `quests[]`. A UTF-8 BOM and a totals row clarify the CSV export. The God returns `steer` with `do="add"` for quest 2 and creates no quest.
+
+1. In `src/prompts.ts`, `ABILITIES.steer` says `add=same topic, new topic->quests[]` when the thread first gets that ability.
+2. In `src/god.ts`, `formatNote` puts `same topic: steer add; a topic of its own: new quest in quests[]` beside every `Message.about` pointing to an open quest in this workspace. It stays visible on resumed turns. Delivered, stopped and late quests keep the plain label.
+
+### Measurements on 26 December 2026 (UTC)
+
+Both sources used the 50-note harness from `62027cdf` and `codex/gpt-6.3-astra:medium` pinned with `--model`. Before was `origin/main` at `05c5e5b480c1be4ba84a330f3145ced0d607bb54039ac7bd7ed101119db20e49`. After was `62027cdf` with the label guard and filter wording below. The first attempt on that join left all six `addition-about` turns unanswered because `over` was out of scope. The repair uses `stage(q) === "open"`, which already excludes closed quests.
+
+| Characters | Before | After | Limit |
+|---|---:|---:|---:|
+| Fixed `GOD` | 399 | 399 | 400 |
+| All nine ability lines joined with newlines | 1,091 | 1,100 | 1,100 |
+| First-turn ability block for `wish-1`, including heading | 1,056 | 1,065 | |
+| Entire first turn | 4,253 | 4,262 | |
+| Unchanged later turn | 589 | 589 | |
+
+`--sizes-only` counts the abilities offered on the standing board. The separate length command includes `shared` as well.
+
+### What the answers changed
+
+The guard fix alone scored 18/18. In a preliminary comparison, all three `change-2` first turns split the weekly digest recipient filter from the email layout. One answer said “Quest 3 covers the email layout. Recipient eligibility is a separate sending rule.” I stopped that run after 12 of 138 turns, added `filters=add` to `steer` and removed punctuation around `answer` in `tell`, `routines` and `remember`. The last addition run used that wording.
+
+The next comparison missed two of three first turns each for `schedule-interval-pt` and `schedule-run-now`. The God directed ordinary cleanup to the Schedules page. I stopped the preliminary notes and board runs at 85/138 and 89/123 to avoid mixing versions. The final `routines` line separates `answer` from `owner's threads:Schedules page`. Only settling the owner’s personal threads requires that page. The 23 other notes and the board use this last revision. The three addition runs reached the requested cap before this schedule-only edit, so additions on that last revision are **Not proven**.
+
+### Correct stored outcomes
+
+Each cell counts three attempts. Later turns resume a session after a warm-up note. An interruption stopped the final notes run after 60 first turns and the board run after 83 answers. A second interruption stopped the resumed-turn comparison after 30 answers. The counts include those results plus only the missing attempts. The interrupted commands did not report exit codes.
+
+| Note | Before first | Before later | After first | After later |
+|---|---:|---:|---:|---:|
+| `addition-about` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `addition-next` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `addition-clarify` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `change-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `change-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `stop-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `stop-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `repeat-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `repeat-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `fact-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `fact-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `other-god-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `other-god-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `leader-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `leader-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `shared-fact-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `shared-fact-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `fact-plain-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `fact-plain-2` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `repeat-fr` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `god-fact-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `routine-fact-1` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `schedule-time-en` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `schedule-interval-pt` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `schedule-run-now` | 3/3 | 3/3 | 3/3 | 3/3 |
+| `schedule-off` | 3/3 | 3/3 | 3/3 | 3/3 |
+
+All 23 comparison notes matched the baseline, with 69/69 first turns and 69/69 resumed turns correct on each side. Both sources scored 6/6 on each addition. These runs did not reproduce the earlier chat failure or establish an improvement. Since `addition-next` passed with the quest number only in the message text, no number-matching fallback was added.
+
+### One wish, one quest
+
+Both `deploy/same.ts` runs used the existing Quest 90 reconstruction at `~/.cache/ichor-q90/board.json` (SHA-256 `674215941cf21b75b29bc3e67f76c1e32cb6b016870a77b15ef240eb12d186c1`). Its companion `board.ts` used the Ichor project’s `~/ichor/history/01a2aa13fb9b396f1200307f/quests.json` for quests 1–64. A single message anchors the clock at 2026-12-25 20:41 UTC. The reconstruction kept 32 delivered quests and one stopped quest that had ended by then. It treated the remaining 31 as working. Exact intermediate states, original chat, project memory, Leaders and tasks are **Not proven**.
+
+The board score dropped by one answer, from **110/123** to **109/123**. Each of the 41 cases ran three times. The 34 cases omitted here passed every time on both sources.
+
+| Case with a miss | Before right | After right | What went wrong after |
+|---|---:|---:|---|
+| `same-draw-de` | 3/3 | 2/3 | Changed quest 19 although it already covered drawing |
+| `better-quota-de` | 1/3 | 0/3 | New quest omitted the reference to quest 33 |
+| `late-icons-de` | 2/3 | 3/3 | No miss after the change |
+| `broken-workspace-en` | 1/3 | 1/3 | New quest omitted the reference to quest 39 |
+| `late-golive-en` | 1/3 | 1/3 | One missing quest and one missing reference to quest 59 |
+| `else-agent37-en` | 0/3 | 0/3 | No new quest |
+| `else-mail-de` | 0/3 | 0/3 | No new quest |
+
+The baseline reported eight lost wishes and eight claims of work nobody was doing. **Not proven** for those two totals after the change. The interrupted run printed individual verdicts but never wrote its final JSON with those flags.
+
+### Reproduce the comparison
+
+Run from the changed checkout with its dependencies available. Both sides use the same external board and the same harness. For the reported addition run, the routines line ended with `own threads:Schedules page only answer` instead of `answer; owner's threads:Schedules page`. Only the baseline selects a different source tree.
+
+```sh
+D=$(mktemp -d /tmp/q107.XXXXXXXX)
+BEFORE=$D/before
+git worktree add --detach "$BEFORE" 05c5e5b480c1be4ba84a330f3145ced0d607bb54039ac7bd7ed101119db20e49
+MODEL=codex/gpt-6.3-astra:medium
+BOARD=$HOME/.cache/ichor-q90/board.json
+ADD=addition-next,addition-clarify,addition-about
+OTHER=leader-1,leader-2,repeat-1,repeat-2,repeat-fr,change-1,change-2,stop-1,stop-2,other-god-1,other-god-2,fact-1,fact-2,fact-plain-1,fact-plain-2,shared-fact-1,shared-fact-2,god-fact-1,routine-fact-1,schedule-time-en,schedule-interval-pt,schedule-off,schedule-run-now
+for tree in "$BEFORE" .; do
+  (cd "$tree" && bun -e 'import {GOD, ABILITIES_ORDER,abilitiesText} from "./src/prompts.ts";console.log(GOD.length,ABILITIES_ORDER.length,abilitiesText(ABILITIES_ORDER).length)')
+done
+bun deploy/notes.ts --src "$BEFORE" --sizes-only --model "$MODEL"
+bun deploy/notes.ts --sizes-only --model "$MODEL"
+bun deploy/notes.ts --src "$BEFORE" --only "$ADD" --model "$MODEL"
+bun deploy/notes.ts --only "$ADD" --model "$MODEL"
+bun deploy/notes.ts --src "$BEFORE" --only "$OTHER" --model "$MODEL"
+bun deploy/notes.ts --only "$OTHER" --model "$MODEL"
+bun deploy/same.ts --src "$BEFORE" --runs 3 --board "$BOARD" --model "$MODEL" --json "$D/same1.json"
+bun deploy/same.ts --runs 3 --board "$BOARD" --model "$MODEL" --json "$D/same3.json"
+git worktree remove "$BEFORE"
+```
+
+For this interrupted run only, the following commands filled the gaps. The 83 saved board answers included two attempts for every case except `three-en` (one), `same-draw-de` and `same-inbox-en` (three each).
+
+```sh
+bun deploy/notes.ts --only schedule-interval-pt,schedule-run-now,schedule-off --form first --model "$MODEL"
+bun deploy/notes.ts --only "$OTHER" --form later --model "$MODEL"
+bun deploy/notes.ts --only leader-1,leader-2,shared-fact-1,shared-fact-2,fact-plain-1,fact-plain-2,repeat-fr,god-fact-1,routine-fact-1,schedule-time-en,schedule-interval-pt,schedule-run-now,schedule-off --form later --concurrency 10 --model "$MODEL"
+bun deploy/same.ts --runs 1 --only three-en --board "$BOARD" --model "$MODEL" --json "$D/board2.json"
+bun deploy/same.ts --runs 1 --only same-map-de,same-speech-pt,same-picker-en,same-settings-en,same-undo-en,same-todo-pt,against-member-en,against-tavern-en,against-tabs-de,detail-city-de,detail-todo-pt,detail-inbox-de,detail-tooltips-en,detail-undo-en,else-agent37-en,live-logo-de,live-files-pt,else-export-en,late-golive-en,late-icons-de,broken-workspace-en,better-quota-de,else-cost-en,else-share-pt,else-keys-en,else-names-de,else-online-de,else-aloud-pt,else-delete-en,else-mail-de,few-live-en,question-pt,few-broken-en,few-detail-pt,few-same-de,two-de,three-en,few-else-de,none-new-pt --board "$BOARD" --model "$MODEL" --json "$D/board3.json"
+```
+
+<details>
+<summary>Measurement output and exit codes</summary>
+
+The first two size commands exited 1 before measuring because the checkout lacked its SDK. Reusing an existing dependency tree with the same package manifest allowed both commands to finish. The lines below come from the harness logs.
+
+```text
+Sizes before (exit 0)
+| **Total** | 4,253 | 589 | 674 |
+
+Sizes on join (exit 0)
+| **Total** | 4,262 | 589 | 674 |
+
+Sizes after filter wording (exit 0)
+| **Total** | 4,262 | 589 | 674 |
+
+Sizes after schedule wording (exit 0)
+| **Total** | 4,262 | 589 | 674 |
+
+Additions before (exit 0)
+Overall:    18/18 passed, 0 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/18 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-22-57-05c5e5b4/summary.json
+
+Additions on join (exit 0)
+Overall:    12/18 passed, 6 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/18 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-23-07-62027cdf/summary.json
+
+Additions after guard fix (exit 0)
+Overall:    18/18 passed, 0 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/18 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-24-04-62027cdf/summary.json
+
+Additions after filter wording (exit 0)
+Overall:    18/18 passed, 0 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/18 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-26-57-62027cdf/summary.json
+
+Other notes before (exit 0)
+Overall:    138/138 passed, 0 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/138 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-23-17-05c5e5b4/summary.json
+
+Other notes before filter wording (exit 143)
+[ 12/138] PASS #10 stop-2       first r3 (19.1s)
+
+Other notes before schedule wording (exit 143)
+[ 85/138] PASS #12 repeat-2     later r1 (35.5s)
+
+Other notes after (exit unavailable (interrupted))
+[ 60/138] PASS #41 schedule-time-en first r3 (15.1s)
+
+Remaining first turns (exit 0)
+Overall:    9/9 passed, 0 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/9 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-40-48-62027cdf/summary.json
+
+Later turns (exit unavailable (interrupted))
+[ 30/69] PASS #16 other-god-2  later r3 (31.5s)
+
+Remaining later turns (exit 0)
+Overall:    39/39 passed, 0 left out, 0 wrongly understood
+Other notes (#1-#46 and #50) needless to-dos: 0 across 0/39 runs
+
+Summary saved: /home/mariogk/.cache/ichor-notes/2026-12-26T04-47-16-62027cdf/summary.json
+
+Board before (exit 0)
+110 of 123 right (89.4 %), lost: 8, said "is being done" for nothing: 8, asked again by Ichor: 2
+message to the God: 9456 characters, answer: 5.8 s (medians), model codex/gpt-6.3-astra:medium
+
+Board before schedule wording (exit 143)
+WRONG same-draw-de 3 (6.7 s, 1 turn): quest 19 was changed, and it wants this already
+
+Board after (exit unavailable (interrupted))
+right same-inbox-en 3 (5.2 s, 1 turn)
+
+Missing second attempt (exit 0)
+1 of 1 right (100.0 %), lost: 0, said "is being done" for nothing: 0, asked again by Ichor: 0
+message to the God: 10373 characters, answer: 9.3 s (medians), model codex/gpt-6.3-astra:medium
+
+Missing third attempts (exit 0)
+34 of 39 right (87.2 %), lost: 3, said "is being done" for nothing: 3, asked again by Ichor: 1
+message to the God: 9355 characters, answer: 6.2 s (medians), model codex/gpt-6.3-astra:medium
+```
+
+</details>
 
 ## Stuck-quest recovery (real God model)
 

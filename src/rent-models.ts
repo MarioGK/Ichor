@@ -11,3 +11,14 @@ export function onRented(model: string): string | undefined {
   if (neon) { const level = LEVELS[neon[2] ?? ""]; return `opencode/cliproxy/${neon[1]}${level ? `-${level}` : ""}` }
 }
 export const rentedCan = (model?: string) => !model || onRented(model) !== undefined
+
+/** Models that a workspace wanted on a rented machine without having them in its settings. They are asked there too. */
+export const wished = new Map<string, Set<string>>()
+type Asked = { rented?: { project?: string; answers?: Record<string, number> } }
+/** Whether this machine has seen the model answer: yes, no, or nobody has asked it yet. */
+export function answers(s: Asked, model: string): boolean | undefined {
+  if (!rentedCan(model)) return false
+  const key = model.split(":")[0]!, at = s.rented?.answers?.[key]
+  if (at === undefined) { const p = s.rented?.project ?? ""; wished.set(p, (wished.get(p) ?? new Set()).add(key)) }
+  return at === undefined ? undefined : at > 0
+}

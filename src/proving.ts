@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { elsewhere, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
+import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
@@ -67,6 +67,26 @@ type SlotEntry = { alone: boolean; run: () => void }
 type ServerSlot = { active: number; exclusive: boolean; queue: SlotEntry[] }
 const serverSlots = new Map<string, ServerSlot>()
 
+/** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
+export function roomForMore(s: Server | undefined, active: number): boolean {
+  const l = s?.load
+  return !!s?.rented && !!l?.online && active < l.cores * 3 && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
+}
+/** One more every two seconds, so that the next look already sees what the last one costs. */
+let looking: ReturnType<typeof setInterval> | undefined
+function lookForRoom() {
+  looking ??= setInterval(() => {
+    let waits = false
+    for (const [id, slot] of serverSlots) {
+      const head = slot.queue[0]
+      if (head && !head.alone && !slot.exclusive && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head.run() }
+      queued.set(id, slot.queue.length)
+      if (slot.queue.length) waits = true
+    }
+    if (!waits) { clearInterval(looking); looking = undefined; queued.clear() }
+  }, 2_000)
+}
+
 function drainServerSlot(serverId: string, slot: ServerSlot) {
   while (slot.queue.length > 0 && !slot.exclusive) {
     const head = slot.queue[0]!
@@ -88,7 +108,8 @@ function drainServerSlot(serverId: string, slot: ServerSlot) {
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false, free = false): Promise<T> {
+  if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
     slot = { active: 0, exclusive: false, queue: [] }
@@ -99,7 +120,7 @@ async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone =
     slot.active++
     if (alone) slot.exclusive = true
   } else {
-    await new Promise<void>(resolve => slot!.queue.push({ alone, run: resolve }))
+    await new Promise<void>(resolve => { slot!.queue.push({ alone, run: resolve }); lookForRoom() })
   }
   try {
     return await fn()
@@ -460,8 +481,8 @@ ms=$((t1 - t0))
 got=$(cat "$rcf" 2>/dev/null || true)
 late=0
 code="$got"
-# Killed long before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
-if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 900)) ]; then
+# Killed before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
+if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then
   echo "@busy"; exit 0
 fi
 if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
@@ -669,7 +690,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun }
-  }, alone)
+  }, alone && !beside, job === "light")
 }
 
 function runOrReuse(
@@ -723,8 +744,10 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   return { state: "ok" }
 }
 
-const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
-  const server = shopServers(p)[0]
+export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
+  // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
+  const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
+  const server = shopServers(p).sort((a, b) => part(a) - part(b))[0]
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
@@ -770,7 +793,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -799,6 +822,7 @@ export async function prove(
   const shop = x.on ? { server: x.on, leave: () => {} } : x.light ? lightShop(p) : await shopFor(p, qn ? `Quest ${qn}` : "proof")
   if ("wait" in shop) return shop
   const server = shop.server
+  // `on` and `light` together: that server is chosen already, and it waits for nobody there.
   const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
@@ -976,7 +1000,7 @@ export async function prove(
     const alike = !!server.rented?.from && server.rented.from !== "agent37-base"
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
     const long_ = server.rented && !x.stay && !alike ? retries.filter(slow) : []
-    const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before
+    const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) =>
       executeRun(at, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree, newCommit: main!, files: [] }, job, alone, false, beside)
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */

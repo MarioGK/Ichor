@@ -1,4 +1,4 @@
-/** Fast lane proof examples, safeguards and the God prompt budget. */
+/** Fast lane proof examples, test selection, safeguards and the God prompt budget. */
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Project, Quest, Task } from "../../src/types.ts"
 
@@ -40,8 +40,9 @@ try {
     "money (money, rent, wallet",
     "Ichor checks the files you really changed",
     "fast lane builder",
-    "run the checks of the repository",
-    "<=3 screenshots in $HOME/ichor/shots/ without committing",
+    "Only write",
+    "Start no browser and no app",
+    "Ichor runs your command on both",
     "HEAD:ichor/q1-1 (no other branch)",
     "change nothing more and answer done:false, small:false",
     "exactly one short, repeatable command",
@@ -53,6 +54,19 @@ try {
   ]
   for (const needle of expected) {
     need(text.includes(needle), `prompts.small() missing "${needle}":\n${text}`)
+  }
+
+  // With the whole check run after going live, builder and Angel run only the tests that concern the change.
+  const live = { ...p, after: { commit: "abc", run: { run: "bun run check" }, at: 0, state: "ok" } } as unknown as Project
+  const tasked = (project: Project) => [
+    prompts.small(project, q, t, branch),
+    prompts.look(project, q, { files: "" }),
+  ]
+  for (const one of tasked(live)) {
+    need(one.includes("only the tests that concern it") && !one.includes("the checks of the repository"), `With p.after only the tests that concern it:\n${one}`)
+  }
+  for (const one of tasked(p)) {
+    need(one.includes("the checks of the repository") && !one.includes("only the tests that concern it"), `Without p.after the checks of the repository:\n${one}`)
   }
 
   const { proof } = example(text)
@@ -71,7 +85,7 @@ try {
       "1. Change one label.\n2. Keep the shortcut.",
       "Edit, commit and push nothing",
       "No long trial, no wider review",
-      "phone-sheet.png",
+      "one picture of the changed place at 390 px",
       'set "small":false',
       'one "asked" item per wish',
       `each item's "proof" array`,

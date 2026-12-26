@@ -3,7 +3,7 @@ import { onRented } from "./rent-models.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
-import { pickLevel } from "./model-list.ts"
+import { pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import { tellShape } from "./shapes.ts"
@@ -238,13 +238,15 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
-    // A rented machine has the same model under another name. The run keeps the name that everybody knows.
-    const there = s.rented ? onRented(x.model) ?? x.model : x.model
+    // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
+    const there = s.rented || s.proxied ? onRented(x.model) ?? x.model : x.model
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
     const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
-    const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: x.model, branch, started: Date.now() })
+    const req = splitModel(x.model)
+    const effectiveModel = level ? `${req.key}:${level}` : req.key
+    const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: effectiveModel, branch, started: Date.now() })
     let replaceOld: Listed | undefined
 
     // A workspace has one God, and its God stays in one thread unless configure does not take effect.

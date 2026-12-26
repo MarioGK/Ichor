@@ -3,6 +3,7 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
+import { citePreview } from "./cite.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, Task, User, WaitCause } from "./types.ts"
@@ -129,7 +130,6 @@ export const RULE = {
 const TITLE_MAX = 90
 const BODY_MAX = 300
 const ANSWER_MAX = 30
-
 const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
@@ -313,23 +313,18 @@ function questionParts(text: string): { head: string; rest: string } {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   if (!lines.length) return { head: "", rest: "" }
 
-  type Segment = { text: string; lineIdx: number }
-  const segments: Segment[] = []
-  for (let i = 0; i < lines.length; i++) {
-    const parts = lines[i]!.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean)
-    for (const part of parts) segments.push({ text: part, lineIdx: i })
-  }
+  const segments = lines.flatMap(line => line.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean))
 
   let qIdx = -1
   for (let i = segments.length - 1; i >= 0; i--) {
-    if (/[?？]["')\]»”’]*$/.test(segments[i]!.text)) {
+    if (/[?？]["')\]»”’]*$/.test(segments[i]!)) {
       qIdx = i
       break
     }
   }
   if (qIdx >= 0) {
-    const head = segments[qIdx]!.text
-    const rest = segments.filter((_, i) => i !== qIdx).map(s => s.text).join(" ")
+    const head = segments[qIdx]!
+    const rest = segments.filter((_, i) => i !== qIdx).join(" ")
     return { head, rest }
   }
   return { head: lines[0]!, rest: lines.slice(1).join(" ") }
@@ -514,7 +509,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
           project: m.project,
           message: m.id,
           title: clipWord(`${ws}: could not read ${whose}`, TITLE_MAX),
-          body: clipWord(m.text, BODY_MAX),
+          body: clipWord(m.text || citePreview(m.cites, BODY_MAX), BODY_MAX),
           url,
           answers: [],
         })

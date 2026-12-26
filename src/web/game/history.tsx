@@ -5,6 +5,7 @@
  * Drop-in compatible with src/web/history.tsx (HistoryPage, HistoryView, HistoryTable, TimeBar).
  */
 import { passedFirstTry } from "./glance.ts"
+import historyCss from "./history.css" with { type: "text" }
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   causeWords,
@@ -1584,6 +1585,7 @@ export function HistoryPage({
         </div>
       </header>
       <div className="page hist-page">
+        <style>{historyCss}</style>
         <HistoryView
           projectId={project.id}
           data={data}

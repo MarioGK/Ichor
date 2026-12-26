@@ -39,7 +39,7 @@ try {
     need(!text.includes("Quests run twice after a restart"), `The ${label} prompt holds an example that does not fit:\n${text}`)
     need(!text.includes("These rules win over"), "Without older words nothing is said about them.")
   }
-  need(prompts.modelGuide({ ...p, routing: "Use bee." }).includes("These rules win over the owner's older words."), "Older words must be outranked.")
+  need(prompts.modelGuide({ ...p, routing: "Use bee." })?.includes("These rules win over the owner's older words."), "Older words must be outranked.")
 
   // 2. Without any rules the text is as it was before there were rules.
   const none = { ...p, teach: [] }
@@ -84,13 +84,16 @@ try {
   clearLimits()
   need(standsAfter(p, quest, { ...task, stands }, "x/bee") === undefined, "Its own model takes the note away.")
 
-  // 6. The Angel avoids the builder's model when another is allowed, and else stays.
-  need(got(pick(p, "judge", { avoid: ["x/ant"] })) === "x/bee", "The Angel must not be the builder.")
-  need(got(pick(p, "judge", { avoid: ["x/ant", "x/bee"] })) === "x/ant", "Without another one the usual Angel stays.")
+  // 6. The chosen Angel stays as long as it can work, also when it built the quest itself: the others in the list are stand-ins for its limit.
+  need(got(pick(p, "judge", { avoid: ["x/ant"] })) === "x/ant", "A stand-in takes the place of a model that has reached no limit.")
+  need(got(pick({ ...p, fallback: "auto" }, "judge", { avoid: ["x/ant"] })) === "x/ant", "A stand-in takes the place of a model that has reached no limit.")
+  spent("x/ant")
+  need(got(pick({ ...p, fallback: "auto" }, "judge", { avoid: ["x/ant"] })) === "x/bee", "At its limit the stand-in does not take over.")
+  clearLimits()
   need(got(pick(p, "judge", { avoid: ["x/ant"], own: { judge: "x/ant" } })) === "x/ant", "The owner's choice of Angel stays.")
 
   need(prompts.GOD.length <= 400, `The God's fixed text is ${prompts.GOD.length} characters.`)
-  console.log("ok teach-choice: the rules reach the Leader, a changed rule changes the model, a limit takes the next fitting one with a note, the Angel differs from the builders")
+  console.log("ok teach-choice: the rules reach the Leader, a changed rule changes the model, a limit takes the next fitting one with a note, the Angel changes only at its limit")
 } catch (e) {
   console.error(e)
   code = 1

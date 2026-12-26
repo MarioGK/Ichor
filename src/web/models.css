@@ -397,6 +397,7 @@
   border: 1px solid transparent;
   cursor: pointer;
   min-width: 0;
+  position: relative;
 }
 .mp-row > .mp-mark {
   align-self: flex-start;
@@ -558,6 +559,9 @@
 .mp-kbd {
   opacity: 0;
   transition: opacity .12s ease-out;
+  /* Unseen, they take no room from the model's name; Tab still reaches the buttons. */
+  position: absolute;
+  right: 8px;
 }
 .mp-hist-btn,
 .mp-star:not([aria-pressed="true"]) {
@@ -569,11 +573,13 @@
 .mp-hist-btn[aria-expanded="true"] {
   opacity: 1;
   pointer-events: auto;
+  position: static;
 }
 .mp-row:hover .mp-kbd,
 .mp-row[data-active] .mp-kbd,
 .mp-row:focus-within .mp-kbd {
   opacity: 1;
+  position: static;
 }
 .mp-row[data-disabled] .mp-kbd {
   display: none;
@@ -589,6 +595,13 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+.mp-hist-good {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .mp-hist-line {
   font-size: 12px;
@@ -814,7 +827,7 @@ body[data-mp-open="1"] .panel {
   overflow: hidden !important;
 }
 
-.mp-sheet:has(.mp-search:focus) :is(.mp-levels, .mp-foot) {
+.mp-sheet:has(:is(.mp-search, .mp-manual-input):focus) :is(.mp-levels, .mp-foot) {
   display: none;
 }
 
@@ -838,10 +851,12 @@ body[data-mp-open="1"] .panel {
     padding: 4px 8px;
     opacity: 1;
     pointer-events: auto;
+    position: static;
   }
   .mp-star:not([aria-pressed="true"]) {
     opacity: 1;
     pointer-events: auto;
+    position: static;
   }
   .mp-kbd { display: none }
   .mp-level-btn,
@@ -876,10 +891,10 @@ body[data-mp-open="1"] .panel {
   .mp-cols[data-levels] {
     grid-template-rows: minmax(0, 1fr) fit-content(40%);
   }
-  .mp-sheet:has(.mp-search:focus) .mp-cols {
+  .mp-sheet:has(:is(.mp-search, .mp-manual-input):focus) .mp-cols {
     grid-template-rows: minmax(0, 1fr);
   }
-  .mp-sheet:has(.mp-search:focus) .mp-body {
+  .mp-sheet:has(:is(.mp-search, .mp-manual-input):focus) .mp-body {
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }
 
@@ -931,6 +946,7 @@ body[data-mp-open="1"] .panel {
     padding: 4px 8px;
     opacity: 1;
     pointer-events: auto;
+    position: static;
   }
   .mp-star {
     width: 44px;
@@ -941,6 +957,7 @@ body[data-mp-open="1"] .panel {
   .mp-star:not([aria-pressed="true"]) {
     opacity: 1;
     pointer-events: auto;
+    position: static;
   }
   .mp-kbd { display: none }
 
@@ -995,6 +1012,23 @@ body[data-mp-open="1"] .panel {
   }
   .mp-foot {
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+/* --- Desktop: the maker's mark stands for the name, so that model names fit --- */
+
+@media (min-width: 641px) {
+  /* Every row with the word has the mark; the word stays for screen readers (as .sr-only). */
+  .mp-maker {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 

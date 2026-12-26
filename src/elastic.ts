@@ -15,8 +15,9 @@ import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
+import * as answers from "./rent-answers.ts"
 import * as net from "./rent-net.ts"
-import { imageTick, npmTools, PLAIN, readTools, template, testScript } from "./rent-image.ts"
+import { imageOf, imageTick, npmTools, PLAIN, readTools, template, testScript } from "./rent-image.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -43,6 +44,8 @@ const WAKE_MS = 20_000
 const PING_MS = 8 * 60_000
 /** Below this part of its cores a machine is not worth its money. */
 const LITTLE = 0.1
+/** So full the others may become when one machine is given up. Above it the next test would order one again. */
+const FITS = 0.75
 const AGENT_WAIT_MS = 30_000
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
@@ -97,8 +100,10 @@ const nextSize = (project: string | undefined, k: a37.KeyId): Size => { const w 
 /** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
+/** It was made before the newest image, so it lacks tools or has older ones. */
+const oldImage = (s: Machine) => template(s.rented.key) !== PLAIN && s.rented.from !== template(s.rented.key)
 /** The owner chose another size since it was made, or there is a newer image with all tools. It is used up to its next sleep, and then a new one takes its place. */
-const otherSize = (s: Machine) => { if (template(s.rented.key) !== PLAIN && s.rented.from !== template(s.rented.key)) return true; const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
+const otherSize = (s: Machine) => { if (oldImage(s)) return true; const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
@@ -497,6 +502,7 @@ async function make(l: Lane, p: Project, opts: Timing) {
     time.part("order")
     void net.join(id)
     if (!halted) await setup(instance)
+    void answers.ask(id).catch(() => {})
     time.part("setup")
     if (!halted) await attachAgent(id, instance, opts)
     time.part("agent")
@@ -518,20 +524,24 @@ async function make(l: Lane, p: Project, opts: Timing) {
 }
 
 /** Its machines belong to no workspace, and no work goes there. */
-const TRIAL = "image"
+const TRIAL = "image", TRIAL_MS = 20 * 60_000
+/** Whether this machine is from the image that waits for its test. */
+const testing = (s: Machine) => !!imageOf(s.rented.key).building
 /** A machine from this image does everything once, and is given back. */
 async function tryImage(k: a37.KeyId, from: string) {
   const l = lane(TRIAL)
   if (l.busy || halted) throw new Error("another one is being tested.")
   const lacking = missing(), wallet = account(k).wallet = await a37.billing(k), no = checkBarred(TRIAL, k, undefined, wallet)
   if (lacking || no) throw new Error(lacking ?? no!.why)
-  const id = `a37-${crypto.randomUUID().slice(0, 6)}`, want: Size = MORE
-  let instance = "", out = ""
+  const left = inLane(TRIAL).find(s => s.rented.from === from && s.rented.key === k && Date.now() - s.rented.made < TRIAL_MS)
+  const id = left?.id ?? `a37-${crypto.randomUUID().slice(0, 6)}`, want: Size = MORE
+  let instance = left?.rented.instance ?? "", out = ""
   l.steps++
   const work = (async () => {
-    save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: TRIAL, size: want, ...(k && { key: k }) } })
+    if (!left) save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: TRIAL, size: want, from, ...(k && { key: k }) } })
     try {
-      instance = (await a37.create(k, { template: from, name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: TRIAL, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)).id
+      // The same name gives the same machine, so an order whose answer was lost makes no second one.
+      instance ||= (await a37.create(k, { template: from, name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: TRIAL, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)).id
       mine.set(instance, TRIAL)
       change(id, {}, { instance })
       await started(k, instance)
@@ -560,7 +570,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
-  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined })
+  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined })
   try {
     const time = clock(`${s.id} woke`)
     await a37.start(k, id)
@@ -568,6 +578,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
     time.part("start")
     void net.join(s.id)
     if (!halted) await setup(id)
+    void answers.ask(s.id).catch(() => {})
     time.part("setup")
     if (!halted) await attachAgent(s.id, id, opts)
     time.part("agent")
@@ -721,8 +732,9 @@ export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; l
 
 /** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
-  // A machine that tested the image is given back at once, also when a new version of Ichor cut the test off.
-  if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && old.rented.instance) step(l, () => leave(old)); return }
+  // A machine that tests the image is given back when it is done. When a new version of Ichor cut the test off, the same one goes on: the first
+  // start of a new image takes about four minutes, and with a release every two minutes it would never come to its end.
+  if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && (Date.now() - old.rented.made > TRIAL_MS || !testing(old))) step(l, () => leave(old)); return }
   const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
@@ -750,12 +762,19 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   // What failed is tried again later, but the limits and the switch do not wait that long.
   const ready = now - l.failed > (spent || halted ? 30_000 : retryMs)
 
+  // When all of the work fits into one machine less, the emptiest one is one too many.
+  const up = p || asks ? [] : list.filter(s => s.rented.state === "awake" && s.on && s.rented.shop && !s.rented.drain).map(s => ({ s, cores: s.load?.cores ?? size(s).cpu, part: use.full(s.id, now) }))
+  const least = up.length > 1 && up.every(u => u.part !== undefined) ? up.reduce((a, b) => b.part! * b.cores < a.part! * a.cores ? b : a) : undefined
+  const spare = least && up.reduce((n, u) => n + u.part! * u.cores, 0) < FITS * up.reduce((n, u) => n + (u === least ? 0 : u.cores), 0) ? least.s.id : undefined
+
   for (const s of list.filter(s => s.rented.state === "awake")) {
     // Hardly used for some minutes: it takes nothing new, its agents go on elsewhere after their turn, and it sleeps. Work that waits opens it again.
     const part = use.full(s.id, now), tested = shopJobs().some(j => j.server === s.id)
     // It is awake and paid, so nobody else is woken for that work.
-    if (s.rented.drain && p) return change(s.id, { on: true }, { drain: undefined })
-    if (!s.rented.drain && s.on && !p && part !== undefined && part < LITTLE && !tested && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
+    if (s.rented.drain && p && !oldImage(s)) return change(s.id, { on: true }, { drain: undefined })
+    // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
+    if (oldImage(s) && s.on && !fitting.has(s.id) && !list.some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
+    if (!s.rented.drain && s.on && !p && part !== undefined && ((part < LITTLE && !tested) || s.id === spare) && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
     const since = s.rented.idle_since
@@ -832,6 +851,7 @@ function tick(opts: Timing) {
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
   if (!halted && !missing() && all("project").some(p => !p.archived && rentOf(p.id).on)) imageTick(now, keyIds(), tryImage)
+  answers.look(now)
   net.look(now, machines().filter(s => s.rented.state === "awake"))
   const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
   for (const id of laneIds()) {
