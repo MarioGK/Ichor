@@ -143,7 +143,8 @@ export type AtlasSheetViewProps = {
   onClose: () => void
   onTell: (questId: string, what: string, text?: string) => boolean
   onAct: (questId: string, act: StatusAction) => void
-  onSelectQuest: (questId: string) => void
+  onSelectQuest: (questId: string, panelRow?: string) => void
+  cityWorkers?: { expanded: boolean; toggle: () => void }
   onOpenHref?: (href: string) => void
   sheetRef?: RefObject<HTMLElement | null>
   headingRef?: RefObject<HTMLHeadingElement | null>
@@ -432,6 +433,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   onTell,
   onAct,
   onSelectQuest,
+  cityWorkers,
   onOpenHref,
   sheetRef,
   headingRef,
@@ -551,6 +553,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
         <CityPanel
           key={data.city.id}
+          workers={cityWorkers}
           leaderNames={data.leaderNames}
           overview={data.overview}
           hasCounts={!!cityCountLine}
