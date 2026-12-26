@@ -85,6 +85,8 @@ export const threadsMod = await import("../src/threads.ts")
 export const habitsMod = await import("../src/habits.ts")
 export const whenMod = await import("../src/when.ts")
 export const noticeMod = await import("../src/notice.ts")
+export const todosMod = await import("../src/todos.ts")
+export const todowordsMod = await import("../src/todowords.ts")
 export const stuckFixtures = await import("./fixtures/stuck.ts")
 
 export function assertPartsAddUp(q: Quest, tasks: Task[]) {
@@ -253,6 +255,7 @@ export const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 export const origHomeTiming = { ...homeMod.homeTiming }
 export const origStopTiming = { ...t3.stopTiming }
 export const origFreshTiming = { ...god.freshTiming }
+export const origTodoClock = todosMod.todoClock.now
 export const origAboutTiming = { ...god.aboutTiming }
 export const origSlowTiming = { ...slowMod.slowTiming, fixedMs: { ...slowMod.slowTiming.fixedMs } }
 export const origIchorRepo = process.env.ICHOR_REPO
@@ -500,6 +503,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
   Object.assign(god.freshTiming, origFreshTiming)
+  todosMod.todoClock.now = origTodoClock
   Object.assign(god.aboutTiming, origAboutTiming)
   // Old trial scenarios have no God handler for stuck-quest or slow-step wakes; new scenarios turn them on explicitly.
   stuckMod.stuckHelp.on = false
@@ -585,6 +589,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
     Object.assign(god.freshTiming, origFreshTiming)
+    todosMod.todoClock.now = origTodoClock
     Object.assign(god.aboutTiming, origAboutTiming)
     stuckMod.stuckHelp.on = false
     stuckMod.slowHelp.on = false

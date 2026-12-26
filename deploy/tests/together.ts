@@ -2,7 +2,7 @@
 import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
-import { fresh, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { began, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -81,10 +81,10 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
     eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "it waits for its server")
     put("three")
     eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "also when another one is free")
-    fresh.from = Date.now() - 60_000
+    began.from = Date.now() - 60_000
     const other = takeShop(b, "Quest 2, a minute later", undefined, "two")!
     eq(other.server.id, "three", "but not for ever")
-    other.leave(); store.remove("server", "three"); fresh.from = Date.now(); put("two", { load: { ...load(), load1: 7 } })
+    other.leave(); store.remove("server", "three"); began.from = Date.now(); put("two", { load: { ...load(), load1: 7 } })
   }
   {
     // A long check that nobody waits for makes room for a quest, once, and only for a quest.
