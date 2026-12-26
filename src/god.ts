@@ -9,7 +9,7 @@ import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
 import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
-import { onlyOf, ownerOnlyMessage } from "./member.ts"
+import { onlyOf, ownerOnlyMessage, publicQuest } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -447,7 +447,7 @@ function who(m: Message): string {
 }
 const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace("T", " ").slice(0, 16)} UTC` : undefined
 
-function replyOrigin(p: Project, re: ReplyRef) {
+function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
   const rawMsg = re.message ? get("message", re.message) : undefined
   const origMsg = rawMsg && !rawMsg.wake && rawMsg.project === p.id ? rawMsg : undefined
   const rawQuest = re.quest ? get("quest", re.quest) : undefined
@@ -483,10 +483,11 @@ function replyOrigin(p: Project, re: ReplyRef) {
   }
 
   const when = stamp(origMsg?.at ?? origQuest?.at)
+  const shownQuest = origQuest && memberVisible ? publicQuest(origQuest) : origQuest
   const rawText = origMsg
     ? origMsg.text
-    : origQuest
-      ? [origQuest.title, origQuest.goal].filter(Boolean).join("\n")
+    : shownQuest
+      ? [shownQuest.title, shownQuest.goal].filter(Boolean).join("\n")
       : re.text
 
   const rawMedia = origMsg?.media ?? origQuest?.media ?? []
@@ -531,7 +532,7 @@ function formatNote(p: Project, m: Note, wakeDir?: string): string {
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
   if (m.re) {
-    const o = replyOrigin(p, m.re)
+    const o = replyOrigin(p, m.re, guest(m))
     lines.push(`    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`)
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
@@ -1854,7 +1855,7 @@ function applyStep(
     }
     let base = m.text
     if (m.re) {
-      const o = replyOrigin(p, m.re)
+      const o = replyOrigin(p, m.re, guest(m) || (isShared(p) && !ownerOnlyMessage(m)))
       const qText = exact(o.rawText, 400).trim()
       const quote = qText
         ? `[In reply to ${o.shortWho}: ${qText}]`
