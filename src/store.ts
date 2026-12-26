@@ -77,7 +77,8 @@ export function savePeople(project: string, members: string[], expected: string[
 
   // A grant requires uninterrupted membership, including when an invitation is accepted.
   const retained = (id: string) => old.members?.includes(id) && members.includes(id)
-  if (owners?.some(id => !retained(id) || id === "owner" || maps.user.get(id)?.role === "owner")) {
+  // A project Owner may since have become global. Keeping that grant is not a new appointment.
+  if (owners?.some(id => !retained(id) || id === "owner" || (!old.owners?.includes(id) && maps.user.get(id)?.role === "owner"))) {
     throw new Error("Only existing members can become project Owners.")
   }
   const grants = [...new Set((owners ?? old.owners ?? []).filter(retained))]
