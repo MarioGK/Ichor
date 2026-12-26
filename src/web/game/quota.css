@@ -1,39 +1,39 @@
 .qf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--text) }
-.qf-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: calc(4px + env(safe-area-inset-top)) 20px 4px; border-bottom: 1px solid var(--seam) }
-.qf-head h1 { flex: 1; min-width: 0; font-size: 18px; font-weight: 740; letter-spacing: -.015em }
+.qf-head { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 54px; padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-4) var(--space-1); border-bottom: 1px solid var(--seam) }
+.qf-head h1 { flex: 1; min-width: 0; font-size: var(--size-5); font-weight: 740; letter-spacing: -.015em }
 .qf-menu { display: none }
-.qf-tab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; color: var(--dim); font-size: 13.5px; white-space: nowrap }
+.qf-tab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-1); color: var(--dim); font-size: var(--size-3); white-space: nowrap }
 .qf-tab:hover { color: var(--text) }
-.qf-status { max-height: 68%; overflow-y: auto; overflow-wrap: anywhere; border-bottom: 1px solid var(--seam); font-size: 13.5px; line-height: 1.4; font-variant-numeric: tabular-nums }
-.qf-recovery { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 380px); gap: 12px 24px; padding: 10px 20px }
-.qf-recovery .qf-line { padding: 0 0 6px; border: 0 }
-.qf-last { margin: 4px 0 0 }
-.qf-last > div { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 3px 0 }
+.qf-status { max-height: 68%; overflow-y: auto; overflow-wrap: anywhere; border-bottom: 1px solid var(--seam); font-size: var(--size-3); line-height: 1.4; font-variant-numeric: tabular-nums }
+.qf-recovery { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 380px); gap: var(--space-3) var(--space-5); padding: var(--space-2) var(--space-4) }
+.qf-recovery .qf-line { padding: 0 0 var(--space-2); border: 0 }
+.qf-last { margin: var(--space-1) 0 0 }
+.qf-last > div { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); padding: var(--space-1) 0 }
 .qf-last dt { flex: 1; font-weight: 600 }
 .qf-last dd { margin: 0; color: var(--dim) }
-.qf-line { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 20px; border-bottom: 1px solid var(--seam) }
+.qf-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--seam) }
 .qf-line button { flex: none; min-height: 44px }
-.qf-own { display: grid; gap: 8px; min-width: 0 }
-.qf-own label { min-width: 0; display: grid; gap: 4px; color: var(--dim); font-size: 13px }
-.qf-own input { min-width: 0; width: 100%; min-height: 44px; font-size: 16px }
-.qf-own div { display: flex; gap: 8px }
+.qf-own { display: grid; gap: var(--space-2); min-width: 0 }
+.qf-own label { min-width: 0; display: grid; gap: var(--space-1); color: var(--dim); font-size: var(--size-2) }
+.qf-own input { min-width: 0; width: 100%; min-height: 44px; font-size: var(--size-4) }
+.qf-own div { display: flex; gap: var(--space-2) }
 .qf-own button { min-height: 44px }
 .qf-box { position: relative; flex: 1; min-height: 0 }
 /* Hidden until it is there, so that no white page flashes up. */
 .qf-box iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; opacity: 0; color-scheme: dark }
 .qf-box iframe[data-here] { opacity: 1 }
-.qf-over { overflow-y: auto; position: absolute; inset: 0; display: grid; align-content: start; justify-items: start; gap: 14px; padding: 20px }
+.qf-over { overflow-y: auto; position: absolute; inset: 0; display: grid; align-content: start; justify-items: start; gap: var(--space-3); padding: var(--space-4) }
 .qf-over > :last-child:not(button) { width: 100%; max-width: 640px }
 .qf-over button { min-height: 44px }
-.qf-left { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 18px; width: 100%; max-width: 560px; padding: 16px 20px 24px }
-.qf-left section { display: grid; gap: 10px }
-.qf-left h2 { font-size: 14px; font-weight: 600 }
+.qf-left { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: var(--space-4); width: 100%; max-width: 560px; padding: var(--space-4) var(--space-4) var(--space-5) }
+.qf-left section { display: grid; gap: var(--space-2) }
+.qf-left h2 { font-size: var(--size-3); font-weight: 600 }
 .qf-left button { justify-self: start; min-height: 44px }
-.qf-row { display: grid; gap: 4px }
-.qf-row small, .qf-dim { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums }
+.qf-row { display: grid; gap: var(--space-1) }
+.qf-row small, .qf-dim { color: var(--dim); font-size: var(--size-2); font-variant-numeric: tabular-nums }
 @media (max-width: 759px) {
-  .qf-head { padding-left: 12px; padding-right: 12px }
+  .qf-head { padding-left: var(--space-3); padding-right: var(--space-3) }
   .qf-menu { display: inline-flex; min-height: 44px }
   .qf-recovery { grid-template-columns: minmax(0, 1fr) }
-  .qf-line, .qf-recovery, .qf-over, .qf-left { padding-left: 12px; padding-right: 12px }
+  .qf-line, .qf-recovery, .qf-over, .qf-left { padding-left: var(--space-3); padding-right: var(--space-3) }
 }

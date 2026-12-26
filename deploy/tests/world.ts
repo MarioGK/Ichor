@@ -303,14 +303,14 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
 
-  // 2c. PhoneBar: owner gets 4 tabs in a workspace (Gods, Map, God, Quests; no duplicate Servers/Search) and one more when Inbox is wired; a member gets the same
+  // 2c. PhoneBar: the owner gets Teach unless Inbox needs the fifth slot. Members keep four tabs.
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("w/lantern/chat"),
     view: "chat",
     project: live.project.find(p => p.id === "lantern"),
     live,
   }))
-  need(ownerBar.includes('data-cols="4"') && ownerBar.includes(">Map<"), "Owner phone bar must have 4 tabs, the Map among them")
+  need(ownerBar.includes('data-cols="5"') && ownerBar.includes(">Map<") && ownerBar.includes(">Teach<"), "Owner phone bar must include Map and Teach")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
   const ownerBarWithInbox = renderToStaticMarkup(createElement(PhoneBar, {
@@ -321,10 +321,10 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onOpenInbox: () => {},
     inboxCount: 2,
   }))
-  need(ownerBarWithInbox.includes('data-cols="5"') && ownerBarWithInbox.includes("Inbox"), "Phone bar supports the Inbox tab when wired")
+  need(ownerBarWithInbox.includes('data-cols="5"') && ownerBarWithInbox.includes("Inbox") && !ownerBarWithInbox.includes(">Teach<"), "Phone bar supports the Inbox tab when wired")
 
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
-  need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<"), "A member must have the same tabs as the owner")
+  need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<") && !memberBar.includes(">Teach<"), "Members keep four tabs without Teach")
 
   // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()

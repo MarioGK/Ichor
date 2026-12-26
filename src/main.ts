@@ -10,6 +10,7 @@ import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
+import { serviceWorkerSource } from "./recovery-style.ts"
 import { bundleWeb } from "./bundle.ts"
 import { care } from "./care.ts"
 import { behind } from "./behind.ts"
@@ -76,7 +77,7 @@ const lazyChunks = new Map<string, string>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
-files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
+files.set("/sw.js", { body: new Blob([serviceWorkerSource()], { type: "text/javascript;charset=utf-8" }), cache: "no-cache" })
 for (const [p, f] of heifFiles) files.set(p, f)
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 // The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.

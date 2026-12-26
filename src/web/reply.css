@@ -6,7 +6,7 @@
 .gchat-item[data-item],
 .item[data-item] {
   position: relative;
-  border-radius: 6px;
+  border-radius: var(--round);
 }
 
 .gchat-item[data-item]:focus-visible,
@@ -45,13 +45,13 @@
 }
 
 .gchat-item[data-flash="true"] {
-  border-radius: 6px;
-  animation: item-flash-pulse 2.4s ease-out forwards;
+  border-radius: var(--round);
+  animation: item-flash-pulse var(--highlight) forwards;
 }
 
 .gchat-qfold-hitem[data-flash="true"] {
-  border-radius: 4px;
-  animation: item-flash-pulse 2.4s ease-out forwards;
+  border-radius: var(--round);
+  animation: item-flash-pulse var(--highlight) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -76,13 +76,15 @@
     flex-direction: row;
     align-items: flex-start;
     min-height: 28px;
-    padding-right: 138px;
+    --actions-width: calc(3 * var(--tap));
+    --actions-gutter: calc(var(--actions-width) + var(--space-2));
+    padding-right: var(--actions-gutter);
   }
 
   .gchat-item[data-item].gchat-item-me {
     flex-direction: row-reverse;
     padding-right: 0;
-    padding-left: 138px;
+    padding-left: var(--actions-gutter);
   }
 
   .gchat-item[data-item] > .gchat-msg,
@@ -110,32 +112,32 @@
     display: inline-flex;
     align-items: center;
     justify-content: flex-start;
-    gap: 4px;
-    width: 132px;
-    margin-left: 6px;
-    margin-right: -138px;
-    padding-top: 1px;
+    gap: var(--space-1);
+    width: var(--actions-width);
+    margin-left: var(--space-2);
+    margin-right: calc(-1 * var(--actions-gutter));
+    padding-top: var(--space-hair);
   }
 
   .gchat-item[data-item].gchat-item-me .msg-actions {
     justify-content: flex-end;
-    margin-left: -138px;
-    margin-right: 6px;
+    margin-left: calc(-1 * var(--actions-gutter));
+    margin-right: var(--space-2);
   }
 
   .msg-act {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: var(--space-1);
     min-height: 26px;
     height: 26px;
-    padding: 0 8px;
-    border-radius: 3px;
+    padding: 0 var(--space-2);
+    border-radius: var(--round);
     background: var(--plate);
     border: 1px solid var(--seam);
     color: var(--text);
-    font-size: 12px;
+    font-size: var(--size-1);
     font-weight: 550;
     line-height: 1;
     white-space: nowrap;
@@ -160,13 +162,13 @@
   bottom: calc(8px + var(--vv-bottom, 0px));
   z-index: 12;
   display: grid;
-  gap: 7px;
-  padding: 9px 10px 10px 13px;
-  border-radius: 4px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--round);
   overflow: hidden;
   background: var(--plate);
   border: 1px solid var(--seam-2);
-  box-shadow: 0 10px 30px #000a;
+  box-shadow: 0 10px 30px var(--scrim);
 }
 
 .hold-bar::before {
@@ -182,10 +184,10 @@
 .hold-bar-head {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
-  padding: 0 2px;
-  font-size: 12.5px;
+  padding: 0 var(--space-half);
+  font-size: var(--size-2);
   line-height: 1.3;
 }
 
@@ -206,18 +208,18 @@
 
 .hold-bar-buttons {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .hold-btn {
   flex: 1;
   min-width: 0;
   min-height: 48px;
-  padding: 10px 8px;
-  border-radius: 3px;
-  font-size: 14.5px;
+  padding: var(--space-2);
+  border-radius: var(--round);
+  font-size: var(--size-3);
   font-weight: 600;
-  gap: 6px;
+  gap: var(--space-1);
   white-space: nowrap;
   background: var(--raise);
   border: 1px solid var(--seam-2);
@@ -244,11 +246,11 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
-  padding: 2px 3px 2px 13px;
-  border-radius: 3px;
+  padding: var(--space-half) var(--space-1) var(--space-half) var(--space-3);
+  border-radius: var(--round);
   overflow: hidden;
   background: var(--plate);
   border: 1px solid var(--seam);
@@ -274,8 +276,8 @@
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--space-1);
+  font-size: var(--size-2);
   line-height: 1.35;
   overflow: hidden;
 }
@@ -306,7 +308,7 @@
   min-height: 44px;
   flex: none;
   color: var(--dim);
-  border-radius: 3px;
+  border-radius: var(--round);
 }
 
 .reply-cancel:hover:not(:disabled) {
@@ -325,7 +327,7 @@
   padding: 0;
   border: 0;
   background: none;
-  border-radius: 3px;
+  border-radius: var(--round);
   text-align: left;
   color: var(--text);
 }
@@ -334,15 +336,15 @@
   position: relative;
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
-  padding: 4px 10px 4px 11px;
-  border-radius: 3px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-radius: var(--round);
   overflow: hidden;
   background: var(--plate);
   border: 1px solid var(--seam);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.35;
   font-weight: 400;
   color: var(--text);
@@ -432,11 +434,11 @@
   .reply-quote-btn {
     min-height: 44px;
     margin: -6px 0 -5px;
-    padding: 6px 0 5px;
+    padding: var(--space-2) 0 var(--space-1);
   }
 
   .reply-quote-btn .reply-quote-pill {
-    padding: 5px 10px 5px 11px;
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   }
 }
 
@@ -445,8 +447,8 @@
 }
 
 .outbox-reply .reply-quote-pill {
-  padding: 2px 8px 2px 9px;
-  font-size: 12px;
+  padding: var(--space-half) var(--space-2) var(--space-half) var(--space-2);
+  font-size: var(--size-1);
   background: var(--ground);
 }
 
@@ -462,16 +464,16 @@
   bottom: 12px;
   translate: -50% 0;
   z-index: 15;
-  padding: 6px 14px;
-  border-radius: 3px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
   background: var(--raise);
   border: 1px solid var(--seam-2);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 550;
   line-height: 1.35;
   text-align: center;
-  box-shadow: 0 8px 22px #0008;
+  box-shadow: 0 8px 22px var(--shadow);
   max-width: min(360px, calc(100% - 24px));
 }
 
@@ -505,14 +507,14 @@
   bottom: 12px;
   translate: -50% 0;
   z-index: 16;
-  padding: 6px 14px;
-  border-radius: 3px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
   background: var(--raise);
   border: 1px solid var(--seam-2);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
-  box-shadow: 0 8px 22px #0008;
+  box-shadow: 0 8px 22px var(--shadow);
   white-space: nowrap;
   max-width: calc(100% - 24px);
   overflow: hidden;
@@ -529,12 +531,12 @@
 .new-line {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   align-self: stretch;
   min-width: 0;
   max-width: 100%;
-  margin: 16px 0 6px;
-  font-size: 12px;
+  margin: var(--space-4) 0 6px;
+  font-size: var(--size-1);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--bright);
@@ -560,7 +562,7 @@
 .fresh-line + .new-line,
 .gchat-day + .new-line,
 .day + .new-line {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .new-line + .gchat-item {
@@ -582,14 +584,14 @@
   z-index: 10;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-height: 36px;
-  padding: 6px 14px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--raise);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 550;
   white-space: nowrap;
   max-width: calc(100% - 24px);
@@ -613,8 +615,8 @@
 @media (max-width: 759px), (pointer: coarse) {
   .fresh {
     min-height: 44px;
-    padding: 8px 16px;
-    font-size: 14px;
+    padding: var(--space-2) var(--space-4);
+    font-size: var(--size-3);
   }
 
   .scroller:has(.fresh) .jump-notice {

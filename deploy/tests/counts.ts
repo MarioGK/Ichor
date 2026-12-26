@@ -98,7 +98,7 @@ function readNeedsBarNumbers(html: string): { needs: number; full: string; short
   if (!html) return { needs: 0, full: "", shortN: 0, step: "" }
   const full = html.match(/class="gchat-needs-badge-full"[^>]*>([^<]*)</)?.[1]?.trim() ?? ""
   const shortN = Number(html.match(/class="gchat-needs-badge-short"[^>]*>(\d+)</)?.[1] ?? 0)
-  const step = html.match(/class="gchat-needs-step"[^>]*>([^<]*)</)?.[1]?.trim() ?? ""
+  const step = html.match(/class="gchat-needs-step"[^>]*aria-label="([^"]+)"/)?.[1] ?? ""
   const m = full.match(/^(\d+)\s+needs?\s+you$/i)
   const needs = m ? Number(m[1]) : full === "Needs you" ? 1 : shortN
   return { needs, full, shortN, step }
@@ -1285,7 +1285,7 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
   need(!lanternGold.some((g: { targetId: string }) => g.targetId === "q-l-help-wait"), "Lantern Chat gold bar must NOT count help-waiting quests as Needs you")
   need(chatBarLantern === EXPECTED.lantern.needs && barLantern.needs === EXPECTED.lantern.needs && barLantern.full === "6 need you" && barLantern.shortN === EXPECTED.lantern.needs, `Lantern Chat gold bar mismatch: count=${chatBarLantern} bar=${JSON.stringify(barLantern)}`)
   need(chatBarLanternOffscreen === EXPECTED.lantern.needs && barLanternOffscreen.needs === EXPECTED.lantern.needs && barLanternOffscreen.full === "6 need you" && barLanternOffscreen.shortN === EXPECTED.lantern.needs, `Lantern Chat gold bar with 1 item on screen must still show ${EXPECTED.lantern.needs} (not 5): ${JSON.stringify(barLanternOffscreen)}`)
-  need(barLanternOffscreen.step === "1/5", `Lantern off-screen NeedsBar stepper must show 1/5, got "${barLanternOffscreen.step}"`)
+  need(barLanternOffscreen.step.includes("1 of 5") && !stripTags(chatBarLanternOffscreenHtml).includes("1/5"), `Lantern off-screen NeedsBar stepper must announce 1 of 5, got "${barLanternOffscreen.step}"`)
   need(!/\b5\s+needs?\s+you\b/i.test(stripTags(chatBarLanternOffscreenHtml)), `Lantern off-screen NeedsBar must not label 5 off-screen items 'need you': ${stripTags(chatBarLanternOffscreenHtml)}`)
   need(barLanternUnscoped.full === "Needs you" && barLanternUnscoped.shortN === 0 && !/\b\d+\s+needs?\s+you\b/i.test(barLanternUnscoped.full), `Unscoped off-screen NeedsBar must not label off-screen count 'need you': ${JSON.stringify(barLanternUnscoped)}`)
   need(forgeGold.length === EXPECTED.forge.needs && chatBarForge === EXPECTED.forge.needs && barForge.needs === EXPECTED.forge.needs, `Forge Chat gold bar=${chatBarForge} (${forgeGold.length} items), expected ${EXPECTED.forge.needs}`)

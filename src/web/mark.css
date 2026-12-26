@@ -12,9 +12,9 @@
   padding: 0;
   border: 0;
   overflow: hidden;
-  background: var(--ground, #000);
-  color: var(--text, #eceef3);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--ground);
+  color: var(--text);
+  font: var(--size-4)/1.45 var(--font-body);
   touch-action: none;
   overscroll-behavior: none;
   user-select: none;
@@ -23,7 +23,7 @@
 
 .mark-dialog::backdrop,
 .pic-dialog::backdrop {
-  background: var(--ground, #000);
+  background: var(--ground);
 }
 
 .mark-dialog:not([open]),
@@ -41,7 +41,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--ground, #000);
+  background: var(--ground);
 }
 
 /* --- Shared top bar --- */
@@ -51,11 +51,11 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: calc(56px + env(safe-area-inset-top));
-  padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
-  background: var(--plate, #0a0b0e);
-  border-bottom: 1px solid var(--seam, #23262f);
+  padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) var(--space-2) max(var(--space-2), env(safe-area-inset-left));
+  background: var(--plate);
+  border-bottom: 1px solid var(--seam);
   z-index: 3;
 }
 
@@ -63,9 +63,9 @@
 .pic-title {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 600;
-  color: var(--text, #eceef3);
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -76,7 +76,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .mark-btn,
@@ -84,15 +84,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 44px;
   min-height: 44px;
-  padding: 0 13px;
-  border-radius: 11px;
-  border: 1px solid var(--seam, #23262f);
-  background: var(--raise, #14161b);
-  color: var(--text, #eceef3);
-  font: 550 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--raise);
+  color: var(--text);
+  font: 550 var(--size-3)/1 var(--font-body);
   cursor: pointer;
   white-space: nowrap;
   flex: none;
@@ -101,12 +101,12 @@
 
 .mark-btn:hover:not(:disabled),
 .pic-btn:hover:not(:disabled) {
-  border-color: var(--seam-2, #383d49);
+  border-color: var(--seam-2);
 }
 
 .mark-btn:focus-visible,
 .pic-btn:focus-visible {
-  outline: 2px solid var(--bright, #ff5565);
+  outline: 2px solid var(--bright);
   outline-offset: 2px;
 }
 
@@ -120,27 +120,27 @@
 .pic-btn-quiet {
   background: transparent;
   border-color: transparent;
-  color: var(--dim, #969cab);
+  color: var(--dim);
 }
 
 .mark-btn-quiet:hover:not(:disabled),
 .pic-btn-quiet:hover:not(:disabled) {
-  color: var(--text, #eceef3);
-  background: var(--raise, #14161b);
-  border-color: var(--seam, #23262f);
+  color: var(--text);
+  background: var(--raise);
+  border-color: var(--seam);
 }
 
-.mark-btn-go,
+.mark-btn.mark-btn-go,
 .pic-btn-go {
-  background: var(--blood, #d41328);
-  border-color: var(--blood, #d41328);
-  color: #fff;
-  box-shadow: inset 0 1px #ffffff2e;
+  background: var(--blood);
+  border-color: var(--blood);
+  color: var(--text);
+  box-shadow: inset 0 1px color-mix(in srgb, var(--text) 18%, transparent);
 }
 
-.mark-btn-go:hover:not(:disabled),
+.mark-btn.mark-btn-go:hover:not(:disabled),
 .pic-btn-go:hover:not(:disabled) {
-  border-color: #ff8a95;
+  border-color: var(--blood-bright);
 }
 
 /* --- Status / error banner --- */
@@ -151,21 +151,21 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px max(12px, env(safe-area-inset-right)) 9px max(12px, env(safe-area-inset-left));
-  background: color-mix(in srgb, var(--ask, #f2b632) 14%, var(--plate, #0a0b0e));
-  border-bottom: 1px solid color-mix(in srgb, var(--ask, #f2b632) 48%, var(--seam, #23262f));
-  color: var(--text, #eceef3);
-  font-size: 13.5px;
+  gap: var(--space-2);
+  padding: var(--space-2) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left));
+  background: color-mix(in srgb, var(--ask) 14%, var(--plate));
+  border-bottom: 1px solid color-mix(in srgb, var(--ask) 48%, var(--seam));
+  color: var(--text);
+  font-size: var(--size-3);
   line-height: 1.35;
   overflow-wrap: anywhere;
   z-index: 3;
 }
 
 .mark-banner-note {
-  background: var(--plate, #0a0b0e);
-  border-bottom-color: var(--seam, #23262f);
-  color: var(--dim, #969cab);
+  background: var(--plate);
+  border-bottom-color: var(--seam);
+  color: var(--dim);
 }
 
 /* --- Interactive picture stage --- */
@@ -178,7 +178,7 @@
   min-height: 0;
   overflow: hidden;
   contain: layout style paint;
-  background: var(--ground, #000);
+  background: var(--ground);
   touch-action: none;
   overscroll-behavior: none;
   user-select: none;
@@ -233,28 +233,28 @@
   inset: 0;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: var(--space-5);
   text-align: center;
 }
 
 .mark-empty-card,
 .pic-empty-card {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   justify-items: center;
   max-width: 360px;
-  padding: 20px 22px;
-  border-radius: 16px;
-  border: 1px solid var(--seam-2, #383d49);
-  background: var(--plate, #0a0b0e);
-  color: var(--text, #eceef3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--round);
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
 }
 
 .mark-empty-card p,
 .pic-empty-card p {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
-  color: var(--dim, #969cab);
+  color: var(--dim);
   overflow-wrap: anywhere;
 }
 
@@ -265,25 +265,25 @@
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   max-width: calc(100% - 16px);
-  padding: 4px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--plate, #0a0b0e) 94%, transparent);
-  border: 1.5px solid var(--bright, #ff5565);
-  box-shadow: 0 8px 28px #0000007a;
+  padding: var(--space-1);
+  border-radius: var(--round);
+  background: color-mix(in srgb, var(--plate) 94%, transparent);
+  border: 1.5px solid var(--bright);
+  box-shadow: 0 8px 28px var(--shadow);
 }
 
 .mark-text-input {
   width: min(230px, calc(100vw - 120px));
   min-width: 120px;
   min-height: 40px;
-  padding: 6px 10px;
+  padding: var(--space-2);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--round);
   background: transparent;
-  color: var(--text, #eceef3);
-  font: 600 16px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  font: 600 var(--size-4)/1.3 var(--font-body);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -295,7 +295,7 @@
 .mark-text-done {
   min-width: 44px;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
 }
 
 /* --- Bottom toolbar (thumb-friendly on phones, single row on wide screens) --- */
@@ -304,10 +304,10 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
-  background: var(--plate, #0a0b0e);
-  border-top: 1px solid var(--seam, #23262f);
+  gap: var(--space-1);
+  padding: var(--space-2) max(var(--space-2), env(safe-area-inset-right)) calc(var(--space-2) + env(safe-area-inset-bottom)) max(var(--space-2), env(safe-area-inset-left));
+  background: var(--plate);
+  border-top: 1px solid var(--seam);
   z-index: 3;
 }
 
@@ -315,7 +315,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .mark-swatch {
@@ -334,14 +334,14 @@
 }
 
 .mark-swatch:focus-visible {
-  outline: 2px solid var(--bright, #ff5565);
+  outline: 2px solid var(--bright);
   outline-offset: 2px;
 }
 
 button.mark-swatch[aria-pressed="true"],
 button.mark-swatch[aria-pressed="true"]:hover:not(:disabled) {
-  border-color: var(--text, #eceef3);
-  background: var(--raise, #14161b);
+  border-color: var(--text);
+  background: var(--raise);
 }
 
 .mark-swatch i {
@@ -349,13 +349,13 @@ button.mark-swatch[aria-pressed="true"]:hover:not(:disabled) {
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 2px var(--swatch-edge, #fff), 0 0 0 1px var(--seam-2, #383d49);
+  box-shadow: inset 0 0 0 2px var(--swatch-edge, var(--text)), 0 0 0 1px var(--seam-2);
 }
 
 .mark-tools {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .mark-tool {
@@ -363,31 +363,31 @@ button.mark-swatch[aria-pressed="true"]:hover:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: var(--space-1);
   min-width: 44px;
   min-height: 48px;
-  padding: 4px 4px;
-  border-radius: 11px;
+  padding: var(--space-1);
+  border-radius: var(--round);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--dim, #969cab);
-  font: 550 11.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--dim);
+  font: 550 var(--size-1)/1 var(--font-body);
   cursor: pointer;
   touch-action: manipulation;
 }
 
 .mark-tool:hover:not(:disabled) {
-  color: var(--text, #eceef3);
-  background: var(--raise, #14161b);
-  border-color: var(--seam, #23262f);
+  color: var(--text);
+  background: var(--raise);
+  border-color: var(--seam);
 }
 
 button.mark-tool[aria-pressed="true"],
 button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
-  color: var(--text, #eceef3);
-  background: var(--raise, #14161b);
-  border-color: var(--blood, #d41328);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blood, #d41328) 55%, transparent);
+  color: var(--text);
+  background: var(--raise);
+  border-color: var(--blood);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blood) 55%, transparent);
 }
 
 .mark-tool:disabled {
@@ -396,7 +396,7 @@ button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
 }
 
 .mark-tool:focus-visible {
-  outline: 2px solid var(--bright, #ff5565);
+  outline: 2px solid var(--bright);
   outline-offset: 2px;
 }
 
@@ -405,22 +405,22 @@ button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
     flex-direction: row;
     align-items: center;
     justify-content: center;
-    gap: 18px;
-    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+    gap: var(--space-4);
+    padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom));
   }
 
   .mark-tools {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .mark-tool {
     flex-direction: row;
-    gap: 7px;
+    gap: var(--space-2);
     min-height: 44px;
-    padding: 0 13px;
-    font-size: 13.5px;
+    padding: 0 var(--space-3);
+    font-size: var(--size-3);
   }
 }
 
@@ -432,24 +432,24 @@ button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
   z-index: 10;
   display: grid;
   place-items: center;
-  padding: 20px;
-  background: color-mix(in srgb, var(--ground, #000) 74%, transparent);
+  padding: var(--space-4);
+  background: color-mix(in srgb, var(--ground) 74%, transparent);
 }
 
 .mark-confirm {
   width: min(340px, 100%);
   display: grid;
-  gap: 14px;
-  padding: 18px;
-  border-radius: 16px;
-  border: 1px solid var(--seam-2, #383d49);
-  background: var(--plate, #0a0b0e);
-  color: var(--text, #eceef3);
-  box-shadow: 0 20px 56px #00000099;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--round);
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
+  box-shadow: 0 20px 56px var(--shadow);
 }
 
 .mark-confirm h2 {
-  font-size: 16.5px;
+  font-size: var(--size-4);
   font-weight: 650;
   line-height: 1.3;
 }
@@ -458,7 +458,7 @@ button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .mark-confirm-actions .mark-btn {
@@ -469,11 +469,11 @@ button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
 
 .pic-foot {
   flex: none;
-  padding: 10px max(14px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-  background: var(--plate, #0a0b0e);
-  border-top: 1px solid var(--seam, #23262f);
-  color: var(--text, #eceef3);
-  font-size: 14px;
+  padding: var(--space-2) max(var(--space-3), env(safe-area-inset-right)) calc(var(--space-2) + env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
+  background: var(--plate);
+  border-top: 1px solid var(--seam);
+  color: var(--text);
+  font-size: var(--size-3);
   line-height: 1.4;
   text-align: center;
   overflow-wrap: anywhere;
@@ -483,15 +483,15 @@ button.mark-tool[aria-pressed="true"]:hover:not(:disabled) {
 @media (max-width: 420px) {
   .mark-top,
   .pic-top {
-    gap: 5px;
-    padding-left: max(6px, env(safe-area-inset-left));
-    padding-right: max(6px, env(safe-area-inset-right));
+    gap: var(--space-1);
+    padding-left: max(var(--space-2), env(safe-area-inset-left));
+    padding-right: max(var(--space-2), env(safe-area-inset-right));
   }
 
   .mark-btn,
   .pic-btn {
-    padding: 0 10px;
-    font-size: 13.5px;
+    padding: 0 var(--space-2);
+    font-size: var(--size-3);
   }
 
   .mark-btn-fit span,

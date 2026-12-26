@@ -5,7 +5,7 @@ import { can } from "../rights.ts"
 import { canBeFirst, say, usual, type ActionWhat, type Usual } from "../status.ts"
 import { snippet } from "../reply.ts"
 import type { AgentRun, Leader, Project, Quest, Role, Run, Task, Message } from "../types.ts"
-import { FirstMark } from "./game/kit.tsx"
+import { Button, FirstMark } from "./game/kit.tsx"
 import { questCiteAttr } from "./cite.tsx"
 import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { useKeptText } from "./kept-text.ts"
@@ -344,7 +344,7 @@ function Clamp({ text, limit, className, plain }: { text: string; limit: number;
   const shown = long && !open ? `${text.slice(0, limit - 10).trimEnd()}…` : text
   return <div className={`clamp ${className ?? ""}`}>
     {plain ? <p>{shown}</p> : <Markdown text={shown} />}
-    {long && <button type="button" className="quiet more-btn" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? "Show less" : "Show all"}</button>}
+    {long && <Button feelKind={false} type="button" className="quiet more-btn" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? "Show less" : "Show all"}</Button>}
   </div>
 }
 
@@ -357,9 +357,9 @@ function ClampList({ title, items, max, limitChars = 150 }: { title: string; ite
   return <div className="quest-list">
     <h4>{title}</h4>
     <ul>{shown.map((x, i) => <li key={i}><Markdown text={x} /></li>)}</ul>
-    {clipped && <button type="button" className="quiet more-btn" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+    {clipped && <Button feelKind={false} type="button" className="quiet more-btn" aria-expanded={open} onClick={() => setOpen(v => !v)}>
       {open ? "Show less" : items.length > max ? `Show all (${items.length})` : "Show all"}
-    </button>}
+    </Button>}
   </div>
 }
 
@@ -439,11 +439,11 @@ export function Orders({
   return <>
     {hasRow && <div className="orders">
       {showFirst && <ThisOneFirst q={q} tasks={tasks} tell={tell} />}
-      {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
-      {showAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
-      {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
-      {adds && <button type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
-      {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
+      {showResume && <Button kind={quiet ? "quiet" : "main"} type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</Button>}
+      {showAgain && <Button kind={quiet ? "quiet" : "main"} type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</Button>}
+      {changes && <Button feelKind={false} type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</Button>}
+      {adds && <Button feelKind={false} type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</Button>}
+      {showPause && <Button feelKind={false} type="button" onClick={() => tell("pause")}>Pause</Button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>}
     {showWrite && <form className="stack" onSubmit={e => { e.preventDefault(); submit() }}>
@@ -463,7 +463,7 @@ export function Orders({
         }}
       />
       <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} hideOffer />
-      <div className="orders"><button className="go" disabled={!draft.trim()}>Send</button><button type="button" onClick={() => setWrite(undefined)}>Cancel</button></div>
+      <div className="orders"><Button kind="main" type="submit" className="go" disabled={!draft.trim()}>Send</Button><Button feelKind={false} type="button" onClick={() => setWrite(undefined)}>Cancel</Button></div>
     </form>}
     {canButtons && <VoiceOffer field={changeField} />}
     {canButtons && <VoiceOffer field={addField} />}

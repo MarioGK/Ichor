@@ -1,4 +1,5 @@
 /** The God's own to-do list page (owner only, never shown in rooms or to guests). */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { isOwner } from "../rights.ts"
 import { doneTodos, dueCount, isDue, openTodos, sayTodoClosed, sayTodoDue } from "../todowords.ts"
@@ -347,13 +348,13 @@ export function TodoListView({
                   if (addError) setAddError("")
                 }}
               />
-              <button
+              <Button kind="main" feelKind={false}
                 type="submit"
                 className="todo-add-btn"
                 disabled={!connected || !newText.trim()}
               >
                 Add
-              </button>
+              </Button>
             </div>
             <div className="todo-form-when">
               <select
@@ -509,12 +510,12 @@ export function TodoListView({
                     </div>
                     {editError && <p className="todo-error" role="alert">{editError}</p>}
                     <div className="todo-edit-actions">
-                      <button type="submit" className="todo-save-btn" disabled={!connected || !editText.trim()}>
+                      <Button kind="main" feelKind={false} type="submit" className="todo-save-btn" disabled={!connected || !editText.trim()}>
                         Save
-                      </button>
-                      <button type="button" className="todo-cancel-btn" onClick={() => cancelEdit(t.id)}>
+                      </Button>
+                      <Button feelKind={false} type="button" className="todo-cancel-btn" onClick={() => cancelEdit(t.id)}>
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                   </form>
                 ) : (
@@ -610,7 +611,7 @@ export function TodoListView({
                         onKeyDown={e => onMenuKeyDown(t.id, e)}
                       >
                         {idx > 0 && (
-                          <button
+                          <Button feelKind={false}
                             type="button"
                             className="todo-act"
                             disabled={!connected}
@@ -622,16 +623,16 @@ export function TodoListView({
                             }}
                           >
                             Move to top
-                          </button>
+                          </Button>
                         )}
-                        <button
+                        <Button feelKind={false}
                           type="button"
                           className="todo-act"
                           disabled={!connected}
                           onClick={() => startEdit(t)}
                         >
                           Edit
-                        </button>
+                        </Button>
                         <Sure
                           className="todo-act todo-drop"
                           ask="Drop it?"
@@ -676,7 +677,7 @@ export function TodoListView({
                     </small>
                   </div>
                   {!archived && (
-                    <button
+                    <Button feelKind={false}
                       type="button"
                       className="todo-putback"
                       disabled={!connected || full}
@@ -686,7 +687,7 @@ export function TodoListView({
                       }}
                     >
                       Put back
-                    </button>
+                    </Button>
                   )}
                 </li>
               )

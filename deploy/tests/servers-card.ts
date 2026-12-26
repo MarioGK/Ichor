@@ -104,6 +104,19 @@ const servers: Server[] = [
 
 const html = renderToStaticMarkup(createElement(Servers, { live: makeServersFixture(servers), tasks: [], now: NOW }))
 
+{
+  const online = servers.find(s => s.id === "connected-err")!
+  const live = makeServersFixture([
+    { ...online, id: "a-paused", on: false },
+    { ...online, id: "b-idle" },
+    { ...online, id: "z-busy", other: 1 },
+  ])
+  const page = renderToStaticMarkup(createElement(Servers, { live, tasks: [], now: NOW }))
+  const order = ["z-busy", "b-idle", "a-paused"].map(id => page.indexOf(cardFor(page, id)))
+  need(order[0]! < order[1]! && order[1]! < order[2]!, "Show busy machines first, paused ones last")
+  need(!cardFor(page, "a-paused").includes('data-kind="main"'), "Paused machines should have quiet controls")
+}
+
 // (a) agent-only without a key and with load.error 'The Ichor agent there is not connected.'
 {
   const card = cardFor(html, "revoked")

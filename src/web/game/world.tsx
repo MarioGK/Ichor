@@ -600,7 +600,7 @@ export function World({
                 ))}
               </div>
             ) : (
-              <p style={{ fontSize: 13, color: "var(--dim)" }}>No agents running right now.</p>
+              <p style={{ fontSize: "var(--size-2)", color: "var(--dim)" }}>No agents running right now.</p>
             )}
           </section>
         </div>

@@ -281,7 +281,7 @@ function computeTimeSplit(data: History): { sampleCount: number; totalMinutes: n
       beforeMedian: data.before ? data.before.parts[p] : null,
       pct: ((sums.get(p) ?? 0) / grandTotal) * 100,
     }))
-    .filter(s => s.totalMinutes >= 0.05)
+    .filter(s => s.totalMinutes > 0)
     .sort((a, b) => b.totalMinutes - a.totalMinutes)
 
   return { sampleCount: sample.length, totalMinutes: grandTotal, slices }
@@ -695,7 +695,7 @@ function TimeSplitChart({
       {/* Stacked proportional SVG bar */}
       <div className="ghist-stack-bar" role="img" aria-label={`Time distribution across last ${split.sampleCount} finished quests`}>
         {split.slices.map(s => (
-          <span key={s.part} className="ghist-stack-slot" style={{ flex: `${Math.max(s.pct, 2.5)} 1 0%` }}>
+          <span key={s.part} className="ghist-stack-slot" style={{ flex: `${s.pct} 1 0%` }}>
             <span className="ghist-stack-seg" data-part={s.part} title={`${partLabel(s.part)}: ${Math.round(s.pct)}%`}>
               {s.part !== "unknown" && (
                 <svg width="100%" height="100%" aria-hidden="true">
@@ -710,9 +710,8 @@ function TimeSplitChart({
       {/* Ranked phase rows */}
       <ul className="ghist-phase-list">
         {split.slices.map(s => {
-          const avg = s.totalMinutes / Math.max(1, split.sampleCount)
           const tip = s.beforeMedian !== null
-            ? `Usually ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} in the earlier group.`
+            ? `Median per quest was ${fmtDuration(s.medianMinutes)} in this group and ${fmtDuration(s.beforeMedian)} in the earlier group.`
             : `${fmtDuration(s.totalMinutes)} total across ${split.sampleCount} finished quests.`
           return (
             <li key={s.part} className="ghist-phase-row">
@@ -726,12 +725,12 @@ function TimeSplitChart({
                     <span
                       className="ghist-phase-fill"
                       data-part={s.part}
-                      style={{ transform: `scaleX(${Math.max(0.03, s.pct / 100)})` }}
+                      style={{ transform: `scaleX(${s.pct / 100})` }}
                     />
                   </div>
                   <span className="ghist-phase-val gk-num">
                     <strong>{Math.round(s.pct)}%</strong>
-                    <small>{fmtDuration(s.medianMinutes > 0 ? s.medianMinutes : avg)}</small>
+                    <small>{fmtExactMin(s.totalMinutes)}</small>
                   </span>
                 </div>
               </Tip>
@@ -767,7 +766,7 @@ export function TimeBar({ past: p, prefix }: { past: Past; prefix: string }) {
             key={e.part}
             className="hist-seg"
             data-part={e.part}
-            style={{ flex: `${Math.max(e.pct, 0.5)} 1 0%` }}
+            style={{ flex: `${e.pct} 1 0%` }}
           >
             {e.part !== "unknown" ? (
               <svg width="100%" height="100%">
@@ -783,7 +782,7 @@ export function TimeBar({ past: p, prefix }: { past: Past; prefix: string }) {
         {topParts.map(e => (
           <span key={e.part}>
             <Swatch part={e.part} prefix={prefix} />
-            {partLabel(e.part)} {fmtDuration(e.minutes)}
+            {partLabel(e.part)} {fmtExactMin(e.minutes)}
           </span>
         ))}
       </p>

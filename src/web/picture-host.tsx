@@ -3,6 +3,7 @@
  * React at once with a quiet loading state, load the real chunks on demand via import(),
  * and show a plain sentence with "Try again" if a chunk fails or times out.
  */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Icon } from "./icons.tsx"
 import { holds } from "./live.ts"
@@ -69,15 +70,15 @@ function MediaChunkShell({
     >
       <div className="media-host-shell">
         <header className="media-host-top">
-          <button
+          <Button feelKind={false}
             type="button"
-            className="media-host-btn media-host-btn-quiet"
+            className="quiet"
             aria-label={isMark ? "Close" : "Close picture"}
             onClick={onClose}
           >
             <Icon name="close" />
             <span>Close</span>
-          </button>
+          </Button>
           <span className="media-host-title" title={name}>{name}</span>
         </header>
 
@@ -86,8 +87,8 @@ function MediaChunkShell({
             <div className="media-host-card" role="alert">
               <p>{errorText}</p>
               <div className="media-host-actions">
-                <button type="button" className="media-host-btn media-host-btn-go" onClick={onRetry}>Try again</button>
-                <button type="button" className="media-host-btn" onClick={onClose}>Close</button>
+                <Button kind="main" feelKind={false} type="button" className="media-host-btn-go" onClick={onRetry}>Try again</Button>
+                <Button feelKind={false} type="button" onClick={onClose}>Close</Button>
               </div>
             </div>
           ) : (

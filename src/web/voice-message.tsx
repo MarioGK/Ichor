@@ -3,6 +3,7 @@
  * delivery lines from Message.went / Run.went, words below attached sound files,
  * and browser-side 16 kHz mono WAV splitting for non-WAV sound files over 25 MB.
  */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { label as modelLabel, splitModel, type Pickable } from "../model-words.ts"
 import { containsWords } from "../transcript.ts"
@@ -872,14 +873,14 @@ export function SoundAttachment({
               {words.text}
             </p>
             {words.fold ? (
-              <button
+              <Button feelKind={false}
                 type="button"
                 className="quiet vm-words-toggle"
                 aria-expanded={expanded}
                 onClick={() => setExpanded(v => !v)}
               >
                 {expanded ? "Show less" : "Show more"}
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : null}

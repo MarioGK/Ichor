@@ -22,22 +22,22 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   min-height: 54px;
   max-height: 64px;
-  padding: 8px 20px;
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--seam);
 }
 
 .sv-head-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sv-head-title {
-  font-size: 18px;
+  font-size: var(--size-5);
   font-weight: 740;
   letter-spacing: -0.015em;
   white-space: nowrap;
@@ -52,9 +52,9 @@
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 12px 20px calc(24px + env(safe-area-inset-bottom));
+  padding: var(--space-3) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   display: grid;
-  gap: 14px;
+  gap: var(--space-3);
   align-content: start;
 }
 
@@ -63,11 +63,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  font-size: 13.5px;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--size-3);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
-  padding-bottom: 10px;
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -83,13 +83,13 @@
 
 .sv-main {
   display: grid;
-  gap: 18px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
 .sv-sec {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -97,15 +97,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .sv-sec-title {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   font-weight: 760;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -117,17 +117,17 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   align-items: start;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .sv-machine {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   align-content: start;
-  padding: 14px 15px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   contain: layout style;
   min-width: 0;
@@ -136,7 +136,7 @@
 /* Where something runs now stands out from what is free or asleep. */
 .sv-machine[data-busy="true"] {
   border-color: var(--seam-2);
-  box-shadow: inset 0 2px 0 var(--silver);
+  box-shadow: inset 0 2px 0 var(--live);
 }
 
 .sv-machine[data-down="true"] {
@@ -156,7 +156,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -165,15 +165,15 @@
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .sv-mname {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
-  font-size: 17px;
+  font-size: var(--size-4);
   font-weight: 740;
   color: var(--text);
 }
@@ -194,7 +194,7 @@
 }
 
 .sv-mssh {
-  font: 500 11.5px/1.2 var(--mono, ui-monospace, monospace);
+  font: 500 var(--size-1)/1.2 var(--mono);
   color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -203,7 +203,7 @@
 
 .sv-mstate {
   flex: none;
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 660;
   color: var(--dim);
   white-space: nowrap;
@@ -221,15 +221,15 @@
 /* Two meters (CPU + Memory) + quiet disk text */
 .sv-meters {
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .sv-disk-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -242,13 +242,13 @@
 /* Agents as sculptural beings inside each forge (quiet rows, no red alarm boxes) */
 .sv-m-agents {
   display: grid;
-  gap: 4px;
-  padding-top: 8px;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
 }
 
 .sv-m-agents-head {
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -261,10 +261,10 @@
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 5px 7px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate-2);
   color: var(--text);
   text-align: left;
@@ -293,11 +293,11 @@
 .sv-m-agent-body {
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .sv-m-agent-who {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -305,7 +305,7 @@
 }
 
 .sv-m-agent-does {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -313,59 +313,59 @@
 }
 
 .sv-m-agent-here {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   line-height: 1.35;
   color: var(--dim);
   overflow-wrap: anywhere;
 }
 
 .sv-m-agent-time {
-  font: 640 11.5px/1 var(--mono, ui-monospace, monospace);
+  font: 640 var(--size-1)/1 var(--mono);
   color: var(--blood-bright);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .sv-m-error {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--bad-bright);
   overflow-wrap: anywhere;
 }
 
 .sv-m-meta {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
 .sv-m-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  padding-top: 2px;
+  padding-top: var(--space-half);
 }
 
 /* Add server inline form */
 .sv-form-box {
-  padding: 14px 15px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .sv-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .sv-field {
   display: grid;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: var(--space-1);
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -373,12 +373,12 @@
 .sv-input {
   width: 100%;
   min-height: 44px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   color: var(--text);
-  font: 500 16px/1.2 inherit;
+  font: 500 var(--size-4)/1.2 var(--font-body);
 }
 
 .sv-input:focus {
@@ -389,15 +389,15 @@
 /* Ichor agent install line, status, folded SSH, and folded join log */
 .sv-agent-form {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .sv-agent-box {
   display: grid;
-  gap: 8px;
-  padding: 12px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   min-width: 0;
 }
@@ -408,12 +408,12 @@
 }
 
 .sv-agent-joined {
-  font-size: 14px;
+  font-size: var(--size-3);
   color: var(--done);
 }
 
 .sv-code-label {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -425,7 +425,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -434,13 +434,13 @@
   min-width: 0;
   max-width: 100%;
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   color: var(--text);
   overflow-x: auto;
-  font: 13px/1.4 var(--mono, ui-monospace, monospace);
+  font: var(--size-2)/1.4 var(--mono);
 }
 
 .sv-code-pre code {
@@ -454,21 +454,21 @@
 }
 
 .sv-code-countdown {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 620;
   color: var(--gold);
   font-variant-numeric: tabular-nums;
 }
 
 .sv-code-note {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   line-height: 1.4;
 }
 
 .sv-ssh-fold {
   border-top: 1px solid var(--seam);
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 
 .sv-ssh-fold > summary {
@@ -476,7 +476,7 @@
   min-height: 44px;
   display: flex;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -487,12 +487,12 @@
 
 .sv-ssh-form {
   display: grid;
-  gap: 10px;
-  padding-top: 6px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
 }
 
 .sv-agent-line {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -502,7 +502,7 @@
 }
 
 .sv-agent-why {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--gold);
   overflow-wrap: anywhere;
@@ -510,7 +510,7 @@
 
 .sv-joins-fold {
   border-top: 1px solid var(--seam);
-  padding-top: 6px;
+  padding-top: var(--space-2);
 }
 
 .sv-joins-fold > summary {
@@ -518,8 +518,8 @@
   min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 13.5px;
+  gap: var(--space-2);
+  font-size: var(--size-3);
   font-weight: 640;
   color: var(--dim);
   list-style: none;
@@ -535,28 +535,28 @@
 
 .sv-joins-count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
 
 .sv-joins-body {
-  padding-top: 8px;
+  padding-top: var(--space-2);
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .sv-joins-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .sv-join-row {
   display: grid;
-  gap: 3px;
-  padding: 9px 11px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   min-width: 0;
 }
@@ -566,18 +566,18 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .sv-join-top strong {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 660;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .sv-join-top time {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -586,8 +586,8 @@
 .sv-join-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 7px;
-  font-size: 12.5px;
+  gap: var(--space-half) var(--space-2);
+  font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
 }
@@ -599,8 +599,8 @@
 /* Rented section — quiet hairline layout, no extra boxes */
 .sv-rent {
   display: grid;
-  gap: 12px;
-  padding-top: 14px;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--seam);
 }
 
@@ -608,14 +608,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   min-height: 44px;
-  padding: 6px 0;
+  padding: var(--space-2) 0;
   cursor: pointer;
 }
 
 .sv-rent-toggle span {
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 600;
   color: var(--text);
 }
@@ -625,20 +625,20 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--bad-border);
   border-left: 3px solid var(--bad);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--bad-soft);
-  font-size: 13.5px;
+  font-size: var(--size-3);
 }
 
 .sv-spend-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
-  font-size: 13px;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -650,7 +650,7 @@
 
 .sv-limits-fold {
   border-top: 1px solid var(--seam);
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 
 .sv-limits-fold summary {
@@ -658,7 +658,7 @@
   display: flex;
   align-items: center;
   cursor: pointer;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 620;
   color: var(--dim);
 }
@@ -670,18 +670,18 @@
 .sv-limits-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-  gap: 10px;
-  margin: 8px 0 10px;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 10px;
 }
 
 .sv-limit-input {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .sv-limit-input small {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   white-space: nowrap;
 }
@@ -689,13 +689,13 @@
 /* The tab with the orders of today */
 .sv-orders {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .sv-order {
   display: grid;
-  gap: 3px;
-  padding: 8px 4px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-1);
   border-bottom: 1px solid var(--seam);
   min-width: 0;
 }
@@ -704,26 +704,26 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sv-order-title {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 640;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .sv-order-time {
-  font: 580 11.5px/1 var(--mono, ui-monospace, monospace);
+  font: 580 var(--size-1)/1 var(--mono);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .sv-order-cause {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.38;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -732,25 +732,9 @@
 .sv-order-foot {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   color: var(--dim);
-}
-
-.sv-order-link {
-  font-size: 11.5px;
-  font-weight: 620;
-  color: var(--silver);
-  background: transparent;
-  border: 0;
-  padding: 2px 0;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.sv-order-link:hover {
-  color: var(--text);
 }
 
 @media (max-width: 759px) {
@@ -764,11 +748,11 @@
 
   .sv-head {
     max-height: none;
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
   }
 
   .sv-body {
-    padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
+    padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
 
   .sv-back-phone {

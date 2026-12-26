@@ -12,7 +12,7 @@ import { order, useAllTasks, useLive, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "./search.tsx"
-import { Field, go, over } from "../ui.tsx"
+import { SavedField, go, over } from "../ui.tsx"
 import { leaderGlance, passedFirstTry } from "./glance.ts"
 import {
   Button,
@@ -21,6 +21,7 @@ import {
   Meter,
   Plate,
   Sheet,
+  Tabs,
   Tag,
   Tip,
   useClock,
@@ -324,41 +325,11 @@ export function BeingArt({
 
 /** Quiet two-tap forget link (no giant red danger box spam). */
 function QuietForget({ label, onConfirm }: { label: string; onConfirm: () => void }) {
-  const [armed, setArmed] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current) }, [])
-
-  const onClick = () => {
-    if (!armed) {
-      setArmed(true)
-      feel("arm")
-      timer.current = setTimeout(() => setArmed(false), 4000)
-      return
-    }
-    if (timer.current !== undefined) clearTimeout(timer.current)
-    setArmed(false)
-    feel("press")
-    onConfirm()
-  }
-
   return (
-    <button
-      type="button"
-      className="gh-quiet-forget"
-      data-armed={armed || undefined}
-      aria-label={armed ? `Confirm: ${label}` : label}
-      onClick={onClick}
-      onBlur={() => setArmed(false)}
-      onKeyDown={e => {
-        if (armed && e.key === "Escape") {
-          e.stopPropagation()
-          setArmed(false)
-        }
-      }}
-    >
-      {armed ? "Forget it?" : "Forget"}
-    </button>
+    <Button size="sm" className="gh-quiet-forget" aria-label={label}
+      asksFirst confirmLabel="Forget it?" onClick={onConfirm}>
+      Forget
+    </Button>
   )
 }
 
@@ -703,23 +674,13 @@ export const LeadersView = memo(function LeadersView({
         subtitle={`Pick any of ${BEING_IDS.length} beings.`}
         tone="calm"
       >
-        <div className="gh-topic-bar" role="tablist" aria-label="Filter beings by kind">
-          {(["all", "human", "monster"] as const).map(g => (
-            <button
-              key={g}
-              type="button"
-              role="tab"
-              className="gh-topic-pill"
-              aria-selected={pickerGroup === g}
-              onClick={() => {
-                feel("switch")
-                setPickerGroup(g)
-              }}
-            >
-              {g === "all" ? `All (${BEING_IDS.length})` : g === "human" ? "Human & Masked" : "Monster & Abstract"}
-            </button>
-          ))}
-        </div>
+        <Tabs label="Filter beings by kind" value={pickerGroup}
+          items={[
+            { id: "all", label: `All (${BEING_IDS.length})` },
+            { id: "human", label: "Human & Masked" },
+            { id: "monster", label: "Monster & Abstract" },
+          ]}
+          onChange={id => setPickerGroup(id === "human" || id === "monster" ? id : "all")} />
         {(() => {
           const shown = pickerGroup === "all" ? allPickerBeings : allPickerBeings.filter(b => b.group === pickerGroup)
           const byWorld = new Map<string, BeingSpec[]>()
@@ -833,9 +794,9 @@ function HeroStage({
               <span className="gh-archetype">
                 {r.being.archetype} · {r.rankName}
               </span>
-              <button type="button" className="gh-change-being" onClick={onOpenPicker}>
+              <Button size="sm" feelKind={false} type="button" className="gh-change-being" onClick={onOpenPicker}>
                 Change being
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -844,7 +805,7 @@ function HeroStage({
             <div className="gh-id-head">
               <div className="gh-field-group">
                 <div className="gh-field gh-field-name">
-                  <Field
+                  <SavedField
                     value={l.name}
                     save={name => (name ? (onRename ? onRename(l.id, name) : order("leader", { id: l.id, name })) : null)}
                     aria-label="Name"
@@ -852,7 +813,7 @@ function HeroStage({
                   />
                 </div>
                 <div className="gh-field gh-field-role">
-                  <Field
+                  <SavedField
                     value={l.field}
                     save={field => (field ? (onChangeField ? onChangeField(l.id, field) : order("leader", { id: l.id, field })) : null)}
                     aria-label="Field"

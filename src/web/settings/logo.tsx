@@ -1,4 +1,5 @@
 /** The picture of a God. */
+import { Button } from "../game/kit.tsx"
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react"
 import type { LogoFile, Project } from "../../types.ts"
 import { holds, order } from "../live.ts"
@@ -123,9 +124,9 @@ export function LogoSection({ p, s }: { p: Project; s: Named }) {
             aria-label="Upload an own picture"
             onChange={e => void onFile(e)}
           />
-          <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()}>
+          <Button feelKind={false} type="button" disabled={uploading} onClick={() => fileRef.current?.click()}>
             {uploading ? "Uploading…" : own ? "Replace picture" : "Upload a picture"}
-          </button>
+          </Button>
         </div>
       </div>
 

@@ -3,6 +3,7 @@
  * ever enters Ichor's first page. Shows plain words while loading and offers a retry/reload button
  * if loading fails (for example when a new version of Ichor went live while the page stayed open).
  */
+import { Button } from "./game/kit.tsx"
 import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode } from "react"
 import type { ChangesViewProps } from "./changes.tsx"
 import type {
@@ -113,8 +114,8 @@ class DiffBoundary extends Component<
       <div className="boxed stack" role="alert">
         <p>Could not load the diff view. A new version of Ichor may be live.</p>
         <div className="orders">
-          <button type="button" onClick={this.retry}>Try again</button>
-          <button type="button" className="quiet" onClick={() => location.reload()}>Reload the page</button>
+          <Button feelKind={false} type="button" onClick={this.retry}>Try again</Button>
+          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => location.reload()}>Reload the page</Button>
         </div>
       </div>
     )

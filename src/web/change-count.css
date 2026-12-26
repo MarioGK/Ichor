@@ -3,9 +3,9 @@
 .chg-count {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   flex: none;
-  font: 600 12.5px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+  font: 600 var(--size-2)/1.2 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 

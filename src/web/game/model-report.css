@@ -1,9 +1,9 @@
 .model-report {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: var(--size-4);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
@@ -11,22 +11,22 @@
 .model-report .mr-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
-  gap: 16px 24px;
+  gap: var(--space-4) var(--space-5);
 }
 
 .model-report article {
   min-width: 0;
   border-top: 1px solid var(--seam);
-  padding-top: 10px;
+  padding-top: var(--space-2);
 }
 
 .model-report :is(p, h3, dl, dd) { margin: 0 }
-.model-report h3 { font-size: 16px; margin-bottom: 4px }
+.model-report h3 { font-size: var(--size-4); margin-bottom: var(--space-1) }
 .model-report :is(p, dt) { color: var(--dim) }
 .model-report b { color: var(--text) }
-.model-report dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; padding-block: 3px }
+.model-report dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-half) var(--space-2); padding-block: var(--space-1) }
 .model-report dd { margin-inline-start: auto; font-weight: 600 }
 .model-report dl > div:nth-child(3),
-.model-report dl > div:nth-child(6) { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--seam) }
+.model-report dl > div:nth-child(6) { margin-top: 6px; padding-top: var(--space-2); border-top: 1px solid var(--seam) }
 
-.mp-hist-box .mp-recent dt { font-size: 13px; text-transform: none }
+.mp-hist-box .mp-recent dt { font-size: var(--size-2); text-transform: none }
