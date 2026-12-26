@@ -61,7 +61,7 @@ export function knownModels(): string[] {
   return [...set].sort()
 }
 
-/** Own (non-rented) servers in sorted order, without those that only Gods use. */
+/** Own (non-rented) servers in sorted order, without the server reserved for Gods and Angels. */
 export const ownServers = () => all("server").filter(s => !s.rented && worker(s)).sort((a, b) => a.id.localeCompare(b.id))
 
 export function describeServers(rule: Project["rule"], servers: readonly string[]): string {

@@ -23,10 +23,10 @@ export const orders = {
     const ssh = x.ssh === undefined ? (old ? old.ssh : name) : parse(vServerSsh, x.ssh)
     const on = opt(x.on, flag) ?? old?.on ?? true
     const only = name === GOD_HOME
-    if (x.gods !== undefined && flag(x.gods) !== only) no("Only beta-gods runs God threads.")
+    if (x.gods !== undefined && flag(x.gods) !== only) no("Only beta-gods runs God and Angel threads.")
     if (only && old?.rented) no("A rented server cannot host Gods.")
     if (only && (!ssh || !forGods({ id: name, ssh, on, only: "gods" }) || (old && ssh !== old.ssh))) no("The God server must stay on beta.")
-    if (!only && !worker({ id: name, ssh, on })) no("Beta is reserved for Gods.")
+    if (!only && !worker({ id: name, ssh, on })) no("Beta is reserved for Gods and Angels.")
     const { only: _, ...rest } = old ?? { id: name }
     save("server", { ...rest, ssh, on, ...(only && { only: "gods" as const }) })
   },
