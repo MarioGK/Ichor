@@ -144,7 +144,7 @@ try {
   need(manifest?.share_target?.action === "/share" && manifest.share_target.method === "POST" && manifest.share_target.enctype === "multipart/form-data"
     && manifest.share_target.params?.title === "title" && manifest.share_target.params.text === "text" && manifest.share_target.params.url === "url" && acceptsImages, "The manifest has no share target.")
   const shareFallback = await stay("/share", { method: "POST", body: "ignored" })
-  need(shareFallback.status === 303 && shareFallback.headers.get("location") === "/", "POST /share fallback does not redirect to /.")
+  need(shareFallback.status === 303 && shareFallback.headers.get("location") === "/?share_err=worker", "POST /share fallback must explain a missed handoff.")
   need((await stay("/live")).status === 401, "The live connection is open to everybody.")
   need((await stay("/open/wrong")).status === 403, "A wrong key opens Ichor.")
 
