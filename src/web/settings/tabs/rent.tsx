@@ -3,7 +3,7 @@ import { defaults, hourly } from "../../../rent-sizes.ts"
 import { change, order, useLive } from "../../live.ts"
 import { go, money } from "../../ui.tsx"
 import { Button } from "../../game/kit.tsx"
-import { MachineRows, Machines, price, reaches } from "../rent-parts.tsx"
+import { MachineRows, Machines, price, reaches, Tools } from "../rent-parts.tsx"
 import { Choice, Num, Own, Section, Switch } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
 
@@ -17,6 +17,7 @@ const S = items({
   size: { name: "Size", what: "Bigger ones compile and test faster, and cost more.", help: "Only sizes that Agent 37 really has. A machine of another size is ended at its next sleep, and a new one takes its place.", words: "cpu cores processors memory ram gb big small" },
   disk_gb: { name: "Disk of each", what: "Room for the repository and what is built from it.", help: "It costs a little also while a machine sleeps. Counts for new machines.", words: "size storage gb space" },
   machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Ichor makes them, puts them to sleep and ends them by itself. You never have to do it.", words: "list awake asleep instances" },
+  tools: { name: "Tools on a machine", what: "The same programs and versions as on your own servers.", help: "Ichor builds an image with all of them by itself, tests it on a real machine, and only then uses it. It holds no key: each machine gets its own short one at its start.", words: "image versions programs docker codex opencode claude browser" },
   use: { name: "What they are for", what: "They test. Agents write there only in need, if you like.", help: "Tests use processors, writing hardly does. So agents that write only go there when your own servers are short of memory.", words: "purpose compile testing agents" },
   wait_s: { name: "Wait for your own servers", what: "So long work waits before a machine is made for it.", help: "Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest.", words: "patience seconds delay" },
   idle_min: { name: "Sleep when idle for", what: "A sleeping machine costs only its disk.", help: "Waking takes up to two minutes, so very short times slow the work down.", words: "pause idle time minutes" },
@@ -55,6 +56,7 @@ function View() {
     </Section>
     <Section title="Size of a machine" note={reaches(rent)}>
       <MachineRows rent={rent} usual={usual} most_gb={now?.memory_gb} s={S} send={m => change("rent", m)} />
+      <Tools s={S.tools} image={main?.rent_images?.shared} />
     </Section>
     <Section title="When they work">
       <Choice s={S.use} value={rent.use ?? "both"} usual={usual.use} options={[["both", "Tests, and writing in need"], ["tests", "Only tests"]]} save={use => change("rent", { use })} />

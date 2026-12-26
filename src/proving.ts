@@ -8,8 +8,8 @@ import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
-/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. */
-const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? cores : Math.floor(cores / 12)) }
+/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
+const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -277,6 +277,13 @@ const RUN_SCRIPT = `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
+# On a rented machine a command ends with its connection, and each release of Ichor cuts that. So the work goes on by itself, and this only waits for it.
+if [ -n "\${ICHOR_RENTED:-}" ] && [ -z "\${ICHOR_ALONE:-}" ] && [ -f "$0" ] && command -v setsid >/dev/null 2>&1; then
+  find "$root" -maxdepth 1 -name 'say-*' -mmin +120 -delete 2>/dev/null || true
+  say=$(mktemp "$root/say-XXXXXX"); cp "$0" "$say.sh"
+  code=0; ICHOR_ALONE=1 setsid bash "$say.sh" </dev/null >"$say" 2>"$say.err" & wait $! || code=$?
+  cat "$say"; cat "$say.err" >&2; rm -f -- "$say" "$say.err" "$say.sh"; exit "$code"
+fi
 d="$root/\${ID:?}.git"
 # The number of this process is in the name: what a killed run left behind goes with the next one.
 for f in "$root"/wt-*-* "$root"/tmp-*-* "$root"/home-*-*; do
@@ -310,6 +317,9 @@ if [ -z "\${AGAIN:-}" ]; then
     printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
   fi
   if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
+else
+  # Who asks for the same after a restart waits for this second try, and does not begin it again.
+  flock -n 8 || true
 fi
 waited=0
 while [ "$JOB" != light ]; do
@@ -360,6 +370,11 @@ kill_proof_procs() {
       sleep 0.05
     done
   fi
+  # A test starts programs without the mark, such as an Ichor of its own, and leaves them behind when it is cut off. They still stand in the
+  # folder of this run, or in one that is gone already. On 25 December 26 of them held 6 of the 8 GB of a rented machine.
+  for p in $(find /proc -mindepth 2 -maxdepth 2 -name cwd \\( -lname "$wt" -o -lname "$wt/*" -o -lname "$wt (deleted)" -o -lname "$root/wt-* (deleted)" \\) -printf '%h\\n' 2>/dev/null | sed 's|/proc/||'); do
+    [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null || true
+  done
 }
 
 cleaned_procs=0
@@ -441,6 +456,10 @@ ms=$((t1 - t0))
 got=$(cat "$rcf" 2>/dev/null || true)
 late=0
 code="$got"
+# Killed long before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
+if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 900)) ]; then
+  echo "@busy"; exit 0
+fi
 if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
   late=1
   code=""
