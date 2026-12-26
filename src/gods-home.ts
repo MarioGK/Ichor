@@ -5,7 +5,7 @@
  */
 import * as relay from "./relay.ts"
 import { allowed, forGods, place, room, run, takes, tight } from "./servers.ts"
-import { all, get } from "./store.ts"
+import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Project, Server } from "./types.ts"
 
@@ -67,12 +67,21 @@ git config --global --unset-all "url.$ORIGIN/relay/git/.insteadOf" || true
 for u in https://github.com/ git@github.com: ssh://git@github.com/; do git config --global --add "url.$ORIGIN/relay/git/.insteadOf" "$u"; done
 git config --global user.name Ichor; git config --global user.email ichor@localhost`
 
+/** What has no login at GitHub has none for models either. So the names of the models there are those of a rented machine. */
+function proxied(s: Server, yes: boolean) {
+  const now = get("server", s.id)
+  if (!now || !!now.proxied === yes) return
+  const { proxied: _, ...rest } = now
+  save("server", yes ? { ...rest, proxied: true } : rest)
+}
+
 /** A home without a login at GitHub gets a token that is worth something only at Ichor, only for repositories, and only while it is a home. */
 async function login(s: Server) {
   const r = await run(s, TOKEN, {}, "", 15_000)
-  if (/^@own$/m.test(r.out)) return
+  if (/^@own$/m.test(r.out)) return proxied(s, false)
   const hash = r.out.match(/^@has (\S+)$/m)?.[1]
   if (!hash) throw new Error(r.err || "It does not say how it gets repositories.")
+  proxied(s, true)
   if (relay.same(relay.homeKey(s), "git", hash, homeTiming.tokenMs)) return
   // A home beside Ichor knows a nearer way to it than the public address.
   const near = r.out.match(/^@near (https?:\/\/[\w.:-]+)$/m)?.[1]
