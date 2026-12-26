@@ -661,11 +661,17 @@ function readNeeds(me: Me): Need[] {
   const s = seen(me)
   const theirs = <K extends Kind>(kind: K, docs: Docs[K][]) => docs.flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? [])
   const quests = all("quest").filter(q => s.gods.has(q.project) && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused"), open = new Set(quests.map(q => q.id))
+  const messages = theirs("message", all("message").filter(m => !m.wake && s.gods.has(m.project) && (m.by === me.id || m.to === me.id)))
   return openNeeds({
     member: me.id,
     quests: theirs("quest", quests),
     tasks: theirs("task", all("task").filter(t => open.has(t.quest))),
-    messages: theirs("message", all("message").filter(m => !m.wake && s.gods.has(m.project) && (m.by === me.id || m.to === me.id))),
+    messages: messages.map(m => {
+      if (!Array.isArray(m.answers)) return m
+      // The member view may have dropped an earlier choice, so compare by exact text.
+      const saved = quickAnswers(get("message", m.id)?.answers)
+      return { ...m, answers: m.answers.filter(choice => saved.includes(choice)) }
+    }),
     projects: theirs("project", all("project")),
     users: theirs("user", all("user")),
   })
@@ -909,6 +915,9 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
     if (!need.project || !chosen.text) return { ok: false, url: need.url }
     const p = get("project", need.project)
     if (!p || p.archived) return { ok: false, url: need.url }
+    const question = need.message && get("message", need.message)
+    if (!question || question.project !== p.id || question.from !== "god" || !question.asks ||
+        !Array.isArray(question.answers) || !question.answers.includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
     wish(p, { id: msgId, text: chosen.text, by: me.id })

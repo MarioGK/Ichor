@@ -18,6 +18,7 @@ try {
   const auth = await import("../../src/auth.ts")
   const store = await import("../../src/store.ts")
   const push = await import("../../src/push.ts")
+  const { view } = await import("../../src/shared.ts")
   const hour = 3_600_000
   const day = Date.UTC(2024, 5, 10)
   let now = day + 12 * hour
@@ -198,24 +199,40 @@ try {
   await close(member, question.tag)
 
   now += 24 * hour
-  const servers = ask("servers", "ann", "Which server?", ["Use 10.0.0.1", "Use 10.0.0.2"])
+  const addresses = ["Use 10.0.0.1", "Use 10.0.0.2"]
+  const servers = ask("servers", "ann", "Which server?", addresses)
   await silent()
-  const privateChoice = await alert(member, now + 120_000)
-  assert.equal(privateChoice.actions, undefined)
-  assert.ok(privateChoice.url.endsWith("/chat/servers"))
+  const hidden = await alert(member, now + 120_000)
+  assert.deepEqual(hidden.keys, ["ask:servers"])
+  assert.equal(hidden.actions, undefined)
+  assert.ok(hidden.url.endsWith("/chat/servers"))
+  assert.equal(view(auth.live(member.hash)!, "message", servers)?.answers, undefined)
+  assert.doesNotMatch(JSON.stringify(hidden), /10\.0\.0\./)
   // Replay the action an older notification issued for the redacted label.
-  const redacted = auth.sha(JSON.stringify(["ask:servers", "Use (a server)"])).slice(0, 20)
-  assert.equal(await tap(member, privateChoice, redacted), false)
+  const oldAction = auth.sha(JSON.stringify(["ask:servers", "Use (a server)"])).slice(0, 20)
+  assert.equal(await tap(member, hidden, oldAction), false)
   assert.deepEqual(replies(), [])
   store.remove("message", servers.id)
-  await close(member, privateChoice.tag)
+  await close(member, hidden.tag)
 
   now += 24 * hour
-  const mixed = ask("mixed", "ann", "Which server?", ["Use 10.0.0.1", "Wait for another server"])
+  const mixed = ask("mixed", "ann", "Which server?", [addresses[0]!, "Use the backup"])
+  await silent()
+  const backup = await alert(member, now + 120_000)
+  assert.deepEqual(backup.actions?.map(a => a.title), ["Use the backup"])
+  // Change the original without invalidating the member view. The route must check the saved choices too.
+  store.saveQuiet("message", { ...mixed, answers: addresses })
+  assert.equal(await tap(member, backup, backup.actions![0]!.action), false)
+  assert.deepEqual(replies(), [])
+  store.remove("message", mixed.id)
+  await close(member, backup.tag)
+
+  now += 24 * hour
+  const waiting = ask("waiting", "ann", "Which server?", ["Wait for another server", addresses[0]!])
   await silent()
   const remaining = await alert(member, now + 120_000)
   assert.deepEqual(remaining.actions?.map(a => a.title), ["Wait for another server"])
-  store.remove("message", mixed.id)
+  store.remove("message", waiting.id)
   await close(member, remaining.tag)
 
   const keep = "Keep the old database"
