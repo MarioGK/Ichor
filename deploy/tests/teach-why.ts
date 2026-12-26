@@ -94,7 +94,8 @@ const nameOf = (model: string) => label(model, CATALOG)
     "Change must start a separate 44px row without an inline phone override")
   need(link.includes("max-width: 100%") && !link.includes("nowrap"), "Change must fit the task width")
   need(css.includes(".teach-link") && css.includes("min-height: 44px"), "try.css must give .teach-link >= 44px height")
-  need(css.includes(".teach-try-input") && css.includes("font-size: 16px"), "try.css must keep input >= 16px for iOS")
+  const tokens = readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8")
+  need(/\.teach-try-input\s*\{[^}]*font-size:\s*var\(--size-4\)/.test(css) && /--size-4:\s*16px;/.test(tokens), "try.css must keep input >= 16px for iOS")
 }
 
 // --- 2. ruleWords: every case ---

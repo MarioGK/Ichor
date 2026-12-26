@@ -13,7 +13,7 @@ import { useTheme } from "../plate.ts"
 import { go, safeLink } from "../ui.tsx"
 import { questGlance, passedFirstTry } from "./glance.ts"
 import { BeingArt, pickBeingForLeader } from "./heroes.tsx"
-import { Button, Glyph, Plate, Sheet, Tag, Tip } from "./kit.tsx"
+import { Button, Glyph, Plate, Sheet, Tabs, Tag, Tip } from "./kit.tsx"
 import {
   relic as relicSvg,
   RELIC_CORES_META,
@@ -424,37 +424,12 @@ export const TrophyHallView = memo(function TrophyHallView({
         {allRelics.length > 0 && (campaigns.length > 1 || months.length > 1) && (
           <div className="gt-filter-line">
             {campaigns.length > 1 && (
-              <div className="gt-camp-pills" role="tablist" aria-label="Filter relics by campaign">
-                <button
-                  type="button"
-                  role="tab"
-                  className="gt-pill"
-                  aria-selected={activeCampaign === "all"}
-                  onClick={() => {
-                    feel("switch")
-                    setCampaign("all")
-                    setShown(INITIAL_SHELF_SHOWN)
-                  }}
-                >
-                  All ({allRelics.length})
-                </button>
-                {campaigns.map(([name, count]) => (
-                  <button
-                    key={name}
-                    type="button"
-                    role="tab"
-                    className="gt-pill"
-                    aria-selected={activeCampaign === name}
-                    onClick={() => {
-                      feel("switch")
-                      setCampaign(name)
-                      setShown(INITIAL_SHELF_SHOWN)
-                    }}
-                  >
-                    {name} ({count})
-                  </button>
-                ))}
-              </div>
+              <Tabs className="gt-camp-pills" label="Filter relics by campaign" value={activeCampaign}
+                items={[
+                  { id: "all", label: `All (${allRelics.length})` },
+                  ...campaigns.map(([id, count]) => ({ id, label: `${id} (${count})` })),
+                ]}
+                onChange={id => { setCampaign(id); setShown(INITIAL_SHELF_SHOWN) }} />
             )}
 
             {months.length > 1 && (

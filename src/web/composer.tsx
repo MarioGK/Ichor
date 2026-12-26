@@ -1,4 +1,5 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
+import { Button } from "./game/kit.tsx"
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { sends as sendsNow, useDevice } from "./device.ts"
 import { hide } from "../secret.ts"
@@ -272,8 +273,8 @@ export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; on
           <small className="outbox-state">{m.wrong ?? (open ? "Sending" : "Waits for the connection")}</small>
         </div>
         {m.wrong && <span className="outbox-actions">
-          {onEdit && <button type="button" className="quiet" onClick={() => onEdit(m)}>Edit</button>}
-          <button type="button" className="quiet" onClick={() => removeQueued(m.id)}>Delete</button>
+          {onEdit && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => onEdit(m)}>Edit</Button>}
+          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => removeQueued(m.id)}>Delete</Button>
         </span>}
       </li>
     })}

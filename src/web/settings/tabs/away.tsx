@@ -1,3 +1,4 @@
+import { Button } from "../../game/kit.tsx"
 import { order, useLive } from "../../live.ts"
 import { short, Tile } from "../../ui.tsx"
 import { Own, Section } from "../row.tsx"
@@ -10,7 +11,7 @@ const away = ({ live }: Pick<Seen, "live">) => live.project.filter(p => p.archiv
 function View() {
   return <Section><Own s={S.back}><ul className="st-list">{away({ live: useLive() }).map(x => <li key={x.id}>
     <Tile kind="workspace" id={x.id} size={32} /><span className="st-grow"><b>{x.name}</b><small>Since {short(x.archived!)}</small></span>
-    <div className="orders"><a className="button" href={`#w/${x.id}`}>Read</a><button onClick={() => order("project", { id: x.id, archived: false })}>Bring back</button></div>
+    <div className="orders"><a className="button" href={`#w/${x.id}`}>Read</a><Button feelKind={false} onClick={() => order("project", { id: x.id, archived: false })}>Bring back</Button></div>
   </li>)}</ul></Own></Section>
 }
 export const archived: Tab = { id: "archive", place: "ichor", name: "Archive", what: "Gods that rest.", icon: "archive", who: "owner", items: S, now: s => `${away(s).length} there`, shows: s => away(s).length > 0, View }

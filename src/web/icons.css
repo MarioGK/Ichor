@@ -13,7 +13,7 @@
   stroke: none;
 }
 
-.fold-sum { display: flex; align-items: center; gap: 8px; list-style: none }
+.fold-sum { display: flex; align-items: center; gap: var(--space-2); list-style: none }
 .fold-sum::-webkit-details-marker { display: none }
 .fold-sum > .icon { flex: none; color: var(--dim); transform: rotate(-90deg) }
 details[open] > .fold-sum > .icon { transform: none }

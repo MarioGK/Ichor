@@ -1,0 +1,32 @@
+/* Sign-in errors and offline recovery must work without a second request. */
+* { box-sizing: border-box; margin: 0; padding: 0 }
+body {
+  min-height: 100dvh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  text-align: center;
+  background: var(--ground);
+  color: var(--text);
+}
+h1 { font: 800 var(--size-6)/1.2 var(--font-head); text-transform: uppercase }
+p { color: var(--dim); max-width: 36ch; overflow-wrap: anywhere }
+a, button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--blood-border);
+  border-radius: var(--round);
+  background: var(--blood);
+  color: var(--text);
+  text-decoration: none;
+  font: 800 var(--size-3)/1.3 var(--font-head);
+  cursor: pointer;
+}
+:is(a, button):hover { border-color: var(--blood-bright) }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px }
+#said { font-size: var(--size-2); min-height: 1.5em }

@@ -1065,7 +1065,7 @@ export const JudgeFight = memo(function JudgeFight({
                     </span>
                   )}
                   {w.repairTask && onSelectTask && (
-                    <button
+                    <Button size="sm" feelKind={false}
                       type="button"
                       className="jf-wound-jump"
                       onClick={e => {
@@ -1074,7 +1074,7 @@ export const JudgeFight = memo(function JudgeFight({
                       }}
                     >
                       Part #{w.repairTask.n}
-                    </button>
+                    </Button>
                   )}
                 </div>
                 <div

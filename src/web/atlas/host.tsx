@@ -1,4 +1,5 @@
 /** Lazy host, calm placeholder and error fallback for the Blood Atlas. Keeps the Atlas in its own chunk. */
+import { Button } from "../game/kit.tsx"
 import { Component, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import type { Project } from "../../types.ts"
 
@@ -34,8 +35,8 @@ export function AtlasFallback({ projectId, onRetry }: { projectId: string; onRet
       <h2>The map did not load</h2>
       <p>This can happen after a new version or with a weak connection.</p>
       <div className="orders">
-        <button type="button" className="go" onClick={() => location.reload()}>Reload</button>
-        {onRetry && <button type="button" onClick={onRetry}>Try again</button>}
+        <Button kind="main" type="button" className="go" onClick={() => location.reload()}>Reload</Button>
+        {onRetry && <Button feelKind={false} type="button" onClick={onRetry}>Try again</Button>}
         <a className="button" href={`#w/${projectId}/chat`}>Open chat</a>
       </div>
     </div>

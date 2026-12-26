@@ -1,4 +1,5 @@
 /** The way of a quest's tasks: blood fills from start to delivery, parallel tasks stand side by side, and every task opens inline. */
+import { Button } from "./game/kit.tsx"
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
 import type { Quest, Role, Task } from "../types.ts"
@@ -377,6 +378,6 @@ export function WayPreview({ task, expanded, toggle }: {
   return <div className={task.summary || deferred ? "way-result" : undefined}>
     {deferred && expanded ? <ScoutNote task={deferred} />
       : task.summary || deferred ? <Markdown text={shown} /> : <p className="way-hint"><b>Done means:</b> {shown}</p>}
-    {(long || deferred) && <button type="button" className="quiet more-btn" aria-expanded={expanded} onClick={toggle}>{expanded ? "Show less" : "Show all"}</button>}
+    {(long || deferred) && <Button feelKind={false} type="button" className="quiet more-btn" aria-expanded={expanded} onClick={toggle}>{expanded ? "Show less" : "Show all"}</Button>}
   </div>
 }

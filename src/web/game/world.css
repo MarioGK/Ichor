@@ -21,10 +21,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   min-height: 54px;
   max-height: 64px;
-  padding: 8px 20px;
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--seam);
   background: var(--ground);
 }
@@ -32,13 +32,13 @@
 .wd-head-left {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   overflow: hidden;
 }
 
 .wd-head-title {
-  font-size: 18px;
+  font-size: var(--size-5);
   font-weight: 740;
   letter-spacing: -0.015em;
   white-space: nowrap;
@@ -46,7 +46,7 @@
 }
 
 .wd-head-summary {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -67,7 +67,7 @@
 .wd-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex: none;
 }
 
@@ -76,16 +76,16 @@
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 14px 20px calc(22px + env(safe-area-inset-bottom));
+  padding: var(--space-3) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
   align-content: start;
 }
 
 /* Section header (quiet, hairline, zero box chrome) */
 .wd-sec {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -93,14 +93,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .wd-sec-label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   font-weight: 760;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -110,9 +110,9 @@
 .wd-sec-count {
   font-variant-numeric: tabular-nums;
   font-weight: 760;
-  font-size: 11.5px;
-  padding: 1px 6px;
-  border-radius: 2px;
+  font-size: var(--size-1);
+  padding: var(--space-hair) var(--space-2);
+  border-radius: var(--round);
 }
 
 .wd-sec-count[data-tone="you"] {
@@ -127,18 +127,18 @@
 /* 1. NEEDS YOU — Compact neutral rows, gold ONLY on the action button */
 .wd-needs {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .wd-need-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 46px;
-  padding: 6px 10px;
+  padding: var(--space-2);
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   cursor: pointer;
   text-align: left;
@@ -151,7 +151,7 @@
 }
 
 .wd-need-num {
-  font: 700 12px/1 var(--mono, ui-monospace, monospace);
+  font: 700 var(--size-1)/1 var(--mono);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -161,20 +161,20 @@
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .wd-need-god {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 700;
   color: var(--silver);
-  white-space: nowrap;
-  flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .wd-need-title {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 660;
   color: var(--text);
   overflow: hidden;
@@ -185,7 +185,7 @@
 }
 
 .wd-need-why {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -197,7 +197,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 /* 2. WORLD MAP — Engraved atlas plane holding each God as a Citadel */
@@ -205,9 +205,9 @@
   position: relative;
   isolation: isolate;
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
-  padding: 18px 16px 16px;
+  padding: var(--space-4) var(--space-4) var(--space-4);
   overflow: hidden;
 }
 
@@ -232,7 +232,7 @@
   z-index: 1;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px 20px;
+  gap: var(--space-3) var(--space-4);
   align-items: end;
 }
 
@@ -241,14 +241,14 @@
   display: grid;
   justify-items: center;
   text-align: center;
-  gap: 6px;
-  padding: 12px 10px 10px;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-2) var(--space-2);
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--round);
   background: transparent;
   color: var(--text);
   cursor: pointer;
-  transition: transform 100ms ease-out, border-color 110ms ease, background-color 110ms ease;
+  transition: transform var(--move-fast), border-color var(--move-fast), background-color var(--move-fast);
   contain: layout style;
 }
 
@@ -288,11 +288,11 @@
   right: 4px;
   min-width: 22px;
   height: 22px;
-  padding: 0 6px;
-  border-radius: 2px;
+  padding: 0 var(--space-2);
+  border-radius: var(--round);
   display: inline-grid;
   place-items: center;
-  font: 760 12px/1 var(--mono, ui-monospace, monospace);
+  font: 760 var(--size-1)/1 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -303,22 +303,21 @@
 
 .wd-place-badge[data-tone="run"] {
   background: var(--blood);
-  color: #ffffff;
+  color: var(--text);
 }
 
 .wd-place-name {
-  font-size: 15px;
+  font-size: var(--size-4);
   font-weight: 720;
   letter-spacing: -0.01em;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   max-width: 100%;
 }
 
 .wd-place-line {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.35;
   color: var(--dim);
   max-width: 28ch;
@@ -330,8 +329,8 @@
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 3px 6px;
-  font-size: 11px;
+  gap: var(--space-1);
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -348,7 +347,7 @@
 .wd-lower {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--space-3);
   align-items: start;
 }
 
@@ -356,18 +355,18 @@
 .wd-beings {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .wd-being-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 44px;
   max-width: 100%;
-  padding: 5px 10px 5px 6px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   color: var(--text);
   text-align: left;
@@ -396,11 +395,11 @@
 .wd-being-text {
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .wd-being-who {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 660;
   color: var(--text);
   overflow: hidden;
@@ -410,7 +409,7 @@
 }
 
 .wd-being-does {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -419,7 +418,7 @@
 }
 
 .wd-being-time {
-  font: 660 11.5px/1 var(--mono, ui-monospace, monospace);
+  font: 660 var(--size-1)/1 var(--mono);
   color: var(--blood-bright);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -429,15 +428,15 @@
 @media (max-width: 759px) {
   .wd-head {
     max-height: none;
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
     flex-wrap: wrap;
-    row-gap: 6px;
+    row-gap: var(--space-1);
   }
 
   .wd-head-left {
     flex: 1 1 180px;
     flex-wrap: wrap;
-    gap: 2px 10px;
+    gap: var(--space-half) var(--space-2);
     overflow: visible;
   }
 
@@ -451,18 +450,19 @@
   }
 
   .wd-body {
-    padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
-    gap: 12px;
+    padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
+    gap: var(--space-3);
   }
 
   .wd-need-row {
-    padding: 7px 9px;
-    gap: 8px;
+    padding: var(--space-2);
+    gap: var(--space-2);
   }
 
   .wd-need-main {
     display: grid;
-    gap: 1px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-hair);
   }
 
   .wd-need-title {
@@ -474,18 +474,18 @@
   }
 
   .wd-map {
-    padding: 10px 8px;
+    padding: var(--space-2);
   }
 
   /* At 390x844: 2 citadels side-by-side so needs + at least 2 Gods show without scrolling */
   .wd-citadels {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .wd-place {
-    padding: 8px 6px;
-    gap: 4px;
+    padding: var(--space-2);
+    gap: var(--space-1);
   }
 
   .wd-citadel-art {
@@ -493,11 +493,11 @@
   }
 
   .wd-place-name {
-    font-size: 13.5px;
+    font-size: var(--size-3);
   }
 
   .wd-place-line {
-    font-size: 11.5px;
+    font-size: var(--size-1);
     line-height: 1.3;
   }
 }

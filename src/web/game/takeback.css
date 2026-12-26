@@ -3,14 +3,14 @@
 .tb-open {
   display: grid;
   justify-items: start;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .tb-open .gk-btn,
 .tb .gk-btn {
   min-height: 44px;
   max-width: 100%;
-  padding-block: 6px;
+  padding-block: var(--space-2);
   white-space: normal;
 }
 
@@ -24,28 +24,28 @@
 
 .tb-focus {
   min-width: 0;
-  scroll-margin: 8px 0 12px;
+  scroll-margin: var(--space-2) 0 var(--space-3);
 }
 
 /* The question and both answers fit a phone's screen; only the text between them scrolls when it must. */
 .tb {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
   max-height: max(260px, calc(100dvh - 190px));
 }
 
 .tb-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--size-4);
   font-weight: 700;
   line-height: 1.3;
 }
 
 .tb-scroll {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-height: 0;
   overflow-y: auto;
 }
@@ -53,14 +53,14 @@
 .tb-line,
 .tb-warn {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--size-3);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .tb-warn {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: flex-start;
   font-weight: 650;
   color: var(--gold);
@@ -83,7 +83,7 @@
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* As wide as their words at least, so they stand below each other when both do not fit in one row. */
@@ -94,26 +94,26 @@
 
 .tb-form {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .tb-label {
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 650;
 }
 
 .tb-text {
   width: 100%;
   min-height: 82px;
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   font-family: inherit;
-  font-size: 16px;
+  font-size: var(--size-4);
   line-height: 1.45;
   color: var(--text);
   background: var(--ground);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   resize: vertical;
 }
 

@@ -451,7 +451,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
   // A rented machine is a server like the others: it only comes after them, and the ones that sleep come last.
-  const own = useMemo(() => live.server.filter(s => !s.rented).sort(byName), [live.server])
   const rented = useMemo(() => live.server.filter(s => s.rented).sort((a, b) => rentRank(a) - rentRank(b) || byName(a, b)), [live.server])
 
   const allAgents = useMemo(() => liveCounts(live, tasks, now).all.agents, [live, tasks, now])
@@ -467,6 +466,15 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }, [allAgents])
 
   const testsOn = useMemo(() => testsByServer(live.quest, live.project), [live.quest, live.project])
+  // Rank by the same work shown on each card. Keep names stable within a group.
+  const own = useMemo(() => {
+    const rank = (s: Server) => {
+      if (!s.on) return 3
+      if (!s.load?.online) return 2
+      return agentsByServer.has(s.id) || testsOn.get(s.id)?.length || s.other ? 0 : 1
+    }
+    return live.server.filter(s => !s.rented).sort((a, b) => rank(a) - rank(b) || byName(a, b))
+  }, [live.server, agentsByServer, testsOn])
   const tests = [...testsOn.values()].reduce((n, l) => n + l.length, 0)
 
   const settings = live.settings.find(s => s.id === "main")
@@ -662,7 +670,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               </div>
 
               {own.length + rented.length === 0 && (
-                <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
+                <p style={{ fontSize: "var(--size-3)", color: "var(--dim)" }}>
                   {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
               )}
@@ -977,7 +985,7 @@ function ForgeCard({
 
       {r && r.state === "asleep" ? <p className="sv-m-meta">Costs nothing now. It wakes by itself when work waits.</p> : <div className="sv-m-actions">
         <Button
-          kind={away ? "you" : s.on ? "quiet" : "main"}
+          kind={away ? "you" : "quiet"}
           size="sm"
           tip={s.on ? "Nothing new starts here. Who works here now goes on." : "New work may start here again."}
           asksFirst={!owner && s.on}
@@ -1041,7 +1049,7 @@ function RentSection({ settings, live }: { settings?: Settings; live: State }) {
           <Button kind="you" size="sm" onClick={() => order("rent.go")}>Start renting again</Button>
         </div>
       ) : (
-        <p style={{ fontSize: 13, color: "var(--dim)", lineHeight: 1.45 }}>
+        <p style={{ fontSize: "var(--size-2)", color: "var(--dim)", lineHeight: 1.45 }}>
           {rent?.on
             ? "Rents Agent 37 machines automatically when your own are full, and sleeps them when idle."
             : "Renting is off. Work waits when your own machines are full."}

@@ -1,4 +1,5 @@
 /** Composer attachment tray: unified file kind chips, plain progress, phone upload visibility, retry, cancel, viewer, and Mark. */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { label } from "../kinds.ts"
 import { isDisplayableImage, progressText, type AttachFile } from "./attach.ts"
@@ -457,14 +458,14 @@ export function Tray({
                   </div>
                 )}
                 {markable ? (
-                  <button
+                  <Button size="sm" feelKind={false}
                     type="button"
                     className="tray-btn chip-mark-btn"
                     aria-label={`Mark ${f.name}`}
                     onClick={() => openMark(f)}
                   >
                     Mark
-                  </button>
+                  </Button>
                 ) : null}
                 <button
                   type="button"
@@ -485,15 +486,14 @@ export function Tray({
                 <div className="chip-foot chip-foot-error" role="status">
                   <small className="chip-error">{f.error}</small>
                   {canRetry ? (
-                    <button
+                    <Button size="sm" icon={<Icon name="fresh" size={15} />}
                       type="button"
                       className="chip-retry tray-retry"
                       onClick={() => onRetry(f)}
                       aria-label={`Try again ${f.name}`}
                     >
-                      <Icon name="fresh" size={15} />
-                      <span>Try again</span>
-                    </button>
+                      Try again
+                    </Button>
                   ) : null}
                 </div>
               ) : f.odd ? (

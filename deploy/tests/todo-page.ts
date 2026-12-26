@@ -260,7 +260,7 @@ const quests: Quest[] = [q11, q12, q13]
   }))
   const fullHtml = renderToStaticMarkup(createElement(TodoListView, { project, todos: twenty, quests, now: NOW }))
   need(hasText(fullHtml, "The list is full (20 open)"), "full list says plainly that the list is full")
-  need(!fullHtml.includes('class="todo-add-btn"'), "add form hidden when 20 open")
+  need(!fullHtml.includes("todo-add-btn"), "add form hidden when 20 open")
 
   // Archived workspace (read only)
   const archTodos = todos.map(t => ({ ...t, project: archivedProject.id }))

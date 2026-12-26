@@ -7,6 +7,7 @@
  * first-page weight budget (+10% max), Chromium + WebKit (when available), and one proof sheet < 5 MB.
  * `--page NAME` is the short look for a small change: that one routed page, at both phone widths.
  */
+import { serviceWorkerSource } from "../src/recovery-style.ts"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
@@ -193,7 +194,7 @@ function listening(proc: Bun.ReadableSubprocess) {
 /** Extracts `OFFLINE_HTML` and its CSP header from `src/web/sw.js` and serves it on an ephemeral port. */
 export function startOfflineServer(life?: PhoneLifecycle): { url: string; stop: () => void } {
   life?.check()
-  const swText = readFileSync(join(REPO, "src/web/sw.js"), "utf8")
+  const swText = serviceWorkerSource()
   const markMatch = swText.match(/const MARK = `([\s\S]*?)`/)
   const htmlMatch = swText.match(/const OFFLINE_HTML = `([\s\S]*?)`/)
   const cspMatch = swText.match(/"content-security-policy":\s*"([^"]+)"/)

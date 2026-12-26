@@ -1,4 +1,5 @@
 /** Engine promises on the page: short model names, overlap waits, proof pictures and cleanup left-overs. */
+import { Button } from "./game/kit.tsx"
 import { Fragment, useState } from "react"
 import { canBeFirst } from "../status.ts"
 import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
@@ -33,13 +34,13 @@ export function ThisOneFirst({
 }) {
   if (!canBeFirst(q, tasks)) return null
   return (
-    <button
+    <Button feelKind={false}
       type="button"
       className="first-act"
       onClick={() => (tell ? tell("first") : order("quest", { id: q.id, what: "first" }))}
     >
       This one first
-    </button>
+    </Button>
   )
 }
 

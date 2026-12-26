@@ -2,7 +2,7 @@
 
 .md-diff {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
@@ -14,17 +14,17 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   border: 1px solid var(--seam);
-  border-radius: 10px;
+  border-radius: var(--round);
   background: var(--plate);
 }
 
 .md-diff-toggle {
-  font-size: 13px;
+  font-size: var(--size-2);
 }
 
 @media (max-width: 759px), (pointer: coarse) {
-  .md-diff-toggle { min-height: 44px; }
+  .md-diff-toggle { min-height: var(--tap); }
 }

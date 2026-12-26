@@ -97,7 +97,7 @@ export function GithubPage() {
   }, [done, why, load])
   return <>
     <div className="gh-page" aria-busy={!state && !why}>
-      {why && <p className="why" role="alert">{why} <button onClick={() => void load()}>Try again</button></p>}
+      {why && <p className="why" role="alert">{why} <Button feelKind={false} onClick={() => void load()}>Try again</Button></p>}
       {state ? <GithubView state={state} look={() => void load(true)} looking={looking} /> : !why && <p className="dim" role="status">Asking GitHub…</p>}
     </div>
   </>

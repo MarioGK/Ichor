@@ -4,15 +4,15 @@
 
 .atlas-sheet[data-kind="city"] .gk-tag,
 .atlas-city-panel .gk-section-head {
-  font-size: 12px;
+  font-size: var(--size-1);
   white-space: normal;
 }
 
 .atlas-city-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  font-size: 13.5px;
+  gap: var(--space-3);
+  font-size: var(--size-3);
   overflow-wrap: anywhere;
 }
 
@@ -32,7 +32,7 @@
 
 .atlas-city-panel button {
   min-height: 44px;
-  font-size: 13px;
+  font-size: var(--size-2);
 }
 
 .atlas-city-panel button:focus-visible {

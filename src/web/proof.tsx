@@ -1,4 +1,5 @@
 /** Proof of work UI: rows from provenRows(), lazy real output from /media/ID, task proof line, card count line, and plan proofs. */
+import { Button } from "./game/kit.tsx"
 import { memo, useCallback, useEffect, useState } from "react"
 import {
   proofEmptyRowNote,
@@ -121,19 +122,19 @@ export function ProofOutput({
   if (state.kind === "gone") {
     return <p className="proof-out-state" role="status">
       <span>The output file is gone.</span>
-      <button type="button" className="quiet proof-retry" onClick={retry}>Try again</button>
+      <Button feelKind={false} type="button" className="quiet proof-retry" onClick={retry}>Try again</Button>
     </p>
   }
   if (state.kind === "offline") {
     return <p className="proof-out-state" role="status">
       <span>No connection, so the output could not be loaded.</span>
-      <button type="button" className="quiet proof-retry" onClick={retry}>Try again</button>
+      <Button feelKind={false} type="button" className="quiet proof-retry" onClick={retry}>Try again</Button>
     </p>
   }
   if (state.kind === "error") {
     return <p className="proof-out-state" role="status">
       <span>The output could not be loaded right now.</span>
-      <button type="button" className="quiet proof-retry" onClick={retry}>Try again</button>
+      <Button feelKind={false} type="button" className="quiet proof-retry" onClick={retry}>Try again</Button>
     </p>
   }
   return state.text
@@ -318,6 +319,8 @@ export const ProofList = memo(function ProofList({
   const rows = provenRows(q, tasks)
   const { proven, all } = provenCount(rows)
   const allProven = all > 0 && proven === all
+  const pending = q.state === "working" && proven === 0 && rows.length > 0 &&
+    rows.every(row => row.state === "waits" || row.state === "runs")
   const rowCite = questCiteAttr(q, {
     part: "proof",
     where: `Quest ${q.n}: ${snippet(q.title, 60)}, proof`,
@@ -334,9 +337,10 @@ export const ProofList = memo(function ProofList({
   return <section className="qp-section proof-section" aria-label="Proof" data-target="proof">
     <div className="proof-head">
       <h2>Proof</h2>
-      <span className="proof-count" data-proof={allProven ? "proven" : "not"}>
-        {proven} of {all} proven
-      </span>
+      {pending ? <span className="proof-count" data-proof="waits">Checks pending</span> :
+        <span className="proof-count" data-proof={allProven ? "proven" : "not"}>
+          {proven} of {all} proven
+        </span>}
     </div>
 
     {rows.length === 0 ? (
@@ -360,14 +364,14 @@ export const ProofList = memo(function ProofList({
           ))}
         </ol>
         {many && (
-          <button
+          <Button feelKind={false}
             type="button"
             className="quiet proof-more-btn"
             aria-expanded={showAll}
             onClick={() => setShowAll(v => !v)}
           >
             {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
-          </button>
+          </Button>
         )}
       </>
     )}
