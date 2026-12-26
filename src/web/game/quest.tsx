@@ -2537,7 +2537,7 @@ export function QuestPageView({
           {canStartAnyway && (
             <div className="gq-dev-block gq-start-anyway" data-target="anyway" data-flash={flashed === "anyway" || undefined}>
               <h3>Start anyway</h3>
-              <p className="gq-dim">Starts this quest now without waiting for the quests it depends on.</p>
+              <p className="gq-dim">Continue without waiting for the quests it depends on. Tasks in this quest that change the same file still take turns.</p>
               <div className="gq-dev-act">
                 <Button
                   kind="quiet"
@@ -3328,7 +3328,7 @@ export function QuestPageView({
                 </div>
 
                 {(() => {
-                  const firstLine = (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
+                  const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
                   const rawWhy = firstLine ?? glance.why
                   if (!rawWhy) return null
                   const reason = angelWords(rawWhy)

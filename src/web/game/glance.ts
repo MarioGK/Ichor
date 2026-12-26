@@ -1118,6 +1118,13 @@ function buildWhy(
   },
 ): string | undefined {
   if (opts.guest || opts.archived) return undefined
+  if (q.state === "paused") {
+    const reason = q.why?.trim()
+    if (reason) return reason
+    const age = fmtWaitAge(an.stateSince, now)
+    return age ? `Paused ${age} ago; resumes when you press Resume.` : "Paused until you press Resume."
+  }
+
   // What a member may not do waits for the owner.
   if (q.may && !needsYou(q)) {
     if (q.state === "asking") return "The plan waits for the owner."
@@ -1172,7 +1179,7 @@ function buildWhy(
     return behindWhySentence(q.behind, an.openWait.at ?? q.ready, now, opts.questByN, opts.tasksByQuest, opts.model, opts.slots)
   }
 
-  if (an.openWait.open && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
+  if (an.openWait.open && q.state !== "delivered" && q.state !== "stopped") {
     if (campName) return campaignWaitingWhy(campName, q.behind, now, opts)
     const age = fmtWaitAge(an.openWait.at, now)
     const lead = age ? `Waits ${age} for` : "Waits for"
@@ -1196,10 +1203,6 @@ function buildWhy(
     return campaignWaitingWhy(campName, q.behind, now, opts)
   }
 
-  if (q.state === "paused") {
-    const age = fmtWaitAge(an.stateSince, now)
-    return age ? `Paused ${age} ago; resumes when you press Resume.` : "Paused until you press Resume."
-  }
   if (q.state === "asking") {
     const age = fmtWaitAge(an.stateSince, now)
     return age ? `Plan ready for ${age}; starts when you press Start.` : undefined

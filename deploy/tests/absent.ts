@@ -158,6 +158,8 @@ try {
   gitSync(["clone", "-q", bare, work])
   gitSync(["checkout", "-q", "-b", "main"], work)
   writeRepo(work, "src/on-main.ts", "export const m = 1\n")
+  writeRepo(work, "src/retired.ts", "original\n")
+  writeRepo(work, "src/old/item.ts", "original\n")
   gitSync(["add", "."], work)
   gitSync(["commit", "-q", "-m", "init"], work)
   gitSync(["push", "-q", "origin", "main"], work)
@@ -165,6 +167,9 @@ try {
 
   // Quest 19 quest branch: src/web/upload.ts + folder src/newdir/item.ts
   gitSync(["checkout", "-q", "-b", "ichor/q19", "main"], work)
+  writeRepo(work, "src/old/item.ts", "modified on q19\n")
+  writeRepo(work, "src/old/new.ts", "new child of inherited folder\n")
+  writeRepo(work, "src/own-work.ts", "also on the resumed branch\n")
   writeRepo(work, "src/web/upload.ts", "export const u = 1\n")
   writeRepo(work, "src/newdir/item.ts", "export const i = 1\n")
   gitSync(["add", "."], work)
@@ -173,10 +178,29 @@ try {
 
   // Quest 19 task branch (not joined to ichor/q19): non-ASCII + space filename
   gitSync(["checkout", "-q", "-b", "ichor/q19-1-abcde", "main"], work)
+  writeRepo(work, "src/retired.ts", "modified on task\n")
+  writeRepo(work, "src/task/new.ts", "new task folder\n")
+  writeRepo(work, "src/old/new.ts", "also introduced on task\n")
   writeRepo(work, "docs/café plan.md", "hello\n")
   gitSync(["add", "."], work)
   gitSync(["commit", "-q", "-m", "q19 task"], work)
   gitSync(["push", "-q", "origin", "ichor/q19-1-abcde"], work)
+
+  // Both q19 refs inherited these paths. A later quest really does add one back.
+  gitSync(["checkout", "-q", "main"], work)
+  gitSync(["rm", "-qr", "src/retired.ts", "src/old"], work)
+  gitSync(["commit", "-q", "-m", "retire file and folder"], work)
+  gitSync(["push", "-q", "origin", "main"], work)
+  gitSync(["checkout", "-q", "-b", "ichor/q20", "main"], work)
+  writeRepo(work, "src/retired.ts", "new on q20\n")
+  gitSync(["add", "."], work)
+  gitSync(["commit", "-q", "-m", "q20"], work)
+  gitSync(["push", "-q", "origin", "ichor/q20"], work)
+
+  // A ref without shared history cannot establish who introduced a path.
+  gitSync(["checkout", "-q", "--orphan", "ichor/q21"], work)
+  gitSync(["commit", "-q", "-m", "unrelated root"], work)
+  gitSync(["push", "-q", "origin", "ichor/q21"], work)
 
   // Quest 36 branch: only-q36.ts (must NEVER match when OPEN="3"!)
   gitSync(["checkout", "-q", "-b", "ichor/q36", "main"], work)
@@ -208,11 +232,18 @@ try {
     return out
   }
 
-  // Case A: mix of main, own branch, q19 quest branch, q19 task branch (UTF-8+space), folder, brand-new file, q36 with OPEN="3 19", and shell-injection filename.
+  // Case A: mix of main, own branch, q19 quest branch, q19 task branch (UTF-8+space), folder, brand-new file, q36 with OPEN="3 19 20 21", and shell-injection filename.
   const outA = runScript({
     PATHS: [
       "src/on-main.ts",
       "src/own-work.ts",
+      "src/retired.ts",
+      "src/old",
+      "src/old/item.ts",
+      "src/old/new.ts",
+      "src/newdir/item.ts",
+      "src/task",
+      "src/task/new.ts",
       "src/web/upload.ts",
       "src/newdir",
       "docs/café plan.md",
@@ -220,22 +251,29 @@ try {
       "src/brand-new.ts",
       `src/$(touch ${marker}).ts`,
     ].join("\n"),
-    OPEN: "3 19",
+    OPEN: "3 19 20 21",
     OWN: "ichor/q52",
   })
   need(!existsSync(marker), "Shell metacharacter in path must NEVER be executed!")
-  const hitsA = parseAbsentOutput(outA, new Set([3, 19]))
+  const hitsA = parseAbsentOutput(outA, new Set([3, 19, 20, 21]))
   need(
-    hitsA.length === 1 && hitsA[0]!.quest === 19
-      && JSON.stringify([...hitsA[0]!.files].sort()) === JSON.stringify(["docs/café plan.md", "src/newdir", "src/web/upload.ts"]),
+    JSON.stringify(hitsA.map(h => ({ ...h, files: [...h.files].sort() }))) === JSON.stringify([
+      { quest: 19, files: [
+        "docs/café plan.md", "src/newdir", "src/newdir/item.ts", "src/old/new.ts",
+        "src/task", "src/task/new.ts", "src/web/upload.ts",
+      ] },
+      { quest: 20, files: ["src/retired.ts"] },
+    ]),
     `Unexpected ABSENT_SCRIPT hitsA: ${JSON.stringify(hitsA)}\nraw:\n${outA}`,
   )
+  need(outA.includes("@warn No merge base for origin/main and refs/remotes/origin/ichor/q21"), outA)
   need(!outA.includes("@missing src/on-main.ts"), "File on origin/main must not be missing")
   need(!outA.includes("@missing src/own-work.ts"), "File on own quest branch must not be missing when OWN is set")
 
-  // Case B: without OWN, src/own-work.ts IS missing (and if q52 were open it'd show up, otherwise nowhere -> no hit).
-  const outB = runScript({ PATHS: "src/own-work.ts", OPEN: "19" })
-  need(outB.includes("@missing src/own-work.ts") && parseAbsentOutput(outB, new Set([19])).length === 0,
+  // Case B: without OWN, src/own-work.ts is a genuine addition on q19.
+  const outB = runScript({ PATHS: "src/own-work.ts", OPEN: "19 21" })
+  need(outB.includes("@missing src/own-work.ts") && !outB.includes("@warn")
+    && JSON.stringify(parseAbsentOutput(outB, new Set([19, 21]))) === JSON.stringify([{ quest: 19, files: ["src/own-work.ts"] }]),
     `Unexpected outB: ${outB}`)
 
   // Case C: when OPEN="36", src/only-q36.ts hits quest 36.

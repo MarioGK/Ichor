@@ -311,6 +311,13 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
 if (cmd === "thread" && sub === "send") {
   const id = args[2]!, message = await readInput(args[3]), d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  const refusal = threadPath(id) + ".refuse-send"
+  if (existsSync(refusal)) {
+    const attempts = Number(readFileSync(refusal, "utf8"))
+    writeFileSync(refusal, String(attempts + 1))
+    console.error("Trial rejected the Leader message.")
+    process.exit(1)
+  }
   d.runCount = (d.runCount ?? 1) + 1
   d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })
   d.status = "running"
