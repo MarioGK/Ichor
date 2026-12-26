@@ -133,7 +133,8 @@ export function playWhenBack(all: () => Iterable<Quest>) {
     const list = newsSince(quests(), h.feast, away ? last : undefined).filter(n => !lit.has(n.quest) && !waiting.some(w => w.quest === n.quest))
     if (first || h.reconnect) waiting.push(...list)
     first = false
-    if (!document.hidden) { stay(); look() }
+    // On a slow phone the page takes long to stand.
+    if (!document.hidden) { stay(); look(15_000) }
   })
   // Went live while the page lay in the background, still connected.
   onMoment(m => {
