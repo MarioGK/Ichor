@@ -140,7 +140,14 @@ try {
     state: "working", clock: { from: Date.now() - 46 * 60_000 }, events: [{ at: 1, what: "planned" }, { at: 2, what: "done", n: 1 }],
     plan: { summary: "Both ways", tests: [`\`${proxy}\``, live], risks: [], hard: 1 },
   }, [part("hour", 1, "builder", [{ run: proxy }], [ran(proxy, 0)]), { ...part("hour", 2, "builder", [{ run: live }]), state: "waiting" }])
-  eq(quests.keepHour(store.get("project", "p")!, late), true, "the hour moves the unfinished part away")
+  eq(quests.keepHour(store.get("project", "p")!, late), false, "the hour does not cut automatically by default")
+  eq(tasksOf("hour").map(t => t.n), [1, 2], "and keeps the unfinished part intact")
+  try {
+    quests.autoCut.on = true
+    eq(quests.keepHour(store.get("project", "p")!, store.get("quest", "hour") as Kept), true, "opted-in hour cut moves the unfinished part away")
+  } finally {
+    quests.autoCut.on = false
+  }
   const cut = reload(store.get("quest", "hour") as Kept)
   need(cut.rest?.quest, "and it is the next quest")
   govern?.(cut as never)

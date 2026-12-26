@@ -178,27 +178,36 @@ await scenario("replay sends a missing review request once after the plan was sa
   assert.deepEqual(notices(q), { planned: 1, reviews: 1 })
 })
 
-await scenario("hour replan creates a complete goal, then extends the same child", async () => {
+await scenario("hour replan blocks automatic rest by default, and extends the same child when opted in", async () => {
   const q = post()
-  await hourPlan(q, long)
-  const child = linked(q)
-  save("quest", { ...child, goal: child.goal + "\nOwner edit" })
-  await plan(q, long, wait)
-  await plan(q, long, wait)
-  const more = long.replace("raw data", "data and charts")
-  await hourPlan(q, more)
-  await hourPlan(q, more.replace("Record ", "Record  "))
-  assert.deepEqual(read(q).rest?.what, [long, more])
-  assert.equal(linked(q).id, child.id)
-  assert.equal(linked(q).state, "paused")
-  assert.equal(linked(q).why, "Resume when: " + wait)
-  for (const text of [long, more, q.goal, "Owner edit"]) assert.equal(linked(q).goal.split(text).length, 2)
-  assert.equal(all("quest").filter(o => o.after?.includes(q.n)).length, 1)
-  assert.equal(events(q).length, 3)
-  assert.ok(events(q).every(e => e?.startsWith(destination(child))))
-  assert.ok(events(q)[0]?.includes(long))
-  assert.ok(events(q)[1]?.includes("Resume when: " + wait))
-  assert.ok(events(q)[2]?.includes(more))
+  const blocked = await hourPlan(q, long)
+  assert.equal(blocked.state, "planning")
+  assert.equal(blocked.rest?.quest, undefined)
+  assert.equal(all("quest").filter(o => o.after?.includes(q.n)).length, 0)
+  try {
+    engine.autoCut.on = true
+    await hourPlan(q, long)
+    const child = linked(q)
+    save("quest", { ...child, goal: child.goal + "\nOwner edit" })
+    await plan(q, long, wait)
+    await plan(q, long, wait)
+    const more = long.replace("raw data", "data and charts")
+    await hourPlan(q, more)
+    await hourPlan(q, more.replace("Record ", "Record  "))
+    assert.deepEqual(read(q).rest?.what, [long, more])
+    assert.equal(linked(q).id, child.id)
+    assert.equal(linked(q).state, "paused")
+    assert.equal(linked(q).why, "Resume when: " + wait)
+    for (const text of [long, more, q.goal, "Owner edit"]) assert.equal(linked(q).goal.split(text).length, 2)
+    assert.equal(all("quest").filter(o => o.after?.includes(q.n)).length, 1)
+    assert.equal(events(q).length, 3)
+    assert.ok(events(q).every(e => e?.startsWith(destination(child))))
+    assert.ok(events(q)[0]?.includes(long))
+    assert.ok(events(q)[1]?.includes("Resume when: " + wait))
+    assert.ok(events(q)[2]?.includes(more))
+  } finally {
+    engine.autoCut.on = false
+  }
 })
 
 for (const state of ["stopped", "missing", "delivered"] as const) await scenario(state + " destination", async () => {
@@ -270,19 +279,27 @@ await scenario("page leftovers merge prerequisites and hour work without duplica
   assert.ok(events(q).every(e => e?.startsWith(page)))
   assert.ok(events(q)[1]?.includes("Resume when: " + later))
 })
-await scenario("the automatic hour cut keeps the finished task and moves the open task once", async () => {
+await scenario("the automatic hour cut is off by default, and moves the open task once when opted in", async () => {
   const q = post()
   const now = save("quest", { ...q, state: "working", clock: { from: Date.now() - 50 * 60_000 } })
   const base = { quest: q.id, role: "builder" as const, after: [], tries: 0 }
   save("task", { ...base, id: q.id + "-1", n: 1, title: "Report", brief: "Publish report", state: "done" })
   save("task", { ...base, id: q.id + "-2", n: 2, title: "Data", brief: long, state: "waiting" })
-  assert.equal(engine.keepHour(p, now), true)
-  const child = linked(q)
-  assert.deepEqual(read(q).rest?.what, ["Data: " + long])
-  assert.ok(child.goal.includes(long))
-  assert.deepEqual(all("task").filter(t => t.quest === q.id).map(t => t.n), [1])
-  assert.equal(engine.keepHour(p, read(q)), false)
-  assert.equal(events(q).length, 1)
-  assert.ok(events(q)[0]?.startsWith(destination(child)))
+  assert.equal(engine.keepHour(p, now), false)
+  assert.equal(read(q).rest?.quest, undefined)
+  assert.deepEqual(all("task").filter(t => t.quest === q.id).map(t => t.n).sort(), [1, 2])
+  try {
+    engine.autoCut.on = true
+    assert.equal(engine.keepHour(p, read(q)), true)
+    const child = linked(q)
+    assert.deepEqual(read(q).rest?.what, ["Data: " + long])
+    assert.ok(child.goal.includes(long))
+    assert.deepEqual(all("task").filter(t => t.quest === q.id).map(t => t.n), [1])
+    assert.equal(engine.keepHour(p, read(q)), false)
+    assert.equal(events(q).length, 1)
+    assert.ok(events(q)[0]?.startsWith(destination(child)))
+  } finally {
+    engine.autoCut.on = false
+  }
 })
 assert.deepEqual(failures, [])

@@ -47,7 +47,7 @@ export { readRawFindings, readMissingAsked, proofWas, applyFindings } from "./en
 export { TEST_MOST } from "./engine/repair.ts"
 export { afterTiming, byHand } from "./engine/land.ts"
 export { liveTiming, noticeTiming } from "./engine/live.ts"
-export { keepHour, governScope } from "./engine/hour.ts"
+export { autoCut, keepHour, governScope } from "./engine/hour.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"

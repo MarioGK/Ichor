@@ -1,7 +1,7 @@
 /** Step 1: the Leader plans. */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "../absent.ts"
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
-import { canCut, hasSplit, readSplit, tooBig } from "../campaign.ts"
+import { canCut, hasSplit, isAutomatedQuest, readSplit, tooBig } from "../campaign.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { saidSoFar } from "../said-so-far.ts"
 import { git } from "../git.ts"
@@ -16,7 +16,7 @@ import { all, get, remove, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, QuestState } from "../types.ts"
-import { isLeftover, LEFT } from "../leftovers.ts"
+import { isLeftover, LEFT, makesNone } from "../leftovers.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { reviewDecision, reviewPlanProblem, scoutsOnly } from "../review-only.ts"
 import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, hash, message, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
@@ -27,7 +27,8 @@ import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
 import { sending, pauseTiming, looks, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
-import { restOf, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
+import { restOf, isRestChild, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
+import { canAutoCut } from "./hour.ts"
 import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
 import { wakeQuest } from "../quests.ts"
 
@@ -97,11 +98,11 @@ fi`
     const startAt = highestTask(q, existing) + 1
     const remembered = known(p, q, { leader: hero, godOnly: true })
     const siblings = campaignSiblings(q)
-    const allowCut = !q.reviewOnly && !keepBranch && canCut(q, doneTasks.length)
+    const allowCut = !q.reviewOnly && !keepBranch && canCut({ ...q, isRest: isRestChild(q) }, doneTasks.length)
     const godNote = q.godNote?.step === "plan" ? q.godNote.text : undefined
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
       message: files => keepBranch
-        ? prompts.replan(p, q, { earlier: q.slow?.said, brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings })
+        ? prompts.replan(p, q, { earlier: q.slow?.said, brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings, autoCut: canAutoCut(q) })
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
@@ -192,12 +193,16 @@ fi`
   const existing = tasksOf(now)
   const doneTasks = existing.filter(t => t.state === "done")
   const keepBranch = !!now.replanned || !!now.advice || doneTasks.length > 0
-  const allowCut = !now.reviewOnly && !keepBranch && canCut(now, doneTasks.length)
+  const allowCut = !now.reviewOnly && !keepBranch && canCut({ ...now, isRest: isRestChild(now) }, doneTasks.length)
   if (hasSplit(a)) {
     if (!allowCut) {
       const why = now.part
         ? "This quest is already a part of a cut and cannot be cut again."
-        : "This quest is already being replanned and cannot be cut."
+        : isAutomatedQuest(now) || isRestChild(now)
+          ? "This quest is automated or a follow-up from an earlier cut and cannot be cut."
+          : now.rest?.quest !== undefined || now.rest?.pageOnly
+            ? "This quest already had work moved out and cannot be cut."
+            : "This quest is already being replanned and cannot be cut."
       return unusable(now, "leader", r, { ...l, why }, "The Leader tried to cut when no cut is allowed")
     }
     const splitRes = readSplit(a, now.campaign?.name || now.title)
@@ -298,6 +303,9 @@ fi`
   }
   latest = fresh(latest) ?? latest
   if (latest.state !== "planning" || !latest.leader || !unchanged(latest.leader, r) || unheard(latest, latest.leader).length > 0) return
+  const hourRest = !reviewOnly && !smaller && latest.clock?.again && typeof a.rest === "string" ? clean(a.rest, a.rest.length) : ""
+  if (hourRest && !canAutoCut(latest) && latest.rest?.quest === undefined && !latest.rest?.pageOnly && !makesNone(latest))
+    return unusable(latest, "leader", r, { ...l, why: 'Automatic "Rest of quest" follow-ups are off; plan the full remaining wish here without "rest".' }, 'The plan moved work to "rest"')
   if (cut) applyCut(p, latest, cut, all_.map(t => t.title))
   // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
@@ -338,8 +346,7 @@ fi`
   const next = move(latest, { ...scoped, leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), ...planned(latest, planId))
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
-  const rest = !reviewOnly && !smaller && now.clock?.again && typeof a.rest === "string" ? clean(a.rest, a.rest.length) : ""
-  if (rest) applyCut(p, next, { items: [rest], moved: [], wait: "" }, tasks.map(t => t.title))
+  if (hourRest) applyCut(p, next, { items: [hourRest], moved: [], wait: "" }, tasks.map(t => t.title))
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
