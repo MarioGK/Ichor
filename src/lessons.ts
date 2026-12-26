@@ -4,6 +4,7 @@
  * repeated wishes within 21 days, things taken back (undone routines, declined cards, stopped quests,
  * folder take-back commits), and proved Leader skills. Never includes rooms with guests or secrets.
  */
+import { overAt } from "./clock.ts"
 import { inferCause, stateWord } from "./history.ts"
 import * as home from "./home.ts"
 import { alike, NOTE, SKILL, tag } from "./leaders.ts"
@@ -91,7 +92,7 @@ export function isGuestRoom(roomId?: string): boolean {
   if (!room) return true
   if (room.expected?.length) return true
   const ownerIds = new Set(all("user").filter(u => u.role === "owner").map(u => u.id))
-  return room.members.some(id => id !== room.owner && id !== "owner" && !ownerIds.has(id))
+  return room.members.some(id => id !== "owner" && !ownerIds.has(id))
 }
 
 /** True when a user id belongs to a guest. */
@@ -209,10 +210,10 @@ export function collectSources(
   // 1. Quests (delivered, stopped, stuck), Angel findings, and failed task checks.
   const reviewedQuests = safeQuests
     .filter(q => q.state === "delivered" || q.state === "stopped" || q.state === "stuck")
-    .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.at - a.at || b.n - a.n)
+    .sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.at - a.at || b.n - a.n)
 
   for (const q of reviewedQuests) {
-    const qAt = q.state === "stuck" ? q.at : (q.ended ?? q.at)
+    const qAt = q.state === "stuck" ? q.at : (overAt(q) ?? q.at)
     const fresh = qAt > since
     const hero = q.hero ? get("leader", q.hero) : undefined
     const leaderPart = hero && !hero.archived ? `, Leader [${tag(hero.id)}]` : ""

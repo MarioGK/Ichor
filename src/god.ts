@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { overAt } from "./clock.ts"
 import { canRun } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
@@ -18,6 +19,7 @@ import { alsoFor, improve, joinCampaign, nearLines, naming, postHeld, postNear, 
 import { ensureDefaults, runNow, SCHEDULE_IDS, setSchedule } from "./schedules.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { place, takes } from "./servers.ts"
+import { limitModelOf } from "./small.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
@@ -663,6 +665,7 @@ export function buildTurn(
   if (!wakeTurn) {
     if (qInfo.hasOpen) possible.push("steer")
     if (activeLeaders.length > 0) possible.push("leader")
+    possible.push("small")
     if (Object.keys(godMap).length > 0) possible.push("tell")
     if (canChangeSchedules(notes)) possible.push("routines")
     if (!theirs) possible.push("remember")
@@ -1500,8 +1503,9 @@ async function reading(p: Kept) {
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
   if (limitHit(l)) {
-    spent(run.model, `${l.why ?? ""} ${l.text}`)
-    noteGodEnd(now.id, run.started, "failed", `The model ${run.model} has reached its limit.`)
+    const lm = limitModelOf(run)
+    spent(lm, `${l.why ?? ""} ${l.text}`)
+    noteGodEnd(now.id, run.started, "failed", `The model ${lm} has reached its limit.`)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
@@ -1682,7 +1686,7 @@ function applyStep(
   const askable = followCapable && !turn.asked && !readTargets.length && !hasSave
   const several = (m: Note) => new Set(said.filter(s => s.m === m && s.kind !== "dropped" && s.kind !== "answer").map(s => `${s.kind} ${s.quest}`)).size > 1 || wanted.filter(x => list(x?.notes, 100).some(id => noteOf(id) === m)).length + new Set(list(a.steer, 20).map(x => Number(x?.quest))).size > 1
   const since = run.started
-  const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (q.ended ?? 0) >= since
+  const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (overAt(q) ?? 0) >= since
   const replyQuestOf = (m: Note) => {
     if (!m.re?.quest) return undefined
     const q = get("quest", m.re.quest)
@@ -1728,10 +1732,13 @@ function applyStep(
     const mentionedTarget = singleNote ? (singleMentionedQuest(goal) ?? singleMentionedQuest(singleNote.text)) : undefined
     const chainQuest = aboutTarget ?? replyTarget ?? saidTarget ?? builtTarget ?? mentionedTarget
     const by = from.find(m => m.by)?.by
+    const hero = clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined
+    const small = x.small === true && !hero
+    const wished = Math.min(...from.map(m => m.at))
     const made: Held = {
       title, goal, words: from.map(questWords).filter(Boolean),
       media: noteMedia(p, from), by,
-      hero: clean(x.leader, 60).replace(/\s*\(.*$/, "") || undefined,
+      hero, ...(small && { small }), ...(Number.isFinite(wished) && { wished }),
       notes: from.map(m => m.id), near: 0,
       ...(chainQuest && { chain: chainQuest.id }),
     }

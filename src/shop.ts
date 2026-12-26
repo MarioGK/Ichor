@@ -82,10 +82,12 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   const own = where === "own"
   const free = shopServers(p).filter(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
   // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
-  const before = free.find(s => s.id === again)
+  // What fills a rented machine then is this very test, so it is never too full for it.
+  const early = Date.now() - fresh.from < fresh.ms
+  const before = free.find(s => s.id === again) ?? (early && again ? shopServers(p).find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
   // In the first seconds the servers are not measured yet, and the first one that was took every test: each release moved them all, and those
   // of four quests began anew eleven times within an hour (25 December 2026).
-  if (again && !before && Date.now() - fresh.from < fresh.ms && all("server").some(s => s.id === again && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) return
+  if (again && !before && early && all("server").some(s => s.id === again && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) { questAsked = Date.now(); return }
   const server = before ?? free[0]
   if (!server) {
     if (!yields) {

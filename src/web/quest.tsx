@@ -186,7 +186,7 @@ export const QuestCardView = memo(function QuestCardView({
     data-guest={!owner || undefined}
   >
     <header className="quest-card-top">
-      {owner && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
+      {owner && !q.small && <span className="face"><Face leader={hero} size={full ? 40 : 34} /></span>}
       <div className="quest-id">
         <div className="quest-card-meta">
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
@@ -448,7 +448,7 @@ export function Orders({
         value={draft}
         onChange={e => { draftRef.current = e.target.value; setDraft(e.target.value) }}
         aria-label={write === "change" ? "What to change" : "What to add"}
-        placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
+        placeholder={write === "change" ? "What should be different?" : q.small ? "What else should the builder know or do?" : "What else should the Leader know or do?"}
         onKeyDown={e => {
           if (sends(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
@@ -477,7 +477,7 @@ export const Party = memo(function Party({ q, tasks, hero, large, now, scope }: 
   const rows: Row[] = []
 
   const short = isShortCheck(q)
-  if (hero || (q.leader && !q.leader.ended)) {
+  if (!q.small && (hero || (q.leader && !q.leader.ended))) {
     rows.push({
       key: "leader",
       kind: "leader",
