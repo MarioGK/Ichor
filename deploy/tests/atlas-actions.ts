@@ -55,7 +55,8 @@ async function measure(page: BrowserPage, width: number) {
         check(button.getAttribute("aria-label") === name, "missing " + name)
       } else {
         const label = button.querySelector(".gk-btn-label")
-        check(label.innerText === name, "expected " + name + ", got " + label.innerText)
+        check(label.textContent === name, "expected accessible text " + name + ", got " + label.textContent)
+        check(label.innerText === name.toUpperCase(), "expected visible " + name.toUpperCase() + ", got " + label.innerText)
         const range = document.createRange()
         range.selectNodeContents(label)
         const text = range.getBoundingClientRect()

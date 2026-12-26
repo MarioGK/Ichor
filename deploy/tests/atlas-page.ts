@@ -337,7 +337,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const sheet = renderToStaticMarkup(createElement(AtlasSheetView, {
     data, open: true, canClose: true, onClose: noop, onTell: () => true, onAct: noop, onSelectQuest: noop,
   }))
-  need(sheet.includes(`data-place="${asking.id}"`) && /data-main-button[^>]*>Go<\/button>/.test(sheet),
+  need(sheet.includes(`data-place="${asking.id}"`) && /data-main-button[^>]*><span class="gk-btn-label">Go<\/span><\/button>/.test(sheet),
     "The open sheet must show the selected quest's Go button.")
   const stale = lone.tap("city:removed")
   need(!stale.paths.length && !stale.selected.length, "A stale city must neither navigate nor select another quest.")
@@ -439,10 +439,21 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const entryOut = jsOutputs.find(o => o.path.replace(/^\./, "") === entryScriptHref)
   need(entryOut, `Entry script ${entryScriptHref} not found among build outputs.`)
   const entryJs = await entryOut.text()
-  need(!entryJs.includes("atlas-needs") && !entryJs.includes("atlas-city"), "Atlas code leaked into the initial entry script.")
+  // Effects query a few .atlas-city* selectors from the entry bundle; assert Atlas UI/code/CSS stays lazy.
+  need(
+    !entryJs.includes("atlas-needs")
+    && !entryJs.includes("atlas-city-body")
+    && !entryJs.includes("atlas-city-groups")
+    && !entryJs.includes("atlas-citadel-body")
+    && !entryJs.includes("atlas-realm")
+    && !entryJs.includes(".atlas-need-act"),
+    "Atlas code leaked into the initial entry script.",
+  )
 
   const lazyTexts = await Promise.all(jsOutputs.filter(o => o !== entryOut).map(o => o.text()))
-  const atlasChunk = lazyTexts.find(t => t.includes("atlas-needs") && t.includes("atlas-city"))
+  const atlasChunk = lazyTexts.find(
+    t => t.includes("atlas-needs") && t.includes("atlas-city-body") && t.includes("atlas-citadel-body") && t.includes("atlas-realm"),
+  )
   need(atlasChunk, "Atlas was not emitted into a lazy JS chunk of its own.")
   need(atlasChunk.includes(".atlas-need-act"), "Atlas CSS text was not embedded inside the lazy Atlas chunk.")
 
