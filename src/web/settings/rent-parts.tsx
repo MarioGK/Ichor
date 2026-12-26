@@ -1,6 +1,7 @@
 /** What both tabs about rented machines show: the sizes with their price, the machines that are there, and the key of a God. */
 import { useRef, useState, type FormEvent } from "react"
 import { fits, hourly, SHAPES, type RentType, type Size } from "../../rent-sizes.ts"
+import { RentControls } from "./rent-controls.tsx"
 import { running } from "../runs.ts"
 import type { Project, RentImage, Server, Settings } from "../../types.ts"
 import { change, useAllTasks, useLiveSlice, useLiveStore, useShallow, type Answer } from "../live.ts"
@@ -87,12 +88,15 @@ export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
     return <li key={s.id} data-awake={!asleep || undefined}>
       <b>{named ? r.project === "image" ? "Test of the image" : live.project.find(p => p.id === r.project)?.name ?? "From before" : s.id}</b>
       <span>{STATE[r.state]}{asleep && r.idle_since ? ` for ${span(now - r.idle_since)}` : ` · ${span(now - r.made)} old`}</span>
+      <small>{named && `${s.id} · `}Agent 37 · {r.instance}</small>
       {does && <p>{does}</p>}
       {size && <small>{words(size)} · {price(hourly(size, asleep))} an hour{asleep ? " while asleep" : ""}</small>}
       {r.used && <small><Usage r={r} /></small>}
       {r.net?.ip && <small>In your network as {s.id}, {r.net.ip}</small>}
       {r.net?.why && <small>Not in your network: {r.net.why} It works all the same.</small>}
+      {r.state === "awake" && !s.on && !r.drain && <small>No new work. Sleeps when idle.</small>}
       {r.why && <p className="st-note" data-bad="">{r.why}</p>}
+      <RentControls key={r.state} server={s} named={named} rate={size && price(hourly(size))} />
     </li>
   })}</ul>
 }

@@ -31,8 +31,8 @@ const away = Bun.serve({
       if (b.user === "root") did.push("root")
       // One that says more than Agent 37 lets through at once: it is fetched in parts.
       const inner = Buffer.from(b.command.match(/printf %s '([^']+)' \| base64 -d > \$d\/s/)?.[1] ?? "", "base64").toString(), mark = b.command.match(/@long-[0-9a-f-]+/)?.[0]
-      if (inner.includes("LONG")) return Response.json({ exit_code: 0, stdout: `${mark} ${LONG.length} /tmp/x/o\n`, stderr: "" })
-      const part = b.command.match(/^tail -c \+(\d+) \/tmp\/x\/o \| head -c (\d+)/)
+      if (inner.includes("LONG")) return Response.json({ exit_code: 0, stdout: `${mark} ${LONG.length} /tmp/ichor-1234567890/o\n`, stderr: "" })
+      const part = b.command.match(/^tail -c \+(\d+) \/tmp\/ichor-1234567890\/o \| head -c (\d+)/)
       if (part) return Response.json({ exit_code: 0, stdout: LONG.subarray(+part[1]! - 1, +part[1]! - 1 + +part[2]!).toString("base64"), stderr: "" })
       return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" })
     }
@@ -168,9 +168,30 @@ try {
   const { exec } = await import("../../src/agent37.ts")
   const long = await exec(one().rented!.instance, "echo LONG")
   need(long.ok && long.out === LONG.toString(), `Long output does not come back whole: ${long.out.length} of ${LONG.toString().length}`)
+  rent({ idle_min: 30 })
+  await elastic.controlRental(one().id, "sleep")
+  await Bun.sleep(100)
+  need(!one().on && one().rented!.state === "awake", "Sleep interrupted a running test or admitted more work.")
   clearInterval(ask)
   second!.leave(); mine_.leave()
   await until("It does not sleep after the test.", () => one().rented!.state === "asleep")
+  await until("The provider did not sleep.", () => instances[0]?.status === "sleeping")
+  await Bun.sleep(100)
+  const starts = () => did.filter(x => x === "start").length
+  const beforeWake = starts()
+  for (const off of [true, false]) {
+    rent({ on: !off })
+    billing.past_due = !off
+    const reason = await elastic.controlRental(one().id, "wake").then(() => "", e => e.message)
+    need(reason.includes(off ? "off" : "past due") && starts() === beforeWake, `Wake ignored a limit: ${reason}`)
+  }
+  billing.past_due = false
+  await elastic.controlRental(one().id, "wake")
+  await until("Manual wake did not start the machine.", () => one().rented!.state === "awake" && one().on)
+  need(starts() === beforeWake + 1, "Manual wake started more than one machine.")
+  await elastic.controlRental(one().id, "sleep")
+  await until("Manual sleep ignored.", () => one().rented!.state === "asleep")
+  console.log("Sleep waited for active work. Wake obeyed off and past due. One manual start.")
   // Another size: the one that sleeps is ended, so that the next one has it.
   rent({ idle_min: 5, cpu: 4, memory_gb: 16 })
   await until("A sleeping machine of another size stays.", () => !rented().length && !instances.length)

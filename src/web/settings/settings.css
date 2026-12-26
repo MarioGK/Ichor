@@ -140,6 +140,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-tools { list-style: none; margin: 0 0 var(--space-2); padding: 0 } .st-tools > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-half) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--seam) }
 .st-tools > li > * { overflow-wrap: anywhere } .st-tools > li[data-bad] > small { grid-column: 1 / -1; color: var(--blood-text, inherit) }
 .st-machines > li[data-awake] { border-left-color: var(--blood) }
+.st-machines .orders { grid-column: 1 / -1; flex-wrap: wrap }
 .st-machines b { overflow-wrap: anywhere } .st-machines li > :is(p, small) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere }
 .st-key { margin: 0 } .st-keyform { display: grid; gap: var(--space-2) } .st-keyform input { width: 100%; min-height: 44px; font-size: var(--size-4) }
 .st-sample { padding: var(--space-2) var(--space-3); border-left: 2px solid var(--seam-2) }
