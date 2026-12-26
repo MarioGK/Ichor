@@ -19,6 +19,7 @@ import {
   freshAt,
   freshTiming,
   guest,
+  heldTranscript,
   missedId,
   missedLine,
   MISSES,
@@ -228,7 +229,7 @@ export function settleNotes(p: Project) {
     }
     const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
     if (q) { close(m, "quest", q); continue }
-    if (m.about && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
+    if (m.about && !heldTranscript(m) && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
       fallbackAbout(p, m)
     }
   }

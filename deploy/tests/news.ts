@@ -731,7 +731,7 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
 
         // Tapping row opens the quest page
         await page.eval(`document.querySelector(".nw-row-main").click()`)
-        await page.waitFor(`location.pathname === "/lantern/41-faster-offline-draft-recovery-on-iphone-safari"`, "tapping news row opens quest page")
+        await page.waitFor(`location.pathname === "/lantern/41"`, "tapping news row opens quest page")
 
         // Also check chat has NO "While you were away"
         await page.eval(`location.hash = "#w/lantern/chat"`)
