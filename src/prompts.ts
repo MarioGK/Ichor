@@ -2,6 +2,7 @@
 import { secretQuestion, SECRET_CHOICES } from "./ask-risk.ts"
 import { looksSecret } from "./secret.ts"
 import { campaignContext, canCut, type TooBig } from "./campaign.ts"
+import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
 import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, type CampaignPeer } from "./cut.ts"
 import { allowedFor } from "./models.ts"
 import { clip as oneLine } from "./proven.ts"
@@ -50,7 +51,7 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
+export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -358,14 +359,15 @@ Quest: ${q.title}
 ${q.goal}
 ${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
 ${scope(q.rest)}${smaller ? `The God cut this quest smaller. Keep a useful delivery now. Return tasks:[] only if completed implementation is ready for review.
+${part("Checks of finished tasks:", finishedChecks(x.done))}
 ${part("Open findings:", q.findings?.filter(f => f.open).map(f => `#${f.n} [${f.weight}] ${f.text}`).join("\n"))}
-Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
+Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. ${KEEP_RULE} "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
 ` : q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 ${ASK_RULE}
 
-${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","ask":false') : q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
+${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","keep":[],"ask":false') : q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */

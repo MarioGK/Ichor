@@ -30,6 +30,7 @@ if git merge-base --is-ancestor "origin/$MAIN" HEAD; then
 fi
 if git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
   git push -q origin "HEAD:refs/heads/$B"
+  echo @newer
   echo @clean
 else
   git merge --abort 2>/dev/null || true
@@ -41,7 +42,8 @@ fi`, { B })
   if (!now || now.state !== "working") return "stop"
   const clearMoved = now.moved?.at === movedAt ? { moved: undefined } : {}
   if (/^@clean$/m.test(m.out)) {
-    if ("moved" in clearMoved) move(now, clearMoved)
+    if (/^@newer$/m.test(m.out)) move(now, { ...clearMoved, joinedMain: true })
+    else if ("moved" in clearMoved) move(now, clearMoved)
     return "done"
   }
   // A clash waits until all parts are built. Then it is solved once, just before the Angel, and not again for each quest that lands meanwhile.
@@ -157,7 +159,8 @@ export async function working(p: Project, q: Kept) {
       const wrong = new Set((q.proofs ?? []).filter(pr => pr.state === "bad" && failed.some(t => (t as KeptTask).together)).map(pr => proveKey(pr.what)))
       if (wrong.size) for (const t of now) if (t.state === "done") save("task", { ...t, prove: t.prove?.filter(w => !wrong.has(proveKey(w))), proofs: t.proofs?.filter(pr => !wrong.has(proveKey(pr.what))) })
       const lostTasks = recordLostTasks(now)
-      move(q, { state: "planning", leader: undefined, tries: 0, replanned: tried, ...(lostTasks.length && { lostTasks }), why: undefined }, ...closeWait(fresh(q) ?? q), { what: "step", step: "branch" })
+      const scope = curQ.scope && { ...curQ.scope, planned: curQ.scope.planned?.filter(run => !wrong.has(proveKey({ run }))) }
+      move(q, { ...(scope && { scope }), state: "planning", leader: undefined, tries: 0, replanned: tried, ...(lostTasks.length && { lostTasks }), why: undefined }, ...closeWait(fresh(q) ?? q), { what: "step", step: "branch" })
     } else {
       stuck(q, `Both plans failed.\nFirst plan: ${q.replanned.slice(0, 900)}\nSecond plan: ${tried.slice(0, 900)}`, "plans")
     }
@@ -168,7 +171,8 @@ export async function working(p: Project, q: Kept) {
 export function rightCommands(q: Kept, fixes: CommandFix[]) {
   for (const t of tasksOf(q)) { const next = withCommands(t, fixes); if (next) save("task", next) }
   const now = fresh(q)
-  if (now) save("quest", { ...now, proofs: now.proofs?.filter(pr => !fixes.some(f => f.was === pr.what.run)), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
+  const scope = now?.scope && { ...now.scope, planned: now.scope.planned?.map(run => fixes.find(f => f.was === run)?.use ?? run) }
+  if (now) save("quest", { ...now, ...(scope && { scope }), proofs: now.proofs?.filter(pr => !fixes.some(f => f.was === pr.what.run)), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
 }
 
 /** Each task is stepped on its own, so that a slow start holds up nobody. */

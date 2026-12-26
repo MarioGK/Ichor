@@ -1,6 +1,7 @@
 /** What the engine keeps with a quest, a task and an agent, and the small helpers of every step. Knows only the store. */
 import type { ShorterPending } from "../ask-run.ts"
 import * as prompts from "../prompts.ts"
+import type { ProofScope } from "../proof-scope.ts"
 import { hide } from "../secret.ts"
 import { all, get } from "../store.ts"
 import type { Clash, Turn } from "../turn.ts"
@@ -54,6 +55,10 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  /** Newer main was merged into this branch before the last join. */
+  joinedMain?: boolean
+  /** Which checks of finished parts a smaller cut left required. */
+  scope?: ProofScope
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
   /** The exact version that was compiled and tested, and the quests that were in it. */
