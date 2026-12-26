@@ -7,7 +7,10 @@
  *   History notes without a quest and with a missing quest, empty workspace History,
  *   archived workspace, guest isolation, no-note-lost partition invariant, every old link form.
  * - Where Chromium is installed, opens real old links at 390 px and checks visibility,
- *   110-note pagination, unsent draft persistence, and non-looping Back navigation.
+ *   110-note pagination, unsent draft persistence, and non-looping Back navigation, plus
+ *   checks at 390x844, 360x740 and 1440x900 that old History note links keep
+ *   document.body.scrollTop at 0, keep .app and the phone tab bar aligned to innerHeight,
+ *   and still scroll the notes fold or linked note into view inside .hist-page.
  */
 import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -652,11 +655,11 @@ try {
     await waitFor(`document.querySelector(".tabbar")`, "app shell loaded", 25_000)
   })
 
-  // 3a. Board tabs at 390px: Quests, Heroes, Trophies only
+  // 3a. Board tabs at 390px: Quests, To-do, Heroes, Trophies only (no Tavern)
   await evalPage(`location.hash = "#w/lantern/board"`)
-  await waitFor(`document.querySelectorAll('.gb-topbar-tabs [role=tab]').length === 3`, "3 board tabs")
+  await waitFor(`document.querySelectorAll('.gb-topbar-tabs [role=tab]').length === 4`, "4 board tabs")
   const tabLabels = await evalPage<string[]>(`[...document.querySelectorAll('.gb-topbar-tabs [role=tab]')].map(el => (el.textContent || "").trim())`)
-  need(tabLabels.join(",") === "Quests,Heroes,Trophies", `Expected tabs Quests,Heroes,Trophies, got ${JSON.stringify(tabLabels)}`)
+  need(tabLabels.join(",") === "Quests,To-do,Heroes,Trophies", `Expected tabs Quests,To-do,Heroes,Trophies, got ${JSON.stringify(tabLabels)}`)
 
   // 3b. Open old link to the OLDEST of 110 notes on phone (390px): must redirect, show visible note (not desktop hidden copy), and Back must return to board without loop
   await evalPage(`location.hash = "#w/lantern/tavern/tv-many-000"`)
@@ -762,8 +765,105 @@ try {
   const hasArchForm = await evalPage<boolean>(`Boolean(document.querySelector(".gn-form"))`)
   need(!hasArchForm, "Archived workspace must hide note composer")
 
+  // 3h. Old History note links scroll only .hist-page, never document.body, at 390x844, 360x740 and 1440x900
+  const sizes: readonly [number, number][] = [[390, 844], [360, 740], [1440, 900]]
+  const oldNoteLinks = ["tavern", "history/notes", "tavern/unknown-note-id", "tavern/tv-missing-q"] as const
+  for (const [width, height] of sizes) {
+    const size = `${width}x${height}`
+    await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 1000 })
+    for (const link of oldNoteLinks) {
+      await evalPage(`location.hash = "#w/lantern/board"`)
+      await waitFor(`document.querySelector(".board-quests")`, `${size} board before ${link}`)
+      await evalPage(`document.body.scrollTop = 0; document.documentElement.scrollTop = 0`)
+
+      await evalPage(`location.hash = ${JSON.stringify(`#w/lantern/${link}`)}`)
+      await waitFor(
+        `Boolean(document.querySelector('.ghist-notes-fold[open] .gn-input')) && (document.querySelector('.hist-page')?.scrollTop ?? 0) > 0`,
+        `${size} ${link} opened and scrolled`,
+      )
+      await Bun.sleep(200)
+
+      const m = await evalPage<{
+        bodyScrollTop: number
+        docScrollTop: number
+        innerH: number
+        appTop: number
+        appBottom: number
+        tabBottom: number | null
+        tabHeight: number
+        pageTop: number
+        pageBottom: number
+        pageLeft: number
+        pageRight: number
+        pageScrollTop: number
+        foldTop: number
+        noteRect: { top: number; bottom: number; left: number; right: number; width: number; height: number } | null
+      }>(`(() => {
+        const app = document.querySelector(".app").getBoundingClientRect();
+        const tab = document.querySelector(".tabbar")?.getBoundingClientRect();
+        const page = document.querySelector(".hist-page");
+        const pageR = page.getBoundingClientRect();
+        const foldR = document.querySelector(".ghist-notes-fold").getBoundingClientRect();
+        const noteEl = document.querySelector('[data-note="tv-missing-q"]');
+        const noteR = noteEl ? noteEl.getBoundingClientRect() : null;
+        return {
+          bodyScrollTop: document.body.scrollTop,
+          docScrollTop: document.documentElement.scrollTop,
+          innerH: window.innerHeight,
+          appTop: app.top,
+          appBottom: app.bottom,
+          tabBottom: tab ? tab.bottom : null,
+          tabHeight: tab ? tab.height : 0,
+          pageTop: pageR.top,
+          pageBottom: pageR.bottom,
+          pageLeft: pageR.left,
+          pageRight: pageR.right,
+          pageScrollTop: page.scrollTop,
+          foldTop: foldR.top,
+          noteRect: noteR
+            ? { top: noteR.top, bottom: noteR.bottom, left: noteR.left, right: noteR.right, width: noteR.width, height: noteR.height }
+            : null,
+        };
+      })()`)
+
+      need(
+        m.bodyScrollTop === 0 && m.docScrollTop === 0,
+        `${size} ${link}: document.body.scrollTop and documentElement.scrollTop must be 0, got body=${m.bodyScrollTop} doc=${m.docScrollTop}`,
+      )
+      need(
+        Math.abs(m.appTop) <= 1 && Math.abs(m.appBottom - m.innerH) <= 1,
+        `${size} ${link}: .app must span 0..${m.innerH} (±1px), got top=${m.appTop.toFixed(1)} bottom=${m.appBottom.toFixed(1)}`,
+      )
+      if (width < 1000) {
+        need(
+          m.tabBottom !== null && m.tabHeight > 0 && Math.abs(m.tabBottom - m.innerH) <= 1,
+          `${size} ${link}: .tabbar bottom must be ${m.innerH} (±1px), got bottom=${m.tabBottom === null ? "null" : m.tabBottom.toFixed(1)} height=${m.tabHeight.toFixed(1)}`,
+        )
+      }
+      if (link === "tavern/tv-missing-q") {
+        const r = m.noteRect
+        const inside = Boolean(
+          r && r.width > 0 && r.height > 0
+          && r.top >= m.pageTop && r.bottom <= m.pageBottom
+          && r.left >= m.pageLeft && r.right <= m.pageRight,
+        )
+        need(
+          inside,
+          `${size} ${link}: [data-note="tv-missing-q"] must be inside .hist-page (${m.pageLeft.toFixed(1)},${m.pageTop.toFixed(1)}..${m.pageRight.toFixed(1)},${m.pageBottom.toFixed(1)}), got ${r ? `${r.left.toFixed(1)},${r.top.toFixed(1)}..${r.right.toFixed(1)},${r.bottom.toFixed(1)}` : "null"}`,
+        )
+      } else {
+        const diff = Math.abs(m.foldTop - m.pageTop)
+        need(
+          diff <= 4,
+          `${size} ${link}: .ghist-notes-fold top must be within 4px of .hist-page top, got foldTop=${m.foldTop.toFixed(1)} pageTop=${m.pageTop.toFixed(1)} diff=${diff.toFixed(1)}px scrollTop=${m.pageScrollTop.toFixed(1)}`,
+        )
+      }
+    }
+  }
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+
   ws.close()
-  console.log("Live 390px Chromium checks passed (3 tabs, oldest of 110 notes visible + Back works, 110 pagination, live quest link, History fold + draft persistence + submit, unknown link, archived).")
+  console.log("Live Chromium checks passed (4 tabs, oldest of 110 notes visible + Back works, 110 pagination, live quest link, History fold + draft persistence + submit, unknown link, archived, old note links keep body scroll 0 and tab bar aligned at 390x844/360x740/1440x900).")
 } finally {
   await cleanup()
 }

@@ -124,7 +124,10 @@ const CityCard = memo(function CityCard({
           e.stopPropagation()
           onSelect(city.id)
         }}
-        onFocus={() => onFocus?.(box)}
+        onFocus={e => {
+          // Pointer focus precedes the click. Moving the city now can move it out from under the tap.
+          if (e.currentTarget.matches(":focus-visible")) onFocus?.(box)
+        }}
       >
         <span
           className="atlas-city-frame"
@@ -229,7 +232,6 @@ export const WorldView = memo(function WorldView({
           <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
 
           <Citadel
-            name={project.name}
             place={world.citadel}
             layout={layout.citadel}
             selected={selectedId === "citadel"}
@@ -322,7 +324,7 @@ function isWritingFocused(): boolean {
 function worldKey(w: WorldModel): string {
   const c = w.citadel
   const parts: string[] = [
-    `C:${c.tone}|${c.running}|${c.waiting}|${c.needs}|${c.delivered}|${c.stuck}|${c.eta ?? ""}`,
+    `C:${c.name}|${c.tone}|${c.running}|${c.waiting}|${c.needs}|${c.delivered}|${c.stuck}|${c.eta ?? ""}`,
   ]
   for (const city of w.cities) {
     parts.push(

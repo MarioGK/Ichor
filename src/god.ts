@@ -1,33 +1,38 @@
+
 /**
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
-import { overAt } from "./clock.ts"
-import { canRun } from "./catalog.ts"
+import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
+import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { onlyOf, ownerOnlyMessage } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
-import { godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
+import { allowedFor, godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
-import { act, bring, buildsOnNumbers, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
+import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
-import { alsoFor, improve, joinCampaign, nearLines, naming, postHeld, postNear, stage, twin } from "./same.ts"
-import { ensureDefaults, runNow, SCHEDULE_IDS, setSchedule } from "./schedules.ts"
+import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
-import { placeGod, soonHome, staysAt } from "./gods-home.ts"
-import { limitModelOf } from "./small.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { applyGodTodos, buildTodoState, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "./todos.ts"
 import { formatNowWithZone } from "./todowords.ts"
-import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, Todo, TodoLine, TurnDone, When } from "./types.ts"
+import type { AbilityKey, Cite, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, TeachRule, Todo, TodoLine, TurnDone, When } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
+import { overAt } from "./clock.ts"
+import { ensureDefaults, runNow, SCHEDULE_IDS, setSchedule } from "./schedules.ts"
+import { placeGod, soonHome, staysAt } from "./gods-home.ts"
+import { limitModelOf } from "./small.ts"
+import { takes } from "./servers.ts"
+import { rulesOf } from "./taught.ts"
+import { fitting, teachText } from "./teach.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
   throw new Error(`The fixed part of the God's prompt has ${prompts.GOD.length} characters, more than ${prompts.GOD_LIMIT}.`)
@@ -347,11 +352,11 @@ const folderOf = (p: Project) => isShared(p) ? home.workspaceFolder(p) : undefin
 const mayTell = (p: Project, notes: Note[], other: Project) =>
   !ofMembers(notes) && (!isShared(p) || notes.some(m => m.text.toLowerCase().includes(other.name.trim().toLowerCase())))
 
-export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; about?: string; hops?: number; back?: boolean; habit?: string; todo?: Message["todo"]; at?: number }): Message {
+export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; about?: string; hops?: number; back?: boolean; habit?: string; todo?: Message["todo"]; at?: number }): Message {
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.todo && { todo: m.todo }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), at: Math.max(m.at ?? Date.now(), freshAt(p)), note: "open", missed: 0 } as Note)
+  return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.cites?.length && { cites: m.cites }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.todo && { todo: m.todo }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), at: Math.max(m.at ?? Date.now(), freshAt(p)), note: "open", missed: 0 } as Note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -514,17 +519,26 @@ function noteMedia(p: Project, notes: Note[]): string[] {
 
 function formatNote(p: Project, m: Note, wakeDir?: string): string {
   const aq = m.wake ? undefined : aboutQuestOf(p, m)
-  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}")` : ""
+  const rule = aq && stage(aq) === "open"
+    ? "; same topic: steer add; a topic of its own: new quest in quests[]"
+    : ""
+  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}"${rule})` : ""
   const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
-  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}: ${body.replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
-  if (!m.re || m.wake) return head
-  const o = replyOrigin(p, m.re)
-  const lines = [head, `    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`]
-  const quoted = exact(o.rawText)
-  if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
-  if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
-  if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
-  // Their own words stay as they are; what they reply to may name what they do not see.
+  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  if (m.wake || (!m.re && !m.cites?.length)) return head
+  const lines = [head]
+  if (m.re) {
+    const o = replyOrigin(p, m.re)
+    lines.push(`    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`)
+    const quoted = exact(o.rawText)
+    if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
+    if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
+    if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+  }
+  if (m.cites?.length) {
+    lines.push(formatCites(m.cites, { indent: "    " }))
+  }
+  // Their own words stay as they are; what they reply to or cite may name what they do not see.
   return guest(m) ? [head, ...onlyOf(p, lines.slice(1))].join("\n") : lines.join("\n")
 }
 
@@ -574,6 +588,14 @@ function reHint(p: Project, m: Message): string {
   return ` (re ${target}${bit ? `: "${bit}"` : m.re.files ? ` [${m.re.files} file${m.re.files > 1 ? "s" : ""}]` : ""})`
 }
 
+function citeHint(m: Message): string {
+  if (!m.cites?.length) return ""
+  const first = m.cites[0]!
+  const bit = snippet(first.text, 50)
+  const extra = m.cites.length > 1 ? ` +${m.cites.length - 1} more` : ""
+  return ` (cited ${first.where}${bit ? `: "${bit}"` : ""}${extra})`
+}
+
 /** Whether the God's own answer was made in its thread for members. */
 function answeredMembers(m: Message): boolean {
   const note = /^reply-(.+)-\d+$/.exec(m.id)?.[1]
@@ -589,7 +611,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
       && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
-  return { lines: list.map(m => `${who(m)}${reHint(p, m)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
+  return { lines: list.map(m => `${who(m)}${reHint(p, m)}${citeHint(m)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
 }
 
 export type BuiltTurn = {
@@ -641,6 +663,19 @@ function formatTurnCarry(carry: TurnCarry | undefined): string {
   return parts.length ? `\n${parts.join("\n\n")}\n` : ""
 }
 
+/** At most three of the owner's examples that share words with the open notes, each with the name of its rule. */
+function fittingExamples(rules: TeachRule[], text: string): string | undefined {
+  const lines: string[] = []
+  for (const r of fitting(rules, text)) {
+    for (const example of r.examples) {
+      // The same matching as for rules, on this one example alone.
+      if (lines.length < 3 && fitting([{ ...r, name: "", for: "", examples: [example] }], text).length)
+        lines.push(`${JSON.stringify(example.replace(/\s+/g, " ").trim())} -> ${r.name}`)
+    }
+  }
+  return lines.join("\n") || undefined
+}
+
 /** Builds either a full prompt (new thread, legacy thread, or after miss) or a delta prompt for a later turn. */
 export function buildTurn(
   p: Project,
@@ -674,6 +709,11 @@ export function buildTurn(
 
   const routing = theirs ? "" : (p.routing ?? "").trim()
   const routingHash = routing ? shortHash(routing) : ""
+  // The owner's rules for models, told like the owner's words: once, and again when they change.
+  const modelRules = theirs ? [] : rulesOf(p)
+  const models = theirs ? [] : modelList().models, party = allowedFor(p, "party")
+  const teach = theirs ? "" : teachText(modelRules, models, party)
+  const teachHash = teach ? shortHash(teach) : ""
 
   const activeLeaders = all("leader").filter(l => l.project === p.id && !l.archived)
   const leaderMap: Record<string, string> = {}
@@ -714,6 +754,7 @@ export function buildTurn(
   }
 
   const noteLines = formatNotes(p, notes, wakeDir)
+  const examples = theirs || wakeTurn ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(wakeTurn ? [] : nearLines(p, notes))
   const rules = shortHash(prompts.GOD), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))
 
@@ -729,6 +770,7 @@ export function buildTurn(
       gods: godMap,
       todos: todoMap,
       routing: routingHash,
+      teach: teachHash,
       folder: wakeTurn ? "" : folderHash,
       chat: chat.last,
     }
@@ -747,6 +789,8 @@ export function buildTurn(
       memory: Object.values(memMap),
       routines: Object.values(routineMap),
       routing: routing || undefined,
+      teach: teach || undefined,
+      examples,
       leaders: Object.values(leaderMap),
       gods: Object.values(godMap),
       noSave,
@@ -802,6 +846,8 @@ export function buildTurn(
   }
 
   const changedRouting = routingHash !== prevTold.routing ? (routing || "(cleared)") : undefined
+  // A thread from before the rules has no mark, so it gets them once.
+  const changedTeach = teachHash !== (prevTold.teach ?? "") ? (teach || "(cleared)") : undefined
 
   const changedLeaders: string[] = []
   for (const [id, label] of Object.entries(leaderMap)) {
@@ -837,6 +883,7 @@ export function buildTurn(
     gods: godMap,
     todos: showTodos ? todoMap : (prevTold.todos ?? {}),
     routing: routingHash,
+    teach: teachHash,
     folder: wakeTurn ? prevTold.folder : folderHash,
     chat: Math.max(since?.last ?? 0, prevTold.chat ?? 0, ...notes.map(m => m.at)),
   }
@@ -854,6 +901,8 @@ export function buildTurn(
     memory: changedMemory.length ? changedMemory : undefined,
     routines: changedRoutines.length ? changedRoutines : undefined,
     routing: changedRouting,
+    teach: changedTeach,
+    examples,
     leaders: changedLeaders.length ? changedLeaders : undefined,
     gods: changedGods.length ? changedGods : undefined,
     chat: since?.lines.length ? since.lines : undefined,
@@ -1390,7 +1439,7 @@ function failTurn(
         tellChat(
           `unanswered-${first.id}-${cleanTurn.started}`,
           p.id,
-          `I could not answer the question in "${oneLine(first.text).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
+          `I could not answer the question in "${oneLine(first.text || citePreview(first.cites)).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
           first.todo ? { todoOnly: true } : undefined,
         )
       }
@@ -1679,7 +1728,7 @@ function miss(p: Project, notes: Note[], why: string) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue
     }
-    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`, m.todo ? { todoOnly: true } : undefined)
+    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${(m.text || citePreview(m.cites)).slice(0, 200)}". It stays open on my board. Say it again in other words.`, m.todo ? { todoOnly: true } : undefined)
   }
 }
 
@@ -1709,23 +1758,43 @@ function applyStep(
     }
     return aboutQuestOf(p, m)
   }
-  const questWords = (m: Note): string => {
+  const citeQuestOf = (m: Note) => {
+    if (!m.cites?.length) return undefined
+    const ids = [...new Set(m.cites.map(c => c.quest).filter((id): id is string => !!id))]
+    if (ids.length !== 1) return undefined
+    const q = get("quest", ids[0]!)
+    return q && q.project === p.id ? q : undefined
+  }
+  const questWords = (m: Note, maxTotal = 20_000): string => {
     if (m.todo) {
       const { todo, orig } = todoOrigin(p, m)
-      const origText = orig ? questWords(orig as Note) : ""
+      const origText = orig ? questWords(orig as Note, maxTotal) : ""
       const todoText = todo?.text ?? ""
       if (origText && todoText) return `${origText}\n${todoText}`
       return origText || todoText
     }
-    if (!m.re) return m.text
-    const o = replyOrigin(p, m.re)
-    const qText = exact(o.rawText, 400).trim()
-    const quote = qText
-      ? `[In reply to ${o.shortWho}: ${qText}]`
-      : o.fileNames.length
-        ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
-        : `[In reply to ${o.shortWho}]`
-    return m.text ? `${m.text}\n${quote}` : quote
+    let base = m.text
+    if (m.re) {
+      const o = replyOrigin(p, m.re)
+      const qText = exact(o.rawText, 400).trim()
+      const quote = qText
+        ? `[In reply to ${o.shortWho}: ${qText}]`
+        : o.fileNames.length
+          ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
+          : `[In reply to ${o.shortWho}]`
+      base = base ? `${base}\n${quote}` : quote
+    }
+    if (!m.cites?.length) return base
+    return formatMessageCites(base, m.cites, maxTotal)
+  }
+  const joinQuestWords = (notesList: Note[], maxTotal = 20_000) => {
+    if (!notesList.length) return ""
+    if (notesList.length === 1) return questWords(notesList[0]!, maxTotal)
+    const joined = notesList.map(m => questWords(m, maxTotal)).filter(Boolean).join("\n")
+    if (joined.length <= maxTotal) return joined
+    const plainParts = notesList.map(m => questWords({ ...m, cites: undefined }, maxTotal)).filter(Boolean).join("\n")
+    const allCites = notesList.flatMap(m => m.cites ?? [])
+    return allCites.length ? formatMessageCites(plainParts, allCites, maxTotal) : plainParts.slice(0, maxTotal)
   }
   const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
 
@@ -1736,7 +1805,7 @@ function applyStep(
     const kind = String(x.became).split(":")[0]!.trim()
     let qn = Number(x.quest)
     if (kind === "steer" && !byNumber(qn)) {
-      const rq = reQuestOf(m)
+      const rq = reQuestOf(m) ?? citeQuestOf(m)
       if (rq) { qn = rq.n; fallbackQuests.add(rq.n) }
     }
     return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
@@ -1832,7 +1901,7 @@ function applyStep(
     const small = x.small === true && !hero
     const wished = Math.min(...from.map(m => m.at))
     const made: Held = {
-      title, goal, words: from.map(questWords).filter(Boolean),
+      title, goal, words: from.map(m => questWords(m)).filter(Boolean),
       media: noteMedia(p, from), by,
       hero, ...(small && { small }), ...(Number.isFinite(wished) && { wished }),
       notes: from.map(m => m.id), near: 0,
@@ -1884,7 +1953,8 @@ function applyStep(
     let now: Quest = q
     for (const s of todo) {
       // Of a message with several wishes only the part that is meant goes in.
-      const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? from.map(questWords).filter(Boolean).join("\n") : s.text) || from.map(questWords).join("\n") : undefined
+      const joined = joinQuestWords(from)
+      const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
       if (s.do === "add" && steerText && askable && (over(q) || stage(q) !== "open")) {
         ask.push(over(q) ? `Quest ${n} went ${q.state === "delivered" ? "live" : "off"} while you were deciding: say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${stage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)
         from.length = 0

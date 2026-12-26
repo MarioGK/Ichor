@@ -1,7 +1,7 @@
 /**
  * Comprehensive SSR + real-Chromium tests for the Round 2 forged Quest Board (src/web/game/board.tsx & board.css):
  * 1. Every quest state in deploy/made-up.ts (standalone full/small + strict guest redaction)
- * 2. All owner actions (Go, Put it live / Add it to the project, Try again, Resume, Start anyway,
+ * 2. All owner actions (Go, Go live / Add it to the project, Try again, Resume, Start anyway,
  *    model choice + Other models, Change something, Add something, Pause, Stop, Open the quest,
  *    Thread links, Details, History, Show older)
  * 3. Dependency chains ("8 wait for Quest 11"), Today's wins (lit red), folded Older done

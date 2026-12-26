@@ -50,6 +50,8 @@ try {
     `ABILITIES.routines must describe schedule changes and the Schedules page rule for own threads: ${prompts.ABILITIES.routines}`)
   need(prompts.ABILITIES.steer.includes("what changes, falls away") && prompts.ABILITIES.steer.includes('"steer"'),
     `ABILITIES.steer must keep main's steer/improve wording: ${prompts.ABILITIES.steer}`)
+  need(prompts.ABILITIES.steer.includes("add=same topic, new topic->quests[]"),
+    `ABILITIES.steer must distinguish clarifications from new topics: ${prompts.ABILITIES.steer}`)
   need(prompts.ABILITIES.small.includes('"small":true'), `ABILITIES.small must describe small field: ${prompts.ABILITIES.small}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
@@ -196,6 +198,19 @@ try {
     }
     need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
       `Changed folder instructions must appear on turn 2:\n${t2.message}`)
+
+    const addition = { ...note1, about: qOpen.id, text: "Also add an overdue invoice alert in Slack." }
+    const openLabel = ' (addition to quest 2, "CSV export"; same topic: steer add; a topic of its own: new quest in quests[])'
+    const [openLine] = god.formatNotes(p, [addition])
+    need(openLine?.includes(openLabel), `Open addition missing its topic rule: ${openLine}`)
+    const later = god.buildTurn(p, [addition], "", folderSnap, t2.told)
+    need(t2.told.abilities.includes("steer") && !later.full && later.message.startsWith("New notes.")
+      && !later.message.includes("Abilities:") && !later.message.includes("- steer:"),
+      `Later addition must use a delta without repeating abilities:\n${later.message}`)
+    need(later.message.includes(openLabel), `Later addition lost its topic rule:\n${later.message}`)
+    const [doneLine] = god.formatNotes(p, [{ ...addition, about: "q-done" }])
+    need(doneLine?.includes(' (addition to quest 1, "Done")') && !doneLine.includes("a topic of its own"),
+      `Delivered addition must keep its original label: ${doneLine}`)
 
     // Turn 3 with NO state changes -> ONLY short reminder + open notes, NO abilities repeated!
     const t3 = god.buildTurn(p, [note1], "", folderSnap, t2.told)
@@ -492,6 +507,30 @@ try {
     const madeNormal = store.all("quest").find(q => q.project === p.id && q.title === "Export filters")
     need(madeNormal && !madeNormal.campaign && !store.get("quest", otherQuest.id)?.campaign,
       `Foreign quest number must make a normal quest without touching foreign quest: ${JSON.stringify(madeNormal)}`)
+  }
+
+  // 9. The rules for models: told once, again after a change, never in a member's turn.
+  {
+    const head = "Which model for what (owner's rules):"
+    const teach = [{ id: "pages", model: "a/b:medium", name: "Bee", for: "Pages and design", examples: ["Make the start page nicer"] }]
+    const taught = store.save("project", { id: "proj-teach", name: "Teach", url: "https://example.invalid/teach.git", branch: "main", rule: "any", servers: [], push: "ask", models, teach })
+    const mine = god.wish(taught, { text: "Make the start page nicer.", by: owner.id })
+    const off = { on: false, skills: [] }
+    const a = god.buildTurn(taught, [mine], "", off, undefined)
+    need(a.message.includes(head) && a.message.includes("R1 a/b") && a.told.teach, `The rules are missing:\n${a.message}`)
+    need(a.message.includes('Examples that fit:\n"Make the start page nicer" -> Bee'), `The fitting example is missing:\n${a.message}`)
+    const b = god.buildTurn(taught, [mine], "", off, a.told)
+    need(!b.message.includes(head), `Unchanged rules were told again:\n${b.message}`)
+    const older = god.buildTurn(taught, [mine], "", off, { ...a.told, teach: undefined })
+    need(older.message.includes(head), "A thread from before the rules gets them once.")
+    const c = god.buildTurn({ ...taught, teach: [{ ...teach[0]!, for: "Only the pages" }] }, [mine], "", off, b.told)
+    need(c.message.includes(head) && c.message.includes("Only the pages"), `Changed rules were not told:\n${c.message}`)
+    const d = god.buildTurn({ ...taught, teach: [] }, [mine], "", off, c.told)
+    need(d.message.includes(`${head}\n(cleared)`), `Cleared rules were not told:\n${d.message}`)
+    store.savePeople(taught.id, [guest.id], [])
+    const theirs = god.wish(taught, { text: "Make the start page nicer, please.", by: guest.id })
+    const m = god.buildTurn(store.get("project", taught.id)!, [theirs], "", off, undefined)
+    need(!m.message.includes(head) && !m.message.includes("Examples that fit:") && !m.message.includes("R1 a/b"), `A member's turn holds the rules:\n${m.message}`)
   }
 
   console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 1100 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, turns with a member's words).")

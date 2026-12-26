@@ -69,6 +69,7 @@ esac
   gamma()
   need(id(home.placeGod(p(), models.god, any)) === "gamma", "A God goes to a home that does not have its code yet, and waits for a clone.")
   await home.prepare(store.get("server", "beta-gods")!)
+  need(!store.get("server", "beta-gods")!.proxied, "A home with logins of its own is taken for one without.")
   need(existsSync(`${tmp}/ichor/projects/p/.git`), "The home does not get the code before it is needed.")
   need(id(home.placeGod(p(), models.god, any)) === "beta-gods", "A God does not go to its home, whatever the rule for other work says.")
   need(!home.staysAt(p(), store.get("server", "gamma")!, any), "A God stays on another server although its home is ready.")
@@ -120,6 +121,21 @@ esac
   await god.godStep(p()).catch(() => {})
   rmSync(`${tmp}/broken`)
   need(store.get("message", "new3")?.note === "open", "A message is lost when the home does not start the thread.")
+
+  // --- Every model, also where no login lies ---
+  mkdirSync(`${tmp}/.ichor`, { recursive: true }); writeFileSync(`${tmp}/.ichor/wants-git`, "http://127.0.0.1:1")
+  await home.prepare(store.get("server", "beta-gods")!)
+  const { canRun } = await import("../../src/catalog.ts")
+  need(store.get("server", "beta-gods")!.proxied, "A home does not say that it has no logins.")
+  for (const m of ["claudeAgent/claude-opus-5-6:medium", "codex/gpt-6.3-astra:medium", "antigravity/gemini-4-neon:high", "opencode/cliproxy/glm-5.3"]) {
+    need(canRun("beta-gods", m), `A God with ${m} has no place at home.`)
+    need(id(home.placeGod(p(), m, s => canRun(s, m))) === "beta-gods", `A God with ${m} does not go home.`)
+  }
+  store.save("message", { ...store.get("message", "new3")!, note: "done" } as never)
+  store.save("project", { ...p(), reading: undefined, god: undefined, models: { ...models, god: "antigravity/gemini-4-neon:high" } } as never)
+  say("new4", "And with Neon?")
+  await god.godStep(p())
+  need(p().god?.server === "beta-gods" && readFileSync(`${tmp}/asked`, "utf8").includes("--provider opencode --model cliproxy/gemini-4-neon-high"), "A God with Neon does not begin at home under the name that is known there.")
 
   // --- Its token: repositories only, and only while it is a home ---
   const key = relay.homeKey(store.get("server", "beta-gods")!), token = relay.issue(key, "git", 60_000)

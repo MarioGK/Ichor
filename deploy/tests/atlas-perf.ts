@@ -1,6 +1,6 @@
 /**
  * Live headless Chromium verification for the Blood Atlas world map:
- * 1. 0, 1, 7, 8 and 20 cities x 3 and 150 quests at 360x414, 390x440 and 788x720:
+ * 1. 0, 1, 7, 8 and 20 cities x 3 and 150 quests at 360x414, 390x440, 788x720 and 1440x900:
  *    every city in sight, zero card overlaps, none under controls, no cut names, full name present,
  *    rendered text >= 12px on screen, every button >= 44x44, zero horizontal scroll.
  * 2. Touch (1-finger pan without opening, tap opens exact city, 2-finger pinch zoom, Whole world),
@@ -42,7 +42,7 @@ import { atlasModel } from ${JSON.stringify(join(repo, "src/web/atlas/model.ts")
 import { madeUpWorld } from ${JSON.stringify(join(repo, "deploy/made-up-worlds.ts"))}
 import { NOW } from ${JSON.stringify(join(repo, "deploy/made-up.ts"))}
 
-type Scenario = { cities: number; quests: number; w: number; h: number; seq: number }
+type Scenario = { cities: number; quests: number; w: number; h: number; seq: number; name?: string }
 
 declare global {
   interface Window {
@@ -50,6 +50,7 @@ declare global {
     __clearLog: () => void
     __addQuests: (count: number) => void
     __setScenario: (s: Scenario) => void
+    __rename: (name: string) => void
     __renderedSeq: number
     __worldMeta: {
       cities: Array<{ id: string; name: string }>
@@ -67,8 +68,12 @@ function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const base = useMemo(
-    () => madeUpWorld({ cities: scenario.cities, quests: scenario.quests }),
-    [scenario.cities, scenario.quests],
+    () => {
+      const data = madeUpWorld({ cities: scenario.cities, quests: scenario.quests })
+      if (scenario.name) data.project.name = scenario.name
+      return data
+    },
+    [scenario.cities, scenario.quests, scenario.name],
   )
   const mapProject = useMemo(
     () => ({ ...base.project, id: base.project.id + "-s" + scenario.seq }),
@@ -100,6 +105,7 @@ function App() {
   )
 
   useEffect(() => {
+    window.__rename = name => setScenario(prev => ({ ...prev, name }))
     window.__setScenario = (next: Scenario) => {
       window.__selectLog = []
       setSelectedId(null)
@@ -392,6 +398,7 @@ try {
     { w: 360, h: 414, mobile: true, dpr: 2 },
     { w: 390, h: 440, mobile: true, dpr: 2 },
     { w: 788, h: 720, mobile: false, dpr: 1 },
+    { w: 1440, h: 900, mobile: false, dpr: 1 },
   ]
 
   const fitExpression = `(${atlasFit.toString()})()`
@@ -400,16 +407,23 @@ try {
     need(!issues.length, issues.map(issue => `${label}: ${issue}`).join("\n"))
   }
 
-  const checkFullCitadel = async (label: string) => {
+  const checkFullCitadel = async (label: string, name: string) => {
     const rendered = await evalJs<Record<string, string>>(`(() => {
       const card = document.querySelector("button.atlas-citadel")
       const visible = el => el?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? el.innerText.trim() : ""
-      const values = { caption: visible(card.querySelector(".atlas-citadel-caption")) }
+      const values = {
+        name: visible(card.querySelector(".atlas-citadel-name")),
+        aria: card.getAttribute("aria-label"),
+        caption: visible(card.querySelector(".atlas-citadel-caption")),
+      }
       for (const el of card.querySelectorAll(".atlas-num[data-kind]")) {
         values[el.dataset.kind] = visible(el)
       }
       return values
     })()`)
+    const heading = `${name} Citadel`
+    need(rendered.name?.replace(/\s+/g, "") === heading.replace(/ /g, "") && rendered.aria?.startsWith(heading + "."),
+      `${label}: expected visible and accessible "${heading}", got ${JSON.stringify(rendered)}`)
     const expected = {
       needs: ["2", "2 need you"],
       running: ["10", "10 running"],
@@ -447,12 +461,24 @@ try {
 
   for (const vp of viewports) {
     for (const cCount of cityCounts) {
-      for (const qCount of questCounts) {
-        await openWorld({ cities: cCount, quests: qCount, ...vp })
-        const label = `${cCount}c/${qCount}q @ ${vp.w}x${vp.h}`
+      const cases = questCounts.map(quests => ({ quests, rename: "" }))
+      if (cCount === 7) {
+        for (const rename of ["Ichor", "North Atlantic Observatory and Coastal Research Station"]) {
+          cases.push({ quests: 150, rename })
+        }
+      }
+      for (const { quests: qCount, rename } of cases) {
+        if (rename) {
+          // Keep the same map mounted so only the workspace name invalidates the layout.
+          await evalJs(`window.__rename(${JSON.stringify(rename)})`)
+          await waitFrames()
+        } else {
+          await openWorld({ cities: cCount, quests: qCount, ...vp })
+        }
+        const label = `${rename || "Lantern"} ${cCount}c/${qCount}q @ ${vp.w}x${vp.h}`
 
         const fullCitadel = cCount === 7 && qCount === 150
-        if (fullCitadel) await checkFullCitadel(label)
+        if (fullCitadel) await checkFullCitadel(label, rename || "Lantern")
         await requireFit(label)
 
         const audit = await evalJs<{
@@ -661,7 +687,7 @@ try {
     }
   }
 
-  need(layoutChecks >= 30 && spillChecks === viewports.length,
+  need(layoutChecks === 12 * viewports.length && spillChecks === 3 * viewports.length,
     `Incomplete atlas matrix: ${layoutChecks} layouts, ${spillChecks} caption spill checks`)
 
   // -------------------------------------------------------------------------

@@ -238,8 +238,8 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
-    // A rented machine has the same model under another name. The run keeps the name that everybody knows.
-    const there = s.rented ? onRented(x.model) ?? x.model : x.model
+    // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
+    const there = s.rented || s.proxied ? onRented(x.model) ?? x.model : x.model
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
