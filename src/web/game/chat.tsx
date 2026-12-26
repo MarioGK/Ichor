@@ -99,6 +99,7 @@ import {
   TipAnnouncer,
   useClock,
   useKeys,
+  useSlowClock,
   type Eta,
   type GodGlance,
   type QuestGlance,
@@ -839,6 +840,7 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
@@ -878,11 +880,11 @@ export const GodHead = memo(function GodHead({
         u = usual(quests, tasks, q.project, { live: !!p?.live })
         byProj.set(q.project, u)
       }
-      const est = eta(q, tasks, u, { now: overrideNow, live: !!p?.live, guest, archived })
+      const est = eta(q, tasks, u, { now: etaNow, live: !!p?.live, guest, archived })
       if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
     }
     return best
-  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, overrideNow])
+  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, etaNow])
 
   const runningCount = scope.running
   const waitingCount = scope.waiting
@@ -1798,7 +1800,7 @@ export const QuestLineView = memo(function QuestLineView({
   now: overrideNow,
   linkOf,
 }: QuestLineProps) {
-  const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
+  const now = useSlowClock(overrideNow ?? (over(q) ? (q.ended ?? q.at) : undefined))
   const foldId = useId()
   const canAct = owner && !locked
 
