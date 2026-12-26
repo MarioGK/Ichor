@@ -70,7 +70,7 @@ await scenario("DeepSeek routing waits for listed capacity and sends a spelling 
   c.agent(byRole({ builder: write, judge: passed }))
   const q = c.post(p, wish)
   const waiting = await c.waitFor(q.id, x => {
-    need(!c.turns.length && !delivered(x), "The builder started without listed DeepSeek capacity")
+    need(!c.turns.length, `Expected a DeepSeek capacity wait, but started ${c.turns[0]?.model} before any server listed DeepSeek.`)
     return !!x.why && /deepseek/i.test(x.why)
   })
   need(!c.turns.length && c.tasks(q.id)[0]?.tries === 0, JSON.stringify(waiting))
@@ -149,20 +149,21 @@ await scenario("DeepSeek routing parks on 429 and resumes without an expensive r
 
 // Throwing inside the simulated Angel makes the engine retry the launch.
 function fullReview(c: ScenarioContext, seen: string[]) {
-  let quickLook = false
+  let quick = false
   return {
     judge(t: Turn) {
       seen.push(t.model)
       if (t.message.includes("quick look")) {
-        quickLook = true
+        quick = true
         return { status: "running" as const, text: "" }
       }
       return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
     },
-    async wait(id: string, file: string) {
-      const done = await c.waitFor(id, x => quickLook || delivered(x))
-      need(!quickLook, `The Angel must give the full review for ${file}.`)
-      return done
+    wait(id: string, file: string) {
+      return c.waitFor(id, q => {
+        need(!quick, `The Angel must give the full review for ${file}.`)
+        return delivered(q)
+      })
     },
   }
 }
