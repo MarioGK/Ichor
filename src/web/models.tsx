@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type ModelSound, type ServerCatalog } from "../model-list.ts"
-import { historyLine, MIN_TASKS, modelHistory, type ModelStats } from "../model-history.ts"
+import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Settings, Tier } from "../types.ts"
 import { holds, order, useAllTasks, useLive } from "./live.ts"
@@ -470,6 +470,7 @@ export type ModelPickProps = {
   className?: string
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
+  report?: ModelReport
   now?: number
   /** Optional open state override for static rendering tests. */
   defaultOpen?: boolean
@@ -542,6 +543,7 @@ export function ModelPick({
   className,
   catalog,
   history: historyOverride,
+  report,
   now,
   defaultOpen,
 }: ModelPickProps) {
@@ -607,9 +609,12 @@ export function ModelPick({
   const currentLimitText = limitNotice(currentLimit, now)
 
   // Only an open list shows it, and reading all quests for each closed field makes a page with ten of them slow.
+  const recent = useMemo(() => historyOverride ? undefined : report ??
+    (open && project ? recentModelHistory(live.quest, allTasks, project) : undefined),
+    [historyOverride, report, open, live.quest, allTasks, project])
   const stats = useMemo(
-    () => historyOverride ?? (open ? modelHistory(live.quest, allTasks, project) : {}),
-    [historyOverride, open, live.quest, allTasks, project],
+    () => historyOverride ?? (open && !recent ? modelHistory(live.quest, allTasks, project) : {}),
+    [historyOverride, recent, open, live.quest, allTasks, project],
   )
 
   const trimmedQuery = query.trim()
@@ -1302,12 +1307,14 @@ export function ModelPick({
                   </div>
                   {histOpen && <div className="mp-hist-box" role="region" aria-label={`Details for ${m.name}`}>
                     {gf && <p className="mp-hist-good">{gf}</p>}
+                    {recent ? <RecentDetails report={recent} model={m.key} /> : <>
                     {hl && <p className="mp-hist-line">{hl}</p>}
                     {st && st.enough ? <dl className="mp-hist-grid">
                       <div><dt>Tasks</dt><dd>{st.tasks}</dd></div>
                       <div><dt>Passed at the first try</dt><dd>{st.firstTry} of {st.tasks}</dd></div>
                       <div><dt>Typical time</dt><dd>{formatDuration(st.medianMinutes)}</dd></div>
                     </dl> : <p className="dim">Not enough tasks yet.{st && st.tasks > 0 ? ` (${st.tasks} of ${MIN_TASKS} finished tasks so far.)` : ""}</p>}
+                    </>}
                     {can && srvText && <p className="mp-srv">{srvText}</p>}
                     {m.sound && <div className="mp-sound-row">
                       <p className="mp-sound-line">{formatModelSoundLine(m.sound)}</p>
@@ -1444,5 +1451,21 @@ export function ModelPick({
       <Icon name="down" size={small ? 14 : 15} />
     </button>
     {overlay && (typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay)}
+  </>
+}
+
+function RecentDetails({ report, model }: { report: ModelReport; model: string }) {
+  const row = report.rows.find(r => r.model === model)
+  return <>
+    <p className="dim">{report.questCount} recent delivered quests (up to 50)</p>
+    {row && row.started >= MIN_TASKS
+      ? <p className="mp-hist-line">In this workspace {row.firstTry} of {row.started} tasks passed at the first try when this model started them.</p>
+      : <p className="dim">Not enough tasks yet. ({row?.started ?? 0} of {MIN_TASKS} starts.)</p>}
+    {row && <dl className="mp-hist-grid mp-recent">
+      <div><dt>Tasks started</dt><dd>{row.started}</dd></div>
+      <div><dt>Passed at the first try</dt><dd>{row.firstTry} of {row.started}</dd></div>
+      <div><dt>Average per timed attempt</dt><dd>{row.timedAttempts
+        ? formatDuration(row.measuredMs / row.timedAttempts / 60_000) : "Unavailable"}</dd></div>
+    </dl>}
   </>
 }
