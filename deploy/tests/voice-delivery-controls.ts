@@ -10,7 +10,6 @@ import { find } from "../../src/web/settings/find.ts"
 import { Space } from "../../src/web/settings/row.tsx"
 import type { Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
-import { voiceRouteOptions, VoiceDeliverySettings } from "../../src/web/voice-delivery-settings.tsx"
 import { withPage } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, size } from "../settings-shots.ts"
@@ -78,7 +77,9 @@ function testSearchAndItemMetadata() {
   }
 }
 
-function testRouteDeduplicationAndProviders() {
+type VoiceControls = typeof import("../../src/web/voice-delivery-settings.tsx")
+
+function testRouteDeduplicationAndProviders({ voiceRouteOptions }: VoiceControls) {
   const p = baseProject({
     voiceDelivery: {
       [retiredKey]: "transcript",
@@ -108,7 +109,7 @@ function testRouteDeduplicationAndProviders() {
   assert.equal(reserved.mode, "audio")
 }
 
-function testStaticRenderNoDirectAudioChoice() {
+function testStaticRenderNoDirectAudioChoice({ VoiceDeliverySettings }: VoiceControls) {
   const p = baseProject({
     voiceDelivery: {
       [opusKey]: "transcript",
@@ -298,9 +299,11 @@ export async function testVoiceDeliveryInteractions() {
 }
 
 if (import.meta.main) {
+  // The original Models page must fail the setting assertion before loading the new component.
   testSearchAndItemMetadata()
-  testRouteDeduplicationAndProviders()
-  testStaticRenderNoDirectAudioChoice()
+  const controls = await import("../../src/web/voice-delivery-settings.tsx")
+  testRouteDeduplicationAndProviders(controls)
+  testStaticRenderNoDirectAudioChoice(controls)
   console.log("Voice delivery search, model routes and rendered controls passed.")
   process.exit(0)
 }
