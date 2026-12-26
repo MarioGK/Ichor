@@ -43,6 +43,18 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
   border-bottom: 1px solid var(--seam);
 }
 
+.atlas-head .who { position: relative; min-height: 44px; }
+.atlas-head .who small { color: var(--silver); }
+.atlas-progress {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.atlas-progress:focus-visible { outline: 2px solid var(--silver); outline-offset: -2px; }
+.atlas-who-line h1 { overflow: hidden; text-overflow: ellipsis; }
 .atlas-who-line {
   display: flex;
   align-items: center;

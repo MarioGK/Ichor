@@ -29,7 +29,6 @@ import { working, startTask } from "./engine/working.ts"
 import { landWaits, testTick } from "./engine/together.ts"
 import { judging } from "./engine/judging.ts"
 import { undoTick } from "./engine/undo.ts"
-import { leftTick } from "./engine/cut.ts"
 import { afterTick, landTick, finish, readQuestNotice } from "./engine/land.ts"
 import { keepHour, governScope } from "./engine/hour.ts"
 import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
@@ -222,7 +221,6 @@ export function tick() {
   for (const p of open) landTick(p)
   for (const p of open) testTick(p)
   for (const p of open) {
-    leftTick(p)
     afterTick(p)
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})
     else if (p.live && !p.tried && !liveTries.size && (all("quest") as Kept[]).some(q => q.project === p.id && (q.state === "working" || q.state === "judging"))) once(`look ${p.id}`, () => baseline(p), () => {})

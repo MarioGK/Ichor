@@ -14,7 +14,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--ground);
+  background: radial-gradient(ellipse at center, #1a2435, #090d15 72%, #06080d);
 }
 
 .atlas-stage {
@@ -88,10 +88,12 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  border-radius: 3px;
+  border-radius: 6px;
   border-style: solid;
-  border-color: var(--seam-2);
-  background: var(--plate);
+  --stone: #414d60;
+  border-color: var(--stone);
+  background: radial-gradient(ellipse at 50% 0%, #253147, #0d111a 76%);
+  box-shadow: 0 4px 10px #0006, inset 0 1px #ffffff12;
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
@@ -110,8 +112,8 @@
 
 .atlas-city[data-tone="run"],
 .atlas-citadel[data-tone="run"] {
-  border-color: var(--blood-border);
-  background: color-mix(in srgb, var(--blood) 7%, var(--plate));
+  --stone: #753043;
+  border-top-color: var(--bright);
 }
 
 .atlas-city[data-tone="run"]:hover,
@@ -121,8 +123,8 @@
 
 .atlas-city[data-tone="you"],
 .atlas-citadel[data-tone="you"] {
-  border-color: var(--ask);
-  background: color-mix(in srgb, var(--ask) 12%, var(--plate));
+  --stone: #78613c;
+  border-top-color: var(--ask);
 }
 
 .atlas-city[data-selected],
@@ -209,9 +211,13 @@
   color: var(--text);
 }
 
-.atlas-city[data-tone="you"] .atlas-city-name {
-  color: var(--ask);
+.atlas-city[data-stacked] .atlas-city-frame,
+.atlas-citadel[data-stacked] .atlas-citadel-frame {
+  transform-origin: bottom;
+  transform: scale(1.06);
 }
+.atlas-citadel { background: radial-gradient(ellipse at top, #453647, #171925 63%); }
+.atlas-city-body, .atlas-citadel-body { text-shadow: 0 1px 3px #000; }
 
 .atlas-city-line,
 .atlas-citadel-line,

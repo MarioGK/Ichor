@@ -10,6 +10,8 @@ import { inferCause } from "./history.ts"
 import { alike } from "./leaders.ts"
 import { allow, allowedFor } from "./models.ts"
 import { act, clean, post, reopenQuest, resetTaskForRetry, tasksOf, type Kept, type KeptTask } from "./quests.ts"
+import { reconnect } from "./recovery.ts"
+import { hasLiveAgent } from "./engine/kept.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
 import { endedStepKey, endedTwice, heldStep, limitWords, quietFor, readLife, slowSteps, slowTiming, usualOf, type EndedStep, type Life, type SlowKind, type UsualSample } from "./slow.ts"
@@ -711,6 +713,11 @@ export function stuckTick(q: Quest) {
     const note = get("message", id)
     if (!note) {
       const cause = inferStuckCause(cur)
+      const retry = cause === "error" && reconnect(cur, help)
+      if (retry && !hasLiveAgent(cur, tasksOf(cur))) {
+        save("quest", { ...cur, help: retry })
+        return
+      }
       save("message", {
         id,
         project: cur.project,

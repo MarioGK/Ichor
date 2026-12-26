@@ -1,4 +1,5 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
+import { FLASH_ANGEL } from "./model-sets.ts"
 import { modelList } from "./catalog.ts"
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
@@ -122,7 +123,7 @@ export function godModelLine(model: string): string {
 
 /** The model of the tier, then what else is allowed for it. */
 export const allowedFor = (p: Project, tier: Tier): string[] =>
-  [...new Set([p.models[tier], ...(p.allowed?.[tier] ?? [])].filter((m): m is string => !!m))]
+  tier === "judge" && p.models.judge === FLASH_ANGEL ? [FLASH_ANGEL] : [...new Set([p.models[tier], ...(p.allowed?.[tier] ?? [])].filter((m): m is string => !!m))]
 
 /** The allowed model that is meant by what a Leader wrote, else undefined. */
 export function allow(p: Project, tier: Tier, name: unknown): string | undefined {
@@ -142,6 +143,13 @@ const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
+  // A plan and a quest override may predate the owner's change. Never borrow another
+  // role's model, even with automatic fallback, while the workspace pins Flash.
+  if (tier === "judge" && p.models.judge === FLASH_ANGEL) {
+    return limitUntil(FLASH_ANGEL, now)
+      ? { wait: "The Angel is waiting for DeepSeek Flash to be available again.", cause: "limit", owner: false }
+      : { model: FLASH_ANGEL }
+  }
   const list = allowedFor(p, tier)
   const first = list[0]
   const own = x.own?.[tier]?.trim() || undefined

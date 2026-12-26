@@ -7,6 +7,7 @@ import { nextHour } from "../clock.ts"
 import { wish } from "../god.ts"
 import { heroFor } from "../leaders.ts"
 import { isActiveState } from "../line.ts"
+import { FLASH_ANGEL } from "../model-sets.ts"
 import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
 import { apart, joinInto } from "../same.ts"
@@ -443,6 +444,8 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
   if (!q || !p) throw new Error("There is no such quest.")
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (q.state === "delivered" || q.state === "stopped") throw new Error("This quest is already finished.")
+  if (tier === "judge" && p.models.judge === FLASH_ANGEL && chosen && chosen !== FLASH_ANGEL)
+    throw new Error("This workspace uses only DeepSeek Flash for the Angel.")
   const own = { ...q.own }
   if (chosen === null) delete own[tier]
   else own[tier] = chosen

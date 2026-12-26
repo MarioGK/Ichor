@@ -16,8 +16,7 @@ import {
 import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Button } from "../game/kit.tsx"
-import { cityBuilding, cityGlow } from "../game/sigil/city.ts"
-import { mapGround } from "../game/sigil/world.ts"
+import { contours, stronghold } from "../game/sigil/stronghold.ts"
 import { useCamera } from "./camera.ts"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
@@ -47,7 +46,7 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
   roads: WorldLayout["roads"]
 }) {
   const patId = useId().replace(/[^a-z0-9]/gi, "")
-  const gridUrl = useMemo(() => svgUrl(mapGround("grid", { tone: "dark", size: 240 })), [])
+  const gridUrl = useMemo(() => svgUrl(contours()), [])
   const orderedRoads = useMemo(
     () => [...roads].sort((a, b) => ROAD_ORDER[a.tone] - ROAD_ORDER[b.tone]),
     [roads],
@@ -97,11 +96,11 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(cityBuilding(city.slot, city.stage, city.tone, { tone: "dark" })),
+    () => svgUrl(stronghold(city.slot, city.stage, city.tone)),
     [city.slot, city.stage, city.tone],
   )
   const glowSrc = useMemo(
-    () => (city.tone === "run" ? svgUrl(cityGlow(city.slot, city.stage, city.tone, { tone: "dark" })) : undefined),
+    () => (city.tone === "run" ? svgUrl(stronghold(city.slot, city.stage, city.tone, true)) : undefined),
     [city.slot, city.stage, city.tone],
   )
 
@@ -116,6 +115,7 @@ const CityCard = memo(function CityCard({
         data-place={city.id}
         data-tone={city.tone}
         data-stage={city.stage}
+        data-stacked={art.y < item.body.y && art.y + art.h <= item.body.y || undefined}
         data-selected={selected || undefined}
         data-holds={city.holds.join(" ")}
         aria-label={ariaLabel}

@@ -1,4 +1,5 @@
 /** Model selectors for the God's chat head, quest page overrides, and limit choices. */
+import { FLASH_ANGEL } from "../model-sets.ts"
 import { useMemo } from "react"
 import { label, modelName, splitModel } from "../model-words.ts"
 import { can, isOwner } from "../rights.ts"
@@ -141,7 +142,8 @@ function QuestModelsInner({
   const showLeader = !q.plan || q.state === "posted" || q.state === "planning"
   const tiers = q.small ? SMALL_QUEST_TIERS
     : showLeader ? QUEST_TIERS : QUEST_TIERS.filter(([t]) => t !== "leader")
-  const ownCount = tiers.filter(([t]) => !!q.own?.[t]).length
+  const pinned = project?.models?.judge === FLASH_ANGEL
+  const ownCount = tiers.filter(([t]) => !(pinned && t === "judge") && !!q.own?.[t]).length
 
   const send = (tier: Exclude<Tier, "god">, value: string | null) => {
     if (onSetModel) onSetModel(tier, value)
@@ -158,6 +160,9 @@ function QuestModelsInner({
       <p className="mp-qm-note">Changes hold from the next agent on. Running ones go on as they started.</p>
       <div className="mp-qm-list">
         {tiers.map(([tier, name]) => {
+          if (tier === "judge" && pinned) return <div key={tier} className="mp-qm-row" data-tier={tier}>
+            <b>{name}</b><span>DeepSeek V4.1 Flash · OpenCode Go via CLI Proxy</span>
+          </div>
           const own = q.own?.[tier]
           const ws = project?.models?.[tier] ?? ""
           const current = own ?? ws

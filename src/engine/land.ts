@@ -52,7 +52,7 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
   const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
   closeQuestions(done, "The quest is delivered.")
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
-  // What the Angel found and what stops nobody stands on its page and is collected with that of other quests, see leftTick().
+  // Optional findings stay on the quest until the owner chooses to start a follow-up.
   about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
   // Another God asked for it: its chat hears it too, without the picture.
   const asker = done.by ? get("project", done.by) : undefined

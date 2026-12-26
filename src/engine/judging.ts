@@ -2,6 +2,7 @@
 import { HOUR, replacedWhy } from "../clock.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
+import { formatProofsList } from "../proof-evidence.ts"
 import { limitHit } from "../models.ts"
 import { angelRoom, pictures } from "../proof.ts"
 import * as prompts from "../prompts.ts"
@@ -163,7 +164,13 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       if (!proven) return
       cur = proven
     }
-    const proofsText = await formatProofs(cur.proofs, 600)
+    // A passing command already has a sanitized tail. Keep proof IDs, commands and
+    // exits, with full dual-log excerpts for comparisons and failures.
+    const proofsText = (await Promise.all((cur.proofs ?? []).map(pr =>
+      pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
+        ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
+        : formatProofs([pr], 600)
+    ))).join("\n")
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1

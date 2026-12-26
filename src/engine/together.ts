@@ -1,5 +1,6 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
+import { ichorRepo, repoKey } from "../suggest.ts"
 import { isLeftover } from "../leftovers.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
@@ -121,7 +122,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const { plans, wants, bases, first, news } = planProveAll(quests, {
     main: j.main, starts: j.starts, older: j.older, landing,
     merged: merged ? {
-      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript),
+      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, repoKey(p.url) === repoKey(ichorRepo())),
       key: what => checkKey(what, j),
       covered: coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
     } : undefined,

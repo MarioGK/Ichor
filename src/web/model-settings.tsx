@@ -1,7 +1,7 @@
 /** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
 import { useMemo, useState } from "react"
 import { recentModelHistory, type ModelStats } from "../model-history.ts"
-import { changes, sets, type SetId } from "../model-sets.ts"
+import { changes, FLASH_ANGEL, sets, type SetId } from "../model-sets.ts"
 import { isThere, label, splitModel } from "../model-words.ts"
 import type { Project, Tier } from "../types.ts"
 import { isOwner } from "../rights.ts"
@@ -14,11 +14,11 @@ import { TeachLink } from "./teach/link.tsx"
 import { Icon, useNow } from "./ui.tsx"
 
 export const MODEL_ITEMS = items({
-  sets: { name: "Ready sets", what: "Fills all five roles at once. You see what changes before it does.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. You can change each role afterwards.", words: "preset balanced best saving quick" },
+  sets: { name: "Ready sets", what: "Fills all five roles at once. You see what changes before it does.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. The Angel stays on DeepSeek Flash.", words: "preset balanced best saving quick" },
   god: { name: "The God", what: "Listens to you and makes quests of your wishes.", help: "Understanding you matters more here than speed.", words: "model ai claude gpt" },
   leader: { name: "The Leader", what: "Plans a quest and leads its party.", help: "A good plan saves many tries, so take a strong one.", words: "model ai plan" },
   party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker" },
-  judge: { name: "The Angel", what: "Tries to break what was built, before it goes live.", help: "Another maker than that of the party sees other faults.", words: "model ai check test" },
+  judge: { name: "The Angel", what: "Verifies the requested work before it goes live.", help: "DeepSeek Flash through CLI Proxy waits at its limit and never switches models.", words: "model ai check test" },
   helper: { name: "The helpers", what: "Do small jobs on the side.", help: "A quick and cheap one is enough.", words: "model ai small" },
   fallback: {
     name: "When a model has reached its limit",
@@ -143,6 +143,9 @@ export function ModelSettings({
   }
 
   const tierRow = ([tier, name]: readonly [Tier, string]) => {
+      if (tier === "judge" && p.models.judge === FLASH_ANGEL) return <div key={tier} className="ms-tier">
+        <Own s={MODEL_ITEMS.judge}><strong>DeepSeek V4.1 Flash</strong><small>OpenCode Go via CLI Proxy</small></Own>
+      </div>
       const allowed = p.allowed?.[tier] ?? []
       return <div key={tier} className="ms-tier">
         <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}

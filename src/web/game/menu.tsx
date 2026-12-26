@@ -6,7 +6,7 @@
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota, Settings.
- * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
+ * - Phone bottom bar: Gods, Map, God, Quests and the owner Inbox.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useEffect, useMemo, useState } from "react"
@@ -144,6 +144,11 @@ export function Menu({
       </header>
 
       <SearchTrigger />
+      {owner && <button type="button" className="mn-foot-btn" aria-current={route.at === "inbox" ? "page" : undefined}
+        onClick={() => nav("inbox")}>
+        <ArtIcon name="inbox" size={18} tone={tone} /> Inbox
+        {totalAsks > 0 && <span className="mn-badge" data-tone="you">{totalAsks}</span>}
+      </button>}
 
       <div className="mn-scroll" {...listProps}>
         {/* World map button — calm on ground, gold ONLY on waiting count */}
@@ -393,7 +398,7 @@ export function Menu({
 export const Rail = Menu
 
 // ==========================================================================
-// 2. PHONE BOTTOM BAR — Gods, God, Quests (+ Inbox when Quest 17 adds it)
+// 2. PHONE BOTTOM BAR — Gods, Map, God, Quests and Inbox
 // ==========================================================================
 
 export type PhoneBarProps = {
@@ -402,7 +407,7 @@ export type PhoneBarProps = {
   project?: Project
   live?: State
   tasks?: Task[]
-  /** Plugged in by Quest 17 when the Inbox page lands; omitted until then so there are 3 tabs (max 4). */
+  /** Only the owner has a cross-workspace Inbox. */
   onOpenInbox?: () => void
   inboxCount?: number
   inboxActive?: boolean
@@ -451,12 +456,12 @@ export function PhoneBar({
       <button
         type="button"
         className="mn-ptab"
-        aria-current={view === "menu" || view === "page" ? "page" : undefined}
+        aria-current={view === "menu" || (view === "page" && !inboxActive) ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
         <ArtIcon name="citadel" size={18} tone={tone} />
         <span className="mn-ptab-label">Gods</span>
-        {worldBadge > 0 && (
+        {!onOpenInbox && worldBadge > 0 && (
           <span
             className="mn-ptab-badge"
             data-tone="you"
@@ -499,7 +504,7 @@ export function PhoneBar({
       >
         <ArtIcon name="quests" size={18} tone={tone} />
         <span className="mn-ptab-label">Quests</span>
-        {hereAsks > 0 ? (
+        {!onOpenInbox && hereAsks > 0 ? (
           <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(hereAsks)}>{hereAsks}</span>
         ) : hereRunning > 0 ? (
           <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />

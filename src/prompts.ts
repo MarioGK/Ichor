@@ -51,7 +51,7 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
+export const GOD = `God,no code. Wishes only. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -140,6 +140,7 @@ ${part("Notes:", notes.join("\n"))}`
 
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
+Suggest extras without starting them. Use one quest per wish or a campaign for requested parts.
 Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}${x.now ? ` Now: ${x.now}.` : ""}
@@ -398,7 +399,7 @@ ${part("Words:", bullets(ownWordsOf(q)))}${q.part ? part(PART_HEAD, campaignCont
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("Changed since plan:", changed)}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
+${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("Changed since plan:", changed)}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
       : `${ONLY_WRITE}
   Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
@@ -451,7 +452,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
 Task: ${t.title}
 ${t.brief}
 Done means: ${t.done_means}
-${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Questions already answered:", answeredQuestions(q))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
+${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Questions already answered:", answeredQuestions(q))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 ${ONLY_WRITE}
 Smallest change only. If you change a rule or a prompt, measure again what it was measured by: name that command in "proof", and Ichor runs it.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
 Commit and push: git push -u origin HEAD:${x.branch} (no other branch).
@@ -521,20 +522,19 @@ Others have changed ${p.branch} meanwhile. That is joined afterwards, so what is
 ` : ""}${x.passed ? `
 You passed this quest already at commit ${x.passed}. Since then it was only joined with what others brought to ${p.branch}. So this is a short look: read git diff ${x.passed}..HEAD where both sides changed the same files, see that nothing of either side is gone there and that this quest still does its main thing once, and answer. "asked" stays as before (there:true, saw: "as before, the join kept it") for what the join did not touch.
 ` : ""}
-Ichor compiled and tested exactly this version already: never run the whole check or a whole test suite again, and compile only what you need to try it.
-Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
+Verify only the requested changes. Use the diff and supplied proof first. Try the affected path once. No unrelated audit, new scope, fixes or full suites.
+Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs. Cite evidence by ID.
 Pass when there is no "must". The whole check of the repository runs after it is live, so it is not yours.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
 What can only exist once this is live (use by real people, numbers from real days, real chats) is never a "must" and no reason to fail: "there": false with "live": true, or "stops": "live" in "findings", and say in "saw" what to look at then. Try as much of it as you can with made-up data now.
-"findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. It goes live now, and Ichor repairs all "later" ones right after in one small quest. Before you write "must", ask: would the person rather wait another round than have this today? "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
+"findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. Skip unsolicited polish. "was" is 0 when new, else earlier #. Allow files that had to follow the change unless unrelated or a test was loosened.
 "plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
 "built": plain sentence of what is new (<=160 chars). "customers": one plain sentence of what customers will notice (<=160 chars, "Nothing they can see." when so, never "safe"). "look": page/cmd/URL or "".
-Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
-"learned": lasting facts ("memory") / proven workflows ("skills"); mostly empty.
+Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. For visible changes only, when the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 ${ASK_RULE}
 
-${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null,"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
 }
 
 export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string; known?: string }) => {
@@ -548,7 +548,7 @@ export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(q.words))}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
+${part("Words:", bullets(q.words))}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 Look at the repository, make the change, write or adjust one small test that shows it, commit and push: git push -u origin HEAD:${x.branch} (no other branch).
 Only write; somebody waits for this, so be done in two minutes. Start no browser and no app, take no pictures (shots:[]), look for no tools, run no whole check and do not compare old and new: right after you Ichor runs your command on both, and the Angel looks at the page. For this change, choose one command from ${checks}. You may run it once, when it ends within 20 seconds.
 For a completed change, put exactly one short, repeatable command in "proof" that demonstrates this particular change. Replace the example with your actual command, expected exit code and time limit in minutes. Ichor runs it in a fresh checkout with dependencies installed and no running server.

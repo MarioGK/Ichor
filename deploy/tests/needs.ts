@@ -604,6 +604,14 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(openNeeds({ quests: [], messages: [ask, habitLater, personLater], projects, users }).length, 0,
     "person writing later must settle question")
 
+  const another = { ...ask, id: "other-question" }
+  const reply: Message = { ...personLater, re: { message: ask.id, from: "god", text: ask.text } }
+  eq(openNeeds({ quests: [], messages: [ask, another, reply], projects, users }).map(n => n.key).join(), "ask:other-question",
+    "an Inbox answer resolves only the selected God question")
+  const status = { ...personLater, text: "status" }
+  const automatic = { ...ask, id: "status-" + status.id, asks: false, at: status.at + 1 }
+  eq(openNeeds({ quests: [], messages: [ask, status, automatic], projects, users }).length, 1,
+    "a direct status lookup must leave open questions alone")
   // Several people in one chat: what the God asks a member waits for that member and for nobody else.
   const member: Message = { id: "mr-g", project: pLive.id, from: "you", by: guestUser.id, text: "Can you change it?", at: 1000 }
   const askMember: Message = { id: "mr-q1", project: pLive.id, from: "god", asks: true, to: guestUser.id, text: "Which option?", at: 1100 }

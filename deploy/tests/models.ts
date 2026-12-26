@@ -30,7 +30,7 @@ if (!root) {
   process.exit(code)
 }
 
-const { BALANCED } = await import("../../src/model-sets.ts")
+const { BALANCED, FLASH_ANGEL } = await import("../../src/model-sets.ts")
 const { openNeeds } = await import("../../src/needs.ts")
 const { member } = await import("../../src/member.ts")
 
@@ -118,9 +118,13 @@ try {
   // Creating a workspace uses BALANCED defaults and posts no model- notice.
   owner.ws.send(JSON.stringify({ order: "project", name: "Alpha", url: "https://example.com/alpha.git" }))
   const proj = await owner.until("project saved", m => m.kind === "project" && m.doc?.name === "Alpha" && m.doc)
-  need(JSON.stringify(proj.models) === JSON.stringify(BALANCED), `New workspace models must match BALANCED: ${JSON.stringify(proj.models)}`)
+  need(JSON.stringify(proj.models) === JSON.stringify({ ...BALANCED, judge: FLASH_ANGEL }), `New workspace models must use Flash for the Angel: ${JSON.stringify(proj.models)}`)
   await Bun.sleep(50)
   need(!owner.msgs.some(m => m.kind === "message" && m.doc?.id?.startsWith("model-")), "Creating workspace must not post a model- notice.")
+
+  owner.ws.send(JSON.stringify({ order: "project", id: proj.id, models: { judge: BALANCED.judge } }))
+  await owner.until("a stale settings form cannot change the Angel", m => /only DeepSeek Flash/.test(m.wrong))
+  owner.msgs.length = 0
 
   // Saving project without changing god model posts no notice.
   owner.ws.send(JSON.stringify({ order: "project", id: proj.id, name: "Alpha2" }))

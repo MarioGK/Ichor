@@ -301,10 +301,10 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: width < 900 })
       for (const q of [multipart, credential]) {
         const secret = q === credential
-        for (const surface of ["chat", "quest"]) {
+        for (const surface of ["inbox", "chat", "quest"]) {
           const label = `q14-44-${surface}-${secret ? "settings" : "multipart"}-${width}`
           const route = surface === "chat" ? "chat" : "quest/" + q.id
-          await nav(`${baseUrl}/#w/${project.id}/${route}`)
+          await nav(surface === "inbox" ? `${baseUrl}/#inbox` : `${baseUrl}/#w/${project.id}/${route}`)
           const selector = `[data-question="${q.questions![0]!.id}"]`
           await waitFor(`document.querySelector('${selector} .gask-quest')`, label)
           await cdp.eval(`document.querySelector('${selector}').scrollIntoView({ block: "center" })`)
@@ -452,6 +452,17 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     await checkLayout("chat-answered-360-dark")
     const chat360Answered = join(tmp, "chat-360-answered.png")
     if (writeShots) await cdp.shot(chat360Answered)
+
+    await nav(`${baseUrl}/#inbox`)
+    await waitFor(`document.querySelector('.ginbox ${card} .gask-part-input')`, "multipart in Inbox")
+    await cdp.eval(`${field(".gask-part-input")}.focus()`)
+    await cdp.send("Input.insertText", { text: "Inbox title" })
+    await cdp.eval(`document.querySelector('${card} .gask-choice[aria-pressed="false"]')?.click()`)
+    await cdp.eval(`[...document.querySelectorAll('${card} button')].find(el => el.innerText === "Send")?.click()`)
+    await waitFor(`!document.querySelector('.ginbox ${card}')`, "answered item leaves Inbox")
+    await nav(draftRoute)
+    await waitFor(`document.querySelector('${card}[data-state="answered"]')?.innerText.includes("Inbox title")`, "Inbox answer on quest")
+    console.log("Inbox reply reached the quest and cleared the open question.")
 
     if (writeShots) {
       const compose = async (outFile: string, title: string, panels: { label: string; file: string; w: number; h: number }[], cols: number) => {

@@ -12,6 +12,7 @@ import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { onlyOf, ownerOnlyMessage } from "./member.ts"
+import { directStatus } from "./direct-status.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -399,7 +400,8 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   const text = hidden
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
-  return save("message", { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note)
+  const note = { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  return directStatus(p, note) ?? save("message", note)
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -659,6 +661,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
   const from = freshAt(p), shared = isShared(p)
   const list = all("message")
     .filter(m => !m.wake && !m.todos && m.project === p.id && m.at >= from && !notes.some(n => n.id === m.id)
+      && !m.id.startsWith("status-") && !(m.from === "you" && get("message", "status-" + m.id)?.from === "god")
       && (m.note !== "open" || (shared && guest(m) !== theirs))
       && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
@@ -688,6 +691,7 @@ function readHasCutSkill(targets: readonly string[], contents: string): boolean 
 }
 
 export type TurnCarry = {
+  toolAsks?: number
   done?: string
   refused?: { path: string; error: string }[]
   readContents?: string
@@ -704,6 +708,7 @@ export type TurnCarry = {
 function formatTurnCarry(carry: TurnCarry | undefined): string {
   if (!carry) return ""
   const parts: string[] = []
+  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
   if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
   if (carry.refused?.length) {
     parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
@@ -1091,6 +1096,7 @@ async function buildCarry(
     const fixableSave = !carriedTurn.saveStopped && carriedTurn.follow?.kind === "save-refused" && carriedTurn.follow.fixable
     return {
       ...(doneText && { done: doneText }),
+      ...(carriedTurn.toolAsks && { toolAsks: carriedTurn.toolAsks }),
       ...(refusedList.length && { refused: refusedList }),
       ...(readContents !== undefined && { readContents, readLast: readFollow?.last }),
       ...(cutForm && { cutForm: true }),
@@ -2151,18 +2157,34 @@ function applyStep(
     leader?: string
   }
   const parsedQuests: ParsedQuestEntry[] = []
+  const unstarted = new Set<string>()
   for (let i = 0; i < wanted.length; i++) {
     const x = wanted[i]
     const place = i + 1
     const title = clean(x?.title, 120), goal = clean(x?.goal, 6_000)
     let from = [...new Set(list(x?.notes, 100).flatMap(id => noteOf(id) ?? []))]
     // It did not say which notes: then those that it calls a quest and that no other quest has.
+    if (!from.length && list(x?.notes, 100).length) continue
     if (!from.length) from = notes.length === 1 ? notes : said.filter(s => s.kind === "quest" && !claimed.has(s.m.id)).map(s => s.m)
+    const campaignName = clean(x?.campaign, 60).replace(/\s+/g, " ").trim()
+    // An answer, decision or suggestion must not silently turn into background work.
+    // Independent campaign parts share a source. Ordinary quests need their own wish.
+    from = from.filter(m => {
+      const dispositions = said.filter(s => s.m === m)
+      const wishes = dispositions.filter(s => s.kind === "quest").length
+      if (dispositions.length && !wishes) return false
+      const previous = parsedQuests.filter(entry => entry.from.includes(m))
+      if (previous.length < Math.max(1, wishes)) return true
+      if (campaignName && previous.some(entry => entry.campaignName === campaignName)) return true
+      // A separate, explicitly named request can share the same message.
+      if (title.length >= 4 && m.text.toLowerCase().includes(title.toLowerCase())) return true
+      if (title && goal) unstarted.add(hide(title))
+      return false
+    })
     if (!title || !goal || !from.length) continue
     for (const m of from) claimed.add(m.id)
     // Do not create a quest from single-wish notes already settled as steer/dropped (e.g., after fallback or restart).
     if (from.every(m => preClosed.has(m.id) && preClosed.get(m.id)?.kind !== "quest" && !several(m) && !turn.held?.some(h => h.notes.includes(m.id)))) continue
-    const campaignName = clean(x?.campaign, 60).replace(/\s+/g, " ").trim()
     const afterPlaces = [...new Set(
       list(x?.after, 25)
         .map(v => typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN)
@@ -2510,6 +2532,7 @@ function applyStep(
   const newlyRefused: RefusedSave[] = []
   const savedTexts: string[] = []
   let replyText = instead ?? reply
+  if (unstarted.size) replyText += "\nNot started. Optional suggestions: " + [...unstarted].join(", ")
   if (hasSave) {
     if (forbiddenWhy) {
       newlyRefused.push({ path: "", error: forbiddenWhy, forbidden: true })

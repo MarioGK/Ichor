@@ -19,6 +19,7 @@ export async function keyboardChecks(
   const { width, height, theme, safeArea } = opts
   const reduced = Math.max(240, height - 300)
   const search = opts.testVisualViewport === true
+  let emulated = false
   const faults: PhoneFault[] = []
   function fault(phase: string, detail: string) {
     faults.push({ engine: page.engine, page: opts.pageName, context: `${opts.context} ${phase}`, kind: "keyboard", detail })
@@ -40,12 +41,13 @@ export async function keyboardChecks(
       await page.eval("document.activeElement?.blur?.()")
     } finally {
       try {
-        if (search) await page.setFakeVisualViewport!(null)
+        if (search || emulated) await page.setFakeVisualViewport?.(null)
+        emulated = false
       } finally {
         await page.setViewport(width, height, theme, safeArea)
       }
     }
-    if (search) {
+    if (search || page.engine === "webkit") {
       await page.waitFor(`innerHeight === ${height}`, "restored layout", 4000)
       // WPE can keep the previous visual size after acknowledging the layout.
       // Force a fresh native resize only when that exact keyboard size persists.
@@ -59,7 +61,7 @@ export async function keyboardChecks(
       }
       // Notify Search even if the native resize event preceded the height change.
       await page.waitFor(`Math.round(visualViewport.height) === ${height}`, "native visual viewport", 4000)
-      await page.setFakeVisualViewport!(null)
+      await page.setFakeVisualViewport?.(null)
     }
     await wait(height, height, search ? "restored Search panel" : "restored viewport")
   }
@@ -94,8 +96,15 @@ export async function keyboardChecks(
 
   for (const field of fields) {
     const restored = await phase(`keyboard ${field.label}`, async () => {
-      if (search) await page.setFakeVisualViewport!(null)
+      if (search) await page.setFakeVisualViewport?.(null)
       await page.setViewport(width, reduced, theme, false)
+      // WPE can report the old visual viewport even after the layout resized.
+      // Simulate the keyboard inset in that case, still checking both dimensions.
+      if (!search && page.engine === "webkit" && page.setFakeVisualViewport &&
+          await page.eval(`innerHeight === ${reduced} && Math.round(visualViewport.height) === ${height}`)) {
+        emulated = true
+        await page.setFakeVisualViewport(reduced)
+      }
       await wait(reduced, reduced, "keyboard height")
       const result = await page.eval<{ faults: string[] }>(script(field.idx, reduced, width))
       for (const detail of result.faults) fault("keyboard", detail)

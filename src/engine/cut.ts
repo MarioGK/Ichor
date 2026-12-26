@@ -6,7 +6,7 @@ import { setField, speak } from "../leaders.ts"
 import { unchangedScope } from "../proof-scope.ts"
 import { all, get, newId, save } from "../store.ts"
 import type { Project, Quest, Run } from "../types.ts"
-import { collect, leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "../leftovers.ts"
+import { leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "../leftovers.ts"
 import { type Kept, clean, list, texts, fresh, sameNums } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
 import { about } from "./say.ts"
@@ -109,12 +109,6 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
 export function makeLeft(p: Project, from: Pick_<Kept>[]) {
   const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero })
   for (const { q, found } of from) { const now = (fresh(q) ?? q) as Kept; save("quest", { ...now, ...takenBy(now, found, made.n) } as Kept) }
-}
-
-/** Every few hours what the Angels left over becomes one quest. */
-export function leftTick(p: Project) {
-  const from = collect((all("quest") as Kept[]).filter(q => q.project === p.id))
-  if (from.length) makeLeft(p, from)
 }
 
 export function readCut(q: Kept, a: Plan): Deferred | undefined {

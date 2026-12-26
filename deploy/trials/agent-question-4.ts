@@ -169,6 +169,7 @@ throw new Error("Quest did not deliver in restart 2: " + JSON.stringify(store.ge
         god: t => {
           if (t.message.includes("Stop now.")) return "Stopped."
           godCalls++
+          if (godCalls > 1) need(t.message.includes("asks:true and answers for the Inbox"), "Redirect tool questions into the owner Inbox")
           if (godCalls <= 2) return { status: "running", pendingRequestCount: 1, pendingQuestionRequestIds: [`god-q-${godCalls}`] }
           const tag = /\[([0-9a-f]{6})\]/.exec(t.message)?.[1] ?? ""
           return json({ reply: "Answered on third try.", asks: false, notes: [{ id: tag, became: "answer" }], quests: [] })

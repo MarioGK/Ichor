@@ -373,7 +373,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
     for (const m of x.messages) {
-      if (!isPerson(m)) continue
+      if (!isPerson(m) || messageById.get("status-" + m.id)?.from === "god") continue
       const ck = m.project
       const list = personByChat.get(ck)
       if (list) list.push(m)
@@ -435,7 +435,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       // What the God asks a member waits for that member. What it asks the owner is answered only by the owner.
       const to = m.to && !isOwnerUser(m.to) ? m.to : undefined
       if (to !== x.member) continue
-      if (chatPeople.some(o => o.at > m.at && (to ? o.by === to : isOwnerUser(o.by)))) continue
+      if (chatPeople.some(o => o.at > m.at && (!o.re?.message || o.re.message === m.id) && (to ? o.by === to : isOwnerUser(o.by)))) continue
 
       const ws = wsName(m.project)
       const parsed = parseBlocks(m.text, { brackets: true })
