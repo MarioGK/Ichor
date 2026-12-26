@@ -166,6 +166,10 @@ export function executeQuestMove(move: Move, quest: QuestGlance, live: State, on
   const q = live.quest.find(x => x.id === quest.id)
   const href = q ? questPath(q) : ""
 
+  if (move.target) {
+    (onOpen ?? go)(needRoutePath(move.target.href))
+    return
+  }
   if (move.id === "open" || move.id === "change") {
     if (href) (onOpen ?? go)(href)
     return

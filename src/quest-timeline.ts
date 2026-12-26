@@ -42,13 +42,17 @@ export function buildTimeline(
     const items: TimelineItem[] = []
     for (let i = 0; i < q.events.length; i++) {
       const e = q.events[i]!
-      if (e.what === "step") continue
       const name = whoName(e.who)
       let text = ""
       let plainWhy: string | undefined
       let why = e.why?.trim() || undefined
       let whyPlain = false
       switch (e.what) {
+        case "step":
+          if (e.step !== "cut" || !why || !/^Deferred (?:to quest \d+|on this quest’s page)\./.test(why)) continue
+          text = "Work deferred"
+          whyPlain = true
+          break
         case "posted": text = "Quest posted"; break
         case "taken": text = name ? `${name} took the quest` : "A Leader took the quest"; break
         case "leader": text = name ? `${name} started planning` : "Leader started planning"; break

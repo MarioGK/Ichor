@@ -10,10 +10,10 @@ import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { label, type Pickable } from "../../src/model-words.ts"
-import type { Project, RuleMark, Stands, Task, TeachPart, TeachTry as TeachTryDoc } from "../../src/types.ts"
+import type { Project, RuleMark, Stands, TeachPart, TeachTry as TeachTryDoc } from "../../src/types.ts"
 import { TeachLink } from "../../src/web/teach/link.tsx"
 import { SAMPLE_WISHES, TeachTry, TryView } from "../../src/web/teach/try.tsx"
-import { ruleWords, TaskRule } from "../../src/web/teach/why.tsx"
+import { ruleWords, TaskRule, type TaskRuleProps } from "../../src/web/teach/why.tsx"
 
 const REPO = resolve(import.meta.dir, "../..")
 
@@ -86,6 +86,13 @@ const nameOf = (model: string) => label(model, CATALOG)
     need(!LIGHT.test(src), `${rel} must stay dark-only`)
   }
   const css = readFileSync(join(REPO, "src/web/teach/try.css"), "utf8")
+  const sentence = css.match(/\.teach-why\s*\{([^}]*)\}/)?.[1] ?? ""
+  need(sentence.includes("overflow-wrap: anywhere") && sentence.includes("line-height: 1.42"), "Task reasons must wrap at normal line spacing")
+  const links = [...css.matchAll(/\.teach-why-change\s*\{([^}]*)\}/g)]
+  const link = links[0]?.[1] ?? ""
+  need(links.length === 1 && link.includes("display: flex") && link.includes("min-height: 44px"),
+    "Change must start a separate 44px row without an inline phone override")
+  need(link.includes("max-width: 100%") && !link.includes("nowrap"), "Change must fit the task width")
   need(css.includes(".teach-link") && css.includes("min-height: 44px"), "try.css must give .teach-link >= 44px height")
   need(css.includes(".teach-try-input") && css.includes("font-size: 16px"), "try.css must keep input >= 16px for iOS")
 }
@@ -96,10 +103,10 @@ const nameOf = (model: string) => label(model, CATALOG)
   need(ruleWords({}, nameOf) === "", "No rule, no stands, no model must return empty string")
   need(ruleWords({ model: "   " }, nameOf) === "", "Blank model with no rule/stands must return empty string")
 
-  // No rule fits, model present
+  // Try it knows that no rule fits
   need(
     ruleWords({ model: "openrouter/deepseek-v3" }, nameOf) === "No rule fits, so the usual model does it.",
-    "Model without rule must say no rule fits",
+    "Try it must explain a model without a matching rule",
   )
 
   // Rule alone
@@ -158,7 +165,7 @@ const nameOf = (model: string) => label(model, CATALOG)
 
 // --- 3. TaskRule SSR: every case + owner vs member + HTML safety ---
 {
-  const baseTask: Pick<Task, "rule" | "stands" | "model" | "run" | "role"> = {
+  const baseTask: TaskRuleProps["t"] = {
     role: "builder",
     model: "codex/gpt-6.3-astra:high",
     rule: { id: "r-ui", name: "Astra", for: "UI pages. Extra text." },
@@ -171,45 +178,53 @@ const nameOf = (model: string) => label(model, CATALOG)
   need(!ownerHtml.includes("Extra text"), `TaskRule must cut at first full stop: ${ownerHtml}`)
   need(ownerHtml.includes('href="#settings/teach"') && ownerHtml.includes(">Change</a>"), `Owner must see Change link: ${ownerHtml}`)
 
-  // Member gets NO Change link
-  const memberHtml = renderToStaticMarkup(createElement(TaskRule, { t: baseTask, owner: false }))
-  need(memberHtml.includes("Your rule: Astra for UI pages"), `Member must still see rule text: ${memberHtml}`)
-  need(!memberHtml.includes("Change") && !memberHtml.includes("#settings/teach"), `Member must not see Change link: ${memberHtml}`)
-
-  // TaskRule uses t.run?.model ?? t.model
-  const standTask: Pick<Task, "rule" | "stands" | "model" | "run" | "role"> = {
-    role: "builder",
-    model: "antigravity/gemini-4-neon:high",
-    run: { server: "gamma", thread: "th-1", link: "", model: "claudeAgent/claude-opus-5-6:high", started: NOW - 10_000 },
-    rule: { id: "r-bench", name: "Gemini Neon", for: "benchmarks" },
-    stands: { for: "Gemini Neon", why: "limit" },
+  const projects: [TaskRuleProps["project"], string][] = [
+    [{ id: "forge" }, "#settings/teach"],
+    [{ id: "forge", teach: [] }, "#w/forge/setup/teach"],
+    [{ id: "city", teach: [{ id: "r-ui", name: "Astra", for: "UI pages", model: baseTask.model, examples: [] }] }, "#w/city/setup/teach"],
+  ]
+  for (const [project, href] of projects) {
+    const html = renderToStaticMarkup(createElement(TaskRule, { t: baseTask, project, owner: true }))
+    need(html.includes(`UI pages</span><a class="teach-why-change" href="${href}">Change</a>`),
+      `Change must follow the complete reason and open ${href}: ${html}`)
+    const member = renderToStaticMarkup(createElement(TaskRule, { t: baseTask, project, owner: false }))
+    need(member.includes("Your rule: Astra for UI pages"), `Member must still see rule text: ${member}`)
+    need(!member.includes("<a ") && !member.includes("Change"), `Member must not see Change: ${member}`)
   }
-  const standHtml = renderToStaticMarkup(createElement(TaskRule, { t: standTask, owner: true }))
-  need(
-    standHtml.includes("Gemini Neon is at its limit, so Claude Opus 5.6, high does it. Your rule: Gemini Neon for benchmarks"),
-    `TaskRule must prefer t.run.model over t.model: ${standHtml}`,
-  )
 
-  // No rule, has model
-  const noRuleHtml = renderToStaticMarkup(createElement(TaskRule, {
-    t: { role: "builder", model: "claudeAgent/claude-opus-5-6:medium" },
-    owner: true,
-  }))
-  need(noRuleHtml.includes("No rule fits, so the usual model does it."), `No-rule task must show fallback text: ${noRuleHtml}`)
+  const run = { server: "gamma", thread: "th-1", link: "", model: "claudeAgent/claude-opus-5-6:high", started: NOW - 10_000 }
+  const model = "antigravity/gemini-4-neon:high"
+  const silent: TaskRuleProps["t"][] = [
+    {},
+    { role: "builder", model },
+    { run },
+    { model, run },
+    { ...baseTask, role: "repair", stands: { for: "Astra", why: "limit" } },
+  ]
+  for (const t of silent) {
+    const html = renderToStaticMarkup(createElement(TaskRule, { t, owner: true }))
+    need(html === "", `No explanation or link without evidence or for repairs: ${JSON.stringify(t)} got ${html}`)
+  }
 
-  // Repair task shows nothing
-  const repairHtml = renderToStaticMarkup(createElement(TaskRule, {
-    t: { ...baseTask, role: "repair" },
-    owner: true,
-  }))
-  need(repairHtml === "", `Repair task must render nothing, got: ${repairHtml}`)
-
-  // Pre-change task (no rule, no stands, no model) shows nothing
-  const oldHtml = renderToStaticMarkup(createElement(TaskRule, { t: { role: "builder" }, owner: true }))
-  need(oldHtml === "", `Old task without rule/stands/model must render nothing, got: ${oldHtml}`)
+  const replacements: [Stands["why"], string][] = [
+    ["limit", "Gemini Neon is at its limit"],
+    ["allow", "Gemini Neon is not allowed yet"],
+    ["server", "No server can run Gemini Neon now"],
+  ]
+  for (const [why, reason] of replacements) {
+    const t = { model, run, stands: { for: "Gemini Neon", why } }
+    const sentence = `${reason}, so Claude Opus 5.6, high does it.`
+    const alone = renderToStaticMarkup(createElement(TaskRule, { t, owner: true }))
+    need(alone.includes(`>${sentence}</span>`) && alone.includes(">Change</a>"),
+      `Replacement alone must explain the run model and offer Change: ${alone}`)
+    const rule = { id: "r-bench", name: "Gemini Neon", for: "benchmarks" }
+    const combined = renderToStaticMarkup(createElement(TaskRule, { t: { ...t, rule }, owner: false }))
+    need(combined.includes(`>${sentence} Your rule: Gemini Neon for benchmarks</span>`) && !combined.includes("<a "),
+      `Member must see both reasons without a link: ${combined}`)
+  }
 
   // HTML signs in TaskRule are escaped safely
-  const xssTask: Pick<Task, "rule" | "stands" | "model" | "run" | "role"> = {
+  const xssTask: TaskRuleProps["t"] = {
     role: "builder",
     model: "claudeAgent/claude-opus-5-6:medium",
     rule: { id: "r-xss", name: "<script>alert(1)</script>", for: "UI & <img src=x onerror=alert(1)>" },
@@ -354,7 +369,7 @@ const nameOf = (model: string) => label(model, CATALOG)
   need(doneHtml.includes("Gemini Neon is at its limit, so Claude Opus 5.6, high does it. Your rule: Gemini Neon for benchmarks"), "Done TryView must show limit fallback")
   need(doneHtml.includes("Claude Sonnet is not allowed yet, so DeepSeek V3 does it. Your rule: Claude Sonnet for media encoding"), "Done TryView must show allow fallback")
   need(doneHtml.includes("No server can run Claude Sonnet now, so DeepSeek V3 does it. Your rule: Claude Sonnet for media encoding"), "Done TryView must show server fallback")
-  need(doneHtml.includes("No rule fits, so the usual model does it."), "Done TryView must show no-rule fallback")
+  need(doneHtml.includes('<p class="teach-try-why">No rule fits, so the usual model does it.</p>'), "Done TryView must show no-rule fallback")
   need(doneHtml.includes("Asked Claude Opus 5.6, high. Nothing was built."), `Done TryView footer wrong: ${doneHtml}`)
 
   // HTML signs in TryView are escaped safely (done + failed)

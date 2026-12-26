@@ -1,0 +1,427 @@
+/** Store regressions for to-do identity, schedules and conflicting edits. */
+import { mkdtempSync, rmSync } from "node:fs"
+
+const failures: string[] = []
+let passed = 0
+
+function check(ok: unknown, what: string): boolean {
+  if (ok) {
+    passed++
+    return true
+  }
+  failures.push(what)
+  return false
+}
+
+function eq<T>(got: T, want: T, what: string): boolean {
+  if (got === want) {
+    passed++
+    return true
+  }
+  failures.push(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
+  return false
+}
+
+function deepEq(got: unknown, want: unknown, what: string): boolean {
+  const gs = JSON.stringify(got)
+  const ws = JSON.stringify(want)
+  if (gs === ws) {
+    passed++
+    return true
+  }
+  failures.push(`${what}:\n  got:  ${gs}\n  want: ${ws}`)
+  return false
+}
+
+function throwsError(fn: () => unknown, what: string): string | undefined {
+  try {
+    fn()
+    failures.push(`${what}: expected error, succeeded`)
+    return undefined
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    check(msg.trim().length > 0, `${what}: error message must be non-empty`)
+    return msg
+  }
+}
+
+function section(name: string, fn: () => void) {
+  try {
+    fn()
+  } catch (e) {
+    failures.push(`${name}: unexpected throw: ${e instanceof Error ? e.stack || e.message : String(e)}`)
+  }
+}
+
+const tmp = mkdtempSync("/tmp/ichor-todo-conflicts-")
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.env.ICHOR_HOME = tmp
+process.env.ICHOR_DEV = "1"
+
+let code = 0
+try {
+  const god = await import("../../src/god.ts")
+  const store = await import("../../src/store.ts")
+  const todos = await import("../../src/todos.ts")
+  const { setHabit } = await import("../../src/habits.ts")
+  type Project = import("../../src/types.ts").Project
+  type Todo = import("../../src/types.ts").Todo
+  type Message = import("../../src/types.ts").Message
+
+  const HOUR = 3_600_000
+  const T0 = Date.UTC(2026, 6, 1, 12, 0, 0)
+  const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
+  const owner = store.save("user", { id: "u-owner", name: "Alex", email: "alex@test.invalid", role: "owner", at: 1 })
+
+  const mkProject = (id: string, name: string): Project => store.save("project", {
+    id, name, url: `https://example.invalid/${id}.git`, branch: "main",
+    rule: "any", servers: [], push: "ask", models,
+  })
+  const snap = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+  const wsTodos = (projectId: string): Todo[] =>
+    store.all("todo").filter(t => t.project === projectId).sort((a, b) => a.id.localeCompare(b.id))
+  const wsMsgs = (projectId: string): Message[] =>
+    store.all("message").filter(m => m.project === projectId).sort((a, b) => a.id.localeCompare(b.id))
+
+  const pBase = mkProject("p-tz", "ClockWs")
+  setHabit({ project: pBase.id, text: "Pin UTC", tz: "UTC", when: { days: [1], at: "08:00" }, on: false }, owner.id, T0)
+
+  // --- 1. Conflicting rename with combined schedule and top changes (preserves both records, due wake & chat) ---
+  section("conflicting rename (normalized + schedule + top + due wake)", () => {
+    const p = mkProject("p-rename-norm", "RenameNorm")
+    const q = store.save("quest", { id: "q-rename-1", n: 1, project: p.id, title: "Billing work", goal: "g", state: "working", round: 1, at: T0 })
+    const tA = todos.setOwnerTodo({ project: p.id, text: "Check billing invoices", when: { at: T0 + 5_000 } }, T0)
+    const tB = todos.setOwnerTodo({ project: p.id, text: "Send the quarterly report to Alice", when: { after: q.id } }, T0 + 1_000)
+
+    const wakes = todos.todosDue(T0 + 6_000).filter(m => m.project === p.id)
+    eq(wakes.length, 1, "setup: tA becomes due and creates wake")
+    const wakeId = wakes[0]!.id
+    eq(store.get("todo", tA.id)?.due?.note, wakeId, "setup: tA due.note points to wake")
+    eq(store.get("message", wakeId)?.note, "open", "setup: wake message is open")
+
+    const beforeA = snap(store.get("todo", tA.id))
+    const beforeB = snap(store.get("todo", tB.id))
+    const beforeTodos = snap(wsTodos(p.id))
+    const beforeMsgs = snap(wsMsgs(p.id))
+
+    const err = throwsError(
+      () => todos.setOwnerTodo({
+        id: tA.id,
+        text: "  send the quarterly report to alice!  ",
+        when: { at: T0 + 2 * HOUR },
+        top: true,
+      }, T0 + 10_000),
+      "conflicting normalized rename with schedule and top must be rejected",
+    )
+    if (err) check(err.toLowerCase().includes("already") || err.toLowerCase().includes("open"), `clear owner error message: ${err}`)
+
+    deepEq(store.get("todo", tA.id), beforeA, "rejected rename preserves edited record (text, schedule, due, order, timestamps, news)")
+    deepEq(store.get("todo", tB.id), beforeB, "rejected rename preserves conflicting target record")
+    eq(store.get("message", wakeId)?.note, "open", "rejected rename keeps due wake note open")
+    deepEq(wsTodos(p.id), beforeTodos, "rejected rename leaves workspace todos identical")
+    deepEq(wsMsgs(p.id), beforeMsgs, "rejected rename emits or joins no chat message and alters no wake")
+  })
+
+  section("conflicting rename (normalized match + clear schedule + top)", () => {
+    const p = mkProject("p-rename-normalized", "RenameNormalized")
+    const tA = todos.setOwnerTodo({ project: p.id, text: "Check billing invoices", when: { at: T0 + 2 * HOUR } }, T0)
+    const tB = todos.setOwnerTodo({ project: p.id, text: "Audit webhook retries", when: { at: T0 + 3 * HOUR } }, T0 + 1_000)
+
+    const beforeA = snap(store.get("todo", tA.id))
+    const beforeB = snap(store.get("todo", tB.id))
+    const beforeTodos = snap(wsTodos(p.id))
+    const beforeMsgs = snap(wsMsgs(p.id))
+
+    throwsError(
+      () => todos.setOwnerTodo({
+        id: tB.id,
+        text: "CHECK billing, invoices!",
+        when: null,
+        top: true,
+      }, T0 + 5_000),
+      "conflicting normalized rename with schedule clear and top must be rejected",
+    )
+
+    deepEq(store.get("todo", tA.id), beforeA, "rejected normalized rename preserves target record")
+    deepEq(store.get("todo", tB.id), beforeB, "rejected normalized rename preserves edited record")
+    deepEq(wsTodos(p.id), beforeTodos, "rejected normalized rename leaves workspace todos identical")
+    deepEq(wsMsgs(p.id), beforeMsgs, "rejected normalized rename emits no chat message")
+  })
+
+  // --- 2. Conflicting reopen from done (existing text and conflicting replacement text) ---
+  section("conflicting reopen from done (existing text)", () => {
+    const p = mkProject("p-reopen-done", "ReopenDone")
+    const tEnded = todos.setOwnerTodo({ project: p.id, text: "Review billing copy", when: { at: T0 + 2 * HOUR } }, T0)
+    todos.setOwnerTodo({ id: tEnded.id, state: "done" }, T0 + 1_000)
+    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Review billing copy!", when: { at: T0 + 5 * HOUR } }, T0 + 2_000)
+
+    const beforeEnded = snap(store.get("todo", tEnded.id))
+    const beforeOpen = snap(store.get("todo", tOpen.id))
+    const beforeTodos = snap(wsTodos(p.id))
+    const beforeMsgs = snap(wsMsgs(p.id))
+
+    throwsError(
+      () => todos.setOwnerTodo({
+        id: tEnded.id,
+        state: "open",
+        when: { at: T0 + 6 * HOUR },
+        top: true,
+      }, T0 + 10_000),
+      "reopening done item matching an open item must be rejected",
+    )
+
+    deepEq(store.get("todo", tEnded.id), beforeEnded, "rejected done reopen preserves done record")
+    deepEq(store.get("todo", tOpen.id), beforeOpen, "rejected done reopen preserves open record")
+    deepEq(wsTodos(p.id), beforeTodos, "rejected done reopen leaves workspace todos identical")
+    deepEq(wsMsgs(p.id), beforeMsgs, "rejected done reopen emits no chat message")
+  })
+
+  section("conflicting reopen from done (conflicting replacement text)", () => {
+    const p = mkProject("p-reopen-done-text", "ReopenDoneText")
+    const tEnded = todos.setOwnerTodo({ project: p.id, text: "Audit webhook retries" }, T0)
+    todos.setOwnerTodo({ id: tEnded.id, state: "done" }, T0 + 1_000)
+    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Review billing copy", when: { at: T0 + 5 * HOUR } }, T0 + 2_000)
+
+    const beforeEnded = snap(store.get("todo", tEnded.id))
+    const beforeOpen = snap(store.get("todo", tOpen.id))
+    const beforeMsgs = snap(wsMsgs(p.id))
+
+    throwsError(
+      () => todos.setOwnerTodo({
+        id: tEnded.id,
+        state: "open",
+        text: "review billing copy!",
+        top: true,
+      }, T0 + 10_000),
+      "reopening done item with conflicting replacement text must be rejected",
+    )
+
+    deepEq(store.get("todo", tEnded.id), beforeEnded, "rejected done reopen with text preserves done record")
+    deepEq(store.get("todo", tOpen.id), beforeOpen, "rejected done reopen with text preserves open record")
+    deepEq(wsMsgs(p.id), beforeMsgs, "rejected done reopen with text emits no chat message")
+  })
+
+  // --- 3. Conflicting reopen from dropped (existing text and conflicting replacement text) ---
+  section("conflicting reopen from dropped (existing text and replacement text)", () => {
+    const p = mkProject("p-reopen-drop", "ReopenDrop")
+    const tDropped = todos.setOwnerTodo({ project: p.id, text: "Publish release notes", when: { at: T0 + 2 * HOUR } }, T0)
+    todos.setOwnerTodo({ id: tDropped.id, state: "dropped" }, T0 + 1_000)
+    const tOtherDropped = todos.setOwnerTodo({ project: p.id, text: "Clean temporary cache" }, T0 + 2_000)
+    todos.setOwnerTodo({ id: tOtherDropped.id, state: "dropped" }, T0 + 3_000)
+    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Publish release notes!", when: { at: T0 + 5 * HOUR } }, T0 + 4_000)
+
+    const beforeDropped = snap(store.get("todo", tDropped.id))
+    const beforeOpen = snap(store.get("todo", tOpen.id))
+    const beforeMsgs = snap(wsMsgs(p.id))
+
+    throwsError(
+      () => todos.setOwnerTodo({ id: tDropped.id, state: "open" }, T0 + 10_000),
+      "reopening dropped item matching an open item must be rejected",
+    )
+
+    deepEq(store.get("todo", tDropped.id), beforeDropped, "rejected dropped reopen preserves dropped record")
+    deepEq(store.get("todo", tOpen.id), beforeOpen, "rejected dropped reopen preserves open record")
+    deepEq(wsMsgs(p.id), beforeMsgs, "rejected dropped reopen emits no chat message")
+
+    const beforeOther = snap(store.get("todo", tOtherDropped.id))
+    const beforeMsgs2 = snap(wsMsgs(p.id))
+
+    throwsError(
+      () => todos.setOwnerTodo({
+        id: tOtherDropped.id,
+        state: "open",
+        text: "Publish release notes",
+        when: { at: T0 + 7 * HOUR },
+        top: true,
+      }, T0 + 11_000),
+      "reopening dropped item with conflicting replacement text must be rejected",
+    )
+
+    deepEq(store.get("todo", tOtherDropped.id), beforeOther, "rejected dropped reopen with text preserves dropped record")
+    deepEq(wsMsgs(p.id), beforeMsgs2, "rejected dropped reopen with text emits no chat message")
+  })
+
+  section("only typography folds together", () => {
+    check(todos.sameTodo("Olá,   João!", "olá joão"), "case, punctuation and spaces")
+    check(!todos.sameTodo("Check reports weekly", "Check weekly reports"), "different order")
+    check(!todos.sameTodo("Check reports", "Check the reports"), "different wording")
+    check(!todos.sameTodo("Check 📙", "Check 📘"), "symbols are meaningful")
+  })
+
+  const apply = (p: Project, entries: unknown[]) => {
+    const m = god.wish(p, { text: "Update reminders.", by: owner.id, at: T0 })
+    return todos.applyGodTodos(p, entries, {
+      notes: [m], firstNote: m, turnStarted: T0, inWakeTurn: false, newQuests: [], doneTodos: [], now: T0, tz: "UTC",
+      noteOf: () => m,
+    })
+  }
+
+  for (const [name, ...texts] of [
+    ["servers",
+      "Turn on backups for server1 and turn off backups for server2",
+      "Turn off backups for server1 and turn on backups for server2",
+      "Turn off backups for server2 and turn on backups for server1"],
+    ["visibility",
+      "Turn on backups for public servers and turn off backups for private servers",
+      "Turn off backups for public servers and turn on backups for private servers",
+      "Turn off backups for private servers and turn on backups for public servers"],
+    ["status",
+      "Turn on backups for open accounts and turn off backups for closed accounts",
+      "Turn off backups for open accounts and turn on backups for closed accounts",
+      "Turn off backups for closed accounts and turn on backups for open accounts"],
+    ["staging", "Turn on backups for staging", "For staging, turn on backups"],
+    ["backups", "Turn backups on", "Turn backups off"],
+    ["decimal", "Check 1.5", "Check 15"],
+    ["accent", "Rever café", "Rever cafe"],
+    ["script", "確認 東京", "確認 京都"],
+  ] as const) {
+    section(`different wording keeps its text and time: ${name}`, () => {
+      const own = mkProject(`p-owner-${name}`, name)
+      const other = mkProject(`p-god-${name}`, name)
+      const expected = texts.map((text, i) => ({ text, when: { at: T0 + (i + 1) * HOUR } }))
+      for (const item of expected) todos.setOwnerTodo({ project: own.id, ...item }, T0)
+      apply(other, texts.map((text, i) => ({ text, when: `2026-07-01 ${13 + i}:00` })))
+      for (const p of [own, other]) {
+        const rows = wsTodos(p.id).sort((a, b) => a.order - b.order)
+        deepEq(rows.map(({ text, when }) => ({ text, when })), expected, p.id)
+        check(rows.every(t => t.state === "open"), `${p.id}: all reminders stay open`)
+      }
+    })
+  }
+
+  section("reordered wording is allowed on rename and reopen", () => {
+    const { id: project } = mkProject("p-staging", "Staging")
+    const first = todos.setOwnerTodo({ project, text: "Turn on backups for staging", when: { at: T0 + HOUR } }, T0)
+    const other = todos.setOwnerTodo({ project, text: "Review invoices", when: { at: T0 + 2 * HOUR } }, T0)
+    const text = "For staging, turn on backups"
+    const renamed = todos.setOwnerTodo({ id: other.id, text }, T0)
+    eq(renamed.text, text, "rename keeps the new wording")
+    todos.setOwnerTodo({ id: other.id, state: "done" }, T0)
+    const reopened = todos.setOwnerTodo({ id: other.id, state: "open" }, T0)
+    eq(reopened.state, "open", "reordered reminder can reopen")
+    deepEq(reopened.when, other.when, "reopening keeps its own schedule")
+    deepEq(store.get("todo", first.id), first, "original reminder untouched")
+  })
+
+  section("folded text or an existing id updates one reminder", () => {
+    const p = mkProject("p-identity", "Identity")
+    const original = todos.setOwnerTodo({ project: p.id, text: "Olá, João!", when: { at: T0 + HOUR } }, T0)
+    const again = todos.setOwnerTodo({ project: p.id, text: "  OLÁ   JOÃO " }, T0)
+    eq(again.id, original.id, "owner reuses the id")
+    deepEq(again.when, original.when, "omitted time preserves schedule")
+    apply(p, [{ text: "olá—joão", when: "2026-07-01 14:00" }])
+    eq(wsTodos(p.id).length, 1, "God reuses the same reminder")
+    deepEq(store.get("todo", original.id)?.when, { at: T0 + 2 * HOUR }, "explicit time replaces schedule")
+
+    const tag = todos.todoTag(original.id)
+    const before = snap(wsTodos(p.id))
+    apply(p, [
+      { id: "missing-" + tag, text: "Wrong reminder", when: "now" },
+      { id: "unknown", text: "olá joão", when: "now" },
+      { id: 123, text: "olá joão", when: "now" },
+    ])
+    deepEq(wsTodos(p.id), before, "invalid ids cannot fall back to a tag or equal text")
+
+    apply(p, [{ id: original.id, text: "Call João" }])
+    eq(store.get("todo", original.id)?.text, "Call João", "full id allows new wording")
+    apply(p, [{ id: `[${tag}]`, text: "Email João" }])
+    eq(store.get("todo", original.id)?.text, "Email João", "prompt tag identifies the same reminder")
+    eq(wsTodos(p.id).length, 1, "named edits keep one record")
+
+    todos.setOwnerTodo({ project: p.id, text: "Call João", when: { at: T0 + HOUR } }, T0)
+    const both = snap(wsTodos(p.id))
+    apply(p, [{ id: original.id, text: "CALL, João!", when: "now" }])
+    deepEq(wsTodos(p.id), both, "conflicting God rename preserves both records and times")
+  })
+
+  // --- 6. Successful nonconflicting controls & open limit ---
+  section("successful controls (self-edit, closing, distinct reopen, cross-workspace, ended records, open limit)", () => {
+    const p = mkProject("p-ctrl", "CtrlWs")
+    const pOther = mkProject("p-ctrl-other", "CtrlOther")
+
+    // Self-edit with normalized/normalized text, schedule, and top.
+    const t2 = todos.setOwnerTodo({ project: p.id, text: "Review metrics" }, T0)
+    const t1 = todos.setOwnerTodo({ project: p.id, text: "Check invoices", when: { at: T0 + 2 * HOUR } }, T0 + 1_000)
+    check(t1.order > t2.order, "setup: t1 starts below t2")
+    const t1Self = todos.setOwnerTodo({ id: t1.id, text: "check the invoices!", when: { at: T0 + 3 * HOUR }, top: true }, T0 + 2_000)
+    eq(t1Self.id, t1.id, "self-edit updates same record")
+    eq(t1Self.text, "check the invoices!", "self-edit updates text")
+    check(t1Self.order < t2.order, "self-edit with top:true moves item to top")
+    eq((t1Self.when as { at: number } | undefined)?.at, T0 + 3 * HOUR, "self-edit updates schedule")
+
+    // Reopening with a distinct replacement text succeeds even when old.text matches an open item.
+    todos.setOwnerTodo({ id: t2.id, state: "done" }, T0 + 3_000)
+    const t2Open = todos.setOwnerTodo({ project: p.id, text: "Review metrics" }, T0 + 4_000)
+    const t2Reopened = todos.setOwnerTodo({ id: t2.id, state: "open", text: "Review Q2 metrics" }, T0 + 5_000)
+    eq(t2Reopened.state, "open", "distinct replacement during reopen succeeds")
+    eq(t2Reopened.text, "Review Q2 metrics", "distinct replacement text applied on reopen")
+    eq(store.get("todo", t2Open.id)?.state, "open", "existing open item stays open")
+
+    // Closing an item is allowed even when nextText matches another open item.
+    const tClose = todos.setOwnerTodo({ project: p.id, text: "Check staging alerts" }, T0 + 6_000)
+    const tClosed = todos.setOwnerTodo({ id: tClose.id, state: "done", text: "Review metrics" }, T0 + 7_000)
+    eq(tClosed.state, "done", "closing item is never blocked by open duplicate check")
+    eq(store.get("todo", t2Open.id)?.state, "open", "open item untouched by closing another item")
+
+    // Matching text in another workspace is allowed for both rename and reopen.
+    todos.setOwnerTodo({ project: pOther.id, text: "Rotate API keys" }, T0 + 8_000)
+    const tLocal = todos.setOwnerTodo({ project: p.id, text: "Temporary workspace item" }, T0 + 9_000)
+    const tLocalRenamed = todos.setOwnerTodo({ id: tLocal.id, text: "Rotate API keys" }, T0 + 10_000)
+    eq(tLocalRenamed.text, "Rotate API keys", "rename matching another workspace's open item succeeds")
+    todos.setOwnerTodo({ id: tLocal.id, state: "done" }, T0 + 11_000)
+    const tLocalReopened = todos.setOwnerTodo({ id: tLocal.id, state: "open" }, T0 + 12_000)
+    eq(tLocalReopened.state, "open", "reopen matching another workspace's open item succeeds")
+
+    // Matching text in ended (done / dropped) records of the same workspace is allowed.
+    const tDoneMatch = todos.setOwnerTodo({ project: p.id, text: "Archive old snapshots" }, T0 + 13_000)
+    todos.setOwnerTodo({ id: tDoneMatch.id, state: "done" }, T0 + 14_000)
+    const tDropMatch = todos.setOwnerTodo({ project: p.id, text: "Prune stale branches" }, T0 + 15_000)
+    todos.setOwnerTodo({ id: tDropMatch.id, state: "dropped" }, T0 + 16_000)
+    const tEndedRename = todos.setOwnerTodo({ project: p.id, text: "Temp ended check" }, T0 + 17_000)
+    const tEndedRenamed = todos.setOwnerTodo({ id: tEndedRename.id, text: "Archive old snapshots" }, T0 + 18_000)
+    eq(tEndedRenamed.text, "Archive old snapshots", "rename matching a done record succeeds")
+    const tOtherEnded = todos.setOwnerTodo({ project: p.id, text: "Temp reopen ended check" }, T0 + 19_000)
+    todos.setOwnerTodo({ id: tOtherEnded.id, state: "done" }, T0 + 20_000)
+    const tReopenEndedMatch = todos.setOwnerTodo({ id: tOtherEnded.id, state: "open", text: "Prune stale branches" }, T0 + 21_000)
+    eq(tReopenEndedMatch.state, "open", "reopen matching a dropped record succeeds")
+
+    // Existing MAX_OPEN limit and add-and-update behavior preserved.
+    const pLim = mkProject("p-limit", "LimitWs")
+    const tEnded21 = todos.setOwnerTodo({ project: pLim.id, text: "Distinct item #21" }, T0)
+    todos.setOwnerTodo({ id: tEnded21.id, state: "done" }, T0 + 1_000)
+    for (let i = 1; i <= todos.MAX_OPEN; i++) {
+      todos.setOwnerTodo({ project: pLim.id, text: `Distinct item #${i}` }, T0 + (i + 1) * 1_000)
+    }
+    eq(wsTodos(pLim.id).filter(t => t.state === "open").length, todos.MAX_OPEN, "filled workspace to MAX_OPEN")
+    throwsError(
+      () => todos.setOwnerTodo({ project: pLim.id, text: "Distinct item #22" }, T0 + 30_000),
+      "adding 21st distinct open item still hits MAX_OPEN",
+    )
+    const updated1 = todos.setOwnerTodo({ project: pLim.id, text: "distinct item #1!", when: { at: T0 + 5 * HOUR } }, T0 + 31_000)
+    eq(updated1.text, "distinct item #1!", "add-and-update duplicate still works at MAX_OPEN")
+    eq(wsTodos(pLim.id).filter(t => t.state === "open").length, todos.MAX_OPEN, "add-and-update keeps open count at MAX_OPEN")
+    const beforeEnded21 = snap(store.get("todo", tEnded21.id))
+    throwsError(
+      () => todos.setOwnerTodo({ id: tEnded21.id, state: "open" }, T0 + 32_000),
+      "reopening distinct done item at MAX_OPEN is still rejected",
+    )
+    deepEq(store.get("todo", tEnded21.id), beforeEnded21, "rejected MAX_OPEN reopen preserves done record")
+  })
+
+  if (failures.length) {
+    console.error(`todo-conflicts failed (${failures.length} failure${failures.length === 1 ? "" : "s"}, ${passed} passed):`)
+    for (let i = 0; i < failures.length; i++) {
+      console.error(`  ${i + 1}. ${failures[i]}`)
+    }
+    code = 1
+  } else {
+    console.log(`All todo-conflicts checks passed (${passed} checks).`)
+  }
+} catch (e) {
+  console.error(e instanceof Error ? e.stack || e.message : e)
+  code = 1
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}
+process.exit(code)
