@@ -1061,9 +1061,9 @@ async function main() {
 
   const realHome = process.env.HOME ?? "/tmp"
   const wishesPath = resolve(opts.wishes)
-  if (process.env.ICHOR_PROOF && !existsSync(wishesPath)) {
-    console.log(`Isolated proof HOME has no ${wishesPath} or live model login; running --self-test and --check-docs instead.`)
-    process.exit(await runOfflineChecks(srcDir, { selfTest: true, checkDocs: true }))
+  if (!existsSync(wishesPath)) {
+    console.error(`Cannot run measurement: wishes file not found: ${wishesPath}`)
+    process.exit(1)
   }
   const allWishes = JSON.parse(readFileSync(wishesPath, "utf8")) as WishInput[]
   const onlySet = opts.only
