@@ -31,7 +31,7 @@ function providerLimit(raw: string): boolean {
   }
   const named = /^(model provider|\w+)(?: API| AI)?(?: returned)?[: ]+(.+)$/i.exec(detail)
   if (named && modelProvider.test(named[1]!)) return capacity.test(named[2]!)
-  return /^(?:You hit your usage limit|You have reached your Antigravity quota for this period)\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)
+  return /^(?:You(?:['’]ve)? hit your usage limit|You have reached your Antigravity quota for this period)\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)
 }
 
 // The same evidence is required on launch, on retry and after a failed turn.
@@ -83,7 +83,7 @@ export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 /** The agent did not work, because its model has nothing left. */
 export function limitHit(l: t3.Look & { lost?: boolean }) {
   // text is the last assistant turn, even when T3 reports a failure without an error.
-  return l.state === "failed" && !l.lost && LIMIT.test(l.why ?? "")
+  return l.state === "failed" && !l.lost && (l.providerLimited ?? LIMIT.test(l.why ?? ""))
 }
 
 export function deepSeek(model: string) {
