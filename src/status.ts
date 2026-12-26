@@ -611,7 +611,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
       const last = lastEvent(q)
-      if (last?.what === "step" && last.step === "join") {
+      if (last?.what === "step" && last.step === "join" && last.n === undefined) {
         return { now: "Joining finished work with other changes.", next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       if (pendingRepairs.length) {
@@ -690,7 +690,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     const last = lastEvent(q)
-    if (!q.judge && last?.what === "step" && last.step === "join") {
+    if (!q.judge && last?.what === "step" && last.step === "join" && last.n === undefined) {
       return {
         now: "Joining finished work with other changes before the Angel runs.",
         next,
@@ -1287,7 +1287,7 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
     }
     case "judging": {
       const last = q.events?.at(-1)
-      return make(!q.judge && last?.what === "step" && (last.step === "test" || last.step === "join") ? 2 : 3, "now")
+      return make(!q.judge && last?.what === "step" && (last.step === "test" || (last.step === "join" && last.n === undefined)) ? 2 : 3, "now")
     }
     case "push?":
     case "pushing":

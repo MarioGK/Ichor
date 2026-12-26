@@ -37,7 +37,7 @@ import { all, get, newId, remove, save } from "./store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { joinAllWhy, pickRiders, rideWhy, riderFaults, type Car } from "./train.ts"
-import { IN_THE_WAY, inTheWay, keepsTurn, turns, turnWhy, TURN_WAIT, type Clash, type Turn } from "./turn.ts"
+import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
@@ -157,8 +157,10 @@ export type KeptTask = Task & {
   retryRun?: boolean
   /** True when the retry reason came from Ichor running the task's proof itself. */
   retryProof?: boolean
-  /** Send a merge conflict back into the builder's own thread without counting a failed try. */
-  retryMerge?: { files: string[]; questBranch: string }
+  /** Send a merge conflict, or the newer work it asked for, back into the builder's own thread without counting a failed try. */
+  retryMerge?: { files: string[]; questBranch: string; need?: string }
+  /** It said that it needs work from the main branch and got it. Only once for each task. */
+  gotMain?: boolean
   mergeTries?: number
   /** Merge task context (one line about what the other change wanted). */
   merge?: { other?: string }
@@ -1768,7 +1770,7 @@ fi`
 async function earlyMerge(p: Project, q: Kept): Promise<"done" | "stop"> {
   const movedAt = q.moved?.at
   const B = branchOf(q)
-  stepEvent(q, "join")
+  stepEvent(q, "branch")
   const m = await git(p, `git checkout -q -B early "origin/$B"
 if git merge-base --is-ancestor "origin/$MAIN" HEAD; then
   echo @clean
@@ -1967,7 +1969,9 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
       await tellRun(r, async () => {
         const media = addedWords?.length ? await bring(s, q.media) : ""
         return merge
-          ? prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
+          ? merge.need
+            ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
+            : prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
@@ -2039,6 +2043,40 @@ async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: string, 
     const branch = `${B}-${now.n}-${hash(`${q.starts ?? 0} ${now.run?.thread ?? ""}`).slice(0, 5)}`
     await sendBack(p, fresh(q)!, waiting, branch)
   }
+}
+
+/**
+ * A part cannot go on without work that is on the main branch: it comes to the quest branch now, by a clean merge
+ * or by one join that the part waits for. Then the part goes on in its thread, without a counted try.
+ */
+async function takeMain(p: Project, q: Kept, t: KeptTask, need: string) {
+  const B = branchOf(q), r = t.run!
+  stepEvent(q, "branch", t.n)
+  const m = await git(p, `git checkout -q -B need "origin/$B"
+git merge-base --is-ancestor "origin/$MAIN" HEAD && exit 0
+if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
+  git diff --name-only --diff-filter=U | sed 's/^/@file /'
+  git merge --abort 2>/dev/null || true
+  printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
+  echo @conflict
+  exit 0
+fi
+git push -q origin "HEAD:refs/heads/$B"`, { B })
+  if (get("project", p.id)?.archived) return
+  if (!m.ready || !m.ok) return wait(fresh(q), gitWait(m.err), t.id)
+  const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
+  if (!now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (nq?.state !== "working" && nq?.state !== "paused")) return
+  const files = parseFiles(m.out), subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim()
+  const join = /^@conflict$/m.test(m.out)
+    ? addRepairTask(nq, [clashWhy(p, B)], { merge: true, files, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
+    : undefined
+  taskWaits.delete(t.id)
+  save("task", {
+    ...now, state: "waiting", run: r, gotMain: true, ...(join && { after: [...now.after, join.n] }),
+    commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
+    retryRun: true, retryProof: undefined, retryMerge: { files: [], questBranch: B, need }, parked: undefined,
+  } as KeptTask)
+  updateQuestWait(p, nq)
 }
 
 /** Merges exactly `t.commit` into `origin/B`, takes pictures before settling `t.run`, and marks the task done. */
@@ -2255,13 +2293,16 @@ async function taskStep(questId: string, id: string) {
     record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: now.n, run: done })
   }
-  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown }>(l.text) : undefined
+  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; needs_main?: unknown }>(l.text) : undefined
   if (!a) return again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""
   const summary = now.role !== "scout" ? clean(a.summary, 300) : full.length > REPORT_MAX ? `${full.slice(0, REPORT_MAX - REPORT_CUT.length)}${REPORT_CUT}` : full
   const result = clean(a.result, 200) || undefined
   saidNo = a.done !== true
+  // Not a failed try: it cannot go on without newer work, so it gets that and goes on.
+  const need = saidNo && now.role !== "scout" && !now.gotMain ? clean(a.needs_main, 300) : ""
+  if (need) return takeMain(p, q, { ...now, run: done }, need)
   if (saidNo) return again(rawSummary || "It said that it is not done.", "fault")
   if (now.role === "scout") {
     if (!summary) return again("The scout reported nothing.", "answer")
@@ -2558,8 +2599,7 @@ function turnTick(p: Project) {
   // A train that broke up leaves again as soon as its branch is back, before anybody else gets the turn.
   if (all_.some(q => fresh(q)?.unjoin && at(fresh(q)!))) return
   const line = all_.map(q => fresh(q)!).filter(q => at(q) && q.ride === undefined)
-  const all_ready = (all("quest") as Kept[]).some(q => q.project === p.id && q.state === "pushing" && !q.turn && !!q.why?.startsWith(TURN_WAIT))
-  const { give, end } = turns(line.map(q => ({ n: q.n, at: q.at, passed: !!q.passed, round: q.round, clash: q.passed || !tried(q) ? q.clash : undefined, turn: q.turn })), Date.now(), all_ready)
+  const { give, end } = turns(line.map(q => ({ n: q.n, at: q.at, passed: !!q.passed, round: q.round, clash: q.passed || !tried(q) ? q.clash : undefined, turn: q.turn })), Date.now())
   for (const q of all_) { const now = fresh(q); if (now && !at(now) && (now.clash || now.turn)) save("quest", { ...now, clash: undefined, turn: undefined } as Kept) }
   const taken = new Set<number>()
   for (const q of line) {
@@ -3398,18 +3438,8 @@ async function land(p: Project) {
   const easy = ready.filter(q => !q.alone)
   const group = (easy.length ? easy : ready.slice(0, 1)).slice(0, TOGETHER_MOST)
   const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "pushing" && now.commit === q.commit }
-  // What would clash with a quest that has the turn lets that one go first.
-  const holders = (all("quest") as Kept[]).filter(q => q.project === p.id && q.turn && ["working", "judging", "pushing"].includes(q.state))
-  if (holders.some(h => group.some(q => q.id !== h.id))) {
-    const g = await git(p, IN_THE_WAY, { GROUP: group.map(q => `${q.n} ${q.commit}`).join("\n"), TURNS: holders.map(h => `${h.n} ${branchOf(h)}`).join("\n") })
-    if (g.ready && g.ok) for (const [n, by] of inTheWay(g.out, holders.map(h => ({ n: h.n, files: h.turn!.files })))) {
-      const i = group.findIndex(q => q.n === n && !q.turn), h = fresh(holders.find(o => o.n === by)!)
-      if (i >= 0 && h?.turn && !keepsTurn({ state: h.state, proven: !!h.commit && h.provedCommit === h.commit, turn: h.turn })) {
-        save("quest", { ...h, turn: { ...h.turn, let: (h.turn.let ?? 0) + 1 } } as Kept)
-      } else if (i >= 0) { const [q] = group.splice(i, 1); if (same(q!)) wait(fresh(q!), { wait: turnWhy(by), cause: "quest" }) }
-    }
-    if (!group.length) return
-  }
+  // What the Angel has passed and Git joins cleanly lands at once and waits for nobody, not even for one that has the turn: that one is
+  // joined once more, which costs less than finished quests that stand still (25 December 2026: five of them, one for 27 minutes).
   for (const q of group) stepEvent(q, "send")
   const j = await joinAll(p, group)
   if ("wait" in j) { for (const q of group) if (same(q)) wait(fresh(q), j); return }
