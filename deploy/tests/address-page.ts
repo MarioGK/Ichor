@@ -50,6 +50,9 @@ for (const path of ["/harbor", "/harbor/83-paint", "/never-was", "/settings/mode
   need(r.status === 200 && r.headers.get("content-security-policy") && await r.text() === app, `${path} does not give the app`)
 }
 need(![...app.matchAll(/(?:src|href)="([^"]+)"/g)].some(m => !m[1]!.startsWith("/")), "The page loads something by a relative address")
+const rules = async (path: string) => (await fetch(url + path, { headers: { accept: "text/html", cookie: "ichor=boss" } })).headers.get("content-security-policy")
+need(await rules("/") !== (await get("/")).headers.get("content-security-policy") && await rules("/") === await rules("/harbor/83"), "The owner's page has other rules at another address")
+need((await fetch(`${url}/quota`, { headers: { cookie: "ichor=mem" } })).headers.get("content-type")?.includes("json") && await (await get("/quota")).text() === app, "The quota is a page and an answer")
 for (const [path, accept] of [["/chunk-gone.js", undefined], ["/harbor", "*/*"], ["/agents/x", undefined], ["/api/state", undefined], ["/media/x", undefined], ["/live", undefined]] as const) need((await get(path, accept)).status >= 400, `${path} gives the app`)
 
 async function tryIt(name: string, page: PageHandle, width: number) {
@@ -115,7 +118,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   }
 
   // One's own pages, and the first page.
-  for (const path of ["/servers", "/settings/models", "/menu", "/"]) { await open(url + path); await at(path) }
+  for (const path of ["/servers", "/quota", "/settings/models", "/menu", "/"]) { await open(url + path); await at(path) }
   const wide = await page.eval<number>("document.documentElement.scrollWidth - innerWidth")
   need(wide <= 0, said(`the page scrolls ${wide} px sideways`))
 

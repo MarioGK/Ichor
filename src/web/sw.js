@@ -338,8 +338,8 @@ addEventListener("fetch", event => {
 // The same list as `ANSWERED` in src/address.ts: what the server answers itself is no page of the app.
 const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "looks", "media", "models", "open", "pdfjs", "push", "quota", "relay", "share", "voice"]
 function isPage(path) {
-  const first = path.split("/")[1] || ""
-  return !ANSWERED.includes(first) && !first.includes(".")
+  const [, first = "", second] = path.split("/")
+  return (!ANSWERED.includes(first) || (first === "quota" && !second)) && !first.includes(".")
 }
 
 function setBadge(count) {

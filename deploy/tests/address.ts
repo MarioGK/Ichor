@@ -94,6 +94,9 @@ const firsts = new Set([...main.matchAll(/first === "([\w-]+)"/g), ...main.match
 need(firsts.size > 10, "The paths in src/main.ts were not found")
 for (const f of firsts) need(ANSWERED.includes(f), `src/main.ts answers /${f}, so it belongs into ANSWERED in src/address.ts and in src/web/sw.js`)
 need(sw.includes(`const ANSWERED = [${ANSWERED.map(a => `"${a}"`).join(", ")}]`), "src/web/sw.js has another list than src/address.ts")
+const inWorker = new Function("ANSWERED", `${/function isPage[\s\S]*?\n}/.exec(sw)![0]}; return isPage`)(ANSWERED) as typeof isPage
+for (const p of ["/quota", "/quota/login", "/", "/lantern/83-x", "/media/x", "/about", "/sw.js", "/settings/models"]) same(inWorker(p), isPage(p), `${p} in the service worker`)
+need(isPage("/quota") && !isPage("/quota/login"), "The page of the quota and what it asks for")
 for (const p of ["/chunk-1a.js", "/app.webmanifest", "/media/x", "/auth/login", "/live", "/open/x", "/relay/a/b", "//evil.example"]) need(!isPage(p), `${p} is no page`)
 for (const p of ["/lantern", "/folder/a/b.md", "/lantern/83-x/changes/quest/src/app.js", "/settings"]) need(isPage(p), `${p} is a page`)
 

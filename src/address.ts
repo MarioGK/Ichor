@@ -8,7 +8,9 @@ export type Numbered = Pick<Quest, "id" | "n" | "project" | "title">
 /** What the server answers itself, by the first part of the path. A page never lies there. */
 export const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "looks", "media", "models", "open", "pdfjs", "push", "quota", "relay", "share", "voice"]
 /** Pages of Ichor itself. */
-const PAGES = ["menu", "servers", "skills", "folder", "settings"]
+const PAGES = ["menu", "servers", "quota", "skills", "folder", "settings"]
+/** Pages that share their name with an answer: opened in the browser it is the page, what the page asks for there is the answer. */
+const BOTH = ["quota"]
 /** No workspace is called so in an address. "w" and "r" are how addresses began before. */
 const RESERVED = new Set([...ANSWERED, ...PAGES, "w", "r"])
 
@@ -122,8 +124,8 @@ export function spoken(address: string, projects: readonly Space[], quests: read
 
 /** Whether the app answers at this path. A missing file, such as an old part of the page, is no page. */
 export function isPage(path: string): boolean {
-  const first = path.split("/")[1] ?? ""
-  return path.startsWith("/") && !path.startsWith("//") && !ANSWERED.includes(first.toLowerCase()) && !first.includes(".")
+  const [, first = "", second] = path.split("/")
+  return path.startsWith("/") && !path.startsWith("//") && (!ANSWERED.includes(first.toLowerCase()) || (BOTH.includes(first) && !second)) && !first.includes(".")
 }
 
 /** Where signing in leads back to. Only a page of Ichor itself: nobody is sent to another site by a link. */
