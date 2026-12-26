@@ -1,8 +1,16 @@
 /**
- * After it is live: the whole check of a repository runs once in the background, on the newest version that Ichor brought to the main
- * branch, and only while no quest waits for the workshop. What it finds becomes one repair. No engine here, only what to run and to say.
+ * After it is live: every required whole-project check of a repository runs once in the background against its delivered commit,
+ * in declaration order and only while no quest waits for the workshop. What it finds becomes one repair. No engine here, only
+ * what to run and to say.
  */
+import { proveKey } from "./proof-scope.ts"
 import type { Project, Prove } from "./types.ts"
+
+export type AfterItem = {
+  commit: string
+  run: Prove
+  at: number
+}
 
 export type After = {
   /** The version on the main branch that still has to be checked, or was. */
@@ -10,19 +18,97 @@ export type After = {
   run: Prove
   at: number
   state: "waits" | "ok" | "bad"
+  /** Further checks waiting in order, for this version or a newer one that landed meanwhile. */
+  pending?: AfterItem[]
+  /** Whether an earlier check of the current commit already failed. */
+  failed?: boolean
   /** The quest that repairs what the last one found. While it is open, no second one is made. */
   quest?: number
   /** Where it runs now. */
   on?: { server: string; since: number }
 }
 
-/** What stands on the project once new work is on its main branch. */
-export function afterLanding(p: Pick<Project, "after">, commit: string, checks: readonly Prove[], now = Date.now()): After | undefined {
-  // Without a whole check in these quests, the one that is known goes on.
-  const run = checks[0] ?? p.after?.run
-  if (!run) return
+function cleanRun(run: Prove): Prove {
   const { before: _b, files: _f, ...only } = run
-  return { commit, run: only, at: now, state: "waits", ...(p.after?.quest !== undefined && { quest: p.after.quest }) }
+  return only
+}
+
+/** What stands on the project once new work is on its main branch. */
+export function afterLanding(
+  p: Pick<Project, "after">,
+  commit: string,
+  checks: readonly Prove[],
+  now = Date.now(),
+  key: (what: Prove) => string = what => proveKey(what),
+): After | undefined {
+  const prev = p.after
+  const declared = checks.filter(w => !!w.run?.trim())
+  // Without a whole check in these quests, the one that is known goes on.
+  const incoming = declared.length ? declared : prev?.run?.run?.trim() ? [prev.run] : []
+  const queue: AfterItem[] = []
+  const seen = new Map<string, Set<string>>()
+  const push = (item: AfterItem) => {
+    const run = cleanRun(item.run)
+    if (!run.run?.trim()) return
+    let keys = seen.get(item.commit)
+    if (!keys) {
+      keys = new Set()
+      seen.set(item.commit, keys)
+    }
+    const id = key(run)
+    if (keys.has(id)) return
+    keys.add(id)
+    queue.push({ commit: item.commit, run, at: item.at })
+  }
+
+  let keptHead = false
+  if (prev?.state === "waits") {
+    push({ commit: prev.commit, run: prev.run, at: prev.at })
+    keptHead = queue.length > 0
+  }
+  for (const item of prev?.pending ?? []) push(item)
+  for (const run of incoming) push({ commit, run, at: now })
+
+  const [head, ...pending] = queue
+  if (!head) return
+  const on = keptHead && prev?.on ? { server: prev.on.server, since: prev.on.since } : undefined
+  return {
+    commit: head.commit,
+    run: head.run,
+    at: head.at,
+    state: "waits",
+    ...(pending.length > 0 && { pending }),
+    ...(keptHead && prev?.failed && { failed: true }),
+    ...(prev?.quest !== undefined && { quest: prev.quest }),
+    ...(on && { on }),
+  }
+}
+
+/** Records one check result and advances atomically to the next waiting item, clearing `on`. */
+export function finishAfter(a: After, result: "ok" | "bad", quest?: number): After {
+  const anyFailed = Boolean(a.failed || result === "bad")
+  const [next, ...rest] = a.pending ?? []
+  if (next) {
+    const sameCommit = next.commit === a.commit
+    const nextQuest = anyFailed || sameCommit ? (quest ?? a.quest) : quest
+    return {
+      commit: next.commit,
+      run: cleanRun(next.run),
+      at: next.at,
+      state: "waits",
+      ...(rest.length > 0 && { pending: rest.map(item => ({ commit: item.commit, run: cleanRun(item.run), at: item.at })) }),
+      ...(sameCommit && anyFailed && { failed: true }),
+      ...(nextQuest !== undefined && { quest: nextQuest }),
+    }
+  }
+  const nextQuest = anyFailed ? (quest ?? a.quest) : undefined
+  return {
+    commit: a.commit,
+    run: cleanRun(a.run),
+    at: a.at,
+    state: anyFailed ? "bad" : "ok",
+    ...(nextQuest !== undefined && { quest: nextQuest }),
+  }
 }
 
 export const REPAIR_TITLE = "Repair what the whole check found after going live"

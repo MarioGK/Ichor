@@ -1014,7 +1014,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1283,7 +1283,7 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (!probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
+          if (!x.noRetry && !probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
             return { proof, retry: { index: i, id, what: resolvedWhat, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
@@ -1308,7 +1308,7 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
-        if (!probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
+        if (!x.noRetry && !probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
           return { proof, retry: { index: i, id, what, spec: nowSpec } }
         }
         publish(i, proof)

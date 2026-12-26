@@ -8,8 +8,20 @@ import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as statusMod from "../../src/status.ts"
 import type { Quest, Task } from "../../src/types.ts"
-import { agentQuestion } from "../trial-t3.ts"
 import type { Trial } from "../trial.ts"
+
+// This scenario also runs on the earlier, single-file trial runner.
+async function agentQuestion() {
+  const { needsYou } = statusMod
+  const question = {
+    id: "saved", n: 1, who: "leader", thread: "saved", server: "alpha", at: Date.now(),
+    parts: [{ text: "Which format?", choices: ["JSON", "Text"] }], kind: "asked", about: "other", state: "open",
+  } satisfies import("../../src/types.ts").Question
+  if (!needsYou({ state: "working", questions: [question] })) {
+    throw new Error("An open agent question on a working quest must appear in Needs you")
+  }
+  return import("../../src/ask.ts")
+}
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
