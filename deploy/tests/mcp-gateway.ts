@@ -74,7 +74,7 @@ const server = Bun.serve({
 
 try {
   const url = "http://127.0.0.1:" + server.port + "/mcp"
-  writeFileSync(env.T3, `#!/bin/bash
+  writeFileSync(env.T3, `#!/usr/bin/env bash
 echo private-canary >&2
 case "$*" in
   'mcp url --json') echo discovery >> "$HOME/log"; printf '%s' "$DISCOVERY" ;;
