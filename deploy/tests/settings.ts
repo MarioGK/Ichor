@@ -86,7 +86,8 @@ k = keeper("a"); k.follows = true; k.heard("z"); is(k, "z", "still", "What follo
 k = keeper("a"); k.type("ab"); k.heard("z"); is(k, "ab", "typing", "Taken from under the hands"); need(k.now.why?.includes("Somebody else"), "Nobody says so.")
 k = keeper("a "); void k.keep("b "); k.heard("b"); answer[0]!({ ok: true }); await tick(); is(k, "b", "saved", "As Ichor wrote it")
 k = keeper("a"); k.type("a"); await k.keep(); is(k, "a", "still", "Nothing changed"); need(!sent.length, "It is sent although nothing changed.")
-k = keeper("a"); k.open("n"); is(k, "n", "still", "What changed while nobody looked is told as news")
+k = keeper("a"); { let calls = 0; k.watch(() => { calls++ }); k.open("n"); is(k, "n", "still", "What changed while nobody looked is told as news"); need(calls === 1, "Opening with a newer value did not notify watchers.") }
+k = keeper("a"); void k.keep("b"); answer[0]!({ ok: true }); await tick(); is(k, "b", "saved", "Saved before reopen"); { let calls = 0; k.watch(() => { calls++ }); k.open("n"); is(k, "n", "still", "Reopen after save"); need(calls === 1, "Reopen after save did not notify watchers."); await tick(50); need(calls === 1, "Old saved timer fired after reopen.") }
 // A new version waits for what is on its way, and for words under somebody's hands, but not for words that were left behind.
 k = keeper("a"); k.type("ab"); need(!busy(k), "Words that nobody looks at any more hold up every new version for ever.")
 { const leave = k.watch(() => {}); need(busy(k), "A new version takes words from under the hands."); leave(); need(!busy(k), "It still waits after the tab is closed.") }

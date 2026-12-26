@@ -3,7 +3,7 @@
  * Finds quests, messages, heroes (Leaders), settings, and executable moves ("pause quest 14", "open servers")
  * instantly at 0ms locally (even offline), merged with debounced server deep search for tasks/results/tavern/memory.
  */
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import type { Project, Quest } from "../../types.ts"
 import { overAt } from "../../clock.ts"
@@ -571,8 +571,6 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
   const guest = live.me?.role === "guest"
 
   const [query, setQuery] = useState("")
-  const deferredQuery = useDeferredValue(query)
-  const isDeferredStale = query !== deferredQuery
   const [searchAll, setSearchAll] = useState(false)
   const [serverHits, setServerHits] = useState<Hit[]>([])
   const [searching, setSearching] = useState(false)
@@ -670,9 +668,9 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
       }
       if (
         q?.plan?.summary &&
-        deferredQuery.trim() &&
-        q.plan.summary.toLowerCase().includes(deferredQuery.trim().toLowerCase()) &&
-        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(deferredQuery.trim().toLowerCase()))
+        query.trim() &&
+        q.plan.summary.toLowerCase().includes(query.trim().toLowerCase()) &&
+        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(query.trim().toLowerCase()))
       ) {
         return `${base}/plan`
       }
@@ -700,7 +698,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
 
   const { groups, flat } = useMemo(() => {
     const local = buildLocalEntries({
-      query: deferredQuery,
+      query,
       live,
       project,
       searchAll,
@@ -766,7 +764,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
       grouped.push({ kind: k, items })
     }
     return { groups: grouped, flat: ordered }
-  }, [deferredQuery, live, project, searchAll, serverHits, projectNames])
+  }, [query, live, project, searchAll, serverHits, projectNames])
 
   const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
   const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
@@ -943,7 +941,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
 
           {flat.length > 0 && (
             <>
-              {(isDeferredStale || (searching && !disconnected)) && <p className="sr-updating" role="status">{isDeferredStale ? "Updating…" : "Checking full history…"}</p>}
+              {searching && !disconnected && <p className="sr-updating" role="status">Checking full history…</p>}
               <div id={listboxId} className="sr-results" role="listbox" aria-label="Search results">
                 {groups.map(g => {
                   const labelId = `${baseOptId}-g-${g.kind}`

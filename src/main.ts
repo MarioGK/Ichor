@@ -1,6 +1,6 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { allOrders } from "./orders.ts"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
@@ -55,7 +55,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, get, listen, openStore, save, settled, state } from "./store.ts"
+import { all, get, home, listen, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -70,6 +70,10 @@ const liveNow = () => {
 const dev = !!process.env.ICHOR_DEV
 const devHtml = dev ? (await import("./web/index.html")).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
+// Read once at startup. A deployment must respect an operator's pause across restarts.
+const automationPaused = existsSync(`${home}/automation-paused`)
+const pausedNotice = "Ichor is paused. You can look at existing work, but new changes cannot be saved."
+const pausedReads = new Set(["older", "search", "look", "push.look", "typing", "news", "feast"])
 let ready = false, stopping = false
 
 // --- The page, and the headers of every answer ---
@@ -261,6 +265,7 @@ const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K
     const reads = r.method === "GET" || r.method === "HEAD"
     // The session with which Ichor tries its own page can only look, whatever is asked for.
     if (!reads && session(r)?.trying) return guard(wrong(403, "This session can only look."))
+    if (automationPaused && !reads && new URL(r.url).pathname !== "/auth/logout") return guard(wrong(503, pausedNotice))
     const peer = s.requestIP(r)?.address ?? ""
     const answer = await fn({ r, url: new URL(r.url), s, peer, ip: caller(r, peer), reads, params: (r.params ?? {}) as Record<K, string> })
     return answer && guard(answer)
@@ -331,7 +336,7 @@ const server = Bun.serve<Socket>({
   routes: {
     // In development Bun serves the page itself, with hot reload.
     ...(devHtml && { "/": devHtml }),
-    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
+    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
     "/share": { POST: route(() => new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })) },
     "/live": route(readyOnly(({ r, url, s }) => {
       const me = session(r)
@@ -527,6 +532,7 @@ const server = Bun.serve<Socket>({
         // The session with which Ichor tries its own page can only look.
         if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
+        if (automationPaused && !pausedReads.has(order)) no(pausedNotice)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
@@ -616,33 +622,39 @@ await openStore()
 restoreLoads()
 agents.onStart()
 checkOwner()
-moveRooms()
-moveProofs()
-await push.start()
-startAgents()
-const curSettings = get("settings", "main")
-if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
-else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
-ensureDefaults()
-if (!all("server").length) {
-  // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
-  for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
-    const [name = "", ssh = ""] = part.trim().split("=")
-    if (SERVER.test(name) && (!ssh || SSH.test(ssh))) save("server", { id: name, ssh: ssh || null, on: true })
-    else if (part.trim()) console.error(`ICHOR_SERVERS: "${part}" is no server.`)
+if (!automationPaused) {
+  moveRooms()
+  moveProofs()
+  await push.start()
+  startAgents()
+  const curSettings = get("settings", "main")
+  if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
+  else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
+  ensureDefaults()
+  if (!all("server").length) {
+    // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
+    for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
+      const [name = "", ssh = ""] = part.trim().split("=")
+      if (SERVER.test(name) && (!ssh || SSH.test(ssh))) save("server", { id: name, ssh: ssh || null, on: true })
+      else if (part.trim()) console.error(`ICHOR_SERVERS: "${part}" is no server.`)
+    }
   }
 }
 ready = true
 void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
-listenToGods()
-hearMain()
-if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
-voice.start(() => stopping)
-// Tests hear a made-up T3 Code, without an engine that would work with it.
-if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
-if (!process.env.ICHOR_EMPTY) {
-  care()
-  // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+if (automationPaused) {
+  console.log("Ichor automation paused. Background work is disabled.")
+} else {
+  listenToGods()
+  hearMain()
+  if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
+  voice.start(() => stopping)
+  // Tests hear a made-up T3 Code, without an engine that would work with it.
+  if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
+  if (!process.env.ICHOR_EMPTY) {
+    care()
+    // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
+    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  }
 }

@@ -102,7 +102,7 @@ export class Keeper<T> {
   /** The tab opens: what happened while nobody looked is no news. */
   open(value: T) {
     const { state } = this.now
-    if (state === "still" || state === "saved" || state === "here" || state === "others") { if (!same(value, this.has)) { this.has = value; this.now = { shown: value, state: "still" } } }
+    if (state === "still" || state === "saved" || state === "here" || state === "others") { if (!same(value, this.has)) { this.has = value; this.set({ shown: value, state: "still" }) } }
     else this.heard(value)
   }
   back() { if (this.now.state === "waiting") void this.keep(this.now.shown) }
