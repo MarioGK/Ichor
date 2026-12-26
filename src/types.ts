@@ -383,7 +383,7 @@ export type Message = {
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
   /** What became of the note. */
-  became?: { kind: BecameKind; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
+  became?: { kind: BecameKind; replyId?: string; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
   /** How often the God left it unhandled. */
   missed?: number
   state?: "failed"

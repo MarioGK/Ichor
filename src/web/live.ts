@@ -1,5 +1,7 @@
 /** The documents of the server, live. */
-import { create } from "zustand"
+import { createStore } from "zustand"
+import { activeAnswer } from "./answer-session.ts"
+import { answerView } from "./answer-view.ts"
 import { useShallow } from "zustand/react/shallow"
 import { historyStart, REACH_MAX } from "../chat-history.ts"
 import type { AgentJoinEntry } from "../agents.ts"
@@ -110,7 +112,7 @@ let leaderMapDirty = false
 let projectMapDirty = false
 
 const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
-export const useLiveStore = create<LiveStore>((_set, get, api) => {
+export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) => {
   // Ichor is client-rendered only; let static-markup tests read the live store state.
   api.getInitialState = get
   return {
@@ -122,7 +124,7 @@ export const useLiveStore = create<LiveStore>((_set, get, api) => {
     projectById: new Map<string, Project>(),
     marks: new Map<string, number>(),
   }
-})
+}))
 
 export const liveSnapshot = () => useLiveStore.getState().snap
 /** The quests as last heard, also when the page has not drawn them yet. */
@@ -327,6 +329,7 @@ export function clearWrong() { clearTimeout(clear); set({ wrong: "" }) }
 export function clearNotice() { clearTimeout(clearNote); set({ note: "" }) }
 
 holds.add(hasVolatile)
+holds.add(() => !!activeAnswer())
 attach(payload => {
   if (ws?.readyState !== 1) return false
   try { ws.send(JSON.stringify(payload)); return true } catch { return false }
@@ -512,10 +515,21 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
       unanswered()
       dropAsked()
     },
-    report: outage => set({
-      state: outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed",
-      outage,
-    }),
+    report: outage => {
+      const state = outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed"
+      if (state !== "closed") {
+        // Access was revoked. Re-enter through the gate with a full snapshot, never replay
+        // against the previous person's documents.
+        mark = ""
+        liveMe = undefined
+        forgetSaying()
+        for (const k of names) { maps[k].clear(); dirty.add(k) }
+        rebuildAllTaskQuests = leaderMapDirty = projectMapDirty = true
+        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
+        useLiveStore.setState({ marks: new Map(), ownUse: undefined })
+      }
+      set({ state, outage })
+    },
   })
 }
 
