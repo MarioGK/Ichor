@@ -141,16 +141,31 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   console.log(`Order after  mark: ${orderAfter.join(",")}`)
 }
 
-// 2. Named dependencies inside the group never run together, free places unusable by group go to others, stuck blocker doesn't hold others forever, shared files follow line.ts (side by side).
+// 2. Priority cannot preempt running work or let another writer jump ahead.
 {
-  // 5 running (1 free place): marked q10 waits on running q1 -> q10 cannot use the place, so q2 gets it!
-  const q1 = mkLine(1, { begun: true, liveAgent: true, files: ["src/shared.ts"] })
+  const files = ["checkout.ts"]
+  const q1 = mkLine(1, { begun: true, liveAgent: true, files })
   const r2to5 = [2, 3, 4, 5].map(n => mkLine(n, { begun: true, liveAgent: true }))
-  const q6 = mkLine(6, { files: ["src/shared.ts"] })
-  const q10 = mkLine(10, { buildsOn: [1], files: ["src/shared.ts"], first: { at: NOW, with: [] } })
-  const dec1 = decideLine([q1, ...r2to5, q6, q10], { now: NOW, agentsFit: () => 1 })
-  eq(dec1.find(d => d.id === "q-10")?.action, "named", "marked quest 10 still waits behind running blocker 1")
-  eq(dec1.find(d => d.id === "q-6")?.action, "admit", "free place unusable by group goes to q6 even when sharing files (side-by-side rule)")
+  const q6 = mkLine(6)
+  const q7 = mkLine(7, { files })
+  const q10 = mkLine(10, { files, first: { at: NOW, with: [] } })
+  const opts = { now: NOW, agentsFit: () => 3 }
+  const blocked = decideLine([q1, q10], opts)[0]
+  need(blocked?.action === "files" && blocked.blockers.join() === "1", "marked quest waits for the checkout.ts builder")
+  const released = decideLine([{ ...q1, state: "delivered" }, q7, q10], opts)
+  eq(released.find(d => d.id === q10.id)?.action, "admit", "marked quest starts when the builder finishes")
+  eq(released.find(d => d.id === q7.id)?.action, "files", "older waiter cannot start alongside the marked quest")
+
+  const dep = mkLine(8, { files })
+  const marked = mkLine(11, { buildsOn: [8], first: { at: NOW, with: [8] } })
+  const waiting = decideLine([q1, q6, q7, dep, marked], opts)
+  eq(waiting.find(d => d.id === dep.id)?.action, "files", "moved-up dependency waits for the builder")
+  eq(waiting.find(d => d.id === q6.id)?.action, "admit", "unrelated work takes a free place")
+  const next = decideLine([q7, dep, marked], opts)
+  eq(next.find(d => d.id === dep.id)?.action, "admit", "dependency gets the file first")
+  eq(next.find(d => d.id === q7.id)?.action, "files", "same-pass admission protects the dependency")
+  const held = decideLine([q6, q7, { ...q10, buildsOn: [6] }], opts)
+  eq(held.find(d => d.id === q7.id)?.action, "files", "waiting quest cannot jump ahead while the marked quest waits on another file")
 
   // Stuck blocker: marked q10 waits on stuck q9 -> q9 is not in movedUp, and q6 still gets the free place (nothing waits forever).
   const q9Stuck = mkLine(9, { state: "stuck", begun: true })

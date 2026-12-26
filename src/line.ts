@@ -2,6 +2,7 @@
  * Pure decisions about the line of quests: who waits for whom, how many may run, and in which order. No store, no git.
  */
 import { firstGroup, orderGroup } from "./first.ts"
+import { cleanPath, covers, IGNORED_PATH, touches } from "./leaders.ts"
 import { WAIT_PLACE } from "./status.ts"
 import type { QuestState } from "./types.ts"
 
@@ -46,6 +47,7 @@ export type LineQuest = {
 export type LineDecision =
   | { id: string; action: "admit" }
   | { id: string; action: "named"; blockers: number[]; stuck: number[] }
+  | { id: string; action: "files"; blockers: number[] }
   | { id: string; action: "room" }
 
 const isEnded = (state: QuestState) => state === "delivered" || state === "stopped"
@@ -102,11 +104,38 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
     .sort((a, b) => a.n - b.n)
 }
 
-/**
- * Decides in one synchronous pass which unbegun `working` quests may begin now,
- * which are held behind a quest that they build on, and which wait because memory is short on every server.
- * Shared files are no reason to wait: that made quests stand in line for hours. Git joins most of it by itself, and a clash is solved once, before the Angel.
- */
+/** Count common paths in open plans, filling a sample of twelve with recent finished plans. */
+function fileConflicts(quests: readonly LineQuest[]) {
+  const paths = new Map<LineQuest, string[]>()
+  const files = (q: LineQuest) => {
+    let list = paths.get(q)
+    if (!list) {
+      list = (q.files ?? []).map(cleanPath).filter(f => f && f !== "." && !IGNORED_PATH.test(f))
+      paths.set(q, list)
+    }
+    return list
+  }
+  const samples = new Map<string, string[][]>()
+  const common = (project: string, path: string) => {
+    let sample = samples.get(project)
+    if (!sample) {
+      const plans = quests.filter(q => q.project === project && files(q).length)
+      sample = plans.filter(q => !isEnded(q.state)).map(files)
+      if (sample.length < 12) {
+        const recent = plans.filter(q => isEnded(q.state))
+          .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+        sample.push(...recent.slice(0, 12 - sample.length).map(files))
+      }
+      samples.set(project, sample)
+    }
+    const count = sample.filter(plan => plan.some(f => touches(f, path))).length
+    return count >= 4 && count * 3 > sample.length
+  }
+  return (q: LineQuest, other: LineQuest) => q.project === other.project
+    && files(q).some(a => files(other).some(b => touches(a, b) && !common(q.project, covers(a, b) ? b : a)))
+}
+
+/** Reserve special files in priority order, including dependencies and starts in this pass. */
 export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number },
@@ -121,7 +150,9 @@ export function decideLine(
   const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
   const candidates = [...inGroup, ...others]
 
-  let starting = allQuests.filter(o => reallyWorking(o) && !o.liveAgent && (o.state === "working" || o.state === "judging")).length
+  const reserved = allQuests.filter(reallyWorking)
+  const conflicts = fileConflicts(allQuests)
+  let starting = reserved.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
 
   const fitCache = new Map<string, number>()
   const fitOf = (project: string) => {
@@ -131,17 +162,10 @@ export function decideLine(
   }
 
   const decisions: LineDecision[] = []
-  const admit = (q: LineQuest) => {
-    decisions.push({ id: q.id, action: "admit" })
-    starting++
-  }
 
   for (const q of candidates) {
-    if (q.anyway) {
-      admit(q)
-      continue
-    }
-    const named = namedBlockers(q, allQuests)
+    const named = q.anyway ? [] : namedBlockers(q, allQuests)
+    if (group.groupIds.has(q.id)) reserved.push(q)
     if (named.length) {
       decisions.push({
         id: q.id,
@@ -151,11 +175,18 @@ export function decideLine(
       })
       continue
     }
-    if (!hasPlace(fitOf(q.project), starting)) {
+    const blockers = reserved.filter(o => o !== q && conflicts(q, o))
+    if (blockers.length) {
+      decisions.push({ id: q.id, action: "files", blockers: blockers.map(o => o.n).sort((a, b) => a - b) })
+      continue
+    }
+    if (!q.anyway && !hasPlace(fitOf(q.project), starting)) {
       decisions.push({ id: q.id, action: "room" })
       continue
     }
-    admit(q)
+    if (!group.groupIds.has(q.id)) reserved.push(q)
+    decisions.push({ id: q.id, action: "admit" })
+    starting++
   }
 
   return decisions

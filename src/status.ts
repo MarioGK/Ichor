@@ -657,7 +657,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
 
   working: (q, qTasks, opts) => {
     const next = "Then the Angel tries the whole."
-    if (!q.anyway && q.behind?.length) {
+    if (q.behind?.length) {
       const now = q.first
         ? (firstBehindSentence(q.behind, q.behindStuck, q.first.with) ?? FIRST_PLACE)
         : q.firstFor !== undefined

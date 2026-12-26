@@ -42,15 +42,24 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   }
 }
 
-// 1. Shared files hold nobody: quests are built side by side, and only a quest that another builds on is waited for.
+// 1. Special files stay exclusive while the quest works. Common files remain parallel.
 {
   const files = Array.from({ length: 20 }, (_, i) => `src/a${i}.ts`)
   for (const over of [{ state: "working" }, { state: "judging" }, { state: "pushing" }, { state: "planning", replanned: true }] as Partial<LineQuest>[]) {
     const working = mk(1, { ...over, begun: true, liveAgent: true, files })
     need(reallyWorking(working), `${over.state} is really working`)
     const dec = decideLine([working, mk(2, { files }), mk(3, { files, tasks: 1, hard: 1 })], { now: NOW, agentsFit: () => 9 })
-    eq(dec.map(d => d.action).join(), "admit,admit", `the same twenty files hold nobody while the other is ${over.state}`)
+    eq(dec.map(d => d.action).join(), "files,files", `special files are held while the other is ${over.state}`)
   }
+
+  const opts = { now: NOW, agentsFit: () => 9 }
+  const active = mk(1, { begun: true, liveAgent: true, files: ["src/types.ts", "./src/cart/", "README.md"] })
+  const history = [2, 3].map(n => mk(n, { state: "delivered", files: ["src/types.ts"] }))
+  const common = mk(4, { files: ["src/types.ts", "README.md"] })
+  eq(decideLine([active, ...history, common], opts)[0]?.action, "admit", "common and ignored paths stay parallel")
+  const cart = mk(5, { files: ["src/cart/checkout.ts"], anyway: true })
+  eq(decideLine([active, cart], opts)[0]?.action, "files", "Start anyway cannot bypass an active writer")
+  eq(decideLine([active, { ...cart, project: "elsewhere" }], opts)[0]?.action, "admit", "paths belong to their project")
 
   // A quest that names another waits for it, also when that one is stuck, but not once it is on the main branch.
   const named = mk(2, { buildsOn: [1], files: ["src/y.ts"] })

@@ -1586,6 +1586,15 @@ try {
     need(media && media.type === "image/png" && media.project === p.id, `Expected stored PNG media for shot ${shot.id}.`)
   })
 
+  // Two earlier plans plus the two writers make these paths common in this project.
+  function commonHistory(c: ScenarioContext, p: Project, files: string[]) {
+    const last = Math.max(0, ...c.store.all("quest").map(q => q.n))
+    for (const n of [last + 1, last + 2]) c.store.save("quest", {
+      id: c.store.newId(), n, project: p.id, title: `Earlier edit ${n}`, goal: "Earlier edit", files,
+      state: "delivered", round: 1, at: n, ended: n, closed: true, cleaned: true,
+    })
+  }
+
   await scenario("quests on the same files are built side by side and the clash is solved once", async c => {
     // Check overlap threshold rules directly: folder coverage and 1-of-12 non-overlap.
     need(!leaders.sharedFiles(["src/a.ts"], Array.from({ length: 12 }, (_, i) => i === 0 ? "src/a.ts" : `src/f${i}.ts`)).much, "One file shared with a plan of 12 must hold up nobody.")
@@ -1594,6 +1603,7 @@ try {
 
     const shared = ["src/quests.ts", "src/god.ts", "src/prompts.ts", "src/leaders.ts"]
     const p = c.project({ push: "alone" }, { "src/quests.ts": "v0\n", "src/god.ts": "v0\n", "src/prompts.ts": "v0\n", "src/leaders.ts": "v0\n" })
+    commonHistory(c, p, shared)
     let releaseQ1!: () => void
     const q1Gate = new Promise<void>(r => { releaseQ1 = r })
     let q1BuilderStarted = false, q2BuilderStarted = false, repairs = 0
@@ -1656,6 +1666,7 @@ try {
   await scenario("a quest that builds on another starts immediately with anyway", async c => {
     const shared = ["a.ts", "b.ts", "c.ts"]
     const p = c.project({ push: "alone" }, { "a.ts": "0\n", "b.ts": "0\n", "c.ts": "0\n" })
+    commonHistory(c, p, shared)
     let releaseQ1!: () => void
     const q1Gate = new Promise<void>(r => { releaseQ1 = r })
     let q1Started = false, q2Started = false
@@ -1727,6 +1738,7 @@ try {
         ? { "shared.txt": "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n" }
         : { "shared.txt": "header\n" }
       const p = c.project({ push: "alone" }, seed)
+      commonHistory(c, p, ["shared.txt"])
       let releaseA!: () => void, releaseB1!: () => void
       const b1Started = new Promise<void>(r => { releaseA = r })
       const aReachedMain = new Promise<void>(r => { releaseB1 = r })
@@ -1823,6 +1835,7 @@ try {
 
   await scenario("clean early merge needs no repair turn and the running builder gets no message", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "top\n2\n3\n4\n5\nbottom\n" })
+    commonHistory(c, p, ["shared.txt"])
     let releaseA!: () => void, releaseB1!: () => void
     const b1Running = new Promise<void>(r => { releaseA = r })
     const b1CanFinish = new Promise<void>(r => { releaseB1 = r })
