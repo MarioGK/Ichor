@@ -7,10 +7,12 @@ import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
+import { testVoiceDeliveryInteractions } from "./voice-delivery-controls.ts"
 
 let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
+await testVoiceDeliveryInteractions()
 const q = JSON.stringify, ichor = await start()
 const row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
 const state = (page: Page, id: string) => page.eval<string>(`${row(id)}?.dataset.state`)
