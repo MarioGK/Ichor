@@ -3918,18 +3918,21 @@ export const afterTiming = { waitMs: 10 * 60_000 }
 /** The whole check of what is live. What it finds is repaired by one quest of its own. */
 function afterTick(p: Project) {
   const a = p.after
-  if (a?.state !== "waits") return
+  if (a?.state !== "waits" || busy.has(`after ${p.id}`)) return
   if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
   // On a rented machine it is through in a minute and disturbs nobody. When none comes, an own server does it once no quest needs it.
   const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !(q.clash && q.passed)))
+  // Told to the page. After a restart of Ichor nothing runs there any more.
+  const tell = (on?: { server: string; since: number }) => { const now = get("project", p.id); if (now?.after && (on || now.after.on)) save("project", { ...now, after: { ...now.after, on } }) }
   // A quest that waits goes first, on a rented machine too: on 25 December this check held one of two while 13 quests waited.
   // A rented machine that is awake with cores left is paid anyway, so there it takes nothing from anybody.
-  if (questsWait() || (!shopSpare(p) && (landWaits.size || (all("quest") as Kept[]).some(q => q.state === "pushing")))) return
+  if (questsWait() || (!shopSpare(p) && (landWaits.size || (all("quest") as Kept[]).some(q => q.state === "pushing")))) return tell()
   let gone = false, over_ = false
   // It may be about to start its next command, so it is ended until it is really over.
   const end = () => { gone = true; if (!over_ && shop) void endProof(shop.server, p, a.commit).then(() => setTimeout(end, 2_000)) }
   const shop = takeShop(p, WHOLE, "rented", undefined, end) ?? (Date.now() - a.at > afterTiming.waitMs && quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined)
-  if (!shop) return
+  if (!shop) return tell()
+  tell({ server: shop.server.id, since: Date.now() })
   const same = () => { const now = get("project", p.id); return now && !now.archived && now.after?.commit === a.commit ? now : undefined }
   once(`after ${p.id}`, async () => {
     try {
@@ -3946,7 +3949,7 @@ function afterTick(p: Project) {
       const open = all("quest").find(q => q.project === p.id && q.n === cur.after!.quest && !["delivered", "stopped"].includes(q.state))
       const made = open ?? post(cur, { title: REPAIR_TITLE, goal: repairGoal(text, a.commit) })
       save("project", { ...(get("project", p.id) ?? cur), after: { ...cur.after!, state: "bad", quest: made.n } })
-    } finally { over_ = true; shop.leave() }
+    } finally { over_ = true; shop.leave(); tell() }
   }, (why, n) => { const now = same(); if (now && n >= 6) save("project", { ...now, after: { ...now.after!, state: "ok" } }); console.error("The whole check after going live:", why) })
 }
 

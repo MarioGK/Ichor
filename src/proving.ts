@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { elsewhere, shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { elsewhere, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
@@ -558,6 +558,8 @@ async function executeRun(
   alone = false,
   /** What was found out before does not count. */
   anew = alone,
+  /** Another job works on that server, and this one neither waits for it nor ends it. */
+  beside = false,
 ): Promise<RunResult> {
   return withServerSlot(server.id, async () => {
     const env: Record<string, string> = {
@@ -568,7 +570,7 @@ async function executeRun(
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       // Several jobs may run on a rented machine at once, so there none waits for another.
-      JOB: server.rented ? "light" : job,
+      JOB: server.rented || beside ? "light" : job,
       // Its cores are all for tests, so the whole check may use every one of them.
       ...(server.rented && { ICHOR_RENTED: "1" }),
       PROOF_OF: job,
@@ -710,10 +712,10 @@ export const endProof = (server: Server, p: Project, commit: string) => run(serv
   sleep 0.2
 done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
 
-/** Waits for a free workshop. */
+/** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what, own ? "own" : undefined)
+    const shop = own ? takeAgain(p) : takeShop(p, what)
     if (shop) return shop
     const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
@@ -949,7 +951,7 @@ export async function prove(
       if ("wait" in ready) return ready
     }
     for (const r of retries) {
-      const retryRes = await executeRun(second, p, r.spec, job, true)
+      const retryRes = await executeRun(second, p, r.spec, job, true, true, !!again)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
