@@ -1,9 +1,9 @@
 /* Diff viewer theme and layout, built from Ichor's colour tokens in style.css. Loaded lazily with diff.tsx. */
 
 .ichor-diff {
-  --diffs-font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  --diffs-header-font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --diffs-font-size: 13px;
+  --diffs-font-family: var(--mono);
+  --diffs-header-font-family: var(--font-body);
+  --diffs-font-size: var(--size-2);
   --diffs-line-height: 20px;
   --diffs-tab-size: 2;
   --diffs-bg-context-override: var(--plate);
@@ -22,7 +22,7 @@
   background: var(--plate);
   color: var(--text);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
   overflow: hidden;
   min-width: 0;
   max-width: 100%;
@@ -37,7 +37,7 @@
 .ichor-diff-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -46,19 +46,19 @@
 }
 
 .ichor-diff-block {
-  border-radius: 10px;
+  border-radius: var(--round);
 }
 
 .ichor-diff-plain {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   background: var(--plate);
   color: var(--text);
   border: 1px solid var(--seam);
-  border-radius: 10px;
+  border-radius: var(--round);
   overflow-x: auto;
   max-width: 100%;
-  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-2)/1.45 var(--mono);
 }
 
 .ichor-diff-plain code {

@@ -36,7 +36,7 @@
 }
 
 .sched-head-title {
-  font-size: 18px;
+  font-size: var(--size-5);
   font-weight: 700;
   letter-spacing: -0.015em;
   white-space: nowrap;
@@ -53,7 +53,7 @@
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
-  padding: 16px 20px calc(28px + env(safe-area-inset-bottom));
+  padding: var(--space-4) 20px calc(28px + env(safe-area-inset-bottom));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 22px;
@@ -63,17 +63,17 @@
 .sched-offline {
   padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--seam));
-  border-radius: 10px;
+  border-radius: var(--round);
   background: var(--plate);
   color: var(--ask);
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 550;
 }
 
 .sched-sec {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -81,20 +81,20 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   flex-wrap: wrap;
   border-bottom: 1px solid var(--seam);
   padding-bottom: 7px;
 }
 
 .sched-sec-head h2 {
-  font-size: 15px;
+  font-size: var(--size-4);
   font-weight: 680;
   letter-spacing: -0.01em;
 }
 
 .sched-sec-sub {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -103,7 +103,7 @@
 .sched-suggests {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -122,7 +122,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -132,7 +132,7 @@
 .sched-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -140,9 +140,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 9px;
-  padding: 14px 16px;
+  padding: 14px var(--space-4);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
   background: var(--plate);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -178,16 +178,16 @@
 }
 
 .sched-card-title h3 {
-  font-size: 16px;
+  font-size: var(--size-4);
   font-weight: 680;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .sched-card-desc {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--dim);
   line-height: 1.4;
 }
@@ -196,8 +196,8 @@
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
-  border-radius: 6px;
-  font-size: 11.5px;
+  border-radius: var(--round);
+  font-size: var(--size-1);
   font-weight: 680;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -234,7 +234,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 3px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
@@ -242,7 +242,7 @@
 .sched-when-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: var(--space-1) 10px;
   color: var(--text);
   font-weight: 560;
 }
@@ -277,8 +277,8 @@
 .sched-wait-line,
 .sched-skip-line {
   padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 13px;
+  border-radius: var(--round);
+  font-size: var(--size-2);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -308,7 +308,7 @@
 .sched-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -318,9 +318,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  padding: 12px;
+  padding: var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 10px;
+  border-radius: var(--round);
   background: var(--ground);
   min-width: 0;
 }
@@ -343,14 +343,14 @@
 
 .sched-own-head h4 {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 650;
   color: var(--text);
 }
 
 .sched-own-list {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -358,9 +358,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 7px;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border: 1px solid var(--seam);
-  border-radius: 10px;
+  border-radius: var(--round);
   background: var(--ground);
   min-width: 0;
 }
@@ -370,17 +370,17 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 10px;
+  gap: var(--space-1) 10px;
 }
 
 .sched-own-name {
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 650;
   color: var(--text);
 }
 
 .sched-own-count {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -390,7 +390,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: var(--space-2) 14px;
 }
 
 .sched-days-field {
@@ -398,7 +398,7 @@
   flex-direction: row !important;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -418,7 +418,7 @@
 
 .sched-fold > summary {
   cursor: pointer;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 560;
   color: var(--dim);
   padding: 6px 2px;
@@ -431,8 +431,8 @@
 
 .sched-runs-groups {
   display: grid;
-  gap: 12px;
-  margin-top: 8px;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
   min-width: 0;
 }
 
@@ -443,7 +443,7 @@
 }
 
 .sched-runs-ws-title {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 680;
   color: var(--dim);
   text-transform: uppercase;
@@ -452,18 +452,18 @@
 
 .sched-runs {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sched-run-item {
   border: 1px solid var(--seam);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border-radius: var(--round);
+  padding: 10px var(--space-3);
   background: var(--ground);
   display: grid;
   gap: 5px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -481,7 +481,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
@@ -515,11 +515,11 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .sched-undo-note {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   line-height: 1.38;
 }
@@ -528,7 +528,7 @@
 
 .sched-ws-groups {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -546,7 +546,7 @@
 }
 
 .sched-ws-head h3 {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 660;
   min-width: 0;
   overflow: hidden;
@@ -555,7 +555,7 @@
 }
 
 .sched-ws-count {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -570,8 +570,8 @@
 .habit {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
-  padding: 12px 14px;
+  border-radius: var(--round);
+  padding: var(--space-3) 14px;
   display: grid;
   gap: 6px;
   min-width: 0;
@@ -593,7 +593,7 @@
 }
 
 .habit-text {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 560;
   min-width: 0;
   flex: 1;
@@ -609,8 +609,8 @@
 .habit-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  font-size: 13px;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -622,12 +622,12 @@
 }
 
 .habit-became {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 6px;
+  gap: var(--space-1) 6px;
   overflow-wrap: anywhere;
 }
 
@@ -645,8 +645,8 @@
 
 .habit > .orders button {
   min-height: 34px;
-  padding: 4px 11px;
-  font-size: 13px;
+  padding: var(--space-1) 11px;
+  font-size: var(--size-2);
 }
 
 .habit-form {
@@ -657,8 +657,8 @@
 .habit-form label,
 .sched-editor label {
   display: grid;
-  gap: 4px;
-  font-size: 13px;
+  gap: var(--space-1);
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
 }
@@ -684,8 +684,8 @@
 .habit-day {
   min-width: 0;
   min-height: 36px;
-  padding: 4px 2px;
-  font-size: 12.5px;
+  padding: var(--space-1) 2px;
+  font-size: var(--size-2);
   font-weight: 560;
   background: var(--plate);
   color: var(--dim);
@@ -698,7 +698,7 @@
 }
 
 .sched-add-head {
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 640;
   color: var(--text);
 }
@@ -711,24 +711,24 @@
   }
 
   .sched-head {
-    padding: calc(4px + env(safe-area-inset-top)) 10px 4px 6px;
+    padding: calc(var(--space-1) + env(safe-area-inset-top)) 10px var(--space-1) 6px;
     min-height: 52px;
   }
 
   .sched-body {
-    padding: 10px 12px calc(24px + env(safe-area-inset-bottom));
-    gap: 16px;
+    padding: 10px var(--space-3) calc(var(--space-5) + env(safe-area-inset-bottom));
+    gap: var(--space-4);
   }
 
   .sched-card {
-    padding: 12px 13px;
+    padding: var(--space-3) 13px;
     gap: 7px;
   }
 
   .sched-page input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   .sched-page select,
   .sched-page textarea {
-    font-size: 16px;
+    font-size: var(--size-4);
     min-height: 44px;
   }
 
@@ -769,7 +769,7 @@
   }
 
   .habit-day {
-    font-size: 11.5px;
-    padding: 4px 1px;
+    font-size: var(--size-1);
+    padding: var(--space-1) 1px;
   }
 }

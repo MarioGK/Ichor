@@ -2,6 +2,7 @@
  * Attachment cards for messages and quests, plus the lazy-mounted `<Files />` viewer host.
  * Keeps `viewer.tsx` (and `pdfview.ts` / `csv.ts`) out of the initial page load until a file is opened.
  */
+import { Button } from "./game/kit.tsx"
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind } from "../kinds.ts"
 import type { Media } from "../types.ts"
@@ -208,7 +209,7 @@ export function Files() {
               >
                 Download
               </a>
-              <button type="button" className="quiet fc-load-btn" onClick={cancelPending}>Close</button>
+              <Button feelKind={false} type="button" className="quiet fc-load-btn" onClick={cancelPending}>Close</Button>
             </div>
           </div>
         </div>

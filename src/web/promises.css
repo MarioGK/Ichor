@@ -8,7 +8,7 @@
 /* --- Task checked result --- */
 
 .task-checked {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--text);
   margin-top: 2px;
@@ -16,24 +16,24 @@
 }
 .checked-tag {
   display: inline-block;
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 650;
   color: var(--done);
-  margin-right: 4px;
+  margin-right: var(--space-1);
 }
 
 /* --- Proof pictures --- */
 
-.shots-wrap { display: grid; gap: 4px }
+.shots-wrap { display: grid; gap: var(--space-1) }
 .shots {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 144px), 1fr));
-  gap: 8px;
+  gap: var(--space-2);
 }
 .shot-tile {
   margin: 0;
   border: 1px solid var(--seam);
-  border-radius: 11px;
+  border-radius: var(--round);
   overflow: hidden;
   background: var(--ground);
   display: grid;
@@ -71,12 +71,12 @@
   min-width: 0;
 }
 .shot-what {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.35;
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.shot-who { font-size: 11.5px; color: var(--dim) }
+.shot-who { font-size: var(--size-1); color: var(--dim) }
 .shot-gone { border-style: dashed }
 .shot-missing {
   display: grid;
@@ -85,7 +85,7 @@
   padding: 10px;
   background: var(--raise);
   border-bottom: 1px solid var(--seam);
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   text-align: center;
 }
@@ -111,8 +111,8 @@
   min-width: 0;
   display: grid;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: 14px;
+  padding: var(--space-3) 14px;
+  border-radius: var(--round);
   border: 1px solid color-mix(in srgb, var(--ask) 56%, var(--seam));
   background: var(--plate);
   overflow-wrap: anywhere;
@@ -139,12 +139,12 @@
 .suggest-badge {
   display: inline-flex;
   align-items: center;
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: .03em;
   text-transform: uppercase;
   padding: 2px 7px;
-  border-radius: 7px;
+  border-radius: var(--round);
   border: 1px solid color-mix(in srgb, var(--ask) 50%, var(--seam));
   background: color-mix(in srgb, var(--ask) 14%, var(--raise));
   color: var(--ask);
@@ -160,7 +160,7 @@
   color: var(--dim);
 }
 .suggest-title {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 650;
   color: var(--text);
   min-width: 0;
@@ -169,7 +169,7 @@
   display: grid;
   gap: 6px;
   padding: 9px 11px;
-  border-radius: 10px;
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--ground);
   min-width: 0;
@@ -177,24 +177,24 @@
 .suggest-row {
   display: grid;
   grid-template-columns: 98px minmax(0, 1fr);
-  gap: 4px 10px;
+  gap: var(--space-1) 10px;
   align-items: baseline;
   min-width: 0;
 }
 .suggest-label {
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 600;
   color: var(--dim);
 }
 .suggest-val {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--text);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .suggest-code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 12.5px;
+  font-family: var(--mono);
+  font-size: var(--size-2);
   font-variant-numeric: tabular-nums;
 }
 .suggest-to {
@@ -207,7 +207,7 @@
   color: var(--done);
 }
 .suggest-wish {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--text);
   white-space: pre-wrap;
@@ -224,21 +224,21 @@
 }
 .suggest-fold > summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 560;
   color: var(--dim);
-  padding: 4px 0;
+  padding: var(--space-1) 0;
 }
 .suggest-fold > summary:hover {
   color: var(--text);
 }
 .suggest-skill-text {
   margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: var(--space-2) 10px;
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
-  font: 12.5px/1.45 var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font: var(--size-2)/1.45 var(--mono);
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -252,7 +252,7 @@
   }
 }
 .suggest-why {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -262,14 +262,14 @@
   gap: 6px;
 }
 .suggest-wait {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--ask);
 }
 .suggest-result {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--text);
-  padding-top: 8px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
   overflow-wrap: anywhere;
 }
@@ -280,17 +280,17 @@
   color: var(--dim);
 }
 @media (max-width: 440px) {
-  .suggest-card { padding: 11px 12px }
+  .suggest-card { padding: 11px var(--space-3) }
   .suggest-row { grid-template-columns: minmax(0, 1fr); gap: 1px }
 }
 
 /* --- Cleanup left-over line --- */
 
 .leftover {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.45;
   color: var(--dim);
-  padding-top: 8px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
   overflow-wrap: anywhere;
 }

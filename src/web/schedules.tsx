@@ -2,6 +2,7 @@
  * Schedules: one owner-only page for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
  * open care suggestions, own-server quiet thread controls, and all owner routines grouped by workspace.
  */
+import { Button } from "./game/kit.tsx"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { threadText } from "../schedule-text.ts"
 import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
@@ -446,7 +447,7 @@ function ScheduleCard({
       )}
 
       <div className="sched-actions">
-        <button
+        <Button kind="main" feelKind={false}
           type="button"
           className="go"
           disabled={!canRunNow}
@@ -456,8 +457,8 @@ function ScheduleCard({
           }}
         >
           {running ? "Running…" : "Run now"}
-        </button>
-        <button
+        </Button>
+        <Button kind="quiet" feelKind={false}
           type="button"
           className="quiet"
           disabled={!connected}
@@ -465,15 +466,15 @@ function ScheduleCard({
           onClick={() => (editing ? setEditing(false) : openEditor())}
         >
           {editing ? "Close" : "Change time"}
-        </button>
+        </Button>
       </div>
 
       {editing && (
         <form className="sched-editor" onSubmit={saveTime}>
           <WhenFields draft={draft} onChange={setDraft} disabled={!connected} />
           <div className="orders">
-            <button type="submit" className="go" disabled={!connected || !!error}>Save time</button>
-            <button type="button" className="quiet" onClick={() => setEditing(false)}>Cancel</button>
+            <Button kind="main" type="submit" className="go" disabled={!connected || !!error}>Save time</Button>
+            <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setEditing(false)}>Cancel</Button>
           </div>
         </form>
       )}
@@ -583,12 +584,12 @@ function OwnThreadsSection({
     <div className="sched-own">
       <div className="sched-own-head">
         <h4>Your own threads</h4>
-        <p className="dim" style={{ fontSize: 13 }}>
+        <p className="dim" style={{ fontSize: "var(--size-2)" }}>
           They are only put out of the way, never deleted, and their folders are not touched.
         </p>
       </div>
       {!servers.length ? (
-        <p className="dim" style={{ fontSize: 13 }}>No own servers yet.</p>
+        <p className="dim" style={{ fontSize: "var(--size-2)" }}>No own servers yet.</p>
       ) : (
         <ul className="sched-own-list">
           {servers.map(s => (
@@ -653,7 +654,7 @@ function OwnServerRow({
       <div className="sched-own-top">
         <span className="sched-own-name">{server.id}</span>
         {own?.why ? (
-          <p className="why" style={{ fontSize: 13 }}>{threadText(own.why)}</p>
+          <p className="why" style={{ fontSize: "var(--size-2)" }}>{threadText(own.why)}</p>
         ) : (
           <span className="sched-own-count">{countText}</span>
         )}

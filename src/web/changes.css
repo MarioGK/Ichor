@@ -3,7 +3,7 @@
 .chg {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   max-width: 100%;
   overflow-x: clip;
@@ -46,11 +46,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
 }
 
 .chg-pick-label {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
   flex: none;
@@ -60,7 +60,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex: 1 1 240px;
   min-width: 0;
 }
@@ -70,22 +70,22 @@
   max-width: 440px;
   min-height: 38px;
   padding: 6px 11px;
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 550;
   background: var(--plate);
   border: 1px solid var(--seam-2);
-  border-radius: 10px;
+  border-radius: var(--round);
   color: var(--text);
 }
 
 .chg-sha {
   flex: none;
-  font: 600 12px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+  font: 600 var(--size-1)/1.2 var(--mono);
   color: var(--dim);
   background: var(--raise);
   border: 1px solid var(--seam);
-  border-radius: 7px;
-  padding: 4px 7px;
+  border-radius: var(--round);
+  padding: var(--space-1) 7px;
 }
 
 .chg-totals {
@@ -93,7 +93,7 @@
   align-items: center;
   gap: 10px;
   margin-left: auto;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   flex: none;
 }
@@ -106,12 +106,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: var(--space-1) 10px;
   border-radius: 999px;
   border: 1.5px dashed var(--ask);
   background: color-mix(in srgb, var(--ask) 12%, var(--plate));
   color: var(--ask);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 650;
   flex: none;
 }
@@ -121,10 +121,10 @@
   align-items: flex-start;
   gap: 9px;
   padding: 10px 13px;
-  border-radius: 12px;
+  border-radius: var(--round);
   border: 1.5px dashed color-mix(in srgb, var(--ask) 75%, transparent);
   background: color-mix(in srgb, var(--ask) 10%, var(--plate));
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--text);
 }
@@ -145,35 +145,35 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: var(--space-2) 10px;
   padding: 9px 11px;
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
 }
 
 .chg-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 6px var(--space-2);
 }
 
 .chg-seg {
   display: inline-flex;
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 10px;
+  border-radius: var(--round);
   padding: 2px;
   gap: 2px;
 }
 
 .chg-seg button {
   min-height: 32px;
-  padding: 4px 10px;
-  font-size: 13px;
+  padding: var(--space-1) 10px;
+  font-size: var(--size-2);
   font-weight: 550;
-  border-radius: 8px;
+  border-radius: var(--round);
   border-color: transparent;
   background: none;
   color: var(--dim);
@@ -193,7 +193,7 @@
 .chg-toggle {
   min-height: 36px;
   padding: 5px 11px;
-  font-size: 13px;
+  font-size: var(--size-2);
   background: var(--ground);
   border: 1px solid var(--seam);
   color: var(--dim);
@@ -217,8 +217,8 @@
 
 .chg-fold-group button {
   min-height: 34px;
-  padding: 4px 9px;
-  font-size: 13px;
+  padding: var(--space-1) 9px;
+  font-size: var(--size-2);
 }
 
 .chg-search {
@@ -234,15 +234,15 @@
   flex: 1 1 120px;
   min-height: 36px;
   padding: 5px 10px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 9px;
+  border-radius: var(--round);
 }
 
 .chg-hits {
   flex: none;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -255,7 +255,7 @@
   height: 34px;
   min-height: 34px;
   padding: 0;
-  border-radius: 9px;
+  border-radius: var(--round);
 }
 
 .chg-search-note {
@@ -266,14 +266,14 @@
   gap: 6px 10px;
   padding-top: 6px;
   border-top: 1px solid var(--seam);
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
 .chg-search-note button {
   min-height: 32px;
-  padding: 4px 10px;
-  font-size: 13px;
+  padding: var(--space-1) 10px;
+  font-size: var(--size-2);
 }
 
 /* --- Notes, notices & empty/loading/error states --- */
@@ -284,12 +284,12 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   padding: 9px 13px;
-  border-radius: 11px;
+  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam);
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -299,22 +299,22 @@
 }
 
 .chg-notice code {
-  font: .92em ui-monospace, "SF Mono", Menlo, monospace;
+  font: .92em var(--mono);
   background: var(--raise);
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--round);
 }
 
 .chg-state-box {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 13px;
+  border-radius: var(--round);
   padding: 26px 18px;
   display: grid;
   gap: 10px;
   justify-items: center;
   text-align: center;
-  font-size: 14.5px;
+  font-size: var(--size-3);
 }
 
 .chg-state-box p {
@@ -331,7 +331,7 @@
 .chg-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   align-items: start;
 }
 
@@ -346,7 +346,7 @@
 .chg-tree-phone {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
   overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -362,12 +362,12 @@
 
 .chg-tree-side-head {
   flex: none;
-  padding: 10px 12px 6px;
+  padding: 10px var(--space-3) 6px;
   border-bottom: 1px solid var(--seam);
 }
 
 .chg-tree-side-head h2 {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 650;
   color: var(--dim);
 }
@@ -375,13 +375,13 @@
 .chg-tree-toggle {
   width: 100%;
   justify-content: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   background: none;
   border: 0;
   border-radius: 0;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   min-height: 44px;
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 600;
 }
 
@@ -412,19 +412,19 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px;
+  gap: var(--space-1);
+  padding: var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
 
 .chg-tree-filter input {
   flex: 1;
   min-height: 34px;
-  padding: 4px 9px;
-  font-size: 13px;
+  padding: var(--space-1) 9px;
+  font-size: var(--size-2);
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 8px;
+  border-radius: var(--round);
 }
 
 .chg-clear-btn {
@@ -438,7 +438,7 @@
 .chg-tree-status {
   flex: none;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   border-bottom: 1px solid var(--seam);
 }
@@ -455,8 +455,8 @@
 }
 
 .chg-tree-empty {
-  padding: 12px 8px;
-  font-size: 13px;
+  padding: var(--space-3) var(--space-2);
+  font-size: var(--size-2);
   text-align: center;
 }
 
@@ -469,8 +469,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px 4px calc(8px + var(--deep, 0) * 12px);
-  font-size: 12.5px;
+  padding: var(--space-1) var(--space-2) var(--space-1) calc(var(--space-2) + var(--deep, 0) * var(--space-3));
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -489,8 +489,8 @@
   text-align: left;
   background: none;
   border: 1px solid transparent;
-  border-radius: 9px;
-  padding: 6px 8px 6px calc(8px + var(--deep, 0) * 12px);
+  border-radius: var(--round);
+  padding: 6px var(--space-2) 6px calc(var(--space-2) + var(--deep, 0) * var(--space-3));
   min-height: 36px;
   font-weight: 450;
 }
@@ -514,8 +514,8 @@
 
 .chg-tree-name {
   flex: 1;
-  font-size: 13px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: var(--size-2);
+  font-family: var(--mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -537,17 +537,17 @@
   gap: 5px;
   flex: none;
   padding: 2px 7px 2px 5px;
-  border-radius: 7px;
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--raise);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 600;
   line-height: 1.2;
 }
 
 .chg-state-sm {
-  padding: 1px 6px 1px 4px;
-  font-size: 11px;
+  padding: 1px 6px 1px var(--space-1);
+  font-size: var(--size-1);
 }
 
 .chg-state-letter {
@@ -555,8 +555,8 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
-  font: 700 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  border-radius: var(--round);
+  font: 700 var(--size-1)/1 var(--mono);
   background: var(--ground);
 }
 
@@ -592,7 +592,7 @@
   border-radius: 999px;
   border: 1px solid var(--seam);
   background: var(--ground);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
   flex: none;
 }
@@ -607,13 +607,13 @@
 .chg-files {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .chg-file {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
   overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -642,11 +642,11 @@
   flex: 1 1 200px;
   justify-content: flex-start;
   text-align: left;
-  gap: 8px;
+  gap: var(--space-2);
   background: none;
   border: 0;
-  border-radius: 8px;
-  padding: 4px 6px;
+  border-radius: var(--round);
+  padding: var(--space-1) 6px;
   min-height: 36px;
   font-weight: 550;
 }
@@ -660,7 +660,7 @@
 }
 
 .chg-file-path {
-  font: 550 13px/1.35 ui-monospace, "SF Mono", Menlo, monospace;
+  font: 550 var(--size-2)/1.35 var(--mono);
   color: var(--text);
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -679,14 +679,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 6px var(--space-2);
   margin-left: auto;
 }
 
 .chg-copy {
   min-height: 32px;
   padding: 3px 9px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   gap: 5px;
 }
 
@@ -695,17 +695,17 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 12px;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--seam);
-  font-size: 13px;
+  font-size: var(--size-2);
   background: var(--plate);
 }
 
 .chg-folded-bar button {
   min-height: 32px;
   padding: 3px 10px;
-  font-size: 13px;
+  font-size: var(--size-2);
 }
 
 .chg-file-body {
@@ -733,20 +733,20 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px 12px;
-  padding: 10px 12px;
+  gap: var(--space-2) var(--space-3);
+  padding: 10px var(--space-3);
   border-top: 1px solid var(--seam);
   background: var(--raise);
 }
 
 .chg-err-inline {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--bright);
 }
 
 .chg-msg {
   padding: 13px 14px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -757,7 +757,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
 }
 
 .chg-msg-hidden {
@@ -774,18 +774,18 @@
 .chg-images {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px;
+  gap: var(--space-3);
+  padding: var(--space-3);
 }
 
 .chg-img-pane {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  gap: 8px;
+  gap: var(--space-2);
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 10px;
+  border-radius: var(--round);
   padding: 10px;
   margin: 0;
 }
@@ -794,8 +794,8 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: var(--space-2);
+  font-size: var(--size-2);
 }
 
 .chg-img-label {
@@ -812,8 +812,8 @@
   display: grid;
   place-items: center;
   min-height: 96px;
-  padding: 8px;
-  border-radius: 8px;
+  padding: var(--space-2);
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background-color: var(--plate);
   background-image:
@@ -839,27 +839,27 @@
   display: grid;
   place-items: center;
   align-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 96px;
   padding: 14px 10px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   border: 1px dashed var(--seam-2);
-  border-radius: 8px;
+  border-radius: var(--round);
 }
 
 /* --- Phone layout & 44 px touch targets --- */
 
 @media (max-width: 759px) {
   .chg-pick-row {
-    gap: 6px 8px;
+    gap: 6px var(--space-2);
   }
 
   .chg-pick {
     max-width: none;
     min-height: 44px;
-    font-size: 15px;
+    font-size: var(--size-4);
   }
 
   .chg-totals {
@@ -869,8 +869,8 @@
   }
 
   .chg-toolbar {
-    padding: 8px;
-    gap: 8px;
+    padding: var(--space-2);
+    gap: var(--space-2);
   }
 
   .chg-search {
@@ -905,7 +905,7 @@
   }
 
   .chg-file-head {
-    padding: 6px 8px;
+    padding: 6px var(--space-2);
   }
 
   .chg-file-meta {

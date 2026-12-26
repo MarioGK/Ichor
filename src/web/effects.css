@@ -25,11 +25,11 @@
   max-width: calc(100vw - 32px);
   padding: 6px 14px;
   border-radius: 99px;
-  background: rgba(10, 11, 14, 0.92);
-  color: #f4f5f8;
-  border: 1px solid #6a111e;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 22px -6px rgba(212, 19, 40, 0.7);
-  font: 650 13.5px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: color-mix(in srgb, var(--plate) 92%, transparent);
+  color: var(--text);
+  border: 1px solid var(--mine-seam);
+  box-shadow: 0 6px 24px var(--shadow), 0 0 22px -6px color-mix(in srgb, var(--blood) 70%, transparent);
+  font: 650 var(--size-3)/1.35 var(--font-body);
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -37,15 +37,15 @@
 }
 
 #effect[data-name="asks"] .effect-words,
-#effect[data-name="stuck"] .effect-words,
-#effect[data-name="level"] .effect-words,
-#effect[data-name="streak"] .effect-words {
-  border-color: rgba(242, 182, 50, 0.7);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 22px -6px rgba(242, 182, 50, 0.55);
+#effect[data-name="stuck"] .effect-words {
+  border-color: color-mix(in srgb, var(--gold) 70%, transparent);
+  box-shadow: 0 6px 24px var(--shadow), 0 0 22px -6px color-mix(in srgb, var(--gold) 55%, transparent);
 }
 
+#effect[data-name="level"] .effect-words,
+#effect[data-name="streak"] .effect-words,
 #effect[data-name="healed"] .effect-words {
-  border-color: rgba(94, 203, 152, 0.65);
+  border-color: color-mix(in srgb, var(--done) 65%, transparent);
 }
 
 #effect .effect-words[data-sr-only] {
@@ -80,11 +80,11 @@
   width: min(320px, calc(100vw - 24px));
   display: grid;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: 14px;
+  padding: var(--space-3) 14px;
+  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--seam-2));
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 14px 36px var(--shadow);
   color: var(--text);
 }
 
@@ -97,19 +97,19 @@
     width: auto;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    padding: 8px 8px 8px 14px;
+    padding: var(--space-2) var(--space-2) var(--space-2) 14px;
   }
   /* The box to write in stays free. */
   .app:has(.say) .effect-offer { bottom: calc(140px + env(safe-area-inset-bottom)) }
 }
 
 .effect-offer p {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 550;
   line-height: 1.35;
 }
 
-.effect-offer p small { display: block; margin-top: 2px; font-weight: 400; font-size: 12.5px; color: var(--dim) }
+.effect-offer p small { display: block; margin-top: 2px; font-weight: 400; font-size: var(--size-2); color: var(--dim) }
 
 .effect-offer .orders {
   justify-content: flex-end;
@@ -117,8 +117,8 @@
 
 .effect-offer button {
   min-height: 32px;
-  padding: 5px 12px;
-  font-size: 13px;
+  padding: 5px var(--space-3);
+  font-size: var(--size-2);
 }
 
 /* --- Settings: Effects & sound controls --- */
@@ -130,7 +130,7 @@
 }
 
 .effects-strength > span {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -144,8 +144,8 @@
   background: var(--plate);
   border-color: var(--seam);
   color: var(--dim);
-  padding: 6px 8px;
-  font-size: 13.5px;
+  padding: 6px var(--space-2);
+  font-size: var(--size-3);
 }
 
 .strength-group button[aria-pressed="true"] {
@@ -165,7 +165,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -180,10 +180,10 @@
   position: relative;
   justify-self: stretch;
   display: grid;
-  gap: 12px;
-  padding: 16px;
+  gap: var(--space-3);
+  padding: var(--space-4);
   min-height: 152px;
-  border-radius: 15px;
+  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam-2);
   overflow: hidden;
@@ -215,7 +215,7 @@
 }
 
 .sample-plate-title b {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 650;
 }
 
@@ -223,13 +223,13 @@
   display: grid;
   grid-template-columns: auto 1fr auto 1fr auto 1fr auto 1fr auto;
   align-items: center;
-  gap: 4px;
-  padding: 6px 4px;
+  gap: var(--space-1);
+  padding: 6px var(--space-1);
 }
 
 .sample-plate-way .way-line {
   height: 2.5px;
-  border-radius: 2px;
+  border-radius: var(--round);
   background: var(--seam-2);
 }
 
@@ -255,7 +255,7 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 700;
   line-height: 1;
   background: var(--ground);
@@ -271,7 +271,7 @@
 .sample-plate-way .way-node.done:hover {
   background: var(--blood);
   border-color: var(--blood);
-  color: #fff;
+  color: var(--text);
 }
 
 .sample-plate-way .way-node.active,
@@ -283,7 +283,7 @@
 .sample-plate-way .way-goal {
   width: 22px;
   height: 22px;
-  border-radius: 4px;
+  border-radius: var(--round);
   rotate: 45deg;
   background: var(--ground);
   border: 2px solid var(--seam-2);
@@ -307,17 +307,17 @@
 /* When one comes back: a line of light around each card or city with news. Only its edge, so that every word stays readable. */
 .back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict }
 .back-light { position: absolute; left: 0; top: 0; clip-path: inset(-8px); --light: var(--blood-bright, var(--blood)) }
-.back-light[data-tone="you"] { --light: var(--gold, #f2b632) }
-.back-light[data-tone="part"] { --light: var(--silver, #aab2c4) }
+.back-light[data-tone="you"] { --light: var(--gold) }
+.back-light[data-tone="part"] { --light: var(--silver) }
 .back-light > i { position: absolute; inset: 0; border: 2px solid var(--light); opacity: 0 }
 .back-light > b { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; opacity: 0; background: linear-gradient(90deg, transparent, var(--light), transparent) }
-.back-light > span { position: absolute; left: 50%; top: 4px; padding: 3px 9px; background: #0a0b0e; border: 1px solid var(--light); color: #f4f5f8; font: 650 13px/1.35 system-ui, -apple-system, sans-serif; white-space: nowrap; opacity: 0 }
+.back-light > span { position: absolute; left: 50%; top: 4px; padding: 3px 9px; background: var(--plate); border: 1px solid var(--light); color: var(--text); font: 650 var(--size-2)/1.35 var(--font-body); white-space: nowrap; opacity: 0 }
 
 /* The answer to a tap, over what was tapped (effects/answer.ts). */
 .tap-answer { position: fixed; z-index: 45; pointer-events: none; contain: layout }
-.tap-answer > i { position: absolute; inset: 0; border: 2px solid var(--bright, #ff5565) }
+.tap-answer > i { position: absolute; inset: 0; border: 2px solid var(--bright) }
 .tap-answer[data-kind="send"] { overflow: hidden }
-.tap-answer[data-kind="switch"] > i { inset: auto 0 0; height: 3px; border: 0; transform-origin: 0 50%; background: var(--bright, #ff5565) }
+.tap-answer[data-kind="switch"] > i { inset: auto 0 0; height: 3px; border: 0; transform-origin: 0 50%; background: var(--bright) }
 .tap-answer[data-side] > i { inset: 0 auto 0 0; width: 3px; height: auto }
-.tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, #ffffff66, transparent) }
+.tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 40%, transparent), transparent) }
 .gk-count { display: inline-block }

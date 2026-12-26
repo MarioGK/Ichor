@@ -25,16 +25,16 @@
   align-items: center;
   justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: 2px var(--space-2);
   width: 100%;
   min-width: 0;
   min-height: 44px;
   padding: 6px 11px;
-  border-radius: 4px;
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -79,7 +79,7 @@ button.shot {
   min-width: 44px;
   min-height: 44px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--round);
   background: none;
   cursor: pointer;
   max-width: 100%;
@@ -114,13 +114,13 @@ button.shot:focus-visible {
   padding: 0;
   border: 0;
   overflow: hidden;
-  background: var(--ground, #000);
-  color: var(--text, #eceef3);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--ground);
+  color: var(--text);
+  font: var(--size-4)/1.45 var(--font-body);
 }
 
 .media-host-dialog::backdrop {
-  background: var(--ground, #000);
+  background: var(--ground);
 }
 
 .media-host-shell {
@@ -130,26 +130,26 @@ button.shot:focus-visible {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background: var(--ground, #000);
+  background: var(--ground);
 }
 
 .media-host-top {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: calc(56px + env(safe-area-inset-top));
   padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
-  background: var(--plate, #0a0b0e);
-  border-bottom: 1px solid var(--seam, #23262f);
+  background: var(--plate);
+  border-bottom: 1px solid var(--seam);
 }
 
 .media-host-title {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 600;
-  color: var(--text, #eceef3);
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -160,7 +160,7 @@ button.shot:focus-visible {
   min-height: 0;
   display: grid;
   place-items: center;
-  padding: 20px max(16px, env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  padding: 20px max(var(--space-4), env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(var(--space-4), env(safe-area-inset-left));
 }
 
 .media-host-card {
@@ -170,26 +170,26 @@ button.shot:focus-visible {
   text-align: center;
   max-width: 34ch;
   padding: 20px 22px;
-  border-radius: 14px;
-  border: 1px solid var(--seam, #23262f);
-  background: var(--plate, #0a0b0e);
-  color: var(--text, #eceef3);
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--plate);
+  color: var(--text);
 }
 
 .media-host-card p {
   margin: 0;
-  color: var(--dim, #969cab);
+  color: var(--dim);
 }
 
 .media-host-card[role="alert"] p {
-  color: var(--text, #eceef3);
+  color: var(--text);
 }
 
 .media-host-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .media-host-btn {
@@ -200,11 +200,11 @@ button.shot:focus-visible {
   min-width: 44px;
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 11px;
-  border: 1px solid var(--seam, #23262f);
-  background: var(--raise, #14161b);
-  color: var(--text, #eceef3);
-  font: 550 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--raise);
+  color: var(--text);
+  font: 550 var(--size-3)/1 var(--font-body);
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
@@ -216,12 +216,12 @@ button.shot:focus-visible {
 }
 
 .media-host-btn-go {
-  background: var(--blood, #d41328);
-  border-color: var(--blood, #d41328);
-  color: #fff;
+  background: var(--blood);
+  border-color: var(--blood);
+  color: var(--text);
 }
 
 .media-host-btn:focus-visible {
-  outline: 2px solid var(--bright, #ff5565);
+  outline: 2px solid var(--bright);
   outline-offset: 2px;
 }

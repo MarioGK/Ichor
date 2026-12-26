@@ -24,7 +24,7 @@
 .folder-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -35,12 +35,12 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   background: var(--plate);
   border: 1px solid var(--seam-2);
-  border-radius: 13px;
+  border-radius: var(--round);
   padding: 10px 14px;
-  font-size: 14px;
+  font-size: var(--size-3);
   overflow-wrap: anywhere;
 }
 
@@ -59,8 +59,8 @@
 
 .folder-failed-list {
   display: grid;
-  gap: 4px;
-  font-size: 13.5px;
+  gap: var(--space-1);
+  font-size: var(--size-3);
   color: var(--dim);
 }
 
@@ -71,22 +71,22 @@
 .folder-note {
   background: var(--plate);
   border: 1px solid color-mix(in srgb, var(--done) 45%, var(--seam));
-  border-radius: 12px;
+  border-radius: var(--round);
   padding: 9px 13px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--text);
 }
 
 .folder-loading {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--dim);
-  padding: 4px 2px;
+  padding: var(--space-1) 2px;
 }
 
 .folder-empty {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 15px;
+  border-radius: var(--round);
   padding: 28px 18px;
   display: grid;
   gap: 10px;
@@ -95,7 +95,7 @@
 }
 
 .folder-empty h2 {
-  font-size: 17px;
+  font-size: var(--size-4);
 }
 
 .folder-empty p {
@@ -110,7 +110,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 12px;
+  gap: 10px var(--space-3);
 }
 
 .folder-search {
@@ -131,18 +131,18 @@
 .folder-group-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   border-bottom: 1px solid var(--seam);
   padding-bottom: 6px;
 }
 
 .folder-group-head h2 {
-  font-size: 15.5px;
+  font-size: var(--size-4);
   font-weight: 650;
 }
 
 .folder-group-head span {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -157,15 +157,15 @@
 .folder-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-1);
   padding: 11px 14px;
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 13px;
+  border-radius: var(--round);
   text-decoration: none;
   color: inherit;
   min-width: 0;
-  transition: border-color .15s, background .15s;
+  transition: border-color var(--move), background var(--move);
 }
 
 .folder-row:hover {
@@ -176,12 +176,12 @@
 .folder-row-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .folder-row-head b {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 620;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -190,7 +190,7 @@
 .folder-row-head time {
   margin-left: auto;
   flex: none;
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -198,7 +198,7 @@
 
 .folder-pill {
   flex: none;
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 99px;
@@ -207,7 +207,7 @@
 }
 
 .folder-row-desc {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--text);
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -217,7 +217,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 2px 7px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -231,7 +231,7 @@
 .folder-plan-groups {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .folder-plan-ws {
@@ -240,7 +240,7 @@
 }
 
 .folder-plan-ws h3 {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-weight: 600;
   padding-left: 2px;
@@ -249,8 +249,8 @@
 .folder-fold {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 13px;
-  padding: 2px 12px 10px;
+  border-radius: var(--round);
+  padding: 2px var(--space-3) 10px;
 }
 
 .folder-fold > summary {
@@ -260,7 +260,7 @@
   justify-content: space-between;
   gap: 10px;
   min-height: 42px;
-  font-size: 14px;
+  font-size: var(--size-3);
   list-style: none;
 }
 
@@ -273,7 +273,7 @@
 }
 
 .folder-fold > summary span {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -293,11 +293,11 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
 }
 
 .folder-path {
-  font: 12.5px ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-2) var(--mono);
   color: var(--dim);
   overflow-wrap: anywhere;
 }
@@ -305,7 +305,7 @@
 .folder-card {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 15px;
+  border-radius: var(--round);
   padding: 18px;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -313,13 +313,13 @@
 
 .folder-skill-doc {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
 .folder-skill-meta {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   padding-bottom: 14px;
   border-bottom: 1px solid var(--seam);
 }
@@ -330,7 +330,7 @@
 }
 
 .folder-skill-meta dt {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 650;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -338,7 +338,7 @@
 }
 
 .folder-skill-meta dd {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -352,11 +352,11 @@
 .folder-budget {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
   padding: 10px 14px;
   display: grid;
   gap: 7px;
-  font-size: 13px;
+  font-size: var(--size-2);
 }
 
 .folder-budget[data-over] {
@@ -368,7 +368,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 10px;
+  gap: var(--space-1) 10px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -379,7 +379,7 @@
 
 .folder-meter {
   height: 6px;
-  border-radius: 6px;
+  border-radius: var(--round);
   background: var(--seam);
   overflow: hidden;
 }
@@ -388,7 +388,7 @@
   display: block;
   height: 100%;
   background: var(--blood);
-  transition: width .2s;
+  transition: width var(--move);
 }
 
 .folder-meter i[data-over] {
@@ -396,7 +396,7 @@
 }
 
 .folder-budget-note {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -409,13 +409,13 @@
 }
 
 .folder-editor-head h2 {
-  font-size: 16px;
+  font-size: var(--size-4);
 }
 
 .folder-editor label {
   display: grid;
   gap: 5px;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -424,42 +424,42 @@
 }
 
 .folder-textarea {
-  font: 14px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-3)/1.5 var(--mono);
   min-height: 240px;
 }
 
 .folder-conflict {
   background: var(--folder-offline-bg);
   border: 1px solid var(--folder-offline-seam);
-  border-radius: 14px;
+  border-radius: var(--round);
   padding: 13px 15px;
   display: grid;
   gap: 10px;
-  font-size: 14px;
+  font-size: var(--size-3);
 }
 
 .folder-conflict-preview {
   display: grid;
-  gap: 8px;
-  padding-top: 8px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
   min-width: 0;
 }
 
 .folder-conflict-preview h3 {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
 .folder-conflict-preview pre {
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border-radius: var(--round);
+  padding: 10px var(--space-3);
   overflow-x: auto;
   max-width: 100%;
   max-height: 240px;
-  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-2)/1.45 var(--mono);
 }
 
 /* --- History & Diff --- */
@@ -473,7 +473,7 @@
 .folder-hist-item {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 14px;
+  border-radius: var(--round);
   overflow: hidden;
   min-width: 0;
 }
@@ -487,12 +487,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   text-align: left;
   background: none;
   border: 0;
   border-radius: 0;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   min-height: 52px;
   font-weight: 400;
 }
@@ -504,7 +504,7 @@
 .folder-hist-toggle .icon {
   color: var(--dim);
   rotate: -90deg;
-  transition: rotate .15s;
+  transition: rotate var(--move);
 }
 
 .folder-hist-item[data-open] .folder-hist-toggle .icon {
@@ -519,7 +519,7 @@
 }
 
 .folder-hist-main b {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 620;
   overflow-wrap: anywhere;
 }
@@ -528,7 +528,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 2px 7px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -538,7 +538,7 @@
   padding: 14px;
   background: var(--ground);
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -547,37 +547,15 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
 }
 
-.folder-seg-tabs {
-  display: inline-flex;
-  gap: 4px;
-  background: var(--plate);
-  border: 1px solid var(--seam);
-  border-radius: 10px;
-  padding: 3px;
-}
-
-.folder-seg-tabs button {
-  background: none;
-  border: 0;
-  border-radius: 7px;
-  min-height: 32px;
-  padding: 4px 11px;
-  font-size: 13px;
-  color: var(--dim);
-}
-
-.folder-seg-tabs button[aria-selected=true] {
-  background: var(--raise);
-  color: var(--text);
-}
+.folder-seg-tabs { min-width: 0 }
 
 .folder-then-card {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
+  border-radius: var(--round);
   padding: 14px;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -585,12 +563,12 @@
 
 .folder-diff-wrap {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .folder-diff-summary {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -598,16 +576,16 @@
 .folder-diff {
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 11px;
-  padding: 4px 0;
+  border-radius: var(--round);
+  padding: var(--space-1) 0;
   overflow-x: auto;
   max-width: 100%;
-  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-2)/1.45 var(--mono);
 }
 
 .folder-diff li {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 2px 10px;
   min-width: max-content;
 }
@@ -646,12 +624,12 @@
 .qp-plan-link-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .qp-plan-link {
   padding-left: 10px;
-  padding-right: 12px;
+  padding-right: var(--space-3);
   border-color: var(--seam);
   color: var(--text);
 }
@@ -730,7 +708,7 @@
   }
 
   .folder-row {
-    padding: 10px 12px;
+    padding: 10px var(--space-3);
   }
 
   .folder-row-head {
@@ -742,13 +720,7 @@
   .folder-editor :is(input, textarea, select),
   .folder-search input,
   .folder-textarea {
-    font-size: 16px;
-  }
-
-  .folder-seg-tabs button {
-    min-height: 44px;
-    padding: 8px 12px;
-    font-size: 14px;
+    font-size: var(--size-4);
   }
 
   .folder-toolbar .orders > button,
@@ -788,7 +760,7 @@
   }
 
   .folder-diff {
-    font-size: 12px;
+    font-size: var(--size-1);
   }
 }
 

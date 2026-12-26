@@ -2,6 +2,7 @@
  * In-chat file viewer for text, code, HTML/SVG source, CSV/TSV/Excel tables, PDF canvases,
  * Word, PowerPoint, zip listings, script source, and safe fallback for unreadable files.
  */
+import { Tabs } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind, type Readable } from "../kinds.ts"
 import { parseDelimited } from "./csv.ts"
@@ -572,20 +573,9 @@ function TableView({
     <>
       <div className="vf-bar">
         {sheets.length > 1 ? (
-          <div className="vf-tabs" role="tablist" aria-label="Sheets">
-            {sheets.map((s, idx) => (
-              <button
-                key={`${s.name}-${idx}`}
-                type="button"
-                role="tab"
-                className="vf-tab"
-                aria-selected={idx === safeTab}
-                onClick={() => setTab(idx)}
-              >
-                {s.name || `Sheet ${idx + 1}`}
-              </button>
-            ))}
-          </div>
+          <Tabs className="vf-tabs" label="Sheets" value={String(safeTab)}
+            items={sheets.map((sheet, i) => ({ id: String(i), label: sheet.name || `Sheet ${i + 1}` }))}
+            onChange={id => setTab(Number(id))} />
         ) : null}
         <span className="vf-bar-note">
           {countText}

@@ -11,7 +11,7 @@ import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from 
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
-import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
+import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
@@ -329,9 +329,9 @@ function MissingPlace({ title, text, backTo, backLabel, project, scopeName, cite
 
   return <main className="questpage" data-missing="">
     <header className="bar-top">
-      <button type="button" className="quiet qp-back" aria-label={backLabel} onClick={() => go(backTo)}>
+      <Button feelKind={false} type="button" className="quiet qp-back" aria-label={backLabel} onClick={() => go(backTo)}>
         <Icon name="back" size={16} /><span>Back</span>
-      </button>
+      </Button>
       {scopeName && <span className="qp-crumb">
         {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={20} />}
         <span>{scopeName}</span>
@@ -343,7 +343,7 @@ function MissingPlace({ title, text, backTo, backLabel, project, scopeName, cite
         <img src={mark} alt="" width={56} height={56} />
         <h1>{title}</h1>
         <p>{text}</p>
-        <button type="button" className="go" onClick={() => go(backTo)}>{backLabel}</button>
+        <Button kind="main" type="button" className="go" onClick={() => go(backTo)}>{backLabel}</Button>
       </div>
     </div>
   </main>

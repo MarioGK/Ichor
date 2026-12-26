@@ -2,7 +2,7 @@
 
 .add-field {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -15,7 +15,7 @@
 }
 
 .add-field-head > label {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -30,12 +30,12 @@
 .add-input {
   width: 100%;
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--size-4);
   min-height: 44px;
-  padding: 9px 44px 9px 12px;
+  padding: 9px 44px 9px var(--space-3);
   background: var(--ground);
   border: 1px solid var(--seam-2);
-  border-radius: 6px;
+  border-radius: var(--round);
   color: var(--text);
 }
 
@@ -53,9 +53,9 @@
 .add-card {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 12px 13px;
-  border-radius: 6px;
+  gap: var(--space-3);
+  padding: var(--space-3) 13px;
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate-2);
   min-width: 0;
@@ -89,18 +89,18 @@
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: var(--space-1) 10px;
   min-width: 0;
 }
 
 .add-card-top b {
-  font-size: 15px;
+  font-size: var(--size-4);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
 .add-ok {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--done);
 }
@@ -109,14 +109,14 @@
   overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  font-size: 12.5px;
+  gap: var(--space-1) 10px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
 
 .add-about {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -130,13 +130,13 @@
   display: grid;
   gap: 3px;
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--ask);
   overflow-wrap: anywhere;
 }
 
 .add-fault-text {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.42;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -157,8 +157,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--seam);
-  border-radius: 6px;
-  padding: 4px;
+  border-radius: var(--round);
+  padding: var(--space-1);
   background: var(--ground);
 }
 
@@ -167,9 +167,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   min-height: 40px;
-  border-radius: 4px;
+  border-radius: var(--round);
   border: 1px solid transparent;
   cursor: pointer;
   min-width: 0;
@@ -189,13 +189,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 7px;
+  gap: var(--space-1) 7px;
   min-width: 0;
   flex: 1;
 }
 
 .add-repo-name {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 550;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -203,7 +203,7 @@
 
 .add-tag {
   flex: none;
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 600;
   color: var(--dim);
   background: var(--plate);
@@ -220,7 +220,7 @@
 
 .add-repo-time {
   flex: none;
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -229,7 +229,7 @@
 .add-more-count,
 .add-hint,
 .add-new-note {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.45;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -254,7 +254,7 @@
 
 .add-more {
   border: 1px solid var(--seam);
-  border-radius: 6px;
+  border-radius: var(--round);
   background: var(--plate-2);
   padding: 0 13px;
   min-width: 0;
@@ -263,7 +263,7 @@
 .add-more > summary {
   cursor: pointer;
   padding: 10px 0;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--text);
   min-width: 0;
 }
@@ -277,7 +277,7 @@
 .add-more-summary {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
 }
@@ -294,15 +294,15 @@
 .add-more-body {
   display: grid;
   gap: 11px;
-  padding: 4px 0 13px;
+  padding: var(--space-1) 0 13px;
   border-top: 1px solid var(--seam);
 }
 
 .add-more-body > label,
 .add-choice-field {
   display: grid;
-  gap: 4px;
-  font-size: 13px;
+  gap: var(--space-1);
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
 }
@@ -313,7 +313,7 @@
 }
 
 .add-servers {
-  gap: 4px 14px;
+  gap: var(--space-1) 14px;
 }
 
 /* Footer inside shared Sheet */
@@ -321,12 +321,12 @@
 .add-foot-inner {
   width: 100%;
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .add-error {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--bright);
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -336,7 +336,7 @@
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .add-submit {
@@ -351,11 +351,11 @@
 
 .first-wishes {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
   min-width: 0;
   padding-left: 25px;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .wish-btn {
@@ -369,9 +369,9 @@
   text-align: left;
   background: var(--plate);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 500;
   line-height: 1.38;
   white-space: normal;
@@ -401,7 +401,7 @@
 
 .wish-sent {
   flex: none;
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 650;
   color: var(--done);
   white-space: nowrap;
@@ -410,7 +410,7 @@
 /* Search dialog "Add a workspace" action row */
 
 .search-add-row {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   border-top: 1px solid var(--seam);
   padding-top: 6px;
 }

@@ -26,7 +26,7 @@
 
 @media (max-width: 759px), (pointer: coarse) {
   .say .write textarea {
-    font-size: 16px;
+    font-size: var(--size-4);
   }
 }
 
@@ -62,7 +62,7 @@
   min-width: 0;
   padding: 0;
   gap: 0;
-  border-radius: 4px;
+  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam-2);
   border-left: 2px solid var(--silver-mid);
@@ -99,11 +99,11 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 50px;
-  padding: 6px 6px 6px 8px;
+  padding: 6px 6px 6px var(--space-2);
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   text-align: left;
   color: var(--text);
 }
@@ -137,7 +137,7 @@ button.chip-open:focus-visible {
   padding: 0;
   margin: -4px 0 -4px -2px;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--round);
   background: transparent;
   cursor: pointer;
   flex: none;
@@ -152,7 +152,7 @@ button.chip-open:focus-visible {
 .tray.chip-tray > li.chip .chip-thumb {
   width: 36px;
   height: 36px;
-  border-radius: 3px;
+  border-radius: var(--round);
   object-fit: cover;
   flex: none;
   display: block;
@@ -164,7 +164,7 @@ button.chip-open:focus-visible {
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 3px;
+  border-radius: var(--round);
   display: grid;
   place-items: center;
   background: var(--raise);
@@ -196,7 +196,7 @@ button.chip-open:focus-visible {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 600;
   line-height: 1.25;
   color: var(--text);
@@ -208,7 +208,7 @@ button.chip-open:focus-visible {
   align-items: center;
   gap: 3px 5px;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--size-1);
   line-height: 1.25;
   color: var(--dim);
 }
@@ -252,8 +252,8 @@ button.chip-open:focus-visible {
   display: inline-flex;
   align-items: center;
   padding: 0 5px;
-  border-radius: 2px;
-  font-size: 10.5px;
+  border-radius: var(--round);
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.02em;
   border: 1px solid color-mix(in srgb, var(--ask) 62%, var(--seam));
@@ -273,7 +273,7 @@ button.chip-mark-btn {
   border-radius: 0;
   background: transparent;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 600;
   white-space: nowrap;
   display: inline-flex;
@@ -324,11 +324,11 @@ button.chip-remove:focus-visible {
 
 .chip-odd {
   margin: 0;
-  padding: 5px 8px;
+  padding: 5px var(--space-2);
   border-top: 1px solid color-mix(in srgb, var(--ask) 45%, var(--seam));
   background: color-mix(in srgb, var(--ask) 10%, var(--plate));
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--size-1);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -338,8 +338,8 @@ button.chip-remove:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 8px;
-  padding: 5px 8px;
+  gap: 6px var(--space-2);
+  padding: 5px var(--space-2);
   border-top: 1px solid color-mix(in srgb, var(--ask) 45%, var(--seam));
   background: color-mix(in srgb, var(--ask) 10%, var(--plate));
 }
@@ -347,7 +347,7 @@ button.chip-remove:focus-visible {
 .chip-error {
   flex: 1 1 120px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--size-1);
   line-height: 1.35;
   color: var(--ask);
   overflow-wrap: anywhere;
@@ -358,11 +358,11 @@ button.chip-retry {
   min-width: 44px;
   min-height: 44px;
   padding: 0 10px;
-  border-radius: 3px;
+  border-radius: var(--round);
   border: 1px solid color-mix(in srgb, var(--ask) 65%, var(--seam));
   background: var(--plate);
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 600;
   gap: 5px;
   white-space: nowrap;
@@ -392,7 +392,7 @@ button.chip-retry:focus-visible {
   display: block;
   height: 100%;
   background: var(--blood);
-  transition: width 0.16s linear;
+  transition: width var(--move);
 }
 
 .chip-bar[data-indeterminate="true"] {
@@ -425,7 +425,7 @@ button.chip-retry:focus-visible {
   gap: 2px;
   max-height: min(96px, 18dvh);
   overflow-y: auto;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.35;
   color: var(--dim);
   scrollbar-width: thin;
@@ -439,24 +439,24 @@ button.chip-retry:focus-visible {
 /* Keep the tray comfortable even when an on-screen keyboard leaves little viewport height. */
 @media (max-height: 480px) {
   .say {
-    margin-bottom: 4px;
-    gap: 4px;
+    margin-bottom: var(--space-1);
+    gap: var(--space-1);
   }
 
   .tray.chip-tray {
     max-height: min(116px, 34dvh);
-    gap: 4px;
+    gap: var(--space-1);
     padding: 1px 1px 2px;
   }
 
   .chip-main {
     min-height: 44px;
-    padding: 4px 6px 4px 7px;
+    padding: var(--space-1) 6px var(--space-1) 7px;
   }
 
   .chip-odd,
   .chip-foot-error {
-    padding: 4px 7px;
+    padding: var(--space-1) 7px;
   }
 
   .say .note {

@@ -8,6 +8,7 @@
  *
  * Styles live in src/web/agent.css (linked from index.html like history.css and changes.css).
  */
+import { Button } from "./game/kit.tsx"
 import {
   memo,
   useCallback,
@@ -787,7 +788,7 @@ function MessageItem({
     <div className="ag-part-foot">
       {partError && <span className="ag-part-err" role="alert">{partError}</span>}
       {hasMoreParts && onLoadPart && (
-        <button
+        <Button feelKind={false}
           type="button"
           className="quiet ag-more-part"
           disabled={loadingPart}
@@ -796,7 +797,7 @@ function MessageItem({
           {loadingPart
             ? "Loading more…"
             : `Load more of this message (${loadedParts} of ${totalParts})`}
-        </button>
+        </Button>
       )}
       {shortenedAtCap && (
         <small className="ag-cut-note">This message was shortened at the size limit.</small>
@@ -1147,8 +1148,8 @@ export function AgentView({
           {goneCite && onDismissGoneCite && <CiteGoneBanner cite={goneCite} onClose={onDismissGoneCite} />}
           <p>{error}</p>
           <div className="orders">
-            {onBack && <button type="button" className="go" onClick={onBack}>{backLabel}</button>}
-            {onRetry && <button type="button" onClick={onRetry}>Try again</button>}
+            {onBack && <Button kind="main" type="button" className="go" onClick={onBack}>{backLabel}</Button>}
+            {onRetry && <Button feelKind={false} type="button" onClick={onRetry}>Try again</Button>}
             {questUrl && <a className="button quiet" href={questUrl}>Open the quest</a>}
             {!questUrl && chatUrl && <a className="button quiet" href={chatUrl}>Open the conversation</a>}
           </div>
@@ -1274,20 +1275,20 @@ export function AgentView({
             {error && (
               <div className="ag-banner" data-kind="warn" role="alert">
                 <span>{error}</span>
-                {onRetry && <button type="button" className="quiet" onClick={onRetry}>Try again</button>}
+                {onRetry && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={onRetry}>Try again</Button>}
               </div>
             )}
 
             {data.first > 0 && onLoadOlder && (
               <div className="ag-older-bar">
-                <button
+                <Button feelKind={false}
                   type="button"
                   className="quiet ag-older-btn"
                   disabled={loadingOlder}
                   onClick={triggerLoadOlder}
                 >
                   {loadingOlder ? "Loading older messages…" : `Load older messages (${data.first} earlier)`}
-                </button>
+                </Button>
               </div>
             )}
 
@@ -2139,7 +2140,7 @@ export function AgentList({
       <div className={`${rootCls} boxed stack`} role="alert">
         <p>{error}</p>
         <div className="orders">
-          <button type="button" onClick={() => setRetryTick(n => n + 1)}>Try again</button>
+          <Button feelKind={false} type="button" onClick={() => setRetryTick(n => n + 1)}>Try again</Button>
         </div>
       </div>
     )

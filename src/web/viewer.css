@@ -21,7 +21,7 @@
   background: var(--ground);
   color: var(--text);
   border: 1px solid var(--seam-2);
-  border-radius: 16px;
+  border-radius: var(--round);
   overflow: hidden;
   box-shadow: 0 24px 60px color-mix(in srgb, var(--ground) 70%, transparent);
 }
@@ -37,7 +37,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left));
+  padding: calc(var(--space-2) + env(safe-area-inset-top)) calc(var(--space-3) + env(safe-area-inset-right)) var(--space-2) calc(14px + env(safe-area-inset-left));
   border-bottom: 1px solid var(--seam);
   background: var(--plate);
   min-width: 0;
@@ -51,7 +51,7 @@
 }
 
 .vf-name {
-  font-size: 15.5px;
+  font-size: var(--size-4);
   font-weight: 650;
   line-height: 1.25;
   margin: 0;
@@ -64,7 +64,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
   white-space: nowrap;
@@ -75,12 +75,12 @@
 .vf-kind {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
+  padding: 1px var(--space-2);
   border-radius: 99px;
   background: var(--raise);
   border: 1px solid var(--seam);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 600;
   flex: none;
 }
@@ -107,9 +107,9 @@
   min-height: 44px;
   min-width: 44px;
   padding: 0 13px;
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 600;
-  border-radius: 10px;
+  border-radius: var(--round);
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -127,15 +127,15 @@
   flex: none;
   display: grid;
   gap: 6px;
-  padding: 8px calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left));
+  padding: var(--space-2) calc(14px + env(safe-area-inset-right)) var(--space-2) calc(14px + env(safe-area-inset-left));
   border-bottom: 1px solid var(--seam);
   background: var(--ground);
 }
 
 .vf-banner {
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 13.5px;
+  border-radius: var(--round);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--size-3);
   line-height: 1.4;
   border: 1px solid var(--seam);
   background: var(--plate);
@@ -179,7 +179,7 @@
 }
 
 .vf-bar-note {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -198,11 +198,11 @@
 /* --- Text, code, HTML/SVG source, Word & PowerPoint --- */
 
 .vf-code {
-  font: 13.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: var(--size-3)/1.55 var(--mono);
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 12px;
-  padding: 14px 16px;
+  border-radius: var(--round);
+  padding: 14px var(--space-4);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   max-width: 100%;
@@ -216,7 +216,7 @@
   white-space: pre;
   display: block;
   min-width: max-content;
-  padding-right: 12px;
+  padding-right: var(--space-3);
 }
 
 .vf-code[data-wrap="true"] code {
@@ -228,7 +228,7 @@
 
 .vf-prose {
   max-width: 72ch;
-  font-size: 15px;
+  font-size: var(--size-4);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -237,7 +237,7 @@
 
 .vf-doc {
   max-width: 72ch;
-  font-size: 15px;
+  font-size: var(--size-4);
   line-height: 1.58;
 }
 
@@ -249,35 +249,7 @@
 
 /* --- Tables (CSV, TSV, Excel) --- */
 
-.vf-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  max-width: 100%;
-  min-width: 0;
-  scrollbar-width: thin;
-}
-
-.vf-tab {
-  flex: none;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 6px 13px;
-  border-radius: 9px;
-  font-size: 13.5px;
-  font-weight: 550;
-  background: var(--plate);
-  border: 1px solid var(--seam);
-  color: var(--dim);
-  white-space: nowrap;
-}
-
-.vf-tab[aria-selected="true"] {
-  background: var(--raise);
-  border-color: var(--blood);
-  color: var(--text);
-}
+.vf-tabs { min-width: 0 }
 
 .vf-table-wrap {
   flex: 1;
@@ -293,7 +265,7 @@
 .vf-table {
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   text-align: left;
   width: max-content;
   min-width: 100%;
@@ -305,7 +277,7 @@
 
 .vf-table th,
 .vf-table td {
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border-right: 1px solid var(--seam);
   border-bottom: 1px solid var(--seam);
   vertical-align: top;
@@ -318,7 +290,7 @@
   background: var(--raise);
   color: var(--text);
   font-weight: 650;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   border-bottom: 1px solid var(--seam-2);
   white-space: nowrap;
 }
@@ -385,7 +357,7 @@
   flex: none;
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 6px;
+  border-radius: var(--round);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -401,7 +373,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   pointer-events: none;
 }
@@ -410,12 +382,12 @@
 
 .vf-zip {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 820px;
 }
 
 .vf-zip-head {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -429,10 +401,10 @@
 .vf-zip-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-3);
   align-items: baseline;
-  padding: 9px 12px;
-  border-radius: 10px;
+  padding: 9px var(--space-3);
+  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam);
 }
@@ -443,13 +415,13 @@
 }
 
 .vf-zip-path {
-  font: 13.5px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: var(--size-3)/1.4 var(--mono);
   overflow-wrap: anywhere;
   color: var(--text);
 }
 
 .vf-zip-size {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -457,18 +429,18 @@
 
 .vf-zip-bad {
   grid-column: 1 / -1;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--ask);
   font-weight: 600;
 }
 
 .vf-zip-text-section {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .vf-zip-text-section h3 {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 650;
   color: var(--dim);
 }
@@ -486,14 +458,14 @@
 }
 
 .vf-state p {
-  font-size: 15px;
+  font-size: var(--size-4);
   line-height: 1.5;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .vf-state small {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -526,25 +498,25 @@
     box-shadow: none;
   }
   .vf-head {
-    gap: 8px;
-    padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+    gap: var(--space-2);
+    padding: calc(var(--space-2) + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) var(--space-2) calc(var(--space-3) + env(safe-area-inset-left));
   }
   .vf-name {
-    font-size: 15px;
+    font-size: var(--size-4);
   }
   .vf-btn {
     padding: 0 10px;
-    font-size: 13.5px;
+    font-size: var(--size-3);
   }
   .vf-bar {
-    padding: 6px calc(10px + env(safe-area-inset-right)) 6px calc(12px + env(safe-area-inset-left));
+    padding: 6px calc(10px + env(safe-area-inset-right)) 6px calc(var(--space-3) + env(safe-area-inset-left));
   }
   .vf-scroll {
-    padding: 12px calc(10px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    padding: var(--space-3) calc(10px + env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) calc(var(--space-3) + env(safe-area-inset-left));
   }
   .vf-code {
-    padding: 11px 12px;
-    font-size: 13px;
+    padding: 11px var(--space-3);
+    font-size: var(--size-2);
   }
 }
 

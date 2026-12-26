@@ -4,6 +4,7 @@
  * virtualization, and context expansion; draws the surrounding file list, folding, search, preferences,
  * and before/after image views in Ichor's style.
  */
+import { Button } from "./game/kit.tsx"
 import {
   useCallback,
   useEffect,
@@ -622,7 +623,7 @@ function ImageSide({
       ) : failed ? (
         <div className="chg-img-empty">
           <span>Could not load this picture.</span>
-          <button
+          <Button kind="quiet" feelKind={false}
             type="button"
             className="quiet"
             onClick={() => {
@@ -631,7 +632,7 @@ function ImageSide({
             }}
           >
             Try again
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="chg-img-frame">
@@ -1763,14 +1764,14 @@ export function ChangesView({
           }}
         />
         {fileFilter && (
-          <button
+          <Button feelKind={false}
             type="button"
             className="quiet chg-clear-btn"
             aria-label="Clear file filter"
             onClick={() => setFileFilter("")}
           >
             <SmallIcon kind="close" />
-          </button>
+          </Button>
         )}
       </div>
       {fileFilter.trim() && (
@@ -1938,7 +1939,7 @@ export function ChangesView({
         {openEndedNote && (
           <div className="chg-notice" role="status">
             <span>{openEndedNote}</span>
-            <button type="button" onClick={() => onPlace("quest")}>Show the whole quest</button>
+            <Button feelKind={false} type="button" onClick={() => onPlace("quest")}>Show the whole quest</Button>
           </div>
         )}
 
@@ -1984,12 +1985,12 @@ export function ChangesView({
               )}
               {visibleFiles.length > 1 && (
                 <div className="chg-fold-group">
-                  <button type="button" className="quiet" onClick={() => foldAll(false)}>
+                  <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => foldAll(false)}>
                     Unfold all
-                  </button>
-                  <button type="button" className="quiet" onClick={() => foldAll(true)}>
+                  </Button>
+                  <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => foldAll(true)}>
                     Fold all
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
@@ -2046,14 +2047,14 @@ export function ChangesView({
                 <SmallIcon kind="down" />
               </button>
               {wordQuery && (
-                <button
+                <Button feelKind={false}
                   type="button"
                   className="quiet chg-step-btn"
                   aria-label="Clear search"
                   onClick={() => setWordQuery("")}
                 >
                   <SmallIcon kind="close" />
-                </button>
+                </Button>
               )}
             </div>
 
@@ -2100,7 +2101,7 @@ export function ChangesView({
       {missingTargetPath && (
         <div className="chg-notice" role="status">
           <span>The file <code>{path}</code> is not in these changes.</span>
-          <button type="button" className="quiet" onClick={() => onPlace(view)}>Clear</button>
+          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => onPlace(view)}>Clear</Button>
         </div>
       )}
 
@@ -2109,9 +2110,9 @@ export function ChangesView({
           <span>
             {hiddenGeneratedCount} generated {hiddenGeneratedCount === 1 ? "file is" : "files are"} hidden.
           </span>
-          <button type="button" className="quiet" onClick={() => updatePrefs({ hideGenerated: false })}>
+          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => updatePrefs({ hideGenerated: false })}>
             Show generated
-          </button>
+          </Button>
         </div>
       )}
 
@@ -2132,7 +2133,7 @@ export function ChangesView({
       {summaryError && !summary && (
         <div className="chg-state-box chg-state-err" role="alert">
           <p>{summaryError}</p>
-          <button type="button" onClick={() => setReloadTick(n => n + 1)}>Try again</button>
+          <Button feelKind={false} type="button" onClick={() => setReloadTick(n => n + 1)}>Try again</Button>
         </div>
       )}
 
@@ -2180,9 +2181,9 @@ export function ChangesView({
             {visibleFiles.length === 0 ? (
               <div className="chg-state-box">
                 <p>All changed files are generated and currently hidden.</p>
-                <button type="button" onClick={() => updatePrefs({ hideGenerated: false })}>
+                <Button feelKind={false} type="button" onClick={() => updatePrefs({ hideGenerated: false })}>
                   Show generated files
-                </button>
+                </Button>
               </div>
             ) : (
               visibleFiles.map(file => {
@@ -2253,7 +2254,7 @@ export function ChangesView({
                         {file.kind === "binary" && <span className="chg-tag">Binary</span>}
                         {file.kind === "submodule" && <span className="chg-tag">Submodule</span>}
                         <ChangeCount added={file.added} removed={file.removed} />
-                        <button
+                        <Button feelKind={false}
                           type="button"
                           className="quiet chg-copy"
                           aria-label={`Copy path ${file.path}`}
@@ -2261,7 +2262,7 @@ export function ChangesView({
                         >
                           <SmallIcon kind={isCopied ? "check" : "copy"} />
                           <span>{isCopied ? "Copied" : "Copy path"}</span>
-                        </button>
+                        </Button>
                       </div>
                     </header>
 
@@ -2269,9 +2270,9 @@ export function ChangesView({
                       whyFolded && (
                         <div className="chg-folded-bar">
                           <span className="dim">{whyFolded} — folded to keep this page fast.</span>
-                          <button type="button" className="quiet" onClick={() => toggleFile(file)}>
+                          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => toggleFile(file)}>
                             {file.large ? "Load and show" : "Show file"}
-                          </button>
+                          </Button>
                         </div>
                       )
                     ) : (
@@ -2293,7 +2294,7 @@ export function ChangesView({
                             <span>
                               Large file ({(file.added + file.removed).toLocaleString()} changed lines).
                             </span>
-                            <button
+                            <Button feelKind={false}
                               type="button"
                               onClick={() => {
                                 setRequestedLarge(prev => {
@@ -2305,16 +2306,16 @@ export function ChangesView({
                               }}
                             >
                               Load changes
-                            </button>
+                            </Button>
                           </div>
                         ) : patchState?.loading && patchState.parts.length === 0 ? (
                           <div className="chg-msg dim" role="status">Loading file…</div>
                         ) : patchState?.error && patchState.parts.length === 0 ? (
                           <div className="chg-msg chg-msg-action chg-msg-err" role="alert">
                             <span>{patchState.error}</span>
-                            <button type="button" onClick={() => { void fetchFilePart(file, undefined, true) }}>
+                            <Button feelKind={false} type="button" onClick={() => { void fetchFilePart(file, undefined, true) }}>
                               Try again
-                            </button>
+                            </Button>
                           </div>
                         ) : patchState && patchState.parts.length > 0 ? (
                           <div className="chg-parts">
@@ -2421,13 +2422,13 @@ export function ChangesView({
                             style={savedHeight ? { minHeight: Math.min(savedHeight, 600) } : undefined}
                           >
                             <span>Waiting to load this file.</span>
-                            <button
+                            <Button kind="quiet" feelKind={false}
                               type="button"
                               className="quiet"
                               onClick={() => { void fetchFilePart(file, undefined, true) }}
                             >
                               Load now
-                            </button>
+                            </Button>
                           </div>
                         )}
                       </div>

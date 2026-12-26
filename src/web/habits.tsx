@@ -1,4 +1,5 @@
 /** Shared schedule time fields and owner routines ("habits"): list row, Run now, last-run outcome, and form. */
+import { Button } from "./game/kit.tsx"
 import { useMemo, useState, type FormEvent } from "react"
 import type { Habit, Message, Project, Quest, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
@@ -337,15 +338,15 @@ export function HabitRow({
       )}
       {h.skipped && <p className="why">{h.skipped}</p>}
       <div className="orders">
-        <button
+        <Button kind="main"
           type="button"
           className="go"
           disabled={!connected || !!projectArchived || isOpen}
           onClick={() => order("schedule.run", { id: `habit:${h.id}` })}
         >
           Run now
-        </button>
-        <button type="button" className="quiet" disabled={!connected} onClick={onEdit}>Change</button>
+        </Button>
+        <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={!connected} onClick={onEdit}>Change</Button>
         <Sure className="quiet" ask="Delete routine?" onYes={() => order("habit.gone", { id: h.id })}>Delete</Sure>
       </div>
     </li>
@@ -456,10 +457,10 @@ export function HabitForm({
         <p className="why" role="alert">This workspace has reached the limit of {MAX_HABITS} routines.</p>
       )}
       <div className="orders">
-        <button type="submit" className="go" disabled={!connected || !!error || !wishText || !targetProject || atLimit}>
+        <Button kind="main" type="submit" className="go" disabled={!connected || !!error || !wishText || !targetProject || atLimit}>
           {initial ? "Save" : "Add routine"}
-        </button>
-        {initial && onDone && <button type="button" className="quiet" onClick={onDone}>Cancel</button>}
+        </Button>
+        {initial && onDone && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={onDone}>Cancel</Button>}
       </div>
     </form>
   )
