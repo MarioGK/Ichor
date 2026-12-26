@@ -721,7 +721,8 @@ try {
       await Bun.sleep(16)
     }
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
-    await Bun.sleep(100)
+    // Chromium suppresses a tap just after a fling. Let that gesture end before testing a separate tap.
+    await Bun.sleep(800)
 
     const afterDrag = await readCam()
     const dragLog = await readLog()
