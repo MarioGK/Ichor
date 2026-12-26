@@ -1,12 +1,18 @@
-import { answerQuestion, ensureOpenMessages, openQuestions, recordQuestion } from "../../src/ask.ts"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { apply, wish } from "../../src/god.ts"
 import { needsYou } from "../../src/status.ts"
+import { defaultModels } from "../trial-kit.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const { scenario, json, byRole } = t
-  const { defaultModels } = t.rig
+  const loadAsk = async () => {
+    const askPath = join(import.meta.dir, "../../src/ask.ts")
+    need(existsSync(askPath), "Agent questions module src/ask.ts is missing")
+    return await import("../../src/ask.ts")
+  }
 
   await scenario("owner answers: immediate publication even when the quest and memory agree", async c => {
     const text = "Always use JSON for CLI output."
@@ -17,7 +23,8 @@ export default async (t: Trial) => {
       god: json({ settled: [{ question: "q1-1", text: "JSON", from: "quest", quote: text }] }),
     }))
     const q = c.post(p, { title: "CLI format", goal: text, words: [text], notes: [note.id] })
-    const cur = await c.waitFor(q.id, x => !!x.questions?.length)
+    const cur = await c.waitFor(q.id, x => !!x.questions?.length || x.state === "stuck" || x.state === "stopped" || x.state === "delivered")
+    need(!!cur.questions?.length, "Expected an open agent question, got quest state " + cur.state)
     const item = cur.questions![0]!
     need(item.state === "open" && needsYou(cur) && !("hold" in item), "First read must already need the owner")
     const message = c.store.get("message", "ask-" + item.id)
@@ -26,6 +33,7 @@ export default async (t: Trial) => {
   })
 
   await scenario("owner answers: destructive, spending, live and ordinary choices go straight to the owner", async c => {
+    const { answerQuestion, openQuestions, recordQuestion } = await loadAsk()
     const p = c.project()
     const at = Date.now()
     const q = c.store.save("quest", {
@@ -46,6 +54,7 @@ export default async (t: Trial) => {
   })
 
   await scenario("owner answers: autonomous settled output is ignored even with an exact quote", async c => {
+    const { recordQuestion } = await loadAsk()
     const p = c.project()
     const quote = "Always use blue for the background color."
     const q = c.post(p, { title: "Theme", goal: quote, words: [quote] })
@@ -64,6 +73,7 @@ export default async (t: Trial) => {
   })
 
   await scenario("owner answers: repeated recording and publication create one message and one answer", async c => {
+    const { answerQuestion, ensureOpenMessages, recordQuestion } = await loadAsk()
     const p = c.project()
     const q = c.store.save("quest", {
       id: "once", n: 1, project: p.id, title: "Once", goal: "Choose", state: "paused", round: 1, at: Date.now(),
