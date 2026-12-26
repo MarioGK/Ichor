@@ -8,7 +8,7 @@ import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting } from "./clock.ts"
-import { giveBack } from "./tries.ts"
+import { giveBack as giveTryBack } from "./tries.ts"
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
 import { git, type Git } from "./git.ts"
@@ -4370,7 +4370,7 @@ export function keepHour(p: Project, q: Kept): boolean {
   }
   if (q.clock.again || q.clock.last) {
     const said = q.clock.again ? "Not done in time for the second time." : "Not done in time after it was started again."
-    stuck(q, `${said} ${why}`, "plans", { judge: undefined, leader: undefined, help: giveBack(q, tasks) })
+    stuck(q, `${said} ${why}`, "plans", { judge: undefined, leader: undefined, help: giveTryBack(q, tasks) })
     return true
   }
   const next = move(q, {

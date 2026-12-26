@@ -170,4 +170,31 @@ process.exit(0)
     const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
     need(code === 0, `Restarted engine: ${err || out}`)
   })
+
+  await scenario("clock anew: a repair that came to nothing by the clock is given back once", async c => {
+    const { keepHour } = await import("../../src/quests.ts")
+    const { stuckHelp } = await import("../../src/stuck.ts")
+    stuckHelp.on = true
+    const p = c.project({ push: "alone" })
+    // Nothing here waits, so no engine step comes in between: the hour alone decides.
+    const q = c.post(p, { title: "Given back", goal: "a.txt" })
+    const task = { id: `${q.id}-1`, quest: q.id, n: 1, title: "Write it", brief: "Write a.txt", role: "builder" as const, done_means: "ok", after: [], state: "waiting" as const, tries: 0 }
+    const key = "plans:fault|a.txt"
+    const repair = (ago: number, lost?: boolean) => ({ n: 1, do: "repair", key, at: Date.now() - ago, ...(lost && { lost }) })
+
+    /** The hour of a quest with these repairs runs out. Says what is counted afterwards. */
+    const runsOut = (total: number, tried: ReturnType<typeof repair>[], run?: KeptTask["run"]) => {
+      c.store.save("task", { ...task, ...(run && { run }) } as KeptTask)
+      c.store.save("quest", { ...get(c, q.id), state: "working", clock: { from: Date.now() - 121 * MIN, again: 1, last: true }, help: { state: "looking", n: 1, reasons: [{ key, tries: total }], total, tried } })
+      need(keepHour(p, get(c, q.id)) && get(c, q.id).state === "stuck", `The hour ends it: ${get(c, q.id).state}`)
+      const help = get(c, q.id).help!
+      return { total: help.total, reason: help.reasons[0]?.tries, lost: help.tried?.map(x => !!x.lost) }
+    }
+    const is = (got: unknown, want: unknown, what: string) => need(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`)
+
+    is(runsOut(2, [repair(20 * MIN), repair(1_000)]), { total: 1, reason: 1, lost: [false, true] }, "The lost repair is given back, the earlier one counts")
+    is(runsOut(2, [repair(20 * MIN, true), repair(1_000)]), { total: 2, reason: 2, lost: [true, false] }, "Never twice in a row")
+    const began = repair(1_000), now = Date.now()
+    is(runsOut(1, [began], { server: "beta", thread: "began", link: "", model: "", started: now, ended: now }), { total: 1, reason: 1, lost: [false] }, "An agent began, so it counts")
+  })
 }
