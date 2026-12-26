@@ -162,7 +162,7 @@ export async function runParts(parts: readonly RunPart[], max: number, track: Tr
     const tmp = part.mkTmp?.()
     if (tmp) track.addDir(tmp)
     const env = tmp
-      ? { ...part.env, HOME: tmp, ICHOR_HOME: `${tmp}/ichor`, T3CODE_HOME: `${tmp}/t3` }
+      ? { ...part.env, TMPDIR: tmp, HOME: tmp, ICHOR_HOME: `${tmp}/ichor`, T3CODE_HOME: `${tmp}/t3` }
       : part.env
     const started = Date.now()
     let stdout = "", stderr = "", code = 1, leftBehind = false
