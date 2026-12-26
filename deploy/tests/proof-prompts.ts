@@ -347,11 +347,31 @@ const plainSearches = [
   "rg 'HOME=' src/a.ts",
   "git grep 'HOME=' src/a.ts",
   "grep -n 'HOME=' src/a.ts | wc -l",
-  "ICHOR_HOME=/tmp/x bun test; grep -n 'HOME=' src/a.ts",
 ]
 for (const sep of [" && ", " || ", "; ", " | ", "\n"]) {
   for (const search of grepSearches) {
-    plainSearches.push(search + sep + "bun test", "bun test" + sep + search)
+    for (const other of ["bun test", "ICHOR_HOME=/tmp/x bun test"]) {
+      plainSearches.push(search + sep + other, other + sep + search)
+    }
+  }
+  for (const literal of ["'HOME='", '"HOME="']) {
+    const search = `grep -n ${literal} src/proving.ts`
+    for (const quote of ["'", '"']) {
+      const home = `${quote}HOME${quote}`
+      const ignore = `${quote}-i${quote}`
+      for (const other of [
+        `unset ${home}; printenv HOME`,
+        `env -u ${home} printenv HOME`,
+        `env ${ignore} printenv HOME`,
+        // Exercise the guard without a trailing printenv HOME.
+        `env ${ignore} bun x`,
+        `unset ${home}`,
+        `echo ${home}`,
+        `echo ${quote}unset${quote}`,
+      ]) {
+        badHomeCmds.push(search + sep + other, other + sep + search)
+      }
+    }
   }
 }
 const okHomeCmds = [
@@ -385,7 +405,9 @@ for (const cmd of [...badHomeCmds, ...okHomeCmds]) {
   const expected = badHomeCmds.includes(cmd)
   if (rejected !== expected) homeFailures.push(`changesHome expected rejection=${expected}: ${cmd}`)
   const errors = planProofProblems([{ ...builder, proof: [{ run: cmd }] }], 20, [cmd])
-  if (errors.length !== (expected ? 2 : 0) || !errors.every(e => e.includes("HOME"))) {
+  const locations = expected ? ["task 1, proof 1:", "tests[1]:"] : []
+  if (errors.length !== locations.length
+    || !locations.every(location => errors.some(e => e.startsWith(location) && e.includes("HOME")))) {
     homeFailures.push(`planProofProblems expected rejection=${expected}: ${cmd}: ${JSON.stringify(errors)}`)
   }
 }

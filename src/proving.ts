@@ -1262,7 +1262,8 @@ function withoutSearchLiterals(cmd: string): string {
     }
     return part
   })
-  return uncertain ? cmd : checked
+  // Keep the original checks if another argument could affect HOME, even inside quotes.
+  return uncertain || /\b(?:HOME|env|unset)\b/.test(checked) ? cmd : checked
 }
 
 /** True when a shell command assigns, appends to, unsets, or clears HOME (which breaks mise shims such as bun). */
