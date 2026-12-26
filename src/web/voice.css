@@ -352,11 +352,10 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="anyway"]) {
   .voice-btn:active:not(:disabled) {
     transform: none;
-  }
-}
+  } } }
 
 /* After the phone rules: the sentence flows as text, and stays a target of 44 px. */
 .voice-waiting-bar a.voice-waiting-later {
