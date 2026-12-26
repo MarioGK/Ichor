@@ -118,6 +118,18 @@ const html = renderToStaticMarkup(createElement(Servers, { live: makeServersFixt
 }
 
 {
+  const summary = (page: string) => page.match(/<p class="sv-line">([\s\S]*?)<\/p>/)?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ") ?? ""
+  const idle = summary(html)
+  need(idle.includes("1 agent connected") && idle.includes("0 active threads"), `Expected separate connection and thread counts, got ${idle}`)
+  const live = makeServersFixture(servers)
+  live.project[0]!.god = { server: "connected-err", thread: "reply", link: "reply", model: "c/o", started: NOW - 1_000 }
+  const render = () => summary(renderToStaticMarkup(createElement(Servers, { live, tasks: [], now: NOW })))
+  need(render().includes("1 active thread ") && render().includes("1 agent connected"), "A running God counts as a thread")
+  live.me = { ...live.me!, role: "member" }
+  need(!render().includes("connected"), "Members do not receive machine agent state")
+}
+
+{
   const card = cardFor(html, "north")
   need(!card.includes("Install the agent") && !card.includes("Pair again"), "SSH servers should not require manual installation")
   need(card.includes("Automatic agent setup"), "SSH servers should explain automatic agent setup")

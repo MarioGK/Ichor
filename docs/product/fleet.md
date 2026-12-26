@@ -13,7 +13,7 @@
 
 The role of the work decides placement. A worker uses the Leader’s model for merge repairs. The Angel only verifies the result. A review can use evidence produced by worker commands. If beta’s dedicated environment is full, offline, disabled, preparing the project or missing a permitted provider, the God or Angel waits. Adding a worker cannot clear that restriction.
 
-Check **Servers** for load, disk, memory and availability, then the workspace’s allowed machines. Writing agents start in waves. Each [placement decision](../../src/servers.ts) counts active agents and reservations once across eligible servers. The [worker capacity check](../../deploy/tests/worker-placement.ts) exercises one and three servers. Heavy commands have a separate [workshop queue](delivery.md). The application’s own load on the page is informational.
+Check **Servers** for load, disk, memory and availability, then the workspace’s allowed machines. The [summary](../../src/web/game/servers.tsx) counts active work threads separately from connected machine agents. Only the owner sees agent connections. A [connected machine can be idle](../../deploy/tests/servers-card.ts). Writing agents start in waves. Each [placement decision](../../src/servers.ts) counts active agents and reservations once across eligible servers. The [worker capacity check](../../deploy/tests/worker-placement.ts) exercises one and three servers. Heavy commands have a separate [workshop queue](delivery.md). The application’s own load on the page is informational.
 
 ## Automatic agent setup
 

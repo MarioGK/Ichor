@@ -136,7 +136,6 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
 
   // Q73: Reuse GoLiveCard unchanged for quests waiting for "Go live".
   if (quest && quest.state === "push?" && !quest.wants && !project?.archived) {
-    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
     const moves: Move[] = [
       releaseMove(!!project?.live),
       { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },

@@ -83,7 +83,7 @@ export function buildTimeline(
           plainWhy = eventReason(e, tasks)
           break
         case "passed": text = e.n ? `The Angel passed it, round ${e.n}` : "The Angel passed it"; break
-        case "pushing": text = "Adding to the project"; break
+        case "pushing": text = "Updating the repository"; break
         case "delivered": text = "Delivered"; break
         case "stuck":
           text = "Stuck"

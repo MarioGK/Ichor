@@ -69,7 +69,7 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
         {!!findings.length && <QuestFindings quest={quest} wounds={findings} />}
         {approval ? (
           <div className="qp-proof-next">
-            <p>The Angel passed it. {project?.live ? "Review the release on the Quest tab." : "Review the work before adding it to the project."}</p>
+            <p>The Angel passed it. {project?.live ? "Review the release on the Quest tab." : "Review the changes before updating the repository."}</p>
             <Button kind="you" size="sm" onClick={onQuest}>Review decision</Button>
           </div>
         ) : delivered ? <p>{project?.live ? "This quest is live." : "This quest has been delivered."}</p> : null}

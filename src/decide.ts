@@ -467,7 +467,7 @@ export function applyOwnerDecision(x: {
   } else if (x.action === "push") {
     if (nowQ.state !== "push?") {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
-      return { ok: false, refused: true, notice: `Quest ${nowQ.n} is not waiting to be added to the project anymore.` }
+      return { ok: false, refused: true, notice: `Quest ${nowQ.n} no longer needs approval to update the repository.` }
     }
     act(nowQ, "push")
   } else if (x.action === "again") {

@@ -108,7 +108,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     group: "you",
   }),
   pushing: (_q, opts) => ({
-    now: "The finished work is being added to the project.",
+    now: "Ichor is updating the repository.",
     next: opts.live ? "Then it goes live." : "It will be finished shortly.",
     you: "You have nothing to do.",
     needs: false,
@@ -122,7 +122,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     group: "run",
   }),
   delivered: (_q, opts) => ({
-    now: opts.live ? "This quest is live." : "This quest was added to the project.",
+    now: opts.live ? "This quest is live." : "The changes are in the repository.",
     next: "Nothing more to do.",
     you: "You have nothing to do.",
     needs: false,

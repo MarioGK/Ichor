@@ -293,6 +293,9 @@ try {
   const ownerPrefs = await push.subscribe(meOwnerKey, { endpoint: epOwner1, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
   need(ownerPrefs.needs && !ownerPrefs.live && !ownerPrefs.called && ownerPrefs.quiet && ownerPrefs.from === "22:00" && ownerPrefs.to === "07:00", `Owner v2 defaults wrong: ${JSON.stringify(ownerPrefs)}`)
   await push.subscribe(meOwnerTs, { endpoint: epOwner2, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
+  const unavailable = await push.sendTest(meOwnerKey, epOwner1, async () => 0)
+  need(!unavailable.ok && unavailable.status === 502 && unavailable.wrong.includes("fcm.googleapis.com")
+    && !unavailable.wrong.includes("owner-1") && unavailable.wrong.includes("Firefox"), "An unreachable service must identify the host and recovery option without revealing a device endpoint.")
   const annPrefs = await push.subscribe(meAnn, { endpoint: epAnn, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
   need(annPrefs.needs && annPrefs.live && annPrefs.called && annPrefs.quiet, `Member defaults wrong: ${JSON.stringify(annPrefs)}`)
   await push.subscribe(meAnnLee, { endpoint: epAnnLee, p256dh: browser.p256dh, auth: browser.authB64, tz: "UTC", v: 2 }, clock)
@@ -322,7 +325,7 @@ try {
   await push.flushOnce(clock + 10_000 + push.WAIT_MS, mockSend)
   need(sent.length === 2 && sent.every(s => s.endpoint === epOwner1 || s.endpoint === epOwner2), `Workspace quest should go only to owner devices: ${JSON.stringify(sent)}`)
   need(
-    sent[0]!.payload.title === "Alpha: add 'Secret engine' to the project?"
+    sent[0]!.payload.title === "Alpha: update the repository for 'Secret engine'?"
     && sent[0]!.payload.body === "Built the engine."
     && sent[0]!.payload.tag.startsWith("need-")
     && sent[0]!.payload.url === "/alpha/2-secret-engine"

@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createConnection, type Socket } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
+import { inner, type Numbered, type Space } from "../src/address.ts"
 import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { freePort } from "./side.ts"
 
@@ -739,19 +740,22 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     // 3. Model choice as the only need: title, body, address, two buttons; plus click handler in worker.
     sendOrder("project", { id: "p-model", archived: false })
     const modelNote = await waitNote(l => l.find(n => n.tag.startsWith("need-")), "model choice notification")
+    // The six workspaces share a name. Check the destination of the disambiguated link.
+    const destination = inner(modelNote.url, ts.docs<Space>("project"), ts.docs<Numbered>("quest"))
     need(
       modelNote.title === "Ichor: which model goes on with 'Build logo picker'?"
       && modelNote.body.length > 0
-      && modelNote.url === "/ichor/1-build-logo-picker",
+      && modelNote.url.endsWith("/1-build-logo-picker")
+      && destination.found && destination.to === "w/p-model/quest/q-model",
       `Bad model choice notification: ${JSON.stringify(modelNote)}`,
     )
     const maxActs = await drv.evalJson<number | null>(`return typeof Notification.maxActions === "number" ? Notification.maxActions : null;`)
-    if (kind === "chromium") {
+    if (kind === "chromium" || (maxActs ?? 0) >= 2 || modelNote.actions.length > 0) {
       need(
         modelNote.actions.length === 2
         && modelNote.actions[0]!.action === "0"
         && modelNote.actions[1]!.action === "1",
-        `Expected 2 action buttons in Chromium, got: ${JSON.stringify(modelNote.actions)}`,
+        `Expected 2 action buttons in ${kind}, got: ${JSON.stringify(modelNote.actions)}`,
       )
     }
     const clickRes = await drv.triggerSwNotificationClick("need-", "0")
@@ -820,10 +824,10 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     // 7. Visible page: navigate back to Ichor so page is visible -> unarchive p-vis -> server sends nothing!
     await drv.navigate(`${baseUrl}/#w/p-main`)
     // Wait until the app has finished connecting and reported visibility to the server.
-    await drv.evalJson<boolean>(`
+    const visible = await drv.evalJson<boolean>(`
       const end = Date.now() + 10000;
       while (Date.now() < end) {
-        if (document.querySelector(".rail .row-chat")) break;
+        if (document.querySelector(".rail .mn-inbox")) break;
         await new Promise(r => setTimeout(r, 100));
       }
       const reg = await navigator.serviceWorker.ready;
@@ -835,8 +839,9 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
           body: JSON.stringify({ endpoint: sub.endpoint, visible: true }),
         });
       }
-      return !!document.querySelector(".rail .row-chat");
+      return !!sub && !!document.querySelector(".rail .mn-inbox") && document.visibilityState === "visible";
     `)
+    need(visible, "The signed-in Ichor page did not reopen with an active subscription")
     await Bun.sleep(500)
     sendOrder("project", { id: "p-vis", archived: false })
     // Poll until flushOnce processes q-vis (after SHORT_WAIT_MS) and verify 0 notifications arrive.

@@ -20,7 +20,7 @@ export const RULE = {
     asking: { yes: true, why: "The plan waits for the owner to approve." },
     working: { yes: false, why: "The team is building the quest." },
     judging: { yes: false, why: "The Angel is checking the finished work." },
-    pushing: { yes: false, why: "Adding the finished work to the project." },
+    pushing: { yes: false, why: "Updating the repository." },
     "push?": { yes: true, why: "Finished work waits for the owner to approve." },
     going: { yes: false, why: "Waiting for the live site to update." },
     delivered: { yes: false, why: "Finished and delivered; stands in chat." },

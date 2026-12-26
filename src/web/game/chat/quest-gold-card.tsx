@@ -71,7 +71,6 @@ export function QuestGoldCard({
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
   if (q.state === "push?" && !q.wants) {
-    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
     const goLiveMoves: Move[] = [
       releaseMove(!!project?.live),
       { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },

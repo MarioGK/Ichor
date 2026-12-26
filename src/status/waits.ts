@@ -20,8 +20,8 @@ export const pausedBeforeNow: Record<QuestState, string> = {
   asking: "Paused while waiting for you to review the plan.",
   working: "Paused while the team was building.",
   judging: "Paused while the Angel was checking the work.",
-  "push?": "Paused while ready to be added to the project.",
-  pushing: "Paused while adding the work to the project.",
+  "push?": "Paused before updating the repository.",
+  pushing: "Paused during the repository update.",
   going: "Paused while waiting for the live site.",
   delivered: "Paused after delivery.",
   stopped: "Paused after being stopped.",
@@ -286,10 +286,10 @@ export function roomWaitNow(q: Quest, stage: "posted" | "planning" | "working" |
 export function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
   if (guest) {
     if (opts.ask) return "Then the owner decides when to finish it."
-    return opts.live ? "Then it goes live." : "Then it is added to the project."
+    return opts.live ? "Then it goes live." : "Then Ichor updates the repository."
   }
   if (opts.ask) return "If it passes, you decide when to finish it."
-  return opts.live ? "If it passes, it goes live." : "If it passes, it is added to the project."
+  return opts.live ? "If it passes, it goes live." : "If it passes, Ichor updates the repository."
 }
 
 export function ownerWaitYou(q: Quest): string {

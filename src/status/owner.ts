@@ -346,7 +346,7 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       return { now: "Tested one last time, exactly as it goes live.", next, you: "You have nothing to do.", needs: false, group: "run" }
     }
     return {
-      now: "Adding the finished work to the project.",
+      now: "Updating the repository.",
       next,
       you: "You have nothing to do.",
       needs: false,
@@ -363,7 +363,7 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
   }),
 
   delivered: (_q, _qTasks, opts) => ({
-    now: opts.live ? "This quest is live." : "This quest was added to the project.",
+    now: opts.live ? "This quest is live." : "The changes are in the repository.",
     next: "Nothing more to do.",
     you: "You have nothing to do.",
     needs: false,

@@ -13,7 +13,7 @@ import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
-import { agentsLabel, liveCounts, type AgentEntry } from "../counts.ts"
+import { liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
 import { onAgent, order, useAllTasks, useLiveSlice, type AgentCode, type State } from "../live.ts"
@@ -498,6 +498,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const settings = live.settings.find(s => s.id === "main")
   const awayOwn = own.filter(s => s.on && s.load && !s.load.online)
   const awakeAll = live.server.filter(s => s.on && s.load?.online && (!s.rented || s.rented.state === "awake"))
+  const connected = live.server.filter(s => s.agent?.connected).length
   const totalFreeGb = awakeAll.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
   const otherAgents = live.server.reduce((n, s) => n + (s.other ?? 0), 0)
   const spentToday = settings?.rent_state?.day_usd ?? 0
@@ -538,14 +539,14 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
       <div className="sv-body">
         {/* One line of numbers without boxes */}
         <p className="sv-line">
-          <span><strong>{awakeAll.length} of {live.server.length}</strong> awake</span>
-          <span>·</span>
-          <span><strong>{allAgents.length}</strong> {allAgents.length === 1 ? "agent" : "agents"}</span>
-          {tests > 0 && <><span>·</span><span><strong>{tests}</strong> {tests === 1 ? "test" : "tests"}</span></>}
-          {otherAgents > 0 && <><span>·</span><span><strong>{otherAgents}</strong> other work</span></>}
-          {awakeAll.length > 0 && <><span>·</span><span><strong>{totalFreeGb.toFixed(0)} GB</strong> free</span></>}
-          {settings?.rent_state && <><span>·</span><span><strong>{money(spentToday)}</strong> today</span></>}
-          {awayOwn.length > 0 && <><span>·</span><span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span></>}
+          <span><strong>{awakeAll.length}/{live.server.length}</strong> awake</span>
+          {owner && <span><strong>{connected}</strong> {connected === 1 ? "agent" : "agents"} connected</span>}
+          <span><strong>{allAgents.length}</strong> active {allAgents.length === 1 ? "thread" : "threads"}</span>
+          {tests > 0 && <span><strong>{tests}</strong> {tests === 1 ? "test" : "tests"}</span>}
+          {otherAgents > 0 && <span><strong>{otherAgents}</strong> other work</span>}
+          {awakeAll.length > 0 && <span><strong>{totalFreeGb.toFixed(0)} GB</strong> free</span>}
+          {settings?.rent_state && <span><strong>{money(spentToday)}</strong> today</span>}
+          {awayOwn.length > 0 && <span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span>}
         </p>
 
         <Tabs
@@ -841,7 +842,7 @@ function ForgeCard({
   const shown = expandAgents ? work : work.slice(0, SHOWN)
 
   const workParts: string[] = []
-  if (up && agents.length > 0) workParts.push(agentsLabel(agents.length))
+  if (up && agents.length > 0) workParts.push(`${agents.length} ${agents.length === 1 ? "thread" : "threads"}`)
   if (up && tests.length > 0) workParts.push(testsLabel(tests.length))
   if (up && other > 0) workParts.push(`${other} other work`)
   const stateLabel =

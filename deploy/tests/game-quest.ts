@@ -305,8 +305,8 @@ for (const q of quests) {
     { what: "delivered", at: NOW - 1_000 },
   ] }, { tasks: victoryTasks, project: { ...project, live: undefined } })
   const recent = limited.match(/<ol class="gq-recent"[^>]*>(.*?)<\/ol>/s)?.[1] ?? ""
-  need(recent.includes("Delivered") && recent.includes("Adding to the project") && recent.includes("round 2")
-    && recent.indexOf("Delivered") < recent.indexOf("Adding to the project")
+  need(recent.includes("Delivered") && recent.includes("Updating the repository") && recent.includes("round 2")
+    && recent.indexOf("Delivered") < recent.indexOf("Updating the repository")
     && !recent.includes("Quest posted") && !recent.includes("hidden review detail"), "victory: only the last three milestones, newest first")
   need(limited.includes(">Ship</span>") && !limited.includes(">Live</span>"), "delivery without a live address must not claim to be live")
   need(html.includes("jf-victory-hero") && html.includes('data-live="true"'), "victory: must render lit VictoryHero")
@@ -326,7 +326,7 @@ for (const q of quests) {
 
   const noLiveProject: Project = { ...project, live: undefined }
   const pushAskHtml = renderPage(byKey.push_ask, { project: noLiveProject })
-  need(pushAskHtml.includes("Go live") && pushAskHtml.includes("The Angel passed it"), "push? (no live): missing Go live / Angel passed it")
+  need(pushAskHtml.includes("Update repository") && !pushAskHtml.includes("Go live") && pushAskHtml.includes("The Angel passed it"), "Without a live address the Angel-approved action must only update the repository")
 }
 
 // Guest isolation

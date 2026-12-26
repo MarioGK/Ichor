@@ -62,7 +62,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-half) var(--space-1);
+  gap: var(--space-half) var(--space-3);
   font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -77,6 +77,7 @@
 }
 
 .sv-line-bad {
+  overflow-wrap: anywhere;
   color: var(--bad-bright);
   font-weight: 660;
 }

@@ -835,7 +835,9 @@ export async function sendTest(me: Me, endpoint: string, sender: typeof send = s
     deleteDevice(d.id)
     return { ok: false, status: 410, gone: true, wrong: "This browser's subscription expired. Turn notifications on again." }
   }
-  return { ok: false, status: 502, wrong: status ? `The push service answered ${status}.` : "The push service did not answer." }
+  const retry = host === "jmt17.google.com" || host === "fcm.googleapis.com"
+    ? "Try again later or turn on notifications in Firefox." : "Try again later."
+  return { ok: false, status: 502, wrong: status ? `The push service answered ${status}.` : `Ichor couldn’t reach ${host}. ${retry}` }
 }
 
 // --- Quick answer route logic ---

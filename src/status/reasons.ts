@@ -107,7 +107,7 @@ export const stuckNow: Record<StuckCause, string> = {
   plans: "Two plans failed, so the quest stopped and needs your help.",
   rounds: "The quest did not pass the Angel after several rounds.",
   merge: "Other work kept changing the same files before this could finish.",
-  send: "The finished work could not be added to the project.",
+  send: "Ichor could not update the repository.",
   live: "The work was added, but the live site did not update in time.",
   answer: "An agent stopped giving usable answers, so the quest halted.",
   error: "Something went wrong and the quest could not continue.",
