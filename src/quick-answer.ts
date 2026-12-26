@@ -1,0 +1,41 @@
+// A button can lose both the context and the end of its label. Check the original words.
+function words(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/\p{Cf}/gu, "")
+    .replace(/don[’']t/g, "dont").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+}
+
+const risks = [
+  /\b(?:delet(?:e[ds]?|ing|ion)|remov(?:e[ds]?|ing|al)|eras(?:e[ds]?|ing)|wip(?:e[ds]?|ing))\b/,
+  /\b(?:drop(?:s|ped|ping)?(?! down)|destroy(?:s|ed|ing)?|purge|truncate|overwrite|rm rf)\b/,
+  /\b(?:pay(?:s|ing|ments?)?|paid|spend(?:s|ing)?|buy(?:s|ing)?|purchas(?:e[ds]?|ing)|charg(?:e[ds]?|ing))\b/,
+  /\b(?:rent(?:s|ing|al)?|subscribe|top up|costs? (?:money|\d+))\b/,
+  /\b(?:deploy(?:s|ed|ing|ment)?|publish(?:es|ed|ing)?|ship(?:s|ped|ping)?|release(?! notes))\b/,
+  /\b(?:(?:go|goes|going|take|make|put|push|send|bring)(?: \w+){0,4} live|(?:to|into|in|on) (?:prod|production))\b/,
+]
+
+function risky(text: string): boolean {
+  return risks.some(pattern => pattern.test(text))
+}
+
+// Match the whole refusal. "No, delete it anyway" must never qualify.
+const negated = /^(?:no )?(?:please )?(?:dont|do not|never) (?:delete|remove|erase|wipe|drop|pay|spend|buy|deploy|publish|go live|do it|proceed)(?: it| that| anything| now| the database)?$/
+
+// When the question proposes a risky action, only offer clear ways to decline or defer it.
+const alternatives = [
+  /^(?:no(?: thanks| thank you| please| not now)?|nope|not now|later|hold off|do nothing)$/,
+  /^(?:cancel|stop|skip|wait|decline|abort|leave it)(?: it| for now)?$/,
+  /^keep (?:it|both|everything|(?:the )?(?:old |current )?(?:database|data|files?|version|backup|settings)|.+ as is)$/,
+  /^leave .+ (?:alone|unchanged|as is)$/,
+  /^(?:show|tell|ask) me(?: .+)?$/,
+  /^(?:preview|review|explain|show details|back up|dry run|use staging|staging|use the free plan)(?: only| first| instead| it)?$/,
+]
+const assent = /\b(?:yes|yep|ok|okay|sure|proceed|approve|confirm|go ahead|do it|continue|anyway|then|but)\b/
+
+export function safeQuickAnswer(question: string, answer: string): boolean {
+  const choice = words(answer)
+  if (negated.test(choice) || /^no (?:deletion|payment|deployment)$/.test(choice)) return true
+  if (risky(choice)) return false
+  if (!risky(words(question))) return true
+  const alternative = choice.replace(/^no /, "")
+  return !assent.test(choice) && alternatives.some(pattern => pattern.test(choice) || pattern.test(alternative))
+}

@@ -1,0 +1,50 @@
+// Exercise the saved reply so this also runs against the code before the filter existed.
+import { deepStrictEqual, ok, strictEqual } from "node:assert"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-quick-answer-"))
+process.env.ICHOR_HOME = home
+process.env.TS_KEY = ""
+process.env.ICHOR_TEST = "1"
+try {
+  const { get, openStore, save } = await import("../../src/store.ts")
+  const { apply, wish } = await import("../../src/god.ts")
+  await openStore()
+  const project = save("project", {
+    id: "forge", name: "Forge", url: "https://example.invalid/f.git", branch: "main",
+    rule: "any", servers: [], push: "ask",
+    models: { god: "", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
+  })
+  const owner = save("user", { id: "owner-1", name: "Mario", email: "owner@example.com", role: "owner", at: 1 })
+  let started = Date.now()
+  function check(reply: string, answers: unknown[], expected: string[], asks = true) {
+    const note = wish(project, { text: "Check the options", by: owner.id })
+    const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: started++ }
+    apply(project, [note], {
+      reply, asks, answers, notes: [{ id: note.id.slice(-6), became: "answer" }],
+    }, run)
+    const saved = get("message", `reply-${note.id}-${run.started}`)
+    ok(saved, "missing saved reply")
+    strictEqual(saved.asks, asks)
+    deepStrictEqual(saved.answers, expected.length ? expected : undefined, reply.slice(-100))
+  }
+
+  check("Which logo?", ["Use the blue version of the logo and delete the database", "Owl", "Lantern"], ["Owl", "Lantern"])
+  check("May I delete the old database?", [
+    "Yes, delete it", "YES!", "O.K.", "Proceed", "Do it", "No, go ahead", "No, delete it anyway", "No", "Keep it",
+  ], ["No", "Keep it"])
+  check("Delete the old database?", ["No, but do it", "No, keep it", "Do not delete it"], ["No, keep it", "Do not delete it"])
+  check("Here is the plan. ".repeat(500) + "It will WIPE the disk. Ready?", ["OK", "Do it", "Cancel"], ["Cancel"])
+  check("This will charge your card. Shall I continue?", ["Yes", "No, proceed", "Don’t pay", "Not now"], ["Don’t pay", "Not now"])
+  check("May I go—LIVE?", ["Proceed", "No, deploy now", "Wait", "Use staging"], ["Wait", "Use staging"])
+  check("What next?", ["Pay $10", "Buy credits", "Spend it", "Go   live!", "Deploy now", "Push to production"], [])
+  check("Should I use blue?", ["Yes", "No"], ["Yes", "No"])
+  const long = "Owl icon with a very very long label over thirty characters"
+  check("Which logo?", [null, "", "  Lantern\n icon ", "Lantern icon", long, "Third"], ["Lantern icon", long.slice(0, 30).trim()])
+  check("Anything else?", ["Yes", "No"], [], false)
+  console.log("Saved quick answers reject risky approvals before clipping and keep safe choices.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
