@@ -82,9 +82,14 @@ esac
   }
   const start = { title: "[GOD] Pallas", message: "test", model: models.god, base: "main", branch: "ichor/god-test" }
   await rejected(t3.start(gamma(), p(), start))
+  await rejected(t3.start(gamma(), p(), { ...start, title: "[Q1][ANGEL R1] Review" }))
+  await rejected(t3.start(reserved, p(), { ...start, title: "[Q1][T1][BUILDER] Merge" }))
   await rejected(t3.start(reserved, p(), { ...start, title: "[CARE] Pallas" }))
   await rejected(t3.startScratch(reserved, { ...start, attachments: [] }))
   const run = { server: "gamma", thread: "old", model: models.god, link: "", started: 0 }
+  await rejected(t3.send({ ...run, branch: "ichor/q1-judge-1" }, "Angel follow-up"))
+  await t3.send({ ...run, server: reserved.id, branch: "ichor/q1-judge-1" }, "Angel follow-up")
+  need(existsSync(`${tmp}/sent-old`), "The Angel could not continue on beta.")
   await rejected(t3.send(run, "God follow-up", { god: true }))
   await rejected(t3.send({ ...run, server: reserved.id }, "Quest follow-up"))
   need(!servers.allowed({ ...p(), rule: "any" }, { id: "alias", on: true, ssh: "user@beta" }), "An alias sent work to beta.")
