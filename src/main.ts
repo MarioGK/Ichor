@@ -482,7 +482,8 @@ const server = Bun.serve<Socket>({
             () => answerQuestion(q.id, qId, ansText, "owner"),
           )
           if (!res.ok) no(res.why ?? "That could not be answered.")
-          return Response.json(withTasks(get("quest", q.id)!))
+          const current = get("quest", q.id)
+          return Response.json(current ? withTasks(current) : { deleted: q.n })
         }
         // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
         if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
