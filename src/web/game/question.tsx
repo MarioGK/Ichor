@@ -1,0 +1,722 @@
+/**
+ * Self-contained agent question component (src/web/game/question.tsx).
+ * Built on kit.tsx primitives; knows nothing of where it stands so it renders identically
+ * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
+ */
+import { memo, useEffect, useId, useRef, useState, type FormEvent } from "react"
+import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
+import { looksSecret } from "../../secret.ts"
+import { whoLabel } from "../../status.ts"
+import type { Quest, Question, QuestionPart } from "../../types.ts"
+import { feel } from "../effects/feel.ts"
+import { Button, Glyph, Plate, Tag } from "./kit.tsx"
+
+export { SECRET_CHOICES, SECRET_NOTICE }
+const WARNING = "Never type keys or passwords here. Put them in Settings."
+export const TRY_AGAIN = "Try again"
+
+// Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
+const draftStore = new Map<string, string>()
+const picksStore = new Map<string, Record<number, string[]>>()
+const partDraftStore = new Map<string, Record<number, string>>()
+
+const DRAFT_PREFIX = "ichor:qdraft:"
+const PICKS_PREFIX = "ichor:qpicks:"
+const PARTS_PREFIX = "ichor:qparts:"
+
+function readStorage(key: string): string | undefined {
+  try {
+    if (typeof sessionStorage === "undefined") return undefined
+    const v = sessionStorage.getItem(key)
+    return v === null ? undefined : v
+  } catch {
+    return undefined
+  }
+}
+
+function writeStorage(key: string, val: string | undefined) {
+  try {
+    if (typeof sessionStorage === "undefined") return
+    if (val === undefined || val === "") sessionStorage.removeItem(key)
+    else sessionStorage.setItem(key, val)
+  } catch {}
+}
+
+function clearDraftTexts(questionId: string) {
+  draftStore.delete(questionId)
+  partDraftStore.delete(questionId)
+  writeStorage(DRAFT_PREFIX + questionId, undefined)
+  writeStorage(PARTS_PREFIX + questionId, undefined)
+}
+
+export function getQuestionDraft(questionId: string): string {
+  const mem = draftStore.get(questionId)
+  if (mem !== undefined) {
+    if (looksSecret(mem)) {
+      draftStore.delete(questionId)
+      writeStorage(DRAFT_PREFIX + questionId, undefined)
+      return ""
+    }
+    return mem
+  }
+  const kept = readStorage(DRAFT_PREFIX + questionId) ?? ""
+  if (!kept) return ""
+  if (looksSecret(kept)) {
+    writeStorage(DRAFT_PREFIX + questionId, undefined)
+    return ""
+  }
+  draftStore.set(questionId, kept)
+  return kept
+}
+
+export function setQuestionDraft(questionId: string, text: string) {
+  if (!text || looksSecret(text)) {
+    draftStore.delete(questionId)
+    writeStorage(DRAFT_PREFIX + questionId, undefined)
+    return
+  }
+  draftStore.set(questionId, text)
+  writeStorage(DRAFT_PREFIX + questionId, text)
+}
+
+function cleanPartDrafts(raw: object): { clean: Record<number, string>; dirty: boolean } {
+  const clean: Record<number, string> = {}
+  let dirty = false
+  for (const [k, v] of Object.entries(raw)) {
+    const idx = /^\d+$/.test(k) ? Number(k) : -1
+    if (!Number.isInteger(idx) || idx < 0 || typeof v !== "string" || !v || looksSecret(v)) {
+      dirty = true
+      continue
+    }
+    clean[idx] = v
+  }
+  const combined = Object.values(clean).join("\n")
+  if (combined && looksSecret(combined)) return { clean: {}, dirty: true }
+  return { clean, dirty }
+}
+
+export function getQuestionPartDrafts(questionId: string): Record<number, string> {
+  const mem = partDraftStore.get(questionId)
+  if (mem) {
+    const { clean, dirty } = cleanPartDrafts(mem)
+    if (dirty) setQuestionPartDrafts(questionId, clean)
+    return clean
+  }
+  const raw = readStorage(PARTS_PREFIX + questionId)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const { clean, dirty } = cleanPartDrafts(parsed)
+        if (Object.keys(clean).length > 0) {
+          partDraftStore.set(questionId, clean)
+          if (dirty) writeStorage(PARTS_PREFIX + questionId, JSON.stringify(clean))
+          return clean
+        }
+      }
+      writeStorage(PARTS_PREFIX + questionId, undefined)
+    } catch {
+      writeStorage(PARTS_PREFIX + questionId, undefined)
+    }
+  }
+  return {}
+}
+
+export function setQuestionPartDrafts(questionId: string, next: Record<number, string>) {
+  const { clean } = cleanPartDrafts(next)
+  if (Object.keys(clean).length > 0) {
+    partDraftStore.set(questionId, clean)
+    writeStorage(PARTS_PREFIX + questionId, JSON.stringify(clean))
+  } else {
+    partDraftStore.delete(questionId)
+    writeStorage(PARTS_PREFIX + questionId, undefined)
+  }
+}
+
+export function clearQuestionDraft(questionId: string) {
+  draftStore.delete(questionId)
+  picksStore.delete(questionId)
+  partDraftStore.delete(questionId)
+  writeStorage(DRAFT_PREFIX + questionId, undefined)
+  writeStorage(PICKS_PREFIX + questionId, undefined)
+  writeStorage(PARTS_PREFIX + questionId, undefined)
+}
+
+function getStoredPicks(questionId: string): Record<number, string[]> {
+  const mem = picksStore.get(questionId)
+  if (mem) return mem
+  const raw = readStorage(PICKS_PREFIX + questionId)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Record<number, string[]>
+      if (parsed && typeof parsed === "object") {
+        picksStore.set(questionId, parsed)
+        return parsed
+      }
+    } catch {}
+  }
+  return {}
+}
+
+function setStoredPicks(questionId: string, next: Record<number, string[]>) {
+  const hasAny = Object.values(next).some(arr => arr.length > 0)
+  if (hasAny) {
+    picksStore.set(questionId, next)
+    writeStorage(PICKS_PREFIX + questionId, JSON.stringify(next))
+  } else {
+    picksStore.delete(questionId)
+    writeStorage(PICKS_PREFIX + questionId, undefined)
+  }
+}
+
+/** Formats multi-part answers as numbered lines (`1. ...`, newline, `2. ...`) so formatAnswerForAgent pairs each part. */
+export function formatMultiAnswer(
+  parts: readonly Question["parts"][number][],
+  picks: Readonly<Record<number, readonly string[]>>,
+  partTexts: Readonly<Record<number, string>> = {},
+): string {
+  return parts
+    .map((part, i) => {
+      const value = part.choices.length > 0
+        ? (picks[i] ?? []).join(", ").trim()
+        : (partTexts[i] ?? "").trim()
+      return `${i + 1}. ${value}`
+    })
+    .join("\n")
+}
+
+function safeInternalHref(href?: string): string | undefined {
+  if (!href) return undefined
+  return href.startsWith("#") || /^\/(?![\/\\])/.test(href) && !/[\t\r\n]/.test(href) ? href : undefined
+}
+
+export type QuestionCardProps = {
+  question: Question
+  quest: Pick<Quest, "id" | "n" | "title" | "project">
+  /** Workspace name when shown in a room or inbox. */
+  projectName?: string
+  /** Internal Ichor link to the quest page (omitted for guests). */
+  questHref?: string
+  /** True for the owner, false for a guest (read-only). */
+  owner?: boolean
+  /** True when the live socket is open; false disables answering and explains why. */
+  connected?: boolean
+  /** True when the workspace is archived. */
+  archived?: boolean
+  /** Latest error text from the server, used to unlock pending buttons on refusal. */
+  error?: string
+  /** Tighter spacing inside a quest card or conversation bubble. */
+  compact?: boolean
+  /** Sends an answer for this question. Returns true if sent, false if refused locally (e.g. offline). */
+  onAnswer: (questionId: string, text: string) => boolean
+  /** Optional custom handler for Try again on unread/approval prompts; defaults to onAnswer(id, "Try again"). */
+  onTryAgain?: () => boolean
+}
+
+export const QuestionCard = memo(function QuestionCard({
+  question,
+  quest,
+  projectName,
+  questHref,
+  owner = true,
+  connected = true,
+  archived = false,
+  error,
+  compact = false,
+  onAnswer,
+  onTryAgain,
+}: QuestionCardProps) {
+  const inputId = useId()
+  const isSecret = secretQuestion(question)
+  const [busyTag, setBusyTag] = useState<string | null>(null)
+  const [localError, setLocalError] = useState("")
+  const [draft, setDraft] = useState(() => (!isSecret && question.state === "open" ? getQuestionDraft(question.id) : ""))
+  const [picks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(question.id) : {}))
+  const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(question.id) : {}))
+  const pendingTagRef = useRef<string | null>(null)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const partTextsRef = useRef(partTexts)
+  partTextsRef.current = partTexts
+
+  // Unlock buttons whenever the quest changes (state/answer/ended), connection changes, or a server error arrives.
+  useEffect(() => {
+    const pendingTag = pendingTagRef.current
+    pendingTagRef.current = null
+    setBusyTag(null)
+    if (error) {
+      setLocalError(error)
+      if (error.includes(SECRET_NOTICE)) {
+        if (pendingTag === "__free__" || looksSecret(draftRef.current)) {
+          setQuestionDraft(question.id, "")
+          setDraft("")
+        }
+        if (pendingTag === "__picks__" || Object.values(partTextsRef.current).some(looksSecret)) {
+          setQuestionPartDrafts(question.id, {})
+          setPartTexts({})
+        }
+        if (pendingTag && pendingTag !== "__free__" && pendingTag !== "__picks__") {
+          clearDraftTexts(question.id)
+          setDraft("")
+          setPartTexts({})
+        }
+      }
+    }
+  }, [question.id, question.state, question.answer, question.ended, connected, error])
+
+  // Clear local drafts once the question is no longer open, or sync when switching question id.
+  useEffect(() => {
+    if (isSecret || question.state !== "open") {
+      clearQuestionDraft(question.id)
+      setDraft("")
+      setPicks({})
+      setPartTexts({})
+      setLocalError("")
+    } else {
+      setDraft(getQuestionDraft(question.id))
+      setPicks(getStoredPicks(question.id))
+      setPartTexts(getQuestionPartDrafts(question.id))
+    }
+  }, [question.id, question.state, isSecret])
+
+  const isOpen = question.state === "open"
+  const isAnswered = question.state === "answered"
+  const isClosed = question.state === "closed"
+  const isFallbackKind = !isSecret && (question.kind === "unread" || question.kind === "approval")
+  const parts: readonly QuestionPart[] = question.parts.length > 0
+    ? question.parts
+    : [{
+        text: question.kind === "approval"
+          ? `${whoLabel(question.who, question.task)} waits for a permission that Ichor cannot give. You can try again.`
+          : question.kind === "unread"
+            ? `${whoLabel(question.who, question.task)} waits for an answer that Ichor cannot read. You can try again.`
+            : `${whoLabel(question.who, question.task)} asks for your answer.`,
+        choices: isFallbackKind ? [TRY_AGAIN] : [],
+      }]
+  const multiPart = !isFallbackKind && !isSecret && parts.length > 1
+  const singlePart = parts[0]!
+  const hasAnyChoices = parts.some(p => p.choices.length > 0)
+  const who = whoLabel(question.who, question.task)
+  const headingWho = isFallbackKind
+    ? who
+    : isOpen
+      ? `${who} asks`
+      : `${who} asked`
+
+  const safeHref = owner ? safeInternalHref(questHref) : undefined
+  const settingsHref = owner ? safeInternalHref(`#w/${quest.project}/setup`) : undefined
+  const busy = busyTag !== null
+  const disabled = !owner || !connected || archived || busy || !isOpen
+
+  const sendReply = (text: string, tag: string) => {
+    const clean = text.trim()
+    if (!clean || disabled) return
+    if (looksSecret(clean)) {
+      if (tag === "__free__") {
+        setQuestionDraft(question.id, "")
+        setDraft("")
+      } else if (tag === "__picks__") {
+        const { clean: kept } = cleanPartDrafts(partTextsRef.current)
+        if (Object.keys(kept).length > 0 && !looksSecret(formatMultiAnswer(parts, picks, kept))) {
+          setQuestionPartDrafts(question.id, kept)
+          setPartTexts(kept)
+        } else {
+          setQuestionPartDrafts(question.id, {})
+          setPartTexts({})
+        }
+      } else {
+        clearDraftTexts(question.id)
+      }
+      setLocalError(SECRET_NOTICE)
+      return
+    }
+    setLocalError("")
+    const ok = onAnswer(question.id, clean)
+    if (ok) {
+      feel("send")
+      pendingTagRef.current = tag
+      setBusyTag(tag)
+    } else {
+      setLocalError("Offline. Nothing was sent yet.")
+    }
+  }
+
+  const sendTryAgain = () => {
+    if (disabled) return
+    setLocalError("")
+    const ok = onTryAgain ? onTryAgain() : onAnswer(question.id, TRY_AGAIN)
+    if (ok) {
+      feel("send")
+      setBusyTag("__again__")
+    } else {
+      setLocalError("Offline. Nothing was sent yet.")
+    }
+  }
+
+  const togglePick = (partIdx: number, choice: string, multi?: boolean) => {
+    if (disabled) return
+    feel("switch")
+    setLocalError("")
+    setPicks(prev => {
+      const cur = prev[partIdx] ?? []
+      const nextList = multi
+        ? (cur.includes(choice) ? cur.filter(x => x !== choice) : [...cur, choice])
+        : (cur.length === 1 && cur[0] === choice ? [] : [choice])
+      const next = { ...prev, [partIdx]: nextList }
+      setStoredPicks(question.id, next)
+      return next
+    })
+  }
+
+  const updateDraft = (val: string) => {
+    setDraft(val)
+    setQuestionDraft(question.id, val)
+    if (localError) setLocalError("")
+  }
+
+  const updatePartText = (partIdx: number, val: string) => {
+    setPartTexts(prev => {
+      const next = { ...prev, [partIdx]: val }
+      setQuestionPartDrafts(question.id, next)
+      return next
+    })
+    if (localError) setLocalError("")
+  }
+
+  const allPartsReady = multiPart
+    ? parts.every((part, i) => (
+        part.choices.length > 0
+          ? (picks[i]?.length ?? 0) > 0
+          : (partTexts[i] ?? "").trim().length > 0
+      ))
+    : (picks[0]?.length ?? 0) > 0
+
+  const submitPicks = () => {
+    if (!allPartsReady || disabled) return
+    if (multiPart) {
+      sendReply(formatMultiAnswer(parts, picks, partTexts), "__picks__")
+    } else {
+      sendReply((picks[0] ?? []).join(", "), "__picks__")
+    }
+  }
+
+  const submitFree = (e: FormEvent) => {
+    e.preventDefault()
+    if (!draft.trim() || disabled) return
+    sendReply(draft, "__free__")
+  }
+
+  const tone = isOpen && owner ? "you" : "calm"
+
+  return (
+    <Plate
+      as="section"
+      tone={tone}
+      cut="md"
+      pad={compact ? "sm" : "md"}
+      className="gask"
+      data-question={question.id}
+      data-state={question.state}
+      data-kind={question.kind}
+      data-secret={isSecret || undefined}
+      data-compact={compact || undefined}
+      data-guest={!owner || undefined}
+      aria-label={`${headingWho} on Quest ${quest.n}: ${quest.title}`}
+    >
+      <header className="gask-head">
+        <span className="gask-who">
+          <Glyph name={isOpen && owner ? "you" : isAnswered ? "check" : "info"} size={14} />
+          <span>{headingWho}</span>
+        </span>
+        <div className="gask-head-right">
+          {isAnswered && <Tag tone="calm" size="sm" shape="check">Answered</Tag>}
+          {isClosed && <Tag tone="calm" size="sm" shape="none">Closed</Tag>}
+          {safeHref ? (
+            <a className="gask-quest" href={safeHref}>
+              {projectName && <span className="gask-space">{projectName}</span>}
+              <span>Quest #{quest.n}: {quest.title}</span>
+            </a>
+          ) : (
+            <span className="gask-quest-text">
+              {projectName ? `${projectName} · ` : ""}{quest.title}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className="gask-body">
+        {isFallbackKind ? (
+          <>
+            <p className="gask-text">{singlePart.text}</p>
+            {isOpen && owner && (
+              <div className="gask-actions">
+                <Button
+                  kind="you"
+                  disabled={disabled}
+                  loading={busyTag === "__again__"}
+                  onClick={sendTryAgain}
+                >
+                  {busyTag === "__again__" ? "Sending…" : TRY_AGAIN}
+                </Button>
+              </div>
+            )}
+          </>
+        ) : isSecret ? (
+          <>
+            {parts.map((part, i) => (
+              <p key={i} className="gask-text">
+                {parts.length > 1 && <span className="gask-part-num">{i + 1}. </span>}
+                {part.text}
+              </p>
+            ))}
+            <p className="gask-secret-note">
+              <span>{SECRET_NOTICE}</span>
+              {settingsHref && (
+                <>
+                  {" "}
+                  <a className="gask-settings-link" href={settingsHref}>Open settings</a>
+                </>
+              )}
+            </p>
+            {isOpen && owner && (
+              <div className="gask-choices" role="group" aria-label="Reply choices">
+                {SECRET_CHOICES.map((choice, idx) => (
+                  <Button
+                    key={choice}
+                    kind={idx === 0 ? "you" : "quiet"}
+                    className="gask-choice"
+                    disabled={disabled}
+                    loading={busyTag === `s:${idx}`}
+                    onClick={() => sendReply(choice, `s:${idx}`)}
+                  >
+                    {choice}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {isOpen && !owner && (
+              <ul className="gask-guest-choices" aria-label="Choices">
+                {SECRET_CHOICES.map(choice => <li key={choice}>{choice}</li>)}
+              </ul>
+            )}
+          </>
+        ) : multiPart ? (
+          <>
+            <ol className="gask-parts">
+              {parts.map((part, i) => {
+                const picked = picks[i] ?? []
+                return (
+                  <li key={i} className="gask-part">
+                    <p className="gask-text">
+                      <span className="gask-part-num">{i + 1}. </span>
+                      {part.text}
+                    </p>
+                    {part.choices.length > 0 ? (
+                      isOpen && owner ? (
+                        <>
+                          {part.multi && <p className="gask-hint">Pick one or more</p>}
+                          <div className="gask-choices" role="group" aria-label={`Choices for part ${i + 1}`}>
+                            {part.choices.map(choice => {
+                              const selected = picked.includes(choice)
+                              return (
+                                <Button
+                                  key={choice}
+                                  kind={selected ? "you" : "quiet"}
+                                  className="gask-choice"
+                                  aria-pressed={selected}
+                                  disabled={disabled}
+                                  onClick={() => togglePick(i, choice, part.multi)}
+                                >
+                                  {choice}
+                                </Button>
+                              )
+                            })}
+                          </div>
+                        </>
+                      ) : isOpen ? (
+                        <ul className="gask-guest-choices" aria-label={`Choices for part ${i + 1}`}>
+                          {part.choices.map(choice => <li key={choice}>{choice}</li>)}
+                        </ul>
+                      ) : null
+                    ) : isOpen && owner && hasAnyChoices ? (
+                      <label className="gask-field-label">
+                        {WARNING}
+                        <input
+                          type="text"
+                          className="gask-input gask-part-input"
+                          value={partTexts[i] ?? ""}
+                          disabled={disabled}
+                          aria-label={`Answer for part ${i + 1}`}
+                          placeholder={`Answer for part ${i + 1}`}
+                          onChange={e => updatePartText(i, e.target.value)}
+                        />
+                      </label>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ol>
+            {isOpen && owner && hasAnyChoices && (
+              <div className="gask-actions">
+                <Button
+                  kind="you"
+                  disabled={disabled || !allPartsReady}
+                  loading={busyTag === "__picks__"}
+                  onClick={submitPicks}
+                >
+                  {busyTag === "__picks__" ? "Sending…" : "Send"}
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="gask-text">{singlePart.text}</p>
+            {singlePart.choices.length > 0 && isOpen && owner && (
+              <>
+                {singlePart.multi && <p className="gask-hint">Pick one or more</p>}
+                <div className="gask-choices" role="group" aria-label="Answer choices">
+                  {singlePart.choices.map((choice, idx) => {
+                    if (singlePart.multi) {
+                      const selected = (picks[0] ?? []).includes(choice)
+                      return (
+                        <Button
+                          key={choice}
+                          kind={selected ? "you" : "quiet"}
+                          className="gask-choice"
+                          aria-pressed={selected}
+                          disabled={disabled}
+                          onClick={() => togglePick(0, choice, true)}
+                        >
+                          {choice}
+                        </Button>
+                      )
+                    }
+                    return (
+                      <Button
+                        key={choice}
+                        kind={idx === 0 ? "you" : "quiet"}
+                        className="gask-choice"
+                        disabled={disabled}
+                        loading={busyTag === `c:${idx}`}
+                        onClick={() => sendReply(choice, `c:${idx}`)}
+                      >
+                        {choice}
+                      </Button>
+                    )
+                  })}
+                </div>
+                {singlePart.multi && (
+                  <div className="gask-actions">
+                    <Button
+                      kind="you"
+                      disabled={disabled || !(picks[0]?.length)}
+                      loading={busyTag === "__picks__"}
+                      onClick={submitPicks}
+                    >
+                      {busyTag === "__picks__" ? "Sending…" : "Send"}
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+            {singlePart.choices.length > 0 && isOpen && !owner && (
+              <ul className="gask-guest-choices" aria-label="Choices">
+                {singlePart.choices.map(choice => <li key={choice}>{choice}</li>)}
+              </ul>
+            )}
+          </>
+        )}
+
+        {/* Free-text reply for open non-secret, non-unread, non-approval questions (owner only). */}
+        {isOpen && owner && !isFallbackKind && !isSecret && (
+          <form className="gask-form" aria-label="Answer" onSubmit={submitFree}>
+            <label htmlFor={inputId} className="gask-field-label">
+              {hasAnyChoices ? "Or answer in your own words" : "Answer in your own words"}
+            </label>
+            <span className="gask-field-label" id={inputId + "-warning"}>{WARNING}</span>
+            <textarea
+              aria-describedby={inputId + "-warning"}
+              id={inputId}
+              className="gask-input"
+              rows={2}
+              maxLength={20_000}
+              value={draft}
+              disabled={!connected || archived || busy}
+              placeholder="Write your answer…"
+              onChange={e => updateDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (draft.trim() && !disabled) sendReply(draft, "__free__")
+                }
+              }}
+            />
+            <div className="gask-actions">
+              <Button
+                type="submit"
+                kind={hasAnyChoices ? "quiet" : "you"}
+                disabled={disabled || !draft.trim()}
+                loading={busyTag === "__free__"}
+              >
+                {busyTag === "__free__" ? "Sending…" : "Send answer"}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* Guest waiting note */}
+        {isOpen && !owner && (
+          <p className="gask-guest-note" role="status">
+            The owner answers this question.
+          </p>
+        )}
+
+        {/* Live status announcements for owner (offline, archived, sending, or refusal error) */}
+        {isOpen && owner && (
+          !connected ? (
+            <p className="gask-status" role="status">
+              Offline. Your draft is kept and can be sent once Ichor reconnects.
+            </p>
+          ) : archived ? (
+            <p className="gask-status" role="status">
+              This workspace is archived. Bring it back to answer.
+            </p>
+          ) : busy ? (
+            <p className="gask-status" role="status">
+              Sending your answer…
+            </p>
+          ) : localError ? (
+            <p className="gask-status gask-status-err" role="status">
+              {localError}
+            </p>
+          ) : null
+        )}
+
+        {/* Answered state: exact answer, who gave it (you, or the God with its reason), zero buttons */}
+        {isAnswered && (
+          <div className="gask-answered" role="status">
+            <p className="gask-answered-by">
+              {question.by === "god"
+                ? "Answered by the God"
+                : owner
+                  ? "Answered by you"
+                  : "Answered by the owner"}
+            </p>
+            {question.answer && <p className="gask-answered-text">{question.answer}</p>}
+            {owner && question.by === "god" && question.why && (
+              <p className="gask-answered-why">{question.why}</p>
+            )}
+          </div>
+        )}
+
+        {/* Closed state: one plain line why, zero buttons */}
+        {isClosed && (
+          <p className="gask-closed" role="status">
+            {owner && question.why ? `Closed: ${question.why}` : "This question is closed."}
+          </p>
+        )}
+      </div>
+    </Plate>
+  )
+})

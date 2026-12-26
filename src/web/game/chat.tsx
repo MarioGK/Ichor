@@ -20,18 +20,18 @@ import {
   type RefObject,
 } from "react"
 import { sends } from "../device.ts"
-import { badge, canBeFirst, eta, line, say, steps, usual, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
+import { badge, eta, line, say, shownQuestions, steps, usual, whoLabel, type ActionWhat, type QuestEta, type Status, type Usual, canBeFirst } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { visibleMarkdown } from "../../cite.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
-import { freshNote } from "../../fresh-notes.ts"
-import { freshChat, type FreshView } from "./fresh-chat.ts"
 import { isOwner } from "../../rights.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Run, SavedFile, Settings, Task, Todo, User } from "../../types.ts"
 import { counts, formatCountLine, liveCounts, needsLabel, type ScopeCounts } from "../counts.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
+import { freshNote } from "../../fresh-notes.ts"
+import { freshChat, type FreshView } from "./fresh-chat.ts"
 import {
   clearActiveHighlight,
   citeAllowedInChat,
@@ -109,6 +109,7 @@ import {
   WorkspaceLogo,
 } from "../ui.tsx"
 import { questGlance, type EtaModel } from "./glance.ts"
+import { QuestionCard } from "./question.tsx"
 import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
@@ -380,13 +381,13 @@ export type GoldItem = {
   message?: MessageDoc
 }
 
+/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
+const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
+  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
 /** The ids of the owner, when it is the owner who looks. */
 export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
   isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
 const OWNER: ReadonlySet<string> = new Set(["owner"])
-/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
-const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
-  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
 
 function fallbackCountUsers(
   users: readonly User[] | undefined,
@@ -433,6 +434,8 @@ export function collectGoldItems(opts: {
     now,
   }).all
   const msgById = new Map(messages.map(m => [m.id, m]))
+  const askMsgByQuestion = new Map<string, MessageDoc>()
+  for (const m of messages) if (m.question) askMsgByQuestion.set(m.question, m)
   const questById = new Map(quests.map(q => [q.id, q]))
   const asks: { at: number; item: GoldItem }[] = []
   const unreads: { at: number; item: GoldItem }[] = []
@@ -472,12 +475,21 @@ export function collectGoldItems(opts: {
       })
     } else if (n.quest) {
       const q = questById.get(n.quest)
+      const openQs = q ? shownQuestions(q, now) : []
+      const isQuestionOnly = !!q && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck" && openQs.length > 0
       const actionHint =
         q?.wants || n.kind === "model" ? "Choose a model"
         : q?.state === "asking" || n.kind === "plan" ? "Review plan and press Go"
         : q?.state === "push?" || n.kind === "ready" ? "Ready to ship"
+        : q?.state === "stuck" || n.kind === "stuck" ? "Stuck, needs a decision"
+        : openQs.length > 0
+          ? (openQs.length > 1
+            ? `${openQs.length} questions waiting for your answer`
+            : `${whoLabel(openQs[0]!.who, openQs[0]!.task)} asks you something`)
+        : n.kind === "question" ? (n.body || "Waiting for your answer")
         : n.kind === "owner" ? "Waiting on you"
         : "Stuck, needs a decision"
+      const askMsg = isQuestionOnly ? askMsgByQuestion.get(openQs[0]!.id) : undefined
       questItems.push({
         at: q?.at ?? n.at,
         item: {
@@ -485,10 +497,11 @@ export function collectGoldItems(opts: {
           kind: "quest",
           label: q ? `#${q.n} ${q.title}` : n.title,
           detail: actionHint,
-          targetId: n.quest,
-          targetType: "quest",
+          targetId: askMsg ? askMsg.id : n.quest,
+          targetType: askMsg ? "msg" : "quest",
           url: n.url,
           ...(q && { quest: q }),
+          ...(askMsg && { message: askMsg }),
         },
       })
     }
@@ -672,7 +685,14 @@ export function buildChatStream(opts: {
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
+      const qForMsg = m.question && m.quest ? questById.get(m.quest) : undefined
+      const needsAnswer = qForMsg
+        ? !guest && (() => {
+            if (qForMsg.state === "delivered" || qForMsg.state === "stopped") return false
+            const qn = qForMsg.questions?.find(x => x.id === m.question)
+            return !!qn && qn.state === "open"
+          })()
+        : unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -1520,8 +1540,11 @@ export type MessageProps = {
   needsAnswer?: boolean
   focused?: boolean
   reading?: boolean
+  connected?: boolean
+  wrong?: string
   compactQuests?: readonly string[]
   defaultExpanded?: boolean
+  onAnswerQuestion?: (questId: string, questionId: string, text: string) => boolean
   onReplyAsk?: (m: MessageDoc) => void
   /** Puts a marked picture on the message being written. */
   onMark?: (file: File) => true | string | Promise<true | string>
@@ -1546,8 +1569,11 @@ export const Message = memo(function Message({
   needsAnswer = false,
   focused = false,
   reading = false,
+  connected = true,
+  wrong,
   compactQuests,
   defaultExpanded = false,
+  onAnswerQuestion,
   onReplyAsk,
   onMark,
   onOpenReply,
@@ -1563,8 +1589,9 @@ export const Message = memo(function Message({
       ? "God"
       : user?.name ?? "Somebody"
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
-  const isAsk = god && !!m.asks
-  const waitsForOwner = isAsk && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
+  const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
+  const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
+  const waitsForOwner = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
     && !messages?.some(o => o.at > m.at && o.from === "you" && users.find(u => u.id === o.by)?.role === "owner")
 
   const fold = useMemo(() => {
@@ -1639,7 +1666,7 @@ export const Message = memo(function Message({
 
       {showBody && (
       <div className="gchat-msg-body">
-        {isAsk && (
+        {isAsk && !agentQuestion && (
           <div className="gchat-ask-banner">
             <span className="gchat-ask-label">
               <Glyph name="you" size={12} />
@@ -1660,7 +1687,23 @@ export const Message = memo(function Message({
           </div>
         )}
 
-        {m.suggest ? (
+        {agentQuestion && quest ? (
+          <QuestionCard
+            question={agentQuestion}
+            quest={quest}
+            questHref={!guest ? `#${questPath(quest)}` : undefined}
+            owner={!guest}
+            connected={connected}
+            archived={archived}
+            error={wrong}
+            compact
+            onAnswer={(questionId, text) =>
+              onAnswerQuestion
+                ? onAnswerQuestion(quest.id, questionId, text)
+                : order("answer", { quest: quest.id, question: questionId, text })
+            }
+          />
+        ) : m.suggest ? (
           <SuggestionCard m={m} />
         ) : m.text ? (
           isFolded ? (
@@ -1741,9 +1784,9 @@ export const Message = memo(function Message({
         </p>
       )}
 
-      {god && (quest || (!guest && m.turn && m.project)) && (
+      {god && ((!agentQuestion && quest) || (!guest && m.turn && m.project)) && (
         <p className="gchat-msg-meta">
-          {quest && (
+          {!agentQuestion && quest && (
             <QuestAnchor q={quest} guest={guest} className="gchat-sign">
               <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
             </QuestAnchor>
@@ -4665,6 +4708,8 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
               target={target}
               sentWishes={sentWishes}
               needsAnswer={it.needsAnswer}
+              connected={live.state === "open"}
+              wrong={live.wrong}
               compactQuests={it.compactQuests}
               focused={flashed === it.message.id || (activeJump?.source === "cite" && activeJump.messageId === it.message.id)}
               onReplyAsk={() => (archived ? focusChatComposer(chat) : startReply(it))}
@@ -4704,6 +4749,8 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       live.todo,
       live.routine,
       live.me?.id,
+      live.state,
+      live.wrong,
       messages,
       named,
       jumpTo,

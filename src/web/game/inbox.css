@@ -1,0 +1,48 @@
+.ginbox {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: env(safe-area-inset-top) var(--space-3) calc(var(--space-6) + env(safe-area-inset-bottom));
+  scroll-padding-block: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.ginbox-body { max-width: 720px; margin: auto; }
+
+.ginbox-body > header, .ginbox-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ginbox h1 {
+  font: 700 var(--size-6)/1.2 var(--font-head);
+  margin: var(--space-4) 0;
+}
+
+.ginbox h2 {
+  font: 700 var(--size-4)/1.25 var(--font-head);
+  margin: 0;
+}
+
+.ginbox-group { display: grid; gap: var(--space-2); margin: 0 0 var(--space-5); }
+.ginbox-body > header span { color: var(--text-2); flex: none; }
+.ginbox-meta { font-size: var(--size-2); color: var(--dim); }
+
+.ginbox-item, .ginbox form {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ginbox p { line-height: 1.45; white-space: pre-wrap; margin: 0; }
+.ginbox-item > a.gk-btn, .ginbox form > .gk-btn { justify-self: start; }
+.ginbox-item .gk-btn-label { white-space: normal; overflow-wrap: anywhere; }
+.ginbox form .gk-btn { height: auto; min-height: var(--tap); text-align: left; }
+.ginbox-context > summary { min-height: var(--tap); align-content: center; cursor: pointer; color: var(--text-2); }
+.ginbox-context p { margin: 0 0 var(--space-2); }
+
+@media (max-width: 520px) {
+  .ginbox-item > a.gk-btn, .ginbox form > .gk-btn { justify-self: stretch; }
+}

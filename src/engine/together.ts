@@ -1,5 +1,6 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
+import { ichorRepo, repoKey } from "../suggest.ts"
 import { isLeftover } from "../leftovers.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
@@ -121,7 +122,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const { plans, wants, bases, first, news } = planProveAll(quests, {
     main: j.main, starts: j.starts, older: j.older, landing,
     merged: merged ? {
-      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript),
+      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, repoKey(p.url) === repoKey(ichorRepo())),
       key: what => checkKey(what, j),
       covered: coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
     } : undefined,
@@ -268,7 +269,11 @@ export function testTick(p: Project) {
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
   if (!shop) { for (const q of ready) { shopWaits(p, `Test of quest ${q.n}`); wait(q, shopWait(p)) } return }
-  for (const q of group) testing.add(q.id)
+  for (const q of group) {
+    testing.add(q.id)
+    const cur = fresh(q)
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
   const lead = group[0]!
   once(`test ${lead.id}`, async () => {

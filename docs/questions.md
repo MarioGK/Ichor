@@ -1,0 +1,135 @@
+# Agent Questions
+
+## How a question goes from an agent to the owner and back
+
+1. **Agent asks (`src/prompts.ts`, `src/ask-run.ts`).** Every Leader, builder, helper check, and Angel prompt carries `ASK_RULE`: make safe assumptions and write them down, and ask only when a wrong guess would be costly or irreversible by ending the turn with a JSON `{"ask":[...],"about":"delete|money|keys|live|other"}` block instead of calling a question tool.
+2. **Tool-question redirect and recovery (`src/t3.ts`, `src/ask.ts`, `src/ask-run.ts`).** If an agent calls its interactive question tool anyway, `t3.look()` sees `pendingRequestCount > 0` and reports `state: "asks"`, forwarding `pendingRequests` whenever the provider exposes them. In `attend()`, `handleToolAsk()` first checks for permission approvals (`pendingRequestCount > pendingQuestionRequestIds.length` -> `kind: "approval"`). Next, if `pendingRequests` exposes the complete question set and choices (`parsePendingRequests()`), Ichor records the full `kind: "asked"` question directly (all parts and choices preserved). Otherwise, for opaque tool calls, `handleToolAsk()` saves the request IDs (`toolAsked`) and sends `prompts.ASK_TOOL` once with `{ answers: true }` so the agent repeats every question and choice as JSON inside the same turn (`runCount` stays unchanged). When complete recovery is impossible (e.g., `t3 thread send` rejects a 2+ question request, `pendingRequests` is absent or incomplete, or the agent calls the tool again with new IDs), Ichor explicitly surfaces `kind: "unread"` (stating how many questions could not be read when known) with a single `Try again` choice and no external links.
+3. **Reaching the owner.** Every question goes directly to the owner. `recordQuestion()` saves all parts without counting a try and immediately posts one `ask-<question.id>` message in the God's conversation or room. The waiting agent's timer pauses and other work continues. On restart the engine discards old holds and stops obsolete automatic runs without applying their output. The same message ID prevents duplicate publication. Earlier answers remain visible. `openQuestions()` lists open questions across workspaces and `waitsForOwner()` drives owner attention.
+   **Credentials.** The card and server share `secretQuestion()`. A credential request in any part or choice, an explicit secret flag, or a keys label restricts the entire request to the two Settings choices. Direct conversation replies are shielded before saving. Ordinary answer fields carry a visible warning.
+4. **Answering and resuming (`src/ask.ts`, `src/ask-run.ts`).** The owner answers by button or by writing in the conversation in any language. `answerQuestion()` accepts only owner attribution and rejects empty, late, double, or secret-looking replies (`looksSecret`), takes only the fixed choices for secret and `Try again` questions, marks the question `answered`, and wakes the owning agent step. On its next turn, `deliverAnswer()` checks `runCount` so crashes never double-send, formats the exact answer (`formatAnswerForAgent()`), appends any unheard quest words (`unheard()`), and delivers them via `t3.send(..., { answers: true })` to the same agent thread. If `t3 thread send` permanently rejects delivery to a waiting multi-question tool request whose questions were recovered from `pendingRequests`, `deliverAnswer()` restarts only that agent immediately without counting a try so the fresh run receives `Questions already answered:` with every question and the owner's answer. Answering `Try again` on an `unread` or `approval` question starts a fresh agent without counting a try. Open questions close automatically when the quest stops, archives, the agent goes on by itself, or its thread disappears.
+
+## What T3 Code does not give
+
+Observed against real `t3 v0.1.18-nightly` (`t3 thread` has only `list`, `start`, `send`, `show`, `configure`, `settle`, `unsettle`):
+
+- **No question text or choices in `t3 thread show --json`.** While an agent waits on its question tool, `thread` reports only `status: "running"`, `pendingRequestCount`, and `pendingQuestionRequestIds`. Neither the question text, the choices, the multi-select flag, nor the number of sub-questions appears in `thread` or in `messages`.
+- **No CLI answer for 2+ questions in one tool request.** Even when a single tool call contains two questions, `t3 thread show --json` reports `pendingRequestCount: 1` and a 1-element `pendingQuestionRequestIds` array. Calling `t3 thread send` rejects any text with `Thread <thread-id> is waiting on 2 questions. Answer them in T3 Code.`, so neither `ASK_TOOL` nor a combined text answer can be delivered through the CLI. When a provider exposes complete `pendingRequests`, `handleToolAsk()` recovers all questions and choices as `kind: "asked"` (and `deliverAnswer()` falls back to restarting only that agent without counting a try, passing `Questions already answered:`); when `pendingRequests` is absent or incomplete as on `t3 v0.1.18-nightly`, `handleToolAsk()` explicitly surfaces `kind: "unread"` (`waits for an answer to 2 questions that Ichor cannot read. You can try again.`).
+- **No CLI permission approval.** Permission requests cannot be answered with `t3 thread send`; `handleToolAsk()` records `kind: "approval"` (`Try again`) without calling `t3.send`.
+- **No CLI settle/cancel on a waiting thread.** `t3 thread settle` rejects a waiting thread with `Thread <thread-id> is waiting on an approval or question. Answer it before settling.`
+
+When a provider exposes structured `pendingRequests`, `src/t3.ts`, `src/ask.ts`, and `src/ask-run.ts` recover the complete question set and choices without truncation; when T3 Code omits them (Case 3 on `t3 v0.1.18-nightly`), Ichor explicitly surfaces the unread multi-question request.
+
+## Real probe output (`deploy/ask-real.ts`)
+
+Run manually in an isolated `/tmp` `ICHOR_HOME`, `HOME`, and throwaway Git repository (`bun deploy/ask-real.ts` with `claudeAgent/claude-haiku-5-5:low`). Thread IDs and provider request IDs are shortened to `<thread-id>` / `<request-id>`.
+
+### Case 1: Question tool with two choices, `t3 thread show --json`, and `ASK_TOOL` redirect
+
+```text
+Model: claudeAgent/claude-haiku-5-5:low
+
+t3.look() while waiting: {
+  "state": "asks",
+  "runCount": 1,
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"],
+  "why": "The agent waits for an answer that Ichor cannot read.",
+  "text": ""
+}
+t3 thread show --json summary: {
+  "topLevelKeys": ["thread", "messages", "error"],
+  "status": "running",
+  "runCount": 1,
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"],
+  "messageCount": 1,
+  "messages": [{ "role": "user", "text": "<initial prompt>" }]
+}
+Question text in thread/assistant JSON (excluding user prompt)? false
+Choices ('Aloha'/'Howdy') in thread/assistant JSON (excluding user prompt)? false
+
+Sending prompts.ASK_TOOL with { answers: true }...
+t3.look() after ASK_TOOL: {
+  "state": "done",
+  "runCount": 1,
+  "text": "```json\n{\"ask\":[{\"question\":\"Which greeting word should be used?\",\"choices\":[\"Aloha\",\"Howdy\"],\"multi\":false}],\"about\":\"other\"}\n```"
+}
+parseAsk() result: {
+  "parts": [
+    {
+      "text": "Which greeting word should be used?",
+      "choices": ["Aloha", "Howdy"]
+    }
+  ],
+  "about": "other"
+}
+Case 1: PROVEN.
+```
+
+### Case 2: Parsed JSON question answered in the same agent thread
+
+```text
+Sending parsed answer to the same agent: "Aloha. Now reply with a short sentence containing the exact chosen greeting word and nothing else."
+t3.look() after sending answer: {
+  "state": "done",
+  "runCount": 2,
+  "text": "Aloha, and welcome to the check."
+}
+Case 2: PROVEN.
+```
+
+### Case 3: One tool request with two questions when one text is sent
+
+```text
+t3.look() while waiting: {
+  "state": "asks",
+  "runCount": 1,
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"],
+  "why": "The agent waits for an answer that Ichor cannot read."
+}
+Sending ONE text via t3.send(..., "1. Cobalt\n2. Falcon", { answers: true })...
+t3.send threw an error: T3 Code on local did not take the message: Thread <thread-id> is waiting on 2 questions. Answer them in T3 Code.
+t3 thread show --json after error: {
+  "status": "running",
+  "runCount": 1,
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"],
+  "messageCount": 1
+}
+```
+
+Nothing arrives in the agent; the thread stays waiting with the same `pendingRequestCount: 1` and `pendingQuestionRequestIds`.
+
+### Case 4: `t3.send` without `answers: true` to a waiting agent
+
+```text
+Before t3.send (without answers:true): {
+  "status": "running",
+  "runCount": 1,
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"]
+}
+Caught error: {
+  "name": "Asking",
+  "message": "The thread waits for an answer to a question.",
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"]
+}
+After t3.send (without answers:true): {
+  "status": "running",
+  "runCount": 1,
+  "pendingRequestCount": 1,
+  "pendingQuestionRequestIds": ["<request-id>"]
+}
+Case 4: PROVEN.
+```
+
+### Multi-provider question-tool check (`bun deploy/ask-real.ts --cases 4 --providers`)
+
+| Provider / model | Question tool detected (`state: "asks"`) | `ASK_TOOL` -> JSON `parseAsk()` | Same-thread answer used (`runCount: 2`) | Result |
+| --- | --- | --- | --- | --- |
+| `claudeAgent/claude-haiku-5-5:low` | Yes (`pendingRequestCount: 1`) | Yes | Yes (`Aloha, and welcome to the check.`) | Proven |
+| `antigravity/gemini-helium` | Yes (`pendingRequestCount: 1`) | Yes | Yes (`Aloha, welcome!`) | Proven |
+| `opencode/opencode-go/glm-5.3-fast` | Yes (`pendingRequestCount: 1`) | Yes | Yes (`Aloha to you, my friend!`) | Proven |
+| `codex/gpt-6.2-sol` | Not started | — | — | Not proven (`t3 thread start` failed on this host) |

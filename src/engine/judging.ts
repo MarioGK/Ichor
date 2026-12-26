@@ -2,28 +2,29 @@
 import { HOUR, replacedWhy } from "../clock.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
+import { formatProofsList } from "../proof-evidence.ts"
 import { limitHit } from "../models.ts"
 import { angelRoom, pictures } from "../proof.ts"
 import * as prompts from "../prompts.ts"
 import { collectQuestProofs, formatProofs, mergeQuestProofs } from "../proving.ts"
-import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from "../small.ts"
 import { get, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import { riderFaults } from "../train.ts"
 import type { Project, Quest, Shot } from "../types.ts"
+import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from "../small.ts"
 import { FINDING_MAX, FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
 import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, mainFrom, numbers } from "./say.ts"
 import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
-import { sending, patientAnswer, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
+import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
 import { wait, gitWait } from "./waits.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
+import { attend, askTurn, car, riding, leaveTrain } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { readPair } from "./working.ts"
 import { readShots } from "./part.ts"
 import { FETCH_COMMIT } from "./part-join.ts"
 import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
-import { askTurn, car, riding, leaveTrain } from "./turn.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
 import { repair } from "./repair.ts"
 
@@ -163,7 +164,13 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       if (!proven) return
       cur = proven
     }
-    const proofsText = await formatProofs(cur.proofs, 600)
+    // A passing command already has a sanitized tail. Keep proof IDs, commands and
+    // exits, with full dual-log excerpts for comparisons and failures.
+    const proofsText = (await Promise.all((cur.proofs ?? []).map(pr =>
+      pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
+        ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
+        : formatProofs([pr], 600)
+    ))).join("\n")
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
@@ -179,23 +186,11 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }
-  const r = q.judge
-  const l = await patientAnswer(r, {
-    answer: text => typeof t3.answer<{ passed?: unknown }>(text)?.passed === "boolean",
-    paused: () => fresh(q)?.state === "paused",
-    keep: next => {
-      if (get("project", q.project)?.archived) return false
-      const cur = fresh(q)
-      const ok = cur?.state === "judging" || (cur?.state === "paused" && cur.before === "judging")
-      if (!ok || !!cur?.short || !cur.judge || !unchanged(cur.judge, r)) return false
-      save("quest", { ...cur, judge: next })
-      return true
-    },
-  })
-  const now = fresh(q)
-  if (get("project", q.project)?.archived || now?.state !== "judging" || !!now.short || !now.judge || !unchanged(now.judge, r)) return
+  const att = await attend(p, { who: "judge", questId: q.id })
+  if (att.handled) return
+  const { q: now, run: r, look: l } = att
   if (l.state === "busy") {
-    const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...now.judge, link: l.link } }) as Kept : now
+    const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
     if (cur.small && !cur.slow?.told && Date.now() - runSince(r) > HOUR.look) {
       save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
       tellRun(r, () => prompts.LOOK_NOW, keepJudge(cur)).catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))

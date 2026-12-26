@@ -2,7 +2,8 @@
 import { memo, useMemo, type CSSProperties } from "react"
 import { svgUrl } from "../game/art.tsx"
 import { Glyph, type GlyphName } from "../game/kit.tsx"
-import { citadel as citadelSvg, type CitadelState } from "../game/sigil/world.ts"
+import { stronghold } from "../game/sigil/stronghold.ts"
+import { type CitadelState } from "../game/sigil/world.ts"
 import { citadelStageFor } from "../game/world.tsx"
 import {
   citadelCaption,
@@ -117,18 +118,10 @@ export const Citadel = memo(function Citadel({
   const { box, art, border } = layout
   const pulses = place.tone === "run" && artState === "night"
 
-  const { baseSrc, glowSrc } = useMemo(() => {
-    if (pulses) {
-      return {
-        baseSrc: svgUrl(citadelSvg(artStage, "whole", { tone: "dark" })),
-        glowSrc: svgUrl(citadelSvg(artStage, "night", { tone: "dark" })),
-      }
-    }
-    return {
-      baseSrc: svgUrl(citadelSvg(artStage, artState, { tone: "dark" })),
-      glowSrc: undefined,
-    }
-  }, [artStage, artState, pulses])
+  const { baseSrc, glowSrc } = useMemo(() => ({
+    baseSrc: svgUrl(stronghold(-1, artStage, place.tone, false, damaged)),
+    glowSrc: pulses ? svgUrl(stronghold(-1, artStage, place.tone, true)) : undefined,
+  }), [artStage, place.tone, damaged, pulses])
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()
@@ -141,6 +134,7 @@ export const Citadel = memo(function Citadel({
       data-place="citadel"
       data-tone={place.tone}
       data-stage={stage}
+      data-stacked={art.y + art.h <= layout.body.y || undefined}
       data-holds={place.holds.join(" ")}
       data-citadel-stage={artStage}
       data-citadel-state={artState}

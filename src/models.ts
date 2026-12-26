@@ -1,4 +1,5 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
+import { FLASH_ANGEL } from "./model-sets.ts"
 import { modelList } from "./catalog.ts"
 import { makerOf, splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
@@ -174,7 +175,7 @@ export function godModelLine(model: string): string {
 
 /** The model of the tier, then what else is allowed for it. */
 export const allowedFor = (p: Project, tier: Tier): string[] =>
-  [...new Set([p.models[tier], ...(p.allowed?.[tier] ?? [])].filter((m): m is string => !!m))]
+  tier === "judge" && p.models.judge === FLASH_ANGEL ? [FLASH_ANGEL] : [...new Set([p.models[tier], ...(p.allowed?.[tier] ?? [])].filter((m): m is string => !!m))]
 
 /** The allowed model that is meant by what a Leader wrote, else undefined. */
 export function allow(p: Project, tier: Tier, name: unknown): string | undefined {
@@ -194,6 +195,13 @@ const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
+  // A plan and a quest override may predate the owner's change. Never borrow another
+  // role's model, even with automatic fallback, while the workspace pins Flash.
+  if (tier === "judge" && p.models.judge === FLASH_ANGEL) {
+    return limitUntil(FLASH_ANGEL, now)
+      ? { wait: "The Angel is waiting for DeepSeek Flash to be available again.", cause: "limit", owner: false }
+      : { model: FLASH_ANGEL }
+  }
   const list = allowedFor(p, tier).filter(m => !deepSeek(m))
   const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
@@ -224,7 +232,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: stri
       const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !deepSeek(m) && !list.includes(m) && free(m))
       if (borrowed) return { model: borrowed }
     }
-    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
+    return { owner: false, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
   const alt = chosen
   if (alt && free(alt)) return { model: alt }
@@ -234,6 +242,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: stri
     const u = until(m)
     return u ? { model: m, until: u } : { model: m }
   })
-  if (!models.length) return { owner: true, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
-  return { owner: true, cause: "owner", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I go on as soon as it is back.`, wants: { tier, model: hit, models } }
+  if (!models.length) return { owner: false, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
+  const hasFree = models.some(m => m.until === undefined)
+  return { owner: hasFree, cause: hasFree ? "owner" : "limit", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I go on as soon as it is back.`, wants: { tier, model: hit, models } }
 }

@@ -4,7 +4,8 @@
  */
 import { rentOf } from "./rent-money.ts"
 import { tested } from "./rent-use.ts"
-import { shopFits, takes } from "./servers.ts"
+
+import { LEAST_DISK_GB, shopFits, takes } from "./servers.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, WaitCause } from "./types.ts"
@@ -166,11 +167,14 @@ export function takeAgain(p: Project): Shop | undefined {
 export const shopFree = (p: Project) => may(p).some(s => open(s) && shopFits(s))
 
 /** Why no workshop is free. */
-export function shopWait(p: Project): { wait: string; cause: WaitCause } {
+export function shopWait(p: Project): { wait: string; cause: WaitCause; owner?: boolean } {
   const on = may(p)
   if (on.some(s => at(s.id).length)) return { wait: WAIT_SHOP, cause: "room" }
   if (on.some(s => !s.load)) return { wait: "The servers are being measured.", cause: "room" }
-  if (!on.length) return { wait: "This project allows no server that is on.", cause: "room" }
+  if (!on.length) return { wait: "This project allows no server that is on.", cause: "owner", owner: true }
   if (!on.some(s => s.load?.online)) return { wait: "No server answers.", cause: "room" }
+  if (on.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) {
+    return { wait: "The disk is full on every server. Free some space.", cause: "owner", owner: true }
+  }
   return { wait: "The servers are short of memory or disk. It is tested as soon as some is free.", cause: "room" }
 }

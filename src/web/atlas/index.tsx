@@ -164,7 +164,7 @@ export function buildAtlasOverview(
   clockNow: number,
   modelById: Record<string, AtlasPlaceDetail> = {},
   city?: City,
-): { citadelOverview: CitadelOverview; runningCount: number; agentsCount: number; needsCount: number } {
+): { citadelOverview: CitadelOverview; runningCount: number; waiting: number; today: number; agentsCount: number; needsCount: number } {
   const scope = liveCounts(live, tasks, clockNow).forProject(project.id)
   const glance = projectGodGlance(project, live, tasks, clockNow)
   const cityIds = city && new Set(city.quests)
@@ -254,6 +254,7 @@ export function buildAtlasOverview(
   return {
     citadelOverview,
     runningCount: scope.running,
+    waiting: scope.waiting, today: liveToday.length,
     agentsCount: scope.agentsCount,
     needsCount: scope.needsYou,
   }
@@ -264,11 +265,13 @@ export function AtlasHead({
   project,
   runningCount,
   pulse = true,
+  progress,
   onBack,
   onSetup,
 }: {
   project: Project
   runningCount: number
+  progress?: { waiting: number; today: number; open: () => void }
   pulse?: boolean
   onBack?: () => void
   onSetup?: () => void
@@ -296,7 +299,9 @@ export function AtlasHead({
             </Tag>
           )}
         </div>
-        {cleanRepo && <small>{cleanRepo}</small>}
+        {progress ? <small>{progress.waiting} waiting · {progress.today} live today</small> : cleanRepo && <small>{cleanRepo}</small>}
+        {progress && <button type="button" className="atlas-progress" onClick={progress.open}
+          aria-label={`View progress, ${runningCount} running, ${progress.waiting} waiting, ${progress.today} live today`} />}
       </div>
       <nav className="atlas-nav" aria-label="Workspace views">
         <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/chat`}>
@@ -490,7 +495,7 @@ export default function Atlas({ project }: { project: Project }) {
     target?.scrollIntoView({ block: "nearest", inline: "nearest" })
   }, [overviewCity])
 
-  const { citadelOverview, runningCount } = useMemo(
+  const { citadelOverview, runningCount, waiting, today } = useMemo(
     () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
     [project, live, tasks, clockNow, model.byId, overviewCity],
   )
@@ -732,7 +737,7 @@ export default function Atlas({ project }: { project: Project }) {
 
   return <main className="atlas" data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}</style>
-    <AtlasHead project={project} runningCount={runningCount} pulse={!inCity && !pageHidden} />
+    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip
       project={project}

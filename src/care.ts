@@ -555,6 +555,10 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
         spent(run.model, l.why)
         throw new Error(`${run.model} reached its limit.`)
       }
+      if (l.state === "asks") {
+        await t3.stop(run).catch(() => {})
+        throw new Error(l.why ?? "The agent waited for an answer that Ichor cannot give.")
+      }
       if (l.state === "failed") throw new Error(l.why ?? "The agent failed.")
       const a = t3.answer<object>(l.text)
       if (!p) throw new Error("The workspace is gone.")

@@ -31,7 +31,8 @@ import { sends } from "../device.ts"
 import { LimitModels, QuestModels, useLimitNames } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { hide } from "../../secret.ts"
-import { eta, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { shownQuestions, eta, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { QuestDetails, QuestFindings } from "./quest-summary.tsx"
 import { buildTimeline, type TimelineItem } from "../../quest-timeline.ts"
 import { snippet } from "../../reply.ts"
 import type { AgentRun, Leader, LeftOver as LeftOverItem, Media, Message, Project, Quest, Role, Run, Server, Task, Tavern, User } from "../../types.ts"
@@ -93,10 +94,12 @@ import {
   StitchMark,
   svgDataUrl,
   VictoryHero,
+  buildWounds,
   type FightCiteOpen,
   type TryTarget,
 } from "./fight.tsx"
 import { modelFromMove, questGlance } from "./glance.ts"
+import { QuestionCard } from "./question.tsx"
 import { GoLiveCard } from "./golive.tsx"
 import { NotesList, questNotes } from "./notes.tsx"
 import { TakeBack } from "./takeback.tsx"
@@ -1629,7 +1632,10 @@ export type QuestPageViewProps = {
   target?: string
   jumpSeq?: number
   now?: number
+  connected?: boolean
+  wrong?: string
   tell: (what: string, text?: string) => boolean
+  onAnswer?: (questionId: string, text: string) => boolean
   onBack?: () => void
   onRestore?: () => void
   onGo?: (hash: string) => void
@@ -1677,7 +1683,10 @@ export function QuestPageView({
   target,
   jumpSeq = 0,
   now: overrideNow,
+  connected = true,
+  wrong,
   tell,
+  onAnswer,
   onBack,
   onRestore,
   onGo,
@@ -1730,6 +1739,7 @@ export function QuestPageView({
   const [notesOpen, setNotesOpen] = useState<boolean>(() => !!(initialNoteTarget || target === "notes"))
   const [askedOpen, setAskedOpen] = useState<boolean>(false)
   const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || initialNoteTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
+  const [workDetailsOpen, setWorkDetailsOpen] = useState(false)
   const [fightCiteOpen, setFightCiteOpen] = useState<FightCiteOpen | undefined>()
   const [proofRevealSeq, setProofRevealSeq] = useState(0)
   const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
@@ -1790,6 +1800,7 @@ export function QuestPageView({
       setReportLookup(undefined)
       const part = c.part
       const isLiveQuest = curQ.state === "delivered"
+      if (c.task || (part && /^(?:rounds?|evidence|finding|later|proof)(?:[:-]|$)/.test(part))) setWorkDetailsOpen(true)
       if (c.task) {
         if (isLiveQuest) setVictoryMoreOpen(true)
         const taskObj = tasksRef.current.find(x => x.id === c.task)
@@ -1808,6 +1819,7 @@ export function QuestPageView({
         setDetailsOpen(true)
         if (isLiveQuest) setVictoryMoreOpen(true)
       } else if (part === "proof") {
+        if (isLiveQuest) setVictoryMoreOpen(true)
         setProofRevealSeq(s => s + 1)
       } else if (part) {
         const roundM = /^round[:-](\d+)$/.exec(part)
@@ -1819,7 +1831,7 @@ export function QuestPageView({
           setFightCiteOpen({ seq: req.seq, round: Number(evM[1]), openProof: true })
         } else if (findingM) {
           setFightCiteOpen({ seq: req.seq, openHealed: true })
-        } else if (part === "evidence" || part === "rounds") {
+        } else if (part === "evidence" || part === "rounds" || (isLiveQuest && (part === "later" || part === "built"))) {
           setFightCiteOpen({ seq: req.seq, openProof: true, openHealed: true })
         }
       }
@@ -1841,6 +1853,7 @@ export function QuestPageView({
     let selector = ""
 
     if (taskId) {
+      setWorkDetailsOpen(true)
       setSelectedTaskId(taskId)
       if (q.state === "delivered") setVictoryMoreOpen(true)
       const t = tasks.find(x => x.id === taskId)
@@ -1862,6 +1875,7 @@ export function QuestPageView({
       if (q.state === "delivered") setVictoryMoreOpen(true)
       selector = `[data-target="plan"]`
     } else if (target === "result") {
+      setWorkDetailsOpen(true)
       selector = `[data-target="rounds"], [data-target="built"], [data-target="proof"]`
     } else if (target === "threads") {
       selector = `[data-target="threads"]`
@@ -2094,6 +2108,9 @@ export function QuestPageView({
     requestAnimationFrame(() => {
       const root = mainRef.current
       const el = root ? pickVisibleElement(root, selector) : null
+      for (let parent = el?.parentElement; parent && parent !== root; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement && !parent.open) parent.open = true
+      }
       el?.scrollIntoView({ behavior: "smooth", block: "start" })
     })
   }, [])
@@ -2335,6 +2352,17 @@ export function QuestPageView({
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
   const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
+  const openQuestions = q.state !== "delivered" && q.state !== "stopped" ? shownQuestions(q, clockNow) : []
+  const pastQuestions = (q.questions ?? []).filter(x => x.state === "answered" || x.state === "closed")
+  const questSelfHref = !guest ? `#${questPath(q)}` : undefined
+  const questIdValue = q.id
+  const handleAnswer = (questionId: string, text: string) =>
+    !canAct
+      ? false
+      : onAnswer
+        ? onAnswer(questionId, text)
+        : order("answer", { quest: questIdValue, question: questionId, text })
+  const showGenericYou = canAct && !!glance.you && !(openQuestions.length > 0 && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck")
 
   const handleMove = (m: Move) => {
     if (!canAct) return
@@ -2373,6 +2401,7 @@ export function QuestPageView({
   }
 
   const selectPart = (taskId: string) => {
+    setWorkDetailsOpen(true)
     const t = tasks.find(x => x.id === taskId)
     if (isLive) setVictoryMoreOpen(true)
     if (t?.state === "done" && !showDoneMap) setShowDoneMap(true)
@@ -3172,8 +3201,6 @@ export function QuestPageView({
 
             <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
 
-            {!q.report && proofSection}
-
             {/* Victory mode returns early without QuestOrders, so additions render once here. */}
             {isLive && !guest && <QuestAdditionsList additions={additions} />}
 
@@ -3183,9 +3210,6 @@ export function QuestPageView({
                 <span className="gk-btn-label">Plan in the folder</span>
               </a>
             )}
-
-            {/* Quiet developer line (no 9-box table!) */}
-            {!guest && <QuietDevLine chips={devChips} onOpen={openDetails} />}
 
             {/* Everything else cleanly folded */}
             <details
@@ -3229,6 +3253,26 @@ export function QuestPageView({
                   )}
                   {planSection}
                   {askedSection}
+                  {!q.report && proofSection}
+                  {pastQuestions.length > 0 && (
+                    <div style={{ display: "grid", gap: "var(--space-2)" }}>
+                      {pastQuestions.map(item => (
+                        <QuestionCard
+                          key={item.id}
+                          question={item}
+                          quest={q}
+                          projectName={undefined}
+                          questHref={questSelfHref}
+                          owner={!guest}
+                          connected={connected}
+                          archived={!!locked}
+                          error={wrong}
+                          onAnswer={handleAnswer}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {!guest && <QuietDevLine chips={devChips} onOpen={openDetails} />}
                   <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                   {devDetailsSection}
                 </div>
@@ -3379,6 +3423,22 @@ export function QuestPageView({
                 </div>
               </Plate>
 
+              {/* Open agent questions at the top as the You part (owner answers, guest reads) */}
+              {openQuestions.map(item => (
+                <QuestionCard
+                  key={item.id}
+                  question={item}
+                  quest={q}
+                  projectName={undefined}
+                  questHref={questSelfHref}
+                  owner={!guest}
+                  connected={connected}
+                  archived={!!locked}
+                  error={wrong}
+                  onAnswer={handleAnswer}
+                />
+              ))}
+
               {q.undo && <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />}
 
               {/* Gold You Plate — or GoLiveCard in state push? — above everything else when owner must act */}
@@ -3437,7 +3497,7 @@ export function QuestPageView({
                     </form>
                   ) : undefined}
                 />
-              ) : canAct && glance.you ? (
+              ) : showGenericYou && glance.you ? (
                 <You
                   text={angelWords(glance.you.text)}
                   moves={glance.you.moves.map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) }))}
@@ -3445,6 +3505,22 @@ export function QuestPageView({
                 />
               ) : null}
 
+              {pastQuestions.length > 0 && <QuestDetails label={`${pastQuestions.length} past ${pastQuestions.length === 1 ? "question" : "questions"}`}>
+                {pastQuestions.map(item => (
+                  <QuestionCard
+                    key={item.id}
+                    question={item}
+                    quest={q}
+                    projectName={undefined}
+                    questHref={questSelfHref}
+                    owner={!guest}
+                    connected={connected}
+                    archived={!!locked}
+                    error={wrong}
+                    onAnswer={handleAnswer}
+                  />
+                ))}
+              </QuestDetails>}
               {narrow && isGoLive && questEta && <EtaLine eta={questEta} large />}
 
               {/* When asking, open Plan sits immediately under You */}
@@ -3488,7 +3564,7 @@ export function QuestPageView({
                         ? tasks.find(t => t.n === Number(taskMatch[1]))
                         : tasks.find(t => t.id === d.key || `${t.id}-check` === d.key)
                       if (task) selectPart(task.id)
-                      else if (d.kind === "judge" || d.key === "short-check") jumpTo('[data-target="rounds"]')
+                      else if (d.kind === "judge" || d.key === "short-check") { setWorkDetailsOpen(true); jumpTo('[data-target="rounds"]') }
                       else jumpTo('[data-target="details"]', true)
                     }}
                   />
@@ -3501,9 +3577,9 @@ export function QuestPageView({
                       const byN = nMatch ? tasks.find(t => t.n === Number(nMatch[1])) : undefined
                       if (byN) selectPart(byN.id)
                       else if (tasks.some(t => t.id === l.key)) selectPart(l.key)
-                      else if (l.key.startsWith("finding-") || l.key === "step-judge" || l.key === "step-short") jumpTo('[data-target="rounds"]')
+                      else if (l.key.startsWith("finding-") || l.key === "step-judge" || l.key === "step-short") { setWorkDetailsOpen(true); jumpTo('[data-target="rounds"]') }
                       else if (l.key === "step-approve-plan") { setPlanOpen(true); jumpTo('[data-target="plan"]') }
-                      else if (l.key === "open-more") jumpTo('[data-target="way"]')
+                      else if (l.key === "open-more") { setWorkDetailsOpen(true); jumpTo('[data-target="way"]') }
                     }}
                   />
                 </div>
@@ -3532,6 +3608,8 @@ export function QuestPageView({
                 </div>
               )}
 
+              <QuestFindings quest={q} wounds={buildWounds(q, tasks).filter(w => !guest || w.weight === "must")} />
+
               {/* Desktop edge telemetry: Steps & Developer Details sit cleanly right in Column 2 */}
               <div className="gq-desktop-only gq-col-stack">
                 <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
@@ -3547,50 +3625,52 @@ export function QuestPageView({
             {/* COLUMN 3: The Battlefield (Judge's Fight & Parts Map) */}
             {hasBattlefield && (
               <div className="gq-col-battle">
-                {showFight && (
-                  <JudgeFight
-                    onMark={markProof}
-                    q={q}
-                    tasks={tasks}
-                    project={project}
+                <QuestDetails label="Parts and verification" open={workDetailsOpen}>
+                  {showFight && (
+                    <JudgeFight
+                      onMark={markProof}
+                      q={q}
+                      tasks={tasks}
+                      project={project}
                    
-                    laterQuest={laterQuest}
-                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
-                    guest={guest}
-                    canAct={canAct}
-                    citeDisabled={citeDisabled}
-                    citeOpen={fightCiteOpen}
-                    flashed={flashed}
-                    now={clockNow}
-                    place={place}
-                    scope={scope}
-                    tell={tell}
-                    onSelectTask={selectPart}
-                    onTry={handleTry}
-                  />
-                )}
+                      laterQuest={laterQuest}
+                      laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
+                      guest={guest}
+                      canAct={canAct}
+                      citeDisabled={citeDisabled}
+                      citeOpen={fightCiteOpen}
+                      flashed={flashed}
+                      now={clockNow}
+                      place={place}
+                      scope={scope}
+                      tell={tell}
+                      onSelectTask={selectPart}
+                      onTry={handleTry}
+                    />
+                  )}
 
-                {proofSection}
+                  {proofSection}
 
-                {tasks.length > 0 && (
-                  <PartsMap
-                    onMark={markProof}
-                    q={q}
-                    project={project}
-                    tasks={tasks}
-                    citeDisabled={citeDisabled}
-                    guest={guest}
-                    now={clockNow}
-                    scope={scope}
-                    place={place}
-                    taskCounts={taskCounts}
-                    selectedId={selectedTaskId}
-                    onSelect={setSelectedTaskId}
-                    showDoneMap={showDoneMap}
-                    onToggleDoneMap={() => setShowDoneMap(v => !v)}
-                    flashedTaskId={flashed?.startsWith("task:") ? flashed.slice(5) : undefined}
-                  />
-                )}
+                  {tasks.length > 0 && (
+                    <PartsMap
+                      onMark={markProof}
+                      q={q}
+                      project={project}
+                      tasks={tasks}
+                      citeDisabled={citeDisabled}
+                      guest={guest}
+                      now={clockNow}
+                      scope={scope}
+                      place={place}
+                      taskCounts={taskCounts}
+                      selectedId={selectedTaskId}
+                      onSelect={setSelectedTaskId}
+                      showDoneMap={showDoneMap}
+                      onToggleDoneMap={() => setShowDoneMap(v => !v)}
+                      flashedTaskId={flashed?.startsWith("task:") ? flashed.slice(5) : undefined}
+                    />
+                  )}
+                </QuestDetails>
               </div>
             )}
 
@@ -3663,6 +3743,10 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
 
   const tell = useCallback(
     (what: string, text?: string) => (q && !guest ? order("quest", { id: q.id, what, text }) : false),
+    [q?.id, guest],
+  )
+  const handleAnswer = useCallback(
+    (questionId: string, text: string) => (q && !guest ? order("answer", { quest: q.id, question: questionId, text }) : false),
     [q?.id, guest],
   )
 
@@ -3741,7 +3825,10 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       backShort={backShort}
       target={target}
       jumpSeq={jumpSeq}
+      connected={live.state === "open"}
+      wrong={live.wrong}
       tell={tell}
+      onAnswer={handleAnswer}
       onGo={go}
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined}
       questChanges={summaryInfo?.count}

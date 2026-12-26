@@ -1,0 +1,8 @@
+.gq-findings { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.gq-findings h2 { font: 700 var(--size-4)/1.25 var(--font-head); margin: 0; }
+.gq-findings ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.gq-findings li { font-size: var(--size-3); color: var(--text); }
+.gq-findings li span { margin-inline-end: var(--space-2); color: var(--dim); font-weight: 700; }
+.gq-findings li span[data-weight="must"]:not([data-state="healed"]) { color: var(--bad-bright); }
+.gq-findings p { margin: 0; color: var(--text-2); font-size: var(--size-3); }
+.gq-findings li span[data-state="healed"] { color: var(--done-ink); }

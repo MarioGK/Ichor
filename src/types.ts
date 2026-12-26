@@ -197,6 +197,7 @@ export type PendingFollow = {
 export type TurnDone = {
   quests?: { n: number; title: string; notes: string[] }[]
   steers?: { quest: number; do: string; text?: string; notes: string[] }[]
+  answers?: { quest: number; question: string; note: string }[]
   saved?: SavedFile[]
   /** Keys of saves already queued in this turn so repeated saves are not queued twice. */
   saveKeys?: string[]
@@ -234,6 +235,8 @@ export type RunTurn = {
   asked?: boolean
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
+  /** Times the God tried to use a question tool in this turn (capped so it cannot loop forever). */
+  toolAsks?: number
 }
 
 export type LiveLook = { path?: string; words?: string }
@@ -245,7 +248,7 @@ export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 export type Went = { media: string; way: "sound" | "words" | "none"; model: string; why?: string }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; /** How each sound file on this run was delivered. */ went?: Went[] }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Pending question request ids stored before sending ASK_TOOL to this thread. */ toolAsked?: string[]; /** True while waiting for the agent's reply after sending ASK_TOOL. */ toolAsking?: boolean; /** How many words of the quest this agent was told, counted over the whole life of the quest. */ heard?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; went?: Went[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -375,6 +378,8 @@ export type Message = {
   missed?: number
   state?: "failed"
   quest?: string
+  /** The open or answered agent question this message presents. */
+  question?: string
   /** How many Gods passed it on, so that they never talk in circles. */
   hops?: number
   /** The answer of another God, which is not answered to it again. */
@@ -511,9 +516,51 @@ export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
 export type StepKind = "branch" | "start" | "join" | "test" | "send" | "cut"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
+export type QuestWait = {
+  /** Stored monotonic wait number on this quest, independent of event truncation. */
+  n: number
+  /** Stable reason key for this wait. */
+  key: string
+  cause?: WaitCause
+  /** True when only the owner can end this wait. */
+  owner?: boolean
+  /** Shared outage/block group key for combining waits across quests of one workspace. */
+  group?: string
+  /** Underlying rent wait reason when blocked by rented-server rules or limits. */
+  rentWhy?: string
+  /** Timestamp when this unbroken wait began. */
+  at: number
+  /** Message id once the conversation was told about this wait. */
+  told?: string
+}
+export type StepFails = { n: number; until: number }
+export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "unknown"
+export type QuestionWho = "leader" | "task" | "check" | "judge"
+export type QuestionKind = "asked" | "unread" | "approval"
+export type QuestionPart = { text: string; choices: string[]; multi?: boolean }
+export type Question = {
+  id: string
+  n: number
+  who: QuestionWho
+  task?: number
+  thread: string
+  server: string
+  at: number
+  parts: QuestionPart[]
+  about: QuestionAbout
+  kind: QuestionKind
+  secret?: boolean
+  state: "open" | "answered" | "closed"
+  answer?: string
+  by?: "owner" | "god"
+  why?: string
+  sent?: boolean
+  ended?: number
+}
+
 export type Happened = {
   at: number
-  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "large"
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "asks" | "answered" | "large"
   n?: number
   who?: string
   server?: string
@@ -689,6 +736,8 @@ export type Quest = {
   joined?: number
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** How many old words were cut off at the front of words (which keeps only the last 30). */
+  wordsCut?: number
   /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */
   whole?: number
   /** Fast lane for one clear riskless change in one or two places. */
@@ -718,6 +767,18 @@ export type Quest = {
   behind?: number[]
   /** Numbers in `behind` that are stuck. */
   behindStuck?: number[]
+  /** Numbers in `behind` that currently wait for the owner (not stuck). */
+  behindOwner?: number[]
+  /** Monotonic wait counter on this quest. */
+  waitSeq?: number
+  /** Currently open wait, persisted so restarts neither lose nor repeat messages. */
+  wait?: QuestWait
+  /** Monotonic notice counter for about() messages, independent of event truncation. */
+  noticeSeq?: number
+  /** Consecutive step errors persisted across restarts. */
+  stepFails?: StepFails
+  /** Consecutive cleanup errors persisted across restarts. */
+  finishFails?: StepFails
   /** Numbers in `behind` that were stopped. */
   behindStopped?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
@@ -820,6 +881,8 @@ export type Quest = {
   may?: ActionWhat[]
   /** Path of this quest's delivery plan record in the God's own folder. */
   planFile?: string
+  /** Questions asked by agents of this quest, waiting for or answered by the owner or God. */
+  questions?: Question[]
 }
 
 export type Suggestion = { title: string; goal: string; quest?: number }
@@ -871,6 +934,8 @@ export type Task = {
   /** Things a scout found worth doing. */
   suggests?: Suggestion[]
   why?: string
+  /** Consecutive step errors persisted across restarts. */
+  stepFails?: StepFails
 }
 
 /** Something learned. Only what a check can point at. */

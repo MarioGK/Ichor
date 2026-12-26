@@ -1,4 +1,5 @@
 /** No quest takes longer than an hour: what is finished goes live, the rest becomes the next quest. */
+import { closeQuestions } from "../ask.ts"
 import { nextOrder } from "../campaign.ts"
 import { asksOwner, HOUR, ownerTime, spent as minutesOf, stillWriting } from "../clock.ts"
 import { giveBack as giveTryBack } from "../tries.ts"
@@ -85,7 +86,10 @@ export function keepHour(p: Project, q: Kept): boolean {
     }
     const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))
     const made = applyCut(p, q, { items, moved: [], wait: "" }, done.map(x => x.title))
-    if (made) about(fresh(q) ?? q, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
+    if (made) {
+      closeQuestions(q, "Moved to the next quest.")
+      about(fresh(q) ?? q, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
+    }
     return true
   }
   // A plan that has just come gets the time to be written: on 25 December 2026 one was ended two seconds after it was there.
@@ -113,7 +117,10 @@ export function keepHour(p: Project, q: Kept): boolean {
     state: "planning", leader: undefined, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, tries: 0, round: 1, slow: undefined, why: undefined,
     replanned: `${why} Now plan the smallest part that is useful by itself and can be written in 15 minutes.`, clock: { from: Date.now(), again: 1 },
   }, ...closeWait(q), { what: "step", step: "cut", why })
-  if (next) about(next, "late", `Quest ${q.n} was not done in an hour, so it starts again smaller. What is finished stays.`, String(next.clock?.from))
+  if (next) {
+    closeQuestions(next, "Not done in time.")
+    about(next, "late", `Quest ${q.n} was not done in an hour, so it starts again smaller. What is finished stays.`, String(next.clock?.from))
+  }
   return true
 }
 

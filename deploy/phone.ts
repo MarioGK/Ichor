@@ -1471,6 +1471,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
+    case "inbox":
+      return `${base} && Boolean(document.querySelector(".ginbox h1"))`
     case "quota":
       return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":

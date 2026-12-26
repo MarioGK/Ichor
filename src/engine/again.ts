@@ -1,4 +1,5 @@
 /** A quest or a task starts again and keeps what is finished. */
+import { closeQuestions } from "../ask.ts"
 import { nextHour } from "../clock.ts"
 import { clearLimits } from "../models.ts"
 import * as prompts from "../prompts.ts"
@@ -45,6 +46,7 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     tries: 0,
     tried: undefined,
     why: undefined,
+    stepFails: undefined,
     commit: undefined,
     base: undefined,
     proofTarget: undefined,
@@ -89,7 +91,11 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   goingState.delete(q.id)
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
 
-  const helpUpdate = opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}
+  const helpUpdate = {
+    ...(opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}),
+    stepFails: undefined,
+    finishFails: undefined,
+  }
   // Whoever starts it again gives it a new hour. With the old one it would end again at once.
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock: nextHour(q.clock), ...change }, ...events)
 
@@ -99,6 +105,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       if (opts.clearHelp || opts.help) writeQuest(q, helpUpdate)
       deliver(p, fresh(q) ?? q)
     }
+    closeQuestions(q, "Trying the quest again.")
     return
   }
 
@@ -107,7 +114,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       if (t.run && !t.run.ended) void halt(t.run)
       if (t.check && !t.check.ended) void halt(t.check)
     }
-    set({
+    const reset = set({
       ...helpUpdate,
       state: "planning",
       advice: opts.wholeQuest ? prompts.SMALLER + opts.forSmaller : opts.forSmaller,
@@ -117,6 +124,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       }),
       leader: undefined,
       absentAsked: undefined,
+      retryShorter: undefined,
       cutAsked: undefined,
       judge: undefined,
       short: undefined,
@@ -129,6 +137,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       cleaned: false,
       cleanup: undefined,
     }, { what: "resumed" }, { what: "step", step: "branch" })
+    closeQuestions(reset, "Trying the quest again.")
     return
   }
 
@@ -157,12 +166,13 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     }
     const afterTasks = tasksOf(q)
     const resuming = afterTasks.length > 0 && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
-    claim(p, set({
+    const reset = set({
       ...helpUpdate,
       ...planUpdate,
       ...(repairFiles && { files: repairFiles }),
       state: "posted",
       leader: q.leader,
+      retryShorter: undefined,
       judge: undefined,
       short: undefined,
       provedCommit: undefined,
@@ -181,7 +191,9 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       closed: false,
       cleaned: false,
       cleanup: undefined,
-    }, { what: "resumed" }))
+    }, { what: "resumed" })
+    closeQuestions(reset, "Trying the quest again.")
+    claim(p, fresh(reset) ?? reset)
     return
   }
 
@@ -211,13 +223,14 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const nextReplanned = opts.keepReplanned ? q.replanned : undefined
   const nextBegun = (!clearBegan && q.began !== undefined) || hasBegun({ ...q, round: nextRound, replanned: nextReplanned }, afterTasks)
   const resuming = afterTasks.length > 0 && nextBegun && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
-  claim(p, set({
+  const reset = set({
     ...helpUpdate,
     ...planUpdate,
     ...(repairFiles && { files: repairFiles }),
     state: "posted",
     leader: afterTasks.length || leftTexts.length || createdTask ? q.leader : undefined,
     absentAsked: undefined,
+    retryShorter: undefined,
     cutAsked: undefined,
     judge: undefined,
     short: undefined,
@@ -240,5 +253,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     closed: false,
     cleaned: false,
     cleanup: undefined,
-  }, { what: "resumed" }))
+  }, { what: "resumed" })
+  closeQuestions(reset, "Trying the quest again.")
+  claim(p, fresh(reset) ?? reset)
 }

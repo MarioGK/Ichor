@@ -1,14 +1,16 @@
 /** Step 2: the parts are written side by side. */
+import { closeQuestions } from "../ask.ts"
 import { fixLine, withCommands, type CommandFix } from "../command-fix.ts"
 import { git } from "../git.ts"
 import { proveKey } from "../proving.ts"
 import { get, remove, save } from "../store.ts"
 import { recordLostTasks, stepIsHeld } from "../stuck.ts"
 import type { Project, Task } from "../types.ts"
+import { taskFailStore, waitTiming } from "../waits.ts"
 import { type Kept, type KeptTask, clean, tasksOf, branchOf, fresh, hasBegun } from "./kept.ts"
 import { type Event, move, record, stepEvent, closeWait } from "./record.ts"
 import { stuck } from "./say.ts"
-import { halt, catchUp } from "./threads.ts"
+import { halt } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { addTask } from "./orders.ts"
@@ -58,7 +60,6 @@ export const onlyTries = (t: Task, all_: Task[]) => (t.role === "tester" || (t.r
   && !all_.some(o => o.after.includes(t.n))
 
 export async function working(p: Project, q: Kept) {
-  catchUp(q)
   if (get("project", p.id)?.archived || q.resuming) return
   {
     // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
@@ -69,6 +70,7 @@ export async function working(p: Project, q: Kept) {
         taskWaits.delete(t.id)
         remove("task", t.id)
       }
+      closeQuestions(q, "Left out so it holds up nothing.")
       record(q, { what: "step", step: "cut", why: `Left out, so that it holds up nothing: ${left.map(t => t.title).join("; ")}` })
       const key = q.rest?.quest || q.rest?.pageOnly ? "omitted" : "what"
       move(q, { rest: { what: [], ...q.rest, [key]: [...(q.rest?.[key] ?? []), ...left.map(t => t.title)] } })
@@ -110,7 +112,7 @@ export async function working(p: Project, q: Kept) {
       if (get("project", p.id)?.archived) return
       if (!r.ready) return wait(q, gitWait(r.err))
       if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
-      const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, moved: undefined, why: undefined }, ...closeWait(q))
+      const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, moved: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
       q = cleared
     }
@@ -126,7 +128,7 @@ export async function working(p: Project, q: Kept) {
   const cur = tasksOf(q)
   if (hasBegun(q, cur) && q.behind?.length) {
     // Already begun: NEVER push main over its branch, only clear the wait.
-    const cleared = move(q, { behind: undefined, behindStuck: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
+    const cleared = move(q, { behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
     if (!cleared) return
     q = cleared
   }
@@ -176,8 +178,17 @@ export function rightCommands(q: Kept, fixes: CommandFix[]) {
 /** Each task is stepped on its own, so that a slow start holds up nobody. */
 export const startTask = (quest: string, id: string) => once(`task ${id}`, () => taskStep(quest, id), (why, n) => {
   const t = get("task", id)
-  if (t && n >= 6 && t.state !== "done") save("task", { ...t, state: "stuck", why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
-})
+  if (!t || t.state === "done") return
+  const curQ = get("quest", quest) as Kept | undefined
+  if (n < waitTiming.stepTries) {
+    wait(curQ, why, id)
+    return
+  }
+  save("task", { ...t, state: "stuck", stepFails: undefined, why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
+  if (curQ && curQ.state !== "delivered" && curQ.state !== "stopped" && curQ.state !== "stuck") {
+    stuck(curQ, `Task ${t.n} failed after ${n} errors: ${why}`, "error")
+  }
+}, taskFailStore(id))
 
 export function readPair(x: unknown): { before: string; after: string } | undefined {
   if (!x || typeof x !== "object" || Array.isArray(x)) return undefined

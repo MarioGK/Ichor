@@ -389,9 +389,8 @@ export function Share({ live }: { live: State }) {
 
   useEffect(() => {
     if (!pending) return
-    if (!dialog.current?.contains(document.activeElement)) {
-      prior.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    }
+    if (dialog.current?.contains(document.activeElement)) return
+    prior.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const box = dialog.current
     const first = box?.querySelector<HTMLElement>("button:not(:disabled)")
     ;(first ?? box)?.focus()

@@ -1,0 +1,353 @@
+/* ==========================================================================
+   ICHOR AGENT QUESTION CARD (src/web/game/question.css)
+   Dark-only forged plate for open, answered, closed, secret, unread, approval
+   and guest questions across conversations, rooms, quest cards, quest pages
+   and the Inbox.
+   - >= 44px tap targets; wrapping choice labels; >= 16px text fields (no iOS zoom)
+   - Zero horizontal overflow at 360px, 390px and 1440px
+   ========================================================================== */
+
+.gask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.gask[data-compact="true"] {
+  gap: var(--space-2);
+}
+
+.gask-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.gask-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--size-2);
+  font-weight: 740;
+  letter-spacing: 0.02em;
+  color: var(--gold);
+  min-width: 0;
+}
+
+.gask[data-state="answered"] .gask-who,
+.gask[data-state="closed"] .gask-who,
+.gask[data-guest="true"] .gask-who {
+  color: var(--silver);
+}
+
+.gask-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gask-quest {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: var(--tap);
+  font-size: var(--size-2);
+  font-weight: 620;
+  color: var(--silver);
+  text-decoration: underline;
+  text-decoration-color: var(--seam-2);
+  text-underline-offset: 3px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.gask-quest:hover {
+  color: var(--text);
+  text-decoration-color: var(--gold);
+}
+
+.gask-quest:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: var(--round);
+}
+
+.gask-space {
+  padding: var(--space-hair) var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--dim);
+  font-size: var(--size-1);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.gask-quest-text {
+  font-size: var(--size-2);
+  color: var(--dim);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.gask-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.gask-text {
+  margin: 0;
+  font-size: var(--size-4);
+  line-height: 1.48;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.gask-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.gask-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gask-part-num {
+  font-weight: 740;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.gask[data-state="answered"] .gask-part-num,
+.gask[data-state="closed"] .gask-part-num,
+.gask[data-guest="true"] .gask-part-num {
+  color: var(--silver);
+}
+
+.gask-hint {
+  margin: 0;
+  font-size: var(--size-1);
+  color: var(--dim);
+}
+
+.gask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Override single-line button clipping from kit.css so long choices wrap cleanly at 360px/390px. */
+.gask-choice.gk-btn {
+  height: auto;
+  min-height: var(--tap);
+  max-width: 100%;
+  padding: var(--space-3) var(--space-4);
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.gask-choice .gk-btn-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.gask-guest-choices {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--size-3);
+  color: var(--silver);
+  overflow-wrap: anywhere;
+}
+
+.gask-secret-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--gold);
+  background: var(--plate);
+  font-size: var(--size-2);
+  line-height: 1.45;
+  color: var(--silver);
+  overflow-wrap: anywhere;
+}
+
+.gask-settings-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--gold);
+  font-weight: 660;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gask-settings-link:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: var(--round);
+}
+
+.gask-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--seam);
+}
+
+.gask-field-label {
+  font-size: var(--size-2);
+  font-weight: 640;
+  color: var(--dim);
+}
+
+.gask-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: var(--space-3) var(--space-3);
+  box-sizing: border-box;
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--size-4);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.gask-part-input {
+  min-height: var(--tap);
+  resize: none;
+}
+
+.gask-input::placeholder {
+  color: var(--dim);
+}
+
+.gask-input:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+  border-color: var(--gold);
+}
+
+.gask-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gask-status {
+  margin: 0;
+  font-size: var(--size-2);
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gask-status-err {
+  color: var(--bad-bright);
+  font-weight: 620;
+}
+
+.gask-guest-note {
+  margin: 0;
+  font-size: var(--size-2);
+  color: var(--dim);
+}
+
+.gask-answered {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--silver);
+  background: var(--plate-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gask-answered-by {
+  margin: 0;
+  font-size: var(--size-1);
+  font-weight: 680;
+  color: var(--silver);
+}
+
+.gask-answered-text {
+  margin: 0;
+  font-size: var(--size-3);
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gask-answered-why {
+  margin: 2px 0 0;
+  font-size: var(--size-2);
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.gask-closed {
+  margin: 0;
+  font-size: var(--size-2);
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+/* Container spacing on narrow phones so choices stack cleanly and never clip */
+@media (max-width: 520px) {
+  .gask-choices {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .gask-choice.gk-btn {
+    width: 100%;
+  }
+}

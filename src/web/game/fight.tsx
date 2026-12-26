@@ -22,6 +22,7 @@ import { isShortCheck, span } from "../ui.tsx"
 import { formatModel } from "../way.tsx"
 import { svgUrl, useSubject } from "./art.tsx"
 import { Button, Glyph, pickQuestSigil, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.tsx"
+import { QuestDetails, QuestFindings } from "./quest-summary.tsx"
 import { liveTryTarget, type TryTarget } from "./try.ts"
 import type { SigilTone } from "./sigil/icons.ts"
 import {
@@ -704,6 +705,9 @@ export const VictoryHero = memo(function VictoryHero({
   const evidenceList = q.evidence?.filter(Boolean) ?? []
   const shotList = otherShots(q, tasks)
   const proven = ichorProved(q, tasks)
+  const result = snippet(summary, 240)
+  const builtCite = questCiteAttr(q, { part: "built", where: `${qBase}, what was built`, disabled: citeDisabled })
+  const healedWounds = wounds.filter(w => w.state === "healed" && (!guest || w.weight === "must"))
 
   return (
     <Plate
@@ -730,22 +734,9 @@ export const VictoryHero = memo(function VictoryHero({
           >
             {q.title}
           </h1>
-          {(() => {
-            const builtCite = questCiteAttr(q, {
-              part: "built",
-              where: `${qBase}, what was built`,
-              disabled: citeDisabled,
-            })
-            return place
-              ? <div className="jf-v-new" {...builtCite}><Markdown text={summary} place={place} /></div>
-              : <p className="jf-v-new" {...builtCite}>{summary}</p>
-          })()}
-          {q.look && (() => {
-            const lookCite = questCiteAttr(q, { part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })
-            return place
-              ? <div className="jf-v-look" {...lookCite}><Markdown text={q.look} place={place} /></div>
-              : <p className="jf-v-look" {...lookCite}>{q.look}</p>
-          })()}
+          {place
+            ? <div className="jf-v-new" {...builtCite}><Markdown text={result} place={place} /></div>
+            : <p className="jf-v-new" {...builtCite}>{result}</p>}
         </div>
 
         <div className="jf-v-beaten" title="The Angel bows and lets the quest pass">
@@ -782,63 +773,77 @@ export const VictoryHero = memo(function VictoryHero({
         </div>
       )}
 
-      {/* Proof right in place: pictures + what the Angel saw (green ONLY when Ichor ran the proofs!) */}
-      {(shotList.length > 0 || evidenceList.length > 0) && (
-        <div className="jf-v-proof" data-target="evidence">
-          {shotList.length > 0 && <ProofShots shots={shotList} label="" onMark={onMark} />}
-          {evidenceList.length > 0 && (
-            <div
-              className="jf-proof-list"
-              {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
-            >
-              {evidenceList.map((ev, i) => (
-                <ProofEntry key={i} text={ev} passed={proven} place={place} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Short row of Judge round faces */}
-      {rounds.length > 0 && (
-        <div className="jf-v-rounds" data-target="rounds">
-          <JudgeRoundFaces q={q} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} place={place} scope={scope} questId={q.id} />
-        </div>
-      )}
-
-      {/* Small things left ("later" findings) */}
-      {!guest && laterWounds.length > 0 && (
-        <div className="jf-later" data-target="later" data-flash={flashed === "later" || undefined}>
-          <div className="jf-sub-head">
-            <span>Small things left</span>
-            <span className="gk-num">{laterWounds.length}</span>
-          </div>
-          <ul
-            className="jf-later-list"
-            {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
-          >
-            {laterWounds.map(w => (
-              <li key={w.key} data-finding={w.n}><Markdown text={w.text} place={place} /></li>
-            ))}
-          </ul>
-          {canAct && q.laterQuest === undefined && (
-            <div className="jf-later-act">
-              <Button kind="quiet" size="sm" onClick={() => tell("later")}>
-                Make a quest of it
-              </Button>
-            </div>
-          )}
-          {q.laterQuest !== undefined && (
-            <p className="jf-dim">
-              {laterQuest && laterHref ? (
-                <>Made into <a href={laterHref}>Quest {q.laterQuest}</a>.</>
-              ) : (
-                <>Made into Quest {q.laterQuest}.</>
+      <QuestFindings quest={q} wounds={guest ? wounds.filter(w => w.weight === "must") : wounds} />
+      {(summary !== result || q.look || shotList.length > 0 || evidenceList.length > 0 || rounds.length > 0 || healedWounds.length > 0 || (!guest && laterWounds.length > 0)) &&
+        <QuestDetails label="Verification details" open={!!citeOpen || /^(?:evidence|later|rounds)$/.test(flashed ?? "")}>
+          {summary !== result && <div className="jf-v-new" {...builtCite}><Markdown text={summary} place={place} /></div>}
+          {healedWounds.length > 0 && <ul className="jf-later-list" aria-label="Cleared problems">
+            {healedWounds.map(w => <li key={w.key} data-finding={w.n}><Markdown text={w.text} place={place} /></li>)}
+          </ul>}
+          {q.look && (() => {
+            const lookCite = questCiteAttr(q, { part: "built", where: `${qBase}, where to look`, disabled: citeDisabled })
+            return place
+              ? <div className="jf-v-look" {...lookCite}><Markdown text={q.look} place={place} /></div>
+              : <p className="jf-v-look" {...lookCite}>{q.look}</p>
+          })()}
+          {/* Proof right in place: pictures + what the Angel saw (green ONLY when Ichor ran the proofs!) */}
+          {(shotList.length > 0 || evidenceList.length > 0) && (
+            <div className="jf-v-proof" data-target="evidence">
+              {shotList.length > 0 && <ProofShots shots={shotList} label="" onMark={onMark} />}
+              {evidenceList.length > 0 && (
+                <div
+                  className="jf-proof-list"
+                  {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+                >
+                  {evidenceList.map((ev, i) => (
+                    <ProofEntry key={i} text={ev} passed={proven} place={place} />
+                  ))}
+                </div>
               )}
-            </p>
+            </div>
           )}
-        </div>
-      )}
+
+          {/* Short row of Judge round faces */}
+          {rounds.length > 0 && (
+            <div className="jf-v-rounds" data-target="rounds">
+              <JudgeRoundFaces q={q} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} place={place} scope={scope} questId={q.id} />
+            </div>
+          )}
+
+          {/* Small things left ("later" findings) */}
+          {!guest && laterWounds.length > 0 && (
+            <div className="jf-later" data-target="later" data-flash={flashed === "later" || undefined}>
+              <div className="jf-sub-head">
+                <span>Small things left</span>
+                <span className="gk-num">{laterWounds.length}</span>
+              </div>
+              <ul
+                className="jf-later-list"
+                {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+              >
+                {laterWounds.map(w => (
+                  <li key={w.key} data-finding={w.n}><Markdown text={w.text} place={place} /></li>
+                ))}
+              </ul>
+              {canAct && q.laterQuest === undefined && (
+                <div className="jf-later-act">
+                  <Button kind="quiet" size="sm" onClick={() => tell("later")}>
+                    Make a quest of it
+                  </Button>
+                </div>
+              )}
+              {q.laterQuest !== undefined && (
+                <p className="jf-dim">
+                  {laterQuest && laterHref ? (
+                    <>Made into <a href={laterHref}>Quest {q.laterQuest}</a>.</>
+                  ) : (
+                    <>Made into Quest {q.laterQuest}.</>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+        </QuestDetails>}
     </Plate>
   )
 })

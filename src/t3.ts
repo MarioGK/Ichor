@@ -1,5 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { rentedName } from "./rent-models.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
@@ -10,11 +10,14 @@ import { all } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
+import { rentedName } from "./rent-models.ts"
 
 /**
  * After T3 Code updates itself, the `t3` of the PATH can be older than the running server and then refuses to work.
  * So the program of the running version is used, when it is there.
  */
+export { DROP_PARKED, park, parkedRef, PICKUP } from "./park.ts"
+
 const T3 = `T3=t3
 v=$(sed -n 's/.*"serverVersion":"\\([^"]*\\)".*/\\1/p' "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json" 2>/dev/null)
 [ -n "$v" ] && [ -x "\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3" ] && T3="\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3"
@@ -177,6 +180,9 @@ type ShownThread = {
   pendingBackgroundTasks?: readonly unknown[] | number | null
   runCount?: number
   pendingRequestCount?: number
+  pendingQuestionRequestIds?: string[] | null
+  pendingApprovalCount?: number
+  pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
 }
 
@@ -828,20 +834,28 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         if (configured) {
           const run = made(old.threadId, old.link)
           const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
-          const suffix = fresh ? "" : OLD_COPY
-          const soundOpt = x.sound?.attachments.length
-            ? {
-                ...x.sound,
-                ...(x.sound.fallbackMessage !== undefined && { fallbackMessage: x.sound.fallbackMessage + suffix }),
-                ...(x.sound.buildFallback && { buildFallback: async () => (await x.sound!.buildFallback!()) + suffix }),
-              }
-            : undefined
-          await send(run, x.message + suffix, s, soundOpt)
-          const d = await show(s, old.threadId)
-          return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+          try {
+            const suffix = fresh ? "" : OLD_COPY
+            const soundOpt = x.sound?.attachments.length
+              ? {
+                  ...x.sound,
+                  ...(x.sound.fallbackMessage !== undefined && { fallbackMessage: x.sound.fallbackMessage + suffix }),
+                  ...(x.sound.buildFallback && { buildFallback: async () => (await x.sound!.buildFallback!()) + suffix }),
+                }
+              : undefined
+            await send(run, x.message + suffix, s, soundOpt)
+            const d = await show(s, old.threadId)
+            return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+          } catch (e) {
+            if (e instanceof Asking) {
+              void stop(run).catch(() => {})
+              replaceOld = old
+            } else throw e
+          }
+        } else {
+          console.warn("The God starts a new thread for its new model:", c.ok ? "configure did not take effect" : short(c))
+          replaceOld = old
         }
-        console.warn("The God starts a new thread for its new model:", c.ok ? "configure did not take effect" : short(c))
-        replaceOld = old
       }
     }
 
@@ -975,16 +989,96 @@ const at = (r: Pick<Run, "server">) => {
   return s
 }
 
-/** Gives a thread its next message via the CLI route. */
-async function sendCli(r: Run, text: string, s: Server, initialBefore?: number) {
+const APPROVAL_REFUSAL_RE = /\b(?:permission\s+approval|waiting on a permission|approval\s+request|permission\s+request)\b/i
+
+export type PendingMeta = {
+  pendingRequestCount?: number
+  pendingQuestionRequestIds?: readonly string[] | null
+  pendingApprovalCount?: number
+  pendingApprovalRequestIds?: readonly string[] | null
+  pendingRequests?: readonly unknown[]
+  approval?: boolean
+}
+
+/**
+ * True only when thread metadata positively confirms a permission approval (not merely missing question IDs).
+ * Confirmed by: explicit approval flag/count/IDs, a pendingRequests entry matching isApprovalRequest,
+ * or non-empty pendingQuestionRequestIds that account for fewer requests than pendingRequestCount.
+ */
+export function isConfirmedApproval(meta: PendingMeta): boolean {
+  if (meta.approval === true) return true
+  if (typeof meta.pendingApprovalCount === "number" && meta.pendingApprovalCount > 0) return true
+  if (Array.isArray(meta.pendingApprovalRequestIds) && meta.pendingApprovalRequestIds.some(x => typeof x === "string" && x.trim().length > 0)) return true
+  if (Array.isArray(meta.pendingRequests) && meta.pendingRequests.some(isApprovalRequest)) return true
+  const qIds = Array.isArray(meta.pendingQuestionRequestIds)
+    ? meta.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : []
+  return qIds.length > 0 && (meta.pendingRequestCount ?? 0) > qIds.length
+}
+
+/** True when a `t3 thread send` error message says the thread waits on a permission approval. */
+export function isApprovalRefusal(err: string): boolean {
+  return APPROVAL_REFUSAL_RE.test(err)
+}
+
+/** Thrown by send() when the target thread has a pending request and the caller did not opt in with answers: true. */
+export class Asking extends Error {
+  readonly pendingRequestCount: number
+  readonly pendingQuestionRequestIds: string[]
+  readonly pendingRequests?: unknown[]
+  readonly approval?: boolean
+  constructor(pendingRequestCount: number, pendingQuestionRequestIds: string[] = [], pendingRequests?: unknown[], approval?: boolean) {
+    super("The thread waits for an answer to a question.")
+    this.name = "Asking"
+    this.pendingRequestCount = pendingRequestCount
+    this.pendingQuestionRequestIds = pendingQuestionRequestIds
+    if (pendingRequests?.length) this.pendingRequests = pendingRequests
+    if (approval) this.approval = true
+  }
+}
+
+export type SendOpts = {
+  /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
+  answers?: boolean
+}
+
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number) {
   fits(text)
-  let before = initialBefore, why = "The server does not answer."
+  let before = initialBefore
+  let beforePending: number | undefined
+  let beforeQIds: string[] | undefined
+  let why = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
+      const curCount = d.thread.runCount ?? 0
+      const curPending = d.thread.pendingRequestCount ?? 0
+      const curQIds = Array.isArray(d.thread.pendingQuestionRequestIds)
+        ? d.thread.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string")
+        : []
       // One more turn than before: the message of a try without an answer did arrive.
-      if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
-      before ??= d.thread.runCount ?? 0
+      if (before !== undefined && curCount > before) return hear.unsure(r)
+      // A pending question disappeared after a failed try: do not send again (it would start a new turn).
+      if (beforePending !== undefined && beforePending > 0) {
+        const idsGone = beforeQIds?.length ? beforeQIds.some(id => !curQIds.includes(id)) : false
+        if (curPending < beforePending || idsGone) return hear.unsure(r)
+      }
+      if (curPending > 0 && !answers) {
+        const curReqs = Array.isArray(d.thread.pendingRequests) && d.thread.pendingRequests.length
+          ? d.thread.pendingRequests
+          : undefined
+        const curApproval = isConfirmedApproval({
+          pendingRequestCount: curPending,
+          pendingQuestionRequestIds: curQIds,
+          pendingApprovalCount: d.thread.pendingApprovalCount,
+          pendingApprovalRequestIds: d.thread.pendingApprovalRequestIds,
+          pendingRequests: curReqs,
+        })
+        throw new Asking(curPending, curQIds, curReqs, curApproval)
+      }
+      before ??= curCount
+      beforePending ??= curPending
+      beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return hear.unsure(r)
       why = cliError(x, serverModel(s, r.model), r.model)
@@ -998,11 +1092,30 @@ async function sendCli(r: Run, text: string, s: Server, initialBefore?: number) 
   throw new Error(`The server ${r.server} did not take the message: ${why}`)
 }
 
+export type Look = {
+  providerLimited?: boolean
+  state: "busy" | "done" | "failed" | "unknown" | "asks"
+  text: string
+  link: string
+  why?: string
+  runCount?: number
+  updatedAt?: string
+  pendingRequestCount?: number
+  pendingQuestionRequestIds?: string[] | null
+  pendingApprovalCount?: number
+  pendingApprovalRequestIds?: string[] | null
+  pendingRequests?: unknown[]
+  approval?: boolean
+  gone?: boolean
+}
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
-export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOptions) {
+export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
+  const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
+  const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
+  const sound = extra && "attachments" in extra ? extra : undefined
   const plain = text
   text = tellShape(text)
-  if (!sound?.attachments.length) return sendCli(r, text, s)
+  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers)
   fits(text)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let before: number | undefined
@@ -1011,6 +1124,8 @@ export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOpt
     const d = await show(s, r.thread)
     if ("thread" in d) {
       if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
+      if (d.thread.pendingRequestCount && !opts?.answers)
+        throw new Asking(d.thread.pendingRequestCount, d.thread.pendingQuestionRequestIds ?? [], d.thread.pendingRequests, isConfirmedApproval(d.thread))
       before ??= d.thread.runCount ?? 0
       const res = await runMcpSound(s, {}, {
         mode: "send",
@@ -1028,7 +1143,7 @@ export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOpt
         // Confirmed not arrived: fall back to sending words via the old CLI route.
         const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
         sound.onFallback?.("Could not send sound; sent words instead")
-        return sendCli(r, fb, s, before)
+        return sendCli(r, fb, s, false, before)
       }
       // Cannot confirm whether the message arrived; retry checking rather than sending twice.
       why = short(check)
@@ -1042,7 +1157,6 @@ export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOpt
   throw new Error(`The server ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; providerLimited?: boolean; runCount?: number; updatedAt?: string }
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
@@ -1058,12 +1172,35 @@ async function reallyLook(r: Run): Promise<Look> {
   const d = await show(s, r.thread, 1)
   if (!("thread" in d)) {
     const gone = GONE.test(said(d))
-    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d) }
+    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d), ...(gone && { gone: true }) }
   }
-  const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
+  const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, pendingRequests, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, runCount, updatedAt, why: "The agent waits for an answer to a question. Open the agent to give it." }
+  if (pendingRequestCount) {
+    const qIds = Array.isArray(pendingQuestionRequestIds) ? pendingQuestionRequestIds.filter((x): x is string => typeof x === "string") : []
+    const approval = isConfirmedApproval({
+      pendingRequestCount,
+      pendingQuestionRequestIds: qIds,
+      pendingApprovalCount: d.thread.pendingApprovalCount,
+      pendingApprovalRequestIds: d.thread.pendingApprovalRequestIds,
+      pendingRequests,
+    })
+    return {
+      state: "asks",
+      text,
+      link,
+      runCount,
+      updatedAt,
+      pendingRequestCount,
+      pendingQuestionRequestIds: qIds,
+      ...(Array.isArray(pendingRequests) && pendingRequests.length ? { pendingRequests } : {}),
+      ...(approval ? { approval: true } : {}),
+      why: approval
+        ? "The agent waits for a permission that Ichor cannot give."
+        : "The agent waits for an answer that Ichor cannot read.",
+    }
+  }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
   if (status !== "completed" && status !== "idle") {
@@ -1124,12 +1261,14 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
       return
     }
-    if (first.state !== "busy") {
+    const canSend = first.state === "busy"
+      || (first.state === "asks" && first.pendingRequestCount === 1 && !first.approval)
+    if (!canSend) {
       const res = await settle(r)
       onSettled?.(res)
       return
     }
-    await send(r, STOP)
+    await send(r, STOP, { answers: true })
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     if (GONE.test(why)) {
@@ -1145,7 +1284,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
       for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
         await Bun.sleep(stopTiming.pollMs)
         const l = await look(r)
-        if (l.state === "done" || l.state === "failed") {
+        if (l.state === "done" || l.state === "failed" || l.state === "asks") {
           const res = await settle(r)
           onSettled?.(res)
           return
@@ -1159,161 +1298,6 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     }
   })()
 }
-
-/** What looks like a key. A parked commit goes to the repository, where a key must never land. */
-const KEYS = "-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}|(^|[^A-Za-z0-9_-])sk[-_](ant-|proj-|live_|svcacct-)?[A-Za-z0-9_-]{32}|xox[abpr]-[A-Za-z0-9-]{20}|AIza[0-9A-Za-z_-]{35}|tskey-[a-z]+-[A-Za-z0-9-]{16}|_authToken=[A-Za-z0-9+/=_-]{20}"
-
-const PARKED_PREFIX = "refs/ichor/parked/"
-
-const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
-no() { echo "@no \${w##*/}: $1"; }
-# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
-helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
-upload() {
-  [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
-  git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
-}
-park() {
-  cd "$w" 2>/dev/null || return 0
-  b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
-  [ -z "$ONLY" ] || [ "$b" = "$ONLY" ] || return 0
-  lost=$(git ls-files -o -i --exclude-standard -- ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' | while IFS= read -r f; do
-    case "$f" in *.example|*.sample|*.template) continue ;; esac
-    [ -s "$f" ] && ! cmp -s "$f" "$d/$f" && printf '%s ' "$f"
-  done)
-  [ -z "$lost" ] || { no "Git ignores \${lost}and it exists nowhere else"; return; }
-  status=$(git status --porcelain) || { no "Git cannot read it"; return; }
-  [ -n "$status" ] || [ -n "$(git rev-list -n 1 HEAD --not --remotes)" ] || return 0
-  # An own index, so that neither the folder nor what is staged changes.
-  t=$(mktemp -d)
-  cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
-  tree=$(GIT_INDEX_FILE="$t/index" git add -A && GIT_INDEX_FILE="$t/index" git write-tree)
-  rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
-  [ -n "$tree" ] || { no "Git could not put its files together"; return; }
-  c=$(git rev-parse HEAD)
-  [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
-  # Everything that the repository does not have yet, also from commits in between.
-  bad=$(git -c core.quotePath=false rev-list --objects "$c" --not --remotes | while read -r oid path; do
-    [ -n "$path" ] && [ "$(git cat-file -t "$oid")" = blob ] || continue
-    case "\${path##*/}" in
-      *.example|*.sample|*.template) ;;
-      .env|.env.*|*.pem|*.key|*.p12|*.pfx|id_rsa|id_ed25519|.netrc|credentials.json) printf '%s ' "$path"; continue ;;
-    esac
-    git cat-file blob "$oid" | grep -aqE -e "$KEYS" && printf '%s ' "$path"
-  done)
-  [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
-  ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
-  [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
-  out=$(upload -q -f origin "$c:$ref" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
-}
-for d in "$HOME"/ichor/projects/*/; do
-  d=\${d%/}
-  [ -d "$d/.git" ] || continue
-  exec 9>"$d.lock"; flock -w 60 9 || { echo "@no \${d##*/}: it is busy"; continue; }
-  while IFS= read -r w; do
-    [ "$w" = "$d" ] || (park) 9>&-
-  done < <(git -C "$d" worktree list --porcelain | sed -n 's/^worktree //p')
-  flock -u 9
-done
-echo @done`
-
-/** A thread's id as a part of a ref name, where no colon may stand. */
-const refName = (thread: string) => thread.replace(/[^A-Za-z0-9_-]/g, "-")
-/** The Git ref where unfinished work of a run is parked. */
-export const parkedRef = (r: Pick<Run, "thread">) => `${PARKED_PREFIX}${refName(r.thread)}`
-
-type Pass = { origin: string; token: string }
-/** Saves the uncommitted and unpushed work of every ichor worktree of a server, or only `only`'s, to refs/ichor/parked/<thread>. */
-export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass): Promise<{ ok: boolean; why?: string }> {
-  const only = onlyOrPass && "thread" in onlyOrPass ? onlyOrPass : undefined
-  const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass
-  if (only && !only.branch) return { ok: true }
-  const runs = only
-    ? [only]
-    : [
-        ...all("task").flatMap(t => [t.run, t.check]),
-        ...all("quest").flatMap(q => [q.leader, q.judge]),
-        ...all("project").flatMap(p => [p.god, p.memberGod]),
-        ...all("routine").map(r => r.run),
-      ]
-  const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)
-    .map(r => `${r.branch} ${parkedRef(r)}`).join("\n")
-  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "", ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "" }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
-  const refused = r.out.split("\n").filter(l => l.startsWith("@no ")).map(l => l.slice(4))
-  if (!/^@done$/m.test(r.out)) refused.push(`The server ${s.id} did not finish: ${short(r)}`)
-  return refused.length ? { ok: false, why: refused.join("; ").slice(0, 600) } : { ok: true }
-}
-
-/**
- * Runs behind GIT in git() of quests.ts: finds unfinished work of an earlier try (PARKED ref and/or origin/OLD)
- * and pushes it to refs/heads/NEW. Prints `@from <commit>` or `@none`; on a merge conflict parked wins and OLD is named.
- */
-export const PICKUP = `: "\${B:?}" "\${NEW:?}"
-has_parked() {
-  [ -n "\${PARKED:-}" ] || return 1
-  printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
-}
-del_parked() {
-  has_parked || return 0
-  if ! git push -q origin --delete "$PARKED" 2>/dev/null; then
-    parked_ls=$(git ls-remote origin -- "$PARKED")
-    if has_parked; then
-      echo "Could not remove $PARKED." >&2
-      exit 1
-    fi
-  fi
-}
-parked_ls=
-if [ -n "\${PARKED:-}" ]; then
-  parked_ls=$(git ls-remote origin -- "$PARKED")
-fi
-old=
-if [ -n "\${OLD:-}" ]; then
-  old=$(git rev-parse -q --verify "refs/remotes/origin/$OLD" 2>/dev/null) || old=
-fi
-if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); then
-  del_parked
-  if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$commit"; then
-    echo "@conflict $OLD"
-  fi
-  echo "@from $commit"
-  exit 0
-fi
-parked=
-if has_parked; then
-  git fetch -q origin "$PARKED"
-  parked=$(git rev-parse FETCH_HEAD)
-fi
-if [ -n "$parked" ]; then
-  if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$parked"; then
-    git checkout -q --detach "$parked"
-    if git merge -q --no-edit -m "Combine parked work with $OLD" "$old" >/dev/null 2>&1; then
-      commit=$(git rev-parse HEAD)
-    else
-      git merge --abort 2>/dev/null || true
-      commit="$parked"
-      echo "@conflict $OLD"
-    fi
-  else
-    commit="$parked"
-  fi
-elif [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "refs/remotes/origin/$B"; then
-  commit="$old"
-else
-  echo "@none"
-  exit 0
-fi
-git push -q origin "$commit:refs/heads/$NEW"
-del_parked
-echo "@from $commit"`
-
-const PARKED_RE = PARKED_PREFIX.replaceAll("/", "\\/")
-/** Script part for the end of a quest: deletes parked refs named in PARKED (whitespace-separated), ignoring missing ones. */
-export const DROP_PARKED = `parked_want=$(printf '%s\\n' "\${PARKED:-}" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^${PARKED_RE}[A-Za-z0-9_-]+$/ && !seen[$i]++) print $i }')
-if [ -n "$parked_want" ]; then
-  parked_have=$(git ls-remote origin -- $parked_want | awk -v want="$parked_want" 'BEGIN { n = split(want, a, /\\n/); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]] = 1 } ok[$2] && !seen[$2]++ { print $2 }')
-  [ -z "$parked_have" ] || git push -q origin --delete $parked_have
-fi`
 
 /** The JSON that a command printed, also when the login shell said something before it. */
 function read(text: string, open = "{"): any {

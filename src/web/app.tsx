@@ -42,6 +42,7 @@ const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage
 const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "div")
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
+const InboxPage = later(async () => (await import("./game/inbox.tsx")).Inbox, "div")
 const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
@@ -159,6 +160,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     />,
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
+  inbox: () => <main><InboxPage /></main>,
   quota: () => <main><QuotaPage /></main>,
   skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
@@ -289,7 +291,8 @@ function App() {
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
-    <PhoneBar route={route} view={view} project={project} />
+    <PhoneBar route={route} view={view} project={project}
+      onOpenInbox={isOwner(live.me) ? () => go("inbox") : undefined} inboxCount={asks} inboxActive={page === "inbox"} />
     <Notices live={live} />
     <Pictures />
     {live.speech && <WaitingVoice route={route} project={project} view={view} />}

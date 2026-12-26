@@ -12,7 +12,7 @@ await scenario("campaign: Leader and Angel only judge own part, later addition c
     betaLeader: "", betaJudge: "",
   }
   const wholeWish = "Build alpha widget in alpha.txt AND build beta widget in beta.txt (also mentions builds on quest 1)"
-  // The normal quest's later finding starts its own quest before the campaign.
+  // Optional findings remain on the normal quest.
   const fileFor = (message: string) => {
     if (message.includes("Quest: Normal quest\n")) return "norm.txt"
     if (message.includes("Quest: Alpha widget\n")) return "alpha.txt"

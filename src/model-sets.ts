@@ -6,7 +6,8 @@ export type { Pickable }
 
 export const TIERS: readonly Tier[] = ["god", "leader", "party", "judge", "helper"]
 
-// Copied from `models` in src/main.ts (line 31); another task updates src/main.ts to use this.
+/** Exact OpenCode route. Direct DeepSeek and OpenCode without CLI Proxy are different accounts. */
+export const FLASH_ANGEL = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
 export const BALANCED: Record<Tier, string> = {
   god: "claudeAgent/claude-opus-5-6:medium",
   leader: "claudeAgent/claude-opus-5-6:high",
@@ -168,7 +169,8 @@ export function sets(list: readonly Pickable[]): ModelSet[] {
   return SET_SPECS.map(spec => {
     const models: Partial<Record<Tier, string>> = {}
     for (const tier of TIERS) {
-      const chosen = pickForTier(byFamily, spec.tiers[tier])
+      const chosen = tier === "judge" && list.some(m => m.key === FLASH_ANGEL && isThere(m))
+        ? FLASH_ANGEL : pickForTier(byFamily, spec.tiers[tier])
       if (chosen) models[tier] = chosen
     }
     return { id: spec.id, name: spec.name, about: spec.about, models }
@@ -185,7 +187,7 @@ export function changes(
     : set as Partial<Record<Tier, string>>
   return TIERS.map(tier => {
     const from = current[tier] ?? ""
-    const to = next[tier] ?? from
+    const to = tier === "judge" && from === FLASH_ANGEL ? from : next[tier] ?? from
     return { tier, from, to, same: from === to }
   })
 }
