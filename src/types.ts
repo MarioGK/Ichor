@@ -111,6 +111,9 @@ export type Project = {
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
+  /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
+  names?: string[]
+  named?: number
 }
 
 export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared"
