@@ -52,12 +52,21 @@ const EVERYDAY_ASKS = [
   String.raw`\bwhat\s+do\s+you\s+(?:log|sign)\s+in\s+with\b`,
 ].map(source => new RegExp(source, "i"))
 
+// Remove only the policy phrase. A request for a credential elsewhere still wins.
+const CREDENTIAL_POLICY = new RegExp([
+  String.raw`\b(?:passwords?|api[-_ ]?keys?)[- ](?:polic(?:y|ies)|requirements?|length|complexity|rotation|expiry|expiration|lifetime|duration|ttl)\b`,
+  String.raw`\bpassword[- ]reset(?:[- ](?:links?|tokens?|codes?))?[- ](?:expire|remain valid|stay valid|be valid|expiry|expiration|lifetime|duration|timeout|ttl|validity)\b`,
+  String.raw`\b(?:passwords?|api[-_ ]?keys?) (?:expire|rotate|be rotated|remain valid|stay valid|be valid)\b`,
+  String.raw`\b(?:how long )?(?:should|can|do|does) (?:an? |the )?(?:password[- ]reset(?:[- ](?:links?|tokens?|codes?))?|passwords?|api[-_ ]?keys?) last\b`,
+  String.raw`\b(?:should (?:we|i)|do we|to) rotate (?:the )?api[-_ ]?keys?\b`,
+].join("|"), "gi")
+
 /** True when a question asks the person for a key, password, token, or secret in any supported language. */
 export function asksForSecret(text: string): boolean {
   if (!text) return false
   // Normalize only the classification input. Keep the displayed question intact.
   text = text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
-  const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
+  const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ").replace(CREDENTIAL_POLICY, " ")
   return SECRET_ASK_LATIN_RE.test(scrubbed)
     || SECRET_ASK_CASE_RE.test(scrubbed)
     || SECRET_ASK_UNICODE_RE.test(text)
