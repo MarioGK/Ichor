@@ -62,7 +62,7 @@ The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience
 
 ## Quest actions
 
-The owner can request every action. The member column uses `own` for quests requested by that member and `owner` for owner-only actions. State and recovery restrictions still apply. See [quest lifecycle](quests.md).
+The global owner can request every action. The member column uses `own` for quests requested by that member and `owner` for actions reserved to the global owner. State and recovery restrictions still apply. See [quest lifecycle](quests.md).
 
 | Action | Permission |
 | --- | --- |
@@ -84,7 +84,7 @@ The owner can request every action. The member column uses `own` for quests requ
 
 ## Live orders
 
-These are the [server permission rules](../../src/rights.ts) for the live connection. All means a signed-in user with access, subject to the handler's checks. Member fields are the permitted input names for the stated scope. See [access](access.md) before exposing any additional data.
+These are the [server permission rules](../../src/rights.ts) for the live connection. An owner permission requires the global owner. Project Owners retain member permissions here. Only the global owner can [change project roles](access.md#project-ownership) through the [people.role order](../../src/orders/people.ts), covered by [socket tests](../../deploy/tests/rights.ts). All means a signed-in user with access, subject to the handler's checks. Member fields are the permitted input names for the stated scope. See [access](access.md) before exposing any additional data.
 
 | Order | Permission | Member scope | Member fields |
 | --- | --- | --- | --- |
@@ -118,6 +118,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `older` | all |  |  |
 | `people.add` | owner |  |  |
 | `people.remove` | owner |  |  |
+| `people.role` | owner |  |  |
 | `people.unadd` | owner |  |  |
 | `places` | member | project | `project`, `places` |
 | `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `voiceDelivery`, `allowed`, `fallback` |
