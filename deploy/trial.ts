@@ -16143,7 +16143,7 @@ process.exit(0)
         text: "Hello @Sam normal shared message.", at: Date.now(), note: "done",
       })
       const tdWake = c.store.save("todo", {
-        id: "td-6b-wake-1", project: p.id, text: "SECRET_WAKE_TODO", by: "god", state: "open",
+        id: "td6b00000001", project: p.id, text: "SECRET_WAKE_TODO", by: "god", state: "open",
         when: { now: true }, order: 1, at: Date.now(), changed: Date.now(),
       })
       await c.waitUntil("first wake answered", () =>
@@ -16159,25 +16159,25 @@ process.exit(0)
       need(limitMsg && limitMsg.text.includes("SECRET_OVERFLOW_TODO"), "todo-limit notice must be saved for the owner.")
 
       // Member turn 1 (full prompt).
-      sharedMod.say(guestMe, { id: "m-6b-mem-1", project: p.id, text: "First member question.", media: [] })
+      sharedMod.say(guestMe, { id: "a0000006b001", project: p.id, text: "First member question.", media: [] })
       await c.waitUntil("member turn 1 done", () =>
-        c.store.get("message", "m-6b-mem-1")?.note === "done" && !!c.store.get("project", p.id)?.memberGod?.ended)
+        c.store.get("message", "a0000006b001")?.note === "done" && !!c.store.get("project", p.id)?.memberGod?.ended)
 
       // Trigger a second wake answer in between member turns to verify delta chatOf too!
       await Bun.sleep(5)
       const oneOpen = c.store.all("todo").find(t => t.project === p.id && t.state === "open")!
       todosMod.setOwnerTodo({ id: oneOpen.id, state: "done" })
       const tdWake2 = c.store.save("todo", {
-        id: "td-6b-wake-2", project: p.id, text: "SECRET_WAKE_TODO_DELTA", by: "god", state: "open",
+        id: "td6b00000002", project: p.id, text: "SECRET_WAKE_TODO_DELTA", by: "god", state: "open",
         when: { now: true }, order: 0, at: Date.now(), changed: Date.now(),
       })
       await c.waitUntil("second wake answered", () =>
         c.store.get("todo", tdWake2.id)?.state === "done" && !!c.store.get("project", p.id)?.god?.ended)
 
       // Member turn 2 (delta prompt).
-      sharedMod.say(guestMe, { id: "m-6b-mem-2", project: p.id, text: "Second member question.", media: [] })
+      sharedMod.say(guestMe, { id: "a0000006b002", project: p.id, text: "Second member question.", media: [] })
       await c.waitUntil("member turn 2 done", () =>
-        c.store.get("message", "m-6b-mem-2")?.note === "done" && !!c.store.get("project", p.id)?.memberGod?.ended)
+        c.store.get("message", "a0000006b002")?.note === "done" && !!c.store.get("project", p.id)?.memberGod?.ended)
 
       const secrets = ["SECRET_WAKE_TODO", "SECRET_WAKE_REPLY", "SECRET_WAKE_TODO_DELTA", "SECRET_WAKE_REPLY_DELTA", "SECRET_OVERFLOW_TODO"]
       need(memberPrompts.length === 2, `Expected 2 member turns, got ${memberPrompts.length}`)
@@ -16213,12 +16213,12 @@ process.exit(0)
     const tAt = todosMod.setOwnerTodo({ project: p2.id, text: "Putback timed at", when: { at: fakeNow + HOUR } }, fakeNow)
     const tAfter = todosMod.setOwnerTodo({ project: p2.id, text: "Putback after delivered", when: { after: qDel.id } }, fakeNow)
     const tWith = c.store.save("todo", {
-      id: "td-6b-with", project: p2.id, text: "Putback with delivered", by: "god", state: "open",
+      id: "td6b00000003", project: p2.id, text: "Putback with delivered", by: "god", state: "open",
       when: { with: qDel.id }, order: 50, at: fakeNow, changed: fakeNow,
     })
     const tStopAfter = todosMod.setOwnerTodo({ project: p2.id, text: "Putback after stopped", when: { after: qStop.id } }, fakeNow)
     const tStopWith = c.store.save("todo", {
-      id: "td-6b-stop-with", project: p2.id, text: "Putback with stopped", by: "god", state: "open",
+      id: "td6b00000004", project: p2.id, text: "Putback with stopped", by: "god", state: "open",
       when: { with: qStop.id }, order: 60, at: fakeNow, changed: fakeNow,
     })
 
