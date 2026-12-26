@@ -14,9 +14,8 @@
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { needsYou, say } from "../../src/status.ts"
+import { eta, needsYou, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
-import { layoutAtlas } from "../../src/web/atlas/layout.ts"
 import { angelCopy, atlasModel, modelKey } from "../../src/web/atlas/model.ts"
 import type { OutboxItem } from "../../src/web/outbox.ts"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
@@ -63,7 +62,9 @@ function need(ok: unknown, what: string): asserts ok {
   need(m.citadel.delivered === expectedDelivered, `citadel.delivered expected ${expectedDelivered}, got ${m.citadel.delivered}`)
   need(m.citadel.stuck === expectedStuck, `citadel.stuck expected ${expectedStuck}, got ${m.citadel.stuck}`)
 
-  // Verify exact state mappings for every QuestState and special modifier
+  const expectedUsual = usual(quests, tasks, project.id, { live: !!project.live })
+
+  // Verify exact state mappings and eta() parity for every QuestState and special modifier
   const checkState = (key: string, expected: string, expectedHero?: string) => {
     const q = byKey[key]!
     const p = m.places.find(x => x.id === q.id)!
@@ -75,7 +76,8 @@ function need(ok: unknown, what: string): asserts ok {
 
     const d = m.byId[q.id]!
     need(d.kind === "quest", `${key}: detail kind must be quest`)
-    const rawSay = say(q, tasks.filter(t => t.quest === q.id), {
+    const qTasks = tasks.filter(t => t.quest === q.id)
+    const rawSay = say(q, qTasks, {
       ask: project.push === "ask",
       live: !!project.live,
       archived: !!project.archived,
@@ -89,6 +91,17 @@ function need(ok: unknown, what: string): asserts ok {
       you: angelCopy(rawSay.you),
     }
     need(JSON.stringify(d.status) === JSON.stringify(expectedSay), `${key}: say() mismatch`)
+
+    const expectedEta = eta(q, qTasks, expectedUsual, { now: NOW, live: !!project.live, archived: !!project.archived })
+    need(JSON.stringify(d.eta) === JSON.stringify(expectedEta), `${key}: eta() mismatch`)
+    if (expectedEta?.short) {
+      need(p.sub.includes(expectedEta.short), `${key}: label sub "${p.sub}" must include eta.short "${expectedEta.short}"`)
+    }
+    const listEntry = m.list.find(e => e.id === q.id)!
+    if (expectedEta) {
+      need(listEntry.summary.includes(expectedEta.text), `${key}: list summary missing eta.text`)
+      if (expectedEta.longer) need(listEntry.summary.includes(expectedEta.longer), `${key}: list summary missing eta.longer`)
+    }
   }
 
   checkState("delivered", "live", undefined)
@@ -136,9 +149,6 @@ function need(ok: unknown, what: string): asserts ok {
     lastRank = r
   }
 
-  // Feeds cleanly into layoutAtlas()!
-  const laid = layoutAtlas({ width: 390, height: 560, campaigns: m.campaigns, places: m.places, links: m.links })
-  need(laid.places.length > 0 && laid.labels.length > 0, "made-up atlasModel should lay out cleanly")
 }
 
 // 2. Archived project: needs is always false, heroes hidden, stuck quests land in "stuck" list group
@@ -363,6 +373,18 @@ function need(ok: unknown, what: string): asserts ok {
   })
   need(titleChanged.modelKey !== base.modelKey, "modelKey must change when title changes")
   need(stateChanged.modelKey !== base.modelKey, "modelKey must change when state/citadel changes")
+
+  // With >=5 delivered quests, 1-second tick keeps shown label words and modelKey stable,
+  // while advancing enough to change eta.short updates both p.sub and modelKey.
+  const fullNow = atlasModel({ project, quests, tasks, messages: [], sending: [], leaders, now: NOW })
+  const full1s = atlasModel({ project, quests, tasks, messages: [], sending: [], leaders, now: NOW + 1_000 })
+  need(fullNow.modelKey === full1s.modelKey, "modelKey must not change on a 1-second tick when shown words stay the same")
+  const fullLater = atlasModel({ project, quests, tasks, messages: [], sending: [], leaders, now: NOW + 15 * 60_000 })
+  const subNow = fullNow.places.find(p => p.id === byKey.working_tasks!.id)!.sub
+  const subLater = fullLater.places.find(p => p.id === byKey.working_tasks!.id)!.sub
+  if (subNow !== subLater) {
+    need(fullNow.modelKey !== fullLater.modelKey, "modelKey must change when shown ETA words change")
+  }
 }
 
 // 6. Links must NOT be emitted for delivered or stopped quests

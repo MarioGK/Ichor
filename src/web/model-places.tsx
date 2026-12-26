@@ -70,6 +70,11 @@ const QUEST_TIERS: readonly [Exclude<Tier, "god">, string][] = [
   ["helper", "Helpers"],
 ]
 
+const SMALL_QUEST_TIERS: typeof QUEST_TIERS = [
+  ["party", "Builder"],
+  ["judge", "Angel"],
+]
+
 export type QuestModelsProps = {
   q: Quest
   project?: Project
@@ -119,7 +124,8 @@ function QuestModelsInner({
   const fetched = useModels()
   const cat = catalog ?? fetched
   const showLeader = !q.plan || q.state === "posted" || q.state === "planning"
-  const tiers = showLeader ? QUEST_TIERS : QUEST_TIERS.filter(([t]) => t !== "leader")
+  const tiers = q.small ? SMALL_QUEST_TIERS
+    : showLeader ? QUEST_TIERS : QUEST_TIERS.filter(([t]) => t !== "leader")
   const ownCount = tiers.filter(([t]) => !!q.own?.[t]).length
 
   const send = (tier: Exclude<Tier, "god">, value: string | null) => {
@@ -302,6 +308,7 @@ function LimitModelsInner({
       first={first}
       firstTitle="Allowed models"
       small={hasMain}
+      once
       hideTriggerLimit
       className={hasMain ? "mp-limit-trigger" : "mp-limit-trigger mp-limit-primary"}
       catalog={augmented}

@@ -1,6 +1,6 @@
 /** Card for beta, the container running Ichor itself. Shown on the Servers page without adding beta to the worker pool. */
 import type { OwnUse } from "../../own-use.ts"
-import { useOwn } from "../live.ts"
+import { useLive, useOwn } from "../live.ts"
 import { span } from "../ui.tsx"
 import { Meter, useClock } from "./kit.tsx"
 import "./own-server.css"
@@ -25,6 +25,8 @@ function formatCores(cores: number): string {
 
 export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?: number }) {
   const liveOwn = useOwn()
+  /** The server that is kept for the Gods. */
+  const gods = useLive().server.find(s => s.only === "gods")?.id
   const data = own !== undefined ? own : liveOwn
   const now = useClock(propNow)
 
@@ -32,10 +34,8 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
 
   const age = Math.max(0, now - data.at)
   const stale = age > STALE_MS
-  const cpuRatio = data.cores > 0 ? data.busy / data.cores : 0
+  const cpuRatio = data.busy !== undefined && data.cores > 0 ? data.busy / data.cores : 0
   const memRatio = data.maxBytes > 0 ? data.usedBytes / data.maxBytes : 0
-  const cacheBytes = Math.max(0, data.usedBytes - data.fixedBytes)
-  const bigCache = cacheBytes > 0 && (cacheBytes >= data.maxBytes * 0.15 || cacheBytes >= data.usedBytes * 0.3)
   const leftBytes = Math.max(0, data.maxBytes - data.fixedBytes)
 
   return (
@@ -66,13 +66,29 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
         </p>
       ) : (
         <div className="sv-meters">
-          <Meter
-            label={`CPU · ${data.busy.toFixed(1)} / ${formatCores(data.cores)}`}
-            value={cpuRatio}
-            tone={cpuRatio > 0.85 ? "run" : "calm"}
-            size="sm"
-            showPercent
-          />
+          {data.busy === undefined ? (
+            <div
+              className="gk-meter"
+              data-tone="calm"
+              data-size="sm"
+              data-measuring="true"
+              role="progressbar"
+              aria-label="CPU is being measured"
+            >
+              <div className="gk-meter-head">
+                <span>CPU · being measured</span>
+              </div>
+              <div className="gk-meter-track" />
+            </div>
+          ) : (
+            <Meter
+              label={`CPU · ${data.busy.toFixed(1)} / ${formatCores(data.cores)}`}
+              value={cpuRatio}
+              tone={cpuRatio > 0.85 ? "run" : "calm"}
+              size="sm"
+              showPercent
+            />
+          )}
           <Meter
             label={`Memory · ${formatBytes(data.usedBytes)} of ${formatBytes(data.maxBytes)}`}
             value={memRatio}
@@ -89,14 +105,8 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
         </p>
       )}
 
-      {!stale && bigCache && (
-        <p className="sv-m-meta">
-          Includes {formatBytes(cacheBytes)} of cache, freed when needed.
-        </p>
-      )}
-
       <p className="sv-m-meta">
-        No agents work here. Only Ichor's own share is shown, not the whole Mac.
+        {gods ? `The Gods have a machine of their own beside it: ${gods}.` : "No agents work here."} Only Ichor's own share is shown, not the whole Mac.
       </p>
     </article>
   )

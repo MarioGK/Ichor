@@ -253,6 +253,12 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   const decCycle = decideLine([a, b, c], { now: NOW, agentsFit: () => 0 })
   eq(decCycle.length, 3, "decideLine terminates on 3-node cycle")
 
+  const fast = mkLine(2, { small: true, buildsOn: [1] })
+  const priority = mkLine(3, { buildsOn: [2], first: { at: NOW, with: [] } })
+  const line = [mkLine(1), fast, priority]
+  eq(firstGroup(line).groupIds.size, 1, "fast lane quests never hold up the priority group")
+  eq(decideLine(line, { now: NOW, agentsFit: () => 1 })[0]?.id, priority.id, "priority gets the free place")
+
   const anywayQ = mkLine(5, { buildsOn: [1, 2], after: [3], anyway: true, first: { at: NOW, with: [] } })
   const grpAnyway = firstGroup([mkLine(1), mkLine(2), mkLine(3), anywayQ])
   eq(grpAnyway.movedUpNums.join(","), "", "anyway:true quest depends on nothing")

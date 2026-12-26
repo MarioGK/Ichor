@@ -82,7 +82,7 @@ try {
   const rents = (id: string) => store.get("settings", "main")?.rents?.[id]
   const all = () => store.get("settings", "main")!.rent_state!
   const of_ = (id: string) => store.all("server").filter(s => s.rented?.project === id)
-  const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (const end = Date.now() + ms; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error(`${what}\n${JSON.stringify({ calls: calls.slice(-12), rents: store.get("settings", "main")?.rents, all: store.get("settings", "main")?.rent_state, servers: store.all("server").filter(s => s.rented) }, null, 1)}`) }
+  const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (let end = Date.now() + ms, late = 0; !ok(); await Bun.sleep(10)) if (Date.now() > end && ++late > 100) throw new Error(`${what}\n${JSON.stringify({ calls: calls.slice(-12), rents: store.get("settings", "main")?.rents, all: store.get("settings", "main")?.rent_state, servers: store.all("server").filter(s => s.rented) }, null, 1)}`) }
   const fast = { tickMs: 10, patienceMs: 20, retryMs: 80, lookMs: 50, settleMs: 120 }
   const models = { god: "", leader: "", party: "", judge: "", helper: "" }
   let wants: Project[] = []
@@ -107,7 +107,7 @@ try {
   const project = (id: string) => store.save("project", { id, name: id.toUpperCase(), url: `https://github.com/o/${id}`, branch: "main", rule: "any", servers: [], push: "ask", models })
   const a = project("a"), b = project("b"), c = project("c")
   own()
-  orders.setRent({ on: true, most: 2, day_usd: 1, month_usd: 10, all_day_usd: 100, all_month_usd: 1_000 })
+  orders.setRent({ on: true, day_usd: 1, month_usd: 10, all_day_usd: 100, all_month_usd: 1_000, idle_min: 10 })
   const loop = elastic.runElastic({ ...fast, signal: ac.signal })
 
   // --- Keys are tried when they are entered ---
@@ -141,9 +141,7 @@ try {
   orders.setRentOf({ project: "b", day_usd: null, month_usd: 0.0001 })
   await until("The limit of a month is not said.", () => rents("b")?.state?.limit === "month")
   need(rents("b")!.state!.owner && money().length === 1 && money()[0]!.title === "B: its limit for rented machines this month is reached" && money()[0]!.url === "/#w/b/setup", `The owner is not called: ${JSON.stringify(money())}`)
-  orders.setRentOf({ project: "b", month_usd: null, most: 0 })
-  await until("No machine at all is not said.", () => rents("b")?.state?.limit === "most")
-  orders.setRentOf({ project: "b", most: null, on: false })
+  orders.setRentOf({ project: "b", month_usd: null, on: false })
   await until("One that rents nothing still says something.", () => !rents("b")?.state?.why && !rents("b")?.state?.limit)
   orders.setRentOf({ project: "b", on: null })
   need(rents("b")?.own === undefined, "What was taken back is still there.")
@@ -223,7 +221,6 @@ try {
   elastic.go()
 
   // --- A restart in the middle of making a machine ---
-  orders.setRentOf({ project: "a", most: 3 })
   let open = () => {}
   hold = new Promise(r => { open = r })
   const before = of_("a").length

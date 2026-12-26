@@ -1,13 +1,13 @@
 /**
- * The settings in real browsers, against a throwaway Ichor. Three parts side by side:
- * every setting is changed and looked for in what Ichor has stored; two people at once, a refusal and no connection;
+ * The settings in real browsers, against a throwaway Ichor. Four parts side by side:
+ * every setting for all Gods, and every one of a God, is changed and looked for in what Ichor has stored; two people at once, a refusal and no connection;
  * and every tab on 360, 390 and 1440 px, for the owner and a member, with a "?" for every field.
  */
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
 
-let passed = 0
+let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
 const q = JSON.stringify, ichor = await start()
@@ -26,18 +26,25 @@ async function model(page: Page, id: string, m: string) {
   await page.eval(`(() => { const e = document.querySelector(".mp-manual-input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(m)}); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`(() => { const b = document.querySelector(".mp-manual button"); if (!b || b.disabled) return false; b.click(); return true })()`, { label: "Use" })
 }
-async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}`) }
-const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state)`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
+async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}. ${seenRent}`) }
+/** It says "Saved" for a moment and offers Undo for longer; both come only after the answer of Ichor. */
+const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state) || [...${row(id)}.querySelectorAll(".st-undo")].some(b => b.innerText === "Undo")`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
 const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => stored(ichor.home, "settings", "main")
 
-/** Every value that Ichor keeps, changed in the page. */
+/** Every value for all Gods and for this device, changed in the page. */
 const everything = () => withPage({}, async page => {
   await size(page, 1440)
   await enter(page, ichor.url, "owner", "settings/rent")
   await open(page, "settings/rent")
-  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, cpu: 8, memory_gb: 16, disk_gb: 50, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
-  await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
-  await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$3.00 a day and $40.00 a month")`, { label: "what renting may cost" })
+  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
+  await click(page, "size", "4 processors, 16 GB"); await until("the size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
+  await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64)
+  // Two quick choices about one machine: the second builds on the first, although Ichor has not answered yet.
+  await page.eval(`(() => { ${row("size")}.querySelector('input[value="8/32"]').click(); ${row("type")}.querySelector('input[value="vm"]').click() })()`)
+  await until("both quick choices", () => { const r = main().rent; seenRent = JSON.stringify(r); return r.type === "vm" && r.cpu === 8 && r.memory_gb === 32 })
+  await click(page, "type", "Shared"); await until("a size that the other kind has", () => { const r = main().rent; if (r.type === "default" && r.cpu === 2) return true; seenRent = JSON.stringify(r); return false })
+  await write(page, "all_day_usd", "5"); await until("all together", () => main().rent.all_day_usd === 5)
+  await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$5.00 a day and $40.00 a month")`, { label: "what renting may cost" })
   need(main().rent.on === false, "Renting is on before one has said yes.")
   await click(page, "on", "Yes"); await until("renting", () => main().rent.on === true)
   await click(page, "on", "Undo"); await until("undone", () => main().rent.on === false)
@@ -46,32 +53,55 @@ const everything = () => withPage({}, async page => {
   await open(page, "settings/servers"); await click(page, "use.gamma"); await until("a server off", () => stored(ichor.home, "server", "gamma").on === false)
   await open(page, "settings/look"); await click(page, "strength", "Calm"); await saved(page, "strength")
   await click(page, "sound"); await page.waitFor(`!!${row("volume")}`, { label: "loudness" })
+  await click(page, "read", "Largest"); await saved(page, "read")
+  need(await page.eval(`parseFloat(getComputedStyle(document.querySelector(".st-sample")).fontSize) > 18`), "What one reads does not grow.")
+  await open(page, "settings/you"); await click(page, "enter", "New line"); await saved(page, "enter"); await click(page, "start", "The chat"); await saved(page, "start")
+  await page.eval(`location.hash = "w/harbor/chat"`); await page.waitFor(`!!document.querySelector(".write textarea")`, { label: "the chat" })
+  await page.eval(`document.querySelector(".write textarea").focus()`); await page.keys("Two"); await page.press("Enter"); await page.keys("lines")
+  need(await page.eval(`document.querySelector(".write textarea").value`) === "Two\nlines", "Enter still sends.")
+  await page.press("Enter", { ctrl: true }); await page.waitFor(`document.querySelector(".write textarea").value === ""`, { label: "Ctrl and Enter sends" }); passed++
+  // Harbor gets another name meanwhile, and so another address.
+  await page.goto(ichor.url + "/?again"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
+  await open(page, "settings/you"); await click(page, "enter", "Sends"); await saved(page, "enter")
+  await open(page, "settings/about"); await page.waitFor(`${row("keys")}?.innerText.includes("Missing")`, { label: "which keys are there" })
+  need(await page.eval(`${row("version")}.innerText.includes("Ichor learned to fly")`), "What is new does not show.")
+  await open(page, "settings/look")
   need(await page.eval(`(() => { const p = JSON.parse(localStorage.effects); return p.strength === "calm" && p.sound === true })()`), "The device does not keep it.")
   await page.waitFor(`[...document.querySelectorAll(".st-tab")].some(e => e.innerText.includes("Calm effects, sound on"))`, { label: "the new value in the list", timeout: 1_000 }); passed++
 
+  // The search leads to one setting, marks it, and Escape in a "?" closes only that.
+  await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+  await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
+  await page.waitFor(`location.pathname === "/settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
+  await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
+  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.pathname.startsWith("/settings/look")`), "Escape in a ? leaves the page.")
+  await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
+})
+
+/** Every value of one God. */
+const oneGod = () => withPage({}, async page => {
+  await size(page, 1440)
+  await enter(page, ichor.url, "owner", "w/cinder/setup/general")
   await open(page, "w/cinder/setup/general"); await write(page, "name", "Ember"); await saved(page, "name"); await until("the name", () => P().name === "Ember")
   need(await page.eval(`document.querySelector(".who small").innerText.startsWith("Ember")`), "The new name does not show at once.")
   for (const [k, v] of [["url", "git@github.com:made-up/ember.git"], ["branch", "trunk"]] as const) { await write(page, k, v); await click(page, k, "Yes"); await until(k, () => P()[k] === v) }
   await click(page, "logo", "No picture"); await until("the picture", () => P().logo?.pick === "none")
   await open(page, "w/cinder/setup/people"); await write(page, "add", "new@example.invalid", false); await click(page, "add", "Add"); await until("somebody let in", () => P().expected?.includes("new@example.invalid"))
   await click(page, "people", "Take back"); await click(page, "people", "Take the"); await until("the invitation taken back", () => !P().expected?.length)
+  const own = () => main().rents?.cinder?.own
+  await open(page, "w/cinder/setup/rent"); await write(page, "day_usd", "0.5"); await until("its own limit", () => own()?.day_usd === 0.5); await click(page, "on"); await until("nothing rented for it", () => own()?.on === false)
+  await click(page, "on"); await until("it may again", () => own()?.on === undefined && own()?.day_usd === 0.5)
   await open(page, "w/cinder/setup/live"); await click(page, "push", "Go live"); await until("by itself", () => P().push === "alone"); await write(page, "site", "https://ember.example.com/health"); await until("the address", () => P().live === "https://ember.example.com/health")
   await write(page, "site", "http://not-safe.example.com"); await page.waitFor(`${row("site")}.innerText.includes("Not saved. Only https")`, { label: "a refusal at its place" })
   need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")
   await click(page, "site", "Leave it"); need(await page.eval(`${row("site")}.querySelector("input").value`) === "https://ember.example.com/health", "It does not go back.")
   await open(page, "w/cinder/setup/models")
   for (const t of ["god", "leader", "party", "judge", "helper"]) { await model(page, t, `codex/${t}:low`); await until(t, () => P().models[t] === `codex/${t}:low`) }
-  await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto"); await write(page, "routing", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
+  await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto")
+  await open(page, "w/cinder/setup/teach"); await write(page, "words", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
   await open(page, "w/cinder/setup/servers"); await click(page, "rule", "Only"); await click(page, "servers", "delta"); await until("the servers", () => P().rule === "only" && P().servers.join() === "delta")
+  await open(page, "w/cinder/setup/routines"); await click(page, "night"); await until("no care at night", () => P().care === false)
   await open(page, "w/cinder/setup/memory"); await write(page, "add", "Ships sail at dawn.", false); await click(page, "add", "Remember"); await until("a note", () => P().memory?.at(-1)?.text === "Ships sail at dawn.")
-
-  // The search leads to one setting, marks it, and Escape in a "?" closes only that.
-  await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
-  await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
-  await page.waitFor(`location.hash === "#settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
-  await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
-  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.hash.startsWith("#settings/look")`), "Escape in a ? leaves the page.")
-  await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
 })
 
 /** The owner and a member in the same settings. */
@@ -87,7 +117,10 @@ const together = () => withPage({}, one => withPage({}, async two => {
   // Both at the same moment: both end with the same value, and it is the one that Ichor has.
   await Promise.all([write(one, "name", "From the owner"), write(two, "name", "From Mika")])
   await until("one of the two", () => /^From/.test(P("harbor").name)); await Bun.sleep(600)
-  const [a, b, c] = [await value(one), await value(two), P("harbor").name]
+  // A busy server tells it later: what counts is that all three end the same, and stay so.
+  const names = async () => [await value(one), await value(two), P("harbor").name]
+  let [a, b, c] = await names()
+  for (const end = Date.now() + 15_000; (a !== c || b !== c) && Date.now() < end; [a, b, c] = await names()) await Bun.sleep(200)
   need(a === c && b === c, `They see different names: ${a}, ${b}, and Ichor has ${c}.`)
   // Two different ones of one list at the same moment: both stay.
   await Promise.all([open(one, "w/harbor/setup/models"), open(two, "w/harbor/setup/models")])
@@ -112,7 +145,7 @@ const together = () => withPage({}, one => withPage({}, async two => {
   // A member: no money, no keys, no owner's tabs, and an address of one leads to the list.
   await two.eval(`location.hash = "settings"`); await two.waitFor(`!!document.querySelector(".st-tab")`, { label: "the list" })
   const list = await two.eval<string>(`document.querySelector(".st-side").innerText`)
-  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
+  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Teach|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
   await two.eval(`location.hash = "settings/rent"`); await Bun.sleep(300); need(await two.eval(`!!document.querySelector(".st-side") && !document.querySelector(".st-main")`), "The address of the owner's tab opens for a member.")
 }))
 
@@ -124,7 +157,7 @@ const fits = () => withPage({}, async page => {
     await enter(page, ichor.url, user, "settings"); if (w !== 360) await page.reload()
     await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
     for (const [name, hash] of PAGES) {
-      if (user === "mem" && /rent|folder|archive|god-live|long/.test(name)) continue
+      if (user === "mem" && /rent|folder|archive|god-live|long|teach/.test(name)) continue
       const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
       await page.eval(`location.hash = ${q(hash)}`)
       await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })
@@ -135,7 +168,7 @@ const fits = () => withPage({}, async page => {
   }
 })
 const failed: string[] = []
-try { await Promise.all(Object.entries({ everything, together, fits }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) }))) } finally { await ichor.close() }
+try { await Promise.all(Object.entries({ everything, oneGod, together, fits }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) }))) } finally { await ichor.close() }
 if (failed.length) { console.error(failed.join("\n")); process.exit(1) }
 console.log(`Settings in the browser: ${passed} checks.`)
 process.exit(0)

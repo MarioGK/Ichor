@@ -55,8 +55,12 @@ export function findChromium(): string | undefined {
   const envChrome = process.env.ICHOR_CHROME?.trim()
   if (envChrome && existsSync(envChrome)) candidates.push(envChrome)
 
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
+  // Ichor runs tests with a home of their own, and on rented machines the browsers lie outside of every home.
+  const bases = new Set([...homes].map(h => join(h, ".cache", "ms-playwright")))
+  const kept = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim()
+  if (kept) bases.add(kept)
+
+  for (const base of bases) {
     if (!existsSync(base)) continue
     let entries: string[]
     try { entries = readdirSync(base) } catch { continue }
@@ -557,12 +561,12 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     const deskLightPng = join(tmp, "desk-light.png")
     if (writeShots) await cdp.shot(deskLightPng)
 
-    // 3. Check Tavern (God keeps sigil), Quest pages, History, Search.
+    // 3. Check Notes via old Tavern link (God keeps sigil), Quest pages, History, Search.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] })
-    await nav(`${baseUrl}/#w/w-amber/tavern`)
-    await waitFor(`document.querySelector(".gh-said-row[data-kind=god] img")`, "Tavern God sigil rendered")
-    const godInTavern = await cdp.eval<boolean>(`!(document.querySelector(".gh-said-row[data-kind=god] img")?.getAttribute("src") || "").includes("/logo/")`)
-    need(godInTavern, "God in tavern must keep its own sigil")
+    await nav(`${baseUrl}/#w/w-amber/tavern/tv-1`)
+    await waitFor(`document.querySelector(".gn-row[data-kind=god] img")`, "Notes God sigil rendered")
+    const godInNote = await cdp.eval<boolean>(`!(document.querySelector(".gn-row[data-kind=god] img")?.getAttribute("src") || "").includes("/logo/")`)
+    need(godInNote, "God in notes must keep its own sigil")
 
     await nav(`${baseUrl}/#w/w-obsidian/quest/q-obs-1`)
     await waitFor(`document.querySelector(".gq-crumb .logo-tile img")`, "Quest page shows workspace logo in crumb")

@@ -3,6 +3,7 @@
  * No server of Ichor runs and nothing real is touched.
  */
 import { join } from "node:path"
+import { isPage } from "../src/address.ts"
 import { freePort } from "./side.ts"
 
 type Doc = Record<string, unknown> & { id: string }
@@ -27,7 +28,7 @@ export async function fakeLive(docs: Docs) {
     fetch(req, s) {
       const path = new URL(req.url).pathname
       if (path === "/live") return s.upgrade(req, { data: undefined }) ? undefined : new Response("no", { status: 400 })
-      const f = built!.get(path === "/" ? "/index.html" : path)
+      const f = built!.get(isPage(path) ? "/index.html" : path)
       return f ? new Response(f) : new Response("not here", { status: 404 })
     },
     websocket: {

@@ -1,6 +1,6 @@
 /**
  * Checks for telling the God "this first":
- * - prompt length limits (GOD <= 400, ABILITIES <= 700) and `first` steer / new-quest schema
+ * - prompt length limits (GOD <= 400, ABILITIES <= 1100) and `first` steer / new-quest schema
  * - owner puts a waiting quest first by number (pulls blockers, adds no new work, one real say() sentence)
  * - owner puts a waiting quest first as a reply without a number
  * - owner starts a new quest with "first":true (and when several quests[] carry it, only the first counts)
@@ -40,12 +40,12 @@ try {
   const NOW = Date.now()
   const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
 
-  // 1. Prompt length limits unchanged (400 and 700) and `first` is offered in steer and quests[].
+  // 1. Prompt length limits unchanged (400 and 1100) and `first` is offered in steer and quests[].
   need(prompts.GOD_LIMIT === 400 && prompts.GOD.length <= prompts.GOD_LIMIT,
     `GOD fixed prompt exceeds 400 chars: ${prompts.GOD.length} > ${prompts.GOD_LIMIT}`)
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
-  need(prompts.ABILITIES_LIMIT === 700 && allAbilities.length <= prompts.ABILITIES_LIMIT,
-    `Ability lines exceed 700 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  need(prompts.ABILITIES_LIMIT === 1100 && allAbilities.length <= prompts.ABILITIES_LIMIT,
+    `Ability lines exceed 1100 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
   need(prompts.ABILITIES.steer.includes("add|pause|resume|stop|first"),
     `ABILITIES.steer must offer 'first' in do: ${prompts.ABILITIES.steer}`)
   need(prompts.GOD.includes('"first":false'),

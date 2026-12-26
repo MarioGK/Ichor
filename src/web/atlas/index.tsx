@@ -1,26 +1,30 @@
 /**
- * The Blood Atlas: start page of a God (kit.tsx head, needs strip, engraved SVG map with forged quest sigils
- * and growing Citadel, 1440px godGlance command panel / phone bottom sheet, clean unseen God reply, shared Composer).
+ * The Blood Atlas: start page of a God (kit.tsx head, needs strip, world map with cities and Citadel,
+ * city pages, 1440px command panel / phone bottom sheet, clean unseen God reply, shared Composer).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { StatusAction } from "../../status.ts"
-import type { Project, Quest } from "../../types.ts"
+import { proposePlaces } from "../../city-places.ts"
+import type { Status, StatusAction } from "../../status.ts"
+import type { Project, Quest, Task } from "../../types.ts"
 import { Composer, Outbox } from "../composer.tsx"
-import { Button, Glyph, Tag, useClock } from "../game/kit.tsx"
+import { liveCounts } from "../counts.ts"
+import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
-import { order, useAllTasks, useLive } from "../live.ts"
+import { change, order, useAllTasks, useLive, type State } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
-import { questPath } from "../ui.tsx"
-import { go, Tile } from "../ui.tsx"
+import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
-import type { AtlasState, PlaceLayout } from "./layout.ts"
-import { AtlasMap } from "./map.tsx"
-import { angelCopy, atlasModel, compactEta } from "./model.ts"
+import { citadelRoute } from "./citadel-route.ts"
+import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
+import { cityCards, cityPath } from "./city-model.ts"
+import { CityView } from "./city-view.tsx"
+import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
 import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
 import {
   AtlasSheetView,
+  buildCitadelHere,
   type CitadelOverview,
   type LiveTodayItem,
   type NextLiveItem,
@@ -28,14 +32,102 @@ import {
   type SheetData,
   type WishStatusKind,
 } from "./sheet.tsx"
+import { WorldMap } from "./world-map.tsx"
 
 const EMPTY_NAMES: string[] = []
 const WIDE_QUERY = "(min-width: 1180px)"
 
+export function cityDestination(projectId: string, cities: readonly City[], id: string) {
+  const city = cities.find(c => c.id === id)
+  return city && cityPath(projectId, city.key)
+}
+
+/** A missing city is still a city page with a way back. */
+export function atlasStage(route: Route, projectId: string, cities: readonly City[]) {
+  if (route.name !== "workspace-atlas" || route.id !== projectId || route.view !== "city") return { kind: "world", city: undefined } as const
+  return { kind: "city", city: cities.find(c => c.key === route.cityKey) } as const
+}
+
+export function dismissAtlasSheet(event: KeyboardEvent, open: boolean, close: () => void) {
+  if (!open || event.key !== "Escape" || event.defaultPrevented) return
+  event.preventDefault()
+  close()
+}
+
+/** In-memory fallback for slot memory when localStorage is absent or throws. */
+const slotMemoryFallback = new Map<string, SlotMemory>()
+
+// Keep attempts across atlas remounts, but let a new socket hello retry missing places.
+const sentPlaces = new Set<string>()
+let placesHello = 0
+
+const slotMemoryKey = (projectId: string) => `atlas-cities:${projectId}`
+
+function isPlainSlotValue(value: unknown, depth = 0): boolean {
+  if (typeof value === "number") return Number.isFinite(value)
+  if (depth > 0 && typeof value === "string") return true
+  if (!value || typeof value !== "object" || Array.isArray(value) || depth >= 3) return false
+  for (const v of Object.values(value as Record<string, unknown>)) {
+    if (!isPlainSlotValue(v, depth + 1)) return false
+  }
+  return true
+}
+
+function isValidSlotMemory(value: unknown): value is SlotMemory {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (!k) return false
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) return false
+    } else if (!v || typeof v !== "object" || Array.isArray(v) || !isPlainSlotValue(v, 1)) {
+      return false
+    }
+  }
+  return true
+}
+
+function readSlotMemory(projectId: string): SlotMemory | undefined {
+  try {
+    if (typeof localStorage === "undefined") return slotMemoryFallback.get(projectId)
+    const raw = localStorage.getItem(slotMemoryKey(projectId))
+    if (!raw) return undefined
+    const parsed: unknown = JSON.parse(raw)
+    return isValidSlotMemory(parsed) ? parsed : undefined
+  } catch {
+    return slotMemoryFallback.get(projectId)
+  }
+}
+
+function writeSlotMemory(projectId: string, memory: SlotMemory): void {
+  slotMemoryFallback.set(projectId, memory)
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(slotMemoryKey(projectId), JSON.stringify(memory))
+    }
+  } catch {}
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false
+    return true
+  }
+  const ka = Object.keys(a as Record<string, unknown>)
+  const kb = Object.keys(b as Record<string, unknown>)
+  if (ka.length !== kb.length) return false
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false
+    if (!sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false
+  }
+  return true
+}
+
 type Selection =
   | { kind: "quest"; questId: string }
   | { kind: "wish"; messageId: string; text: string }
-  | { kind: "folded"; foldId: string; title: string; state: AtlasState; campaign?: string; ids: string[] }
   | { kind: "citadel" }
   | { kind: "needs" }
   | null
@@ -66,6 +158,173 @@ function usePageHidden(): boolean {
   return hidden
 }
 
+/** Pure Blood Atlas overview & head numbers for a God, driven strictly by src/web/counts.ts. */
+export function buildAtlasOverview(
+  project: Project,
+  live: State,
+  tasks: readonly Task[],
+  clockNow: number,
+  modelById: Record<string, AtlasPlaceDetail> = {},
+  city?: City,
+): { citadelOverview: CitadelOverview; runningCount: number; agentsCount: number; needsCount: number } {
+  const scope = liveCounts(live, tasks, clockNow).forProject(project.id)
+  const glance = projectGodGlance(project, live, tasks, clockNow)
+  const cityIds = city && new Set(city.quests)
+  const questById = new Map<string, Quest>()
+  for (const q of live.quest) {
+    if (q.project === project.id) questById.set(q.id, q)
+  }
+
+  const nowItems: Doing[] = []
+  const nowQuestByKey: Record<string, string> = {}
+  const nowHrefByKey: Record<string, string> = {}
+  const serverHits = new Map<string, number>()
+
+  for (const a of scope.agents) {
+    if (cityIds && (!a.questId || !cityIds.has(a.questId))) continue
+    const whoClean = angelCopy(a.who)
+    const doesClean = angelCopy(a.does)
+    const genericDoes = /^the angel tries everything/i.test(doesClean) || /^joins it with/i.test(doesClean)
+    const who = a.kind === "judge" && a.questN !== undefined ? `Angel · #${a.questN}` : whoClean
+    const qTitle = a.questId ? questById.get(a.questId)?.title : undefined
+    const does = genericDoes && qTitle ? qTitle : doesClean
+    nowItems.push({ ...a, who, does })
+    if (a.questId) {
+      nowQuestByKey[a.key] = a.questId
+    } else {
+      nowHrefByKey[a.key] = `w/${project.id}/chat`
+    }
+    if (a.server) serverHits.set(a.server, (serverHits.get(a.server) ?? 0) + 1)
+  }
+
+  // Next to go live: Angel / going-live first, then lowest ETA (from status.ts eta())
+  const running = cityIds ? glance.running.filter(q => cityIds.has(q.id)) : glance.running
+  const nextLive: NextLiveItem[] = running
+    .map(qg => {
+      const detail = modelById[qg.id]
+      const qDetail = detail?.kind === "quest" ? detail : undefined
+      const st: AtlasState = qDetail ? qDetail.state : "building"
+      const qEta = qDetail?.eta
+      const etaMin = qEta?.known ? qEta.middle / 60_000 : (st === "judging" ? 15 : 999)
+      return {
+        id: qg.id,
+        n: qg.n,
+        title: qg.title,
+        state: st,
+        stateText: angelCopy(qg.state),
+        eta: qEta?.short,
+        etaMin,
+      }
+    })
+    .sort((a, b) => {
+      const aScore = (a.state === "judging" ? -20 : 0) + a.etaMin
+      const bScore = (b.state === "judging" ? -20 : 0) + b.etaMin
+      return aScore - bScore || b.n - a.n
+    })
+    .slice(0, 6)
+
+  // Quests delivered today
+  const liveToday: LiveTodayItem[] = []
+  for (const q of questById.values()) {
+    if (q.state !== "delivered" || (cityIds && !cityIds.has(q.id))) continue
+    const at = q.ended ?? q.at
+    if (!isSameDay(at, clockNow)) continue
+    liveToday.push({ id: q.id, n: q.n, title: q.title, at, href: questPath(q) })
+  }
+  liveToday.sort((a, b) => b.at - a.at)
+
+  // Servers carrying work or available in fleet (agents per server come from the same shared list)
+  const servers: ServerSummaryItem[] = live.server
+    .map(s => ({
+      name: s.id,
+      up: s.on && (s.load ? s.load.online : true),
+      active: serverHits.get(s.id) ?? 0,
+    }))
+    .sort((a, b) => b.active - a.active || Number(b.up) - Number(a.up) || a.name.localeCompare(b.name))
+    .slice(0, 6)
+
+  const citadelOverview: CitadelOverview = {
+    now: nowItems,
+    nowQuestByKey,
+    nowHrefByKey,
+    nextLive,
+    liveToday: liveToday.slice(0, 5),
+    servers,
+    stats: glance.stats,
+    clockNow,
+  }
+  return {
+    citadelOverview,
+    runningCount: scope.running,
+    agentsCount: scope.agentsCount,
+    needsCount: scope.needsYou,
+  }
+}
+
+/** Pure Blood Atlas header bar so tests can render it directly without a browser. */
+export function AtlasHead({
+  project,
+  runningCount,
+  pulse = true,
+  onBack,
+  onSetup,
+}: {
+  project: Project
+  runningCount: number
+  pulse?: boolean
+  onBack?: () => void
+  onSetup?: () => void
+}) {
+  const cleanRepo = project.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")
+  return (
+    <header className="bar-top atlas-head">
+      <Button
+        kind="quiet"
+        size="sm"
+        className="back atlas-head-icon"
+        aria-label="All Gods"
+        icon={<Glyph name="back" size={16} />}
+        onClick={onBack ?? (() => go("menu"))}
+      >
+        {""}
+      </Button>
+      <Tile kind="workspace" id={project.id} />
+      <div className="who">
+        <div className="atlas-who-line">
+          <h1>{project.name}</h1>
+          {runningCount > 0 && (
+            <Tag tone="run" size="sm" pulse={pulse}>
+              {runningCount} running
+            </Tag>
+          )}
+        </div>
+        {cleanRepo && <small>{cleanRepo}</small>}
+      </div>
+      <nav className="atlas-nav" aria-label="Workspace views">
+        <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/chat`}>
+          <Glyph name="chat" size={15} />
+          <span>God</span>
+        </a>
+        <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/board`}>
+          <Glyph name="quests" size={15} />
+          <span>List</span>
+        </a>
+      </nav>
+      <Button
+        kind="quiet"
+        size="sm"
+        className="atlas-head-icon"
+        aria-label="Settings of the workspace"
+        title="Workspace settings"
+        icon={<Glyph name="tune" size={16} />}
+        onClick={onSetup ?? (() => go(`w/${project.id}/setup`))}
+      >
+        {""}
+      </Button>
+    </header>
+  )
+}
+
 export default function Atlas({ project }: { project: Project }) {
   const live = useLive()
   const tasks = useAllTasks()
@@ -73,13 +332,28 @@ export default function Atlas({ project }: { project: Project }) {
   const wide = useIsWide()
   const pageHidden = usePageHidden()
   const clockNow = useClock()
+  const etaNow = useSlowClock()
 
-  const [selection, setSelection] = useState<Selection>(null)
+  const route = useRoute()
+  const routed = useMemo(() => citadelRoute(route, project.id), [route, project.id])
+  // useRoute returns a new snapshot for each navigation, including Back and Forward.
+  const [local, setLocal] = useState<{ route: Route; selection: NonNullable<Selection> } | null>(null)
+  const selection = local?.route === route ? local.selection : routed?.selection ?? null
+  const setSelection = useCallback((selection: Selection) => setLocal(selection ? { route, selection } : null), [route])
   const [announcement, setAnnouncement] = useState("")
+  const [slotState, setSlotState] = useState<{ projectId: string; memory: SlotMemory | undefined }>(() => ({
+    projectId: project.id,
+    memory: readSlotMemory(project.id),
+  }))
 
   const sheetRef = useRef<HTMLElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
+  const previousPlace = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    returnFocusRef.current = null
+    if (routed) headingRef.current?.focus({ preventScroll: true })
+  }, [route, routed])
 
   const target = useCallback((_text: string) => ({ project: project.id }), [project.id])
 
@@ -87,6 +361,9 @@ export default function Atlas({ project }: { project: Project }) {
     () => outbox.filter(m => (!live.me?.id || m.person === live.me.id) && m.target.project === project.id),
     [outbox, live.me?.id, project.id],
   )
+
+  const allCounts = liveCounts(live, tasks, clockNow)
+  const scope = allCounts.forProject(project.id)
 
   const model = useMemo(
     () => atlasModel({
@@ -97,26 +374,90 @@ export default function Atlas({ project }: { project: Project }) {
       sending,
       leaders: live.leader,
       servers: live.server,
+      now: etaNow,
     }),
-    [project, live.quest, tasks, live.message, sending, live.leader, live.server],
+    [project, live.quest, tasks, live.message, sending, live.leader, live.server, etaNow],
+  )
+
+  const localMemory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
+  const memory = project.places ?? localMemory
+
+  const world = useMemo(
+    () => worldModel({
+      project,
+      quests: live.quest,
+      leaders: live.leader,
+      scope,
+      model,
+      memory,
+      now: clockNow,
+    }),
+    [project, live.quest, live.leader, scope, model, memory, clockNow],
+  )
+
+  const stage = atlasStage(route, project.id, world.cities)
+  const inCity = stage.kind === "city"
+  const city = stage.city
+  useEffect(() => {
+    const previous = previousPlace.current
+    previousPlace.current = routed ? "citadel" : city?.id
+    if (routed) return
+    if (inCity) {
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>(".atlas-city-back")?.focus({ preventScroll: true })
+      }
+    } else if (previous) {
+      const button = document.querySelector<HTMLElement>(`button:is(.atlas-city, .atlas-citadel)[data-place="${CSS.escape(previous)}"]`)
+      // WorldMap normally pans to focused places. Restoring focus must leave the camera alone.
+      button?.addEventListener("focusin", e => e.stopPropagation(), { once: true })
+      button?.focus({ preventScroll: true })
+    }
+  }, [inCity, city?.id, live.seen, routed])
+
+  const nextMemory = useMemo(() => remember(world, memory), [world, memory])
+  useEffect(() => {
+    const copy = project.places ?? nextMemory
+    const changed = !sameValue(localMemory, copy)
+    if (changed) writeSlotMemory(project.id, copy)
+    if (changed || slotState.projectId !== project.id) {
+      setSlotState({ projectId: project.id, memory: copy })
+    }
+  }, [project.id, project.places, localMemory, nextMemory, slotState.projectId])
+
+  useEffect(() => {
+    if (live.state !== "open" || project.archived) return
+    const proposal = proposePlaces(project, nextMemory, live.leader)
+    if (!proposal) return
+
+    if (placesHello !== live.hellos) {
+      placesHello = live.hellos
+      sentPlaces.clear()
+    }
+    const fields = Object.keys(proposal).sort().map(field => {
+      const { slot, founder } = proposal[field]!
+      return [field, slot, founder]
+    })
+    const key = JSON.stringify([project.id, fields])
+    if (sentPlaces.has(key)) return
+    sentPlaces.add(key)
+    // Only the live project updates the map. A late reply or refusal changes nothing.
+    void change("places", { project: project.id, places: proposal })
+  }, [project, nextMemory, live.leader, live.state, live.hellos])
+
+  const needs = useMemo(
+    () => needsEntries(project, live.quest, tasks, clockNow, {
+      scope,
+      messages: live.message,
+      users: live.user,
+      settings: live.settings[0],
+    }),
+    [project, live.quest, tasks, clockNow, scope, live.message, live.user, live.settings],
   )
 
   const stripEntries = useMemo(
-    () => needsEntries(project, live.quest, tasks),
-    [project, live.quest, tasks],
+    () => inCity ? needs.filter(entry => city?.quests.includes(entry.id)) : needs,
+    [inCity, needs, city],
   )
-
-  const { leaderAvatars, leaderNames } = useMemo(() => {
-    const avatars: Record<string, number> = {}
-    const names: Record<string, string> = {}
-    for (const l of live.leader) {
-      if (l.project === project.id) {
-        avatars[l.id] = l.avatar
-        names[l.id] = l.name
-      }
-    }
-    return { leaderAvatars: avatars, leaderNames: names }
-  }, [live.leader, project.id])
 
   const questById = useMemo(() => {
     const map = new Map<string, Quest>()
@@ -126,104 +467,25 @@ export default function Atlas({ project }: { project: Project }) {
     return map
   }, [live.quest, project.id])
 
-  const campNameById = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const c of model.campaigns) map.set(c.id, c.name)
-    return map
-  }, [model.campaigns])
-
   const unseen = useMemo(
     () => latestUnseenReply(project.id, live.message, chatSeenAt(project.id)),
     [project.id, live.message],
   )
 
-  // Rich God Glance developer command overview for the 1440px default / Citadel side panel
-  const { citadelOverview, runningCount } = useMemo(() => {
-    const glance = projectGodGlance(project, live, tasks, clockNow)
-    const nowItems: Doing[] = []
-    const nowQuestByKey: Record<string, string> = {}
-    const serverHits = new Map<string, number>()
-
-    // Active agents across all running quests of this God (identify which quest each Angel/agent is on!)
-    for (const qg of glance.running) {
-      for (const d of qg.now) {
-        const key = `${qg.id}:${d.key}`
-        const whoClean = angelCopy(d.who)
-        const doesClean = angelCopy(d.does)
-        const genericDoes = /^the angel tries everything/i.test(doesClean) || /^joins it with/i.test(doesClean)
-        const who = d.kind === "judge" ? `Angel · #${qg.n}` : whoClean
-        const does = genericDoes ? `${qg.title}` : doesClean
-        nowItems.push({ ...d, key, who, does })
-        nowQuestByKey[key] = qg.id
-        if (d.server) serverHits.set(d.server, (serverHits.get(d.server) ?? 0) + 1)
-      }
-    }
-    nowItems.sort((a, b) => a.since - b.since)
-
-    // Next to go live: Angel / going-live first, then lowest ETA
-    const nextLive: NextLiveItem[] = glance.running
-      .map(qg => {
-        const detail = model.byId[qg.id]
-        const st: AtlasState = detail?.kind === "quest" ? detail.state : "building"
-        const etaMin = qg.eta?.mid ?? qg.eta?.high ?? (st === "judging" ? 15 : 999)
-        return {
-          id: qg.id,
-          n: qg.n,
-          title: qg.title,
-          state: st,
-          stateText: angelCopy(qg.state),
-          eta: compactEta(qg.eta),
-          etaMin,
-        }
-      })
-      .sort((a, b) => {
-        const aScore = (a.state === "judging" ? -20 : 0) + a.etaMin
-        const bScore = (b.state === "judging" ? -20 : 0) + b.etaMin
-        return aScore - bScore || b.n - a.n
-      })
-      .slice(0, 6)
-
-    // Quests delivered today
-    const liveToday: LiveTodayItem[] = []
-    for (const q of questById.values()) {
-      if (q.state !== "delivered") continue
-      const at = q.ended ?? q.at
-      if (!isSameDay(at, clockNow)) continue
-      liveToday.push({ id: q.id, n: q.n, title: q.title, at, href: questPath(q) })
-    }
-    liveToday.sort((a, b) => b.at - a.at)
-
-    // Servers carrying work or available in fleet
-    const servers: ServerSummaryItem[] = live.server
-      .map(s => ({
-        name: s.id,
-        up: s.on && (s.load ? s.load.online : true),
-        active: serverHits.get(s.id) ?? 0,
-        busy: s.load?.turns ?? 0,
-      }))
-      .sort((a, b) => b.active - a.active || Number(b.up) - Number(a.up) || a.name.localeCompare(b.name))
-      .slice(0, 6)
-
-    const overview: CitadelOverview = {
-      now: nowItems.slice(0, 12),
-      nowQuestByKey,
-      nextLive,
-      liveToday: liveToday.slice(0, 5),
-      servers,
-      stats: glance.stats,
-      clockNow,
-    }
-    return { citadelOverview: overview, runningCount: glance.running.length }
-  }, [project, live, tasks, clockNow, model.byId, questById])
+  const overviewCity = wide && !selection ? city : undefined
+  const { citadelOverview, runningCount } = useMemo(
+    () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
+    [project, live, tasks, clockNow, model.byId, overviewCity],
+  )
 
   // Politely announce whenever a new quest enters "Needs you"
   const prevNeedsRef = useRef<Set<string> | null>(null)
   useEffect(() => {
-    const ids = new Set(stripEntries.map(e => e.id))
+    const ids = new Set(needs.map(e => e.id))
     const prev = prevNeedsRef.current
     prevNeedsRef.current = ids
     if (!prev) return
-    const added = stripEntries.filter(e => !prev.has(e.id))
+    const added = needs.filter(e => !prev.has(e.id))
     if (!added.length) return
     const first = added[0]!
     setAnnouncement(
@@ -231,7 +493,7 @@ export default function Atlas({ project }: { project: Project }) {
         ? `Needs you: ${first.title}. ${first.you}`
         : `${added.length} new quests need you, starting with ${first.title}. ${first.you}`,
     )
-  }, [stripEntries])
+  }, [needs])
 
   const findQuestFromWish = useCallback((messageId: string): Quest | undefined => {
     for (const q of questById.values()) {
@@ -263,11 +525,8 @@ export default function Atlas({ project }: { project: Project }) {
       }
     } else if (selection.kind === "needs") {
       if (!stripEntries.length) setSelection(null)
-    } else if (selection.kind === "folded") {
-      const hasAny = selection.ids.some(id => !!model.byId[id])
-      if (!hasAny) setSelection(null)
     }
-  }, [selection, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
+  }, [selection, setSelection, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
 
   const focusSheetSoon = useCallback(() => {
     requestAnimationFrame(() => {
@@ -284,58 +543,42 @@ export default function Atlas({ project }: { project: Project }) {
     }
     setSelection(next)
     if (next && !wide) focusSheetSoon()
-  }, [wide, focusSheetSoon])
+  }, [wide, focusSheetSoon, setSelection])
 
   const closeSheet = useCallback(() => {
     setSelection(null)
+    if (routed) return go(routed.closeTo)
     const back = returnFocusRef.current
     returnFocusRef.current = null
     if (back && back.isConnected) {
       requestAnimationFrame(() => back.focus({ preventScroll: true }))
     }
-  }, [])
+  }, [routed, setSelection])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return
-      if ((e.target as Element | null)?.closest?.(".atlas .write")) return
-      if (selection !== null) {
-        e.preventDefault()
-        closeSheet()
+      if (e.key !== "Escape" || document.querySelector("dialog[open]")) return
+      const target = e.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest(".atlas .write"))) {
+        e.stopPropagation()
+        return
       }
+      if ((target as Element | null)?.closest?.("input, textarea, select")) return
+      dismissAtlasSheet(e, selection !== null, closeSheet)
     }
-    addEventListener("keydown", onKey)
-    return () => removeEventListener("keydown", onKey)
+    // Before the app's window listener, which handles an unconsumed Escape via escapeTarget.
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
   }, [selection, closeSheet])
+
+  const selectCity = useCallback((cityId: string) => {
+    const path = cityDestination(project.id, world.cities, cityId)
+    if (path) go(path)
+  }, [project.id, world.cities])
 
   const selectQuest = useCallback((questId: string) => {
     openSelection({ kind: "quest", questId })
   }, [openSelection])
-
-  const selectEntry = useCallback((id: string) => {
-    const detail = model.byId[id]
-    if (!detail) return
-    if (detail.kind === "quest") {
-      openSelection({ kind: "quest", questId: detail.questId })
-    } else {
-      openSelection({ kind: "wish", messageId: detail.messageId, text: detail.text })
-    }
-  }, [model.byId, openSelection])
-
-  const selectPlace = useCallback((place: PlaceLayout) => {
-    if (place.kind === "folded") {
-      openSelection({
-        kind: "folded",
-        foldId: place.id,
-        title: place.title,
-        state: place.state,
-        campaign: place.campaign,
-        ids: place.ids,
-      })
-      return
-    }
-    selectEntry(place.id)
-  }, [openSelection, selectEntry])
 
   const selectCitadel = useCallback(() => {
     openSelection({ kind: "citadel" })
@@ -367,6 +610,7 @@ export default function Atlas({ project }: { project: Project }) {
       tasks: tasks.filter(t => t.quest === questId),
       status: detail.status,
       glance: detail.glance,
+      eta: detail.eta,
       archived: !!project.archived,
       campaignName: detail.campaign?.name,
     }
@@ -379,7 +623,14 @@ export default function Atlas({ project }: { project: Project }) {
         const d = model.byId[id]
         return q && d?.kind === "quest" ? { quest: q, status: d.status } : null
       })
-      .filter((x): x is { quest: Quest; status: typeof x extends { status: infer S } ? S : never } => x !== null)
+      .filter((x): x is { quest: Quest; status: Status } => x !== null)
+    const here = buildCitadelHere(world.citadel, {
+      projectId: project.id,
+      questById,
+      modelById: model.byId,
+      questGroup: allCounts.questGroup,
+      archived: !!project.archived,
+    })
     return {
       kind: "citadel",
       project,
@@ -387,6 +638,7 @@ export default function Atlas({ project }: { project: Project }) {
       stuck,
       archived: !!project.archived,
       overview: citadelOverview,
+      ...(here.quests.length > 0 || here.wishes.length > 0 ? { here } : {}),
     }
   }
 
@@ -434,119 +686,73 @@ export default function Atlas({ project }: { project: Project }) {
           steeredQuest,
         }
       }
-    } else if (selection.kind === "folded") {
-      const foldQuests: { quest: Quest; sub: string }[] = []
-      const foldWishes: { messageId: string; projectId: string; title: string; sub: string }[] = []
-      for (const id of selection.ids) {
-        const d = model.byId[id]
-        if (!d) continue
-        if (d.kind === "quest") {
-          const q = questById.get(d.questId)
-          if (q) foldQuests.push({ quest: q, sub: d.sub })
-        } else {
-          foldWishes.push({ messageId: d.messageId, projectId: project.id, title: d.title, sub: d.sub })
-        }
-      }
-      sheetData = {
-        kind: "folded",
-        foldId: selection.foldId,
-        title: selection.title,
-        state: selection.state,
-        campaignName: selection.campaign ? campNameById.get(selection.campaign) : undefined,
-        quests: selection.state === "live" ? foldQuests.sort((a, b) => (b.quest.ended ?? b.quest.at) - (a.quest.ended ?? a.quest.at)) : foldQuests,
-        wishes: foldWishes,
-      }
     } else if (selection.kind === "citadel") {
       sheetData = buildCitadelSheet()
     } else if (selection.kind === "needs") {
       sheetData = { kind: "needs", entries: stripEntries }
     }
-  } else if (wide) {
-    // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel!
-    sheetData = (stripEntries[0] ? buildQuestSheet(stripEntries[0].id) : null) ?? buildCitadelSheet()
+  } else if (wide && city) {
+    const leaderNames = city.leaders.flatMap(id => {
+      const leader = live.leader.find(l => l.project === project.id && l.id === id)
+      return leader ? [leader.name] : []
+    })
+    sheetData = { kind: "city", city, archived: !!project.archived, leaderNames, overview: citadelOverview }
+  } else if (wide && !inCity) {
+    // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel.
+    const firstNeedQuest = stripEntries.find(e => !e.kind || e.kind === "quest")
+    sheetData = (firstNeedQuest ? buildQuestSheet(firstNeedQuest.id) : null) ?? buildCitadelSheet()
   }
 
-  const sheetOpen = wide ? true : sheetData !== null
+  const sheetOpen = sheetData !== null
   const canClose = !wide || selection !== null
-  const activeSelectedId =
-    sheetData?.kind === "quest" ? sheetData.quest.id
-      : sheetData?.kind === "wish" ? `wish-${sheetData.messageId}`
-      : sheetData?.kind === "folded" ? sheetData.foldId
+
+  const cityIdForQuest = (questId: string): string | null => {
+    const city = world.cities.find(c => c.quests.includes(questId))
+    if (city) return city.id
+    if (world.citadel.quests.includes(questId)) return "citadel"
+    return null
+  }
+
+  const activeSelectedId: string | null =
+    sheetData?.kind === "city" ? sheetData.city.id
       : sheetData?.kind === "citadel" ? "citadel"
+      : sheetData?.kind === "quest" ? cityIdForQuest(sheetData.quest.id)
+      : sheetData?.kind === "wish"
+        && (world.citadel.wishes.includes(sheetData.messageId) || world.citadel.wishes.includes(`wish-${sheetData.messageId}`))
+        ? "citadel"
       : null
 
-  const cleanRepo = project.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")
-
-  return <main className="atlas" data-hidden={pageHidden || undefined}>
+  return <main className="atlas" data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}</style>
-    <header className="bar-top atlas-head">
-      <Button
-        kind="quiet"
-        size="sm"
-        className="back atlas-head-icon"
-        aria-label="All Gods"
-        icon={<Glyph name="back" size={16} />}
-        onClick={() => go("menu")}
-      >
-        {""}
-      </Button>
-      <Tile kind="workspace" id={project.id} />
-      <div className="who">
-        <div className="atlas-who-line">
-          <h1>{project.name}</h1>
-          {runningCount > 0 && (
-            <Tag tone="run" size="sm" pulse>
-              {runningCount} active
-            </Tag>
-          )}
-        </div>
-        {cleanRepo && <small>{cleanRepo}</small>}
-      </div>
-      <nav className="atlas-nav" aria-label="Workspace views">
-        <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/chat`}>
-          <Glyph name="chat" size={15} />
-          <span>God</span>
-        </a>
-        <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/board`}>
-          <Glyph name="quests" size={15} />
-          <span>List</span>
-        </a>
-      </nav>
-      <Button
-        kind="quiet"
-        size="sm"
-        className="atlas-head-icon"
-        aria-label="Settings of the workspace"
-        title="Workspace settings"
-        icon={<Glyph name="tune" size={16} />}
-        onClick={() => go(`w/${project.id}/setup`)}
-      >
-        {""}
-      </Button>
-    </header>
+    <AtlasHead project={project} runningCount={runningCount} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip
       project={project}
       entries={stripEntries}
       onOpen={selectQuest}
+      onOpenHref={go}
       onMore={openNeedsSheet}
       moreOpen={selection?.kind === "needs"}
     />
 
-    <div className="atlas-workspace">
+    <div className="atlas-workspace" style={inCity && !city ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
       <div className="atlas-stage-col">
-        <AtlasMap
+        {inCity ? (city || live.seen ? <CityView
+          key={route.cityKey}
+          projectId={project.id}
+          city={city}
+          cards={city ? cityCards(city, questById, model.byId, allCounts.questGroup, !!project.archived, world) : []}
+          marked={route.quest || undefined}
+          hidden={pageHidden}
+        /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
-          model={model}
-          leaderAvatars={leaderAvatars}
-          leaderNames={leaderNames}
+          world={world}
           selectedId={sheetOpen ? activeSelectedId : null}
           announcement={announcement}
-          onSelectPlace={selectPlace}
-          onSelectEntry={selectEntry}
+          onSelectCity={selectCity}
           onSelectCitadel={selectCitadel}
           onClearSelection={clearSelection}
-        />
+        />}
 
         {unseen && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
           <Glyph name="chat" size={14} />
@@ -580,6 +786,7 @@ export default function Atlas({ project }: { project: Project }) {
         onTell={onTell}
         onAct={onAct}
         onSelectQuest={selectQuest}
+        onOpenHref={go}
         sheetRef={sheetRef}
         headingRef={headingRef}
       />

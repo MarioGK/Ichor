@@ -1,6 +1,7 @@
 /* The settings. Only the layout of these pages; colours, buttons and tips come from style.css and the kit. */
 .st-page { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
-.st-page > .bar-top > img { flex: none }
+.st-all { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px }
+.st-hit .st-all { width: 16px; height: 16px }
 .st-body { flex: 1; min-height: 0; display: flex }
 .st-side { flex: none; width: 272px; overflow-y: auto; overscroll-behavior: contain; padding: 12px 10px 20px; border-right: 1px solid var(--seam); display: flex; flex-direction: column; gap: 12px }
 .st-main { min-width: 0; padding: 18px 22px 40px }
@@ -17,7 +18,7 @@
 .st-group[data-open] { background: var(--plate); border-color: var(--seam) }
 .st-group ul { padding: 0 6px 6px; display: grid; gap: 2px }
 .st-whose, .st-tab { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 6px 10px; text-decoration: none; border-radius: 3px; min-width: 0 }
-.st-whose > span:not(.logo-tile, .sigil), .st-tab > span:last-child { display: grid; flex: 1; min-width: 0 }
+.st-whose > span:not(.logo-tile, .sigil, .st-all), .st-tab > span:last-child { display: grid; flex: 1; min-width: 0 }
 .st-whose b, .st-tab b { font-weight: 600; font-size: 14.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .st-whose small, .st-tab small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35 }
 .st-whose .icon { rotate: -90deg; color: var(--dim) }
@@ -43,7 +44,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-row { padding: 6px 16px 14px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
 .st-row + .st-row { border-top: 1px solid var(--seam) }
 .st-row[data-marked] { background: var(--mine); box-shadow: inset 2px 0 var(--blood); transition: background .3s }
-.st-head { display: flex; align-items: center; min-height: 44px; min-width: 0 }
+.st-head { display: flex; align-items: center; min-height: 44px; padding-block: 3px; min-width: 0 }
 .st-head > label, .st-head > h3 { font-size: 15px; font-weight: 600; line-height: 1.3; min-width: 0 }
 .st-head .gk-tip-btn { padding: 0; border: 0 }
 .st-q { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--seam-2); border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 1 }
@@ -62,9 +63,9 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-note { border-left: 2px solid var(--seam-2); padding: 4px 0 4px 12px; font-size: 13.5px; display: grid; gap: 8px }
 .st-note[data-bad] { border-color: var(--bright) }
 
-.st-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 6px }
+.st-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px }
 .st-choice[data-tall], .st-choice[role=group] { grid-template-columns: minmax(0, 1fr) }
-.st-choice label { position: relative; display: grid; align-content: center; justify-items: center; text-align: center; min-height: 44px; padding: 8px 10px; border: 1px solid var(--seam-2); border-radius: 3px; background: var(--ground); cursor: pointer; min-width: 0 }
+.st-choice label { position: relative; display: grid; align-content: center; justify-items: center; text-align: center; min-height: 44px; padding: 8px 6px; border: 1px solid var(--seam-2); border-radius: 3px; background: var(--ground); cursor: pointer; min-width: 0 }
 .st-choice :is([data-tall], [role=group]) label, .st-choice[data-tall] label, .st-choice[role=group] label { justify-items: start; text-align: left; padding: 9px 14px }
 .st-choice label:hover { background: var(--raise) }
 .st-choice label[data-on] { border-color: var(--blood); background: var(--mine) }
@@ -86,8 +87,8 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-list > li > .st-grow { flex: 1; min-width: 130px; display: grid; gap: 1px }
 .st-list b { font-weight: 600 }
 .st-fold > summary { cursor: pointer; min-height: 44px; padding: 11px 0; font-weight: 550 }
-.st-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px }
-.st-facts > div { display: grid; padding: 10px 12px; border: 1px solid var(--seam); border-radius: 3px; background: var(--ground) }
+.st-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px }
+.st-facts > div { display: grid; min-width: 0; padding: 10px; border: 1px solid var(--seam); border-radius: 3px; background: var(--ground) }
 .st-facts b { font-size: 19px; font-variant-numeric: tabular-nums; font-weight: 600 }
 
 @media (min-width: 1000px) { .st-page .back:not(.always) { display: none } }
@@ -113,5 +114,24 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 
 /* The models bring fields of their own. */
 .st-main .ms-section { display: contents }
-.ms-tier + .ms-tier > .st-row, .st-row + .ms-routing > .st-row { border-top: 1px solid var(--seam) }
-.st-section > :is(.ms-tier, .ms-routing) { margin: 0 } .st-main .ms-section > .st-note { break-inside: avoid; margin-bottom: 16px }
+.ms-tier + .ms-tier > .st-row { border-top: 1px solid var(--seam) }
+.st-section > .ms-tier { margin: 0 } .st-main .ms-section > .st-note { break-inside: avoid; margin-bottom: 16px }
+.ms-teach { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px }
+.ms-teach > p { margin: 0; font-size: 13.5px }
+.ms-teach a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px }
+.st-main .ms-missing-tiers .check { min-height: 44px }
+.mp-foot { flex-wrap: wrap }
+.mp-foot a { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; min-height: 32px; color: var(--text) }
+.mp-foot > a { margin-right: auto }
+@media (max-width: 640px), (pointer: coarse) { .mp-foot a { min-height: 44px } }
+@media (min-width: 641px) and (max-height: 520px) { .mp-popover .mp-foot { row-gap: 2px } }
+
+/* Rented machines */
+.st-machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px }
+.st-machines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--seam); border-left: 2px solid var(--seam-2); border-radius: 3px; background: var(--ground); font-size: 13.5px }
+.st-tools { list-style: none; margin: 0 0 8px; padding: 0 } .st-tools > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 2px 12px; padding: 6px 0; border-top: 1px solid var(--seam) }
+.st-tools > li > * { overflow-wrap: anywhere } .st-tools > li[data-bad] > small { grid-column: 1 / -1; color: var(--blood-text, inherit) }
+.st-machines > li[data-awake] { border-left-color: var(--blood) }
+.st-machines b { overflow-wrap: anywhere } .st-machines li > :is(p, small) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere }
+.st-key { margin: 0 } .st-keyform { display: grid; gap: 10px } .st-keyform input { width: 100%; min-height: 44px; font-size: 16px }
+.st-sample { padding: 10px 12px; border-left: 2px solid var(--seam-2) }

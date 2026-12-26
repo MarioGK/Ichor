@@ -60,6 +60,7 @@ export type FirstQuest = {
   state: QuestState
   pushed?: number
   anyway?: boolean
+  small?: boolean
   after?: number[]
   title?: string
   goal?: string
@@ -144,7 +145,7 @@ export function pickFirst<T extends Pick<FirstQuest, "id" | "n" | "project" | "s
 
 /** Direct open dependencies of `q` within its project from `buildsOn` and `after` (never from `behind`). */
 export function directDeps<T extends FirstQuest>(q: T, openByN: ReadonlyMap<number, T>): T[] {
-  if (q.anyway) return []
+  if (q.small || q.anyway) return []
   const wordsNums = q.buildsOn !== undefined
     ? q.buildsOn
     : (q.title !== undefined || q.goal !== undefined || q.words !== undefined)
@@ -155,12 +156,12 @@ export function directDeps<T extends FirstQuest>(q: T, openByN: ReadonlyMap<numb
   for (const n of wordsNums) {
     if (!Number.isInteger(n) || n <= 0 || n >= q.n || seen.has(n)) continue
     const o = openByN.get(n)
-    if (o && o.id !== q.id) { seen.add(n); out.push(o) }
+    if (o && !o.small && o.id !== q.id) { seen.add(n); out.push(o) }
   }
   for (const n of q.after ?? []) {
     if (!Number.isInteger(n) || n <= 0 || n === q.n || seen.has(n)) continue
     const o = openByN.get(n)
-    if (o && o.id !== q.id) { seen.add(n); out.push(o) }
+    if (o && !o.small && o.id !== q.id) { seen.add(n); out.push(o) }
   }
   return out.sort((a, b) => a.n - b.n)
 }

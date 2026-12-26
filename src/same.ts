@@ -2,12 +2,13 @@
  * One wish, one quest. What the God is told about the quests near to a message, the guard that holds back a second quest for the
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
+import { nextCampaign } from "./additions.ts"
+import { overAt } from "./clock.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
-import { line, say } from "./status.ts"
-import { all, get, save } from "./store.ts"
-import { estimateEta, etaModel } from "./web/game/glance.ts"
+import { eta, line, say, usual } from "./status.ts"
+import { all, get, newId, save } from "./store.ts"
 import type { Held, Project, Quest, RunTurn, Task } from "./types.ts"
 
 const MINUTE = 60_000, WEEK = 7 * 24 * 60 * MINUTE
@@ -34,13 +35,14 @@ const short = (text: string, most: number) => { const s = text.replace(/\s+/g, "
 const SAYS: Record<Stage, string> = { open: "open, still takes more", late: "nearly live, too late to change: a new quest builds on it", live: "LIVE", stopped: "STOPPED, nobody does it" }
 
 /** The quests of this God that a message may be about: number, title, what it wants, and how far it is. */
-export function nearLines(p: Project, notes: readonly { text: string; by?: string; re?: { quest?: string } }[], now = Date.now()): string[] {
-  const there = inPlace(p).filter(q => q.state !== "delivered" && q.state !== "stopped" || now - (q.ended ?? q.at) < WEEK)
+export function nearLines(p: Project, notes: readonly { text: string; by?: string; re?: { quest?: string }; about?: string }[], now = Date.now()): string[] {
+  const there = inPlace(p).filter(q => q.state !== "delivered" && q.state !== "stopped" || now - (overAt(q) ?? q.at) < WEEK)
   if (!there.length) return []
   const found = new Map<string, Quest>()
   const take = (q?: Quest) => { if (q && found.size < NEAR + 4) found.set(q.id, q) }
   for (const m of notes) {
     if (m.re?.quest) take(there.find(q => q.id === m.re!.quest))
+    if (m.about) take(there.find(q => q.id === m.about))
     for (const x of nearest(m.text, there, NEAR)) take(x.q)
     // A long message can hold several wishes, so each stretch of it is looked at alone.
     const words = m.text.slice(0, 6_000).split(/\s+/)
@@ -48,14 +50,16 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
   }
   const member = notes.some(m => m.by && get("user", m.by)?.role === "guest")
   const titles = new Map(there.map(q => [q.n, q.title]))
-  const model = [...found.values()].some(q => q.state !== "delivered") ? etaModel(inPlace(p), all("task"), p.id, undefined, { now }) : undefined
+  const u = [...found.values()].some(q => q.state !== "delivered" && q.state !== "stopped")
+    ? usual(inPlace(p), all("task"), p.id, { live: !!p.live })
+    : undefined
   return [...found.values()].map(q => {
     const tasks = tasksOf(q), at = stage(q, tasks, now)
     const wants = q.better?.length ? `${q.better.at(-1)!.text} ${q.wish ?? q.goal}` : q.goal
     const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
-    const eta = model && estimateEta(q, tasks, model, now)
-    const when = eta ? ` Live in at most about ${eta.high > 90 ? `${Math.ceil(eta.high / 60)} hours` : `${Math.ceil(eta.high / 5) * 5} minutes`}.` : ""
+    const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived })
+    const when = est?.known ? ` ${est.text}.` : ""
     return `${q.n}. ${q.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
   })
 }
@@ -81,23 +85,33 @@ const HEAD = "Improved. These newer words win over everything below that says ot
 const whole = (wish: string, better: NonNullable<Quest["better"]>) =>
   better.length ? `${HEAD}\n${[...better].reverse().map(b => `- ${b.text}`).join("\n")}\n\n${wish}`.slice(0, 16_000) : wish
 
+/** Ensures a campaign on `base` when active (or continues its existing one) and returns the campaign entry for the next quest. */
+export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undefined {
+  const cur = get("quest", base.id) ?? base
+  const res = nextCampaign(cur, all("quest").filter(o => o.project === p.id), newId)
+  if (!res) return undefined
+  if (res.baseCampaign) save("quest", { ...cur, campaign: res.baseCampaign })
+  return res.next
+}
+
 /**
  * Puts new words into a quest: the goal says first what is different now, so that Leader, builders and Angel read one wish, and
  * the old goal stays as it was. Gives back the quest that has the words, a new one when this one takes nothing more.
  */
-export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string }): Quest {
+export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
   const at = stage(now), change = clean(x.change || x.text, 1_500)
   if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
-    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by })
+    const campaign = joinCampaign(p, now)
+    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by, ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
   const wish = now.wish ?? now.goal
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }) }].slice(-20)
   save("quest", { ...now, wish, better, goal: whole(wish, better) })
-  return add(now, x.text, x.media, { by: x.by, change })
+  return add(now, x.text, x.media, { by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
 /** Somebody else wants the same: they hear it too when it is live. */
@@ -138,5 +152,7 @@ export function postHeld(p: Project, turn: RunTurn | undefined): Quest[] {
 export const postNear = (p: Project, h: Held, why = "") => {
   const near = all("quest").find(q => q.project === p.id && q.n === h.near)
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes })
+  const chain = h.chain ? get("quest", h.chain) : undefined
+  const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
+  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
 }

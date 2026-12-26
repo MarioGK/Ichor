@@ -44,6 +44,10 @@ export type LineQuest = {
   firstFor?: number
   /** True when the quest's workspace is archived. */
   archived?: boolean
+  /** True when the quest is in the fast lane (never waits behind others and never holds others). */
+  small?: boolean
+  /** Made by Ichor out of leftovers. Every wish of a person goes first. */
+  low?: boolean
 }
 
 export type LineDecision =
@@ -64,9 +68,9 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
 
 /** Pause, stop and stuck let any still-live writer finish before releasing its files. */
 export function reallyWorking(
-  q: Pick<LineQuest, "state" | "replanned" | "begun" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived">,
+  q: Pick<LineQuest, "state" | "replanned" | "begun" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived" | "small">,
 ): boolean {
-  if (q.archived || q.state === "delivered") return false
+  if (q.archived || q.small || q.state === "delivered") return false
   if (q.state === "paused" || q.state === "stopped" || q.state === "stuck") return !!q.liveAgent
   return q.begun && !q.resuming && isActiveState(q) && !isHeld(q)
 }
@@ -78,20 +82,21 @@ export function hasPlace(agentsFit: number, starting: number): boolean {
 
 /** Order of waiting quests: one-task quests or waited over an hour since `ready` first, then oldest by `at`, then by number. */
 export function compareLine(
-  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks">,
-  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks">,
+  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
+  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
   now: number,
 ): number {
   const pa = a.tasks === 1 || (a.ready !== undefined && now - a.ready > HOUR_MS) ? 0 : 1
   const pb = b.tasks === 1 || (b.ready !== undefined && now - b.ready > HOUR_MS) ? 0 : 1
-  return pa - pb || a.at - b.at || a.n - b.n
+  return Number(!!a.low) - Number(!!b.low) || pa - pb || a.at - b.at || a.n - b.n
 }
 
-/** Quests named in a quest's wish or `after` that are still open (not delivered, stopped, or stuck after pushing). */
-export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "after" | "pushed">>(
+/** Quests named in a quest's wish or `after` that are still open (not delivered, stopped, small, or stuck after pushing). */
+export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "after" | "pushed" | "small">>(
   q: T,
   allQuests: readonly T[],
 ): T[] {
+  if (q.small) return []
   const nums = q.buildsOn
   const after = q.after
   if (!nums?.length && !after?.length) return []
@@ -100,6 +105,7 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
   return allQuests
     .filter(o =>
       o.project === q.project
+      && !o.small
       && o.id !== q.id
       && ((byWords?.has(o.n) && o.n < q.n) || (byAfter?.has(o.n) && o.n !== q.n))
       && !isEnded(o.state)
@@ -177,8 +183,8 @@ export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number },
 ): LineDecision[] {
-  const rawCandidates = allQuests.filter(q => !q.archived && !q.resuming && q.state === "working" && !q.begun && q.tasks > 0)
-  const rawResumes = allQuests.filter(q => !q.archived && q.resuming && isActiveState(q))
+  const rawCandidates = allQuests.filter(q => !q.archived && !q.small && !q.resuming && q.state === "working" && !q.begun && q.tasks > 0)
+  const rawResumes = allQuests.filter(q => !q.archived && !q.small && q.resuming && isActiveState(q))
   if (!rawCandidates.length && !rawResumes.length) return []
   const group = firstGroup(allQuests)
   const cmp = (a: LineQuest, b: LineQuest) => compareLine(a, b, opts.now)

@@ -209,13 +209,46 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   need(html.includes("<caption>") && html.includes("</caption>"), "Missing <caption> inside <table>.")
   need(html.includes('role="columnheader"') && html.includes('role="rowheader"') && html.includes('role="cell"'), "Missing restored ARIA table roles.")
 
-  // Still-running quest comes first and is marked as such
+  // Still-running quest comes first and is marked with its real group ("Running"), filter tab says "Not finished"
   const table = html.slice(html.indexOf("<table"))
   const runIdx = table.indexOf("Currently running quest")
   const fullIdx = table.indexOf("Full quest with all five retry causes")
-  need(runIdx > 0 && fullIdx > runIdx, "Still-running quest must appear before finished quests.")
-  need(html.includes("Still running"), "Still-running quest must be marked as still running.")
+  need(runIdx > 0 && fullIdx > runIdx, "Not-finished quest must appear before finished quests.")
+  need(html.includes('data-kind="run">Running<'), "Running quest must show the Running group badge.")
+  need(html.includes(">Not finished<"), "History filter tab must be labeled 'Not finished'.")
+  need(!html.includes("Still running"), "History badge must not say 'Still running'.")
   need(html.includes("Stopped"), "Stopped quest must be marked as stopped.")
+
+  // HistoryPage classifies unfinished quests into Running, Waiting, and Needs you from counts.ts
+  const qWait = mkQuest({
+    id: "q-wait-hist",
+    n: 22,
+    title: "Waiting behind another quest",
+    state: "working",
+    behind: [21],
+    at: min(20_005),
+    ended: undefined,
+    events: [{ at: min(20_005), what: "posted" }, { at: min(20_006), what: "waits", cause: "quest" }],
+  })
+  const qAsk = mkQuest({
+    id: "q-ask-hist",
+    n: 23,
+    title: "Plan ready for approval",
+    state: "asking",
+    at: min(20_008),
+    ended: undefined,
+    events: [{ at: min(20_008), what: "posted" }, { at: min(20_009), what: "planned" }],
+  })
+  const pageWithGroups = renderToStaticMarkup(createElement(HistoryPage, {
+    project: { id: "p1", name: "Lantern", url: "", branch: "main", rule: "any", servers: [], push: "alone", models: { god: "", leader: "", party: "", judge: "", helper: "" } },
+    quests: [...quests, qWait, qAsk],
+    tasks,
+    now,
+  }))
+  need(pageWithGroups.includes('data-kind="run">Running<'), "HistoryPage missing Running badge")
+  need(pageWithGroups.includes('data-kind="wait">Waiting<'), "HistoryPage missing Waiting badge for behind quest")
+  need(pageWithGroups.includes('data-kind="you">Needs you<'), "HistoryPage missing Needs you badge for asking quest")
+  need(pageWithGroups.includes("Not finished"), "HistoryPage missing Not finished filter tab")
 
   // Every bar has its minutes text and parts add up to the whole
   checkAllBarsAddUp(html, 6, "rich dataset")
@@ -292,4 +325,49 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   checkAllBarsAddUp(page1Html, 1, "1 quest HistoryPage")
 }
 
-console.log("All History page SSR checks passed (table+caption, bar sums, not known, 60 quests, running/stopped/multi-day, empty & comparison).")
+// 4. Small quest badge + wish to live time, and "large" event with zero unknown time.
+{
+  const qSmall = mkQuest({
+    id: "q-small-hist",
+    n: 50,
+    title: "Small colour tweak",
+    small: true,
+    wished: min(0),
+    at: min(2),
+    ended: min(8),
+    events: [
+      { at: min(2), what: "posted" },
+      { at: min(2), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(5), what: "done", n: 1, server: "gamma" },
+      { at: min(5), what: "judge", n: 1, server: "delta", model: "claude/opus:medium" },
+      { at: min(7), what: "passed", n: 1, server: "delta", model: "claude/opus:medium" },
+      { at: min(7), what: "pushing" },
+      { at: min(8), what: "delivered" },
+    ],
+  })
+  const qLarge = mkQuest({
+    id: "q-large-hist",
+    n: 51,
+    title: "Escalated to a Leader",
+    large: { why: "Touches auth.", at: min(14) },
+    at: min(10),
+    ended: min(24),
+    events: [
+      { at: min(10), what: "posted" },
+      { at: min(10), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(14), what: "large", why: "Touches auth." },
+      { at: min(16), what: "leader", who: "h1", server: "delta", model: "claude/opus:high" },
+      { at: min(19), what: "planned" },
+      { at: min(19), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(24), what: "delivered" },
+    ],
+  })
+  const hSmall = history([qSmall, qLarge], [], "p1", min(30))
+  const html = renderToStaticMarkup(createElement(HistoryView, { projectId: "p1", data: hSmall, running: [], now: min(30) }))
+  need(html.includes('data-kind="small">Small<'), "History page missing Small badge for small quest.")
+  need(html.includes("wish to live 8 min"), "History page missing wish to live time for delivered small quest.")
+  need(!html.includes("Not known"), "History page must not show Not known for small or large-event quests.")
+  checkAllBarsAddUp(html, 2, "small and large quests")
+}
+
+console.log("All History page SSR checks passed (table+caption, bar sums, not known, 60 quests, running/stopped/multi-day, empty, comparison & small/large).")

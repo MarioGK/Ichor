@@ -51,6 +51,20 @@
   border: 0;
   background: transparent;
   padding: 0;
+  gap: 0;
+}
+
+.gb-topbar-tabs .gk-tab {
+  padding: 0 8px;
+  font-size: 12.5px;
+  gap: 4px;
+}
+
+.gb-topbar-tabs .gk-tab-count {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 10.5px;
 }
 
 .gb-panel {
@@ -676,6 +690,16 @@
   opacity: 0.88;
 }
 
+.gb-row[data-help] .gb-row-why,
+.gb-row[data-state="push?"][data-needs] .gb-row-why {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  opacity: 0.94;
+}
+
 /* Running party / who works with it line */
 .gb-row-party {
   display: flex;
@@ -862,10 +886,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.gb-usual {
-  font-size: 12px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
+.gb-steps-wrap .eta-line {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
 }
 
 /* Active workers list inside unfolded running card */
@@ -1532,6 +1555,19 @@ a.gb-win-item:hover {
 
 /* Phone tight polish (<= 480px): guaranteed >= 44px tap targets, zero sideways scroll */
 @media (max-width: 480px) {
+  .gb-topbar {
+    padding: 4px 6px;
+    padding-top: calc(4px + env(safe-area-inset-top));
+    gap: 5px;
+  }
+
+  .gb-topbar-tabs .gk-tab {
+    padding: 0 6px;
+    font-size: 12px;
+    gap: 3px;
+    letter-spacing: -0.01em;
+  }
+
   .gb-panel {
     padding: 6px 10px calc(16px + env(safe-area-inset-bottom));
   }
@@ -1578,7 +1614,8 @@ a.gb-win-item:hover {
 
 /* Beside the chat the way back is in the head of the chat. */
 @media (min-width: 1180px) {
-  .app[data-view="chat"] .gb-topbar > .back { display: none }
+  .app[data-view="chat"] .gb-topbar > .back,
+  .app[data-view="board"] .gb-topbar > .back { display: none }
 }
 
 /* On a phone the bar at the bottom has the map and the God. */
@@ -1605,3 +1642,6 @@ a.gb-win-item:hover {
 .gb-notes { grid-template-columns: minmax(0, 1fr) }
 .gb-note { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
 .gb-note-head > * { min-width: 0; max-width: 100%; white-space: normal }
+
+/* One sign of life for each quest: the dot beside its state. Three on each of twenty quests is noise, and it eats the battery. */
+.gb-row :is(.gk-meter-seg, .gk-live-pulse), .gb-section-title .gk-live-pulse { animation: none }

@@ -1166,7 +1166,7 @@ if (!chromeBin) {
       await desktop.type("cobalt-7742")
       await desktop.waitFor(`document.querySelector(".sr-hit")`, "search hit for cobalt-7742")
       await desktop.key("Enter")
-      await desktop.waitFor(`location.hash === "#w/jumps/chat/m-j-new-25" && document.querySelector('.gchat-item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
+      await desktop.waitFor(`location.pathname === "/jump-ridge/chat/m-j-new-25" && document.querySelector('.gchat-item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
       await Bun.sleep(250)
       eq(readOwnerMark("w:jumps"), jumpsMark, "search jump to last message must NOT move the mark")
 
@@ -1183,11 +1183,11 @@ if (!chromeBin) {
       eq(readOwnerMark("w:jumps"), jumpsMark, "leaving after jumps without manual scroll must NOT move the mark")
 
       // Archive `jumps` via workspace settings, open archived chat, click "Bring it back" -> mark STILL untouched!
-      await desktop.eval(`location.hash = "#w/jumps/setup"`)
+      await desktop.eval(`location.hash = "#w/jumps/setup/archive"`)
       await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive")`, "jumps setup open")
       await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive").click()`)
-      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive this workspace?")`, "archive armed")
-      await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive this workspace?").click()`)
+      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim().startsWith("Yes, archive"))`, "archive armed")
+      await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith("Yes, archive")).click()`)
       await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Bring it back")`, "jumps archived")
       eq(readOwnerMark("w:jumps"), jumpsMark, "archiving must NOT move the mark")
 
