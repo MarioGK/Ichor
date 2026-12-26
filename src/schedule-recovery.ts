@@ -1,9 +1,9 @@
+import { recoveryLimit as limit, recoveryTime } from "./recovery-time.ts"
 import { all, get, save } from "./store.ts"
 import type { Routine, ScheduleId } from "./types.ts"
 
 export type Launch = Required<Pick<Routine, "slot" | "manual" | "restartAttempt">>
 export const original = (slot: number, manual = false): Launch => ({ slot, manual, restartAttempt: 0 })
-const limit = 3
 const schedules = { tidy: "memory", improve: "learn", threads: "threads" } as const
 
 // Older runs have no identity. Only claim a timed slot if it was active at launch.
@@ -76,22 +76,9 @@ export function recoveries(): Recovery[] {
     if ((successes.get(group) ?? -1) > r.at) continue
     const id = schedules[r.kind]
     const launch = identity(r, id)
-    if (launch.restartAttempt >= limit) continue
-    const s = get("schedule", id)
-    if (!launch.manual && (!s?.on || s.from > launch.slot)) continue
-    if (id !== "threads") {
-      const p = get("project", r.project)
-      if (!p || p.archived || (!launch.manual && p.care === false)) continue
-    }
-    let due = r.retryAt ?? r.ended ?? r.at
-    if (r.state === "failed") {
-      // A genuine failure during recovery still has the ordinary single retry, within the cap.
-      if (!launch.restartAttempt) continue
-      const failures = history.filter(x => x.kind === r.kind && x.project === r.project
-        && x.state === "failed" && (x.slot ?? x.at) === launch.slot)
-      if (failures.length > 1) continue
-      due += 5 * 60_000
-    }
+    const project = id === "threads" ? undefined : get("project", r.project)
+    const due = recoveryTime(r, history, get("schedule", id), project, launch)
+    if (due === undefined) continue
     const other = waiting.get(group)
     if (!other || due < other.due) {
       waiting.set(group, { source: r, id, launch: { ...launch, restartAttempt: launch.restartAttempt + 1 }, due })

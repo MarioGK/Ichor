@@ -137,6 +137,14 @@ const REPO = resolve(import.meta.dir, "../..")
     const status = scheduleStatus("threads", schedule, [run, ...routines.slice(0, 2)], [])
     need(!status.failed && status.retryAt === run.retryAt, `Expected retry after attempt ${attempt}`)
   }
+  const queued = recoveryFixture("queued")
+  const second = queued.routines.at(-1)!
+  const retry = scheduleStatus("threads", queued.schedule, queued.routines, [])
+  need(!retry.failed && !retry.summary && retry.retryAt === Date.UTC(2026, 11, 26, 15, 14),
+    "A failed second recovery still has a third try five minutes after it ended")
+  const earlier = { ...second, id: "earlier", at: second.at - 1000, ended: second.at, restartAttempt: 1 }
+  const spent = scheduleStatus("threads", queued.schedule, [earlier, second], [])
+  need(spent.failed && spent.retryAt === undefined, "Two real failures in one slot must end recovery")
   const attached: Routine = {
     id: "attached", kind: "tidy", project: "ichor", state: "done", at: 1, ended: 5,
     run: { started: 1, ended: 5, thread: "attached", server: "gamma", model: "test", link: "" },
@@ -986,7 +994,7 @@ try {
     const deskOverflow = await browser.evalPage<boolean>(`document.documentElement.scrollWidth > window.innerWidth + 1`)
     need(!deskOverflow, "Desktop 1440px Schedules page must not scroll sideways")
 
-    for (const state of ["waiting", "failed", "success", "independent"] as const) {
+    for (const state of ["waiting", "queued", "failed", "success", "independent"] as const) {
       const fixture = recoveryFixture(state)
       const srv = await startTestServer(join(tmp, state), tmp, procs, put => {
         put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: min(1000) } satisfies User)
@@ -1016,8 +1024,11 @@ try {
         if (!next.textContent.includes("18:00")) return "Regular next time missing";
         if (last.hasAttribute("data-failed") !== (state === "failed")) return "Wrong warning color";
         if (expected === "Waiting") {
-          if (!last.textContent.includes("Ichor restarted during this run. Trying again at ") ||
-              !last.textContent.includes("12:12") || last.textContent.includes("Failed")) return "Wrong retry deadline";
+          const interrupted = state === "waiting";
+          const reason = interrupted ? "Ichor restarted during this run." : "Could not reach gamma.";
+          if (!last.textContent.includes(reason + " Trying again at ") ||
+              !last.textContent.includes(interrupted ? "12:12" : "12:14") || last.textContent.includes("Failed"))
+            return "Wrong retry deadline";
         } else if (last.textContent.includes("Trying again")) return "Stale deadline";
         if (state === "failed" && !last.textContent.includes("Failed: Could not reach gamma.")) return "Final reason missing";
         if (state === "success" && (!last.textContent.includes("Cleared two finished threads.") || last.textContent.includes("Failed")))
@@ -1032,7 +1043,8 @@ try {
         if (row("cut-0").querySelector("button") || row("cut-1").querySelector("button")) return "Unconfirmed or undone action";
         const partial = row("cut-2");
         const undo = partial.querySelector("button");
-        if (!partial.textContent.includes("interrupted") || undo?.textContent !== "Take back") return "Missing partial Take back";
+        const historyState = state === "queued" || state === "independent" ? "failed" : "interrupted";
+        if (!partial.textContent.includes(historyState) || undo?.textContent !== "Take back") return "Missing partial Take back";
         undo.click();
         return "ok";
       })()`)

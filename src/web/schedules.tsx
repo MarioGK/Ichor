@@ -309,7 +309,7 @@ function ScheduleCard({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
 
-  const { running, failed, workspaceWait, retryAt, lastAt, summary } = status
+  const { running, failed, workspaceWait, retryAt, retryReason, lastAt, summary } = status
 
   const placeEntries = useMemo(() => {
     const out: { pid: string; name: string; waits?: { since: number; why: string }; skipped?: { at: number; why: string } }[] = []
@@ -401,7 +401,7 @@ function ScheduleCard({
         </p>
         <p className="sched-run-line" data-failed={failed || undefined}>
           {retryAt !== undefined ? (
-            <span role="status">{interruptedReason} Trying again at {retryTime(retryAt, schedule.tz)}.</span>
+            <span role="status">{meta.id === "threads" ? threadText(retryReason) : retryReason} Trying again at {retryTime(retryAt, schedule.tz)}.</span>
           ) : lastAt ? (
             <><b>Last:</b> {formatRun(lastAt, schedule.tz)}{lastSaid ? ` — ${lastSaid}` : ""}</>
           ) : (
