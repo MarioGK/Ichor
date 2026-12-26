@@ -1,0 +1,32 @@
+/** Orders of the page: server. */
+import type { Orders } from "../orders.ts"
+import * as agents from "../agents.ts"
+import { forgetMachine } from "../elastic.ts"
+import { ownName } from "../own.ts"
+import { get, remove, save } from "../store.ts"
+import { no, match, id, flag, opt, SERVER, SSH } from "../asked.ts"
+
+export const orders = {
+  server(x) {
+    const name = match(x.id, SERVER, "A server needs a short name: small letters, digits and -.")
+    const old = get("server", name)
+    if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
+    if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
+    const ssh = x.ssh === undefined ? (old ? old.ssh : name) : x.ssh === null || x.ssh === "" ? null : match(x.ssh, SSH, "That is no SSH name.")
+    const on = opt(x.on, flag) ?? old?.on ?? true
+    save("server", old ? { ...old, ssh, on } : { id: name, ssh, on })
+  },
+  "server.gone"(x) {
+    const name = id(x.id)
+    const old = get("server", name)
+    if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
+    // Without its document nobody would end the machine, and it would go on costing money.
+    if (old?.rented) {
+      forgetMachine(name)
+      agents.revoke(name)
+      return
+    }
+    agents.revoke(name)
+    remove("server", name)
+  },
+} satisfies Orders

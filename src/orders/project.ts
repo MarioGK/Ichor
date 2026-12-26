@@ -1,0 +1,43 @@
+/** Orders about a workspace. */
+import type { Orders } from "../orders.ts"
+import { godModelChanged } from "../god.ts"
+import { goodAddress } from "../going.ts"
+import { BALANCED } from "../model-sets.ts"
+import { archiveProject } from "../quests.ts"
+import { hide } from "../secret.ts"
+import { save, newId } from "../store.ts"
+import type { Project } from "../types.ts"
+import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace } from "../asked.ts"
+
+export function setProject(x: Record<string, unknown>) {
+  const old = x.id === undefined ? undefined : workspace(x.id)
+  const change: Partial<Project> = {}
+  if (x.url !== undefined) change.url = match(x.url, /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/, "Give the address of a Git repository.")
+  if (x.name !== undefined) change.name = line(x.name, 80)
+  if (x.branch !== undefined) change.branch = match(x.branch, /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/, "That is no branch name.")
+  if (x.rule !== undefined) change.rule = one(x.rule, ["any", "only", "but"])
+  if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
+  if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
+  if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
+  // Only the named ones change, so that two people who each change another one keep both.
+  if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
+  if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
+  if (x.care !== undefined) change.care = flag(x.care)
+  if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
+  const archived = opt(x.archived, flag)
+  const chosen = opt(x.models, v => tiers(v, model))
+  if (old) {
+    const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    if (archived === true) { archiveProject(next); return next }
+    const saved = save("project", next)
+    godModelChanged(saved, old.models.god, saved.models.god)
+    return saved
+  }
+  const url = change.url ?? no("Give the address of a Git repository.")
+  const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
+  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
+}
+
+export const orders = {
+  project(x) { setProject(x) },
+} satisfies Orders
