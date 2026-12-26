@@ -8,6 +8,7 @@ import type { Leader, Project, Quest } from "../../types.ts"
 import type { ScopeCounts } from "../counts.ts"
 import type { CityStage } from "../game/sigil/city.ts"
 import type { AtlasModel } from "./model.ts"
+import { textWidth } from "./text-width.ts"
 
 export type CityTone = "you" | "run" | "calm"
 
@@ -53,13 +54,27 @@ export type Box = { x: number; y: number; w: number; h: number }
 
 export type NumberPart = { kind: "needs" | "running" | "waiting" | "eta"; text: string }
 
-export type CityLayout = {
-  id: string
-  box: Box
-  art: Box
-  nameLines: string[]
-  numbers: NumberPart[][]
+type CardMetrics = {
   font: number
+  lineH: number
+  rowGap: number
+  partGap: number
+  iconGap: number
+  iconSize: number
+}
+
+type CardLayout = CardMetrics & {
+  box: Box
+  // Both rectangles are relative to the outer corner of the card.
+  art: Box
+  body: Box
+  border: number
+  numbers: NumberPart[][]
+}
+
+export type CityLayout = CardLayout & {
+  id: string
+  nameLines: string[]
 }
 
 export type RoadLayout = {
@@ -74,7 +89,7 @@ export type WorldLayout = {
   size: "tight" | "normal"
   whole: boolean
   fit: { x: number; y: number; z: number }
-  citadel: { box: Box; art: Box; numbers: NumberPart[][]; font: number }
+  citadel: CardLayout & { captionLines: string[] }
   cities: CityLayout[]
   roads: RoadLayout[]
 }
@@ -520,23 +535,11 @@ export function placeWords(place: { needs: number; running: number; waiting: num
 // Pure layout engine (cards, wrapping, fit, gutter roads)
 // ============================================================================
 
-function charEm(ch: string): number {
-  if (ch === " ") return 0.34
-  if (ch === "W" || ch === "M") return 0.95
-  if (ch === "w" || ch === "m") return 0.86
-  if (ch >= "A" && ch <= "Z") return 0.75
-  if (ch === "i" || ch === "l" || ch === "I" || ch === "!" || ch === "." || ch === "," || ch === ":" || ch === ";" || ch === "|") return 0.38
-  if (ch === "t" || ch === "f" || ch === "r" || ch === "j" || ch === "-") return 0.48
-  const code = ch.charCodeAt(0)
-  if (code > 0x2e7f) return 1.0
-  if (code > 127) return 0.68
-  return 0.62
-}
-
-function textWidth(text: string, font: number): number {
-  let em = 0
-  for (let i = 0; i < text.length; i++) em += charEm(text[i]!)
-  return em * font
+export function citadelCaption(delivered: number, stuck: number): { text: string; damaged: boolean } {
+  const s = Math.max(0, stuck)
+  const d = Math.max(0, delivered)
+  if (s > 0) return { text: `${s} stuck`, damaged: true }
+  return { text: `${d} delivered`, damaged: false }
 }
 
 function wrapName(name: string, maxW: number, font: number): { lines: string[]; brokeWord: boolean } {
@@ -620,35 +623,23 @@ function buildNumberParts(
   return parts
 }
 
-function wrapNumbers(
-  parts: readonly NumberPart[],
-  maxW: number,
-  font: number,
-  size: "tight" | "normal",
-): NumberPart[][] {
-  if (!parts.length) return []
-  const iconW = size === "tight" ? 14 : 0 // 11 px icon + 3 px gap
-  const gap = size === "tight" ? 4 : 10
-  const lines: NumberPart[][] = []
-  let line: NumberPart[] = []
-  let lineW = 0
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i]!
-    const pw = iconW + textWidth(p.text, font)
-    if (!line.length) {
-      line.push(p)
-      lineW = pw
-    } else if (lineW + gap + pw <= maxW) {
-      line.push(p)
-      lineW += gap + pw
-    } else {
-      lines.push(line)
-      line = [p]
-      lineW = pw
+type MeasuredPart = { part: NumberPart; width: number }
+
+function wrapNumbers(parts: MeasuredPart[], maxW: number, gap: number): NumberPart[][] {
+  const rows: NumberPart[][] = []
+  let row: NumberPart[] = []
+  let used = 0
+  for (const { part, width } of parts) {
+    if (row.length && used + gap + width > maxW) {
+      rows.push(row)
+      row = []
+      used = 0
     }
+    used += (row.length ? gap : 0) + width
+    row.push(part)
   }
-  if (line.length) lines.push(line)
-  return lines
+  if (row.length) rows.push(row)
+  return rows
 }
 
 function fmtCoord(n: number): string {
@@ -656,25 +647,24 @@ function fmtCoord(n: number): string {
   return Number.isInteger(r) ? String(r) : String(r)
 }
 
-type TightMode = "art-top" | "art-bottom"
-
-type MeasuredCity = {
-  city: City
-  col: -1 | 0 | 1
-  row: number
-  minH: number
-  nameLines: string[]
+type Placement = {
+  lines: string[]
   numbers: NumberPart[][]
-  parts: NumberPart[]
   brokeWord: boolean
-  tightMode: TightMode
-  sideArtW: number
-  sideArtH: number
+  width: number
+  textH: number
+  height: number
+}
+
+type MeasuredCard = {
+  border: number
+  side?: Placement
+  stacked: Placement
 }
 
 type PlanAttempt = {
-  size: "tight" | "normal"
-  font: number
+  size: WorldLayout["size"]
+  metrics: CardMetrics
   zTarget: number
   gapX: number
   gapY: number
@@ -682,25 +672,19 @@ type PlanAttempt = {
   padY: number
   inX: number
   inY: number
-  vGap: number
-  hGap: number
-  lineH: number
-  minCardH: number
+  artGap: number
+  artW: number
+  artH: number
   colW: number
   worldW: number
   maxAbsRow: number
   rowCount: number
   minRowH: number[]
   minTotalH: number
-  zFit: number
   fitsWhole: boolean
   brokeWords: number
-  measuredCities: MeasuredCity[]
-  citadelParts: NumberPart[]
-  citadelNumbers: NumberPart[][]
-  citadelMinH: number
-  citadelArtW: number
-  citadelArtH: number
+  measuredCities: { city: City; col: -1 | 0 | 1; row: number; card: MeasuredCard }[]
+  citadel: MeasuredCard
 }
 
 function measureAttempt(
@@ -708,157 +692,108 @@ function measureAttempt(
   stageW: number,
   availH: number,
   maxAbsRow: number,
-  size: "tight" | "normal",
+  size: WorldLayout["size"],
   font: number,
   zTarget: number,
+  compact = false,
 ): PlanAttempt {
-  const rowCount = maxAbsRow * 2 + 1
-  const gapX = size === "normal" ? 12 : 8
-  const gapY = size === "normal" ? 12 : 8
-  const padX = size === "normal" ? 12 : 4
-  const padY = size === "normal" ? 12 : 4
-  const inX = size === "normal" ? 8 : 3
-  const inY = size === "normal" ? 6 : 3
-  const vGap = size === "normal" ? 4 : 2
-  const hGap = size === "normal" ? 8 : 4
-  const lineH = size === "normal" ? Math.ceil(font * 1.25) : Math.ceil(font * 1.125)
-  const minCardH = size === "tight" && zTarget < 1 ? Math.max(44, Math.ceil(font * 3)) : 44
-
-  const worldTargetW = Math.floor(stageW / zTarget)
-  const colW = Math.max(44, Math.floor((worldTargetW - 2 * padX - 2 * gapX) / 3))
+  const normal = size === "normal"
+  const gapX = compact ? 3 : normal ? 12 : 8
+  const gapY = gapX
+  const padX = compact ? 2 : normal ? 12 : 4
+  const padY = padX
+  const inX = compact ? 1 : normal ? 8 : 3
+  const inY = compact ? 1 : normal ? 6 : 3
+  const artGap = compact ? 1 : normal ? 8 : 4
+  const metrics = {
+    font,
+    lineH: compact ? font : Math.ceil(font * (normal ? 1.25 : 1.125)),
+    rowGap: compact ? 1 : normal ? 4 : 2,
+    partGap: compact ? 2 : normal ? 10 : 7,
+    iconGap: compact ? 1 : 3,
+    iconSize: 12,
+  }
+  const { lineH, rowGap, partGap, iconGap, iconSize } = metrics
+  const minCard = Math.ceil(44 / zTarget)
+  // Keep even an indivisible time with its glyph. If it needs more than a
+  // column, this attempt cannot open whole, but remains safe for panning.
+  let colW = Math.max(minCard, Math.floor((stageW / zTarget - 2 * padX - 2 * gapX) / 3))
+  function prepare(place: City | CitadelPlace) {
+    const border = place.tone === "you" ? 2 : 1
+    const heading = "name" in place ? place.name : citadelCaption(place.delivered, place.stuck).text
+    let widest = 0
+    const parts = buildNumberParts(place, size).map(part => {
+      const width = iconSize + iconGap + textWidth(part.text, font)
+      widest = Math.max(widest, width)
+      return { part, width }
+    })
+    colW = Math.max(colW, Math.ceil(widest) + 2 * (inX + border))
+    return { heading, border, parts, widest }
+  }
+  const center = prepare(world.citadel)
+  const cities = world.cities.map(prepare)
   const worldW = 2 * padX + 3 * colW + 2 * gapX
-  const innerW = Math.max(24, colW - 2 * inX)
-
-  const minRowH = new Array<number>(rowCount).fill(minCardH)
-  const measuredCities: MeasuredCity[] = []
+  const artW = normal ? Math.min(56, Math.max(36, Math.round(colW * 0.22))) : 24
+  const artH = Math.round(artW * 0.75)
+  const rowCount = maxAbsRow * 2 + 1
+  const minRowH = new Array<number>(rowCount).fill(minCard)
   let brokeWords = 0
 
-  const tightArtH = 18
-  const tightArtW = 24
-  const normalArtW = Math.min(56, Math.max(36, Math.round(colW * 0.22)))
-  const normalArtH = Math.min(72, Math.round(normalArtW * 0.75))
-
-  for (let i = 0; i < world.cities.length; i++) {
-    const city = world.cities[i]!
-    const pos = slotAt(city.slot)
-    const parts = buildNumberParts(city, size)
-
-    if (size === "tight") {
-      // Compare Placement 1 (art beside name, numbers full-width below) vs Placement 2 (name full-width, art beside numbers).
-      const nameW1 = Math.max(24, innerW - tightArtW - hGap)
-      const w1 = wrapName(city.name, nameW1, font)
-      const n1 = wrapNumbers(parts, innerW, font, "tight")
-      const topH1 = Math.max(tightArtH, w1.lines.length * lineH)
-      const h1 = Math.max(minCardH, inY * 2 + topH1 + (n1.length ? vGap + n1.length * lineH : 0))
-
-      const w2 = wrapName(city.name, innerW, font)
-      const numW2 = Math.max(24, innerW - tightArtW - hGap)
-      const n2 = wrapNumbers(parts, numW2, font, "tight")
-      const botH2 = Math.max(tightArtH, n2.length * lineH)
-      const h2 = Math.max(minCardH, inY * 2 + w2.lines.length * lineH + vGap + botH2)
-
-      // Prefer avoiding mid-word breaks; otherwise pick the shorter card.
-      const use2 = (w1.brokeWord && !w2.brokeWord) || (w1.brokeWord === w2.brokeWord && h2 < h1)
-      const chosenW = use2 ? w2 : w1
-      const chosenN = use2 ? n2 : n1
-      const minH = use2 ? h2 : h1
-      if (chosenW.brokeWord) brokeWords++
-
-      const rIdx = pos.row + maxAbsRow
-      if (minH > minRowH[rIdx]!) minRowH[rIdx] = minH
-      measuredCities.push({
-        city,
-        col: pos.col,
-        row: pos.row,
-        minH,
-        nameLines: chosenW.lines,
-        numbers: chosenN,
-        parts,
-        brokeWord: chosenW.brokeWord,
-        tightMode: use2 ? "art-bottom" : "art-top",
-        sideArtW: tightArtW,
-        sideArtH: tightArtH,
-      })
-    } else {
-      const textW = Math.max(60, innerW - normalArtW - hGap)
-      const wrapped = wrapName(city.name, textW, font)
-      const nums = wrapNumbers(parts, textW, font, "normal")
-      const textH = wrapped.lines.length * lineH + (nums.length ? vGap + nums.length * lineH : 0)
-      const minH = Math.max(minCardH, inY * 2 + Math.max(normalArtH, textH))
-      if (wrapped.brokeWord) brokeWords++
-
-      const rIdx = pos.row + maxAbsRow
-      if (minH > minRowH[rIdx]!) minRowH[rIdx] = minH
-      measuredCities.push({
-        city,
-        col: pos.col,
-        row: pos.row,
-        minH,
-        nameLines: wrapped.lines,
-        numbers: nums,
-        parts,
-        brokeWord: wrapped.brokeWord,
-        tightMode: "art-top",
-        sideArtW: normalArtW,
-        sideArtH: normalArtH,
-      })
+  function measure({ heading, parts, border, widest }: ReturnType<typeof prepare>, row: number): MeasuredCard {
+    const inner = colW - 2 * (border + inX)
+    const sideW = inner - artW - artGap
+    function placement(width: number, stacked: boolean): Placement {
+      const { lines, brokeWord } = wrapName(heading, width, font)
+      const numbers = wrapNumbers(parts, width, partGap)
+      const textH = (lines.length + numbers.length) * lineH + numbers.length * rowGap
+      const height = 2 * (border + inY) + (stacked ? artH + artGap + textH : Math.max(artH, textH))
+      return { lines, numbers, brokeWord, width, textH, height }
     }
+    const stacked = placement(inner, true)
+    const side = sideW >= Math.max(2 * font, widest) ? placement(sideW, false) : undefined
+    const best = side && side.height < stacked.height ? side : stacked
+    const index = row + maxAbsRow
+    minRowH[index] = Math.max(minRowH[index]!, best.height)
+    if (best.brokeWord) brokeWords++
+    return { border, side, stacked }
   }
 
-  // Citadel at (col: 0, row: 0)
-  const citadelParts = buildNumberParts(world.citadel, size)
-  const cArtW = size === "normal" ? normalArtW : tightArtW
-  const cArtH = size === "normal" ? normalArtH : tightArtH
-  const cNumW = Math.max(24, innerW - cArtW - hGap)
-  const citadelNumbers = wrapNumbers(citadelParts, cNumW, font, size)
-  const citadelMinH = Math.max(minCardH, inY * 2 + Math.max(cArtH, citadelNumbers.length * lineH))
-  if (citadelMinH > minRowH[maxAbsRow]!) minRowH[maxAbsRow] = citadelMinH
-
-  let sumRowH = 0
-  for (let i = 0; i < rowCount; i++) sumRowH += minRowH[i]!
-  const minTotalH = padY * 2 + sumRowH + (rowCount - 1) * gapY
-
-  const zFit = Math.min(stageW / worldW, availH / minTotalH, 1)
-  const fitsWhole = availH > 0 && stageW > 0 && font * zFit >= 12 - 1e-9
-
+  const citadel = measure(center, 0)
+  const measuredCities = world.cities.map((city, i) => {
+    const { col, row } = slotAt(city.slot)
+    return { city, col, row, card: measure(cities[i]!, row) }
+  })
+  const minTotalH = padY * 2 + minRowH.reduce((sum, h) => sum + h, 0) + (rowCount - 1) * gapY
+  const fitsWhole = worldW * zTarget <= stageW && minTotalH * zTarget <= availH
   return {
-    size,
-    font,
-    zTarget,
-    gapX,
-    gapY,
-    padX,
-    padY,
-    inX,
-    inY,
-    vGap,
-    hGap,
-    lineH,
-    minCardH,
-    colW,
-    worldW,
-    maxAbsRow,
-    rowCount,
-    minRowH,
-    minTotalH,
-    zFit,
-    fitsWhole,
-    brokeWords,
-    measuredCities,
-    citadelParts,
-    citadelNumbers,
-    citadelMinH,
-    citadelArtW: cArtW,
-    citadelArtH: cArtH,
+    size, metrics, zTarget, gapX, gapY, padX, padY, inX, inY, artGap, artW, artH,
+    colW, worldW, maxAbsRow, rowCount, minRowH, minTotalH, fitsWhole, brokeWords, measuredCities, citadel,
   }
 }
 
+function placeCard(plan: PlanAttempt, card: MeasuredCard, box: Box) {
+  const { border, stacked, side } = card
+  const inset = border + plan.inY
+  // A taller neighbour can make room for full-width text and a larger picture.
+  const chosen = side && stacked.height > box.h ? side : stacked
+  const above = chosen === stacked
+  const { lines, numbers, width, textH } = chosen
+  const room = box.h - 2 * inset - textH - plan.artGap
+  const w = above ? Math.min(96, width, Math.floor(room * 4 / 3)) : plan.artW
+  const h = above ? Math.round(w * 0.75) : plan.artH
+  const y = Math.floor((box.h - h - (above ? plan.artGap + textH : 0)) / 2)
+  const art = { x: above ? Math.floor((box.w - w) / 2) : border + plan.inX, y, w, h }
+  const body = {
+    x: above ? border + plan.inX : art.x + w + plan.artGap,
+    y: above ? art.y + h + plan.artGap : Math.floor((box.h - textH) / 2),
+    w: width,
+    h: textH,
+  }
+  return { lines, layout: { ...plan.metrics, box, border, art, body, numbers } }
+}
+
 function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean): WorldLayout {
-  const {
-    size, font, zTarget, gapX, gapY, padX, padY, inX, inY, vGap, lineH,
-    colW, worldW, maxAbsRow, rowCount, minRowH,
-  } = plan
-  const innerW = Math.max(24, colW - 2 * inX)
+  const { size, zTarget, gapX, gapY, padX, padY, colW, worldW, maxAbsRow, rowCount, minRowH } = plan
 
   // Grow rows to share out remaining vertical room when whole, without exceeding availH / zTarget.
   const rowH = minRowH.slice()
@@ -905,94 +840,15 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
   // Column X offsets for col = -1, 0, +1.
   const colX = (col: -1 | 0 | 1): number => padX + (col + 1) * (colW + gapX)
 
-  // Finalize citadel box and art.
-  const citRowIdx = maxAbsRow
-  const citH = rowH[citRowIdx]!
-  const citBox: Box = { x: colX(0), y: rowY[citRowIdx]!, w: colW, h: citH }
-  const citFullNums = wrapNumbers(plan.citadelParts, innerW, font, size)
-  const citFullNumsH = citFullNums.length * lineH
-  const citAvailTopArtH = citH - inY * 2 - (citFullNumsH > 0 ? vGap + citFullNumsH : 0)
-  let citArt: Box
-  let citNumbers: NumberPart[][]
-  if (citAvailTopArtH >= (size === "normal" ? 32 : 20)) {
-    const maxArtH = Math.min(72, Math.floor(citAvailTopArtH))
-    const artW = Math.min(96, Math.min(innerW, Math.round(maxArtH * 4 / 3)))
-    const artH = Math.max(18, Math.min(maxArtH, Math.round(artW * 3 / 4)))
-    const artY = citFullNumsH > 0 ? inY : Math.round((citH - artH) / 2)
-    citArt = { x: Math.floor((colW - artW) / 2), y: Math.max(0, artY), w: artW, h: artH }
-    citNumbers = citFullNums
-  } else {
-    const artH = Math.max(18, Math.min(72, Math.min(citH - inY * 2, plan.citadelArtH)))
-    const artW = Math.min(96, plan.citadelArtW)
-    citArt = { x: inX, y: Math.max(0, Math.round((citH - artH) / 2)), w: artW, h: artH }
-    citNumbers = plan.citadelNumbers
-  }
-
-  // Finalize each city box, art, nameLines, and numbers.
-  const cityLayouts: CityLayout[] = []
-  const cityBoxById = new Map<string, { box: Box; col: -1 | 0 | 1; row: number; tone: CityTone }>()
-
-  for (let i = 0; i < plan.measuredCities.length; i++) {
-    const mc = plan.measuredCities[i]!
-    const rIdx = mc.row + maxAbsRow
-    const h = rowH[rIdx]!
-    const box: Box = { x: colX(mc.col), y: rowY[rIdx]!, w: colW, h }
-    cityBoxById.set(mc.city.id, { box, col: mc.col, row: mc.row, tone: mc.city.tone })
-
-    // Check if there is enough vertical room to place the building cleanly above the text.
-    const fullName = wrapName(mc.city.name, innerW, font)
-    const fullNums = wrapNumbers(mc.parts, innerW, font, size)
-    const fullTextH = fullName.lines.length * lineH + (fullNums.length ? vGap + fullNums.length * lineH : 0)
-    const availTopArtH = h - inY * 2 - vGap - fullTextH
-    const topThreshold = size === "normal" ? 36 : 24
-
-    let art: Box
-    let nameLines: string[]
-    let numbers: NumberPart[][]
-
-    if (availTopArtH >= topThreshold) {
-      const maxArtH = Math.min(72, Math.floor(availTopArtH))
-      const artW = Math.min(96, Math.min(innerW, Math.round(maxArtH * 4 / 3)))
-      const artH = Math.max(18, Math.min(maxArtH, Math.round(artW * 3 / 4)))
-      art = { x: Math.floor((colW - artW) / 2), y: inY, w: artW, h: artH }
-      nameLines = fullName.lines
-      numbers = fullNums
-    } else if (size === "normal") {
-      const maxSideH = Math.min(72, Math.max(18, h - inY * 2))
-      const artW = Math.min(96, mc.sideArtW)
-      const artH = Math.max(18, Math.min(maxSideH, Math.round(artW * 3 / 4)))
-      art = { x: inX, y: Math.max(0, Math.round((h - artH) / 2)), w: artW, h: artH }
-      nameLines = mc.nameLines
-      numbers = mc.numbers
-    } else if (mc.tightMode === "art-top") {
-      const topAreaH = Math.max(mc.sideArtH, mc.nameLines.length * lineH)
-      const artW = mc.sideArtW
-      const artH = Math.max(18, Math.min(72, Math.min(h - inY * 2, mc.sideArtH)))
-      const artY = inY + Math.max(0, Math.floor((topAreaH - artH) / 2))
-      art = { x: inX, y: Math.min(h - artH, Math.max(0, artY)), w: artW, h: artH }
-      nameLines = mc.nameLines
-      numbers = mc.numbers
-    } else {
-      const nameH = mc.nameLines.length * lineH
-      const botStart = inY + nameH + vGap
-      const botAreaH = Math.max(mc.sideArtH, h - botStart - inY)
-      const artW = mc.sideArtW
-      const artH = Math.max(18, Math.min(72, Math.min(h - botStart, mc.sideArtH)))
-      const artY = botStart + Math.max(0, Math.floor((botAreaH - artH) / 2))
-      art = { x: inX, y: Math.min(h - artH, Math.max(0, artY)), w: artW, h: artH }
-      nameLines = mc.nameLines
-      numbers = mc.numbers
-    }
-
-    cityLayouts.push({
-      id: mc.city.id,
-      box,
-      art,
-      nameLines,
-      numbers,
-      font,
-    })
-  }
+  const boxAt = (col: -1 | 0 | 1, row: number): Box => ({
+    x: colX(col), y: rowY[row + maxAbsRow]!, w: colW, h: rowH[row + maxAbsRow]!,
+  })
+  const citBox = boxAt(0, 0)
+  const center = placeCard(plan, plan.citadel, citBox)
+  const cityLayouts = plan.measuredCities.map(({ city, col, row, card }) => {
+    const { layout, lines } = placeCard(plan, card, boxAt(col, row))
+    return { ...layout, id: city.id, nameLines: lines }
+  })
 
   // Build straight gutter-only roads from citadel to each city; roads share trunks and never cross or touch other cards.
   const cx = citBox.x + citBox.w / 2
@@ -1004,35 +860,35 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
   const roads: RoadLayout[] = []
   for (let i = 0; i < plan.measuredCities.length; i++) {
     const mc = plan.measuredCities[i]!
-    const info = cityBoxById.get(mc.city.id)!
-    const b = info.box
+    const b = cityLayouts[i]!.box
     const midY = b.y + b.h / 2
     let d: string
 
-    if (info.col === -1) {
+    if (mc.col === -1) {
       d = `M ${fmtCoord(cx)} ${fmtCoord(cyBottom)} L ${fmtCoord(cx)} ${fmtCoord(yTrunk)} L ${fmtCoord(xLeft)} ${fmtCoord(yTrunk)} L ${fmtCoord(xLeft)} ${fmtCoord(midY)} L ${fmtCoord(b.x + b.w)} ${fmtCoord(midY)}`
-    } else if (info.col === 1) {
+    } else if (mc.col === 1) {
       d = `M ${fmtCoord(cx)} ${fmtCoord(cyBottom)} L ${fmtCoord(cx)} ${fmtCoord(yTrunk)} L ${fmtCoord(xRight)} ${fmtCoord(yTrunk)} L ${fmtCoord(xRight)} ${fmtCoord(midY)} L ${fmtCoord(b.x)} ${fmtCoord(midY)}`
-    } else if (info.row === 1) {
+    } else if (mc.row === 1) {
       d = `M ${fmtCoord(cx)} ${fmtCoord(cyBottom)} L ${fmtCoord(cx)} ${fmtCoord(yTrunk)} L ${fmtCoord(cx)} ${fmtCoord(b.y)}`
     } else {
       d = `M ${fmtCoord(cx)} ${fmtCoord(cyBottom)} L ${fmtCoord(cx)} ${fmtCoord(yTrunk)} L ${fmtCoord(xRight)} ${fmtCoord(yTrunk)} L ${fmtCoord(xRight)} ${fmtCoord(midY)} L ${fmtCoord(b.x + b.w)} ${fmtCoord(midY)}`
     }
 
-    roads.push({ id: mc.city.id, d, tone: info.tone })
+    roads.push({ id: mc.city.id, d, tone: mc.city.tone })
   }
 
   // Compute initial camera transform `fit`.
   let fit: { x: number; y: number; z: number }
   if (whole) {
-    const z = Math.min(stageW / worldW, availH / worldH, 1)
+    // Use the same scale that set the minimum card size and the row budget.
+    const z = zTarget
     fit = {
       x: Math.round(((stageW - worldW * z) / 2) * 100) / 100,
       y: Math.round(((availH - worldH * z) / 2) * 100) / 100,
       z,
     }
   } else {
-    const z = Math.min(1, 12 / font)
+    const z = 1
     const citCx = citBox.x + citBox.w / 2
     const citCy = citBox.y + citBox.h / 2
     fit = {
@@ -1048,12 +904,7 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
     size,
     whole,
     fit,
-    citadel: {
-      box: citBox,
-      art: citArt,
-      numbers: citNumbers,
-      font,
-    },
+    citadel: { ...center.layout, captionLines: center.lines },
     cities: cityLayouts,
     roads,
   }
@@ -1073,44 +924,27 @@ export function worldLayout(world: WorldModel, stage: { width: number; height: n
   }
 
   if (canFitStage) {
-    // 1. Wide stages: prefer "normal" at zoom 1 with the largest clean font (16 down to 12).
-    if (stageW >= 560) {
-      let fallbackNormal: PlanAttempt | undefined
+    for (const size of ["normal", "tight"] as const) {
+      if (size === "normal" && stageW < 560) continue
+      let fallback: PlanAttempt | undefined
       for (const font of [16, 15, 14, 13, 12]) {
-        const attempt = measureAttempt(world, stageW, availH, maxAbsRow, "normal", font, 1)
-        if (attempt.minTotalH <= availH && attempt.worldW <= stageW) {
-          if (attempt.brokeWords === 0) return finalizePlan(attempt, stageW, availH, true)
-          if (!fallbackNormal) fallbackNormal = attempt
-        }
+        const attempt = measureAttempt(world, stageW, availH, maxAbsRow, size, font, 1)
+        if (!attempt.fitsWhole) continue
+        if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true)
+        fallback ??= attempt
       }
-      if (fallbackNormal) return finalizePlan(fallbackNormal, stageW, availH, true)
+      if (fallback) return finalizePlan(fallback, stageW, availH, true)
     }
 
-    // 2. Try "tight" at zoom 1 with the largest font (16 down to 12) that fits without breaking words if possible.
-    let fallbackTight1: PlanAttempt | undefined
-    for (const font of [16, 15, 14, 13, 12]) {
-      const attempt = measureAttempt(world, stageW, availH, maxAbsRow, "tight", font, 1)
-      if (attempt.minTotalH <= availH && attempt.worldW <= stageW) {
-        if (attempt.brokeWords === 0) return finalizePlan(attempt, stageW, availH, true)
-        if (!fallbackTight1) fallbackTight1 = attempt
-      }
+    // Spend less space on gaps before shrinking the map. Scale up the
+    // minimum card and type together so both survive the final transform.
+    for (const font of [12, 13, 14, 15, 16, 18]) {
+      const attempt = measureAttempt(world, stageW, availH, maxAbsRow, "tight", font, 12 / font, true)
+      if (attempt.fitsWhole) return finalizePlan(attempt, stageW, availH, true)
     }
-    if (fallbackTight1) return finalizePlan(fallbackTight1, stageW, availH, true)
-
-    // 3. Zoomed-out "tight" where screen font remains >= 12 px (font * zFit >= 12).
-    let fallbackZoomed: PlanAttempt | undefined
-    for (const font of [13, 14, 15, 16]) {
-      const zTarget = 12 / font
-      const attempt = measureAttempt(world, stageW, availH, maxAbsRow, "tight", font, zTarget)
-      if (attempt.fitsWhole) {
-        if (attempt.brokeWords === 0) return finalizePlan(attempt, stageW, availH, true)
-        if (!fallbackZoomed) fallbackZoomed = attempt
-      }
-    }
-    if (fallbackZoomed) return finalizePlan(fallbackZoomed, stageW, availH, true)
   }
 
-  // 4. Cannot fit whole with >= 12 px text: lay out at readable 12 px and center on the citadel.
+  // Cannot fit whole with >= 12 px text: lay out at readable 12 px and center on the citadel.
   const fallbackSize: "tight" | "normal" = stageW >= 560 ? "normal" : "tight"
   const unzoomed = measureAttempt(world, stageW, availH, maxAbsRow, fallbackSize, 12, 1)
   return finalizePlan(unzoomed, stageW, availH, false)

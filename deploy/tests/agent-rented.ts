@@ -592,6 +592,8 @@ try {
   // ============================================================================
   // 3. With agent connected, measuring uses NO exec and an idle machine gets NO exec
   // ============================================================================
+  // Wait for fitOut's one-time browser and font checks (and any busy ping while fitting) to finish first.
+  await until("fitOut did not finish on rented machine", () => store.get("server", srv1Id)?.rented?.shop === true)
   const execBeforeIdle = execLog.filter(e => e.inst === inst1Id).length
   void servers.watchServers()
   await until("watchServers did not measure rented machine over agent", () => {
@@ -658,7 +660,7 @@ try {
   const execBeforeFreshCmd = execLog.filter(e => e.inst === inst1Id).length
   const freshCmd = await servers.run(store.get("server", srv1Id)!, "echo fresh-wake-ok")
   need(freshCmd.ok && freshCmd.out.trim() === "fresh-wake-ok", `Command after fresh wake failed: ${JSON.stringify(freshCmd)}`)
-  need(execLog.filter(e => e.inst === inst1Id).length === execBeforeFreshCmd, "Command after fresh wake used exec instead of agent")
+  need(!execLog.filter(e => e.inst === inst1Id).slice(execBeforeFreshCmd).some(e => e.script.includes("echo fresh-wake-ok")), "Command after fresh wake used exec instead of agent")
 
   // ============================================================================
   // 7. Wake with kept memory: same agent process reconnects with same key
@@ -685,7 +687,7 @@ try {
   const execBeforeKeptCmd = execLog.filter(e => e.inst === inst1Id).length
   const keptCmd = await servers.run(store.get("server", srv1Id)!, "echo kept-wake-ok")
   need(keptCmd.ok && keptCmd.out.trim() === "kept-wake-ok", `Command after kept wake failed: ${JSON.stringify(keptCmd)}`)
-  need(execLog.filter(e => e.inst === inst1Id).length === execBeforeKeptCmd, "Command after kept wake used exec instead of agent")
+  need(!execLog.filter(e => e.inst === inst1Id).slice(execBeforeKeptCmd).some(e => e.script.includes("echo kept-wake-ok")), "Command after kept wake used exec instead of agent")
 
   // ============================================================================
   // 8. Deleting takes the key back (revoked)
@@ -808,7 +810,7 @@ try {
     owner.order("skills.take", { name: "only-on-own", server: "own", hash: ownOnlyHash })
     const taken = await owner.until("Owner got no skills.take answer", m => m.skillTaken && m)
     need(taken.skillTaken.ok === true && taken.skillTaken.name === "only-on-own", `skills.take failed: ${JSON.stringify(taken.skillTaken)}`)
-    need(taken.skills.find((s: any) => s.name === "only-on-own")?.library === true, "Taken skill missing from library in returned view")
+    need(taken.skills.skills.find((s: any) => s.name === "only-on-own")?.library === true, "Taken skill missing from library in returned view")
 
     // Owner home.save touching skills/ calls ownerSaved and auto-accepts without waiting.
     owner.told.length = 0

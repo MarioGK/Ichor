@@ -143,18 +143,20 @@ try {
 
 // --- The moves that wait for their turn still fit today's code ---
 
-for (const f of readdirSync(join(root, "deploy/moves")).filter(f => f.endsWith(".ts") && !["move.ts", "heads.ts", "join.ts", "run.ts"].includes(f))) {
+for (const f of readdirSync(join(root, "deploy/moves")).filter(f => f.endsWith(".ts") && !["move.ts", "heads.ts", "join.ts", "run.ts", "prove.ts"].includes(f))) {
   const name = f.slice(0, -3), { move } = await import(`../moves/${f}`) as { move: Move }
   if (existsSync(join(root, doneFile(name)))) continue
   const old = readFileSync(join(root, move.from), "utf8"), out = apply(ts, move, () => old)
-  // Every line of the old file is in the new ones as often as before; only `export` and imports may differ.
-  const lines = (s: string) => s.split("\n").filter(l => l.trim() && !/^(import|export) .*from "[^"]+"$/.test(l)).map(l => l.replace(/^export /, ""))
+  // Every line of the old file is in the new ones as often as before; only `export`, imports and how far it stands to the right may differ,
+  // and what a move adds to call the pieces together again. What is gone without a new home is a mistake.
+  const lines = (s: string) => s.split("\n").map(l => l.trim().replace(/^export /, "").replaceAll("world.", "").replaceAll("deployDir", "import.meta.dir")).filter(l => l && !/^(import |(type )?\{ ).*from "[^"]+"$/.test(l))
   const count = new Map<string, number>()
   for (const l of lines(old)) count.set(l, (count.get(l) ?? 0) + 1)
-  const heads = new Set(Object.values(move.to).map(t => `/** ${t.what} */`))
-  for (const l of [...out.values()].flatMap(lines)) if (!heads.has(l)) count.set(l, (count.get(l) ?? 0) - 1)
-  const wrong = [...count].filter(([l, n]) => n && !/import\("/.test(l))
-  need(!wrong.length, `${name} is no pure move: ${JSON.stringify(wrong.slice(0, 3))}`)
+  for (const l of [...out].filter(([p]) => !(p in (move.extra ?? {}))).flatMap(([, s]) => lines(s))) count.set(l, (count.get(l) ?? 0) - 1)
+  const lost = [...count].filter(([l, n]) => n > 0 && !/import\("/.test(l) && !/^(const orders: Record<OrderName.*|\})$/.test(l))
+  need(!lost.length, `${name} is no pure move, this is gone: ${JSON.stringify(lost.slice(0, 3))}`)
+  const more = [...count].filter(([l, n]) => n < 0 && !/import\("/.test(l) && !/^(\/\*\* .* \*\/|const orders(_\w+)? = .*|\} satisfies Orders|\}|(get|set) \w+\(.*\},|const world = \{|const import\.meta\.dir = import\.meta\.dir)$/.test(l))
+  need(!more.length, `${name} is no pure move, this is new: ${JSON.stringify(more.slice(0, 3))}`)
   const large = [...out].filter(([, s]) => s.split("\n").length > 600).map(([p]) => p)
   need(!large.length, `${name} leaves files that are still too large: ${large.join(", ")}`)
 }

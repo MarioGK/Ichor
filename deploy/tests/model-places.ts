@@ -877,7 +877,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.eval(`(() => {
       const card = document.querySelector('[data-quest="q-wants"]');
       card.style.overflow = "hidden";
-      window.__hashBefore = location.hash;
+      window.__hashBefore = location.href;
     })()`)
     await cdp.eval(`document.querySelector('[data-quest="q-wants"] .mp-limit-trigger').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Limit selector opened from quest card")
@@ -887,7 +887,7 @@ async function runBrowserChecks(writeShots: boolean) {
       const text = pop.textContent || "";
       const groups = [...pop.querySelectorAll(".mp-group-head")].map(el => (el.textContent || "").trim());
       return {
-        stayed: location.hash === window.__hashBefore && !document.querySelector(".gq-page"),
+        stayed: location.href === window.__hashBefore && !document.querySelector(".gq-page"),
         inBody: pop.parentElement === document.body,
         notClipped: popRect.height >= 200 && popRect.width >= 300,
         allowedTop: Boolean(groups[0]?.includes("Allowed models")),

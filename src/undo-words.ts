@@ -23,7 +23,11 @@ const short = (s: string) => {
 
 /** "quest 15 (title), quest 16 (title) and 2 more"; empty when nothing newer is known. */
 function newerNames(found: UndoFound): string {
-  const names = found.newer.slice(0, NAMES_MAX).map(x => x.n === undefined ? short(x.title) : `quest ${x.n} (${short(x.title)})`)
+  const names = found.newer.slice(0, NAMES_MAX).map(x => {
+    const title = short(x.title)
+    if (x.n !== undefined) return `quest ${x.n} (${title})`
+    return title === "A change made outside of a quest" ? title.toLowerCase() : title
+  })
   const more = (found.more ?? 0) + Math.max(0, found.newer.length - NAMES_MAX)
   if (!names.length) return more ? `${more} more` : ""
   if (more) return `${names.join(", ")} and ${more} more`

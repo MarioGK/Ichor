@@ -672,7 +672,7 @@ async function run(): Promise<number> {
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })()`)
         await page.touchTap(godPt.x, godPt.y)
-        await page.waitFor(`location.hash === "#w/${pid}/chat" && document.querySelector(".chatpane")`, "1-tap chat")
+        await page.waitFor(`/^\\/[a-z0-9-]+\\/chat$/.test(location.pathname) && document.querySelector(".chatpane")`, "1-tap chat")
         await settle(page)
         const inChat = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
 
@@ -687,7 +687,7 @@ async function run(): Promise<number> {
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })()`)
         await page.touchTap(mapPt.x, mapPt.y)
-        await page.waitFor(`location.hash === "#w/${pid}" && document.querySelector(".atlas-stage .atlas-world")`, "back to map")
+        await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "back to map")
         await settle(page)
         const backOnMap = await page.eval<string>(`document.querySelector(".atlas .write textarea")?.value ?? ""`)
 
@@ -705,7 +705,7 @@ async function run(): Promise<number> {
         await page.waitFor(`document.querySelector("main.questpage .qp-back")`, "quest page opened")
         await settle(page)
         await page.eval(`document.querySelector("main.questpage .qp-back").click()`)
-        await page.waitFor(`location.hash === "#w/${pid}" && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
+        await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
 
         const ok = inChat === draft && afterReload === draft && backOnMap === draft
         record(

@@ -51,6 +51,7 @@ if (!process.env.ICHOR_SKILLS_CHILD) {
 
   const realTar = Bun.which("tar") ?? "/usr/bin/tar"
   const realMv = Bun.which("mv") ?? "/usr/bin/mv"
+  const realLn = Bun.which("ln") ?? "/usr/bin/ln"
   const sshBin = join(binDir, "ssh")
   writeFileSync(
     sshBin,
@@ -142,6 +143,29 @@ fi
 exit \\$rc
 WRAP
   chmod +x "$wdir/mv"
+  export HOME="$hdir"
+  export PATH="$wdir:$PATH"
+  bash -c "$cmd"
+  rc=$?
+  rm -rf "$wdir"
+  exit $rc
+fi
+if [ -f "$sroot/$host.kill_ln" ]; then
+  wdir=$(mktemp -d)
+  cat > "$wdir/ln" <<WRAP
+#!/usr/bin/env bash
+if [ -f "$sroot/$host.kill_ln" ]; then
+  n=\\$(cat "$sroot/$host.kill_ln")
+  if [ "\\$n" -le 1 ]; then
+    rm -f "$sroot/$host.kill_ln"
+    kill -9 \\$PPID 2>/dev/null || true
+    exit 137
+  fi
+  echo \\$((n - 1)) > "$sroot/$host.kill_ln"
+fi
+exec ${realLn} "\\$@"
+WRAP
+  chmod +x "$wdir/ln"
   export HOME="$hdir"
   export PATH="$wdir:$PATH"
   bash -c "$cmd"
@@ -728,6 +752,63 @@ try {
   need(skillsMod.accept("cut-skill", cutHash3).ok, "Accept cut-skill v3 failed")
   await skillsMod.bring(store.get("server", "own-b")!)
   need(readFileSync(join(ownBHome, ".agents/skills/cut-skill/SKILL.md"), "utf8").includes("V3 COMPLETE"), "Atomic exchange update to v3 failed.")
+
+  // Scenario 8e: SIGKILL after the folder is moved in, before the links and the list -> the next bring() repairs it.
+  const tornNames = ["torn-first", "torn-second", "torn-edited"]
+  pushCommit(dir => {
+    for (const nm of tornNames) {
+      mkdirSync(join(dir, `skills/${nm}`), { recursive: true })
+      writeFileSync(join(dir, `skills/${nm}/SKILL.md`), makeSkillMd(nm, "Torn install test.", "WHOLE\n"))
+    }
+  }, "Add torn install skills", "the owner")
+  await homeMod.refresh()
+
+  const isThere = (path: string) => {
+    try { lstatSync(path); return true } catch { return false }
+  }
+  const intentFile = join(ownBHome, ".ichor/skills.unfinished")
+  const listed = (nm: string) => JSON.parse(readFileSync(join(ownBHome, ".ichor/skills.json"), "utf8")).skills[nm]
+  // Accepts one skill and cuts its install at the Nth `ln`, so that exactly N-1 links are made.
+  const tearInstall = async (nm: string, atLn: number) => {
+    const hash = skillsMod.text(nm)!.hash
+    need(skillsMod.accept(nm, hash).ok, `Accept ${nm} failed`)
+    writeFileSync(join(serversRoot, "own-b.kill_ln"), String(atLn))
+    let threw = false
+    try { await skillsMod.bring(store.get("server", "own-b")!) } catch { threw = true }
+    need(threw, `Install of ${nm} killed at ln ${atLn} must throw.`)
+    need(existsSync(join(ownBHome, ".agents/skills", nm, "SKILL.md")), `${nm}: the folder must have been moved in before the kill.`)
+    need(isThere(join(ownBHome, ".claude/skills", nm)) === (atLn > 1), `${nm}: unexpected .claude link after the kill.`)
+    need(!isThere(join(ownBHome, ".gemini/config/skills", nm)) && !listed(nm), `${nm}: the kill must come before the list is written.`)
+    return hash
+  }
+
+  for (const [nm, atLn] of [["torn-first", 1], ["torn-second", 2]] as const) {
+    const hash = await tearInstall(nm, atLn)
+    await skillsMod.bring(store.get("server", "own-b")!)
+    need(readFileSync(join(ownBHome, ".agents/skills", nm, "SKILL.md"), "utf8").includes("WHOLE"), `${nm}: folder missing after repair.`)
+    need(
+      isThere(join(ownBHome, ".claude/skills", nm)) && readlinkSync(join(ownBHome, ".claude/skills", nm)) === `../../.agents/skills/${nm}`,
+      `${nm}: .claude link missing after repair.`,
+    )
+    need(
+      isThere(join(ownBHome, ".gemini/config/skills", nm)) && readlinkSync(join(ownBHome, ".gemini/config/skills", nm)) === `../../../.agents/skills/${nm}`,
+      `${nm}: .gemini/config link missing after repair.`,
+    )
+    need(listed(nm)?.hash === hash, `${nm}: not in the list after repair.`)
+    need(!existsSync(intentFile), `${nm}: skills.unfinished must be gone after repair.`)
+  }
+
+  // Edited after the cut: it is somebody's now, so it stays byte for byte, gets no links and is not claimed.
+  await tearInstall("torn-edited", 1)
+  const editedPath = join(ownBHome, ".agents/skills/torn-edited/SKILL.md")
+  const editedText = "EDITED AFTER THE CUT\n"
+  writeFileSync(editedPath, editedText)
+  await skillsMod.bring(store.get("server", "own-b")!)
+  need(existsSync(editedPath) && readFileSync(editedPath, "utf8") === editedText, "An edited unfinished install must stay untouched.")
+  need(!isThere(join(ownBHome, ".claude/skills/torn-edited")), "An edited unfinished install must get no .claude link.")
+  need(!isThere(join(ownBHome, ".gemini/config/skills/torn-edited")), "An edited unfinished install must get no .gemini/config link.")
+  need(!listed("torn-edited"), "An edited unfinished install must not be claimed in the list.")
+  need(!existsSync(intentFile), "skills.unfinished must be gone after an edited install was left alone.")
 
   // Scenario 9: `take()` — secret refused & never logged/stored; too large / non-plain / too many refused; >20 files succeeds!
   const fakeKey = ["sk", "live", "TakeSkillSecretValue12345678"].join("_")

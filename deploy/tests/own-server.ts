@@ -140,7 +140,7 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   const now = 2_000_000
   const baseLive: State = {
     state: "open", seen: true, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "test", hellos: 1,
-    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], schedule: [], settings: [],
+    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], schedule: [], todo: [], settings: [],
   }
   const ownNormal: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.2, usedBytes: 491184128, maxBytes: TWO_GB, fixedBytes: 380000000, short: false }
   const htmlEmpty = renderToStaticMarkup(createElement(Servers, { live: baseLive, tasks: [], own: ownNormal, now }))

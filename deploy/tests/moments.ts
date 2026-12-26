@@ -156,7 +156,7 @@ try {
     same((await played(page)).slice(n).map(p => p.name).join(), "judge,live", "What plays when it goes live")
 
     // --- On the map of all Gods it plays on the city ---
-    await page.eval(`location.hash = ""`)
+    await page.eval(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
     await page.waitFor(`!!document.querySelector('[data-city="Harbor"]')`, { label: "the city" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
     await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live on the city" })

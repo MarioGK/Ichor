@@ -174,6 +174,25 @@ function slotStatus(project: string, kind: Routine["kind"], slot: number): SlotS
 
 const isStatusNote = (c: string) => c.startsWith("God's folder ") || c.startsWith("Note: ")
 
+function runSummary(parts: string[]): string {
+  const limit = 200
+  let text = ""
+  for (const part of parts) {
+    const next = text ? `${text}; ${part}` : part
+    if (next.length > limit) {
+      if (text) return text
+      const start = part.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "")
+      return start.trimEnd() + "…"
+    }
+    text = next
+  }
+  return text
+}
+
+function failedSummary(why?: string): string {
+  return why ? runSummary([`Failed: ${why}`]) : "Failed."
+}
+
 function summarizeCareSlot(kind: "tidy" | "improve", since: number, fallback?: Routine): string {
   const rs = all("routine").filter(r => r.kind === kind && r.at >= since && r.state !== "running")
   const list = rs.length ? rs : fallback ? [fallback] : []
@@ -181,24 +200,23 @@ function summarizeCareSlot(kind: "tidy" | "improve", since: number, fallback?: R
   const done = list.filter(r => r.state === "done" || r.state === "undone")
   const real = done.flatMap(r => (r.changes ?? []).filter(c => !isStatusNote(c)))
   if (real.length > 0) {
-    if (done.length === 1 && real.length === 1) return real[0]!.slice(0, 200)
+    if (done.length === 1 && real.length === 1) return runSummary(real)
     return `${real.length} ${real.length === 1 ? "change" : "changes"}.`
   }
   const allNotes = done.flatMap(r => r.changes ?? [])
-  if (allNotes.length === 1) return allNotes[0]!.slice(0, 200)
+  if (allNotes.length === 1) return runSummary(allNotes)
   if (done.length) {
     if (kind === "improve") return "Nothing new to learn."
     if (done.every(r => r.why)) return "Nothing to do."
     return "Nothing had to change."
   }
   const lastFail = list.sort((a, b) => b.at - a.at)[0]
-  return lastFail?.why ? `Failed: ${lastFail.why}`.slice(0, 200) : "Failed."
+  return failedSummary(lastFail?.why)
 }
 
 function summarizeThreads(r: Routine): string {
-  if (r.state === "failed") return r.why ? `Failed: ${r.why}`.slice(0, 200) : "Failed."
-  if (r.changes?.length) return r.changes.join("; ").slice(0, 200)
-  return r.why || "Nothing to do."
+  if (r.state === "failed") return failedSummary(r.why)
+  return runSummary(r.changes?.length ? r.changes : [r.why || "Nothing to do."])
 }
 
 function advanceSlot(id: ScheduleId, now: number): number | undefined {
