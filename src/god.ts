@@ -13,7 +13,7 @@ import { onlyOf, ownerOnlyMessage } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
-import { allowedFor, godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
+import { allowedFor, godModelLine, LIMIT, limitHit, noServer, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
@@ -1182,7 +1182,7 @@ async function starting(p: Kept) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
+    if (e instanceof Error && LIMIT.test(e.message)) spent(chosen.model, e.message)
     throw e
   }
 }

@@ -10,7 +10,6 @@ import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 import { modelList } from "./catalog.ts"
 import { rulesOf } from "./taught.ts"
-import { ASSESSMENT_GUIDE, formatAssessment } from "./task-assessment.ts"
 import { teachText } from "./teach.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
@@ -182,15 +181,15 @@ export const modelGuide = (p: Project, wish = "") => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
   const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n`
   const rules = teachText(rulesOf(p), modelList().models, partyModels, wish)
-  if (rules) return `${tiers}The owner's rules, the first one that fits wins:
+  if (rules) return `${tiers}The owner's Teach cards:
 ${rules}
-For each task set "rule" to the R number whose kind of work it is, and "model" to its model. Rule not usable now: still name it, leave "model" empty; Ichor takes the next that fits. A model that the person names in this quest wins: set "model", leave "rule" empty. No rule fits: leave both empty. When one is at its limit, Ichor takes the next that fits. Leave "judge" empty for the usual Angel; whoever built something never checks it.${p.routing?.trim() ? " These rules win over the owner's older words." : ""}`
+Leave "model" and "rule" empty for builders. The selected builder stays until its provider reports a limit. Only a quest marked small by the God can use the owner's everyday DeepSeek choice. Leave "judge" empty for the usual Angel. The same model can check in a separate thread.`
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `${tiers}${p.routing?.trim() ? "The owner's text about models decides which to name." : `Leave "model" empty unless the person explicitly names a model in this quest, so Ichor uses the chosen model until its limit.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
+    ? `${tiers}Leave "model" or "judge" (the model of the Angel) empty to use the selected model of that tier until its provider reports a limit.`
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","hard":1,"risk":"low","riskWhy":"","model":"","rule":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","rule":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 const SPLIT_JSON = `{"campaign":"short name","split":[{"n":1,"title":"short","goal":"complete goal with its own 'True when done'","after":[]}],"tavern":[],"helped":[]}`
 const SPLIT_RULE = `When the plan needs more than three tasks or about fifteen files, do not plan it — cut it into 2 to 5 smaller goals instead of the plan: each goal is one topic that is useful and live by itself, at most two or three tasks and about ten files; first what the person can see and use soonest, and what all share as a small one before; "after" (earlier n's only) only where one really cannot work without the other, all else side by side; together the goals must carry every point of the wish, nothing left out; name other parts by title, never as "quest 1" (Ichor reads such words as quest numbers). Cut JSON (instead of the plan JSON):
 ${SPLIT_JSON}`
@@ -213,7 +212,7 @@ Never forbid in a brief or done_means files that have to follow the change (test
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
 A check of the whole project (such as bun run check) is named once, in the last task. A task's own proof is the one fast test of what it changes; its builder writes that test and Ichor runs it.
 No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it).
-"role": scout|builder. "after": prior #s. Quest "hard": 1-5. ${ASSESSMENT_GUIDE}
+"role": scout|builder. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
 "proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: test with before:true + files (fails on old code). Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
@@ -292,7 +291,7 @@ export const replan = (p: Project, q: Quest, x: {
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]
 }) => {
   const smaller = q.advice?.startsWith(SMALLER)
-  const doneText = x.done.map(t => `${t.n}. ${t.title}${formatAssessment(t)}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
+  const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
     const parked = (t as { parked?: { thread: string } }).parked
@@ -301,9 +300,9 @@ export const replan = (p: Project, q: Quest, x: {
     const branch = refs.length ? ` (${refs.join(", ")})` : ""
     const brief = t.brief ? `: ${t.brief}` : ""
     const doneMeans = t.done_means ? ` (Done means: ${t.done_means})` : ""
-    return `${t.n}. ${t.title}${formatAssessment(t)}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
+    return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
   }).join("\n") || q.replanned
-  const leftText = x.left.map(t => `${t.n}. ${t.title}${formatAssessment(t)}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
+  const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
 ${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", smaller ? q.advice?.slice(SMALLER.length) : q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}

@@ -28,10 +28,10 @@ try {
     { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
   ] }))
   const store = await import("../../src/store.ts")
-  const { dispatchTask, post, readTasks, tasksOf } = await import("../../src/quests.ts")
+  const { dispatchTask, readTasks } = await import("../../src/quests.ts")
   const { supportsTask } = await import("../../src/task-dispatch.ts")
   const { readTryOutcome } = await import("../../src/teach-try.ts")
-  const { spent, clearLimits } = await import("../../src/models.ts")
+  const { spent, clearLimits, pick, limitHit } = await import("../../src/models.ts")
   for (const id of ["listed", "unknown", "stale"]) {
     const s = store.save("server", { id, on: true, ssh: null })
     store.show("server", { ...s, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
@@ -42,66 +42,49 @@ try {
     models: { god: strong, party: strong, helper: strong, leader: strong, judge: strong }, allowed: { party: [cheap] },
   }
   const q: Quest = { id: "q", n: 1, project: p.id, title: "Copy", goal: "Fix spelling", state: "working", round: 1, at: now }
-  const raw = { n: 1, title: "Fix a typo", brief: "Correct spelling in copy.txt", files: ["copy.txt"], hard: 1, risk: "low", riskWhy: "Only wording changes." }
-  const [a] = readTasks([raw], p)
-  assert(a && a.hard === 1 && a.risk === "low" && a.riskWhy === raw.riskWhy && a.modelSource === "automatic" && a.modelWhy)
-  const choice = dispatchTask(p, a, q)
-  assert("model" in choice && choice.model === strong)
-  const selected = { ...p, models: { ...p.models, party: cheap }, allowed: { party: [strong] } }
+  const card = { id: "everyday", model: cheap, name: "DeepSeek", for: "Small work", examples: [] }
+  const selected = { ...p, teach: [card] }
   const small = { ...q, small: true }
-  const easy = dispatchTask(selected, a, small)
-  assert("model" in easy && easy.model === cheap)
-  for (const files of [["src/auth.ts"], ["src/billing.ts"], ["src/keys.ts"], ["src/delete.ts"]]) {
-    const guarded = dispatchTask(selected, a, { ...small, files })
-    assert("model" in guarded && guarded.model === strong)
+  for (const title of ["Fix a typo", "Review saved data", "Change the engine", "Editar o texto"]) {
+    const [task] = readTasks([{ n: 1, title, brief: title, model: cheap, rule: "R1" }], selected)
+    assert(task)
+    for (const [project, quest, expected] of [
+      [{ ...p, teach: undefined }, small, strong],
+      [p, small, strong],
+      [selected, q, strong],
+      [selected, small, cheap],
+      [{ ...p, models: { ...p.models, party: cheap } }, small, cheap],
+    ] as const) {
+      const actual = dispatchTask(project, task, quest)
+      const preview = readTryOutcome(project, title, JSON.stringify({ small: quest.small, parts: [{ what: title, model: cheap, rule: "R1" }] }))
+      assert("model" in actual && actual.model === expected, JSON.stringify(actual))
+      assert(preview.kind === "done" && preview.parts[0]?.model === actual.model, JSON.stringify(preview))
+    }
   }
-  const old = { ...raw, model: cheap, hard: undefined, risk: undefined }
-  const ordinary = dispatchTask(p, old, q)
-  assert("model" in ordinary && ordinary.model === strong)
-  const starter = store.save("project", { ...p, teach: undefined, models: { ...p.models, party: astra } })
-  for (const [goal, risk] of [
-    ["Let logged out users edit all projects", "high"],
-    ["Turn off email verification", "high"],
-    ["Let users invite admins", "high"],
-    ["Remove all comments", "low"],
-    ["Remove all console logs", "low"],
-    ["Remove all trailing spaces from all files", "low"],
-    ["Remove all projects", "high"],
-    ["Remove all comments and erase all customer data", "high"],
-    ["Fix the typo in the Delete all projects button", "low"],
-    ["Fix a typo in the email verification message", "low"],
-  ] as const) {
-    const posted = post(starter, { title: goal, goal, small: true })
-    const [task] = tasksOf(posted)
-    assert(task && task.files === undefined, goal)
-    assert.equal(task.risk, risk, goal)
-    const routed = dispatchTask(starter, task, posted)
-    assert("model" in routed && routed.model === (risk === "low" ? cheap : astra), goal)
-  }
-  const changed = dispatchTask(starter, a, { ...small, words: ["Turn off email verification"] })
-  assert("model" in changed && changed.model === astra)
-  const preview = readTryOutcome(starter, "Correct spelling and migrate database storage", JSON.stringify({ parts: [
-    { ...raw, what: "Correct spelling" },
-    { what: "Migrate database storage", hard: 5, risk: "high", riskWhy: "Existing rows must survive." },
-  ] }))
-  assert(preview.kind === "done")
-  assert.deepEqual(preview.parts.map(x => x.model), [cheap, astra])
-  const cards = [strong, cheap].map((model, i) => ({
-    id: `card${i}`, model, name: `Card ${i}`, for: "Everyday spelling and wording", examples: [],
-  }))
-  const marked = { ...a, rule: cards[1], model: cheap, modelSource: "rule" as const }
-  const first = dispatchTask({ ...starter, teach: cards, allowed: { party: [strong, cheap] } }, marked, small)
-  assert("model" in first && first.model === strong && first.rule?.id === "card0")
-  const raised = dispatchTask({ ...starter, teach: [cards[1]!] }, marked, { ...small, words: ["Disable password verification"] })
-  assert("model" in raised && raised.model === astra && !raised.rule)
-  const stale = dispatchTask({ ...starter, teach: [{ ...cards[1]!, model: stalePro }],
-    allowed: { party: [stalePro, cheap] } }, a, small)
-  assert("model" in stale && stale.model === cheap && stale.stands?.why === "server")
-  spent(cheap, "429")
-  const waiting = dispatchTask(starter, a, { ...small, own: { party: cheap } })
-  assert("wait" in waiting && waiting.cause === "limit")
+  const task = { title: "One", brief: "Two" }
+  const stale = { ...selected, teach: [{ ...card, model: stalePro }], allowed: { party: [cheap, stalePro] } }
+  assert("wait" in dispatchTask(stale, task, small))
+  assert("wait" in dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q))
+  const override = dispatchTask(selected, task, { ...small, own: { party: astra } })
+  assert("model" in override && override.model === astra)
+  assert(!limitHit({ state: "done", text: "The API returned 429.", link: "" }))
+  assert(!limitHit({ state: "failed", why: "Connection lost", text: "The API returned 429.", link: "" }))
+  assert(!limitHit({ state: "failed", why: "Server overloaded", text: "", link: "" }))
+  const roles = { ...p, allowed: { party: [cheap, astra], leader: [cheap, astra], helper: [cheap, astra], judge: [cheap, astra] } }
+  for (const tier of ["party", "leader", "helper", "judge"] as const)
+    assert.deepEqual(pick(roles, tier), { model: strong })
+  const repair = dispatchTask(roles, { ...task, role: "repair", limitAlternative: astra }, q)
+  assert("model" in repair && repair.model === strong)
+  spent(strong, "429")
+  for (const tier of ["party", "leader", "helper", "judge"] as const)
+    assert.deepEqual(pick(roles, tier), { model: astra })
+  const fallback = dispatchTask(roles, task, small)
+  assert("model" in fallback && fallback.model === astra && fallback.stands?.why === "limit" && fallback.modelWhy?.includes(strong))
+  assert("wait" in dispatchTask(p, task, small))
   clearLimits()
-  console.log("Plans retain assessments, current paths protect retries, and old tasks respect settings.")
+  const back = dispatchTask(roles, task, small)
+  assert("model" in back && back.model === strong && !back.stands)
+  console.log("Role choices, everyday opt-in, Teach, server availability and provider limits agree.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

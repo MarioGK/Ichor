@@ -1,22 +1,16 @@
 /**
- * "Try it": a made-up wish goes to the real Leader model, which only says which parts it would give to builders and with which model.
+ * "Try it": a made-up wish goes to the real Leader model, which simulates the God’s small flag and describes the parts.
  * The answer is read the way the tasks of a real plan are, and kept as the last try in the settings.
  */
-import { canRun, modelList } from "./catalog.ts"
-import { label } from "./model-words.ts"
-import { splitModel } from "./model-list.ts"
-import { allow, allowedFor, limited, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
+import { canRun } from "./catalog.ts"
+import { allowedFor, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
 import { hide } from "./secret.ts"
 import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import { ASSESSMENT_GUIDE } from "./task-assessment.ts"
-import { planTask } from "./task-dispatch.ts"
 import { routeTask } from "./task-routing.ts"
-import { rulesOf } from "./taught.ts"
-import { choose, fitModels } from "./teach.ts"
 import type { Project, Run, Server, TeachPart, TeachTry } from "./types.ts"
 
 const MOST_WISH = 1_000, MOST_PARTS = 6, MOST_WHAT = 90
@@ -28,9 +22,9 @@ export const tryTiming = { lookMs: 4_000, longestMs: 4 * 60_000 }
 export function tryAsk(p: Project, wish: string): string {
   const models = modelGuide(p, wish) ?? allowedFor(p, "party").join(", ")
   return `You are the Leader of a quest in this workspace, and this is only a trial: open no file, use no tool, change nothing.
-Split this made-up wish into the parts that you would give to builders (1 to ${MOST_PARTS}) and name the model of each as in a real plan. "what" has at most ${MOST_WHAT} characters and is in the language of the wish.
+Split this made-up wish into the parts that you would give to builders (1 to ${MOST_PARTS}). "what" has at most ${MOST_WHAT} characters and is in the language of the wish.
 
-${ASSESSMENT_GUIDE}
+Simulate the God's decision for the whole wish. Set "small" to true only for one clear safe edit in one or two places. A small quest has one part. Ichor selects the model.
 
 The wish:
 ${wish}
@@ -39,10 +33,8 @@ Allowed models:
 ${models}
 
 End with one \`\`\`json block, exact shape, nothing after:
-{"parts":[{"what":"","model":"","rule":"","hard":1,"risk":"low","riskWhy":""}]}`
+{"small":false,"parts":[{"what":""}]}`
 }
-
-const free = (model: string) => (limited.get(splitModel(model).key) ?? 0) <= Date.now()
 
 /** The parts of an answer with their models, or nothing when it cannot be read. */
 export function readTry(p: Project, wish: string, text: string): TeachPart[] | undefined {
@@ -50,36 +42,20 @@ export function readTry(p: Project, wish: string, text: string): TeachPart[] | u
   return outcome.kind === "done" ? outcome.parts : undefined
 }
 
-export function readTryOutcome(p: Project, wish: string, text: string):
+export function readTryOutcome(p: Project, _wish: string, text: string):
   { kind: "done"; parts: TeachPart[] } | { kind: "wait"; wait: Wait } | { kind: "invalid" } {
-  const said = t3.answer<{ parts?: unknown }>(text)?.parts
+  const answer = t3.answer<{ small?: unknown; parts?: unknown }>(text)
+  const said = answer?.parts
   if (!Array.isArray(said)) return { kind: "invalid" }
-  const rules = rulesOf(p), list = modelList().models, may = allowedFor(p, "party")
+  const small = answer?.small === true && said.length === 1
   const parts: TeachPart[] = []
-  for (const x of said as ({ what?: unknown; model?: unknown; rule?: unknown } | null)[]) {
+  for (const x of said as ({ what?: unknown } | null)[]) {
     if (parts.length >= MOST_PARTS) break
     const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
     if (!what) continue
-    if (x && ("hard" in x || "risk" in x || "riskWhy" in x)) {
-      const task = { title: what, brief: said.length === 1 ? wish : what }
-      const result = routeTask(p, { ...task, ...planTask(p, x, task) })
-      if ("wait" in result) return { kind: "wait", wait: result }
-      parts.push({ what, model: result.model, rule: result.rule, stands: result.stands })
-      continue
-    }
-    // Older trial answers did not include assessments.
-    const about = said.length === 1 ? `${what} ${wish}` : what
-    const chosen = choose(rules, { model: allow(p, "party", x!.model), rule: x!.rule }, about, list, may)
-    let { rule, stands } = chosen, model = chosen.model
-    if (!model) { model = p.models.party; rule = undefined; stands = undefined }
-    if (!free(model)) {
-      const next = [...fitModels(rules, about, list, may), ...may].find(free)
-      if (next) {
-        stands ??= { for: label(model, list), why: "limit" }
-        model = next
-      }
-    }
-    parts.push({ what, model, ...(rule && { rule }), ...(stands && { stands }) })
+    const result = routeTask(p, {}, { small })
+    if ("wait" in result) return { kind: "wait", wait: result }
+    parts.push({ what, model: result.model, rule: result.rule, stands: result.stands })
   }
   return parts.length ? { kind: "done", parts } : { kind: "invalid" }
 }
@@ -187,7 +163,7 @@ async function ask(id: string, p: Project, wish: string) {
   // The order is answered first, with the try still asking.
   await Bun.sleep(0)
   const got = pick(p, "leader")
-  if (!("model" in got)) return failed(id, p.models.leader ? "The Leader's model is at its limit. Try again later." : got.wait)
+  if (!("model" in got)) return failed(id, got.wait)
   const server = tryServer(p, got.model)
   if (!server) return failed(id, "No server is free to ask the Leader now. Try again later.")
   let run: Run

@@ -55,8 +55,7 @@ import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Qu
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
-import { assessTask, assessmentOf } from "./task-assessment.ts"
-import { chosenFields, currentAssessment, currentTask, ownerModel, planTask, supportsTask, type Preference } from "./task-dispatch.ts"
+import { chosenFields, supportsTask, type Preference } from "./task-dispatch.ts"
 import { routeAngel, routeTask } from "./task-routing.ts"
 import { fitAddText } from "./cite.ts"
 import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
@@ -659,7 +658,12 @@ const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: P
 const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
 
 export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>
-  routeTask(p, currentTask(t, q), q)
+  routeTask(p, t, q)
+
+function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
+  const selected = q.own?.[tier] || p.models[tier]
+  return selected && selected !== model && atLimit(selected) ? `${selected} reached its limit. Using ${model}.` : undefined
+}
 
 const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
   t.merge ? routeAngel(p, q, builtWith(q.id)) : dispatchTask(p, t, q)
@@ -933,18 +937,17 @@ function leaveLane(q: Kept, why: string, branch?: string) {
   )
 }
 
-function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove" | "hard" | "risk" | "riskWhy" | "modelSource" | "modelWhy"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
+function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   if (reviewDecision(fresh(q) ?? q, tasks) && x.role !== "scout") {
     stuck(q, scoutsOnly, "plans")
     throw new Error(scoutsOnly)
   }
   const after = x.after ?? (x.role === "repair" ? [] : tasks.map(t => t.n))
-  return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, ...planTask(get("project", q.project), x, x, Boolean(q.small && x.role !== "repair")), after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
+  return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
 }
 
 function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
-  const ownerAssess = assessmentOf(x.owner)
   const t = addTask(q, {
     title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the Angel found"),
     brief: problems.map(p => `- ${p}`).join("\n"),
@@ -953,7 +956,6 @@ function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?:
     // What the shared test found is proven by the next shared test, and what the Angel found is tried by the Angel again.
     files: x.files?.length ? x.files.slice(0, 40) : undefined,
     after: [],
-    ...(ownerAssess && ownerAssess),
     ...(x.merge && { merge: { other: x.other } }),
     wordsAt: q.words?.length ?? 0,
     ...(x.tested && { tested: true }),
@@ -961,8 +963,7 @@ function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?:
   const run = x.owner?.run
   if (!run) return t
   // Reuse the writer's thread only if the repair still calls for that model.
-  const writer = currentTask(x.owner!, q)
-  return save("task", { ...t, run: over(run), ...(writer.modelSource === "owner" && writer.model && ownerModel(writer.model)), retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
+  return save("task", { ...t, run: over(run), retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
 }
 
 function leftProblems(q: Kept): string[] {
@@ -1277,7 +1278,7 @@ export type ResetTaskOpts = {
   parkWork?: boolean
   /** Guidance appended under OVERRIDE_LINE when not already in the brief. */
   repairText?: string
-  /** Optional replacement party model. */
+  /** Allowed alternative if the selected builder reaches a limit. */
   model?: string
 }
 
@@ -1295,8 +1296,7 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
   return save("task", {
     ...t,
     brief: nextBrief,
-    ...assessTask(t, { ...t, brief: nextBrief }, get("quest", t.quest)?.small),
-    ...(opts.model && ownerModel(opts.model)),
+    ...(opts.model && { limitAlternative: opts.model }),
     state: "waiting",
     tries: 0,
     tried: undefined,
@@ -1453,11 +1453,11 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   let createdTask = false
   if (!opts.parkStuck && leftTexts.length) {
     const rt = addRepairTask(q, leftTexts, { files: q.left?.files })
-    if (opts.model?.tier === "party") save("task", { ...rt, ...ownerModel(opts.model.model) })
+    if (opts.model?.tier === "party") save("task", { ...rt, limitAlternative: opts.model.model } as KeptTask)
     createdTask = true
   } else if (!review && opts.parkStuck && !openTasks.length && repairText) {
     const rt = addRepairTask(q, [repairText], { title: "Repair from the God" })
-    if (opts.model?.tier === "party") save("task", { ...rt, ...ownerModel(opts.model.model) } as KeptTask)
+    if (opts.model?.tier === "party") save("task", { ...rt, limitAlternative: opts.model.model } as KeptTask)
     createdTask = true
   }
 
@@ -1671,7 +1671,7 @@ export function planLimits(a: Plan | undefined): string[] {
 }
 
 /** The tasks of a plan, numbered anew (after `after`, keeping `done` numbers valid in `after`), without waits that could never end, ordered when they share a file. */
-export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: number[] } = {}) {
+export function readTasks(x: unknown, _p?: Project, x2: { after?: number; done?: number[] } = {}) {
   const offset = x2.after ?? 0
   const done = new Set(x2.done ?? [])
   const raw = list(x, PLAN_TASKS_MAX).flatMap(t => { const title = clean(t?.title, 120), brief = clean(t?.brief, FINDING_MAX); return title && brief ? [{ t, title, brief }] : [] })
@@ -1680,7 +1680,7 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
     const n = offset + i + 1
     const plain = plainLine(t.plain)
     const prove = readProve(t.proof)
-    const task = {
+    return {
       n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder" as const,
       done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.",
       ...(prove.length && { prove }),
@@ -1688,7 +1688,6 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
       after: [...new Set(list(t.after, 20).map(a => { const k = Number(a); return done.has(k) ? k : number.get(k) }))].filter((a): a is number => !!a && a !== n),
       held: undefined as { n: number; file: string }[] | undefined,
     }
-    return { ...task, ...planTask(p, t, task) }
   })
   const can = new Set<number>(done)
   for (let more = true; more;) {
@@ -2175,7 +2174,7 @@ fi`
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
-    if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, cutAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
+    if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, cutAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
     return late(q, had, r, keepLeader(q))
   }
   const r = q.leader
@@ -2331,7 +2330,7 @@ fi`
       brief: "Join the reports of the earlier tasks into one short answer. Say where they disagree, and merge suggestions that are the same. Look again only where they disagree.",
       done_means: "One answer covers every report.",
     }
-    tasks.push({ ...join, ...planTask(p, { hard: 1, risk: "low", riskWhy: "Read-only synthesis of earlier scout reports." }, join) })
+    tasks.push(join)
   }
   let latest = now
   if (!now.absentAsked) {
@@ -2359,7 +2358,6 @@ fi`
     remove("task", t.id)
   }
   for (const t of tasks) save("task", { id: `${q.id}-${t.n}`, quest: q.id, ...t, files: t.files.length ? t.files : undefined, state: "waiting", tries: 0 })
-  const judge = allow(p, "judge", a.judge)
   const gets = plainLine(a.gets)
   const sigil = readSigil(a.sigil)
   const plan: NonNullable<Quest["plan"]> = {
@@ -2370,7 +2368,6 @@ fi`
     risks: texts(a.risks, 8, 300),
     assumed: texts(a.assumed, FINDINGS_MAX, FINDING_MAX),
     hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)),
-    ...(judge && { judge }),
   }
   const ask = a.ask === true
   // Scouts change nothing, so their files hold up nobody.
@@ -2657,7 +2654,7 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model:
         const cur = get("task", t.id) as KeptTask | undefined
         const nq = fresh(q)
         if (!get("project", p.id)?.archived && cur && cur.state === "waiting" && cur.retryRun && (nq?.state === "working" || nq?.state === "paused"))
-          save("task", { ...cur, ...currentAssessment(t, q), ...chosenFields(cur, t, q), state: "running", run: nextRun, retryRun: undefined, retryProof: undefined, retryMerge: undefined, wordsHad: had, tries: cur.retryMerge ? cur.tries : cur.tries + 1 } as KeptTask)
+          save("task", { ...cur, ...chosenFields(t), state: "running", run: nextRun, retryRun: undefined, retryProof: undefined, retryMerge: undefined, wordsHad: had, tries: cur.retryMerge ? cur.tries : cur.tries + 1 } as KeptTask)
         else void halt(nextRun)
       })
       if (sent && !get("project", p.id)?.archived) {
@@ -2897,16 +2894,14 @@ async function taskStep(questId: string, id: string) {
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = `${B}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}`).slice(0, 5)}`
     const choice = decisionFor(p, q, t)
-    const assessment = currentAssessment(t, q)
     if ("wait" in choice) {
-      if (t.modelWhy !== choice.wait || !t.riskWhy || !t.modelSource)
-        save("task", { ...t, ...assessment, modelSource: t.modelSource ?? currentTask(t, q).modelSource, modelWhy: choice.wait })
+      if (t.modelWhy !== choice.wait) save("task", { ...t, modelWhy: choice.wait })
       return wait(q, choice, id)
     }
     const fields = t.merge
       ? { model: choice.model, modelSource: "automatic" as const, modelWhy: "The Angel resolves the merge.", stands: undefined, rule: undefined }
-      : chosenFields(t, choice, q)
-    const ready = { ...t, ...assessment, ...fields }
+      : chosenFields(choice)
+    const ready = { ...t, ...fields }
     if (t.retryRun) {
       if (await sendBack(p, q, ready, branch, choice.model)) return
       const cur = get("task", id) as KeptTask | undefined
@@ -2959,7 +2954,7 @@ async function taskStep(questId: string, id: string) {
       return wait(nq, r, id)
     }
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || nq?.resuming || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    save("task", { ...now, ...assessment, ...fields, state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+    save("task", { ...now, ...fields, state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
     if (cur.parked?.from && cur.parked.from !== r.server) r.from = cur.parked.from
     if (r.from && cur.parked?.why) r.here = `${cur.parked.why} ${r.here ?? ""}`.trim()
     rememberThread(q.id, r.thread)
@@ -3010,7 +3005,7 @@ async function taskStep(questId: string, id: string) {
     const latest = fresh(q) ?? q
     const next = decisionFor(get("project", p.id) ?? p, latest, cur)
     save("task", { ...cur, state: "waiting", run: done, tries: Math.max(0, cur.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined,
-      ...("wait" in next ? { modelWhy: next.wait } : chosenFields(cur, next, latest)) } as KeptTask)
+      ...("wait" in next ? { modelWhy: next.wait } : chosenFields(next)) } as KeptTask)
     record(q, { what: "lost", who: "task", n: cur.n, server: done.server, model: done.model, cause: "limit", why: `The model ${lm} has reached its limit.` })
     if ("wait" in next) wait(fresh(q), next, id)
     return
@@ -3616,14 +3611,14 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, ...(beforeJudge.small && { effort: "medium" }),
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media,
       message: files => beforeJudge.small
         ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
         : prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
-    const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model }] : []
+    const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
     if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }
