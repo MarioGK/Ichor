@@ -1040,6 +1040,12 @@
   color: var(--dim);
 }
 
+.hist-badge[data-kind="small"] {
+  border-color: var(--seam-2);
+  background: var(--plate-2);
+  color: var(--silver);
+}
+
 .hist-duration-line {
   display: flex;
   flex-wrap: wrap;
