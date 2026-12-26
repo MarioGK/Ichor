@@ -1,0 +1,2455 @@
+{
+  "mode": "before",
+  "generatedAt": "2026-12-25T12:30:37.207Z",
+  "appCommit": "41a91a3572e2",
+  "proxy": "real",
+  "audio": {
+    "engine": "piper",
+    "voices": {
+      "en": "en_US-lessac-medium",
+      "pt": "pt_BR-faber-medium"
+    },
+    "ichorCheck": "piper inline IPA: en=[[ ˈaɪkɔːɹ ]], pt=[[ ˈaɪkɔr ]]",
+    "sampleRate": 16000,
+    "channels": 1,
+    "bitsPerSample": 16
+  },
+  "caveats": [
+    "Synthetic voices articulate more clearly than a human speaking on a phone, with steadier pacing and cleaner pronunciation, so real phone dictation will have higher error rates than these numbers show.",
+    "Synthetic steady and babble noise approximate room and crowd interference, not real mobile microphone AGC, wind, packet loss, or handset distortion."
+  ],
+  "runs": [
+    {
+      "run": 1,
+      "startedAt": "2026-12-25T12:29:54.782Z",
+      "durationMs": 8604,
+      "summary": {
+        "wanted": {
+          "recordings": 14,
+          "speechRecordings": 12,
+          "silenceOrNoiseRecordings": 2,
+          "refWords": 1126,
+          "hypWords": 964,
+          "edits": 352,
+          "wer": 0.31261101243339257,
+          "meanWer": 0.3462736622150562,
+          "namesSpoken": 67,
+          "namesRight": 12,
+          "nameRate": 0.1791044776119403,
+          "fillersSpoken": 23,
+          "fillersLeft": 6,
+          "wordsAdded": 57,
+          "madeUpWords": 3
+        },
+        "literal": {
+          "recordings": 14,
+          "speechRecordings": 12,
+          "silenceOrNoiseRecordings": 2,
+          "refWords": 1188,
+          "hypWords": 964,
+          "edits": 337,
+          "wer": 0.2836700336700337,
+          "meanWer": 0.26914865590080883,
+          "namesSpoken": 67,
+          "namesRight": 12,
+          "nameRate": 0.1791044776119403,
+          "fillersSpoken": 0,
+          "fillersLeft": 0,
+          "wordsAdded": 18,
+          "madeUpWords": 3
+        },
+        "timing": {
+          "medianFirstWordMs": 487,
+          "meanFirstWordMs": 606,
+          "medianLastWordMs": 487,
+          "meanLastWordMs": 606,
+          "maxLastWordMs": 1865
+        }
+      },
+      "samples": [
+        {
+          "id": "en-short-wish",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 7672,
+          "firstWordMs": 492,
+          "lastWordMs": 492,
+          "responseMs": 492,
+          "stored": true,
+          "text": "Ask Vesper to check why I-Core stopped syncing backups to TerraScale. Put Sable on it and run the test suite on Gema first.",
+          "scores": {
+            "wanted": {
+              "refWords": 23,
+              "hypWords": 24,
+              "substitutions": 2,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 3,
+              "wer": 0.13043478260869565,
+              "wordsAdded": 1,
+              "namesSpoken": 5,
+              "namesRight": 3,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 23,
+              "hypWords": 24,
+              "substitutions": 2,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 3,
+              "wer": 0.13043478260869565,
+              "wordsAdded": 1,
+              "namesSpoken": 5,
+              "namesRight": 3,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-short-wish",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 7207,
+          "firstWordMs": 486,
+          "lastWordMs": 486,
+          "responseMs": 486,
+          "stored": true,
+          "text": "Fala para visualizar os logs do IPA no servidor Gama hoje. A sábua pode validar a escrita no Terrascale antes de publicar.",
+          "scores": {
+            "wanted": {
+              "refWords": 23,
+              "hypWords": 22,
+              "substitutions": 4,
+              "deletions": 1,
+              "insertions": 0,
+              "edits": 5,
+              "wer": 0.21739130434782608,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 23,
+              "hypWords": 22,
+              "substitutions": 4,
+              "deletions": 1,
+              "insertions": 0,
+              "edits": 5,
+              "wer": 0.21739130434782608,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-real-um-e",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 9358,
+          "firstWordMs": 526,
+          "lastWordMs": 526,
+          "responseMs": 526,
+          "stored": true,
+          "text": "O arco precisa de um botão simples que é fácil de alcançar com uma mão. Esse é um detalhe pequeno, mas um atraso curitura é essencial quando o servidor gama está ocupado.",
+          "scores": {
+            "wanted": {
+              "refWords": 32,
+              "hypWords": 32,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 3,
+              "wer": 0.09375,
+              "wordsAdded": 0,
+              "namesSpoken": 2,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 32,
+              "hypWords": 32,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 3,
+              "wer": 0.09375,
+              "wordsAdded": 0,
+              "namesSpoken": 2,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "en-fillers-correction",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 8451,
+          "firstWordMs": 488,
+          "lastWordMs": 488,
+          "responseMs": 488,
+          "stored": true,
+          "text": "Um, tell Sable to pause the nightly import in Icor. Ah, set the retry limit to three, no, I mean five attempts on Gamma.",
+          "scores": {
+            "wanted": {
+              "refWords": 18,
+              "hypWords": 24,
+              "substitutions": 1,
+              "deletions": 0,
+              "insertions": 6,
+              "edits": 7,
+              "wer": 0.3888888888888889,
+              "wordsAdded": 6,
+              "namesSpoken": 3,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 1,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 24,
+              "hypWords": 24,
+              "substitutions": 2,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 2,
+              "wer": 0.08333333333333333,
+              "wordsAdded": 0,
+              "namesSpoken": 3,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-fillers-correction",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 8739,
+          "firstWordMs": 365,
+          "lastWordMs": 365,
+          "responseMs": 365,
+          "stored": true,
+          "text": "Ahn, pede para a vespeira abrir um relatório novo do Terrascalo no Aikwa. É, esse relatório é para o turno da manhã, não quer dizer da noite.",
+          "scores": {
+            "wanted": {
+              "refWords": 19,
+              "hypWords": 27,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 8,
+              "edits": 11,
+              "wer": 0.5789473684210527,
+              "wordsAdded": 8,
+              "namesSpoken": 3,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 1,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 26,
+              "hypWords": 27,
+              "substitutions": 5,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 6,
+              "wer": 0.23076923076923078,
+              "wordsAdded": 1,
+              "namesSpoken": 3,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-between-sentences",
+          "language": "mixed",
+          "silenceOrNoise": false,
+          "audioDurationMs": 11258,
+          "firstWordMs": 361,
+          "lastWordMs": 361,
+          "responseMs": 361,
+          "stored": true,
+          "text": "A Sabo já conhece esse módulo e pode rodar os testes no Gama.",
+          "scores": {
+            "wanted": {
+              "refWords": 33,
+              "hypWords": 13,
+              "substitutions": 2,
+              "deletions": 20,
+              "insertions": 0,
+              "edits": 22,
+              "wer": 0.6666666666666666,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 33,
+              "hypWords": 13,
+              "substitutions": 2,
+              "deletions": 20,
+              "insertions": 0,
+              "edits": 22,
+              "wer": 0.6666666666666666,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-within-sentence",
+          "language": "mixed",
+          "silenceOrNoise": false,
+          "audioDurationMs": 10101,
+          "firstWordMs": 369,
+          "lastWordMs": 369,
+          "responseMs": 369,
+          "stored": true,
+          "text": "Quando o Aiko faz um aviso aparece no painel do Gama. Se o limite de memória é suficiente.",
+          "scores": {
+            "wanted": {
+              "refWords": 26,
+              "hypWords": 18,
+              "substitutions": 2,
+              "deletions": 8,
+              "insertions": 0,
+              "edits": 10,
+              "wer": 0.38461538461538464,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 28,
+              "hypWords": 18,
+              "substitutions": 2,
+              "deletions": 10,
+              "insertions": 0,
+              "edits": 12,
+              "wer": 0.42857142857142855,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "en-long-pauses",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 22252,
+          "firstWordMs": 675,
+          "lastWordMs": 675,
+          "responseMs": 675,
+          "stored": true,
+          "text": "Let Vesper know that the draft editor in iCore looks much cleaner now. Next we should ask Sable to add keyboard shortcuts for quick replies. Keep the deploy on Gamma until the mobile layout passes review. That is all for tonight.",
+          "scores": {
+            "wanted": {
+              "refWords": 41,
+              "hypWords": 41,
+              "substitutions": 1,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 1,
+              "wer": 0.024390243902439025,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 2,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 41,
+              "hypWords": 41,
+              "substitutions": 1,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 1,
+              "wer": 0.024390243902439025,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 2,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "en-steady-noise",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 9522,
+          "firstWordMs": 366,
+          "lastWordMs": 366,
+          "responseMs": 366,
+          "stored": true,
+          "text": "Ah, check why Terra scale connections spike every hour on Gamma. Tell I-Core to alert Vesper after 2 minutes. No, I mean 10 minutes of high load.",
+          "scores": {
+            "wanted": {
+              "refWords": 20,
+              "hypWords": 28,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 8,
+              "edits": 11,
+              "wer": 0.55,
+              "wordsAdded": 8,
+              "namesSpoken": 4,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 1,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 26,
+              "hypWords": 28,
+              "substitutions": 5,
+              "deletions": 0,
+              "insertions": 2,
+              "edits": 7,
+              "wer": 0.2692307692307692,
+              "wordsAdded": 2,
+              "namesSpoken": 4,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-babble-noise",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 8670,
+          "firstWordMs": 371,
+          "lastWordMs": 371,
+          "responseMs": 371,
+          "stored": true,
+          "text": "É, avisa, sabe, e o iPod tem um atraso e espanhol salvado o Terrascar. O problema é mais visível quando o Gama roda duas tarefas juntas.",
+          "scores": {
+            "wanted": {
+              "refWords": 25,
+              "hypWords": 26,
+              "substitutions": 11,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 12,
+              "wer": 0.48,
+              "wordsAdded": 1,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 27,
+              "hypWords": 26,
+              "substitutions": 10,
+              "deletions": 2,
+              "insertions": 1,
+              "edits": 13,
+              "wer": 0.48148148148148145,
+              "wordsAdded": 1,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "only-silence",
+          "language": "en",
+          "silenceOrNoise": true,
+          "audioDurationMs": 6000,
+          "firstWordMs": 595,
+          "lastWordMs": 595,
+          "responseMs": 595,
+          "stored": true,
+          "text": "Thank you.",
+          "scores": {
+            "wanted": {
+              "refWords": 0,
+              "hypWords": 2,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 2,
+              "edits": 2,
+              "wer": 1,
+              "wordsAdded": 2,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 2
+            },
+            "literal": {
+              "refWords": 0,
+              "hypWords": 2,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 2,
+              "edits": 2,
+              "wer": 1,
+              "wordsAdded": 2,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 2
+            }
+          }
+        },
+        {
+          "id": "only-noise",
+          "language": "en",
+          "silenceOrNoise": true,
+          "audioDurationMs": 6000,
+          "firstWordMs": 435,
+          "lastWordMs": 435,
+          "responseMs": 435,
+          "stored": true,
+          "text": "so",
+          "scores": {
+            "wanted": {
+              "refWords": 0,
+              "hypWords": 1,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 1,
+              "wer": 1,
+              "wordsAdded": 1,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 1
+            },
+            "literal": {
+              "refWords": 0,
+              "hypWords": 1,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 1,
+              "wer": 1,
+              "wordsAdded": 1,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 1
+            }
+          }
+        },
+        {
+          "id": "en-3min",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 182514,
+          "firstWordMs": 1865,
+          "lastWordMs": 1865,
+          "responseMs": 1865,
+          "stored": true,
+          "text": "I want to plan the next milestone for I-Core while everything is still fresh in my head. Um, first, ask Vesper to review how messages queue when the phone loses signal on the train. Right now if someone dictates a long note and locks the screen, nothing should disappear. The audio file has to stay safe on the device until the server confirms it received every byte. Uh, second, have Sable audit the storage path into Terra scale. We saw two slow writes last Tuesday, no, I mean last Thursday when traffic doubled. I want clear metrics for upload duration, bucket errors, and retry accounts inside the status view. Do not invent a new dashboard page. Keep the numbers compact right beside the server health card. Speaking of servers, Gamma has been rock solid all week, so run the benchmark suite there first. Um, make sure the test harness never touches production keys or real customer buckets. Every test run should boot in a fresh temporary directory and tear itself down cleanly when it finishes. Third, let us talk about the voice button itself. On a phone I almost always hold the screen with one hand while walking or making coffee. So the microphone button must be large enough to tap without looking down twice. Ah holding to talk and sliding left to cancel feels natural and single tap should still toggle recording Show a live moving line so I can tell immediately that the microphone hears my voice If the browser blocks microphone access print one short sentence explaining how to turn it back on Fourth, I want the same voice control in every reply box across I-Core. That includes the main chat with Vesper, shared rooms, quest feedback, and the tavern. Um, do not duplicate the recording logic in four places, build one component and wire it everywhere. When I fix a misspelled word by hand before pressing send, ask me once whether to save it in my word list. Also keep a one tap button, that restores the raw words just in case the cleanup changes something subtle. Fifth, check the rate limit handling against the speech proxy. Only send three chunks at once, no, I mean two chunks at once so other people sharing the proxy never hit errors. If a 429 comes back, respect the retry header and keep recording without interrupting the speaker. Never ship silent chunks to the proxy, because silence produces strange phantom captions. Ah, finally, asks able to write down what could not be verified locally, like a real iPhone screen lock. Verify the Terra scale sync, verify the logs on gamma, and post a short summary when the checks pass. Once Vesper confirms the whole flow is steady, we can merge it into I-Core and try it on mobile right away.",
+          "scores": {
+            "wanted": {
+              "refWords": 454,
+              "hypWords": 474,
+              "substitutions": 9,
+              "deletions": 3,
+              "insertions": 23,
+              "edits": 35,
+              "wer": 0.07709251101321586,
+              "wordsAdded": 23,
+              "namesSpoken": 12,
+              "namesRight": 5,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 3
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 2,
+                  "right": 1
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 2,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 2,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 6,
+              "fillersLeft": 4,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 472,
+              "hypWords": 474,
+              "substitutions": 11,
+              "deletions": 3,
+              "insertions": 5,
+              "edits": 19,
+              "wer": 0.04025423728813559,
+              "wordsAdded": 5,
+              "namesSpoken": 12,
+              "namesRight": 5,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 3
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 2,
+                  "right": 1
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 2,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 2,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-3min",
+          "language": "mixed",
+          "silenceOrNoise": false,
+          "audioDurationMs": 189032,
+          "firstWordMs": 1087,
+          "lastWordMs": 1087,
+          "responseMs": 1087,
+          "stored": true,
+          "text": "Vamos organizar o plano de voz do IFA passo a passo para não esquecer nada. Ah, o ponto principal é que eu dito metade das ideias em português e metade em inglês. Primeiro, fala com o Vispê para garantir que o masculino não passou quando a aba fecha. Assim que a conexão voltar, o texto aparece sozinho sem precisar ditar tudo de novo. É, esse é um requisito que faz toda a diferença no dia a dia. O servidor, o disco é rápido. A filha precisa manter a ordem urinal dos teixos, não quer dizer untar cada teixo na posição certa. Quando eu apertar parar, o texto final precisa aparecer em cerca de um segundo. Terceiro, vamos cuidar dos nomes Pops que o modelo Simpierra. Tuff Al das regras fixas um modelo pequeno e r pode limpar a pontua e repeti E muito cuidado com palavras reais do português. Um artigo comum e o verbo é não são muletas de fala. O Arato pensa na privacidade dos dados desde o começo. É, a verificação de seguidos também vale para texto ditado. Coloque limite de tamanho e de tempo nos pedaços, inclusivo para convidados nas salas. Mandei a tela acesa enquanto o microfone te gravando para o celular não tá vai no meio. Se o Vespê aprovar os números e a escrita no Terras que a lhe estiver redonda, a gente fecha essa etapa do ICO.",
+          "scores": {
+            "wanted": {
+              "refWords": 412,
+              "hypWords": 235,
+              "substitutions": 41,
+              "deletions": 184,
+              "insertions": 7,
+              "edits": 232,
+              "wer": 0.5631067961165048,
+              "wordsAdded": 7,
+              "namesSpoken": 16,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 4,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 3,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 8,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 433,
+              "hypWords": 235,
+              "substitutions": 36,
+              "deletions": 203,
+              "insertions": 5,
+              "edits": 244,
+              "wer": 0.5635103926096998,
+              "wordsAdded": 5,
+              "namesSpoken": 16,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 4,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 3,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "startedAt": "2026-12-25T12:30:03.387Z",
+      "durationMs": 33819,
+      "summary": {
+        "wanted": {
+          "recordings": 14,
+          "speechRecordings": 12,
+          "silenceOrNoiseRecordings": 2,
+          "refWords": 1126,
+          "hypWords": 964,
+          "edits": 352,
+          "wer": 0.31261101243339257,
+          "meanWer": 0.3462736622150562,
+          "namesSpoken": 67,
+          "namesRight": 12,
+          "nameRate": 0.1791044776119403,
+          "fillersSpoken": 23,
+          "fillersLeft": 6,
+          "wordsAdded": 57,
+          "madeUpWords": 3
+        },
+        "literal": {
+          "recordings": 14,
+          "speechRecordings": 12,
+          "silenceOrNoiseRecordings": 2,
+          "refWords": 1188,
+          "hypWords": 964,
+          "edits": 337,
+          "wer": 0.2836700336700337,
+          "meanWer": 0.26914865590080883,
+          "namesSpoken": 67,
+          "namesRight": 12,
+          "nameRate": 0.1791044776119403,
+          "fillersSpoken": 0,
+          "fillersLeft": 0,
+          "wordsAdded": 18,
+          "madeUpWords": 3
+        },
+        "timing": {
+          "medianFirstWordMs": 641,
+          "meanFirstWordMs": 2412,
+          "medianLastWordMs": 641,
+          "meanLastWordMs": 2412,
+          "maxLastWordMs": 7977
+        }
+      },
+      "samples": [
+        {
+          "id": "en-short-wish",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 7672,
+          "firstWordMs": 623,
+          "lastWordMs": 623,
+          "responseMs": 623,
+          "stored": true,
+          "text": "Ask Vesper to check why I-Core stopped syncing backups to TerraScale. Put Sable on it and run the test suite on Gema first.",
+          "scores": {
+            "wanted": {
+              "refWords": 23,
+              "hypWords": 24,
+              "substitutions": 2,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 3,
+              "wer": 0.13043478260869565,
+              "wordsAdded": 1,
+              "namesSpoken": 5,
+              "namesRight": 3,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 23,
+              "hypWords": 24,
+              "substitutions": 2,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 3,
+              "wer": 0.13043478260869565,
+              "wordsAdded": 1,
+              "namesSpoken": 5,
+              "namesRight": 3,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-short-wish",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 7207,
+          "firstWordMs": 349,
+          "lastWordMs": 349,
+          "responseMs": 349,
+          "stored": true,
+          "text": "Fala para visualizar os logs do IPA no servidor Gama hoje. A sábua pode validar a escrita no Terrascale antes de publicar.",
+          "scores": {
+            "wanted": {
+              "refWords": 23,
+              "hypWords": 22,
+              "substitutions": 4,
+              "deletions": 1,
+              "insertions": 0,
+              "edits": 5,
+              "wer": 0.21739130434782608,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 23,
+              "hypWords": 22,
+              "substitutions": 4,
+              "deletions": 1,
+              "insertions": 0,
+              "edits": 5,
+              "wer": 0.21739130434782608,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-real-um-e",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 9358,
+          "firstWordMs": 407,
+          "lastWordMs": 407,
+          "responseMs": 407,
+          "stored": true,
+          "text": "O arco precisa de um botão simples que é fácil de alcançar com uma mão. Esse é um detalhe pequeno, mas um atraso curitura é essencial quando o servidor gama está ocupado.",
+          "scores": {
+            "wanted": {
+              "refWords": 32,
+              "hypWords": 32,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 3,
+              "wer": 0.09375,
+              "wordsAdded": 0,
+              "namesSpoken": 2,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 32,
+              "hypWords": 32,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 3,
+              "wer": 0.09375,
+              "wordsAdded": 0,
+              "namesSpoken": 2,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "en-fillers-correction",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 8451,
+          "firstWordMs": 369,
+          "lastWordMs": 369,
+          "responseMs": 369,
+          "stored": true,
+          "text": "Um, tell Sable to pause the nightly import in Icor. Ah, set the retry limit to three, no, I mean five attempts on Gamma.",
+          "scores": {
+            "wanted": {
+              "refWords": 18,
+              "hypWords": 24,
+              "substitutions": 1,
+              "deletions": 0,
+              "insertions": 6,
+              "edits": 7,
+              "wer": 0.3888888888888889,
+              "wordsAdded": 6,
+              "namesSpoken": 3,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 1,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 24,
+              "hypWords": 24,
+              "substitutions": 2,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 2,
+              "wer": 0.08333333333333333,
+              "wordsAdded": 0,
+              "namesSpoken": 3,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-fillers-correction",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 8739,
+          "firstWordMs": 460,
+          "lastWordMs": 460,
+          "responseMs": 460,
+          "stored": true,
+          "text": "Ahn, pede para a vespeira abrir um relatório novo do Terrascalo no Aikwa. É, esse relatório é para o turno da manhã, não quer dizer da noite.",
+          "scores": {
+            "wanted": {
+              "refWords": 19,
+              "hypWords": 27,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 8,
+              "edits": 11,
+              "wer": 0.5789473684210527,
+              "wordsAdded": 8,
+              "namesSpoken": 3,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 1,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 26,
+              "hypWords": 27,
+              "substitutions": 5,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 6,
+              "wer": 0.23076923076923078,
+              "wordsAdded": 1,
+              "namesSpoken": 3,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-between-sentences",
+          "language": "mixed",
+          "silenceOrNoise": false,
+          "audioDurationMs": 11258,
+          "firstWordMs": 355,
+          "lastWordMs": 355,
+          "responseMs": 355,
+          "stored": true,
+          "text": "A Sabo já conhece esse módulo e pode rodar os testes no Gama.",
+          "scores": {
+            "wanted": {
+              "refWords": 33,
+              "hypWords": 13,
+              "substitutions": 2,
+              "deletions": 20,
+              "insertions": 0,
+              "edits": 22,
+              "wer": 0.6666666666666666,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 33,
+              "hypWords": 13,
+              "substitutions": 2,
+              "deletions": 20,
+              "insertions": 0,
+              "edits": 22,
+              "wer": 0.6666666666666666,
+              "wordsAdded": 0,
+              "namesSpoken": 5,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-within-sentence",
+          "language": "mixed",
+          "silenceOrNoise": false,
+          "audioDurationMs": 10101,
+          "firstWordMs": 6556,
+          "lastWordMs": 6556,
+          "responseMs": 6556,
+          "stored": true,
+          "text": "Quando o Aiko faz um aviso aparece no painel do Gama. Se o limite de memória é suficiente.",
+          "scores": {
+            "wanted": {
+              "refWords": 26,
+              "hypWords": 18,
+              "substitutions": 2,
+              "deletions": 8,
+              "insertions": 0,
+              "edits": 10,
+              "wer": 0.38461538461538464,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 28,
+              "hypWords": 18,
+              "substitutions": 2,
+              "deletions": 10,
+              "insertions": 0,
+              "edits": 12,
+              "wer": 0.42857142857142855,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "en-long-pauses",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 22252,
+          "firstWordMs": 994,
+          "lastWordMs": 994,
+          "responseMs": 994,
+          "stored": true,
+          "text": "Let Vesper know that the draft editor in iCore looks much cleaner now. Next we should ask Sable to add keyboard shortcuts for quick replies. Keep the deploy on Gamma until the mobile layout passes review. That is all for tonight.",
+          "scores": {
+            "wanted": {
+              "refWords": 41,
+              "hypWords": 41,
+              "substitutions": 1,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 1,
+              "wer": 0.024390243902439025,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 2,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 41,
+              "hypWords": 41,
+              "substitutions": 1,
+              "deletions": 0,
+              "insertions": 0,
+              "edits": 1,
+              "wer": 0.024390243902439025,
+              "wordsAdded": 0,
+              "namesSpoken": 4,
+              "namesRight": 2,
+              "nameDetails": [
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 1
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "en-steady-noise",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 9522,
+          "firstWordMs": 6981,
+          "lastWordMs": 6981,
+          "responseMs": 6981,
+          "stored": true,
+          "text": "Ah, check why Terra scale connections spike every hour on Gamma. Tell I-Core to alert Vesper after 2 minutes. No, I mean 10 minutes of high load.",
+          "scores": {
+            "wanted": {
+              "refWords": 20,
+              "hypWords": 28,
+              "substitutions": 3,
+              "deletions": 0,
+              "insertions": 8,
+              "edits": 11,
+              "wer": 0.55,
+              "wordsAdded": 8,
+              "namesSpoken": 4,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 1,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 26,
+              "hypWords": 28,
+              "substitutions": 5,
+              "deletions": 0,
+              "insertions": 2,
+              "edits": 7,
+              "wer": 0.2692307692307692,
+              "wordsAdded": 2,
+              "namesSpoken": 4,
+              "namesRight": 1,
+              "nameDetails": [
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 1,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "pt-babble-noise",
+          "language": "pt",
+          "silenceOrNoise": false,
+          "audioDurationMs": 8670,
+          "firstWordMs": 658,
+          "lastWordMs": 658,
+          "responseMs": 658,
+          "stored": true,
+          "text": "É, avisa, sabe, e o iPod tem um atraso e espanhol salvado o Terrascar. O problema é mais visível quando o Gama roda duas tarefas juntas.",
+          "scores": {
+            "wanted": {
+              "refWords": 25,
+              "hypWords": 26,
+              "substitutions": 11,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 12,
+              "wer": 0.48,
+              "wordsAdded": 1,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 2,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 27,
+              "hypWords": 26,
+              "substitutions": 10,
+              "deletions": 2,
+              "insertions": 1,
+              "edits": 13,
+              "wer": 0.48148148148148145,
+              "wordsAdded": 1,
+              "namesSpoken": 4,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Sable",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "Ichor",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 1,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 1,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "only-silence",
+          "language": "en",
+          "silenceOrNoise": true,
+          "audioDurationMs": 6000,
+          "firstWordMs": 6512,
+          "lastWordMs": 6512,
+          "responseMs": 6512,
+          "stored": true,
+          "text": "Thank you.",
+          "scores": {
+            "wanted": {
+              "refWords": 0,
+              "hypWords": 2,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 2,
+              "edits": 2,
+              "wer": 1,
+              "wordsAdded": 2,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 2
+            },
+            "literal": {
+              "refWords": 0,
+              "hypWords": 2,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 2,
+              "edits": 2,
+              "wer": 1,
+              "wordsAdded": 2,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 2
+            }
+          }
+        },
+        {
+          "id": "only-noise",
+          "language": "en",
+          "silenceOrNoise": true,
+          "audioDurationMs": 6000,
+          "firstWordMs": 422,
+          "lastWordMs": 422,
+          "responseMs": 422,
+          "stored": true,
+          "text": "so",
+          "scores": {
+            "wanted": {
+              "refWords": 0,
+              "hypWords": 1,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 1,
+              "wer": 1,
+              "wordsAdded": 1,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 1
+            },
+            "literal": {
+              "refWords": 0,
+              "hypWords": 1,
+              "substitutions": 0,
+              "deletions": 0,
+              "insertions": 1,
+              "edits": 1,
+              "wer": 1,
+              "wordsAdded": 1,
+              "namesSpoken": 0,
+              "namesRight": 0,
+              "nameDetails": [],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 1
+            }
+          }
+        },
+        {
+          "id": "en-3min",
+          "language": "en",
+          "silenceOrNoise": false,
+          "audioDurationMs": 182514,
+          "firstWordMs": 7977,
+          "lastWordMs": 7977,
+          "responseMs": 7977,
+          "stored": true,
+          "text": "I want to plan the next milestone for I-Core while everything is still fresh in my head. Um, first, ask Vesper to review how messages queue when the phone loses signal on the train. Right now if someone dictates a long note and locks the screen, nothing should disappear. The audio file has to stay safe on the device until the server confirms it received every byte. Uh, second, have Sable audit the storage path into Terra scale. We saw two slow writes last Tuesday, no, I mean last Thursday when traffic doubled. I want clear metrics for upload duration, bucket errors, and retry accounts inside the status view. Do not invent a new dashboard page. Keep the numbers compact right beside the server health card. Speaking of servers, Gamma has been rock solid all week, so run the benchmark suite there first. Um, make sure the test harness never touches production keys or real customer buckets. Every test run should boot in a fresh temporary directory and tear itself down cleanly when it finishes. Third, let us talk about the voice button itself. On a phone I almost always hold the screen with one hand while walking or making coffee. So the microphone button must be large enough to tap without looking down twice. Ah holding to talk and sliding left to cancel feels natural and single tap should still toggle recording Show a live moving line so I can tell immediately that the microphone hears my voice If the browser blocks microphone access print one short sentence explaining how to turn it back on Fourth, I want the same voice control in every reply box across I-Core. That includes the main chat with Vesper, shared rooms, quest feedback, and the tavern. Um, do not duplicate the recording logic in four places, build one component and wire it everywhere. When I fix a misspelled word by hand before pressing send, ask me once whether to save it in my word list. Also keep a one tap button, that restores the raw words just in case the cleanup changes something subtle. Fifth, check the rate limit handling against the speech proxy. Only send three chunks at once, no, I mean two chunks at once so other people sharing the proxy never hit errors. If a 429 comes back, respect the retry header and keep recording without interrupting the speaker. Never ship silent chunks to the proxy, because silence produces strange phantom captions. Ah, finally, asks able to write down what could not be verified locally, like a real iPhone screen lock. Verify the Terra scale sync, verify the logs on gamma, and post a short summary when the checks pass. Once Vesper confirms the whole flow is steady, we can merge it into I-Core and try it on mobile right away.",
+          "scores": {
+            "wanted": {
+              "refWords": 454,
+              "hypWords": 474,
+              "substitutions": 9,
+              "deletions": 3,
+              "insertions": 23,
+              "edits": 35,
+              "wer": 0.07709251101321586,
+              "wordsAdded": 23,
+              "namesSpoken": 12,
+              "namesRight": 5,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 3
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 2,
+                  "right": 1
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 2,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 2,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 6,
+              "fillersLeft": 4,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 472,
+              "hypWords": 474,
+              "substitutions": 11,
+              "deletions": 3,
+              "insertions": 5,
+              "edits": 19,
+              "wer": 0.04025423728813559,
+              "wordsAdded": 5,
+              "namesSpoken": 12,
+              "namesRight": 5,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 3
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 2,
+                  "right": 1
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 2,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 2,
+                  "right": 1
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-3min",
+          "language": "mixed",
+          "silenceOrNoise": false,
+          "audioDurationMs": 189032,
+          "firstWordMs": 1101,
+          "lastWordMs": 1101,
+          "responseMs": 1101,
+          "stored": true,
+          "text": "Vamos organizar o plano de voz do IFA passo a passo para não esquecer nada. Ah, o ponto principal é que eu dito metade das ideias em português e metade em inglês. Primeiro, fala com o Vispê para garantir que o masculino não passou quando a aba fecha. Assim que a conexão voltar, o texto aparece sozinho sem precisar ditar tudo de novo. É, esse é um requisito que faz toda a diferença no dia a dia. O servidor, o disco é rápido. A filha precisa manter a ordem urinal dos teixos, não quer dizer untar cada teixo na posição certa. Quando eu apertar parar, o texto final precisa aparecer em cerca de um segundo. Terceiro, vamos cuidar dos nomes Pops que o modelo Simpierra. Tuff Al das regras fixas um modelo pequeno e r pode limpar a pontua e repeti E muito cuidado com palavras reais do português. Um artigo comum e o verbo é não são muletas de fala. O Arato pensa na privacidade dos dados desde o começo. É, a verificação de seguidos também vale para texto ditado. Coloque limite de tamanho e de tempo nos pedaços, inclusivo para convidados nas salas. Mandei a tela acesa enquanto o microfone te gravando para o celular não tá vai no meio. Se o Vespê aprovar os números e a escrita no Terras que a lhe estiver redonda, a gente fecha essa etapa do ICO.",
+          "scores": {
+            "wanted": {
+              "refWords": 412,
+              "hypWords": 235,
+              "substitutions": 41,
+              "deletions": 184,
+              "insertions": 7,
+              "edits": 232,
+              "wer": 0.5631067961165048,
+              "wordsAdded": 7,
+              "namesSpoken": 16,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 4,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 3,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 8,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            },
+            "literal": {
+              "refWords": 433,
+              "hypWords": 235,
+              "substitutions": 36,
+              "deletions": 203,
+              "insertions": 5,
+              "edits": 244,
+              "wer": 0.5635103926096998,
+              "wordsAdded": 5,
+              "namesSpoken": 16,
+              "namesRight": 0,
+              "nameDetails": [
+                {
+                  "name": "Ichor",
+                  "spoken": 4,
+                  "right": 0
+                },
+                {
+                  "name": "Vesper",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "Sable",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "TerraScale",
+                  "spoken": 3,
+                  "right": 0
+                },
+                {
+                  "name": "gamma",
+                  "spoken": 3,
+                  "right": 0
+                }
+              ],
+              "fillersSpoken": 0,
+              "fillersLeft": 0,
+              "madeUpWords": 0
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "overall": {
+    "runs": 2,
+    "wanted": {
+      "recordings": 28,
+      "speechRecordings": 24,
+      "silenceOrNoiseRecordings": 4,
+      "refWords": 2252,
+      "hypWords": 1928,
+      "edits": 704,
+      "wer": 0.31261101243339257,
+      "meanWer": 0.34627366221505623,
+      "namesSpoken": 134,
+      "namesRight": 24,
+      "nameRate": 0.1791044776119403,
+      "fillersSpoken": 46,
+      "fillersLeft": 12,
+      "wordsAdded": 114,
+      "madeUpWords": 6
+    },
+    "literal": {
+      "recordings": 28,
+      "speechRecordings": 24,
+      "silenceOrNoiseRecordings": 4,
+      "refWords": 2376,
+      "hypWords": 1928,
+      "edits": 674,
+      "wer": 0.2836700336700337,
+      "meanWer": 0.2691486559008089,
+      "namesSpoken": 134,
+      "namesRight": 24,
+      "nameRate": 0.1791044776119403,
+      "fillersSpoken": 0,
+      "fillersLeft": 0,
+      "wordsAdded": 36,
+      "madeUpWords": 6
+    },
+    "timing": {
+      "medianFirstWordMs": 490,
+      "meanFirstWordMs": 1509,
+      "medianLastWordMs": 490,
+      "meanLastWordMs": 1509,
+      "maxLastWordMs": 7977
+    }
+  }
+}
