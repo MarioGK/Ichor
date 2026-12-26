@@ -14,11 +14,13 @@ function above({ item, card }: WaitCard, cards: readonly WaitCard[]): [Point, Po
   return [[x, card.top], [x, item.top - gap / 2]]
 }
 
-function toLane(end: WaitCard, cards: readonly WaitCard[], firstColumn: number): Point[] {
+// Center the lane in the measured body padding shared by all sections,
+// even when auto-fit gives each section a different number of columns.
+function toLane(end: WaitCard, cards: readonly WaitCard[], firstLeft: number): Point[] {
   const { item, card } = end
   // The SVG starts at the outer edge of the body, so its padding is inside the drawing.
-  const lane = firstColumn / 2
-  if (item.left === firstColumn) {
+  const lane = firstLeft / 2
+  if (item.left === firstLeft) {
     const y = (card.top + card.bottom) / 2
     return [[card.left, y], [lane, y]]
   }
@@ -30,13 +32,14 @@ export function cityWaitPaths(cards: readonly WaitCard[], sourceId: string, targ
   const byId = new Map(cards.map(c => [c.id, c]))
   const source = byId.get(sourceId)
   if (!source) return []
-  const firstColumn = Math.min(...cards.map(c => c.item.left))
+  const firstLeft = Math.min(...cards.map(c => c.item.left))
   const paths: WaitPath[] = []
   for (const targetId of new Set(targetIds)) {
     const target = byId.get(targetId)
     if (!target || target === source) continue
-    const approach = source.item.top === target.item.top ? above : toLane
-    const points = [...approach(source, cards, firstColumn), ...approach(target, cards, firstColumn).reverse()]
+    const approach = (end: WaitCard) => source.item.top === target.item.top
+      ? above(end, cards) : toLane(end, cards, firstLeft)
+    const points = [...approach(source), ...approach(target).reverse()]
     paths.push({ targetId, d: "M" + points.map(([x, y]) => x + " " + y).join(" L") })
   }
   return paths

@@ -14,7 +14,7 @@ function crosses(a: Point, b: Point, box: WaitBox) {
     && Math.max(a.y, b.y) > box.top && Math.min(a.y, b.y) < box.bottom
 }
 
-function check(width: number, cards: WaitCard[], headings: WaitBox[], source: WaitCard, targets: WaitCard[]) {
+function check(body: WaitBox, cards: WaitCard[], headings: WaitBox[], source: WaitCard, targets: WaitCard[]) {
   const ids = targets.map(c => c.id)
   const paths = cityWaitPaths(cards, source.id, [...ids, "missing", source.id, ...ids])
   assert.deepEqual(paths.map(p => p.targetId), ids)
@@ -28,10 +28,17 @@ function check(width: number, cards: WaitCard[], headings: WaitBox[], source: Wa
       return { x: values[0]!, y: values[1]! }
     })
     assert.ok(points.length >= 2)
-    // Include the full 2px stroke inside the scroll viewport.
-    for (const { x } of points) assert.ok(x >= 1 && x <= width - 1, "clipped path: " + d)
+    const target = targets.find(c => c.id === targetId)!
+    for (const { x, y } of points) {
+      // Keep the full 2px stroke inside the drawing.
+      assert.ok(x >= body.left + 1 && x <= body.right - 1, d + " clipped horizontally")
+      assert.ok(y >= body.top + 1 && y <= body.bottom - 1, d + " clipped vertically")
+    }
+    if (source.item.top !== target.item.top && source.item.left === 16) {
+      assert.equal(points[0]!.x, source.card.left, d)
+    }
     assert.ok(onEdge(points[0]!, source.card), d)
-    assert.ok(onEdge(points.at(-1)!, targets.find(c => c.id === targetId)!.card), d)
+    assert.ok(onEdge(points.at(-1)!, target.card), d)
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1]!
       const b = points[i]!
@@ -48,19 +55,19 @@ function check(width: number, cards: WaitCard[], headings: WaitBox[], source: Wa
 function layout(width: number, columns: number) {
   const cards: WaitCard[] = []
   const headings: WaitBox[] = []
-  const padding = 16 // .atlas-city-body, measured from its outer edge like CityWaitLines
-  let y = 0
+  const inset = 16 // .atlas-city-body, measured from its outer edge like CityWaitLines
+  let y = 18
   function group(count: number) {
-    headings.push({ left: padding + 2, right: width - padding - 2, top: y, bottom: y + 21.5 })
+    headings.push({ left: inset + 2, right: width - inset - 2, top: y, bottom: y + 21.5 })
     y += 21.5 + 8
     const cols = Math.min(count, columns)
-    const step = (width - 2 * padding + 8) / cols
+    const step = (width - 2 * inset + 8) / cols
     for (let i = 0; i < count; i += cols) {
       const row: WaitCard[] = []
       for (let j = 0; j < cols && i + j < count; j++) {
         const id = String(cards.length + row.length)
         const height = 88 + ((i + j) % 3) * 19.25
-        const card = { left: padding + j * step, right: padding + (j + 1) * step - 8, top: y, bottom: y + height }
+        const card = { left: inset + j * step, right: inset + (j + 1) * step - 8, top: y, bottom: y + height }
         row.push({ id, card, item: { ...card, bottom: card.bottom + (id === "5" ? 248 : 44) } })
       }
       const bottom = Math.max(...row.map(c => c.item.bottom))
@@ -73,7 +80,8 @@ function layout(width: number, columns: number) {
   group(1)
   group(11)
   group(2)
-  for (const source of cards) check(width, cards, headings, source, cards.filter(c => c !== source))
+  const body = { left: 0, right: width, top: 0, bottom: y - 18 + 20 }
+  for (const source of cards) check(body, cards, headings, source, cards.filter(c => c !== source))
   assert.deepEqual(cityWaitPaths(cards, "5", []), [])
   assert.deepEqual(cityWaitPaths(cards, "missing", ["5"]), [])
   assert.deepEqual(cityWaitPaths(cards, "5", ["missing", "5"]), [])
