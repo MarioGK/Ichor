@@ -1,7 +1,7 @@
 /** Shared model catalog hook and reusable searchable model selector (popover on desktop, bottom sheet on phone). */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
-import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type ServerCatalog } from "../model-list.ts"
+import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type ModelSound, type ServerCatalog } from "../model-list.ts"
 import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Settings, Tier } from "../types.ts"
@@ -369,6 +369,25 @@ export function formatDuration(minutes: number): string {
   return rounded === 1 ? "1 minute" : `${rounded} minutes`
 }
 
+/** One plain line summarising what the maker says about sound, what the real try showed, and when. */
+export function formatModelSoundLine(sound: ModelSound | undefined, formatWhen: (at: number) => string = short): string {
+  if (!sound) return ""
+  const makerPart = sound.maker === true
+    ? "Maker says it hears sound"
+    : sound.maker === false
+      ? "Maker says text only"
+      : "Maker does not say"
+  const when = typeof sound.at === "number" && Number.isFinite(sound.at) && sound.at > 0
+    ? ` (${formatWhen(sound.at)})`
+    : ""
+  const realPart = sound.real === "heard"
+    ? `real try heard sound${when}`
+    : sound.real === "not"
+      ? `real try did not hear sound${when}`
+      : "not tried yet"
+  return `${makerPart}; ${realPart}.`
+}
+
 /** Keeps the current level if the new model supports it, else picks the new model's default (or first level). */
 export function nextLevelFor(model: Pick<Model, "levels" | "level">, currentLevel: string | undefined): string | undefined {
   if (!model.levels.length) return undefined
@@ -579,6 +598,7 @@ export function ModelPick({
   const [draftKey, setDraftKey] = useState(() => valueParts.key)
   const [draftLevel, setDraftLevel] = useState<string | undefined>(() => valueParts.level)
   const [historyKey, setHistoryKey] = useState<string | undefined>()
+  const [hearingBusy, setHearingBusy] = useState<Record<string, number>>({})
   const [manualOpen, setManualOpen] = useState(() => cat.models.length === 0)
   const [manualText, setManualText] = useState(() => cat.models.length === 0 ? value : "")
   const [manualErr, setManualErr] = useState("")
@@ -1303,6 +1323,7 @@ export function ModelPick({
                         <b className="mp-name">{m.name}</b>
                         {isDraft && <span className="mp-check" aria-hidden="true" />}
                         {showMaker && <span className="mp-maker">{m.maker}</span>}
+                        {m.sound?.way === "sound" && <span className="mp-sound-mark">Hears sound</span>}
                       </div>
                       {provider && <span className="mp-provider">{provider}</span>}
                       {gf && <p className="mp-good">{gf}</p>}
@@ -1343,6 +1364,22 @@ export function ModelPick({
                     </dl> : <p className="dim">Not enough tasks yet.{st && st.tasks > 0 ? ` (${st.tasks} of ${MIN_TASKS} finished tasks so far.)` : ""}</p>}
                     </>}
                     {can && srvText && <p className="mp-srv">{srvText}</p>}
+                    {m.sound && <div className="mp-sound-row">
+                      <p className="mp-sound-line">{formatModelSoundLine(m.sound)}</p>
+                      {can && cat.refresh && <button
+                        type="button"
+                        className="quiet mp-sound-retry"
+                        disabled={!!hearingBusy[m.key] && (m.sound.at ?? 0) <= hearingBusy[m.key]!}
+                        onClick={e => {
+                          e.stopPropagation()
+                          if (order("model.hear", { model: m.key })) {
+                            setHearingBusy(prev => ({ ...prev, [m.key]: Date.now() }))
+                          }
+                        }}
+                      >
+                        {hearingBusy[m.key] && (m.sound.at ?? 0) <= hearingBusy[m.key]! ? "Trying…" : "Try again"}
+                      </button>}
+                    </div>}
                   </div>}
                 </div>
               })}

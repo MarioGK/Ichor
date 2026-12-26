@@ -1,4 +1,5 @@
 /** Looks what taking a live quest back would do. It only reads: it never commits, never pushes and leaves the clone clean. */
+import { undoRange } from "./shapes.ts"
 import { git } from "./git.ts"
 import type { Project, UndoFound } from "./types.ts"
 import { undoTouches, type UndoFile } from "./undo-data.ts"
@@ -65,7 +66,8 @@ echo "@range $from_sha $tip_sha"
 git checkout -q --detach "$main_sha"
 git reset -q --hard "$main_sha"
 git clean -fdq
-git diff --binary --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$from_sha" "$tip_sha" > "$tmp/patch"
+${undoRange("tip_sha")}
+git diff --binary --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$patch_from" "$patch_tip" > "$tmp/patch"
 can=yes
 if [ ! -s "$tmp/patch" ]; then
   can=unknown
@@ -81,6 +83,7 @@ echo "@can $can"
 # Both names of a renamed file count.
 declare -A mine covered
 git diff --name-only --no-renames -z "$from_sha" "$tip_sha" > "$tmp/mine"
+if [ "$patch_tip" != "$tip_sha" ]; then git diff --name-only --no-renames -z "$patch_from" "$patch_tip" >> "$tmp/mine"; fi
 while IFS= read -r -d '' f; do mine["$f"]=1; done < "$tmp/mine"
 
 : > "$tmp/known"

@@ -218,6 +218,10 @@
   overflow-wrap: anywhere;
 }
 
+.gq-page[data-state="paused"] .gq-why-banner {
+  white-space: pre-line;
+}
+
 .gq-why-banner[data-tone="bad"] {
   border-color: var(--bad-border);
   border-left-color: var(--bad);

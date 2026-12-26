@@ -7,7 +7,8 @@ import * as access from "./access.ts"
 import { tooMany, type Me } from "./auth.ts"
 import { MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
 import { TooBig, upload } from "./media.ts"
-import { speech, transcribe } from "./speech.ts"
+import { recorded } from "./voice.ts"
+import { speech } from "./speech.ts"
 import { home } from "./store.ts"
 import type { Media } from "./types.ts"
 
@@ -224,11 +225,7 @@ async function storeFromFile(
   })
   const file = await upload(req, { name: meta.name, by: meta.by, project: meta.project })
   if (!speech() || !file.type.startsWith("audio/")) return file
-  const heard = await transcribe(file.id, { me, project: meta.project }).catch((e: unknown) => {
-    console.error("Voice:", e instanceof Error ? e.message : e)
-    return undefined
-  })
-  return { ...file, text: heard }
+  return recorded(file, me, meta.project, null)
 }
 
 function storeErrorResponse(e: unknown): { response: Response; permanent: boolean } {

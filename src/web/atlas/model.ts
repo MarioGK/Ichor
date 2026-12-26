@@ -164,7 +164,8 @@ function placeSubFromEta(q: Quest, state: AtlasState, glance: QuestGlance, quest
     return short ? `${roundTag} · ${short}` : (q.round > 1 ? `Angel, round ${q.round}` : "With the Angel")
   }
 
-  // Building / Planning / Pushing / Going live
+  // Building / Looking / Planning / Pushing / Going live
+  if (q.state === "stuck" && q.help?.state === "looking") return "Looking"
   if (q.state === "planning") return withEta("Planning")
   if (q.state === "pushing" || q.state === "going") return withEta("Going live")
   if (st === "Joining") return withEta("Joining")
@@ -174,15 +175,19 @@ function placeSubFromEta(q: Quest, state: AtlasState, glance: QuestGlance, quest
 }
 
 function atlasStateOf(q: Quest): AtlasState {
+  if (q.state === "stuck") {
+    if (q.help?.state === "looking") return "building"
+    if (q.help?.state === "waiting") return "waiting"
+    return "stuck"
+  }
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") return "needs-model"
   switch (q.state) {
     case "asking": return "needs-plan"
     case "push?": return "needs-live"
-    case "stuck": return "stuck"
     case "judging": return "judging"
+    case "planning":
     case "working":
       return !q.anyway && q.behind?.length ? "waiting" : "building"
-    case "planning":
     case "pushing":
     case "going":
       return "building"
@@ -352,7 +357,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
     const hero = atWork && q.hero && leaderById.has(q.hero) ? leaderById.get(q.hero)!.id : undefined
 
     if (q.state === "delivered") delivered++
-    if (q.state === "stuck") stuckIds.push(q.id)
+    if (state === "stuck") stuckIds.push(q.id)
 
     const detail: AtlasQuestPlace = {
       kind: "quest",

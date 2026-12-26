@@ -4,12 +4,14 @@ import { sends as sendsNow, useDevice } from "./device.ts"
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { attachActive, startAttach, type AttachFile } from "./attach.ts"
-import { fromOutboxFiles, parseTrayFiles, parseUploadResponse, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
+import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
-import { Dictation, notifySent, sendVoiceLater, usePendingVoice } from "./dictation.tsx"
+import { Dictation, notifySent, sendVoiceLater, usePendingVoice, type RecordingMeta } from "./dictation.tsx"
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
+import { recordingUploads } from "./voice-upload.ts"
+import { taken, useVoice } from "./voice/take.ts"
 import { Tray } from "./tray.tsx"
 import { go, Icon } from "./ui.tsx"
 
@@ -69,9 +71,13 @@ export function focusComposer(chat: string): boolean {
   el.focus()
   return true
 }
-
 holds.add(() => attachActive() || [...boxes.values()].some(b => b.files.some(f => !f.ready && !f.error)))
-const patch = (chat: string, key: string, x: Partial<AttachFile>) => change(chat, { files: box(chat).files.map(f => f.key === key ? { ...f, ...x } : f) })
+const patch = (chat: string, key: string, x: Partial<AttachFile>) => {
+  const cur = box(chat)
+  if (!cur.files.some(f => f.key === key)) return
+  change(chat, { files: cur.files.map(f => f.key === key ? { ...f, ...x } : f) })
+}
+const { sendFile, uploadVoice, voiceUploads } = recordingUploads(box, change, patch)
 const addNotes = (chat: string, incoming: string[]) => {
   const cur = box(chat).notes, next = mergeNotes(cur, incoming)
   if (next !== cur) change(chat, { notes: next })
@@ -139,6 +145,12 @@ function upload(
 function retry(chat: string, f: AttachFile) {
   const cur = box(chat).files.find(x => x.key === f.key)
   if (!cur || !cur.source || !cur.target || cur.ready) return
+  const recording = voiceUploads.get(cur.key)
+  if (recording) {
+    change(chat, { notes: [] })
+    sendFile(chat, cur.key, cur.target, cur.source, cur.name, recording)
+    return
+  }
   if (cur.preview) URL.revokeObjectURL(cur.preview)
   change(chat, { notes: [] })
   patch(chat, cur.key, {
@@ -164,32 +176,12 @@ function retry(chat: string, f: AttachFile) {
   })
 }
 
-/** Sends one voice recording. The answer of the server may carry the words of a recording. */
-function uploadVoice(chat: string, target: Target, file: Blob, name: string, voice?: "done" | "later", done?: (res: { ok: boolean; text?: string; aborted?: boolean }) => void) {
-  const key = makeId(), type = file.type || "application/octet-stream"
-  const x = new XMLHttpRequest()
-  const where = `project=${encodeURIComponent(target.project!)}`
-  const mode = voice ? `&voice=${encodeURIComponent(voice)}` : ""
-  change(chat, { files: [...box(chat).files, { key, name, type, size: file.size, kind: "sound", ready: false, part: 0, stop: () => x.abort() }] })
-  x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}${mode}`)
-  x.setRequestHeader("content-type", type)
-  x.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) patch(chat, key, { part: e.loaded / e.total }) }
-  const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why, retry: false, label: undefined, stop: undefined }); done?.({ ok: false }) }
-  x.onabort = () => done?.({ ok: false, aborted: true })
-  x.onerror = () => failed("The upload did not get through.")
-  x.onload = () => {
-    const cur = box(chat).files.find(f => f.key === key)
-    const out = parseUploadResponse(x.responseText, x.status, cur)
-    if (!out.ok) return failed(out.error)
-    patch(chat, key, out.patch)
-    done?.({ ok: true, text: out.heard })
-  }
-  x.send(file)
-}
-
 function drop(chat: string, f: AttachFile) {
+  const takeId = f.takeId ?? voiceUploads.get(f.key)?.takeId
+  voiceUploads.delete(f.key)
   f.stop?.()
   if (f.preview) URL.revokeObjectURL(f.preview)
+  if (takeId && !f.id) taken(takeId)
   change(chat, { files: box(chat).files.filter(x => x.key !== f.key), queued: false })
 }
 
@@ -327,6 +319,47 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       }
     })
   }, [chat, b.text])
+  const activeVoice = useVoice(chat, speech ? live.me?.id : undefined)
+
+  // Show a finished recording in the tray at once after Stop, playable from the device before upload begins.
+  useEffect(() => {
+    if (!speech) return
+    const cur = box(chat)
+    const showPending = !!activeVoice && !!activeVoice.recording && !!activeVoice.name && (activeVoice.state === "ending" || activeVoice.state === "waits")
+    const stalePending = cur.files.filter(f => f.voicePending && (!showPending || f.takeId !== activeVoice!.id))
+    if (stalePending.length) {
+      for (const f of stalePending) if (f.preview) URL.revokeObjectURL(f.preview)
+      change(chat, { files: cur.files.filter(f => !stalePending.includes(f)) })
+    }
+    if (showPending && activeVoice?.recording && activeVoice.name) {
+      const latest = box(chat)
+      const exists = latest.files.some(f => f.takeId === activeVoice.id)
+      if (!exists && latest.files.length < 10) {
+        const preview = URL.createObjectURL(activeVoice.recording)
+        change(chat, {
+          files: [
+            ...latest.files,
+            {
+              key: makeId(),
+              takeId: activeVoice.id,
+              voicePending: true,
+              name: activeVoice.name,
+              type: activeVoice.recording.type || "audio/wav",
+              size: activeVoice.recording.size,
+              kind: "sound",
+              part: 0,
+              seconds: activeVoice.seconds,
+              peaks: activeVoice.peaks,
+              preview,
+              previewKind: "sound",
+              ready: false,
+              target: targetRef.current(latest.text),
+            },
+          ],
+        })
+      }
+    }
+  }, [speech, chat, activeVoice])
 
   const add = (files: Iterable<File>, stem = "file") => {
     take(chat, targetRef.current(box(chat).text), files, stem)
@@ -478,12 +511,21 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       onChange={text => { change(chat, { text, notes: [], queued: false }); onTyping?.() }}
       textarea={field}
       onSend={send}
-      onRecording={(blob, name, voice) => new Promise(resolve => {
+      onRecording={(blob, name, voice, meta?: RecordingMeta) => new Promise(resolve => {
         const cur = box(chat)
-        const cleaned = cur.files.filter(f => !(f.error && f.name === name))
-        if (cleaned.length !== cur.files.length) change(chat, { files: cleaned })
-        if (box(chat).files.length >= 10) { addNotes(chat, ["A message takes 10 files at most."]); return resolve({ ok: false }) }
-        uploadVoice(chat, targetRef.current(box(chat).text), blob, name, voice, resolve)
+        const hasSame = Boolean(meta?.takeId && cur.files.some(f => !f.id && f.takeId === meta.takeId))
+        if (!hasSame) {
+          const cleaned = cur.files.filter(f => !(f.error && f.name === name))
+          if (cleaned.length !== cur.files.length) change(chat, { files: cleaned })
+          if (box(chat).files.length >= 10) { addNotes(chat, ["A message takes 10 files at most."]); return resolve({ ok: false }) }
+        }
+        uploadVoice(chat, targetRef.current(box(chat).text), blob, name, {
+          voice,
+          takeId: meta?.takeId,
+          seconds: meta?.seconds,
+          peaks: meta?.peaks,
+          done: resolve,
+        })
       })}
       primary
     />}
