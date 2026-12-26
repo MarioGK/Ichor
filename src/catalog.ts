@@ -1,6 +1,5 @@
 /** Reads the real model catalog and usage limits from each server over T3 Code's MCP endpoint, and caches the last good list. */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { readServerHearing, soundSummary } from "./hearing.ts"
 import {
   CATALOG_FRESH_MS,
   defaultOptionId,
@@ -450,7 +449,6 @@ async function readServer(s: Server): Promise<ServerSnapshot> {
   }
   const limBlock = extractBlocks(r.out, "@ichor-limits-begin", "@ichor-limits-end")[0]
   const limits = limBlock ? parseLimits(limBlock) : []
-  await readServerHearing(s).catch(() => {})
   return buildSnapshot(s.id, caps, limits, now)
 }
 
@@ -597,7 +595,6 @@ export function modelList(now = Date.now()): ModelList {
       ...(m.level ? { level: m.level } : {}),
       servers: serverEntries,
       star: ownerStars ? ownerStars.has(m.key) : m.favorite,
-      sound: soundSummary(m.key, serverEntries.map(s => s.id)),
     }
   })
   models.sort((a, b) => Number(b.star) - Number(a.star) || a.maker.localeCompare(b.maker) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key))

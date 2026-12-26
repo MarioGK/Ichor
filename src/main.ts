@@ -13,8 +13,7 @@ import { bearer, callback, caller, checkOwner, https, live, login, logout, openK
 import { bundleWeb } from "./bundle.ts"
 import { care } from "./care.ts"
 import { behind } from "./behind.ts"
-import { watchHearing } from "./hearing.ts"
-import { canRun, refreshModels, watchCatalog } from "./catalog.ts"
+import { refreshModels, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
 import { defaults, elastic } from "./elastic.ts"
 import { handleFilm } from "./film.ts"
@@ -665,5 +664,5 @@ if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   care()
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, () => watchHearing(canRun), agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }
