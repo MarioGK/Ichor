@@ -96,6 +96,8 @@ export type GodState = {
   noSave?: string
   /** Set on non-owner turns when quests or questions are open. */
   noDecide?: string
+  /** Sent on eligible owner routine and to-do turns. */
+  notice?: string
   files?: string
 }
 
@@ -123,6 +125,7 @@ export type GodDelta = {
   chat?: string[]
   noSave?: string
   noDecide?: string
+  notice?: string
   notes: string[]
   files?: string
 }
@@ -138,10 +141,10 @@ ${part("Notes:", notes.join("\n"))}`
 
 export const god = (x: GodState, chat: string[]) => `${GOD_RULES}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Notice:", x.notice)}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}${x.now ? ` Now: ${x.now}.` : ""}
-${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Notice:", x.notice)}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godRead = (
   contents: string,
