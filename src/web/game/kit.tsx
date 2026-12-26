@@ -1730,7 +1730,23 @@ export function You({ text, moves, onMove, title = "Needs you", busyId, disabled
       {text && <p className="gk-you-text">{text}</p>}
       {moves && moves.length > 0 && (
         <div className="gk-you-moves">
-          {moves.map(m => (
+          {moves.map(m => m.target && !disabled && busyId === undefined ? (
+            <Tip key={m.id} text={m.tip} tone="you">
+              <a
+                className="gk-btn"
+                data-kind="you"
+                href={m.target.href}
+                onClick={e => {
+                  if (!onMove || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                  e.preventDefault()
+                  feel("open")
+                  onMove(m)
+                }}
+              >
+                {m.say}
+              </a>
+            </Tip>
+          ) : (
             <Button
               key={m.id}
               kind={m.asksFirst ? "danger" : m.main ? "you" : "quiet"}
