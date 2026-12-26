@@ -48,6 +48,13 @@ try {
   for (const kind of ["message", "progress", "warning", "request"]) {
     const m = due()
     const pending = get("todo", m.todo!.id)!
+    // A notice settles this wake without proving that anyone checked the soil.
+    const checkSettlement = () => {
+      const current = get("todo", pending.id)
+      equal(current?.state, "open")
+      equal(current?.due, undefined)
+      equal(current?.when, undefined)
+    }
     const request = kind === "request"
     const notice = { kind, text: `Private soil ${kind} token=abc123456`, quest: 7,
       to: member.id, project: other.id, order: "delete", asks: !request, question: "approve" }
@@ -78,7 +85,7 @@ try {
     equal(r.asks, request)
     deepStrictEqual(r.answers, request ? ["Water mint", "Wait"] : undefined)
     equal(get("message", m.id)?.became?.kind, "answer")
-    equal(get("todo", pending.id)?.state, request ? "open" : "done")
+    checkSettlement()
     equal(view(owner, "message", r)?.text, r.text)
     for (const reader of [member, guest]) {
       equal(view(reader, "message", r), undefined)
@@ -88,13 +95,12 @@ try {
     save("todo", pending)
     save("message", m)
     deepStrictEqual(god.apply(p, [m], { reply: "Changed retry" }, retry), [])
-    equal(get("todo", pending.id)?.state, request ? "open" : "done")
+    checkSettlement()
     equal(get("message", m.id)?.note, "done")
-    // A crash after close leaves the scanner to infer asks from the durable reply.
+    // After a crash between close and settlement, the scanner consumes the same wake.
     save("todo", pending)
     todosDue(now + 1)
-    equal(get("todo", pending.id)?.state, request ? "open" : "done")
-    equal(get("todo", pending.id)?.due, undefined)
+    checkSettlement()
     god.apply(p, [m], answer, retry)
     deepStrictEqual(replies(m), [r])
   }
