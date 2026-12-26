@@ -352,6 +352,17 @@ function clampPieceSamples(samples: Float32Array): Float32Array {
   return padded
 }
 
+/** Tells the server that browser-side decoding/piece upload could not finish so Media.hearing is cleared. */
+export async function clearLargeAudioHearing(mediaId: string): Promise<void> {
+  if (!mediaId || typeof fetch !== "function") return
+  try {
+    await fetch(`/media/${encodeURIComponent(mediaId)}/words?failed=1`, {
+      method: "POST",
+      keepalive: true,
+    })
+  } catch {}
+}
+
 /**
  * Decodes a large non-WAV sound file to 16 kHz mono in the browser via OfflineAudioContext,
  * then sends ordered WAV pieces (each under 4 MiB / 130 s, safely under 24 MB) sequentially to

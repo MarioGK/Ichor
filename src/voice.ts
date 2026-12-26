@@ -15,6 +15,12 @@ import { fold, type Part, type Word } from "./words.ts"
 /** True when `Media.voice` holds a pending/deferred late-voice job object rather than a boolean marker. */
 export const isLateVoice = (v: Media["voice"]): v is LateVoice => typeof v === "object" && v !== null
 
+/** True for non-WAV audio over 25 MB, whose words arrive from browser-cut WAV pieces at POST /media/<id>/words. */
+const isBrowserSplitAudio = (m: Pick<Media, "size" | "type">) => {
+  const mime = m.type.split(";")[0]!.trim().toLowerCase()
+  return m.size > PROXY_MAX_BYTES && mime.startsWith("audio/") && mime !== "audio/wav" && mime !== "audio/wave" && mime !== "audio/x-wav"
+}
+
 const no = (why: string): never => { throw new Error(why) }
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 const line = (v: unknown, max: number) => { const s = typeof v === "string" && v.length <= max ? v.trim() : no("That text is missing or too long."); return s && !/[\x00-\x1f\x7f]/.test(s) ? s : no("That needs to be one line of text.") }
@@ -259,7 +265,7 @@ export function wakeLateVoice() {
 const activeForeground = new Set<string>()
 
 function pendingTimestamp(m: Media): number | undefined {
-  if (activeForeground.has(m.id) || mediaParts.has(m.id)) return undefined
+  if (activeForeground.has(m.id) || mediaParts.has(m.id) || isBrowserSplitAudio(m)) return undefined
   if (isLateVoice(m.voice)) return m.voice.text ? undefined : m.voice.since
   if (typeof m.hearing === "number" && !m.words && m.type.startsWith("audio/")) return m.hearing
   return undefined
@@ -272,6 +278,10 @@ async function runLateVoice() {
     while (!ending()) {
       const now = Date.now()
       for (const m of all("media")) {
+        if (isBrowserSplitAudio(m) && typeof m.hearing === "number" && !mediaParts.has(m.id) && now - m.hearing >= MEDIA_PARTS_TTL_MS) {
+          clearLateVoice(m.id)
+          continue
+        }
         const since = isLateVoice(m.voice) ? m.voice.since : (typeof m.hearing === "number" ? m.hearing : undefined)
         if (since !== undefined && now - since >= LATE_VOICE_MAX_AGE) clearLateVoice(m.id)
       }
@@ -481,6 +491,14 @@ export async function mediaWordsPiece(
   if (!m.type.startsWith("audio/")) return wrong(400, "That is no audio file.")
 
   const q = url.searchParams
+  if (q.get("failed") === "1") {
+    mediaParts.delete(mediaId)
+    const latest = get("media", mediaId)
+    if (latest && latest.hearing !== undefined) {
+      save("media", { ...latest, hearing: undefined })
+    }
+    return Response.json({ ok: true, done: true })
+  }
   const nRaw = q.get("n") ?? ""
   const ofRaw = q.get("of") ?? ""
   if (!/^\d{1,3}$/.test(nRaw) || !/^\d{1,3}$/.test(ofRaw)) return wrong(400, "Send piece index n and count of.")
@@ -552,8 +570,9 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
   if (mode === "done") return file
   if (mode === "later") { scheduleLateVoice(file, { me, project }); return file }
   // Non-WAV audio files over 25 MB are transcribed via browser-made WAV pieces at POST /media/<id>/words.
-  if (file.size > PROXY_MAX_BYTES && file.type !== "audio/wav") {
-    return file
+  // Register pending hearing right away so words-only recipients wait for the browser transcript.
+  if (isBrowserSplitAudio(file)) {
+    return save("media", { ...(get("media", file.id) ?? file), hearing: Date.now() }) as Media
   }
   // Mark hearing while transcribing so starting()/agent() can wait if needed and restarts pick it up.
   activeForeground.add(file.id)
