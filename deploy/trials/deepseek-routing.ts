@@ -179,6 +179,7 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits src/agen
     models: { ...defaultModels, leader: astra, party: astra, judge: astra },
     allowed: { party: [cheap, strong], judge: [strong] } }, { "src/agent.ts": "atomicWrite(p.key, key)\n" })
   const seen: string[] = []
+  let quickLook = false
   c.agent(byRole({
     builder: [
       t => {
@@ -201,12 +202,17 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits src/agen
     },
     judge: t => {
       seen.push(t.model)
-      need(!t.message.includes("quick look"), "The Angel must give the full review.")
+      // Throwing inside the simulated Angel makes the engine retry the launch.
+      if (t.message.includes("quick look")) {
+        quickLook = true
+        return { status: "running", text: "" }
+      }
       return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
     },
   }))
   const q = c.post(p, wish)
-  const done = await c.waitFor(q.id, x => x.state === "delivered")
+  const done = await c.waitFor(q.id, x => quickLook || x.state === "delivered")
+  need(!quickLook, "The Angel must give the full review for src/agent.ts.")
   need(!done.small && done.large?.why.includes("src/agent.ts"), JSON.stringify(done.large))
   need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
   need(c.mainFile(p, "src/agent.ts") === "atomicWrite(p.key, key)\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
