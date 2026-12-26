@@ -740,6 +740,9 @@ try {
   await waitFor(`document.querySelector(".gn-input")`, "fold reopened")
   const draftAfter = await evalPage<string>(`document.querySelector(".gn-input").value`)
   need(draftAfter === "Draft that must survive fold", `Unsent draft lost across fold toggle: ${JSON.stringify(draftAfter)}`)
+  // Same key as the old Tavern field had, so that what somebody half wrote there is still there in History
+  const kept = await evalPage<string | null>(`localStorage.getItem("text tavern lantern")`)
+  need(kept === "Draft that must survive fold", `Unsent draft must stay under the old Tavern key: ${JSON.stringify(kept)}`)
 
   // Submit note from History fold
   await evalPage(`document.querySelector(".gn-form button[type='submit']").click()`)

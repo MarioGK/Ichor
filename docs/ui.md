@@ -50,7 +50,7 @@ Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`,
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
 
-One truth for each thing: words, time left and "first try" from `glance.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
+One truth for each thing: words, time left and "first try" from `glance.ts`; counts come from `src/web/counts.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
 
 ## Settings: how to add a tab or a setting
 

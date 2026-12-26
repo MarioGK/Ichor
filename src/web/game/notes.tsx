@@ -32,7 +32,8 @@ function sayAngel(s: string): string {
 // --- Unsent draft persistence per workspace (survives fold close, navigation, reload) ---
 
 const drafts = new Map<string, string>()
-const draftKey = (projectId: string) => `notes-draft ${projectId}`
+/** The key of `useKeptText`, so that what was half written in the Tavern is still there. */
+const draftKey = (projectId: string) => `text tavern ${projectId}`
 
 export function readNoteDraft(projectId: string): string {
   if (drafts.has(projectId)) return drafts.get(projectId)!

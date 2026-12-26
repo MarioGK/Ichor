@@ -4,8 +4,9 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
-import { badge, needsYou } from "../../status.ts"
+import { badge } from "../../status.ts"
 import type { Leader, Project, Quest, Task } from "../../types.ts"
+import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -122,6 +123,7 @@ export type HeroRecord = {
   xpProgress: number
   memMax: number
   activeQuest?: Quest
+  isRunning: boolean
   needsOwner: boolean
   doingSince?: number
   stateWord: string
@@ -160,8 +162,10 @@ export function buildHeroRecord(
   tasks: readonly Task[],
   now = Date.now(),
   overrideBeingId?: string,
+  questGroup?: ReadonlyMap<string, CountGroup>,
 ): HeroRecord {
   const glance = leaderGlance(leader, { quests, tasks, now })
+  const groups = questGroup ?? counts({ projects: [], quests, tasks, now }).questGroup
   const { level, have, need } = levelOf(leader.xp)
   const toNext = Math.max(0, need - have)
   const xpProgress = need > 0 ? Math.min(1, have / need) : 0
@@ -174,7 +178,9 @@ export function buildHeroRecord(
       ? quests.find(q => q.id === glance.quest!.id && !over(q))
       : undefined
 
-  const needsOwner = !!activeQuest && needsYou(activeQuest)
+  const activeGroup = activeQuest ? groups.get(activeQuest.id) : undefined
+  const isRunning = activeGroup === "run"
+  const needsOwner = activeGroup === "you"
 
   let doingSince: number | undefined
   if (activeQuest) {
@@ -235,6 +241,7 @@ export function buildHeroRecord(
     xpProgress,
     memMax,
     activeQuest,
+    isRunning,
     needsOwner,
     doingSince,
     stateWord,
@@ -431,9 +438,14 @@ export const LeadersView = memo(function LeadersView({
   const avatars = team.map(l => `${l.id}:${l.avatar}`).join(",")
   useEffect(() => setBeingOverrides({}), [avatars])
 
+  const questGroup = useMemo(
+    () => counts({ projects: [project], quests, tasks, guest: !!guest, now: clockNow }).questGroup,
+    [project, quests, tasks, guest, clockNow],
+  )
+
   const records = useMemo(
-    () => team.map(l => buildHeroRecord(l, quests, tasks, clockNow, beingOverrides[l.id])),
-    [team, quests, tasks, clockNow, beingOverrides],
+    () => team.map(l => buildHeroRecord(l, quests, tasks, clockNow, beingOverrides[l.id], questGroup)),
+    [team, quests, tasks, clockNow, beingOverrides, questGroup],
   )
 
   const activeRecords = useMemo(() => records.filter(r => !r.leader.archived), [records])
@@ -522,7 +534,7 @@ export const LeadersView = memo(function LeadersView({
   }
 
   const selected = records.find(r => r.leader.id === selectedId) ?? activeRecords[0] ?? archivedRecords[0]!
-  const workingNow = activeRecords.filter(r => !!r.activeQuest)
+  const workingNow = activeRecords.filter(r => r.isRunning)
   const waitingForYou = activeRecords.filter(r => r.needsOwner)
   const totalDelivered = records.reduce((s, r) => s + r.delivered, 0)
 

@@ -25,18 +25,21 @@ import {
 import { sends } from "../device.ts"
 import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
-import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
 import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, Tavern, User } from "../../types.ts"
 import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
 import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
+import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
+import { agentsLabel, counts } from "../counts.ts"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { EtaLine } from "../now.tsx"
 import {
   agentHref,
   agentsHref,
@@ -75,7 +78,6 @@ import {
   Button,
   Done,
   Empty,
-  formatEtaParts,
   formatMs,
   formatSince,
   Glyph,
@@ -88,6 +90,7 @@ import {
   ToastStack,
   useClock,
   useKeys,
+  useSlowClock,
   useThemeMode,
   You,
 } from "./kit.tsx"
@@ -113,12 +116,6 @@ const ONE_MIN = 60_000
 /** Normalize prose for exact/near-exact deduplication (title vs gets, why vs you). */
 function normProse(s?: string): string {
   return (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-}
-
-/** Format ETA as ONE clean number (`~20 min`, using `mid` if present), keeping the range for its tooltip. */
-function formatSingleEta(eta: Eta): { short: string; tip: string } {
-  const { main, max } = formatEtaParts(eta)
-  return { short: main, tip: `${main}${max ? `, ${max},` : ""} until live. ${eta.why ?? ""}`.trim() }
 }
 
 /** Human-friendly duration without letter soup ("4 h 58", "30 min", "12 s"). */
@@ -224,7 +221,7 @@ const QuestNow = memo(function QuestNow({
     <section className="gq-now" aria-label="Now">
       <div className="gq-sec-mini">
         <span>Now</span>
-        {items.length > 1 && <span className="gk-num">{items.length} active</span>}
+        {items.length > 1 && <span className="gk-num">{agentsLabel(items.length)}</span>}
       </div>
       <div className="gq-now-list">
         {items.map(d => {
@@ -367,6 +364,8 @@ function buildDevChips(
   tasks: Task[],
   stepList: QuestStep[],
   glance: QuestGlance,
+  project?: Project,
+  now?: number,
 ): DevChip[] {
   const chips: DevChip[] = []
 
@@ -391,8 +390,14 @@ function buildDevChips(
     })
   }
 
-  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south")
-  const liveAgents = glance.now
+  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south") from src/web/counts.ts
+  const liveAgents = counts({
+    projects: project ? [project] : [],
+    quests: [q],
+    tasks,
+    guest: false,
+    now,
+  }).all.agents.filter(a => a.questId === q.id)
   const activeServers = [...new Set(liveAgents.map(d => d.server).filter(Boolean) as string[])]
   const anyServers = activeServers.length
     ? activeServers
@@ -402,7 +407,7 @@ function buildDevChips(
     const srv = activeServers.length ? ` on ${activeServers.slice(0, 2).join(", ")}` : ""
     chips.push({
       key: "agents",
-      label: `${liveAgents.length} ${liveAgents.length === 1 ? "agent" : "agents"}${srv}`,
+      label: `${agentsLabel(liveAgents.length)}${srv}`,
       tip: liveAgents.map(d => `${d.who}${d.model ? ` (${d.model})` : ""}${d.server ? ` on ${d.server}` : ""}`).join(" · "),
     })
   } else if (anyServers.length > 0) {
@@ -1265,28 +1270,23 @@ const PartsMap = memo(function PartsMap({
 
 const StepBreakdown = memo(function StepBreakdown({
   stepList,
-  usualMap,
+  questEta,
   guest,
 }: {
   stepList: QuestStep[]
-  usualMap?: Usual
+  questEta?: QuestEta
   guest?: boolean
 }) {
-  const current = stepList.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
-
   return (
     <Plate as="section" tone="calm" cut="md" className="gq-steps-card" aria-label="Quest steps">
       <div className="gq-sec-head">
         <h2>Steps & minutes</h2>
-        {usualText && current && <span className="gq-sec-sub">{angelWords(current.label)}: {usualText}</span>}
       </div>
       <ol className="gq-steps" data-way="">
         {stepList.map(s => {
           const isCur = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCur)
-          const u = !guest ? usualMap?.[s.step] : undefined
-          const overRange = !!(showMs && u && u.high > 0 && s.ms! > u.high * ONE_MIN * 1.15)
+          const overRange = !!(isCur && questEta?.longer)
           return (
             <li
               key={s.step}
@@ -1741,6 +1741,7 @@ export function QuestPageView({
   changesInitial,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
+  const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const tabRefs = useRef<Partial<Record<QuestTab, HTMLButtonElement | null>>>({})
@@ -1777,7 +1778,7 @@ export function QuestPageView({
   const [notesOpen, setNotesOpen] = useState<boolean>(() => !!(initialNoteTarget || target === "notes"))
   const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || initialNoteTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useKeptText(`quest ${q?.id ?? ""}`)
   const narrow = useNarrow()
   const [flashed, setFlashed] = useState<string>()
 
@@ -2067,8 +2068,8 @@ export function QuestPageView({
     canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes
   )
 
-  const devChips = !guest ? buildDevChips(q, tasks, stepList, glance) : []
-  const etaInfo = glance.eta ? formatSingleEta(glance.eta) : undefined
+  const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
+  const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
 
   const handleMove = (m: Move) => {
     if (!canAct) return
@@ -2830,7 +2831,7 @@ export function QuestPageView({
                   )}
                   {planSection}
                   {askedSection}
-                  <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                  <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                   {devDetailsSection}
                 </div>
               )}
@@ -2901,14 +2902,6 @@ export function QuestPageView({
                     >
                       {angelWords(glance.state)}
                     </Tag>
-                    {etaInfo && (
-                      <Tip text={etaInfo.tip} title="Estimated time">
-                        <span className="gq-eta-single gk-num">
-                          <Glyph name="clock" size={12} />
-                          <span>{etaInfo.short}</span>
-                        </span>
-                      </Tip>
-                    )}
                   </div>
                 </div>
 
@@ -2929,7 +2922,8 @@ export function QuestPageView({
 
                 {(() => {
                   if (!glance.why) return null
-                  const whyText = angelWords(glance.why)
+                  const rawWhy = angelWords(glance.why)
+                  const whyText = questEta ? rawWhy.replace(/,\s*which is live in [^.]+\.?$/i, ".") : rawWhy
                   if (canAct && glance.you) {
                     if (q.state === "asking") return null
                     const youNorm = normProse(angelWords(glance.you.text))
@@ -2942,6 +2936,8 @@ export function QuestPageView({
                     </p>
                   )
                 })()}
+
+                {questEta && <EtaLine eta={questEta} large />}
 
                 {/* Single clean progress vein (no duplicate ring, no duplicate numbers or state sentence!) */}
                 <div
@@ -3050,7 +3046,7 @@ export function QuestPageView({
 
               {/* Desktop edge telemetry: Steps & Developer Details sit cleanly right in Column 2 */}
               <div className="gq-desktop-only gq-col-stack">
-                <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
                     <ProofShots shots={looseShots} label="Pictures" />
@@ -3108,7 +3104,7 @@ export function QuestPageView({
             <div className="gq-mobile-only gq-col-stack">
               {q.state !== "asking" && planSection}
               {askedSection}
-              <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+              <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
                   <ProofShots shots={looseShots} label="Pictures" />
@@ -3151,8 +3147,8 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const questProject = project ?? (q ? live.project.find(p => p.id === q.project) : undefined)
 
   const usualMap = useMemo(
-    () => q && !guest ? usual(live.quest, allTasks, q.project) : undefined,
-    [q?.project, guest, live.quest, allTasks],
+    () => q && !guest ? usual(live.quest, allTasks, q.project, { live: !!questProject?.live }) : undefined,
+    [q?.project, guest, live.quest, allTasks, questProject?.live],
   )
 
   const titleOf = useMemo(() => {

@@ -5,6 +5,7 @@ import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { AgentRun, Leader, Project, Quest, Role, Run, Task } from "../types.ts"
 import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
+import { useKeptText } from "./kept-text.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
@@ -144,7 +145,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <NowNext status={status} />
 
-    <StepLine q={q} tasks={tasks} usualMap={usualMap} guest={!owner} now={now} />
+    <StepLine q={q} tasks={tasks} usualMap={usualMap} live={!!project?.live} archived={!!locked} guest={!owner} now={now} />
 
     {q.state === "asking" && q.plan?.summary && (
       <Clamp text={q.plan.summary} className="quest-summary" limit={full ? 360 : 180} />
@@ -245,8 +246,8 @@ export const QuestCard = memo(function QuestCard({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
@@ -311,7 +312,7 @@ export function Orders({
   quiet?: boolean
 }) {
   const [write, setWrite] = useState<"change" | "add">()
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useKeptText(`quest ${q.id}`)
   const draftRef = useRef("")
   draftRef.current = draft
   const areaRef = useRef<HTMLTextAreaElement>(null)
