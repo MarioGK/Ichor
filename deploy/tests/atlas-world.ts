@@ -321,7 +321,7 @@ for (const cities of CITY_COUNTS) {
   }[] = [
     {
       label: "whole/young/calm",
-      place: { tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
+      place: { tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, quests: [], wishes: [], holds: [] },
       expectedStage: "young",
       expectedArtState: "whole",
       expectedCap: "2 delivered",
@@ -329,7 +329,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "night/rising/run",
-      place: { tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
+      place: { tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, quests: ["q1", "q2"], wishes: [], holds: ["q1", "q2"] },
       expectedStage: "rising",
       expectedArtState: "night",
       expectedCap: "6 delivered",
@@ -337,7 +337,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "cracked/grown/you",
-      place: { tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
+      place: { tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, quests: ["q9"], wishes: [], holds: ["q9"] },
       expectedStage: "grown",
       expectedArtState: "cracked",
       expectedCap: "1 stuck",

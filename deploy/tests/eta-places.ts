@@ -208,7 +208,7 @@ if (existsSync(modelPath)) {
     placesWithEta++
     const sign = soonest.atMostOnly ? "<" : "~"
     const numbers = (text: string) => (text.match(/\d+/g) ?? []).join(":")
-    need(place.eta?.startsWith(sign) && numbers(place.eta) === numbers(soonest.short!), `${where}: the map shows "${place.eta}", eta() says "${soonest.short}"`)
+    need(place.eta !== undefined && place.eta.startsWith(sign) && numbers(place.eta) === numbers(soonest.short!), `${where}: the map shows "${place.eta}", eta() says "${soonest.short}"`)
     need(hasText(mapHtml, place.eta), `${where}: "${place.eta}" missing on the map`)
   }
   need(placesWithEta > 0, "No place on the map shows an estimate")
