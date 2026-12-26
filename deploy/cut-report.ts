@@ -177,24 +177,28 @@ function validateRecord(raw: unknown): WishReport {
   if (typeof skillReadFirst !== "boolean") throw new Error(`Q${n} is missing boolean skillReadFirst.`)
   if (!isNonNegInt(replyLines)) throw new Error(`Q${n} has invalid replyLines.`)
   if (campaignName !== undefined && typeof campaignName !== "string") throw new Error(`Q${n} has invalid campaignName.`)
-  if (rawMissingCount !== undefined && !isNonNegInt(rawMissingCount)) {
-    throw new Error(`Q${n} has negative or invalid missingCount.`)
+  if (!Array.isArray(missingDemands)) throw new Error(`Q${n} is missing missingDemands array.`)
+  for (const d of missingDemands) {
+    if (typeof d !== "string" || d.trim().length === 0) throw new Error(`Q${n} has invalid entry in missingDemands.`)
+  }
+  const missingCount = missingDemands.length
+  if (rawMissingCount !== undefined && rawMissingCount !== missingCount) {
+    throw new Error(`Q${n} missingCount must match missingDemands length.`)
   }
 
   if (rawEval !== undefined) {
     if (!isRecord(rawEval)) throw new Error(`Q${n} has invalid eval object.`)
-    if (rawEval.missingCount !== undefined && !isNonNegInt(rawEval.missingCount)) {
-      throw new Error(`Q${n} has negative or invalid eval.missingCount (missing estimate).`)
+    if (rawEval.missingCount !== undefined && rawEval.missingCount !== missingCount) {
+      throw new Error(`Q${n} eval.missingCount must match missingDemands length.`)
+    }
+    if (rawEval.noMissing !== undefined && rawEval.noMissing !== (missingCount === 0)) {
+      throw new Error(`Q${n} eval.noMissing must be true for empty missingDemands and false otherwise.`)
     }
     if (rawEval.duplicateCount !== undefined && !isNonNegInt(rawEval.duplicateCount)) {
       throw new Error(`Q${n} has negative or invalid eval.duplicateCount (missing estimate).`)
     }
   }
 
-  if (!Array.isArray(missingDemands)) throw new Error(`Q${n} is missing missingDemands array.`)
-  for (const d of missingDemands) {
-    if (typeof d !== "string" || d.trim().length === 0) throw new Error(`Q${n} has invalid entry in missingDemands.`)
-  }
   if (duplicateDemands !== undefined && !Array.isArray(duplicateDemands)) {
     throw new Error(`Q${n} has invalid duplicateDemands array.`)
   }
@@ -244,7 +248,6 @@ function validateRecord(raw: unknown): WishReport {
   }
 
   const totalQuests = quests.length
-  const missingCount = missingDemands.length
   return {
     n,
     totalQuests,

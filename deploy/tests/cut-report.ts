@@ -48,6 +48,7 @@ type RecordFixture = {
   replyText: string
   wishText?: string
   quests: QuestFixture[]
+  missingCount?: number
   missingDemands: string[]
   duplicateDemands: string[]
   eval?: Record<string, unknown>
@@ -105,7 +106,7 @@ function makePassingSummary(): SummaryFixture {
     maxFiles: 99,
     questsLe10Files: 0,
     totalQuests: 99,
-    noMissing: false,
+    noMissing: true,
     missingCount: 0,
     duplicateCount: 0,
     hasStartable: false,
@@ -144,6 +145,7 @@ function makePassingSummary(): SummaryFixture {
           makeQuest(3, 303, 2, 9, [301], [{ afterOrder: 1, needed: false, why: "CANARY_AFTER_WHY_35_3" }]),
           makeQuest(4, 304, 1, 7),
         ],
+        missingCount: 0,
         missingDemands: [],
         duplicateDemands: ["CANARY_DUPLICATE_DEMAND_Q35"],
         eval: staleEval,
@@ -240,6 +242,8 @@ function makeMissedSummary(): SummaryFixture {
         replyText: "Line 1\nLine 2\nLine 3",
         quests: [makeQuest(1, 1, 2, 9)],
         missingDemands: ["CANARY_SECRET_MISSING_DEMAND_1"],
+        missingCount: 1,
+        eval: { missingCount: 1, noMissing: false },
         duplicateDemands: [],
       },
       {
@@ -448,7 +452,8 @@ try {
       "Per-wish Q17 row must expose both unneeded after and no startable.")
     need(out.includes("| **Total** | **61q, 40/61 <=10, max 43f, max 4p, 3 miss, 5 unneeded after** | **66q, 60/66 <=10, max 33f, max 4p, 0 miss, 7 unneeded after** | **7q, 3/7 <=10, max 18f, max 4p, 3 miss, 3 unneeded after** |"),
       "Missed-target Total row mismatch.")
-    need(!out.includes("CANARY_SECRET_MISSING_DEMAND"), "Missing demand text must never be published.")
+    need(![out, r.stdout, r.stderr].some(text => text.includes("CANARY_SECRET_MISSING_DEMAND")),
+      "Missing demand text must never be published or logged.")
 
     // Repeat publish of missed-target summary is also idempotent.
     const rAgain = runCli([summaryPath, "--doc", docPath])
@@ -622,14 +627,40 @@ try {
     },
   ]
 
+  const oneDemand = ["CANARY_SECRET_MISSING_DEMAND"]
+  const contradictions: [string, string[], Partial<RecordFixture>][] = [
+    ["empty array with both eval fields reporting a miss", [], { eval: { missingCount: 1, noMissing: false } }],
+    ["empty array with record count 1", [], { missingCount: 1 }],
+    ["empty array with eval count 1", [], { eval: { missingCount: 1 } }],
+    ["empty array with noMissing false", [], { eval: { noMissing: false } }],
+    ["one demand with both eval fields reporting no misses", oneDemand, { eval: { missingCount: 0, noMissing: true } }],
+    ["one demand with record count 0", oneDemand, { missingCount: 0 }],
+    ["one demand with eval count 0", oneDemand, { eval: { missingCount: 0 } }],
+    ["one demand with noMissing true", oneDemand, { eval: { noMissing: true } }],
+    ["empty array with string noMissing", [], { eval: { noMissing: "true" } }],
+    ["one demand with numeric noMissing", oneDemand, { eval: { noMissing: 0 } }],
+    ["one demand with null noMissing", oneDemand, { eval: { noMissing: null } }],
+  ]
+  for (const [name, missingDemands, evidence] of contradictions) {
+    invalidCases.push({
+      name,
+      build: () => {
+        const s = makePassingSummary()
+        s.records[1] = { ...s.records[1]!, missingDemands, eval: undefined, ...evidence }
+        return s
+      },
+    })
+  }
+
   for (const tc of invalidCases) {
     const docPath = cloneReport()
-    const before = readFileSync(docPath, "utf8")
+    const before = readFileSync(docPath)
     const summaryPath = writeSummary(tc.build())
     const r = runCli([summaryPath, "--doc", docPath])
     need(r.exitCode !== 0, `Case "${tc.name}" must fail non-zero, got exit 0.\nstdout:\n${r.stdout}`)
-    const after = readFileSync(docPath, "utf8")
-    need(after === before, `Case "${tc.name}" must not modify the report file.`)
+    need(!r.stdout.includes("CANARY_") && !r.stderr.includes("CANARY_"), `Case "${tc.name}" leaked private data.`)
+    const after = readFileSync(docPath)
+    need(after.equals(before), `Case "${tc.name}" must not modify the report file.`)
   }
 
   // Missing summary file also fails non-zero without touching the doc.
