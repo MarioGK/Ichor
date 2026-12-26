@@ -21,6 +21,8 @@ Start with the status sentence. It tells you what is happening, what comes next 
 | `stuck` | Read the diagnosis and [recovery options](recovery.md) before retrying. |
 | `stopped` | Work has ended. Check the reason and permissions before starting again. |
 
+A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
+
 ## How the plan changes
 
 - **Small change.** A narrow low-risk fix can skip the Leader and go to one builder and a quick Angel review. A deletion, more than eight changed files or sensitive work such as authentication, keys, storage, billing, deployment or engine changes sends it through normal planning.

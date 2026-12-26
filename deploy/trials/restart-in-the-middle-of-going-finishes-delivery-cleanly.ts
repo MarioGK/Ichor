@@ -33,12 +33,16 @@ await scenario("restart in the middle of going finishes delivery cleanly", async
   const g = await c.waitFor(q.id, x => x.state === "going" && !!x.commit && !!x.pushed)
   const commit = g.commit!
 
-  // Spawn a fresh Bun process reading the persisted SQLite store with empty in-memory state.
+  // A new engine must load the in-flight release through the TerraScale adapter.
   const childScript = `${root}/restart-check.ts`
   writeFileSync(childScript, `import * as store from ${JSON.stringify(join(deployDir, "../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(deployDir, "../src/quests.ts"))}
 import * as going from ${JSON.stringify(join(deployDir, "../src/going.ts"))}
 
+import { trying } from ${JSON.stringify(join(deployDir, "../src/tryout.ts"))}
+
+await store.openStore()
+trying.page = async () => ({ at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "Page opened." }] })
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() })
 const loaded = store.get("quest", ${JSON.stringify(q.id)})
@@ -50,19 +54,24 @@ going.probe.running = async () => ({ commit: ${JSON.stringify(commit)} })
 for (const end = Date.now() + 20_000; Date.now() < end;) {
   quests.tick()
   const cur = store.get("quest", ${JSON.stringify(q.id)})
-  if (cur?.state === "delivered" && cur.cleaned) process.exit(0)
+  if (cur?.state === "delivered" && cur.cleaned) { await store.settled(); process.exit(0) }
   await Bun.sleep(40)
 }
 throw new Error("Restarted engine did not deliver going quest: " + JSON.stringify(store.get("quest", ${JSON.stringify(q.id)})))
 `)
-  const proc = Bun.spawnSync([process.execPath, childScript], {
-    env: { ...process.env },
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  // Keep parent in-memory store in sync so subsequent scenarios do not re-tick this quest.
-  c.store.show("quest", { ...g, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
-  need(proc.exitCode === 0, `Restarted child failed: ${new TextDecoder().decode(proc.stderr || proc.stdout)}`)
+  const ts = (await import("../fake-ts.ts")).fakeTs()
+  try {
+    for (const kind of ["project", "server", "quest", "task", "leader"] as const)
+      for (const doc of c.store.all(kind)) ts.seed(kind, doc)
+    const proc = Bun.spawn([process.execPath, childScript], {
+      env: { ...process.env, ...ts.env }, stdout: "pipe", stderr: "pipe",
+    })
+    const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+    need(code === 0, `Restarted child failed: ${err || out}`)
+    const saved = ts.get<typeof g>("quest", q.id)
+    need(saved?.state === "delivered" && saved.cleaned && saved.commit === commit, "Restarted delivery was not persisted.")
+    c.store.show("quest", saved)
+  } finally { await ts.close() }
   const refs = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", `refs/heads/ichor/q${q.n}*`]).trim()
   need(!refs, `Expected quest branches cleaned up after restart, still found: ${refs}`)
 })

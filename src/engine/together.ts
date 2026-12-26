@@ -144,7 +144,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     }
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first, ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 

@@ -33,6 +33,7 @@ import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
+import { partRefs } from "./part-refs.ts"
 import { wakeTask } from "../quests.ts"
 
 export const TASK_TRIES = 2
@@ -445,26 +446,12 @@ export async function taskStep(questId: string, id: string) {
       "This task needs proof: add at least one proof entry with a command and before: true (fails on the old code), or a why with a picture or page.",
     )
   }
-  const res = await git(p, `if c=$(git rev-parse -q --verify "refs/remotes/origin/$T" 2>/dev/null); then
-  echo "@commit $c"
-  if b=$(git merge-base "$c" "origin/$B" 2>/dev/null); then
-    echo "@base $b"
-  fi
-elif [ -n "$MUST" ]; then
-  echo "The branch $T was not pushed." >&2; exit 8
-else
-  echo "@none"
-  if h=$(git rev-parse -q --verify "refs/remotes/origin/$B" 2>/dev/null); then
-    echo "@qhead $h"
-  fi
-fi`, { T: r.branch ?? "", B, MUST: now.role === "tester" || fixes.length ? "" : "1" })
+  const res = await partRefs(p, B, r.branch ?? "")
   if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   // Written into while git resolved the branch: its next answer counts.
   if (!current()) return
-  if (!res.ok) return again(res.err, "fault")
-  const commit = /^@commit ([0-9a-f]{40,64})$/m.exec(res.out)?.[1]
-  const base = /^@base ([0-9a-f]{40,64})$/m.exec(res.out)?.[1]
-  const qhead = /^@qhead ([0-9a-f]{40,64})$/m.exec(res.out)?.[1]
+  const { commit, base, qhead } = res
+  if (!commit && now.role !== "tester" && !fixes.length) return again(`The branch ${r.branch ?? ""} was not pushed.`, "fault")
   const shots = readShots(a.shots)
   const wants = mergeProve(now.prove, agentProve)
   if (!commit) {

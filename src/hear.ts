@@ -195,8 +195,10 @@ export async function hearing(): Promise<never> {
 const servers = () => all("server").filter(s => s.on && !s.rented && !s.agent?.only)
 
 let wake = () => {}
-onEnd(() => wake())
-/** Waits, but no longer than until some thread has ended. */
+/** Resolve the current wait only. A burst of completions shares the same next tick. */
+export const wakeEngine = () => wake()
+onEnd(wakeEngine)
+/** Waits, but no longer than until a thread ends or a saved step unblocks work. */
 export const ended = (ms: number) => Promise.race([Bun.sleep(ms), new Promise<void>(done => { wake = done })]).then(() => Bun.sleep(20))
 
 onLoad(heardLoad)

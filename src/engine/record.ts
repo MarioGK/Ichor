@@ -1,4 +1,5 @@
 /** Every change of a quest is stored here, together with what happened and when. */
+import { wakeEngine } from "../hear.ts"
 import { clearFirstClaim } from "../servers.ts"
 import { openWait } from "../status.ts"
 import { all, get, save } from "../store.ts"
@@ -65,6 +66,10 @@ export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[])
       }
     }
   }
+  // Re-enter through the normal queue so admission, locks and owner decisions still apply.
+  // A log line, load update or new wait reason alone must never start a polling loop.
+  if (saved.state !== now.state || events.some(e => e.what === "done")
+    || (saved.state === "judging" && (saved.commit !== now.commit || saved.provedCommit !== now.provedCommit))) wakeEngine()
   return saved
 }
 

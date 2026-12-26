@@ -13,6 +13,7 @@ import {
   formatProofText,
   verdict,
 } from "./proof-evidence.ts"
+import { orderProofs } from "./proof-order.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
@@ -1096,7 +1097,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1402,6 +1403,7 @@ export async function prove(
     const proofs: Proof[] = wants.map((w, i): Proof => ({ id: idOf(i), ...taskN, what: storedWhat(w), state: w.run?.trim() ? "waits" : "none" }))
     const first = new Set((x.first ?? []).filter(i => !!wants[i]?.run?.trim()))
     const rest = wants.map((_, i) => i).filter(i => !first.has(i))
+    if (!x.light && !probes.some(Boolean)) orderProofs(p.id, wants, rest, perServer(server.id), x.previous)
     // What failed the last time runs before the rest: while it still fails, the others say nothing new.
     for (const part of first.size ? [[...first], rest] : [rest]) {
     const results: EntryResult[] = await Promise.all(part.map(i => one(wants[i]!, i)))
@@ -1513,10 +1515,19 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
-    // Ordinary retries run fresh one after the other without taking the whole server. What takes minutes runs side by side, and at the same time on main.
-    const many = retries.filter(slow), few = retries.filter(r => !many.includes(r))
-    for (const r of few) { const w = await once(r, false); if (w) return w }
-    for (const w of await Promise.all(many.map(r => once(r, true)))) if (w) return w
+    // Keep ordinary retries serial, but let slow retries use the remaining command slots.
+    const many = retries.filter(slow), few = retries.filter(r => !slow(r))
+    const ordinary = async () => {
+      for (const r of few) {
+        const held = await once(r, false)
+        if (held) return held
+      }
+    }
+    const [held, longer] = await Promise.all([
+      ordinary(),
+      Promise.all(many.map(r => once(r, true))),
+    ])
+    return held ?? longer.find(result => result !== undefined)
     } finally { again?.leave() }
     }
     const held = judged ? await elsewhere(server.id, finish) : await finish()

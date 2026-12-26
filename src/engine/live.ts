@@ -21,13 +21,24 @@ export const liveTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
 /** Timings for retrying pre-"Go live" diff reading on Git failures; replaceable in tests. */
 export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
-export const goingState = new Map<string, { at: number; seen?: string }>()
+export const goingState = new Map<string, { at: number; seen?: string; answered?: boolean }>()
 export const LOOKING = "It is live. Ichor opens the page and looks whether all is well."
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return url } }
 
 /** All that reached the main branch as this one version and wait until it is live. */
 export const mates = (p: Project, commit?: string) => (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "going" && !!commit && q.commit === commit).sort((a, b) => a.n - b.n)
 export const liveTries = new Map<string, Promise<void>>()
+
+/** A group goes live together. Share only the in-flight read, never a previous answer. */
+const checking = new Map<string, ReturnType<typeof probe.running>>()
+function releaseProbe(project: string, commit: string, url: string) {
+  const key = JSON.stringify([project, commit, url])
+  const current = checking.get(key)
+  if (current) return current
+  const next = probe.running(url).finally(() => checking.delete(key))
+  checking.set(key, next)
+  return next
+}
 
 /** It is live: the page is opened once for all that went live with this version, and what is seen decides how it goes on. */
 export function afterLive(p: Project, q: Kept): Promise<void> {
@@ -154,10 +165,12 @@ export async function going(p: Project, q: Kept) {
   }
   const prev = goingState.get(q.id)
   const started = Date.now()
-  if (prev && started - prev.at < liveTiming.pollMs) return
+  // Check short deployments sooner. Back off immediately on an unavailable host.
+  const interval = prev?.answered && started - pushed < 30_000 ? Math.min(3_000, liveTiming.pollMs) : liveTiming.pollMs
+  if (prev && started - prev.at < interval) return
   goingState.set(q.id, { at: started, seen: prev?.seen })
 
-  const res = await probe.running(proj.live)
+  const res = await releaseProbe(proj.id, commit, proj.live)
   let now = fresh(q), curProj = get("project", p.id) ?? proj
   if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
   if (!curProj.live) return void deliver(curProj, now)
@@ -187,7 +200,7 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
   if (never && manualOnly) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
-  goingState.set(q.id, { at: Date.now(), seen })
+  goingState.set(q.id, { at: Date.now(), seen, answered: "commit" in res })
   const host = hostOf(curProj.live)
   const overTime = Date.now() - (now.pushed ?? pushed) >= liveTiming.waitMs
   if ("commit" in res) {

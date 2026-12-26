@@ -1,6 +1,7 @@
 import { applySettledCorrection, hideSecretReply } from "../decide.ts"
 import { directStatus } from "../direct-status.ts"
 import { freshNote } from "../fresh-notes.ts"
+import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
 import { scrubEngineText } from "../owner-view.ts"
@@ -179,6 +180,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
     applySettledCorrection(p, [saved], close)
     return get("message", saved.id) ?? saved
   }
+  if (saved.note === "open") wakeEngine()
   return saved
 }
 
