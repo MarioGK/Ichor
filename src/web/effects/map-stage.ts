@@ -33,9 +33,18 @@ export function volume(d: MomentDetail, place: Place) {
 
 /** Keep the same animation timeline, including all its beats, in a shorter interval. */
 export function mapDuration(d: MomentDetail, length: number, edge?: MapBox["edge"]) {
-  if (edge) return 0.62
+  if (edge) return 1.05
   if (bloom(d) || d.name === "posted") return length
-  return priority(d) ? 1.24 : 0.86
+  return Math.min(length, priority(d) ? 1.75 : 1.32)
+}
+
+/** Spend the middle of a compressed scene near its authored still frame. */
+export function mapTime(progress: number, length: number, still: number) {
+  const t = clamp(progress)
+  const delta = Math.min(0.09, still / 2, (length - still) / 2)
+  if (t < 0.34) return (still - delta) * t / 0.34
+  if (t < 0.66) return still + delta * (t - 0.5) / 0.16
+  return still + delta + (length - still - delta) * (t - 0.66) / 0.34
 }
 
 export function edgeRect({ rect, clip, edge }: MapBox) {
@@ -43,7 +52,9 @@ export function edgeRect({ rect, clip, edge }: MapBox) {
     : clamp(rect.left + rect.width / 2, clip.left, clip.right)
   const y = edge === "top" ? clip.top : edge === "bottom" ? clip.bottom
     : clamp(rect.top + rect.height / 2, clip.top, clip.bottom)
-  return new DOMRect(x - 48, y - 48, 96, 96)
+  const inset = Math.min(8, clip.width / 2, clip.height / 2)
+  return new DOMRect(clamp(x, clip.left + inset, clip.right - inset) - 48,
+    clamp(y, clip.top + inset, clip.bottom - inset) - 48, 96, 96)
 }
 
 export function glow(c: CanvasRenderingContext2D, edge: MapBox["edge"], d: MomentDetail, alpha: number) {
@@ -54,12 +65,12 @@ export function glow(c: CanvasRenderingContext2D, edge: MapBox["edge"], d: Momen
 }
 
 /** Try beside the artwork first, then along the nearest free row within the map. */
-export function mapWords(rect: DOMRect, clip: DOMRect, masks: DOMRect[], w: number, h: number) {
+export function mapWords(rect: DOMRect, clip: DOMRect, masks: DOMRect[], w: number, h: number, centered = false) {
   const left = clip.left + 4, right = clip.right - w - 4
   const top = clip.top + 4, bottom = clip.bottom - h - 4
   if (right < left || bottom < top) return
   const x = clamp(rect.left + (rect.width - w) / 2, left, right)
-  const y = clamp(rect.bottom + 6, top, bottom)
+  const y = clamp(centered ? rect.top + (rect.height - h) / 2 : rect.bottom + 6, top, bottom)
   const rows = [y, rect.top - h - 6, top, bottom]
   for (const m of masks) rows.push(m.bottom + 5, m.top - h - 5)
   let best: { x: number; y: number; distance: number } | undefined
