@@ -21,7 +21,7 @@ delete process.env.TS_KEY_FILE
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 
 try {
-  const cheap = "opencode/deepseek/deepseek-v4-flash"
+  const cheap = "opencode/opencode-go/deepseek-v4.1-flash"
   const strong = "claudeAgent/claude-opus-5-6:medium"
   const astra = "codex/gpt-6.3-astra:medium"
   const now = Date.now()
@@ -96,7 +96,7 @@ try {
   for (const text of [leaderPrompt, replanPrompt]) {
     assert(!text.includes('"riskWhy"'), "prompts must not ask for removed riskWhy field")
     assert(!text.includes('"risk":"low"'), "prompts must not ask for removed risk field")
-    assert(text.includes("The selected builder stays until its provider reports a limit."), "prompts must state selected builder stays until limit")
+    assert(text.includes("The selected builder stays until its provider reports a limit or overload."), "prompts must state selected builder stays until limit")
     assert(text.includes("Only a quest marked small by the God can use the owner's everyday DeepSeek choice."), "prompts must state DeepSeek is only for God-marked small quests")
   }
 

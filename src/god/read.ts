@@ -2,7 +2,7 @@ import { GOD_HOME } from "../server-role.ts"
 import { noteGodEnd } from "../agents.ts"
 import { citePreview } from "../cite.ts"
 import * as home from "../home.ts"
-import { limitHit, limitSaid, spent } from "../models.ts"
+import { recordModelFailure } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { patient, tellChat, tellRun, type KeptRun } from "../quests.ts"
@@ -335,10 +335,9 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l, run.model)) {
-    const lm = limitModelOf(run)
-    spent(lm, limitSaid(l))
-    noteGodEnd(now.id, run.started, "failed", `The model ${lm} has reached its limit.`)
+  const failure = recordModelFailure(limitModelOf(run), l)
+  if (failure) {
+    noteGodEnd(now.id, run.started, "failed", failure.why)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }

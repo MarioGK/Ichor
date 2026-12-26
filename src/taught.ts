@@ -1,5 +1,5 @@
 /** The stored rules of "Teach": reading them, the owner's changes, and allowing a model that a rule names. */
-import { MODEL_SPEC_RE } from "./model-list.ts"
+import { MODEL_SPEC_RE, modelRouteAllowed, OPEN_CODE_CHOICE } from "./model-list.ts"
 import type { Family } from "./model-words.ts"
 import { defaults } from "./rent-money.ts"
 import { hide } from "./secret.ts"
@@ -17,7 +17,10 @@ const FAMILIES: Record<Family, true> = {
 
 const no = (why: string): never => { throw new Error(why) }
 const godOf = (v: unknown) => (typeof v === "string" ? get("project", v) : undefined) ?? no("There is no such workspace.")
-const spec = (v: unknown) => typeof v === "string" && MODEL_SPEC_RE.test(v) ? v : no("A model is written as provider/model:effort.")
+function spec(v: unknown) {
+  if (typeof v !== "string" || !MODEL_SPEC_RE.test(v)) return no("A model is written as provider/model:effort.")
+  return modelRouteAllowed(v) ? v : no(OPEN_CODE_CHOICE)
+}
 /** Kept exactly as sent, also when empty or half written: only keys are hidden. */
 const words = (v: unknown, most: number) => typeof v === "string" && v.length <= most ? hide(v).slice(0, most) : no("That text is missing or too long.")
 

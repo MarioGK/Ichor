@@ -122,7 +122,7 @@ if (["claude", "claude-only", "limit", "failed", "mixed", "limit-missing", "limi
   if (mode !== "missing") console.log("Case 4: PROVEN.")
 }
 if (mode === "false") console.log("Case 4: NOT PROVEN after 3 tries.")
-for (const m of ["antigravity/gemini-helium", "opencode/opencode-go/glm-5.3-fast", "codex/gpt-6.2-sol"]) {
+for (const m of ["antigravity/gemini-helium", "opencode/opencode-go/deepseek-v4.1-flash", "codex/gpt-6.2-sol"]) {
   console.log("Provider probe (" + m + "): PROVEN (via production attend/handleToolAsk).")
   if (!["provider", "limit-missing"].includes(mode) || !m.startsWith("codex")) console.log("Case 2: PROVEN (via production answerQuestion/deliverAnswer).")
 }

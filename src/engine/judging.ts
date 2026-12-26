@@ -1,10 +1,10 @@
 /** Step 4: the Angel tries it. */
 import { closeQuestions } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
-import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, flashReviewRun } from "../angel-review.ts"
+import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
-import { FLASH_ANGEL } from "../model-sets.ts"
+import { isFlash } from "../model-sets.ts"
 import { formatProofsList } from "../proof-evidence.ts"
 import { limitHit } from "../models.ts"
 import { angelRoom, pictures } from "../proof.ts"
@@ -70,9 +70,9 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   // The Angel had passed it before the short helper check went away. The test before going live takes its place.
   if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
-  if (p.models.judge === FLASH_ANGEL && q.judge && !q.judge.ended && !flashReviewRun(q.judge)) {
+  if (q.judge && !q.judge.ended && !canResumeReview(q.judge)) {
     const old = q.judge
-    const why = "The Angel now reviews with DeepSeek Flash on beta."
+    const why = "The Angel needs a new review thread on beta."
     const replaced = move(q, { judge: undefined, why }, ...closeWait(q))
     if (replaced) {
       closeQuestions(q, why, item => item.thread === old.thread)
@@ -177,36 +177,50 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       if (!proven) return
       cur = proven
     }
-    // Flash gets proof IDs, commands and exits for passing checks. A failure still carries its logs.
-    const flash = p.models.judge === FLASH_ANGEL
-    const proofsText = (await Promise.all((cur.proofs ?? []).map(pr =>
-      flash && pr.state === "ok"
-        ? formatProofsList([pr], 360, undefined, true)
-        : pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
-        ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
-        : formatProofs([pr], 600)
-    ))).join("\n")
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts}`, media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
-      message: files => beforeJudge.small
-        ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
-        : prompts.judge(p, beforeJudge, { tasks: flash ? [] : tasksOf(beforeJudge), ...(!flash && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
+    const r = await agent(p, "judge", q.id, {
+      title: t3.titles.judge(beforeJudge),
+      base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`,
+      media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
+      // Build the prompt after placement so quest choices and stand-ins get their own review format.
+      review: async model => {
+        const flash = isFlash(model)
+        const proofs = (await Promise.all((beforeJudge.proofs ?? []).map(pr =>
+          flash && pr.state === "ok"
+            ? formatProofsList([pr], 360, undefined, true)
+            : pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
+            ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
+            : formatProofs([pr], 600)
+        ))).join("\n") || undefined
+        return {
+          branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts}`,
+          message: files => beforeJudge.small
+            ? prompts.look(p, beforeJudge, { model, files, proofs })
+            : prompts.judge(p, beforeJudge, {
+              model, files, proofs, godNote, tasks: flash ? [] : tasksOf(beforeJudge),
+              ...(!flash && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }),
+              siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined,
+              passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted,
+            }),
+        }
+      },
+    })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
     if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
-      ...(flash && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
+      ...(isFlash(r.model) && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }
   const att = await attend(p, { who: "judge", questId: q.id })
   if (att.handled) return
   const { q: now, run: r, look: l } = att
-  const flash = r.model === FLASH_ANGEL || r.picked === FLASH_ANGEL
+  const flash = isFlash(r.model)
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
     // Its time begins anew once the question has arrived.

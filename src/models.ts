@@ -1,7 +1,8 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
-import { FLASH_ANGEL } from "./model-sets.ts"
+import { atCapacity, clearCapacity, overloaded } from "./model-capacity.ts"
+import { isFlash } from "./model-sets.ts"
 import { modelList } from "./catalog.ts"
-import { makerOf, splitModel } from "./model-list.ts"
+import { makerOf, modelRouteAllowed, splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { get, listen, save } from "./store.ts"
 import type * as t3 from "./t3.ts"
@@ -16,9 +17,18 @@ export const disabledForProject = /provider instance ["'][^"']+["'] is disabled 
 // belongs to the model when the provider identifies itself or the whole
 // error is a known model quota response. Never search the surrounding log.
 const modelProvider = /^(?:OpenAI|Codex|Anthropic|Claude(?:Agent)?|Antigravity|Gemini|Google|DeepSeek|OpenCode)$/i
-const capacity = /^(?:(?:HTTP )?429\b|(?:rate|usage|session|weekly|daily|spending)[ _-]limit[ _-](?:reached|exceeded|exhausted|error)|insufficient[ _-](?:credits?|balance|funds|quota)|quota (?:reached|exceeded|exhausted)|credit balance is too low)\b/i
-const overload = /\b(?:overloaded(?:_error)?|temporarily unavailable|service unavailable|at capacity|no capacity(?: available)?|server is busy|capacity exceeded)\b|\b(?:http|status(?:\s+code)?)\s*(?:503|529)\b/i
+const quota = /^(?:(?:HTTP )?429\b|(?:rate|usage|session|weekly|daily|spending)[ _-]limit[ _-](?:reached|exceeded|exhausted|error)|insufficient[ _-](?:credits?|balance|funds|quota)|quota (?:reached|exceeded|exhausted)|credit balance is too low)\b/i
+const overload = /\b(?:(?:server_)?overloaded(?:_error)?|temporarily unavailable|service unavailable|(?:at|out of|over) capacity|no capacity|(?:model_)?capacity[ _-](?:exhausted|exceeded)|server is busy)\b|\b(?:http|status(?:\s+code)?)\s*(?:503|529)\b/i
 const overloadStatus = /^(?:503|529)$/i
+
+/** Only trust a capacity error inside prose when it belongs to a matching provider.
+ * Without that attribution a git or npm outage could displace the working model. */
+function busyError(detail: string, verified: boolean) {
+  if (overloadStatus.test(detail)) return true
+  const match = overload.exec(detail)
+  if (!match) return false
+  return verified || !match.index || /^(?:error: |(?:the |this )?(?:selected )?(?:model(?: ["'\x60]?[\w./:-]+["'\x60]?)?|server|provider|service|system|API) (?:is )?(?:currently )?)$/i.test(detail.slice(0, match.index))
+}
 
 function providerMatches(source: unknown, model?: string): boolean {
   if (typeof source !== "string" || !modelProvider.test(source)) return false
@@ -55,24 +65,23 @@ export function modelFailure(raw: string, model?: string): ModelFailure {
         && (providerInstanceId == null || name == null || providerMatches(name, model))
       if (providerOk) {
         if (typeof message === "string" && usageLimit(message, model)) return "limit"
-        if (values.some(value => (typeof value === "string" || typeof value === "number") && capacity.test(String(value)))) return "limit"
+        if (values.some(value => (typeof value === "string" || typeof value === "number") && quota.test(String(value)))) return "limit"
       }
       if ((providerInstanceId == null && name == null) || providerOk) {
         if (values.some(value => (typeof value === "string" || typeof value === "number")
-          && (overload.test(String(value)) || overloadStatus.test(String(value))))) return "capacity"
+          && busyError(String(value), providerOk))) return "capacity"
       }
       return "other"
     } else return "other"
   }
   const named = /^(\w+)(?: API| AI)?(?: returned)?[: ]+(.+)$/i.exec(detail)
   if (named && providerMatches(named[1], model)) {
-    if (capacity.test(named[2]!) || usageLimit(named[2]!, model)) return "limit"
-    if (overload.test(named[2]!) || overloadStatus.test(named[2]!)) return "capacity"
+    if (quota.test(named[2]!) || usageLimit(named[2]!, model)) return "limit"
+    if (busyError(named[2]!, true)) return "capacity"
   }
   if (usageLimit(detail, model)) return "limit"
   if (providerMatches("Antigravity", model) && /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)) return "limit"
-  if (overload.test(detail)) return "capacity"
-  return "other"
+  return busyError(detail, false) ? "capacity" : "other"
 }
 
 // The same evidence is required on launch, on retry and after a failed turn.
@@ -132,6 +141,25 @@ export function limitHit(l: t3.Look & { lost?: boolean }, model?: string) {
   return l.state === "done" && l.text.length < 600 && !/[{}]/.test(l.text) && modelFailure(l.text, model) === "limit"
 }
 
+/** Returns a safe reason only when the provider, rather than the agent's work, failed. */
+export function recordModelFailure(model: string, look: t3.Look & { lost?: boolean }) {
+  if (limitHit(look, model)) {
+    spent(model, limitSaid(look))
+    return { cause: "limit" as const, why: `The model ${model} has reached its limit.` }
+  }
+  if (look.state !== "failed" || look.lost || look.gone) return
+  if (!(look.providerBusy ?? modelFailure(look.diagnostic ?? look.why ?? "", model) === "capacity")) return
+  overloaded(model)
+  return { cause: "room" as const, why: `The model ${model} is at capacity.` }
+}
+
+/** Launch and send errors can carry a private diagnostic as well as a safe public message. */
+export function recordModelError(model: string, error: unknown) {
+  const diagnostic = error instanceof Error && "diagnostic" in error && typeof error.diagnostic === "string" ? error.diagnostic : undefined
+  if (error instanceof Error && "gone" in error && error.gone) return
+  return recordModelFailure(model, { state: "failed", text: "", link: "", diagnostic, why: error instanceof Error ? error.message : String(error) })
+}
+
 export function deepSeek(model: string) {
   const { provider, id } = splitModel(model)
   return makerOf(provider, id).toLowerCase() === "deepseek"
@@ -183,6 +211,7 @@ export function spent(model: string, said = "") {
 }
 
 export function clearLimits() {
+  clearCapacity()
   limited.clear()
   strikes.clear()
   persist()
@@ -202,7 +231,7 @@ export function godModelLine(model: string): string {
 
 /** The model of the tier, then what else is allowed for it. */
 export const allowedFor = (p: Project, tier: Tier): string[] =>
-  tier === "judge" && p.models.judge === FLASH_ANGEL ? [FLASH_ANGEL] : [...new Set([p.models[tier], ...(p.allowed?.[tier] ?? [])].filter((m): m is string => !!m))]
+  [...new Set([p.models[tier], ...(p.allowed?.[tier] ?? [])].filter((m): m is string => !!m && modelRouteAllowed(m)))]
 
 /** The allowed model that is meant by what a Leader wrote, else undefined. */
 export function allow(p: Project, tier: Tier, name: unknown): string | undefined {
@@ -222,30 +251,24 @@ const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
-  // A plan and a quest override may predate the owner's change. Never borrow another
-  // role's model, even with automatic fallback, while the workspace pins Flash.
-  if (tier === "judge" && p.models.judge === FLASH_ANGEL) {
-    return limitUntil(FLASH_ANGEL, now)
-      ? { wait: "The Angel is waiting for DeepSeek Flash to be available again.", cause: "limit", owner: false }
-      : { model: FLASH_ANGEL }
-  }
-  const list = allowedFor(p, tier).filter(m => !deepSeek(m))
+  const list = allowedFor(p, tier).filter(m => !deepSeek(m) || (tier === "judge" && isFlash(m)))
   const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
   const want = own ?? allow(p, tier, x.wanted) ?? first
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
-  const plannedFlash = x.plannedFlash && want === FLASH_ANGEL && allow(p, tier, want) === want
-  if (deepSeek(want) && !(tier === "party" && (x.small === true || plannedFlash)))
+  if (!modelRouteAllowed(want)) return { wait: `Choose an available OpenCode model for the ${tierWord(tier)}.`, owner: true, cause: "owner" }
+  const plannedFlash = x.plannedFlash && isFlash(want) && allow(p, tier, want) === want
+  if (deepSeek(want) && !(tier === "judge" && isFlash(want)) && !(tier === "party" && (x.small === true || plannedFlash)))
     return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or an allowed Flash implementation card.`, cause: "owner", owner: true }
-  const until = (m: string) => limitUntil(m, now)
+  const until = (m: string) => limitUntil(m, now) ?? atCapacity(m, now)
   const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))
   const free = (m: string) => !until(m) && permitted(m)
   const avoided = new Set(x.avoid)
   // When a stand-in is needed anyway, it is rather not the one that built it.
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
-  // The chosen model does the work as long as it can. The others in the list are stand-ins for its limit, and nothing else is a reason for one:
-  // on 26 December the Angel of everything that Astra had built went to Opus, although the owner wanted Astra for both.
+  // Only a provider quota or overload can displace the selected model.
   if (!until(want)) return { model: want }
+  const busy: Wait = { owner: false, cause: "room", wait: `The ${tierWord(tier)} is waiting for model capacity. I will retry shortly.` }
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))
   const alternate = allow(p, tier, x.instead?.[tier])
@@ -256,12 +279,16 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?
     const order = own ? list : [...(byRule && chosen ? [chosen] : []), ...fit, ...list]
     const found = (own ? undefined : order.find(other)) ?? order.find(free)
     if (found) return { model: found }
-    // Nobody named a second model for this tier. Rather than let all work stand still, borrow one that the workspace uses already.
-    const pool = !p.allowed?.[tier]?.length
-      ? (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).filter((m): m is string => !!m && !deepSeek(m) && !list.includes(m))
+    // A sole explicit primary is a restriction. Alternate effort levels are attempts
+    // to provide a fallback, but share its quota. Never borrow a reviewer.
+    const alternatives = p.allowed?.[tier] ?? []
+    const effortOnly = first && alternatives.some(m => m !== first) && alternatives.every(m => modelKey(m) === modelKey(first))
+    const pool = tier !== "judge" && (!alternatives.length || effortOnly)
+      ? (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).filter((m): m is string => !!m && modelRouteAllowed(m) && !deepSeek(m) && !list.includes(m))
       : []
     const borrowed = pool.find(free)
     if (borrowed) return { model: borrowed }
+    if ([want, ...list, ...pool].some(m => atCapacity(m, now))) return busy
     if ([...list, ...pool].some(m => !until(m) && !permitted(m))) {
       return { owner: false, cause: "room", wait: `No eligible stand-in model is available for the ${tierWord(tier)} right now. Check the provider settings or server availability, or wait for the chosen model.` }
     }
@@ -269,6 +296,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?
   }
   const alt = chosen
   if (alt && free(alt)) return { model: alt }
+  if (atCapacity(alt ?? want, now)) return busy
   if (alt && !until(alt) && !permitted(alt)) {
     return { owner: false, cause: "room", wait: `The stand-in model ${alt} is not eligible for the ${tierWord(tier)} on the available servers.` }
   }

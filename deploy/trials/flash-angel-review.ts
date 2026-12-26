@@ -1,8 +1,8 @@
-import { pinAngelModels } from "../../src/angel-model.ts"
+import { defaultAngelModels } from "../../src/angel-model.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, scenario, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { catalogMod, defaultModels, freshLoad, models, scenario, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel skips unsupported rejection and repairs a verified blocker", async c => {
   const server = c.store.get("server", "beta-gods")!
@@ -16,10 +16,10 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
     },
   }
   await catalogMod.refreshModels()
-  const legacy = c.project({ models: { ...defaultModels }, allowed: { judge: [defaultModels.party] }, rule: "only", servers: ["alpha"] })
-  pinAngelModels()
+  const legacy = c.project({ models: { ...defaultModels, judge: "" }, allowed: { judge: [defaultModels.party] }, rule: "only", servers: ["alpha"] })
+  defaultAngelModels()
   const p = c.store.get("project", legacy.id)!
-  need(p.models.judge === FLASH_ANGEL && !p.allowed?.judge?.length, "The existing workspace must pin Flash before dispatch.")
+  need(p.models.judge === FLASH_ANGEL && p.allowed?.judge?.[0] === defaultModels.party, "A blank Angel choice should default to Flash and keep approved alternatives.")
   let reviews = 0, repairs = 0
   c.agent(byRole({
     leader: json({
@@ -63,4 +63,30 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
   need(c.tasks(q.id).every(t => t.run?.server === "alpha"), "Builders and repairs must stay on workers.")
   need(reviews === 3 && repairs === 1 && done.round === 2, "Expected three reviews, one material repair, and delivery despite optional feedback.")
   need(c.mainFile(p, "hello.txt") === "Hello.\n", "The requested greeting should be on main.")
+})
+
+await scenario("Flash Angel quota uses the chosen alternative and its full review prompt", async c => {
+  const p = c.project({
+    models: { ...defaultModels, judge: FLASH_ANGEL }, fallback: "auto", allowed: { judge: [defaultModels.judge] },
+  })
+  c.agent(byRole({
+    leader: json({ summary: "Add greeting.", tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }] }),
+    builder: t => {
+      t.write("hello.txt", "Hello\n")
+      t.ship("Add greeting")
+      return json({ done: true, summary: "Added greeting." })
+    },
+    judge: t => {
+      need(t.model === defaultModels.judge, `Unexpected Angel model ${t.model}`)
+      need(t.message.includes("Tasks & Done means:") && t.message.includes("Write greeting"), "The selected reviewer needs the full task list.")
+      return json({ passed: true, evidence: ["Verified the greeting."] })
+    },
+  }))
+  try {
+    models.spent(FLASH_ANGEL, "usage limit")
+    const q = c.post(p, { title: "Write greeting", goal: "Write Hello in hello.txt." })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(done.judge?.server === "beta-gods" && done.judge.model === defaultModels.judge, "The alternate Angel should finish on beta.")
+    need(c.store.get("project", p.id)?.models.judge === FLASH_ANGEL, "A fallback must preserve the preferred reviewer.")
+  } finally { models.clearLimits() }
 })

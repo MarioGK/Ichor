@@ -3,7 +3,7 @@
  * Checks all UI icons (core + extended) and all emblems used by StateIcon and RoleIcon:
  *  1. Required added icons (`folder`, `more`, `gauge`) exist in the set.
  *  2. Every path uses whole pixel steps (`M`, `H`, `V`, `Z`).
- *  3. Every path point lies inside its coordinate grid (`0..24`, `0..32` or `0..64`).
+ *  3. Every path point lies inside its coordinate grid (`0..36`).
  *  4. No body is thinner than the model voice icon (`mic` in b54bbaed: 1.8-unit stroke on a 24-unit grid):
  *     we rasterise each icon in plain TypeScript on a 240x240 grid (10 px per 24-unit), run exact Euclidean
  *     morphological opening (erode then dilate), and demand:
@@ -35,6 +35,7 @@ import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { QuestState, Role } from "../../src/types.ts"
+import { pixelIcon } from "../../src/web/game/sigil/pixel-icon.ts"
 import * as coreIcons from "../../src/web/game/sigil/icons.ts"
 import * as moreIcons from "../../src/web/game/sigil/icons-more.ts"
 import { commandIcon, commandMarks, commandSubjects } from "../../src/web/game/sigil/icon-parts.ts"
@@ -354,6 +355,20 @@ function maxSeamGap(shapes: readonly Shape[], grid: number, n: number): number {
 const failures: string[] = []
 const tables = getCoreShapes()
 
+// Exercise every 2×4 dot pattern at every cell in the 36×36 frame.
+// This includes touching corners, holes, and isolated pixels along the edges.
+for (let offset = 0; offset < 256; offset++) {
+  const art = Array.from({ length: 162 }, (_, i) => String.fromCharCode(0x2800 + ((i + offset) % 256))).join("")
+  const pixels = rasterize(pixelIcon(art), 36, 36)
+  for (let i = 0; i < art.length; i++) {
+    const x = (i % 18) * 2, y = Math.floor(i / 18) * 4
+    const bits = [0, 36, 72, 1, 37, 73, 108, 109].reduce(
+      (mask, delta, bit) => mask | (pixels[y * 36 + x + delta]! << bit), 0,
+    )
+    if (bits !== (i + offset) % 256) throw new Error(`Pixel contour changed cell ${i} at offset ${offset}`)
+  }
+}
+
 // 1. Required new icons in icons-more.ts
 const copyCommands = ["copy-link", "copy-text", "copy-name", "copy-number", "copy-path", "copy-code"]
 const openCommands = ["open-tab", "open-chat", "open-map", "open-quest", "open-board", "open-settings", "open-files", "open-inbox"]
@@ -366,10 +381,10 @@ const silhouettes = new Set<string>()
 for (const subject of Object.keys(commandSubjects) as (keyof typeof commandSubjects)[]) {
   for (const mark of Object.keys(commandMarks) as (keyof typeof commandMarks)[]) {
     const shapes = commandIcon(subject, mark)
-    const mask = rasterize(shapes, 24, SIDE)
-    const layers = rasterize([["s1", commandSubjects[subject], 1], ["s1", commandMarks[mark], 1]], 24, SIDE)
+    const mask = rasterize(shapes, 36, SIDE)
+    const layers = rasterize([["s1", commandSubjects[subject], 1], ["s1", commandMarks[mark], 1]], 36, SIDE)
     if (!mask.every((pixel, i) => pixel === layers[i])) failures.push(`Command ${subject}/${mark} cuts through a part`)
-    const stamp = raster14Grey(shapes, 24).join(",")
+    const stamp = raster14Grey(shapes, 36).join(",")
     if (silhouettes.has(stamp)) failures.push(`Duplicate 14px command silhouette for ${subject}/${mark}`)
     silhouettes.add(stamp)
   }
@@ -378,17 +393,17 @@ for (const subject of Object.keys(commandSubjects) as (keyof typeof commandSubje
 // 2. Collect every UI icon and every emblem used by StateIcon / RoleIcon
 type Entry = { id: string; shapes: readonly Shape[]; grid: number }
 const entries: Entry[] = [
-  ...Object.entries(tables.ui).map(([k, s]) => ({ id: `ui:${k}`, shapes: s, grid: 24 })),
-  ...Object.entries(tables.ext).map(([k, s]) => ({ id: `ext:${k}`, shapes: s, grid: 24 })),
+  ...Object.entries(tables.ui).map(([k, s]) => ({ id: `ui:${k}`, shapes: s, grid: 36 })),
+  ...Object.entries(tables.ext).map(([k, s]) => ({ id: `ext:${k}`, shapes: s, grid: 36 })),
   ...(["planned", "building", "waiting", "judging", "live", "stuck"] as const).map(k => ({
-    id: `state:${k}`, shapes: tables.questState[k]!, grid: 64,
+    id: `state:${k}`, shapes: tables.questState[k]!, grid: 36,
   })),
   ...(["plan", "build", "check"] as const).map(k => ({
-    id: `step:${k}`, shapes: tables.step[k]!, grid: 64,
+    id: `step:${k}`, shapes: tables.step[k]!, grid: 36,
   })),
-  ...Object.entries(tables.crest).map(([name, shapes]) => ({ id: `crest:${name}`, shapes, grid: 64 })),
+  ...Object.entries(tables.crest).map(([name, shapes]) => ({ id: `crest:${name}`, shapes, grid: 36 })),
   ...coreIcons.ANGEL_STATES.map(name => ({
-    id: `angel:${name}`, shapes: shapesFromSvg(coreIcons.angelSign(name)), grid: 32,
+    id: `angel:${name}`, shapes: shapesFromSvg(coreIcons.angelSign(name)), grid: 36,
   })),
 ]
 
@@ -417,6 +432,11 @@ for (const e of entries) {
   if (badCmds.size) failures.push(`${e.id}: disallowed path commands [${[...badCmds].join(", ")}] (only M L H V Z allowed)`)
   if (oob.length) failures.push(`${e.id}: coordinates outside 0..${e.grid}: ${oob.slice(0, 4).join(" ")}`)
 
+  const pixels = rasterize(e.shapes, e.grid, 36)
+  // Tripling the old cells would leave every 3×3 block completely uniform.
+  if (!pixels.some((pixel, i) => pixel !== pixels[i - i % 3 - (Math.floor(i / 36) % 3) * 36])) {
+    failures.push(`${e.id}: no native 36px detail`)
+  }
   const mask = rasterize(e.shapes, e.grid, SIDE)
   const s18 = openingSurvival(mask, SIDE, 1.8)
   const s22 = openingSurvival(mask, SIDE, 2.2)
@@ -440,7 +460,7 @@ for (const name of SEAM_ICONS) {
   }
   let worst = { size: 0, gap: 0 }
   for (const size of SEAM_SIZES) {
-    const gap = maxSeamGap(shapes, 24, size)
+    const gap = maxSeamGap(shapes, 36, size)
     if (gap > worst.gap) worst = { size, gap }
   }
   if (worst.gap > MAX_SEAM_GAP) {
@@ -451,7 +471,7 @@ for (const name of SEAM_ICONS) {
 }
 
 if (tables.ui.repair && tables.ui.stop) {
-  const sim = cosineSim(raster14Grey(tables.ui.repair, 24), raster14Grey(tables.ui.stop, 24))
+  const sim = cosineSim(raster14Grey(tables.ui.repair, 36), raster14Grey(tables.ui.stop, 36))
   if (sim >= MAX_REPAIR_STOP_COSINE) {
     failures.push(
       `ui:repair and ui:stop are too similar at 14x14 greyscale (cos=${sim.toFixed(3)} >= ${MAX_REPAIR_STOP_COSINE})`,
@@ -526,6 +546,7 @@ if (!existsSync(iconsTsxPath)) {
   if (/\bd="M/.test(iconsSrc)) failures.push("src/web/icons.tsx must not copy path data")
 
   const checkMarkup = (label: string, html: string, expectedClass: string) => {
+    if (!label.includes("k-hole") && !html.includes('viewBox="0 0 36 36"')) failures.push(`${label}: expected 36px artwork`)
     if (!html.startsWith("<svg ")) failures.push(`${label}: did not render <svg>`)
     if (!html.includes(`class="${expectedClass}"`) && !html.includes(`class="${expectedClass} `)) {
       failures.push(`${label}: missing class "${expectedClass}"`)
@@ -599,10 +620,10 @@ if (!existsSync(iconsTsxPath)) {
 
   // 14x14 greyscale distinctness within each UI group
   const resolveUi = (name: string): { shapes: readonly Shape[]; grid: number } => {
-    if (name === "live") return { shapes: tables.questState.live!, grid: 64 }
-    if (name === "fresh") return { shapes: tables.ext.refresh!, grid: 24 }
-    if (name in tables.ui) return { shapes: tables.ui[name]!, grid: 24 }
-    return { shapes: tables.ext[name]!, grid: 24 }
+    if (name === "live") return { shapes: tables.questState.live!, grid: 36 }
+    if (name === "fresh") return { shapes: tables.ext.refresh!, grid: 36 }
+    if (name in tables.ui) return { shapes: tables.ui[name]!, grid: 36 }
+    return { shapes: tables.ext[name]!, grid: 36 }
   }
 
   const groups: Record<string, { label: string; shapes: readonly Shape[]; grid: number }[]> = {

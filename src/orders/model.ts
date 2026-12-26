@@ -2,7 +2,7 @@
 import type { Orders } from "../orders.ts"
 import { canRun, setStar } from "../catalog.ts"
 import { forceHear } from "../hearing.ts"
-import { MODEL_KEY_RE } from "../model-list.ts"
+import { MODEL_KEY_RE, modelRouteAllowed, OPEN_CODE_CHOICE } from "../model-list.ts"
 import { rentedCan } from "../rent-models.ts"
 import { get } from "../store.ts"
 import { flag, match, no, opt, SERVER } from "../asked.ts"
@@ -19,6 +19,7 @@ export const orders = {
   async "model.hear"(x, me) {
     if (!me.owner) no("Only the owner can do that.")
     const key = match(x.model, MODEL_KEY_RE, "A model is written as provider/model.")
+    if (!modelRouteAllowed(key)) no(OPEN_CODE_CHOICE)
     const server = opt(x.server, v => match(v, SERVER, "That is no server."))
     if (process.env.ICHOR_EMPTY) no("Model hearing checks are off in empty mode.")
     const ok = await forceHear(key, canHear, { serverId: server })

@@ -13,8 +13,8 @@ process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 
 const strong = "claudeAgent/claude-opus-5-6:medium"
 const astra = "codex/gpt-6.3-astra:medium"
-const cheap = "opencode/deepseek/deepseek-v4-flash"
-const staleCheap = "opencode/deepseek/deepseek-v4-pro"
+const cheap = "opencode/opencode-go/deepseek-v4.1-flash"
+const staleCheap = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
 const downCheap = "openrouter/deepseek/deepseek-chat"
 const now = Date.now()
 

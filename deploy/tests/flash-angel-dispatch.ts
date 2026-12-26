@@ -16,6 +16,9 @@ try {
     id, at: now, ok: true, more: 0, providers: [{
       id: "opencode", driver: "opencode", canRun: true, more: 0,
       models: [{ id: model, key: FLASH_ANGEL, name: "Flash", maker: "DeepSeek", levels: [], favorite: false }],
+    }, {
+      id: "codex", driver: "codex", canRun: true, more: 0,
+      models: [{ id: "gpt-6.3-astra", key: "codex/gpt-6.3-astra", name: "Astra", maker: "OpenAI", levels: ["medium"], favorite: false }],
     }],
   })) }))
   await import("../../src/quests.ts")
@@ -27,7 +30,7 @@ try {
   const other = "codex/gpt-6.3-astra:medium"
   const p: Project = {
     id: "isolated", name: "Ichor", url: "https://example.invalid/repo", branch: "main", push: "ask",
-    rule: "only", servers: ["worker"], fallback: "auto", allowed: { judge: [other] },
+    rule: "only", servers: ["worker"], fallback: "auto",
     models: { ...BALANCED, judge: FLASH_ANGEL },
   }
   save("project", p)
@@ -36,7 +39,7 @@ try {
   })
   save("server", { ...beta, id: "worker", only: undefined, ssh: "worker" })
   const q = save("quest", { id: "quest", n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging",
-    round: 1, at: now, small: true, own: { judge: other }, instead: { judge: other } })
+    round: 1, at: now, small: true })
   let permission: "enabled" | "disabled" | "unknown" = "disabled"
   let lateRefusal = false
   const calls: string[] = [], starts: string[] = []
@@ -44,7 +47,7 @@ try {
   byAgent.run = async (s, script, env) => {
     assert.equal(s.id, beta.id, "A worker must not receive Angel traffic.")
     if (env.INSTANCE) {
-      assert.equal(env.INSTANCE, "opencode")
+      assert.ok(["opencode", "codex"].includes(env.INSTANCE))
       calls.push(permission)
       return ok(permission)
     }
@@ -68,9 +71,9 @@ try {
   }
   const run = async () => {
     calls.length = starts.length = 0
-    const result = await agent(p, "judge", q.id, {
+    const result = await agent(get("project", p.id)!, "judge", q.id, {
       title: "[Q14][ANGEL R1] Questions", base: "origin/main", branch: "ichor/q14-judge-flash-1",
-      model: other, effort: "high", message: () => "Review",
+      message: () => "Review",
     })
     for (const id of serverIds) {
       assert.equal(crowd(id).agents, 0, "Reservation leaked on " + id)
@@ -98,6 +101,16 @@ try {
   await send(prepared, "Check the updated wish.")
   assert.equal(calls.filter(c => c === "send").length, 1, "Forward follow-ups to the Flash review once.")
   await assert.rejects(send(prepared, "Wrong server", get("server", "worker")!), /cannot continue/)
+  save("project", { ...p, models: { ...p.models, judge: other } })
+  const configured = await run()
+  assert.ok("thread" in configured && configured.model === other && configured.server === beta.id)
+  assert.deepEqual(starts, ["codex/gpt-6.3-astra"])
+  save("project", p)
+  const { setQuestModel } = await import("../../src/engine/orders.ts")
+  setQuestModel(q, "judge", other)
+  const override = await run()
+  assert.ok("thread" in override && override.model === other && override.server === beta.id)
+  setQuestModel(q, "judge", null)
   lateRefusal = true
   const refused = await run()
   assert.ok("wait" in refused && /provider access/.test(refused.wait))
@@ -111,7 +124,12 @@ try {
   assert.ok("wait" in limitedReview && limitedReview.cause === "limit" && !limitedReview.owner)
   assert.deepEqual(starts, [])
   assert.equal(limited.size, 1)
-  console.log("Angel dispatch used only beta-gods and exact CLI Proxy Flash. Capacity, project refusal and usage limits never launched a fallback.")
+  lateRefusal = false
+  save("project", { ...p, allowed: { judge: [other] } })
+  const fallback = await run()
+  assert.ok("thread" in fallback && fallback.model === other && fallback.server === beta.id)
+  assert.deepEqual(starts, ["codex/gpt-6.3-astra"])
+  console.log("Angel dispatch on beta-gods verified Flash by default, a workspace choice, a quest override and a permitted fallback at quota.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

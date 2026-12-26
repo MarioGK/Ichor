@@ -579,7 +579,7 @@ try {
   if (args.providers) {
     const extraModels = [
       "antigravity/gemini-helium",
-      "opencode/opencode-go/glm-5.3-fast",
+      "opencode/opencode-go/deepseek-v4.1-flash",
       "codex/gpt-6.2-sol",
     ]
     for (const m of extraModels) {
