@@ -379,6 +379,8 @@ export type Message = {
   by?: string
   text: string
   media?: string[]
+  /** Server-accepted targeted answer to a shared God question, independent of later role changes. */
+  projectAnswerTo?: string
   /** What this message answers to. */
   re?: ReplyRef
   /** Cited passages attached to this message. */

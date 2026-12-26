@@ -156,6 +156,11 @@ export function QuestPageView({
 
   useEffect(() => { setPendingAdditions([]) }, [q?.id])
   useEffect(() => { if (!planTouched && q?.state === "asking") setPlanOpen(true) }, [q?.state, planTouched])
+  useEffect(() => {
+    if (!canAct) setComposerMode(null)
+    else if (composerMode === "change" && q && !can(q, "change")) setComposerMode(null)
+    else if (composerMode === "add" && q && !can(q, "say")) setComposerMode(null)
+  }, [canAct, composerMode, q?.may])
 
   const additions = useMemo(
     () => (q && !guest ? questAdditions(q, messages, allQuests, pendingAdditions) : []),
@@ -254,8 +259,8 @@ export function QuestPageView({
     ? [
         ...(glance.you?.moves.filter(m => m.id !== "stop") ?? [releaseMove(!!project?.live)])
           .map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
-        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
-        ...(glance.you?.moves.filter(m => m.id === "stop") ?? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }])
+        ...(can(q, "change") ? [{ id: "change", say: "Change something", tip: "Tell the Leader what to adjust." }] : []),
+        ...(glance.you?.moves.filter(m => m.id === "stop") ?? (can(q, "stop") ? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }] : []))
           .map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
       ]
     : []
@@ -284,10 +289,12 @@ export function QuestPageView({
   const handleMove = (m: Move) => {
     if (!canAct) return
     if (m.target) { navigate(m.target.href); return }
-    if (m.id === "change") { setComposerMode(cur => (cur === "change" ? null : "change")); return }
-    if (m.id === "say") { setComposerMode(cur => (cur === "add" ? null : "add")); return }
+    if (m.id === "change") { if (can(q, "change")) setComposerMode(cur => (cur === "change" ? null : "change")); return }
+    if (m.id === "say") { if (can(q, "say")) setComposerMode(cur => (cur === "add" ? null : "add")); return }
     const modelId = modelFromMove(m.id)
-    if (modelId !== undefined) { if (tell("model", modelId)) pushToast(`Switched to ${m.say}.`, { tone: "run" }); return }
+    if (modelId !== undefined) { if (can(q, "model") && tell("model", modelId)) pushToast(`Switched to ${m.say}.`, { tone: "run" }); return }
+    if (m.id === "push" && !can(q, "push")) return
+    if (m.id === "stop" && !can(q, "stop")) return
     if (tell(m.id, status.act && status.act.what === m.id ? status.act.text : undefined)) {
       pushToast(`${m.say} sent.`, { tone: m.id === "stop" ? "bad" : "run" })
     }

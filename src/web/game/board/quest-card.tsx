@@ -187,11 +187,15 @@ export const QuestCardView = memo(function QuestCardView({
   const goLiveMoves: Move[] = isPushAsk
     ? [
         pushMove,
-        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
-        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+        ...(can(q, "change") ? [{ id: "change", say: "Change something", tip: "Tell the Leader what to adjust." }] : []),
+        ...(can(q, "stop") ? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }] : []),
       ]
     : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
+
+  useEffect(() => {
+    if (!isPushAsk) setGoLiveChange(false)
+  }, [isPushAsk])
 
   const toggleOpen = () => {
     onSelect?.(q)
@@ -378,12 +382,12 @@ export const QuestCardView = memo(function QuestCardView({
               moves={goLiveMoves}
               expandedMoveId={goLiveChange ? "change" : undefined}
               onMove={m => {
-                if (m.id === "change") {
+                if (m.id === "change" && can(q, "change")) {
                   setGoLiveChange(v => !v)
                   return
                 }
-                if (m.id === "push") tell("push")
-                else if (m.id === "stop") tell("stop")
+                if (m.id === "push" && can(q, "push")) tell("push")
+                else if (m.id === "stop" && can(q, "stop")) tell("stop")
               }}
               composer={goLiveChange ? (
                 <form

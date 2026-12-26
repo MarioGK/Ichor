@@ -4,8 +4,8 @@
  */
 import type { MouseEvent, PointerEvent, ReactNode, RefObject } from "react"
 import type { ActionWhat, Status } from "../../../status.ts"
-import { can } from "../../../rights.ts"
 import { releaseMove } from "../../../notice.ts"
+import { can } from "../../../rights.ts"
 import type { Project, Quest } from "../../../types.ts"
 import { sends } from "../../device.ts"
 import { Dictation } from "../../dictation.tsx"
@@ -67,15 +67,15 @@ export function QuestGoldCard({
   foldDrawer,
   tell,
 }: QuestGoldCardProps) {
-  const showChangeBtn = canChange
+  const showChangeBtn = canChange && can(q, "change")
   const showFirstBtn = canFirst && status?.act?.what !== "first"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
   if (q.state === "push?" && !q.wants && (!q.may || project?.projectOwner) && can(q, "push")) {
     const goLiveMoves: Move[] = [
       releaseMove(!!project?.live),
-      { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
-      { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+      ...(can(q, "change") ? [{ id: "change", say: "Change something", tip: "Tell the Leader what to adjust." }] : []),
+      ...(can(q, "stop") ? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }] : []),
     ]
     return (
       <GoLiveCard
@@ -90,12 +90,12 @@ export function QuestGoldCard({
         moves={goLiveMoves}
         expandedMoveId={writeMode === "change" ? "change" : undefined}
         onMove={m => {
-          if (m.id === "change") {
+          if (m.id === "change" && can(q, "change")) {
             setWriteMode(w => (w === "change" ? undefined : "change"))
             return
           }
-          if (m.id === "push") handleAction("push")
-          else if (m.id === "stop") handleAction("stop")
+          if (m.id === "push" && can(q, "push")) handleAction("push")
+          else if (m.id === "stop" && can(q, "stop")) handleAction("stop")
         }}
         header={(
           <header className="gchat-qcard-top">
