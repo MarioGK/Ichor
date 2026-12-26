@@ -32,7 +32,7 @@ input=$(mktemp "${root}/input.XXXXXX")
 cat > "$input"
 if [[ "$cmd" =~ head[[:space:]]-c[[:space:]]([0-9]+) ]]; then
   offset=$((BASH_REMATCH[1]+1))
-  tail -c +"$offset" "$input" | awk '/^(INSTALL|RECOVER|REMOVE) / {print $1,$2,$3}' >> "${log}"
+  tail -c +"$offset" "$input" | awk '/^(INSTALL|REMOVE) / {print $1,$2,$3}; /^RECOVER / {print $1,$2,$3,$4}' >> "${log}"
   if [ "$(cat "${cut}" 2>/dev/null)" = truncate ] && tail -c +"$offset" "$input" | grep -q '^INSTALL '; then
     rm "${cut}"
     head -c -12 "$input" | bash -c "$cmd"
