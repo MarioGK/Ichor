@@ -3,13 +3,12 @@
  * Uses the night Citadel and empty scenes from src/web/game/sigil/world.ts and icons from icons.ts.
  */
 import { useEffect, useRef, useState } from "react"
-import type { Kind } from "../../kinds.ts"
 import type { Project } from "../../types.ts"
 import { openAdd } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
-import { FileName, nameFor } from "../filename.tsx"
+import { FileName } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
-import type { Target } from "../outbox.ts"
+import { shareReader, type Pending } from "../share-pending.ts"
 import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
 import { signInHref } from "../where.ts"
 import { SvgArt } from "./art.tsx"
@@ -353,168 +352,33 @@ export function Notices({
 // 6. SHARE — Phone share-target picker
 // ==========================================================================
 
-const SHARE_CACHE = "ichor-share"
-const DAY = 24 * 60 * 60 * 1000
-
-type ShareErr = "full" | "form" | "store"
-type Skipped = { name: string; why: string }
-type Stored = {
-  at?: unknown
-  title?: unknown
-  text?: unknown
-  url?: unknown
-  error?: unknown
-  files?: { key?: unknown; name?: unknown; type?: unknown; size?: unknown }[]
-  skipped?: { name?: unknown; why?: unknown }[]
-}
-type PendingFile = {
-  file: File
-  kind: Kind
-  kindLabel: string
-  odd?: string
-  preview?: string
-}
-type Pending = {
-  at: number
-  text: string
-  files: PendingFile[]
-  skipped: Skipped[]
-  error?: string
-}
 type Choice = { id: string; name: string }
-
-function isQuotaError(err: unknown): boolean {
-  const e = err as { name?: unknown; message?: unknown } | null
-  return e?.name === "QuotaExceededError" || /quota|storage|space|full/i.test(String(e?.message ?? ""))
-}
-
-function shareErrorText(code: ShareErr): string {
-  if (code === "full") return "Browser storage is full, so the share could not be kept — attach it with the clip instead."
-  if (code === "form") return "The shared data could not be read — attach it with the clip instead."
-  return "The share could not be kept — attach it with the clip instead."
-}
-
-function takeUrlShareError(): ShareErr | undefined {
-  if (typeof location === "undefined") return undefined
-  try {
-    const url = new URL(location.href)
-    const raw = url.searchParams.get("share_err")
-    if (!raw) return undefined
-    url.searchParams.delete("share_err")
-    const query = url.searchParams.toString()
-    const clean = `${url.pathname}${query ? `?${query}` : ""}${url.hash}`
-    try { history.replaceState(history.state, "", clean) } catch {}
-    return raw === "full" || raw === "form" ? raw : "store"
-  } catch {
-    return undefined
-  }
-}
-
-function combine(title: string, text: string, url: string) {
-  const parts = [title.trim(), text.trim(), url.trim()].filter(Boolean)
-  const kept: string[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i]!
-    const inside = parts.some((other, j) => j !== i && (other === p ? j < i : other.includes(p)))
-    if (!inside) kept.push(p)
-  }
-  return kept.join("\n")
-}
-
-async function readPending(): Promise<Pending | undefined> {
-  if (typeof caches === "undefined") return
-  if (!(await caches.has(SHARE_CACHE).catch(() => false))) return
-  try {
-    const cache = await caches.open(SHARE_CACHE)
-    const metaRes = await cache.match("/__share/meta")
-    if (!metaRes) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
-    let meta: Stored
-    try { meta = await metaRes.json() as Stored } catch { await caches.delete(SHARE_CACHE).catch(() => {}); return }
-    if (typeof meta.at !== "number" || Date.now() - meta.at > DAY) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
-    const { kindOf, label } = await import("../../kinds.ts")
-    const text = combine(typeof meta.title === "string" ? meta.title : "", typeof meta.text === "string" ? meta.text : "", typeof meta.url === "string" ? meta.url : "")
-    const files: PendingFile[] = []
-    let unnamedFile = 0
-    let unnamedPic = 0
-    for (const item of Array.isArray(meta.files) ? meta.files : []) {
-      if (typeof item?.key !== "string") continue
-      const res = await cache.match(item.key)
-      if (!res) continue
-      const blob = await res.blob()
-      const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
-      const saidType = typeof item.type === "string" && item.type ? item.type : blob.type || "application/octet-stream"
-      const rawName = typeof item.name === "string" ? item.name.trim() : ""
-      const initial = kindOf({ head, name: rawName || "file", type: saidType })
-      let name = rawName
-      if (!name) {
-        const isPic = head.length > 0 && initial.kind === "picture"
-        const n = isPic ? ++unnamedPic : ++unnamedFile
-        const stem = isPic ? (n === 1 ? "picture" : `picture-${n}`) : (n === 1 ? "file" : `file-${n}`)
-        name = nameFor(initial.kind !== "unknown" ? initial.type : saidType, stem)
-      }
-      const detected = rawName ? initial : kindOf({ head, name, type: saidType })
-      // Only preview what is genuinely a raster picture by its first bytes, never SVG or HTML.
-      const isRealPicture = head.length > 0 && detected.kind === "picture"
-      const file = new File([blob], name, { type: detected.type })
-      files.push({
-        file,
-        kind: detected.kind,
-        kindLabel: label(detected.kind, name),
-        odd: detected.odd,
-        preview: isRealPicture ? URL.createObjectURL(file) : undefined,
-      })
-    }
-    const skipped: Skipped[] = (Array.isArray(meta.skipped) ? meta.skipped : [])
-      .filter(s => typeof s?.name === "string" && typeof s?.why === "string")
-      .map(s => ({ name: s.name as string, why: s.why as string }))
-    const metaErr: ShareErr | undefined = meta.error === "full" || meta.error === "form" || meta.error === "store" ? meta.error : undefined
-    const error = metaErr ? shareErrorText(metaErr) : undefined
-    if (!text && !files.length && !skipped.length && !error) { await caches.delete(SHARE_CACHE).catch(() => {}); return }
-    return { at: meta.at, text, files, skipped, error }
-  } catch (err) {
-    await caches.delete(SHARE_CACHE).catch(() => {})
-    return { at: Date.now(), text: "", files: [], skipped: [], error: shareErrorText(isQuotaError(err) ? "full" : "store") }
-  }
-}
-
-const revoke = (p?: Pending) => { for (const f of p?.files ?? []) if (f.preview) URL.revokeObjectURL(f.preview) }
 
 export function Share({ live }: { live: State }) {
   const [pending, setPending] = useState<Pending | undefined>()
   const [busy, setBusy] = useState(false)
-  const shown = useRef<number | undefined>(undefined)
+  const reader = useRef<ReturnType<typeof shareReader> | null>(null)
   const dialog = useRef<HTMLDivElement>(null)
   const prior = useRef<HTMLElement | null>(null)
   const signedIn = live.seen && !!live.me && live.state !== "locked" && live.state !== "nogod"
 
   useEffect(() => {
+    setPending(undefined)
+    setBusy(false)
     if (!signedIn) return
-    let alive = true, checking = false
-    const check = async () => {
-      if (checking) return
-      checking = true
-      try {
-        const urlErr = takeUrlShareError()
-        let next = await readPending()
-        if (!alive) { revoke(next); return }
-        if (urlErr) {
-          const msg = shareErrorText(urlErr)
-          next = next ? { ...next, error: next.error ?? msg } : { at: Date.now(), text: "", files: [], skipped: [], error: msg }
-        }
-        if (!next) return
-        if (shown.current === next.at) { revoke(next); return }
-        shown.current = next.at
-        setPending(old => { revoke(old); return next })
-      } finally { checking = false }
-    }
-    void check()
-    const onShow = () => { if (!document.hidden) void check() }
+    const session = shareReader(setPending)
+    reader.current = session
+    void session.check()
+    const onShow = () => { if (!document.hidden) void session.check() }
     document.addEventListener("visibilitychange", onShow)
     addEventListener("focus", onShow)
-    return () => { alive = false; document.removeEventListener("visibilitychange", onShow); removeEventListener("focus", onShow) }
+    return () => {
+      session.stop()
+      reader.current = null
+      document.removeEventListener("visibilitychange", onShow)
+      removeEventListener("focus", onShow)
+    }
   }, [signedIn])
-
-  useEffect(() => () => revoke(pending), [pending])
 
   useEffect(() => {
     if (!pending) return
@@ -525,11 +389,13 @@ export function Share({ live }: { live: State }) {
 
   useEffect(() => {
     if (!pending) return
-    prior.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (!dialog.current?.contains(document.activeElement)) {
+      prior.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    }
     const box = dialog.current
     const first = box?.querySelector<HTMLElement>("button:not(:disabled)")
     ;(first ?? box)?.focus()
-  }, [pending?.at])
+  }, [pending?.id])
 
   if (!signedIn || !pending) return null
 
@@ -542,39 +408,33 @@ export function Share({ live }: { live: State }) {
   const lastAt = choices.findIndex(c => `w/${c.id}` === last)
   if (lastAt > 0) choices.unshift(...choices.splice(lastAt, 1))
 
-  async function cancel() {
-    if (busy) return
+  async function finish(choice?: Choice) {
+    const session = reader.current
+    if (!pending || !session?.begin(pending)) return
     setBusy(true)
-    feel("close")
-    await caches.delete(SHARE_CACHE).catch(() => {})
-    shown.current = undefined
-    setPending(undefined)
-    setBusy(false)
-    prior.current?.focus()
-  }
-
-  async function pick(c: Choice) {
-    if (!pending || busy) return
-    setBusy(true)
-    feel("send")
-    // The message box and all that goes with files comes only now, not with the first page.
-    try {
-      const { fill } = await import("../composer.tsx")
-      fill(c.id, { project: c.id }, { text: pending.text, files: pending.files.map(f => f.file) })
-    } catch {
-      pushToast("Not added yet: no connection. Try again.", { tone: "bad" })
-      setBusy(false)
-      return
+    feel(choice ? "send" : "close")
+    if (choice) {
+      try {
+        const { fill } = await import("../composer.tsx")
+        if (!session.active(pending)) return
+        fill(choice.id, { project: choice.id }, { text: pending.text, files: pending.files.map(f => f.file) })
+      } catch {
+        if (!session.active(pending)) return
+        pushToast("Not added yet: no connection. Try again.", { tone: "bad" })
+        await session.finish(pending, false)
+        if (reader.current === session) setBusy(false)
+        return
+      }
+      go(`w/${choice.id}/chat`)
     }
-    go(`w/${c.id}/chat`)
-    await caches.delete(SHARE_CACHE).catch(() => {})
-    shown.current = undefined
-    setPending(undefined)
+    await session.finish(pending, true)
+    if (reader.current !== session) return
     setBusy(false)
+    if (!choice && !session.showing()) prior.current?.focus()
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); void cancel(); return }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); void finish(); return }
     if (e.key !== "Tab") return
     const items = [...(dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled), [href], [tabindex]:not([tabindex='-1'])") ?? [])]
     if (!items.length) return
@@ -584,7 +444,7 @@ export function Share({ live }: { live: State }) {
   }
 
   return (
-    <div className="gt-share-back" onMouseDown={e => { if (e.target === e.currentTarget) void cancel() }}>
+    <div className="gt-share-back" onMouseDown={e => { if (e.target === e.currentTarget) void finish() }}>
       <div ref={dialog} className="gt-share" role="dialog" aria-modal="true" aria-labelledby="share-title" tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="gt-share-head">
           <h2 id="share-title">Share into Ichor</h2>
@@ -626,7 +486,7 @@ export function Share({ live }: { live: State }) {
           <ul className="gt-share-list">
             {choices.map((c, i) => (
               <li key={`w/${c.id}`}>
-                <button type="button" className="gt-share-row" disabled={busy} onClick={() => void pick(c)}>
+                <button type="button" className="gt-share-row" disabled={busy} onClick={() => void finish(c)}>
                   <Tile id={c.id} size={34} surface="plate" />
                   <span className="gt-share-row-info">
                     <b>{c.name}</b>
@@ -641,7 +501,7 @@ export function Share({ live }: { live: State }) {
           <p className="gt-dim">No God to share this with yet.</p>
         ))}
         <div className="gt-share-foot">
-          <Button kind="quiet" disabled={busy} onClick={() => void cancel()}>{hasContent ? "Cancel" : "Close"}</Button>
+          <Button kind="quiet" disabled={busy} onClick={() => void finish()}>{hasContent ? "Cancel" : "Close"}</Button>
         </div>
       </div>
     </div>

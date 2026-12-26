@@ -8,13 +8,16 @@
  * `--page NAME` is the short look for a small change: that one routed page, at both phone widths.
  */
 import { spawn, type ChildProcess } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir, userInfo } from "node:os"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { homedir, userInfo } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { canSee, fillRoute, routes, type RouteDef } from "../src/web/routes.ts"
 import { findChromium } from "./logo-shots.ts"
 import { seedPhoneDb, type SeededDb } from "./phone-data.ts"
+import { interactionChecks, interactions } from "./phone-interactions.ts"
+import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
+import { findWebKit } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
@@ -81,77 +84,7 @@ export type PhoneRunResult = {
   elapsedMs: number
 }
 
-export { findChromium }
-
-/** Finds a runnable Playwright WebKit `pw_run.sh` (env override, ~/.cache/ms-playwright, or Nix store). */
-export function findWebKit(): { bin?: string; why: string } {
-  const candidates: string[] = []
-  const envBin = process.env.ICHOR_WEBKIT?.trim()
-  if (envBin && existsSync(envBin)) candidates.push(envBin)
-
-  const homes = new Set<string>()
-  if (process.env.HOME) homes.add(process.env.HOME)
-  try { homes.add(userInfo().homedir) } catch {}
-  homes.add(homedir())
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
-    if (!existsSync(base)) continue
-    try {
-      for (const d of readdirSync(base).filter(x => x.startsWith("webkit-")).sort().reverse()) {
-        const p = join(base, d, "pw_run.sh")
-        if (existsSync(p)) candidates.push(p)
-      }
-    } catch {}
-  }
-
-  // NixOS: prefer Nix-patched playwright-webkit whose RPATH includes all shared libraries.
-  if (existsSync("/nix/store")) {
-    try {
-      const entries = readdirSync("/nix/store")
-      for (const e of entries) {
-        if (e.endsWith("-playwright-webkit")) {
-          const p = join("/nix/store", e, "pw_run.sh")
-          if (existsSync(p)) candidates.push(p)
-        } else if (e.endsWith("-playwright-browsers")) {
-          const bdir = join("/nix/store", e)
-          try {
-            for (const sub of readdirSync(bdir).filter(x => x.startsWith("webkit-"))) {
-              const p = join(bdir, sub, "pw_run.sh")
-              if (existsSync(p)) candidates.push(p)
-            }
-          } catch {}
-        }
-      }
-    } catch {}
-  }
-
-  const failures: string[] = []
-  for (const bin of candidates) {
-    // Quick probe: launch with --inspector-pipe --headless --no-startup-window and verify MiniBrowser starts without linker errors.
-    try {
-      const miniWpe = join(dirname(bin), "minibrowser-wpe", "bin", "MiniBrowser")
-      const miniFlat = join(dirname(bin), "minibrowser-wpe", "MiniBrowser")
-      const probeBin = existsSync(miniWpe) ? miniWpe : existsSync(miniFlat) ? miniFlat : bin
-      const r = Bun.spawnSync([probeBin, "--help"], { stdout: "pipe", stderr: "pipe", timeout: 3_000 })
-      const err = new TextDecoder().decode(r.stderr)
-      if (err.includes("error while loading shared libraries") || err.includes("No such file or directory")) {
-        failures.push(`${bin}: ${err.trim().split("\n")[0]}`)
-        continue
-      }
-      return { bin, why: `WebKit found at ${bin}` }
-    } catch (e) {
-      failures.push(`${bin}: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-
-  const hint = existsSync("/etc/nixos")
-    ? "On NixOS, realise nixpkgs#playwright-driver.browsers (or add libmanette, libsoup_3, libjxl and libbacktrace to programs.nix-ld.libraries and run `bunx playwright install webkit`)."
-    : "Install Playwright WebKit with `bunx playwright install webkit` (and `npx playwright install-deps webkit` on Linux), or set ICHOR_WEBKIT."
-  const why = failures.length
-    ? `WebKit binary found but could not launch (${failures.join("; ")}). ${hint}`
-    : `WebKit is not installed here. ${hint}`
-  return { why }
-}
+export { findChromium, findWebKit }
 
 // --- Server lifecycle (ICHOR_PORT=0, empty ICHOR_ORIGIN, real production bundle + CSP) ---
 
@@ -168,9 +101,11 @@ export async function startIchor(opts: {
   ichorHome: string
   homeDir: string
   seeded: SeededDb
-}): Promise<RunningIchor> {
+}, life = new PhoneLifecycle()): Promise<RunningIchor> {
+  life.check()
   const port = freePort()
   const proc = Bun.spawn([process.execPath, "src/main.ts"], {
+    detached: true,
     cwd: REPO,
     stdout: "pipe",
     stderr: "pipe",
@@ -188,6 +123,20 @@ export async function startIchor(opts: {
     },
   })
 
+  const stop = life.child(proc.pid, proc.exited)
+  try {
+    const url = await listening(proc)
+    const parsed = new URL(url)
+    const ok = await fetch(`${url}/health`).then(r => r.ok, () => false)
+    if (!ok) throw new Error(`Ichor health check failed at ${url}/health`)
+    return { url, host: parsed.hostname, port: Number(parsed.port), proc, seeded: opts.seeded, stop }
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
+
+function listening(proc: Bun.ReadableSubprocess) {
   let stderrBuf = ""
   const dec = new TextDecoder()
   ;(async () => {
@@ -201,7 +150,7 @@ export async function startIchor(opts: {
     } catch {}
   })()
 
-  const url = await new Promise<string>((res, rej) => {
+  return new Promise<string>((res, rej) => {
     let outBuf = ""
     const timer = setTimeout(() => rej(new Error(`Ichor start timeout. stderr: ${stderrBuf}`)), 60_000)
     ;(async () => {
@@ -227,33 +176,11 @@ export async function startIchor(opts: {
       }
     })()
   })
-
-  const parsed = new URL(url)
-  const ok = await fetch(`${url}/health`).then(r => r.ok, () => false)
-  if (!ok) {
-    proc.kill("SIGKILL")
-    throw new Error(`Ichor health check failed at ${url}/health`)
-  }
-
-  return {
-    url,
-    host: parsed.hostname,
-    port: Number(parsed.port),
-    proc,
-    seeded: opts.seeded,
-    stop: async () => {
-      try { proc.kill("SIGTERM") } catch {}
-      await Promise.race([proc.exited, Bun.sleep(1_500)])
-      if (proc.exitCode === null) {
-        try { proc.kill("SIGKILL") } catch {}
-        await proc.exited
-      }
-    },
-  }
 }
 
 /** Extracts `OFFLINE_HTML` and its CSP header from `src/web/sw.js` and serves it on an ephemeral port. */
-export function startOfflineServer(): { url: string; stop: () => void } {
+export function startOfflineServer(life?: PhoneLifecycle): { url: string; stop: () => void } {
+  life?.check()
   const swText = readFileSync(join(REPO, "src/web/sw.js"), "utf8")
   const markMatch = swText.match(/const MARK = `([\s\S]*?)`/)
   const htmlMatch = swText.match(/const OFFLINE_HTML = `([\s\S]*?)`/)
@@ -280,7 +207,9 @@ export function startOfflineServer(): { url: string; stop: () => void } {
       })
     },
   })
-  return { url: `http://127.0.0.1:${srv.port}`, stop: () => srv.stop(true) }
+  const close = () => srv.stop(true)
+  const stop = life ? life.own(close) : close
+  return { url: `http://127.0.0.1:${srv.port}`, stop }
 }
 
 // --- Shared bootstrap & in-page audit scripts ---
@@ -355,6 +284,7 @@ export function buildAuditScript(opts: {
       faults.push({ kind, detail });
     };
 
+    ${interactionChecks}
     if (${opts.openDetails ? "true" : "false"}) {
       for (const d of document.querySelectorAll("details")) d.open = true;
     }
@@ -822,7 +752,17 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
       sendBtn = form.querySelector("button.send, button.go, button[type=submit], button:not([type=button])");
     }
     if (sendBtn && getComputedStyle(sendBtn).display !== "none") {
-      // For multi-field forms (where button sits below other inputs), scroll button into view if not in nearBox.
+      // A form can scroll inside the viewport (Quota). Only scroll containers
+      // a person can scroll, then check the actual hit target as usual.
+      if (!nearBox) {
+        for (let p = sendBtn.parentElement; p; p = p.parentElement) {
+          if (p.scrollHeight <= p.clientHeight || !["auto", "scroll"].includes(getComputedStyle(p).overflowY)) continue;
+          const top = p.getBoundingClientRect().top + p.clientTop;
+          const b = sendBtn.getBoundingClientRect();
+          if (b.bottom > top + p.clientHeight) p.scrollTop += b.bottom - top - p.clientHeight;
+          else if (b.top < top) p.scrollTop += b.top - top;
+        }
+      }
       const br0 = sendBtn.getBoundingClientRect();
       if (!nearBox && (br0.top < -1 || br0.bottom > vh + 1)) {
         sendBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -867,17 +807,13 @@ export type PageHandle = {
 // --- Chromium CDP Driver ---
 
 export class ChromiumBrowser {
-  private proc: Bun.Subprocess
   private ws: WebSocket
   private nextId = 1
   private pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
   private listeners = new Map<string, (method: string, params: any) => void>()
-  private profileDir: string
 
-  private constructor(proc: Bun.Subprocess, ws: WebSocket, profileDir: string) {
-    this.proc = proc
+  private constructor(private stop: () => Promise<void>, ws: WebSocket) {
     this.ws = ws
-    this.profileDir = profileDir
     ws.onmessage = ev => {
       const m = JSON.parse(String(ev.data))
       if (typeof m.id === "number" && this.pending.has(m.id)) {
@@ -891,19 +827,33 @@ export class ChromiumBrowser {
     }
   }
 
-  static async launch(chromeBin: string, tmpDir: string): Promise<ChromiumBrowser> {
+  static async launch(chromeBin: string, tmpDir: string, life = new PhoneLifecycle()): Promise<ChromiumBrowser> {
+    life.check()
     const profileDir = join(tmpDir, `chrome-${Math.random().toString(36).slice(2)}`)
     mkdirSync(profileDir, { recursive: true })
-    const isHeadlessShell = basename(chromeBin).includes("headless")
-    const proc = Bun.spawn([
-      chromeBin,
-      ...(isHeadlessShell ? [] : ["--headless=new"]),
-      "--remote-debugging-port=0",
-      "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
-      "--no-first-run", "--no-default-browser-check",
-      `--user-data-dir=${profileDir}`,
-    ], { stdout: "pipe", stderr: "pipe" })
+    let proc: Bun.ReadableSubprocess | undefined
+    const stop = life.own(async () => {
+      if (proc) await terminate(proc.pid, proc.exited)
+      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    })
+    try {
+      const isHeadlessShell = basename(chromeBin).includes("headless")
+      proc = Bun.spawn([
+        chromeBin,
+        ...(isHeadlessShell ? [] : ["--headless=new"]),
+        "--remote-debugging-port=0",
+        "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
+        "--no-first-run", "--no-default-browser-check",
+        `--user-data-dir=${profileDir}`,
+      ], { detached: true, stdout: "pipe", stderr: "pipe" })
+      return await ChromiumBrowser.connect(proc, stop)
+    } catch (error) {
+      await stop()
+      throw error
+    }
+  }
 
+  private static async connect(proc: Bun.ReadableSubprocess, stop: () => Promise<void>) {
     const wsUrl = await new Promise<string>((res, rej) => {
       let buf = ""
       const dec = new TextDecoder()
@@ -937,7 +887,7 @@ export class ChromiumBrowser {
       ws.onopen = () => ok()
       ws.onerror = () => fail(new Error("Chromium CDP WebSocket connection failed"))
     })
-    return new ChromiumBrowser(proc, ws, profileDir)
+    return new ChromiumBrowser(stop, ws)
   }
 
   send<T = any>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
@@ -1019,6 +969,9 @@ export class ChromiumBrowser {
         }
         throw new Error(`Chromium timed out waiting for: ${label}`)
       },
+      async setFakeVisualViewport(height) {
+        await evalFn(`window.__setFakeVV(${height === null ? "null" : height})`)
+      },
       async screenshot() {
         const { data } = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
         return Buffer.from(data, "base64")
@@ -1043,17 +996,13 @@ export class ChromiumBrowser {
 
   async close() {
     try { this.ws.close() } catch {}
-    try { this.proc.kill("SIGTERM") } catch {}
-    await Promise.race([this.proc.exited, Bun.sleep(1_000)])
-    if (this.proc.exitCode === null) { try { this.proc.kill("SIGKILL") } catch {} }
-    rmSync(this.profileDir, { recursive: true, force: true })
+    await this.stop()
   }
 }
 
 // --- WebKit Inspector-Pipe Driver (zero npm dependencies!) ---
 
 export class WebKitBrowser {
-  private proc: ChildProcess
   private writer: NodeJS.WritableStream
   private nextId = 1
   private pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void; targetId?: string }>()
@@ -1063,10 +1012,15 @@ export class WebKitBrowser {
   private pageIgnoreHttp = new Map<string, boolean>()
   private pagePrefs = new Map<string, { width: number; height: number; theme: "dark" | "light" }>()
 
-  private constructor(proc: ChildProcess) {
-    this.proc = proc
+  private constructor(proc: ChildProcess, private stop: () => Promise<void>) {
     this.writer = proc.stdio[3] as NodeJS.WritableStream
     const reader = proc.stdio[4] as NodeJS.ReadableStream
+    const disconnected = (error: Error) => {
+      for (const call of this.pending.values()) call.fail(error)
+      this.pending.clear()
+    }
+    this.writer.on("error", disconnected)
+    reader.on("error", disconnected)
     let buf = Buffer.alloc(0)
     reader.on("data", (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk])
@@ -1154,7 +1108,8 @@ export class WebKitBrowser {
     }).catch(() => {})
   }
 
-  static async launch(webkitBin: string): Promise<WebKitBrowser> {
+  static async launch(webkitBin: string, life = new PhoneLifecycle()): Promise<WebKitBrowser> {
+    life.check()
     const env: NodeJS.ProcessEnv = { ...process.env }
     // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
     if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
@@ -1173,12 +1128,40 @@ export class WebKitBrowser {
       if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
     }
     const proc = spawn(webkitBin, ["--inspector-pipe", "--headless", "--no-startup-window"], {
+      detached: true,
       stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
       env,
     })
-    const b = new WebKitBrowser(proc)
-    await b.send("Playwright.enable")
-    return b
+    const exited = new Promise<void>(resolve => {
+      proc.once("exit", () => resolve())
+      proc.on("error", () => { if (!proc.pid) resolve() })
+    })
+    if (!proc.pid) throw new Error("WebKit failed to spawn")
+    const pid = proc.pid
+    const stop = life.own(async () => {
+      try { (proc.stdio[3] as NodeJS.WritableStream | null)?.end() } catch {}
+      try { (proc.stdio[4] as (NodeJS.ReadableStream & { destroy?: () => void }) | null)?.destroy?.() } catch {}
+      await terminate(pid, exited)
+    })
+    try {
+      const b = new WebKitBrowser(proc, stop)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          b.send("Playwright.enable"),
+          exited.then(() => { throw new Error("WebKit exited during startup") }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("WebKit startup timeout")), 15_000)
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+      return b
+    } catch (error) {
+      await stop()
+      throw error
+    }
   }
 
   private send<T = any>(method: string, params: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): Promise<T> {
@@ -1363,14 +1346,7 @@ export class WebKitBrowser {
 
   async close() {
     try { await Promise.race([this.send("Playwright.close"), Bun.sleep(400)]) } catch {}
-    try { (this.proc.stdio[3] as NodeJS.WritableStream | null)?.end?.() } catch {}
-    try { (this.proc.stdio[4] as (NodeJS.ReadableStream & { destroy?: () => void }) | null)?.destroy?.() } catch {}
-    try { this.proc.kill("SIGTERM") } catch {}
-    await new Promise<void>(res => {
-      if (this.proc.exitCode !== null || this.proc.killed) return res()
-      const t = setTimeout(() => { try { this.proc.kill("SIGKILL") } catch {}; res() }, 400)
-      this.proc.once("exit", () => { clearTimeout(t); res() })
-    })
+    await this.stop()
   }
 }
 
@@ -1570,24 +1546,29 @@ export async function auditPage(
   // On WebKit, also specifically test visualViewport shrink without full layout resize where search.tsx listens to visualViewport.
   if (opts.testVisualViewport && page.setFakeVisualViewport) {
     const remH = Math.max(240, opts.height - 300)
-    await page.setFakeVisualViewport(remH)
-    await Bun.sleep(50)
-    const vvRes = await page.eval<{ ok: boolean; panelH: number; maxH: number }>(`(() => {
-      const p = document.querySelector(".sr-panel");
-      if (!p) return { ok: true, panelH: 0, maxH: ${remH} };
-      const r = p.getBoundingClientRect();
-      return { ok: r.bottom <= ${remH} + 2, panelH: Math.round(r.height), maxH: ${remH} };
-    })()`)
-    if (!vvRes.ok) {
+    try {
+      // Finish restoring layout before simulating a keyboard that only resizes
+      // the visual viewport. React processes the resize asynchronously.
+      await page.waitFor(`innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${opts.height}
+        && document.querySelector(".sr-panel")?.getBoundingClientRect().bottom > ${remH} + 2`, "restored Search panel", 4000)
+      await page.setFakeVisualViewport(remH)
+      await page.waitFor(`(() => {
+        const r = document.querySelector(".sr-panel")?.getBoundingClientRect();
+        return innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${remH}
+          && r && r.height > 0 && r.bottom <= ${remH} + 2;
+      })()`, "Search above the keyboard", 4000)
+    } catch (error) {
+      const sizes = await page.eval(`[innerHeight, visualViewport?.height, document.querySelector(".sr-panel")?.getBoundingClientRect().bottom]`)
       faults.push({
         engine: page.engine,
         page: opts.pageName,
         context: `${opts.context} visualViewport`,
         kind: "keyboard",
-        detail: `search panel height ${vvRes.panelH}px exceeded visualViewport ${vvRes.maxH}px`,
+        detail: `${error} (layout, visualViewport, Search bottom: ${sizes}, keyboard limit ${remH}px)`,
       })
+    } finally {
+      await page.setFakeVisualViewport(null)
     }
-    await page.setFakeVisualViewport(null)
   }
 
   const errs = await page.takeErrors()
@@ -1675,6 +1656,7 @@ async function runRoutedMatrix(opts: {
   openDetails: boolean
   checkKeyboard: boolean
   capturePanels?: SheetPanel[]
+  interactionPanels?: SheetPanel[]
   verifyMemberBlocks?: boolean
   only?: string
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
@@ -1755,6 +1737,13 @@ async function runRoutedMatrix(opts: {
       checkKeyboard,
     })
     faults.push(...res)
+    if (!member && datasetLabel === "much" && ["workspace-chat", "folder-file", "quota"].includes(def.name)) {
+      const extra = await interactions({
+        ...opts, capturePanels: only ? capturePanels : opts.interactionPanels,
+      }, def.name, auditPage)
+      faults.push(...extra.faults)
+      checked += extra.checked
+    }
   }
 
   // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
@@ -1951,25 +1940,15 @@ async function runNonRouteChecks(opts: {
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await Bun.sleep(30)
 
-  // 7. share panel (opened via Cache Storage "ichor-share" + focus event)
-  await page.eval(`void (async () => {
-    const c = await caches.open("ichor-share");
-    await c.put("/__share/meta", new Response(JSON.stringify({
-      at: Date.now(),
-      title: "Shared mobile reading note",
-      text: "Check how shared content looks on a 360px and 390px phone screen.",
-      url: "https://example.invalid/shared-article",
-      files: [],
-      skipped: []
-    }), { headers: { "content-type": "application/json" } }));
-    window.dispatchEvent(new Event("focus"));
-  })()`)
-  await page.waitFor(`document.querySelector(".gt-share-back .gt-share")`, `share panel open (${ctx})`)
-  await Bun.sleep(50)
-  checked++
-  if (capturePanels && page.screenshot) capturePanels.push({ label: `share (${theme})`, png: await page.screenshot() })
-  faults.push(...await auditPage(page, { pageName: "share", context: ctx, width, height, theme, safeArea }))
-  await page.eval(`document.querySelector(".gt-share-foot button")?.click()`)
+  // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
+  const sizes = [{ width, height }]
+  if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
+  for (const size of sizes) {
+    await page.setViewport(size.width, size.height, theme, safeArea)
+    const share = await interactions({ ...opts, ...size }, "share", auditPage)
+    faults.push(...share.faults)
+    checked += share.checked
+  }
 
   return { faults, checked }
 }
@@ -1999,21 +1978,18 @@ async function writeProofSheet(
 /** The short check for a small change: one page as the owner, with much data, dark, at both phone widths, in Chromium. */
 async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions): Promise<PhoneRunResult> {
   const started = Date.now()
-  const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-"))
-  let much: RunningIchor | undefined
-  let chromium: ChromiumBrowser | undefined
-
-  try {
+  return withPhoneLifecycle(async life => {
+    const tmp = life.temp()
     const muchHome = join(tmp, "ichor-much")
     const fakeHome = join(tmp, "home")
     mkdirSync(fakeHome, { recursive: true })
-    much = await startIchor({ ichorHome: muchHome, homeDir: fakeHome, seeded: seedPhoneDb(muchHome, "much") })
+    const much = await startIchor({ ichorHome: muchHome, homeDir: fakeHome, seeded: seedPhoneDb(muchHome, "much") }, life)
 
     const measured = await measureFirstPageWeight(much.url)
     const spec = opts.budgetOverride ?? loadBudget()
     const faults: PhoneFault[] = [...checkBudget(measured, spec)]
 
-    chromium = await ChromiumBrowser.launch(chromeBin, tmp)
+    const chromium = await ChromiumBrowser.launch(chromeBin, tmp, life)
     const page = await chromium.newPage()
     const panels: SheetPanel[] = []
     const wantSheet = opts.writeSheet !== false
@@ -2047,10 +2023,7 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
       pagesChecked: checked,
       elapsedMs: Date.now() - started,
     }
-  } finally {
-    await Promise.all([chromium?.close(), much?.stop()])
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-  }
+  })
 }
 
 export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRunResult> {
@@ -2066,29 +2039,26 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
   if (opts.page !== undefined) return runOnePage(opts.page, chromeBin, opts)
 
   const wkInfo = opts.skipWebKit ? { bin: undefined, why: "WebKit skipped by option." } : findWebKit()
-  const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-"))
-  const offline = startOfflineServer()
+  return withPhoneLifecycle(async life => {
+    const tmp = life.temp()
+    const offline = startOfflineServer(life)
 
-  const littleHome = join(tmp, "ichor-little")
-  const muchHome = join(tmp, "ichor-much")
-  const emptyHome = join(tmp, "ichor-empty")
-  const fakeHome = join(tmp, "home")
-  mkdirSync(fakeHome, { recursive: true })
+    const littleHome = join(tmp, "ichor-little")
+    const muchHome = join(tmp, "ichor-much")
+    const emptyHome = join(tmp, "ichor-empty")
+    const fakeHome = join(tmp, "home")
+    mkdirSync(fakeHome, { recursive: true })
 
-  const littleSeed = seedPhoneDb(littleHome, "little")
-  const muchSeed = seedPhoneDb(muchHome, "much")
-  const emptySeed = seedPhoneDb(emptyHome, "empty")
+    const littleSeed = seedPhoneDb(littleHome, "little")
+    const muchSeed = seedPhoneDb(muchHome, "much")
+    const emptySeed = seedPhoneDb(emptyHome, "empty")
 
-  const [little, much, empty] = await Promise.all([
-    startIchor({ ichorHome: littleHome, homeDir: fakeHome, seeded: littleSeed }),
-    startIchor({ ichorHome: muchHome, homeDir: fakeHome, seeded: muchSeed }),
-    startIchor({ ichorHome: emptyHome, homeDir: fakeHome, seeded: emptySeed }),
-  ])
+    const [little, much, empty] = await Promise.all([
+      startIchor({ ichorHome: littleHome, homeDir: fakeHome, seeded: littleSeed }, life),
+      startIchor({ ichorHome: muchHome, homeDir: fakeHome, seeded: muchSeed }, life),
+      startIchor({ ichorHome: emptyHome, homeDir: fakeHome, seeded: emptySeed }, life),
+    ])
 
-  let chromium: ChromiumBrowser | undefined
-  let webkit: WebKitBrowser | undefined
-
-  try {
     // 1. Measure first-page weight budget against real production bundle.
     const measured = await measureFirstPageWeight(much.url)
     const spec = opts.budgetOverride ?? loadBudget()
@@ -2096,14 +2066,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
     // 2. Launch Chromium (and WebKit if available) in parallel.
     const [ch, wk] = await Promise.all([
-      ChromiumBrowser.launch(chromeBin, tmp),
-      wkInfo.bin ? WebKitBrowser.launch(wkInfo.bin).catch(() => undefined) : Promise.resolve(undefined),
+      ChromiumBrowser.launch(chromeBin, tmp, life),
+      wkInfo.bin ? WebKitBrowser.launch(wkInfo.bin, life).catch(() => undefined) : Promise.resolve(undefined),
     ])
-    chromium = ch
-    webkit = wk
 
     const ownerDarkPanels: SheetPanel[] = []
     const ownerLightPanels: SheetPanel[] = []
+    const interactions360: SheetPanel[] = []
+    const interactions390: SheetPanel[] = []
     const memberDarkPanels: SheetPanel[] = []
     const memberLightPanels: SheetPanel[] = []
     const nonRouteDarkPanels: SheetPanel[] = []
@@ -2134,12 +2104,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             page: pMuch390Light, server: much, role: "owner", datasetLabel: "much",
             width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
             capturePanels: wantSheet ? ownerLightPanels : undefined,
+            interactionPanels: wantSheet ? interactions390 : undefined,
           }),
           // MUCH owner: 360x640 dark & light + open <details> + keyboard
           (async () => {
             const a = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
+              interactionPanels: wantSheet ? interactions360 : undefined,
             })
             const b = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
@@ -2265,13 +2237,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     }
     const sheetPanels = [
       ...pairThemes(ownerDarkPanels, ownerLightPanels),
+      ...pairThemes(interactions360, interactions390),
       ...pairThemes(memberDarkPanels, memberLightPanels),
       ...pairThemes(nonRouteDarkPanels, nonRouteLightPanels),
     ]
     const sheet = wantSheet ? await writeProofSheet(ch, sheetPanels, tmp, faults, opts.sheetPath) : {}
 
     const webkitNote = wk
-      ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search.tsx), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
+      ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search and folder editing), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
       : wkInfo.why
 
     return {
@@ -2290,17 +2263,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       pagesChecked: chRes.checked + wkRes.checked,
       elapsedMs: Date.now() - started,
     }
-  } finally {
-    await Promise.all([
-      chromium?.close(),
-      webkit?.close(),
-      little.stop(),
-      much.stop(),
-      empty.stop(),
-    ])
-    offline.stop()
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-  }
+  })
 }
 
 // --- CLI entrypoint (`bun run phone`) ---
@@ -2329,19 +2292,16 @@ if (import.meta.main) {
   }
 
   if (updateBudget) {
-    const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-budget-"))
-    const h = join(tmp, "ichor"), fh = join(tmp, "home")
-    mkdirSync(fh, { recursive: true })
-    const s = await startIchor({ ichorHome: h, homeDir: fh, seeded: seedPhoneDb(h, "little") })
-    try {
+    await withPhoneLifecycle(async life => {
+      const tmp = life.temp("ichor-phone-budget-")
+      const h = join(tmp, "ichor"), fh = join(tmp, "home")
+      mkdirSync(fh, { recursive: true })
+      const s = await startIchor({ ichorHome: h, homeDir: fh, seeded: seedPhoneDb(h, "little") }, life)
       const m = await measureFirstPageWeight(s.url)
       const spec: BudgetSpec = { rawBytes: m.rawBytes, gzipBytes: m.gzipBytes, maxIncreasePct: 10 }
       writeFileSync(BUDGET_FILE, JSON.stringify(spec, null, 2) + "\n")
       console.log(`Updated ${BUDGET_FILE}:`, spec)
-    } finally {
-      await s.stop()
-      rmSync(tmp, { recursive: true, force: true })
-    }
+    })
     process.exit(0)
   }
 

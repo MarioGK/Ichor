@@ -83,6 +83,8 @@ export function seedMakeBelieveRepos(tmp: string, reposDir: string, otherDir: st
     "src/main.go": "package main\n",
     "go.mod": "module example.com/secret\n",
   })
+  gitSync(tmp, join(reposDir, "owner/secret-app"), ["branch", "release/main"])
+  gitSync(tmp, join(reposDir, "owner/secret-app"), ["tag", "tag-only"])
   makeBareRepo(tmp, reposDir, "owner/blank-repo", "main", {})
   makeBareRepo(tmp, reposDir, "owner/rate-limited", "develop", {
     "README.md": "# Rate Limited App\n",
@@ -220,6 +222,11 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
           ],
         })
       }
+      if (u.pathname === "/repos/owner/slow-see/branches") return Response.json([{ name: "main" }])
+      if (decodeURIComponent(u.pathname) === "/repos/owner/slow-see/branches/feature/demo") {
+        return Response.json({ name: "feature/demo" })
+      }
+      if (u.pathname === "/repos/owner/slow-see/branches/main") return Response.json({ name: "main" })
       if (u.pathname === "/repos/owner/slow-see") {
         return Response.json({
           name: "slow-see",
@@ -323,11 +330,14 @@ export function startMakeBelieveGitHub(opts: { extraRepos?: MockUserRepo[] } = {
           ],
         })
       }
-      if (u.pathname === "/repos/owner/secret-api-only") {
+      if (/^\/repos\/owner\/secret-api-(only|late)\/git\/trees\//.test(u.pathname)) {
+        return Response.json({ message: "Files unavailable" }, { status: 403 })
+      }
+      if (u.pathname === "/repos/owner/secret-api-only" || u.pathname === "/repos/owner/secret-api-late") {
         if (!authed) return Response.json({ message: "Not Found" }, { status: 404 })
         return Response.json({
-          name: "secret-api-only",
-          full_name: "owner/secret-api-only",
+          name: u.pathname.split("/").at(-1),
+          full_name: u.pathname.slice("/repos/".length),
           default_branch: "main",
           private: true,
           size: 15,

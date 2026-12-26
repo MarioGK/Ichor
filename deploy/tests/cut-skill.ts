@@ -39,6 +39,7 @@ const store = await import("../../src/store.ts")
 const cut = await import("../../src/cut.ts")
 const home = await import("../../src/home.ts")
 const care = await import("../../src/care.ts")
+const prompts = await import("../../src/prompts.ts")
 const { defaults: rentDefaults } = await import("../../src/elastic.ts")
 const { looksSecret } = await import("../../src/secret.ts")
 const { tag } = await import("../../src/leaders.ts")
@@ -127,6 +128,34 @@ show("server", {
   need(cut.CUT_SKILL.includes("## Examples: Ichor"), "CUT_SKILL must have '## Examples: Ichor' heading.")
   need(cut.CUT_SKILL.includes("about ") && cut.CUT_SKILL.includes("Better cut:"),
     "CUT_SKILL must say 'about' for times and show how slow quests should have been cut.")
+
+  // Fixed God prompt stays within 400 characters.
+  need(prompts.GOD_LIMIT === 400, `Unexpected GOD_LIMIT: ${prompts.GOD_LIMIT}`)
+  need(prompts.GOD.length <= prompts.GOD_LIMIT, `prompts.GOD exceeds ${prompts.GOD_LIMIT} (${prompts.GOD.length})`)
+
+  // Parsed skill body gives general procedure for wide changes, recount, 25-quest budget,
+  // strict "after" dependencies, coverage verification, and two-line reply.
+  const body = parsed.body
+  need(/all pages,\s*fields,\s*entities or style sheets/i.test(body) && /enumerate/i.test(body),
+    "CUT_SKILL must tell the God to enumerate affected pages, fields, entities or style sheets before grouping.")
+  need(/wiring/i.test(body) && /tests and docs/i.test(body),
+    "CUT_SKILL must tell the God to count wiring, tests and docs.")
+  need(/smallest useful shared base/i.test(body) && /bounded groups/i.test(body) && /side by side/i.test(body),
+    "CUT_SKILL must put only the smallest useful shared base first, then bounded groups running side by side.")
+  need(/never hide a sweep/i.test(body) && /setting/i.test(body) && /catch-all/i.test(body),
+    "CUT_SKILL must forbid hiding a sweep in the base, a setting or a final catch-all.")
+  need(/recount/i.test(body) && /split again/i.test(body) && /15 files/i.test(body) && /3 parts/i.test(body),
+    "CUT_SKILL must require recounting every group and splitting again above 15 files or 3 parts.")
+  need(/25-quest limit/i.test(body) && /grouping related small items/i.test(body),
+    "CUT_SKILL must explain reserving room within the 25-quest limit by grouping related small items within budget.")
+  need(/for every "after"/i.test(body) && /absent without that earlier quest/i.test(body),
+    "CUT_SKILL must require identifying the new thing that would be absent without an earlier quest for every after.")
+  need(/naming habits or conventions/i.test(body) && /already existing helpers/i.test(body) && /incidental file overlap/i.test(body),
+    "CUT_SKILL must state that shared naming habits/conventions, already existing helpers and incidental file overlap do not qualify for after.")
+  need(/qualifier/i.test(body) && /edge case/i.test(body) && /proof/i.test(body) && /against the resulting goals before replying/i.test(body),
+    "CUT_SKILL must require checking every demand, qualifier, edge case and proof against the resulting goals before replying.")
+  need(/## Reply\b[\s\S]*two lines:/i.test(body),
+    "CUT_SKILL must preserve the two-line reply rule.")
 }
 
 // 2. Folder off: readCached returns undefined, homeTick makes no commit.

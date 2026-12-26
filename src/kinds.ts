@@ -200,7 +200,7 @@ function sniffArchive(b: Uint8Array): boolean {
   return false
 }
 
-function decodeUtf16(b: Uint8Array): string | undefined {
+function decodeUtf16(b: Uint8Array, stream = true): string | undefined {
   if (b.length < 2) return undefined
   let enc: "utf-16le" | "utf-16be"
   if (b[0] === 0xff && b[1] === 0xfe) {
@@ -212,10 +212,11 @@ function decodeUtf16(b: Uint8Array): string | undefined {
   } else {
     return undefined
   }
+  if (!stream && b.length % 2) return undefined
   const rest = b.subarray(2, b.length - ((b.length - 2) % 2))
   let text: string
   try {
-    text = new TextDecoder(enc, { fatal: true }).decode(rest, { stream: true })
+    text = new TextDecoder(enc, { fatal: true }).decode(rest, { stream })
   } catch {
     return undefined
   }
@@ -226,14 +227,14 @@ function decodeUtf16(b: Uint8Array): string | undefined {
   return text
 }
 
-function decodeUtf8(b: Uint8Array): string | undefined {
+function decodeUtf8(b: Uint8Array, stream = true): string | undefined {
   if (!b.length) return undefined
   for (let i = 0; i < b.length; i++) {
     const c = b[i]!
     if (c < 32 && c !== 9 && c !== 10 && c !== 12 && c !== 13 && c !== 27) return undefined
   }
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(b, { stream: true })
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(b, { stream })
     return text.startsWith("\uFEFF") ? text.slice(1) : text
   } catch {
     return undefined
@@ -286,9 +287,9 @@ function stripLeadingMarkup(text: string): string {
   return s
 }
 
-function classifyText(text: string, ext: string, base: string, utf8: boolean): { kind: Kind; type: string; shebang?: boolean } {
+function classifyText(text: string, ext: string, base: string, utf8: boolean): { kind: Kind; type: string; shebang?: boolean; script?: boolean } {
   const outType = utf8 ? TEXT : OCTET
-  if (text.startsWith("#!")) return { kind: "program", type: outType, shebang: true }
+  if (text.startsWith("#!")) return { kind: "program", type: outType, shebang: true, script: true }
 
   const trimmed = text.trimStart()
   const afterProlog = stripLeadingMarkup(text)
@@ -305,7 +306,7 @@ function classifyText(text: string, ext: string, base: string, utf8: boolean): {
   }
   if (ext === "svg") return { kind: "svg", type: outType }
   if (ext === "html" || ext === "htm" || ext === "xhtml") return { kind: "html", type: outType }
-  if (SCRIPT_PROGRAM_EXTS.has(ext)) return { kind: "program", type: outType }
+  if (SCRIPT_PROGRAM_EXTS.has(ext)) return { kind: "program", type: outType, script: true }
   if (BINARY_PROGRAM_EXTS.has(ext)) return { kind: "program", type: OCTET }
   if (ext === "csv" || ext === "tsv") return { kind: "table", type: outType }
   if (CODE_EXTS.has(ext) || CODE_NAMES.has(base.toLowerCase())) return { kind: "code", type: outType }
@@ -389,6 +390,42 @@ function classifyZip(ext: string, entries?: string[]): { type: string; kind: Kin
   return finish(ext, "application/zip", "zip")
 }
 
+function sniffSignature(head: Uint8Array, said: string, ext: string, entries?: string[]) {
+  const media = sniffMedia(head, said, ext)
+  if (media) return finish(ext, media.type, media.kind, { headLen: head.length })
+
+  if (bytes(head, 0, 0x7f, 0x45, 0x4c, 0x46)) return finish(ext, OCTET, "program", { headLen: head.length }) // ELF
+  if (bytes(head, 0, 0x4d, 0x5a)) return finish(ext, OCTET, "program", { headLen: head.length }) // MZ
+  if (isMachO(head)) return finish(ext, OCTET, "program", { headLen: head.length }) // Mach-O
+  if (bytes(head, 0, 0xed, 0xab, 0xee, 0xdb)) return finish(ext, OCTET, "program", { headLen: head.length }) // RPM
+
+  if (bytes(head, 0, 0xd0, 0xcf, 0x11, 0xe0)) {
+    if (ext === "msi") return finish(ext, OCTET, "program", { headLen: head.length })
+    return finish(ext, OCTET, "oldoffice", { headLen: head.length })
+  }
+
+  if (isZip(head)) return classifyZip(ext, entries)
+
+  if (eq(head, 0, "!<arch>\n")) {
+    if (ext === "deb" || eq(head, 8, "debian-binary")) return finish(ext, OCTET, "program", { headLen: head.length })
+    return finish(ext, OCTET, "archive", { headLen: head.length })
+  }
+
+  if (sniffArchive(head)) return finish(ext, OCTET, "archive", { headLen: head.length })
+}
+
+/** Only the isolated reader decodes the entire file. A sniff may end mid-character. */
+export function scriptSource(bytes: Uint8Array, name: string): string | undefined {
+  const ext = extOf(name)
+  if (sniffSignature(bytes, "", ext)) return undefined
+
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[0] === 0xfe && bytes[1] === 0xff
+  const utf8 = utf16 ? undefined : decodeUtf8(bytes, false)
+  const text = utf16 ? decodeUtf16(bytes, false) : utf8 ?? decodeWin1252(bytes)
+  if (text === undefined || /[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]/.test(text)) return undefined
+  return classifyText(text, ext, baseName(name), utf8 !== undefined).script ? text : undefined
+}
+
 export function kindOf(x: {
   head: Uint8Array
   name: string
@@ -411,27 +448,8 @@ export function kindOf(x: {
     return finish(ext, OCTET, "unknown", { headLen: 0 })
   }
 
-  const media = sniffMedia(head, said, ext)
-  if (media) return finish(ext, media.type, media.kind, { headLen: head.length })
-
-  if (bytes(head, 0, 0x7f, 0x45, 0x4c, 0x46)) return finish(ext, OCTET, "program", { headLen: head.length }) // ELF
-  if (bytes(head, 0, 0x4d, 0x5a)) return finish(ext, OCTET, "program", { headLen: head.length }) // MZ
-  if (isMachO(head)) return finish(ext, OCTET, "program", { headLen: head.length }) // Mach-O
-  if (bytes(head, 0, 0xed, 0xab, 0xee, 0xdb)) return finish(ext, OCTET, "program", { headLen: head.length }) // RPM
-
-  if (bytes(head, 0, 0xd0, 0xcf, 0x11, 0xe0)) {
-    if (ext === "msi") return finish(ext, OCTET, "program", { headLen: head.length })
-    return finish(ext, OCTET, "oldoffice", { headLen: head.length })
-  }
-
-  if (isZip(head)) return classifyZip(ext, entries)
-
-  if (eq(head, 0, "!<arch>\n")) {
-    if (ext === "deb" || eq(head, 8, "debian-binary")) return finish(ext, OCTET, "program", { headLen: head.length })
-    return finish(ext, OCTET, "archive", { headLen: head.length })
-  }
-
-  if (sniffArchive(head)) return finish(ext, OCTET, "archive", { headLen: head.length })
+  const signature = sniffSignature(head, said, ext, entries)
+  if (signature) return signature
 
   const utf16 = decodeUtf16(head)
   if (utf16 !== undefined) {
