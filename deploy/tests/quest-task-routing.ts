@@ -62,7 +62,11 @@ try {
     }
   }
   const task = { title: "One", brief: "Two" }
-  for (const path of ["src/auth.ts", "src/access.ts", "src/keys.ts", "src/billing.ts", "src/engine/part.ts", "src/agent.ts", "src/orders/agent.ts"]) {
+  for (const path of [
+    "src/auth.ts", "src/access.ts", "src/keys.ts", "src/billing.ts", "src/engine/part.ts",
+    "src/agent.ts", "src/orders/agent.ts", "src/moved.ts", "src/todos.ts",
+    "src/orders/home.ts", "src/orders/memory.ts", "src/orders/leader.ts",
+  ]) {
     const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
     const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
     for (const result of [byQuest, byTask]) assert("model" in result && result.model === strong, path)
