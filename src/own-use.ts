@@ -6,7 +6,8 @@ export type OwnUse = {
   name: string
   at: number
   cores: number
-  busy: number
+  /** Missing until two readings can be compared. */
+  busy?: number
   usedBytes: number
   maxBytes: number
   fixedBytes: number
@@ -95,22 +96,23 @@ export function readOwnUse(opts: {
     const short = fixedBytes * 5 >= maxBytes * 4
 
     const at = opts.now ?? Date.now()
-    let busy = 0
-    if (opts.prev && at > opts.prev.at && usageUsec >= opts.prev.usageUsec) {
-      busy = Math.max(0, Math.min(cores, (usageUsec - opts.prev.usageUsec) / ((at - opts.prev.at) * 1000)))
+    const busy = opts.prev && at > opts.prev.at && usageUsec >= opts.prev.usageUsec
+      ? Math.max(0, Math.min(cores, (usageUsec - opts.prev.usageUsec) / ((at - opts.prev.at) * 1000)))
+      : undefined
+
+    const use: OwnUse = {
+      name: opts.name ?? ownName(),
+      at,
+      cores,
+      ...(busy !== undefined ? { busy } : {}),
+      usedBytes,
+      maxBytes,
+      fixedBytes,
+      short,
     }
 
     return {
-      use: {
-        name: opts.name ?? ownName(),
-        at,
-        cores,
-        busy,
-        usedBytes,
-        maxBytes,
-        fixedBytes,
-        short,
-      },
+      use,
       sample: { at, usageUsec },
     }
   } catch {

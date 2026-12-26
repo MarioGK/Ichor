@@ -1,0 +1,14 @@
+/* Forged interface icons: one solid colour (currentColor), no red or grey parts, no stroke. */
+.icon,
+.state-icon,
+.role-icon {
+  flex: none;
+  display: inline-block;
+  fill: currentColor;
+  stroke: none;
+}
+
+:is(.icon, .state-icon, .role-icon) :is(.s1, .s2, .s3, .r1, .r2, .r3) {
+  fill: currentColor;
+  stroke: none;
+}

@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from "react"
 import type { Kind } from "../../kinds.ts"
 import type { Project } from "../../types.ts"
 import { openAdd } from "../add.tsx"
-import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileName, nameFor } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
+import type { Target } from "../outbox.ts"
 import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
 import { SvgArt } from "./art.tsx"
 import { Button, Tag } from "./kit.tsx"
@@ -556,6 +556,7 @@ export function Share({ live }: { live: State }) {
     if (!pending || busy) return
     setBusy(true)
     feel("send")
+    const { fill } = await import("../composer.tsx")
     fill(c.id, { project: c.id }, { text: pending.text, files: pending.files.map(f => f.file) })
     go(`w/${c.id}/chat`)
     await caches.delete(SHARE_CACHE).catch(() => {})

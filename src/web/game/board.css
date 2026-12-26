@@ -661,6 +661,15 @@
   opacity: 0.88;
 }
 
+.gb-row[data-help] .gb-row-why {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  opacity: 0.94;
+}
+
 /* Running party / who works with it line */
 .gb-row-party {
   display: flex;

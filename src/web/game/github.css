@@ -17,6 +17,6 @@
 .gh-row small { color: var(--dim); font-size: 13px }
 .gh-row .gh-state { padding-top: 3px; white-space: nowrap }
 .gh-row[data-ok] .gh-state { color: var(--text) }
-.gh-mark { margin-top: 2px; fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: square }
+.gh-mark { margin-top: 2px; color: var(--text) }
 .gh-foot { display: flex; flex-wrap: wrap; gap: 10px }
 .gh-foot .gk-btn { min-height: 48px }

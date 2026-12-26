@@ -1,16 +1,6 @@
 /* In-message and quest-page file attachment cards, quiet media downloads, and lazy viewer loader.
  * Uses only CSS variables from style.css so both dark and light themes stay consistent. */
 
-.fc-svg {
-  flex: none;
-  display: block;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
-}
-
 /* --- Non-media file card --- */
 
 .fc-card {

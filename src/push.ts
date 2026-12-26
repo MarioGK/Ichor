@@ -656,7 +656,7 @@ function readNeeds(me: Me): Need[] {
   })
 }
 /** Of that, what is worth a notification: for a member only their own wishes and words, not every quest that they could help. */
-const tellsOf = (me: Me, needs: Need[]) => me.owner ? needs : needs.filter(n => !n.quest || get("quest", n.quest)?.by === me.id)
+export const tellsOf = (me: Me, needs: Need[]) => me.owner ? needs : needs.filter(n => !n.quest || get("quest", n.quest)?.by === me.id)
 
 export const badgeOf = (me: Me) => needsFor(me).length
 

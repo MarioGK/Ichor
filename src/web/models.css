@@ -532,13 +532,9 @@
 }
 .mp-star[aria-pressed="true"],
 .mp-star[aria-pressed="true"]:hover:not(:disabled) { color: var(--bright) }
-.mp-star-icon {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linejoin: miter;
-}
-.mp-star-icon[data-filled] { fill: currentColor }
+.mp-star-icon { opacity: .4 }
+.mp-star:hover:not(:disabled) .mp-star-icon { opacity: .75 }
+.mp-star[aria-pressed="true"] .mp-star-icon { opacity: 1 }
 
 .mp-kbd {
   flex: none;

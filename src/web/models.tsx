@@ -429,26 +429,6 @@ export function groupModels(
   return groups
 }
 
-// --- Icons local to the model selector ---
-
-function StarIcon({ filled, size = 16 }: { filled: boolean; size?: number }) {
-  return <svg className="mp-star-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" data-filled={filled || undefined}>
-    <path d="M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.35L12 17.34l-5.7 3 1.09-6.35L2.78 9.5l6.37-.93z" />
-  </svg>
-}
-
-function SearchIcon({ size = 16 }: { size?: number }) {
-  return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13z M15.5 15.5L20.5 20.5" />
-  </svg>
-}
-
-function RefreshIcon({ size = 14 }: { size?: number }) {
-  return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M20 12a8 8 0 10-2.34 5.66 M20 4v6h-6" />
-  </svg>
-}
-
 // --- Reusable <ModelPick> component ---
 
 export type ModelPickProps = {
@@ -603,9 +583,10 @@ export function ModelPick({
   }, [valueParts.key, matchedModel, settings?.limits, now])
   const currentLimitText = limitNotice(currentLimit, now)
 
+  // Only an open list shows it, and reading all quests for each closed field makes a page with ten of them slow.
   const stats = useMemo(
-    () => historyOverride ?? modelHistory(live.quest, allTasks, project),
-    [historyOverride, live.quest, allTasks, project],
+    () => historyOverride ?? (open ? modelHistory(live.quest, allTasks, project) : {}),
+    [historyOverride, open, live.quest, allTasks, project],
   )
 
   const trimmedQuery = query.trim()
@@ -1099,7 +1080,7 @@ export function ModelPick({
     {phone && <div className="mp-handle" aria-hidden="true"><span /></div>}
     <header className="mp-head">
       <div className="mp-search-wrap">
-        <SearchIcon size={16} />
+        <Icon name="search" size={16} />
         <input
           ref={searchRef}
           className="mp-search"
@@ -1155,7 +1136,7 @@ export function ModelPick({
             onClick={() => selectRail(entry.id)}
           >
             {entry.id === HOME
-              ? <StarIcon filled={true} size={16} />
+              ? <Icon name="live" size={16} />
               : <span className="mp-mark">{entry.mark}</span>}
           </button>
         })}
@@ -1238,7 +1219,7 @@ export function ModelPick({
                     <div className="mp-row-main">
                       <div className="mp-row-head">
                         <b className="mp-name">{m.name}</b>
-                        {isDraft && <span className="mp-check" aria-hidden="true">✓</span>}
+                        {isDraft && <span className="mp-check" aria-hidden="true" />}
                         {showMaker && <span className="mp-maker">{m.maker}</span>}
                       </div>
                       {gf && <p className="mp-good">{gf}</p>}
@@ -1263,7 +1244,7 @@ export function ModelPick({
                         aria-label={m.star ? `Remove ${m.name} from favourites` : `Add ${m.name} to favourites`}
                         onClick={e => { e.stopPropagation(); order("model.star", { model: m.key, on: !m.star }) }}
                       >
-                        <StarIcon filled={m.star} size={16} />
+                        <Icon name="live" size={16} className="mp-star-icon" />
                       </button>}
                       {can && idx >= 0 && idx < 9 && <kbd className="mp-kbd" aria-hidden="true">{idx + 1}</kbd>}
                     </div>
@@ -1351,7 +1332,7 @@ export function ModelPick({
         {cat.refreshing ? "Reading the list…" : cat.at > 0 ? `Last read ${short(cat.at)}` : "Not read yet"}
       </small>
       {cat.refresh && <button type="button" className="quiet mp-refresh" disabled={cat.refreshing} onClick={() => void cat.refresh?.()}>
-        <RefreshIcon size={14} />
+        <Icon name="refresh" size={14} />
         Read the list again
       </button>}
     </footer>
@@ -1389,7 +1370,7 @@ export function ModelPick({
         {isCustomTyped && <span className="mp-tag">Typed by you</span>}
         {!hideTriggerLimit && currentLimitText && <span className="mp-trigger-limit" title={currentLimitText}>At its limit</span>}
       </span>
-      <Icon name="down" size={small ? 13 : 15} />
+      <Icon name="down" size={small ? 14 : 15} />
     </button>
     {overlay && (typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay)}
   </>
