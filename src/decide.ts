@@ -30,11 +30,11 @@ export function isOwnerDecision(action: string): action is DecisionAction {
 
 /**
  * True only for a note written by the owner directly:
- * from "you", no habit, no hops, not back, not wake, and by empty or a user with role "owner" (or key id "owner").
+ * from "you", no habit or to-do, no hops, not back, not wake, and by empty or a user with role "owner" (or key id "owner").
  */
-export function isOwnerNote(m: Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake">): boolean {
+export function isOwnerNote(m: Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake" | "todo">): boolean {
   if (m.from !== "you") return false
-  if (m.wake || m.habit || m.back) return false
+  if (m.wake || m.todo || m.habit || m.back) return false
   if (m.hops !== undefined && m.hops > 0) return false
   if (!m.by) return true
   if (get("project", m.by)) return false
@@ -44,7 +44,7 @@ export function isOwnerNote(m: Pick<Message, "from" | "by" | "habit" | "hops" | 
 }
 
 /** True only when a turn contains notes and every one of them is the owner's own. */
-export function isOwnerTurn(notes: readonly Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake">[]): boolean {
+export function isOwnerTurn(notes: readonly Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake" | "todo">[]): boolean {
   return notes.length > 0 && notes.every(isOwnerNote)
 }
 

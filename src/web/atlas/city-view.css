@@ -1,0 +1,188 @@
+.atlas-city-view {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--ground);
+}
+
+.atlas-city-head {
+  flex: none;
+  max-height: max(44px, 50%);
+  overflow-y: auto;
+  padding: 0 16px 12px;
+  border-bottom: 1px solid var(--seam);
+  background: var(--plate);
+}
+
+.atlas-city-back,
+.atlas-city-delivered {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.atlas-city-back {
+  position: sticky;
+  top: 0;
+  background: var(--plate);
+}
+
+.atlas-city-head h1 {
+  margin: 0;
+  font-size: clamp(20px, 4vw, 26px);
+  line-height: 1.18;
+  color: var(--bright);
+}
+
+.atlas-city-head p {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.atlas-city-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+}
+
+/* The world map also uses this class for its noninteractive building labels. */
+.atlas-city-scroll > .atlas-city-body {
+  position: relative;
+  display: flow-root;
+  white-space: normal;
+  pointer-events: auto;
+  padding: 0 16px 20px;
+}
+
+.atlas-city-scroll h2 {
+  margin: 18px 2px 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.atlas-city-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.atlas-city-list > li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.atlas-city-card {
+  flex: none;
+  min-width: 0;
+  min-height: 88px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--seam-2);
+}
+
+.atlas-city-card[data-group="you"] {
+  border-left-color: var(--ask);
+  background: var(--atlas-gold-soft);
+}
+
+.atlas-city-scroll [data-group="you"] h2,
+.atlas-city-card[data-group="you"] .atlas-city-status {
+  color: var(--ask);
+}
+
+.atlas-city-card[data-group="run"] {
+  border-left-color: var(--blood);
+}
+
+.atlas-city-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.atlas-city-title {
+  color: var(--bright);
+  font-size: 16px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.atlas-city-when {
+  color: var(--dim);
+  white-space: normal;
+}
+
+.atlas-city-delivered {
+  width: 100%;
+  margin: 16px 0 8px;
+  padding: 0 12px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  cursor: pointer;
+}
+
+.atlas-city-delivered[aria-expanded="true"] > :first-child {
+  transform: rotate(180deg);
+}
+
+.atlas-city-card[aria-current],
+.atlas-city-card:hover,
+.atlas-city-delivered:hover {
+  border-color: var(--bright);
+}
+
+.atlas-city-view :is(a, button):focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -3px;
+}
+
+/* Keep every picture still. Only the first running quest has a breathing marker. */
+.atlas-city-view .atlas-sheet-sigil,
+.atlas-city-view .atlas-sheet-sigil * {
+  animation: none !important;
+  transition: none !important;
+}
+
+.atlas-city-view:not([data-hidden]) li:first-child > [data-group="run"] .atlas-city-status::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  background: var(--blood);
+  animation: atlasVeinPulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-city-view .atlas-city-status::before {
+    animation: none !important;
+  }
+}

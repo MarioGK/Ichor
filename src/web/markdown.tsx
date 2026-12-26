@@ -212,16 +212,26 @@ function renderTextSegment(text: string, names: string[], keyPrefix: string, pla
 const alignAttr = (a: Align | undefined) => a && a !== "left" ? a : undefined
 
 export function MarkdownTable({ block, names = [], place }: { block: TableBlock; names?: string[]; place?: PlaceFn }) {
+  const headings = block.headers.map(h => inline(h, names, place))
   return <div className="md-table-wrap" tabIndex={0} role="region" aria-label="Table">
     <table className="md-table">
       <thead>
         <tr>
-          {block.headers.map((h, i) => <th key={i} scope="col" data-align={alignAttr(block.align[i])}>{inline(h, names, place)}</th>)}
+          {headings.map((h, i) => <th key={i} scope="col" data-align={alignAttr(block.align[i])}>{h}</th>)}
         </tr>
       </thead>
       <tbody>
         {block.rows.map((row, ri) => <tr key={ri}>
-          {row.map((cell, ci) => <td key={ci} data-align={alignAttr(block.align[ci])}>{inline(cell, names, place)}</td>)}
+          {row.map((cell, ci) => {
+            const value = inline(cell, names, place)
+            const heading = headings.length > 4 ? headings[ci] : undefined
+            return <td key={ci} data-align={alignAttr(block.align[ci])}>
+              {heading ? <>
+                <span className="md-cell-heading" hidden>{heading}</span>
+                <span>{value}</span>
+              </> : value}
+            </td>
+          })}
         </tr>)}
       </tbody>
     </table>

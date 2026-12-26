@@ -8,6 +8,7 @@
  * - taskSay() plain/result fallbacks, held waits, and plain retry reasons
  */
 import { CAUSES, type Cause } from "../../src/history.ts"
+import { moves } from "../../src/rights.ts"
 import {
   again,
   badge,
@@ -23,10 +24,11 @@ import {
   steps,
   taskSay,
   usual,
+  type ActionWhat,
   type AgainWho,
   type Status,
 } from "../../src/status.ts"
-import type { Happened, MergeFrom, Quest, QuestState, StuckCause, Task } from "../../src/types.ts"
+import type { Happened, MergeFrom, Quest, QuestState, StuckCause, Task, WaitCause } from "../../src/types.ts"
 import { byKey, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -186,7 +188,8 @@ const ALL_STATES: readonly QuestState[] = [
   eq(sPushLive.needs, true, "push? live needs")
   eq(sPushLive.group, "you", "push? live group")
   eq(sPushLive.act?.what, "push", "push? live act.what")
-  eq(sPushLive.act?.label, "Put it live", "push? live act.label")
+  eq(sPushLive.act?.label, "Go live", "push? live act.label")
+  eq(sPushLive.you, "Check the proof and press Go live.", "push? live you")
 
   const sPushNoLive = say(byKey.push_ask!, tasks, { ask: true, live: false, now: NOW })
   eq(sPushNoLive.needs, true, "push? no-live needs")
@@ -1070,4 +1073,376 @@ const ALL_STATES: readonly QuestState[] = [
   need(say({ ...q, undo: undefined, joined: 3 }, [], { now: NOW }).now.startsWith("Joined with quest 3"), "a joined quest stays joined")
 }
 
-console.log("All status checks passed (made-up.ts, all 12 states, waits, pauses, stuck, guests, again, taskSay, steps, usual, eventReason).")
+// 10. Fast lane for small quests and `large` fallback:
+//     - small quest never names a Leader or a plan in any state (owner, guest, archived, waits, pauses, stuck, wants, behind)
+//     - exact sentences for small posted/working/judging and `large` planning (while keeping waits, repairs and joins)
+//     - steps() returns exactly Build, Angel, Live for a small quest in every state (including stuck, stopped, paused)
+//     - usual() ignores small quests
+{
+  const NO_LEADER_OR_PLAN = /\bleader\b|\bplan(?:s|ned|ning)?\b/i
+  const checkNoLeaderOrPlan = (s: Status, label: string) => {
+    checkStatus(s, label)
+    for (const [k, v] of [["now", s.now], ["next", s.next], ["you", s.you], ["act", s.act?.label ?? ""]] as const) {
+      need(!NO_LEADER_OR_PLAN.test(v), `${label}.${k} must never name a Leader or plan for a small quest: "${v}"`)
+    }
+  }
+
+  const baseSmall: Quest = {
+    id: "q-small-1",
+    n: 50,
+    project: project.id,
+    title: "Fix typo in header",
+    goal: "Change 'teh' to 'the' in header.",
+    small: true,
+    wished: NOW - 8 * 60_000,
+    state: "working",
+    round: 1,
+    at: NOW - 7 * 60_000,
+    events: [{ at: NOW - 7 * 60_000, what: "posted" }],
+  }
+  const smallTask: Task = {
+    id: "q-small-1-1",
+    quest: baseSmall.id,
+    n: 1,
+    title: "Fix typo in header",
+    brief: "Change 'teh' to 'the'.",
+    role: "builder",
+    after: [],
+    state: "running",
+    tries: 1,
+    run: { server: "north", thread: "th-s1", link: "", model: "atelier/spark:medium", started: NOW - 5 * 60_000 },
+  }
+
+  // Exact sentences for small posted, working, and judging (owner & guest).
+  for (const guest of [false, true]) {
+    const mode = guest ? "guest" : "owner"
+    const sPosted = say({ ...baseSmall, state: "posted" }, [], { guest, live: true, now: NOW })
+    eq(sPosted.now, "A builder is making this small change.", `small posted (${mode}) now`)
+    eq(sPosted.next, "Then the Angel looks at it once.", `small posted (${mode}) next`)
+
+    const sWorking = say(baseSmall, [smallTask], { guest, live: true, now: NOW })
+    eq(sWorking.now, "A builder is making this small change.", `small working (${mode}) now`)
+    eq(sWorking.next, "Then the Angel looks at it once.", `small working (${mode}) next`)
+
+    const sJudging = say({ ...baseSmall, state: "judging" }, [{ ...smallTask, state: "done" }], { guest, live: true, now: NOW })
+    eq(sJudging.now, "The Angel is looking at this small change.", `small judging (${mode}) now`)
+  }
+
+  // Small working keeps existing waits, repairs and joins without naming a Leader or a plan.
+  {
+    const sWaitRoom = say(
+      { ...baseSmall, state: "working", events: [{ at: NOW - 5 * 60_000, what: "posted" }, { at: NOW - 2 * 60_000, what: "waits", cause: "room" }] },
+      [{ ...smallTask, state: "waiting", run: undefined }],
+      { now: NOW },
+    )
+    need(sWaitRoom.now.toLowerCase().includes("server"), `small wait room now: ${sWaitRoom.now}`)
+    eq(sWaitRoom.next, "Then the Angel looks at it once.", "small wait room next")
+    eq(sWaitRoom.group, "wait", "small wait room group")
+    checkNoLeaderOrPlan(sWaitRoom, "small_wait_room")
+
+    const sJoinStep = say(
+      { ...baseSmall, state: "working", events: [{ at: NOW - 5 * 60_000, what: "posted" }, { at: NOW - 60_000, what: "step", step: "join" }] },
+      [{ ...smallTask, state: "done" }],
+      { now: NOW },
+    )
+    eq(sJoinStep.now, "Joining finished work with other changes.", "small join step keeps join sentence")
+    eq(sJoinStep.next, "Then the Angel looks at it once.", "small join step next")
+    checkNoLeaderOrPlan(sJoinStep, "small_join_step")
+
+    const repairTask: Task = { ...smallTask, id: "q-small-1-2", n: 2, role: "repair", title: "Repair what the Angel found" }
+    const sRepair = say(baseSmall, [{ ...smallTask, state: "done" }, repairTask], { now: NOW })
+    eq(sRepair.now, "Repairing what the Angel found.", "small repair keeps repair sentence")
+    eq(sRepair.next, "Then the Angel looks at it once.", "small repair next")
+    checkNoLeaderOrPlan(sRepair, "small_repair")
+
+    const joinRepair: Task = { ...repairTask, title: "Bring it together with what others changed" }
+    const sJoinRepair = say(baseSmall, [{ ...smallTask, state: "done" }, joinRepair], { now: NOW })
+    eq(sJoinRepair.now, "Joining this quest with other changes in the project.", "small join repair keeps join sentence")
+    eq(sJoinRepair.next, "Then the Angel looks at it once.", "small join repair next")
+    checkNoLeaderOrPlan(sJoinRepair, "small_join_repair")
+
+    // Small posted with every wait cause never mentions planning or a Leader.
+    const waitCauses: readonly WaitCause[] = ["room", "limit", "git", "quest", "owner"]
+    for (const wc of waitCauses) {
+      const qPostedWait: Quest = {
+        ...baseSmall,
+        state: "posted",
+        ...(wc === "quest" && { behind: [14] }),
+        events: [{ at: NOW - 5 * 60_000, what: "posted" }, { at: NOW - 60_000, what: "waits", cause: wc }],
+      }
+      const sw = say(qPostedWait, [], { title: titleOf, now: NOW })
+      checkNoLeaderOrPlan(sw, `small_posted_wait_${wc}`)
+      eq(sw.next, "Then the Angel looks at it once.", `small posted wait ${wc} next`)
+    }
+  }
+
+  // After `large`, while planning: owner & guest get exact sentence, while waits stay as they are.
+  {
+    const qLargePlan: Quest = {
+      ...byKey.planning!,
+      id: "q-after-large",
+      small: undefined,
+      large: { why: "Touches authentication.", branch: "ichor/q50-1", at: NOW - 3 * 60_000 },
+      events: [
+        { at: NOW - 10 * 60_000, what: "posted" },
+        { at: NOW - 3 * 60_000, what: "large", why: "Touches authentication." },
+        { at: NOW - 2 * 60_000, what: "leader", server: "north", model: "atelier/quill:high" },
+      ],
+    }
+    const sLargeOwner = say(qLargePlan, [], { now: NOW })
+    const sLargeGuest = say(qLargePlan, [], { guest: true, now: NOW })
+    eq(sLargeOwner.now, "This was not small after all, so a Leader is planning it.", "large planning owner now")
+    eq(sLargeGuest.now, "This was not small after all, so a Leader is planning it.", "large planning guest now")
+    eq(sLargeOwner.group, "run", "large planning owner group")
+    checkStatus(sLargeOwner, "large_planning_owner")
+    checkStatus(sLargeGuest, "large_planning_guest")
+
+    // Waits while planning after `large` stay identical to normal planning waits.
+    const qLargeWait: Quest = {
+      ...qLargePlan,
+      events: [...qLargePlan.events!, { at: NOW - 60_000, what: "waits", cause: "room" }],
+    }
+    const qNormalWait: Quest = { ...qLargeWait, large: undefined }
+    eq(say(qLargeWait, [], { now: NOW }).now, say(qNormalWait, [], { now: NOW }).now, "large planning room wait unchanged")
+
+    const qLargeBehind: Quest = { ...qLargePlan, behind: [14] }
+    const qNormalBehind: Quest = { ...qLargeBehind, large: undefined }
+    eq(say(qLargeBehind, [], { title: titleOf, now: NOW }).now, say(qNormalBehind, [], { title: titleOf, now: NOW }).now, "large planning behind wait unchanged")
+  }
+
+  // Every single QuestState for a small quest: never names a Leader or plan, and steps() is always Build, Angel, Live.
+  for (const st of ALL_STATES) {
+    const qSt: Quest = {
+      ...baseSmall,
+      state: st,
+      ...(st === "paused" && { before: "posted" as QuestState }),
+      ...(st === "delivered" || st === "stopped" ? { ended: NOW } : {}),
+    }
+    const qTs = st === "posted" || st === "planning" ? [] : [smallTask]
+    for (const opts of [
+      { ask: true, live: true, title: titleOf, now: NOW },
+      { ask: false, live: false, title: titleOf, now: NOW },
+      { archived: true, title: titleOf, now: NOW },
+      { guest: true, ask: true, live: true, title: titleOf, now: NOW },
+      { guest: true, archived: true, title: titleOf, now: NOW },
+    ]) {
+      checkNoLeaderOrPlan(say(qSt, qTs, opts), `small[${st}]`)
+    }
+    need(!NO_LEADER_OR_PLAN.test(badge(qSt)), `small[${st}] badge must not name Leader or plan: ${badge(qSt)}`)
+    need(!NO_LEADER_OR_PLAN.test(badge(qSt, { guest: true })), `small[${st}] guest badge must not name Leader or plan`)
+
+    const stepList = steps(qSt, qTs, NOW)
+    eq(stepList.map(s => s.step).join(","), "build,judge,live", `small[${st}] steps ids`)
+    eq(stepList.map(s => s.label).join(","), "Build,Angel,Live", `small[${st}] steps labels`)
+  }
+
+  // Also check every paused q.before state and every stuck cause (including "plans") on a small quest.
+  for (const before of ALL_STATES) {
+    const qP: Quest = { ...baseSmall, state: "paused", before }
+    checkNoLeaderOrPlan(say(qP, [smallTask], { now: NOW }), `small_paused_${before}`)
+    const ps = steps(qP, [smallTask], NOW)
+    eq(ps.map(s => s.label).join(","), "Build,Angel,Live", `small paused(${before}) steps`)
+  }
+  const stuckCausesSmall: readonly StuckCause[] = ["plans", "rounds", "merge", "send", "live", "answer", "error"]
+  for (const cause of stuckCausesSmall) {
+    const qS: Quest = {
+      ...baseSmall,
+      state: "stuck",
+      events: [{ at: NOW - 5 * 60_000, what: "posted" }, { at: NOW - 60_000, what: "stuck", cause }],
+    }
+    checkNoLeaderOrPlan(say(qS, [], { now: NOW }), `small_stuck_${cause}`)
+    const ss = steps(qS, [], NOW)
+    eq(ss.map(s => s.label).join(","), "Build,Angel,Live", `small stuck(${cause}) steps`)
+    need(ss.some(s => s.state === "stuck"), `small stuck(${cause}) must mark a visible step as stuck`)
+  }
+  eq(steps({ ...baseSmall, state: "posted" }, [], NOW)[0]!.state, "now", "small posted marks Build as now")
+  eq(steps({ ...baseSmall, state: "working" }, [smallTask], NOW)[0]!.state, "now", "small working marks Build as now")
+  eq(steps({ ...baseSmall, state: "judging" }, [{ ...smallTask, state: "done" }], NOW)[1]!.state, "now", "small judging marks Angel as now")
+  eq(steps({ ...baseSmall, state: "going" }, [{ ...smallTask, state: "done" }], NOW)[2]!.state, "now", "small going marks Live as now")
+  eq(steps({ ...baseSmall, state: "delivered", ended: NOW }, [{ ...smallTask, state: "done" }], NOW).every(s => s.state === "done"), true, "small delivered marks all 3 steps done")
+
+  // usual() ignores small quests completely.
+  {
+    const M = 60_000
+    const T0 = Date.parse("2026-07-01T00:00:00Z")
+    const mkNormal = (idx: number, buildMin: number): Quest => {
+      const t0 = T0 + idx * 300 * M
+      return {
+        id: `un-${idx}`,
+        n: idx,
+        project: "p-usual-small",
+        title: `Normal ${idx}`,
+        goal: "g",
+        state: "delivered",
+        round: 1,
+        at: t0,
+        ended: t0 + (5 + buildMin + 6 + 3) * M,
+        events: [
+          { at: t0, what: "posted" },
+          { at: t0, what: "leader", server: "north", model: "m" },
+          { at: t0 + 5 * M, what: "planned" },
+          { at: t0 + 5 * M, what: "begun", n: 1, server: "north", model: "m" },
+          { at: t0 + (5 + buildMin) * M, what: "done", n: 1, server: "north" },
+          { at: t0 + (5 + buildMin) * M, what: "judge", n: 1, server: "south", model: "m" },
+          { at: t0 + (5 + buildMin + 6) * M, what: "passed", n: 1, server: "south", model: "m" },
+          { at: t0 + (5 + buildMin + 6) * M, what: "pushing" },
+          { at: t0 + (5 + buildMin + 6 + 3) * M, what: "delivered" },
+        ],
+      }
+    }
+    const mkSmallDelivered = (idx: number): Quest => {
+      const t0 = T0 + (50 + idx) * 300 * M
+      return {
+        id: `us-${idx}`,
+        n: 50 + idx,
+        project: "p-usual-small",
+        title: `Small ${idx}`,
+        goal: "g",
+        small: true,
+        wished: t0 - M,
+        state: "delivered",
+        round: 1,
+        at: t0,
+        ended: t0 + 3 * M,
+        events: [
+          { at: t0, what: "posted" },
+          { at: t0, what: "begun", n: 1, server: "north", model: "m" },
+          { at: t0 + 1 * M, what: "done", n: 1, server: "north" },
+          { at: t0 + 1 * M, what: "judge", n: 1, server: "south", model: "m" },
+          { at: t0 + 2 * M, what: "passed", n: 1, server: "south", model: "m" },
+          { at: t0 + 2 * M, what: "pushing" },
+          { at: t0 + 3 * M, what: "delivered" },
+        ],
+      }
+    }
+
+    const normals = [10, 20, 30, 40, 50].map((b, i) => mkNormal(i + 1, b))
+    const smalls = Array.from({ length: 10 }, (_, i) => mkSmallDelivered(i + 1))
+
+    // 4 normal + 10 small -> usual() must stay silent!
+    eq(Object.keys(usual([...normals.slice(0, 4), ...smalls], [], "p-usual-small")).length, 0, "usual() must stay silent with 4 normal + 10 small quests")
+
+    // 5 normal + 10 small -> usual() reflects ONLY the 5 normal quests!
+    const uMixed = usual([...normals, ...smalls], [], "p-usual-small")
+    const normal = usual(normals, [], "p-usual-small")
+    eq(uMixed.forecast?.count, 5, "Only normal quests count toward the forecast")
+    eq(JSON.stringify(uMixed.forecast?.model), JSON.stringify(normal.forecast?.model), "Small quests leave all normal timing samples unchanged")
+  }
+}
+
+// 11. Member view (q.may set) across every QuestState, both normal and small.
+{
+  const NO_LEADER_OR_PLAN = /\bleader\b|\bplan(?:s|ned|ning)?\b/i
+  const baseNormal: Quest = {
+    id: "q-member-normal",
+    n: 51,
+    project: project.id,
+    title: "Member normal quest",
+    goal: "Verify say() for a member in every state.",
+    state: "working",
+    round: 1,
+    at: NOW - 10 * 60_000,
+    events: [{ at: NOW - 10 * 60_000, what: "posted" }],
+  }
+  const baseSmall: Quest = {
+    ...baseNormal,
+    id: "q-member-small",
+    n: 52,
+    title: "Fix typo in button label",
+    goal: "Change 'Svae' to 'Save'.",
+    small: true,
+    wished: NOW - 11 * 60_000,
+  }
+  const sampleTask = (q: Quest): Task => ({
+    id: `${q.id}-1`,
+    quest: q.id,
+    n: 1,
+    title: q.title,
+    brief: q.goal,
+    role: "builder",
+    after: [],
+    state: q.state === "working" ? "running" : "done",
+    tries: 1,
+  })
+  const bases: readonly [string, Quest][] = [["normal", baseNormal], ["small", baseSmall]]
+
+  for (const [kind, base] of bases) {
+    for (const st of ALL_STATES) {
+      const qBase: Quest = {
+        ...base,
+        state: st,
+        ...(st === "paused" && { before: "working" as QuestState }),
+        ...(st === "delivered" || st === "stopped" ? { ended: NOW } : {}),
+      }
+      const qTasks = st === "posted" || st === "planning" ? [] : [sampleTask(qBase)]
+      const mayCases: readonly [string, ActionWhat[]][] = [
+        ["other", moves({ by: "owner", state: st }, "member")],
+        ["own", moves({ by: "member", state: st }, "member")],
+        ["none", []],
+      ]
+      for (const [who, may] of mayCases) {
+        const qMember: Quest = { ...qBase, by: who === "own" ? "member" : "owner", may }
+        for (const opts of [
+          { ask: true, live: true, title: titleOf, now: NOW },
+          { ask: false, live: false, title: titleOf, now: NOW },
+        ]) {
+          const label = `member[${kind},${st},${who},${opts.live ? "live" : "no-live"}]`
+          const s = say(qMember, qTasks, opts)
+          checkStatus(s, label)
+          eq(s.needs, needsYou(qMember), `${label} needs matches needsYou`)
+          if (s.act) need(may.includes(s.act.what), `${label} offered disallowed act ${s.act.what}`)
+          if (qMember.small) {
+            for (const [k, v] of [["now", s.now], ["next", s.next], ["you", s.you], ["act", s.act?.label ?? ""]] as const) {
+              need(!NO_LEADER_OR_PLAN.test(v), `${label}.${k} must never name a Leader or plan: "${v}"`)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Exact regression check: push? for a member (no "push" in q.may) passes (q, opts) to guestHandlers["push?"],
+  // and asking for a small quest without "go" uses the small guest wording.
+  const pushLive = say({ ...baseNormal, state: "push?", may: moves({ by: "owner", state: "push?" }, "member") }, [], { live: true, now: NOW })
+  eq(pushLive.now, "The work passed the Angel and is ready.", "member push? live now")
+  eq(pushLive.next, "It goes live once the owner approves.", "member push? live next")
+  eq(pushLive.group, "wait", "member push? live group")
+  eq(pushLive.needs, false, "member push? live needs")
+  eq(pushLive.act, undefined, "member push? live act")
+
+  const pushNoLive = say({ ...baseSmall, state: "push?", may: moves({ by: "member", state: "push?" }, "member") }, [], { live: false, now: NOW })
+  eq(pushNoLive.now, "The work passed the Angel and is ready.", "member small push? no-live now")
+  eq(pushNoLive.next, "It is added to the project once the owner approves.", "member small push? no-live next")
+  eq(pushNoLive.group, "wait", "member small push? no-live group")
+  eq(pushNoLive.needs, false, "member small push? no-live needs")
+  eq(pushNoLive.act, undefined, "member small push? no-live act")
+
+  const smallAskingOther = say({ ...baseSmall, state: "asking", may: moves({ by: "owner", state: "asking" }, "member") }, [], { live: true, now: NOW })
+  eq(smallAskingOther.now, "This small change is waiting for approval.", "member small asking without go uses small guest wording")
+  eq(smallAskingOther.group, "wait", "member small asking without go group")
+  eq(smallAskingOther.needs, false, "member small asking without go needs")
+  eq(smallAskingOther.act, undefined, "member small asking without go act")
+
+  // Owner wait on judging/pushing for a member also calls guestHandlers[q.state](q, opts) without throwing.
+  for (const st of ["judging", "pushing"] as const) {
+    for (const base of [baseNormal, baseSmall]) {
+      const qWait: Quest = {
+        ...base,
+        state: st,
+        may: moves({ by: "owner", state: st }, "member"),
+        events: [
+          { at: NOW - 10 * 60_000, what: "posted" },
+          { at: NOW - 2 * 60_000, what: "waits", cause: "owner", why: "No model is chosen." },
+        ],
+      }
+      const s = say(qWait, [], { ask: true, live: true, now: NOW })
+      checkStatus(s, `member_owner_wait_${base.small ? "small" : "normal"}_${st}`)
+      eq(s.now, "It waits for the owner.", `member owner wait ${st} now`)
+      eq(s.group, "wait", `member owner wait ${st} group`)
+      eq(s.needs, false, `member owner wait ${st} needs`)
+      eq(s.act, undefined, `member owner wait ${st} act`)
+    }
+  }
+}
+
+console.log("All status checks passed (made-up.ts, all 12 states, waits, pauses, stuck, guests, members, again, taskSay, steps, usual, eventReason, small/large).")

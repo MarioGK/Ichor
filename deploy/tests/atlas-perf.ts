@@ -1,6 +1,6 @@
 /**
  * Live headless Chromium verification for the Blood Atlas world map:
- * 1. 0, 1, 8 and 20 cities x 3 and 150 quests at 360x414, 390x440 and 788x720:
+ * 1. 0, 1, 7, 8 and 20 cities x 3 and 150 quests at 360x414, 390x440, 788x720 and 1440x900:
  *    every city in sight, zero card overlaps, none under controls, no cut names, full name present,
  *    rendered text >= 12px on screen, every button >= 44x44, zero horizontal scroll.
  * 2. Touch (1-finger pan without opening, tap opens exact city, 2-finger pinch zoom, Whole world),
@@ -13,6 +13,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { atlasFit } from "../atlas-fit.ts"
 import { findChromium } from "../logo-shots.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -41,7 +42,7 @@ import { atlasModel } from ${JSON.stringify(join(repo, "src/web/atlas/model.ts")
 import { madeUpWorld } from ${JSON.stringify(join(repo, "deploy/made-up-worlds.ts"))}
 import { NOW } from ${JSON.stringify(join(repo, "deploy/made-up.ts"))}
 
-type Scenario = { cities: number; quests: number; w: number; h: number; seq: number }
+type Scenario = { cities: number; quests: number; w: number; h: number; seq: number; name?: string }
 
 declare global {
   interface Window {
@@ -49,6 +50,7 @@ declare global {
     __clearLog: () => void
     __addQuests: (count: number) => void
     __setScenario: (s: Scenario) => void
+    __rename: (name: string) => void
     __renderedSeq: number
     __worldMeta: {
       cities: Array<{ id: string; name: string }>
@@ -66,8 +68,12 @@ function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const base = useMemo(
-    () => madeUpWorld({ cities: scenario.cities, quests: scenario.quests }),
-    [scenario.cities, scenario.quests],
+    () => {
+      const data = madeUpWorld({ cities: scenario.cities, quests: scenario.quests })
+      if (scenario.name) data.project.name = scenario.name
+      return data
+    },
+    [scenario.cities, scenario.quests, scenario.name],
   )
   const mapProject = useMemo(
     () => ({ ...base.project, id: base.project.id + "-s" + scenario.seq }),
@@ -87,11 +93,19 @@ function App() {
   )
 
   const world = useMemo(
-    () => worldModel({ project: base.project, quests, leaders: base.leaders, scope, model, now: NOW }),
-    [base.project, quests, base.leaders, scope, model],
+    () => {
+      const world = worldModel({ project: base.project, quests, leaders: base.leaders, scope, model, now: NOW })
+      // Keep the generated cities, but exercise every citadel number together, independent of ETA history.
+      if (scenario.cities === 7 && scenario.quests === 150) {
+        Object.assign(world.citadel, { tone: "you", needs: 2, running: 10, waiting: 3, eta: "~45 min", stuck: 2 })
+      }
+      return world
+    },
+    [base.project, quests, base.leaders, scope, model, scenario.cities, scenario.quests],
   )
 
   useEffect(() => {
+    window.__rename = name => setScenario(prev => ({ ...prev, name }))
     window.__setScenario = (next: Scenario) => {
       window.__selectLog = []
       setSelectedId(null)
@@ -327,6 +341,7 @@ try {
       await Bun.sleep(50)
     }
     need(ready, `WorldMap did not render cleanly for cities=${opts.cities}, quests=${opts.quests} at ${opts.w}x${opts.h}`)
+    await evalJs("document.fonts.ready.then(() => true)")
     await waitFrames()
     await Bun.sleep(40)
   }
@@ -375,25 +390,96 @@ try {
     Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.z - b.z) < 0.02
 
   // -------------------------------------------------------------------------
-  // 1. Layout & visibility checks across 0, 1, 8, 20 cities x 3, 150 quests x 3 viewports
+  // 1. Layout & visibility checks across 0, 1, 7, 8, 20 cities x 3, 150 quests x 3 viewports
   // -------------------------------------------------------------------------
-  const cityCounts = [0, 1, 8, 20]
+  const cityCounts = [0, 1, 7, 8, 20]
   const questCounts = [3, 150]
   const viewports = [
     { w: 360, h: 414, mobile: true, dpr: 2 },
     { w: 390, h: 440, mobile: true, dpr: 2 },
     { w: 788, h: 720, mobile: false, dpr: 1 },
+    { w: 1440, h: 900, mobile: false, dpr: 1 },
   ]
 
+  const fitExpression = `(${atlasFit.toString()})()`
+  const requireFit = async (label: string) => {
+    const issues = await evalJs<string[]>(fitExpression)
+    need(!issues.length, issues.map(issue => `${label}: ${issue}`).join("\n"))
+  }
+
+  const checkFullCitadel = async (label: string, name: string) => {
+    const rendered = await evalJs<Record<string, string>>(`(() => {
+      const card = document.querySelector("button.atlas-citadel")
+      const visible = el => el?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? el.innerText.trim() : ""
+      const values = {
+        name: visible(card.querySelector(".atlas-citadel-name")),
+        aria: card.getAttribute("aria-label"),
+        caption: visible(card.querySelector(".atlas-citadel-caption")),
+      }
+      for (const el of card.querySelectorAll(".atlas-num[data-kind]")) {
+        values[el.dataset.kind] = visible(el)
+      }
+      return values
+    })()`)
+    const heading = `${name} Citadel`
+    need(rendered.name?.replace(/\s+/g, "") === heading.replace(/ /g, "") && rendered.aria?.startsWith(heading + "."),
+      `${label}: expected visible and accessible "${heading}", got ${JSON.stringify(rendered)}`)
+    const expected = {
+      needs: ["2", "2 need you"],
+      running: ["10", "10 running"],
+      waiting: ["3", "3 waiting"],
+      eta: ["~45m", "Next live ~45 min"],
+      caption: ["2 stuck"],
+    }
+    for (const [kind, choices] of Object.entries(expected)) {
+      const value = rendered[kind]?.replace(/\s+/g, " ")
+      need(value && choices.includes(value), `${label}: expected citadel ${kind} ${choices.join(" or ")}, got ${JSON.stringify(rendered)}`)
+    }
+  }
+
+  const checkSpill = async (label: string) => {
+    const issues = await evalJs<string[]>(`(() => {
+      const caption = document.querySelector(".atlas-citadel-caption")
+      const original = caption.style.cssText
+      try {
+        caption.style.transform = "translateY(200px)"
+        return ${fitExpression}
+      } finally {
+        caption.style.cssText = original
+      }
+    })()`)
+    await requireFit(label + " after restoring caption")
+    need(issues.some(issue => /citadel/i.test(issue) && /outside/i.test(issue)),
+      `${label}: missed displaced citadel caption, got ${JSON.stringify(issues)}`)
+  }
+
   let layoutChecks = 0
+  let spillChecks = 0
+  let minCardPx = Infinity
   let minTextPx = Infinity
   let minBtnPx = Infinity
 
   for (const vp of viewports) {
     for (const cCount of cityCounts) {
-      for (const qCount of questCounts) {
-        await openWorld({ cities: cCount, quests: qCount, ...vp })
-        const label = `${cCount}c/${qCount}q @ ${vp.w}x${vp.h}`
+      const cases = questCounts.map(quests => ({ quests, rename: "" }))
+      if (cCount === 7) {
+        for (const rename of ["Ichor", "North Atlantic Observatory and Coastal Research Station"]) {
+          cases.push({ quests: 150, rename })
+        }
+      }
+      for (const { quests: qCount, rename } of cases) {
+        if (rename) {
+          // Keep the same map mounted so only the workspace name invalidates the layout.
+          await evalJs(`window.__rename(${JSON.stringify(rename)})`)
+          await waitFrames()
+        } else {
+          await openWorld({ cities: cCount, quests: qCount, ...vp })
+        }
+        const label = `${rename || "Lantern"} ${cCount}c/${qCount}q @ ${vp.w}x${vp.h}`
+
+        const fullCitadel = cCount === 7 && qCount === 150
+        if (fullCitadel) await checkFullCitadel(label, rename || "Lantern")
+        await requireFit(label)
 
         const audit = await evalJs<{
           overflow: number
@@ -407,6 +493,7 @@ try {
           minText: number
           smallButtons: string[]
           minBtn: number
+          minCard: number
           missingControls: string[]
         }>(`(() => {
           const st = document.querySelector(".atlas-stage").getBoundingClientRect()
@@ -553,15 +640,11 @@ try {
             if (btn.closest(".atlas-sr-only")) continue
             const cs = getComputedStyle(btn)
             if (cs.display === "none" || cs.visibility === "hidden") continue
-            const r = btn.getBoundingClientRect()
-            const inWorld = Boolean(btn.closest(".atlas-world"))
-            const sc = inWorld ? effectiveScale(btn) : 1
-            const w = inWorld && sc < 0.99 ? btn.offsetWidth : r.width
-            const h = inWorld && sc < 0.99 ? btn.offsetHeight : r.height
+            const { width: w, height: h } = btn.getBoundingClientRect()
             const dim = Math.min(w, h)
             if (dim < minBtn) minBtn = dim
-            if (w < 43.5 || h < 43.5) {
-              smallButtons.push((btn.getAttribute("aria-label") || btn.getAttribute("data-place") || btn.textContent || "btn").trim().slice(0, 24) + "=" + Math.round(w) + "x" + Math.round(h))
+            if (w < 44 || h < 44) {
+              smallButtons.push((btn.getAttribute("aria-label") || btn.getAttribute("data-place") || btn.textContent || "btn").trim().slice(0, 24) + "=" + w + "x" + h)
             }
           }
 
@@ -576,7 +659,8 @@ try {
             smallText,
             minText: Number.isFinite(minText) ? minText : 12,
             smallButtons,
-            minBtn: Number.isFinite(minBtn) ? minBtn : 44,
+            minBtn,
+            minCard: Math.min(...cards.map(({ r }) => Math.min(r.width, r.height))),
             missingControls,
           }
         })()`)
@@ -593,10 +677,18 @@ try {
 
         if (audit.minText < minTextPx) minTextPx = audit.minText
         if (audit.minBtn < minBtnPx) minBtnPx = audit.minBtn
+        minCardPx = Math.min(minCardPx, audit.minCard)
+        if (fullCitadel) {
+          await checkSpill(label)
+          spillChecks++
+        }
         layoutChecks++
       }
     }
   }
+
+  need(layoutChecks === 12 * viewports.length && spillChecks === 3 * viewports.length,
+    `Incomplete atlas matrix: ${layoutChecks} layouts, ${spillChecks} caption spill checks`)
 
   // -------------------------------------------------------------------------
   // 2A. Touch interactions (1-finger pan, tap opens city, 2-finger pinch zoom, Whole world)
@@ -996,7 +1088,7 @@ try {
   }
 
   console.log(
-    `All atlas-perf checks passed (layouts=${layoutChecks}, minText=${minTextPx.toFixed(1)}px, minBtn=${Math.round(minBtnPx)}px, 20c/150q@4xCPU=${perf.fps.toFixed(1)}fps avg=${perf.avg.toFixed(1)}ms max=${perf.max.toFixed(1)}ms, reduced-motion=ok, maxCityDrift=${maxCityDrift.toFixed(2)}px).`,
+    `All atlas-perf checks passed (layouts=${layoutChecks}, minText=${minTextPx.toFixed(1)}px, minBtn=${minBtnPx}px, minCard=${minCardPx}px, citadel spill counter-test=PASS, 20c/150q@4xCPU=${perf.fps.toFixed(1)}fps avg=${perf.avg.toFixed(1)}ms max=${perf.max.toFixed(1)}ms, reduced-motion=ok, maxCityDrift=${maxCityDrift.toFixed(2)}px).`,
   )
 } finally {
   ws.close()

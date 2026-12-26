@@ -2,8 +2,11 @@
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { belongs, myGod } from "./access.ts"
+import { agentsOfQuest, turnsOfProject } from "./agents.ts"
 import type { Me } from "./auth.ts"
 import { hasOpenSecretQuestion } from "./decide.ts"
+import { isSecretPath } from "./changes.ts"
+import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { wish } from "./god.ts"
 import { mark, missed, told, toldOwner } from "./feed.ts"
 import { forOwner } from "./owner-view.ts"
@@ -13,7 +16,7 @@ import { hide, looksSecret } from "./secret.ts"
 import { isStateLine } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { Change, Docs, Kind, LogoFile, Message, ReplyRef } from "./types.ts"
+import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, LogoFile, Message, Quest, ReplyRef, Task } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace. The rest comes when it is asked for. */
 const PAGE = 300
@@ -196,40 +199,375 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
 
 export type ReplyInput = { message: string; quest?: undefined } | { quest: string; message?: undefined }
+export type CiteInput = {
+  message?: string
+  quest?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: Omit<CiteChange, "commit">
+  text: string
+  of?: number
+  note?: string
+}
+
 /** Same sentence for missing and out-of-scope reply targets so nobody can probe. */
 export const BAD_REPLY = "What you replied to is not here."
+/** Same sentence for missing, out-of-scope, disallowed and non-matching cite targets so nobody can probe. */
+export const BAD_CITE = "What you cited is not here."
+
+type ResolvedTarget =
+  | { kind: "message"; message: Message; visible: Message; questId?: string; project: string; from: "you" | "god"; by?: string }
+  | { kind: "quest"; quest: Quest; visible: Quest; project: string; from: "quest" }
+
+/** Shared pointer resolver used by both `re` and `cites`: enforces God scope and member visibility in one place. */
+export function resolveTarget(me: Me, input: ReplyInput, project: string, badError: string): ResolvedTarget {
+  const s = me.owner ? undefined : seen(me)
+  if (input.message !== undefined) {
+    const m = get("message", input.message)
+    const visible = m && !m.wake && m.project === project ? (s ? partOf(s, "message", m) as Message | undefined : m) : undefined
+    if (!m || !visible) throw new Error(badError)
+    const q = isStateLine(m) && m.quest ? get("quest", m.quest) : undefined
+    return { kind: "message", message: m, visible, questId: q?.project === project ? q.id : undefined, project: m.project, from: m.from, by: m.by }
+  }
+  const q = get("quest", input.quest!)
+  const visible = q && q.project === project ? (s ? partOf(s, "quest", q) as Quest | undefined : q) : undefined
+  if (!q || !visible) throw new Error(badError)
+  return { kind: "quest", quest: q, visible, project: q.project, from: "quest" }
+}
 
 /** Looks up what is replied to within the chat of a God, as this user sees it, and builds the snapshot that all trust. */
 export function resolveReply(me: Me, input: ReplyInput | undefined, project: string): ReplyRef | undefined {
   if (!input) return undefined
-  const s = me.owner ? undefined : seen(me)
-  if (input.message !== undefined) {
-    const m = get("message", input.message)
-    if (!m || m.wake || m.project !== project || (s && !partOf(s, "message", m))) throw new Error(BAD_REPLY)
-    const q = isStateLine(m) && m.quest ? get("quest", m.quest) : undefined
+  const t = resolveTarget(me, input, project, BAD_REPLY)
+  if (t.kind === "message") {
     return {
-      message: m.id,
-      ...(q?.project === project && { quest: q.id }),
-      project: m.project,
-      from: m.from,
-      ...(m.by && { by: m.by }),
-      text: snippet(m.text),
-      ...(m.media?.length && { files: m.media.length }),
+      message: t.message.id,
+      ...(t.questId && { quest: t.questId }),
+      project: t.project,
+      from: t.from,
+      ...(t.by && { by: t.by }),
+      text: snippet(t.message.text),
+      ...(t.message.media?.length && { files: t.message.media.length }),
     }
   }
-  const q = get("quest", input.quest)
-  if (!q || q.project !== project || (s && !partOf(s, "quest", q))) throw new Error(BAD_REPLY)
-  return { quest: q.id, project: q.project, from: "quest", text: snippet(q.title), ...(q.media?.length && { files: q.media.length }) }
+  return { quest: t.quest.id, project: t.project, from: "quest", text: snippet(t.quest.title), ...(t.quest.media?.length && { files: t.quest.media.length }) }
+}
+
+const alnum = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+
+function hhmmUtc(at: number): string {
+  return `${new Date(at).toISOString().slice(11, 16)} UTC`
+}
+
+function messageWhere(m: Message, questId: string | undefined): string {
+  const time = hhmmUtc(m.at)
+  let whoLabel: string
+  if (m.from === "god") {
+    const q = questId ? get("quest", questId) : undefined
+    whoLabel = q ? `The God (Quest ${q.n}: ${snippet(q.title, 60)})` : "The God"
+  } else {
+    const user = m.by ? get("user", m.by) : undefined
+    const other = !user?.name && m.by ? get("project", m.by) : undefined
+    whoLabel = user?.name?.trim() || (other ? `The God of ${other.name}` : "Person")
+  }
+  return `${whoLabel}, ${time}`
+}
+
+function questPartLabel(q: Quest, part: string): string {
+  const finding = /^finding[:-](\d+)$/.exec(part)
+  if (finding) {
+    const f = q.findings?.find(x => x.n === Number(finding[1]))
+    const round = f?.rounds.at(-1)
+    return round ? `finding of the Angel in round ${round}` : "finding of the Angel"
+  }
+  const roundM = /^round[:-](\d+)$/.exec(part)
+  if (roundM) return `Angel round ${roundM[1]}`
+  const evM = /^evidence[:-](\d+)$/.exec(part)
+  if (evM) return `evidence of the Angel, round ${evM[1]}`
+  switch (part) {
+    case "plan": return "plan"
+    case "asked": return "what was asked"
+    case "built": return "what was built"
+    case "rounds": return q.findings?.length
+      ? `finding of the Angel${q.round ? ` in round ${q.round}` : ""}`
+      : `Angel round ${q.round || 1}`
+    case "evidence": return "evidence of the Angel"
+    case "later": return "later findings of the Angel"
+    case "proof": return "proof"
+    case "report": return "report"
+    case "why": return "status"
+    case "learned": return "learned"
+    case "timeline": return "timeline"
+    case "leftover": return "leftover work"
+    case "party": return "party"
+    case "way": return "tasks"
+    case "details": return "details"
+    case "shots": return "pictures"
+    case "threads": return "threads"
+    case "commit": return "commit"
+    case "hardness": return "difficulty"
+    default: return part
+  }
+}
+
+function questWhere(q: Quest, part?: string, task?: Task): string {
+  const head = `Quest ${q.n}: ${snippet(q.title, 80)}`
+  if (task) return `${head}, task ${task.n}${task.title ? `: ${snippet(task.title, 50)}` : ""}`
+  if (part) return `${head}, ${questPartLabel(q, part)}`
+  return head
+}
+
+function matchesTextList(passage: string, raw: (string | undefined)[]): boolean {
+  const visible = raw.filter((s): s is string => !!s && s.trim().length > 0)
+  if (!visible.length) return false
+  if (standsInMarkdown(passage, visible.join("\n"))) return true
+  const needle = alnum(passage)
+  return !!needle && alnum(visible.join(" ")).includes(needle)
+}
+
+function matchesMemberQuest(passage: string, q: Quest, part: string | undefined, task: Task | undefined): boolean {
+  if (task) {
+    if (part === "proof") return !!task.proofs?.length
+    return matchesTextList(passage, [
+      task.title, task.plain, task.brief, task.done_means, task.result, task.summary, task.checked, task.why,
+      ...(task.tried ?? []),
+      ...(task.prove?.flatMap(p => [p.run, p.why, p.picture, p.page]) ?? []),
+      ...(task.proofs?.flatMap(p => [p.what.run, p.why, p.now?.last, p.before?.last]) ?? []),
+    ])
+  }
+  if (part === "proof") return !!q.proofs?.length
+  if (part === "timeline") return !!q.events?.length
+  const finding = part ? /^finding[:-](\d+)$/.exec(part) : null
+  if (finding) {
+    const f = q.findings?.find(x => x.n === Number(finding[1]))
+    return !!f && matchesTextList(passage, [f.text, f.plain])
+  }
+  if (part === "plan") return matchesTextList(passage, [q.plan?.summary, ...(q.plan?.assumed ?? []), ...(q.plan?.risks ?? []), ...(q.plan?.tests ?? [])])
+  if (part === "built") return matchesTextList(passage, [q.built, q.look])
+  if (part === "asked") return matchesTextList(passage, [q.title, q.goal, q.wish, ...(q.words ?? []), ...(q.better?.flatMap(b => [b.text, b.words]) ?? [])])
+  if (part === "later") return matchesTextList(passage, q.findings?.filter(f => f.weight === "later").flatMap(f => [f.text, f.plain]) ?? [])
+  if (part === "evidence" || (part && /^evidence[:-](\d+)$/.test(part))) return matchesTextList(passage, [...(q.evidence ?? []), ...(q.asked?.flatMap(a => [a.what, a.saw]) ?? [])])
+  if (part === "rounds" || (part && /^round[:-](\d+)$/.test(part))) {
+    return matchesTextList(passage, [
+      ...(q.findings?.flatMap(f => [f.text, f.plain]) ?? []),
+      ...(q.found ?? []),
+      ...(q.events?.map(e => e.why) ?? []),
+    ])
+  }
+  if (part === "report") {
+    return matchesTextList(passage, [
+      q.report?.short, q.report?.text,
+      ...(q.report?.parts?.flatMap(p => [p.title, p.text]) ?? []),
+      ...(q.report?.suggests.flatMap(s => [s.title, s.goal]) ?? []),
+    ])
+  }
+  if (part === "why") return matchesTextList(passage, [q.why, q.replanned, ...(q.events?.map(e => e.why) ?? [])])
+  if (part === "learned") return matchesTextList(passage, [...(q.learned?.memory ?? []), ...(q.learned?.skills.flatMap(s => [s.name, s.text]) ?? [])])
+  return matchesTextList(passage, [q.title, q.goal, q.plan?.summary, q.built, q.look])
+}
+
+const VIEW_TASK_RE = /^task-([1-9]\d{0,5})$/
+const VIEW_OPEN_RE = /^open-([1-9]\d{0,5})$/
+const VIEW_COMMIT_RE = /^commit-([0-9a-f]{7,64})$/
+
+function agentRoleLabel(q: Quest, a: Pick<AgentRun, "role" | "n" | "round">): string {
+  switch (a.role) {
+    case "leader": {
+      const name = q.hero ? get("leader", q.hero)?.name : undefined
+      return name ? `Leader ${name}` : "Leader"
+    }
+    case "judge":
+      return a.round ? `Angel in round ${a.round}` : "Angel"
+    case "short":
+      return "Short check"
+    case "check":
+      return a.n !== undefined ? `Check of task ${a.n}` : "Check"
+    case "builder":
+    case "scout":
+    case "tester":
+    case "repair":
+      return a.n !== undefined ? `Task ${a.n}` : `${a.role[0]!.toUpperCase()}${a.role.slice(1)}`
+  }
+}
+
+function agentWhere(q: Quest, a: Pick<AgentRun, "role" | "n" | "round">): string {
+  return `Quest ${q.n}: ${snippet(q.title, 60)}, ${agentRoleLabel(q, a)}`
+}
+
+function isSafeChangePath(path: string): boolean {
+  if (!path || path.length > 400 || path.includes("\0") || path.startsWith("/") || path.endsWith("/") || path.includes("\\")) {
+    return false
+  }
+  if (path.split("/").some(seg => seg === "" || seg === "." || seg === "..")) return false
+  if (isSecretPath(path)) return false
+  return true
+}
+
+function resolveChangeCite(q: Quest, ch: Omit<CiteChange, "commit">): CiteChange {
+  if (!isSafeChangePath(ch.path)) throw new Error(BAD_CITE)
+  if (!Number.isInteger(ch.line) || ch.line < 1 || ch.line > 10_000_000) throw new Error(BAD_CITE)
+  if (ch.to !== undefined && (!Number.isInteger(ch.to) || ch.to < ch.line || ch.to > 10_000_000)) throw new Error(BAD_CITE)
+  if (ch.side !== "new" && ch.side !== "old") throw new Error(BAD_CITE)
+
+  let commit: string | undefined
+  const taskMatch = VIEW_TASK_RE.exec(ch.view)
+  const openMatch = VIEW_OPEN_RE.exec(ch.view)
+  const commitMatch = VIEW_COMMIT_RE.exec(ch.view)
+
+  if (ch.view === "quest") {
+    const tasks = all("task").filter(t => t.quest === q.id)
+    commit = q.tip ?? q.commit ?? [...tasks].reverse().find(t => t.commit)?.commit
+  } else if (taskMatch) {
+    const n = Number(taskMatch[1])
+    const task = all("task").find(t => t.quest === q.id && t.n === n)
+    if (!task) throw new Error(BAD_CITE)
+    commit = task.commit
+  } else if (openMatch) {
+    const n = Number(openMatch[1])
+    const task = all("task").find(t => t.quest === q.id && t.n === n)
+    if (!task) throw new Error(BAD_CITE)
+    commit = undefined
+  } else if (commitMatch) {
+    commit = commitMatch[1]
+  } else {
+    throw new Error(BAD_CITE)
+  }
+
+  return {
+    view: ch.view,
+    path: ch.path,
+    line: ch.line,
+    ...(ch.to !== undefined && ch.to !== ch.line ? { to: ch.to } : {}),
+    side: ch.side,
+    ...(commit ? { commit } : {}),
+  }
+}
+
+/** Resolves and validates cited passages within a God's scope as this user sees it, building server-trusted snapshots and hiding secrets. */
+export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string): Cite[] | undefined {
+  if (!inputs?.length) return undefined
+  if (inputs.length > MAX_CITES) throw new Error("At most 10 passages can be cited in one message.")
+  const s = me.owner ? undefined : seen(me)
+  const out: Cite[] = []
+
+  for (const input of inputs) {
+    const rawText = input.text.replace(/\r\n?/g, "\n").trim()
+    if (!rawText) throw new Error(BAD_CITE)
+
+    if ((input.agent !== undefined || input.turn !== undefined || input.change !== undefined) && !me.owner) {
+      throw new Error(BAD_CITE)
+    }
+
+    let base: Omit<Cite, "text" | "of" | "note">
+    if (input.turn !== undefined) {
+      if (input.message !== undefined || input.quest !== undefined || input.part !== undefined || input.task !== undefined || input.agent !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const p = get("project", project)
+      if (!p) throw new Error(BAD_CITE)
+      const turnRec = turnsOfProject(p).find(x => x.started === input.turn)
+      if (!turnRec) throw new Error(BAD_CITE)
+      base = {
+        project: p.id,
+        from: "god",
+        turn: turnRec.started,
+        where: `God's turn, ${hhmmUtc(turnRec.started)}`,
+      }
+    } else if (input.message !== undefined) {
+      if (input.quest !== undefined || input.part !== undefined || input.task !== undefined || input.agent !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const t = resolveTarget(me, { message: input.message }, project, BAD_CITE)
+      if (t.kind !== "message") throw new Error(BAD_CITE)
+      if (!me.owner && !standsInMarkdown(rawText, t.visible.text)) throw new Error(BAD_CITE)
+      base = {
+        message: t.message.id,
+        ...(t.questId && { quest: t.questId }),
+        project: t.project,
+        from: t.from,
+        ...(t.by && { by: t.by }),
+        where: messageWhere(t.message, t.questId),
+      }
+    } else if (input.quest !== undefined && input.agent !== undefined) {
+      if (input.part !== undefined || input.task !== undefined || input.change !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
+      if (t.kind !== "quest") throw new Error(BAD_CITE)
+      const found = agentsOfQuest(t.quest).find(a => a.thread === input.agent)
+      if (!found) throw new Error(BAD_CITE)
+      base = {
+        quest: t.quest.id,
+        project: t.project,
+        from: "quest",
+        agent: found.thread,
+        where: agentWhere(t.quest, found),
+      }
+    } else if (input.quest !== undefined && input.change !== undefined) {
+      if (input.part !== undefined || input.task !== undefined) {
+        throw new Error(BAD_CITE)
+      }
+      const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
+      if (t.kind !== "quest") throw new Error(BAD_CITE)
+      const resolvedChange = resolveChangeCite(t.quest, input.change)
+      base = {
+        quest: t.quest.id,
+        project: t.project,
+        from: "quest",
+        change: resolvedChange,
+        where: formatChangeWhere(resolvedChange, t.quest),
+      }
+    } else if (input.quest !== undefined) {
+      const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
+      if (t.kind !== "quest") throw new Error(BAD_CITE)
+      let task: Task | undefined
+      let visibleTask: Task | undefined
+      if (input.task !== undefined) {
+        task = get("task", input.task)
+        visibleTask = task && task.quest === t.quest.id ? (s ? partOf(s, "task", task) as Task | undefined : task) : undefined
+        if (!task || !visibleTask) throw new Error(BAD_CITE)
+      }
+      if (!me.owner && !matchesMemberQuest(rawText, t.visible, input.part, visibleTask)) throw new Error(BAD_CITE)
+      base = {
+        quest: t.quest.id,
+        project: t.project,
+        from: "quest",
+        ...(input.part && { part: input.part }),
+        ...(task && { task: task.id }),
+        where: questWhere(t.quest, input.part, task),
+      }
+    } else {
+      throw new Error(BAD_CITE)
+    }
+
+    const hiddenText = hide(rawText).replace(/\r\n?/g, "\n").trim()
+    if (!hiddenText) throw new Error(BAD_CITE)
+    const clientOf = typeof input.of === "number" && Number.isInteger(input.of) && input.of > hiddenText.length && input.of <= 1_000_000 && hiddenText.includes("[...]")
+      ? input.of
+      : undefined
+    const cutRes = cut(hiddenText, MAX_CITE_CHARS, clientOf)
+    const note = input.note !== undefined ? hide(input.note).replace(/\r\n?/g, "\n").trim().slice(0, MAX_CITE_NOTE) : ""
+    out.push({
+      ...base,
+      text: cutRes.text,
+      ...(cutRes.of !== undefined && { of: cutRes.of }),
+      ...(note && { note }),
+    })
+  }
+
+  return fitCites(out, MAX_CITES_TOTAL, MAX_CITE_CHARS)
 }
 
 /** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
-export function say(me: Me, x: { id?: string; project: string; text: string; media: string[]; re?: ReplyInput }) {
+export function say(me: Me, x: { id?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
   const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const text = hasOpenSecretQuestion(p.id) && looksSecret(x.text) ? "(hidden)" : hide(x.text)
-  wish(p, { id: x.id, text, by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id) })
+  wish(p, { id: x.id, text, by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id), cites: resolveCites(me, x.cites, p.id) })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }

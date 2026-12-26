@@ -195,6 +195,15 @@ try {
       ["client collection update", "src/sync.ts", ['await client.collection("quests").update(id, patch)']],
       ["multiline collection update", "src/sync.ts", ['await client.collection("quests")', "  .update(id, patch)"]],
       ["redis set", "src/cache.ts", ['await redis.set("feature:v2", "1")']],
+      ...["order.update!(status: 1)", "order.save!", "Order.create!(a: 1)", "Order.insert!(a: 1)", "Order.upsert!(a: 1)",
+        "order.increment!(:views)", "order.decrement!(:views)", "order.toggle!(:open)",
+      ].map((l): [string, string, string[]] => [`ruby ${l}`, "src/jobs/sync.rb", [l]]),
+      ...["$order->save();", "$order->update(['a'=>1]);"]
+        .map((l): [string, string, string[]] => [`php ${l}`, "src/jobs/sync.php", [l]]),
+      ...["PutObject", "CopyObject", "PutItem", "UpdateItem", "Put", "Update"]
+        .map((c): [string, string, string[]] => [`${c}Command`, "src/jobs/sync.ts", [`await s3.send(new ${c}Command({ Bucket }))`]]),
+      ...["putObject", "copyObject", "upload_file", "upload_blob"]
+        .map((m): [string, string, string[]] => [`s3 ${m}`, "src/jobs/sync.ts", [`await s3.${m}({})`]]),
     ]
     for (const [label, path, added] of writeCases) {
       const n = touched.analyzeChanges({ commit: "3333335", files: [{ path, status: "M", added }] })
@@ -213,6 +222,14 @@ try {
       ["redis del", "src/cache.ts", ['await redis.del("feature:v2")']],
       ["rmSync data folder string", "src/reset.ts", ['rmSync(join(home, "data"), { recursive: true, force: true })']],
       ["rmSync dataDir var", "src/reset.ts", ["fs.rmSync(dataDir, { recursive: true, force: true })"]],
+      ...["order.destroy!", "order&.destroy!", "order.destroy", "Order.where(old: true).delete_all"]
+        .map((l): [string, string, string[]] => [`ruby ${l}`, "src/jobs/sync.rb", [l]]),
+      ...["$order->delete();", "$this->order->delete();", "$order->forceDelete();", "$order->deleteOrFail();", "$order->deleteQuietly();"]
+        .map((l): [string, string, string[]] => [`php ${l}`, "src/jobs/sync.php", [l]]),
+      ...["DeleteObject", "DeleteObjects", "DeleteBucket", "DeleteItem", "Delete"]
+        .map((c): [string, string, string[]] => [`${c}Command`, "src/jobs/sync.ts", [`await s3.send(new ${c}Command({ Bucket }))`]]),
+      ...["deleteObject", "deleteObjects", "delete_object", "delete_objects", "deleteBlob", "delete_blob"]
+        .map((m): [string, string, string[]] => [`s3 ${m}`, "src/jobs/sync.ts", [`await s3.${m}({})`]]),
     ]
     for (const [label, path, added] of deleteCases) {
       const n = touched.analyzeChanges({ commit: "3333336", files: [{ path, status: "M", added }] })
@@ -232,6 +249,10 @@ try {
       ["redis eval", "src/cache.ts", ["await redis.eval(luaScript, 1, key)"]],
       ["database helper", "src/jobs/run.ts", ["await database.runMaintenance()"]],
       ["repository path", "src/repositories/orders.ts", ["export const batchSize = 50"]],
+      ...["order.update(status: 1)", "order.save", "order.delete", "params.delete(:x)"]
+        .map((l): [string, string, string[]] => [`ruby ${l}`, "src/jobs/sync.rb", [l]]),
+      ...["DeleteOrder", "RemoveTags", "PurgeQueue"]
+        .map((c): [string, string, string[]] => [`${c}Command`, "src/jobs/sync.ts", [`await bus.send(new ${c}Command(id))`]]),
     ]
     for (const [label, path, added] of unsureDataCases) {
       const n = touched.analyzeChanges({ commit: "3333337", files: [{ path, status: "M", added }] })
@@ -258,6 +279,15 @@ try {
     })
     need(harmlessLookalikes.areas.data.state === "no" && harmlessLookalikes.takeBack.state === "yes",
       `Harmless lookalikes falsely matched data: ${JSON.stringify(harmlessLookalikes)}`)
+
+    for (const line of [
+      "seen.delete(id)", "hash.update(x)", "socket.destroy()", "if (a.update!==b) refresh()",
+      "this.destroy!()", "cb.update!(x)", "await s3.send(new GetObjectCommand({ Bucket }))",
+    ]) {
+      const n = touched.analyzeChanges({ commit: "3333339", files: [{ path: "src/jobs/sync.ts", status: "M", added: [line], removed: [line] }] })
+      need(n.areas.data.state === "no" && n.takeBack.state === "yes",
+        `Harmless line "${line}" falsely matched data: ${JSON.stringify(n)}`)
+    }
   }
 
   // 1d. Taxes and sign-in (and non-matches like syntax / designTokens)
@@ -282,6 +312,27 @@ try {
     })
     need(benign.areas.taxes.state === "no" && benign.areas.signin.state === "no" && benign.takeBack.state === "yes",
       `Benign designToken/syntax/max_tokens falsely matched: ${JSON.stringify(benign)}`)
+
+    // The HTML/ARIA role attribute is not sign-in; any other role is
+    const roleCases: ["yes" | "no", string][] = [
+      ["no", '<div role="button">'],
+      ["no", "<div role={x}>"],
+      ["no", 'role={open ? "dialog" : undefined}'],
+      ["no", 'getByRole("button")'],
+      ["no", 'el.setAttribute("role","button")'],
+      ["no", `document.querySelector('[role="tab"]')`],
+      ["yes", 'user.role = "admin"'],
+      ["yes", 'user.role = "main"'],
+      ["yes", 'role: "admin"'],
+      ["yes", '<UserCard role="admin" />'],
+      ["yes", "<UserCard role={role} />"],
+      ["yes", '<div role="button" onClick={login}>'],
+    ]
+    for (const [want, line] of roleCases) {
+      const n = touched.analyzeChanges({ commit: "4444447", files: [{ path: "src/ui/row.tsx", status: "M", added: [line] }] })
+      need(n.areas.signin.state === want, `Role line ${line} must give signin=${want}: ${JSON.stringify(n.areas.signin)}`)
+      assertNoSafe(`pure role ${line}`, n)
+    }
   }
 
   // 1e. Weak signs: shared helper used by checkout, lock file, unknown ext, binary code, cut-off diff (never `no`)

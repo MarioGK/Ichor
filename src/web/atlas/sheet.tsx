@@ -24,6 +24,7 @@ import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
 import { clock } from "../ui.tsx"
 import type { City, WorldModel } from "./cities.ts"
+import { CityPanel } from "./city-panel.tsx"
 import { angelCopy, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import type { NeedEntry } from "./needs.tsx"
 
@@ -98,7 +99,8 @@ export type SheetData =
       kind: "city"
       city: City
       archived: boolean
-      quests: SheetQuestItem[]
+      leaderNames: string[]
+      overview: CitadelOverview
     }
   | {
       kind: "quest"
@@ -260,7 +262,7 @@ function questStateBadge(q: Quest, status: Status, glance?: QuestGlance): { text
   return { text: "Building", tone: "run", shape: "dot" }
 }
 
-const SheetQuestSigil = memo(function SheetQuestSigil({
+export const SheetQuestSigil = memo(function SheetQuestSigil({
   id,
   title,
   state,
@@ -285,7 +287,7 @@ const SheetQuestSigil = memo(function SheetQuestSigil({
   )
 })
 
-function sigilStateForQuest(q: Quest): SigilQuestState {
+export function sigilStateForQuest(q: Quest): SigilQuestState {
   if (q.state === "delivered") return "live"
   if (q.state === "judging") return "judge"
   if (q.state === "working" || q.state === "pushing" || q.state === "going" || q.state === "stuck" || q.state === "push?") return "building"
@@ -323,25 +325,21 @@ function CityQuestRow({ item, group }: { item: SheetQuestItem; group: SheetQuest
   )
 }
 
-/** Grouped quest list for a city or the citadel's leaderless quests; delivered rows render only when opened. */
+/** Grouped quest list for the citadel's leaderless quests; delivered rows render only when opened. */
 export function CityQuestList({
   quests,
   wishes = [],
   archived = false,
-  emptyText,
   initialDeliveredOpen = false,
 }: {
   quests: readonly SheetQuestItem[]
   wishes?: readonly SheetWishItem[]
   archived?: boolean
-  emptyText?: string
   initialDeliveredOpen?: boolean
 }) {
   const [deliveredOpen, setDeliveredOpen] = useState(initialDeliveredOpen)
 
-  if (quests.length === 0 && wishes.length === 0) {
-    return emptyText ? <p className="atlas-city-empty">{emptyText}</p> : null
-  }
+  if (quests.length === 0 && wishes.length === 0) return null
 
   const you: SheetQuestItem[] = []
   const run: SheetQuestItem[] = []
@@ -471,13 +469,11 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     <header className="atlas-sheet-head">
       <div className="atlas-sheet-meta">
         {data.kind === "city" && <>
-          <Tag
-            tone={data.archived ? "calm" : data.city.tone}
-            size="sm"
-            pulse={!data.archived && data.city.tone === "run"}
-          >
-            {cityCountLine || "Nothing happens here now"}
-          </Tag>
+          {cityCountLine && (
+            <Tag tone={data.archived ? "calm" : data.city.tone} size="sm">
+              {cityCountLine}
+            </Tag>
+          )}
           {data.city.eta && (
             <span className="atlas-sheet-eta gk-num">
               <Glyph name="clock" size={12} />
@@ -543,11 +539,12 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     <div className="atlas-sheet-body">
       {data.kind === "city" && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
-        <CityQuestList
+        <CityPanel
           key={data.city.id}
-          quests={data.quests}
-          archived={data.archived}
-          emptyText="No quests here yet."
+          leaderNames={data.leaderNames}
+          overview={data.overview}
+          hasCounts={!!cityCountLine}
+          onSelectQuest={onSelectQuest}
         />
       </>}
 

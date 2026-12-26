@@ -5,6 +5,7 @@ import { Glyph, type GlyphName } from "../game/kit.tsx"
 import { citadel as citadelSvg, type CitadelState } from "../game/sigil/world.ts"
 import { citadelStageFor } from "../game/world.tsx"
 import {
+  citadelCaption,
   placeWords,
   type Box,
   type CitadelPlace,
@@ -21,12 +22,7 @@ export function citadelStage(delivered: number): CitadelStage {
   return "grown"
 }
 
-export function citadelCaption(delivered: number, stuck: number): { text: string; damaged: boolean } {
-  const s = Math.max(0, stuck)
-  const d = Math.max(0, delivered)
-  if (s > 0) return { text: `${s} stuck`, damaged: true }
-  return { text: `${d} delivered`, damaged: false }
-}
+export { citadelCaption }
 
 const NUMBER_GLYPH: Record<NumberPart["kind"], GlyphName> = {
   needs: "you",
@@ -35,43 +31,59 @@ const NUMBER_GLYPH: Record<NumberPart["kind"], GlyphName> = {
   eta: "next",
 }
 
-/** Positions card text below the art (or beside it when a layout places art on the left). */
-export function placeBodyStyle(box: Box, art: Box): CSSProperties {
-  const below = box.h - (art.y + art.h)
-  const right = box.w - (art.x + art.w)
-  if (below < 28 && right >= 56) {
-    return {
-      left: `${art.x + art.w}px`,
-      top: "0px",
-      right: "0px",
-      bottom: "0px",
-    }
-  }
+// Absolute children start at the inside edge of the button border.
+export function boxStyle(box: Box, border = 0): CSSProperties {
   return {
-    left: "0px",
-    top: `${art.y + art.h}px`,
-    right: "0px",
-    bottom: "0px",
+    left: `${box.x - border}px`,
+    top: `${box.y - border}px`,
+    width: `${box.w}px`,
+    height: `${box.h}px`,
   }
 }
 
-/** Rows of place counts and next-live time, each preceded by its single-colour Glyph. */
-export const PlaceNumbers = memo(function PlaceNumbers({
-  rows,
-  font,
-}: {
-  rows: readonly (readonly NumberPart[])[]
-  font: number
-}) {
-  if (!rows.length) return null
-  const numFont = Math.max(12, Math.round(font))
+type PlaceLayout = WorldLayout["citadel"] | WorldLayout["cities"][number]
+
+export function PlaceBody({ layout, damaged }: { layout: PlaceLayout; damaged?: boolean }) {
+  const { body, border, font, lineH, rowGap } = layout
+  const citadel = "captionLines" in layout
   return (
-    <span className="atlas-numbers" style={{ fontSize: `${numFont}px` }}>
-      {rows.map((row, ri) => (
-        <span key={ri} className="atlas-num-row">
+    <span
+      className={citadel ? "atlas-citadel-body" : "atlas-city-body"}
+      style={{
+        ...boxStyle(body, border),
+        fontSize: `${font}px`,
+        lineHeight: `${lineH}px`,
+        gap: `${rowGap}px`,
+      }}
+    >
+      <span className={citadel ? "atlas-citadel-name" : "atlas-city-name"}>
+        {layout.nameLines.map((line, i) => (
+          <span key={i} className={citadel ? "atlas-citadel-line" : "atlas-city-line"}>{line}</span>
+        ))}
+      </span>
+      {citadel && (
+        <span className="atlas-citadel-caption" data-damaged={damaged || undefined}>
+          {layout.captionLines.map((line, i) => (
+            <span key={i} className="atlas-citadel-line">{line}</span>
+          ))}
+        </span>
+      )}
+      <PlaceNumbers layout={layout} />
+    </span>
+  )
+}
+
+/** Rows of place counts and next-live time, each preceded by its single-colour Glyph. */
+function PlaceNumbers({ layout }: { layout: PlaceLayout }) {
+  const { numbers, rowGap, partGap, iconGap, iconSize } = layout
+  if (!numbers.length) return null
+  return (
+    <span className="atlas-numbers" style={{ gap: `${rowGap}px` }}>
+      {numbers.map((row, ri) => (
+        <span key={ri} className="atlas-num-row" style={{ gap: `${partGap}px` }}>
           {row.map((part, pi) => (
-            <span key={`${part.kind}-${pi}`} className="atlas-num" data-kind={part.kind}>
-              <Glyph name={NUMBER_GLYPH[part.kind]} size={12} />
+            <span key={`${part.kind}-${pi}`} className="atlas-num" data-kind={part.kind} style={{ gap: `${iconGap}px` }}>
+              <Glyph name={NUMBER_GLYPH[part.kind]} size={iconSize} />
               <span>{part.text}</span>
             </span>
           ))}
@@ -79,10 +91,9 @@ export const PlaceNumbers = memo(function PlaceNumbers({
       ))}
     </span>
   )
-})
+}
 
 export type CitadelProps = {
-  name: string
   place: CitadelPlace
   layout: WorldLayout["citadel"]
   selected: boolean
@@ -91,7 +102,6 @@ export type CitadelProps = {
 }
 
 export const Citadel = memo(function Citadel({
-  name,
   place,
   layout,
   selected,
@@ -103,10 +113,8 @@ export const Citadel = memo(function Citadel({
   const stage = citadelStage(live)
   const artStage = citadelStageFor(live)
   const artState: CitadelState = stuckCount > 0 ? "cracked" : place.tone === "run" || place.running > 0 ? "night" : "whole"
-  const { text: capText, damaged } = citadelCaption(live, stuckCount)
-  const { box, art, numbers, font } = layout
-  const capFont = Math.max(12, Math.round(font))
-  const numFont = Math.max(12, Math.round(font))
+  const { damaged } = citadelCaption(live, stuckCount)
+  const { box, art, border } = layout
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => {
@@ -124,8 +132,7 @@ export const Citadel = memo(function Citadel({
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()
-  const ariaLabel = words ? `${name} Citadel. ${summary}. ${words}` : `${name} Citadel. ${summary}.`
-  const bodyStyle = placeBodyStyle(box, art)
+  const ariaLabel = words ? `${place.name}. ${summary}. ${words}` : `${place.name}. ${summary}.`
 
   return (
     <button
@@ -140,12 +147,7 @@ export const Citadel = memo(function Citadel({
       data-cracked={damaged || undefined}
       data-selected={selected || undefined}
       aria-label={ariaLabel}
-      style={{
-        left: `${box.x}px`,
-        top: `${box.y}px`,
-        width: `${box.w}px`,
-        height: `${box.h}px`,
-      }}
+      style={{ ...boxStyle(box), borderWidth: `${border}px` }}
       onClick={e => {
         e.stopPropagation()
         onSelect()
@@ -154,12 +156,7 @@ export const Citadel = memo(function Citadel({
     >
       <span
         className="atlas-citadel-frame"
-        style={{
-          left: `${art.x}px`,
-          top: `${art.y}px`,
-          width: `${art.w}px`,
-          height: `${art.h}px`,
-        }}
+        style={boxStyle(art, border)}
         aria-hidden="true"
       >
         <img
@@ -181,16 +178,7 @@ export const Citadel = memo(function Citadel({
           />
         )}
       </span>
-      <span className="atlas-citadel-body" style={bodyStyle}>
-        <span
-          className="atlas-citadel-caption"
-          data-damaged={damaged || undefined}
-          style={{ fontSize: `${capFont}px` }}
-        >
-          {capText}
-        </span>
-        <PlaceNumbers rows={numbers} font={numFont} />
-      </span>
+      <PlaceBody layout={layout} damaged={damaged} />
     </button>
   )
 })

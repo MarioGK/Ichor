@@ -2,11 +2,13 @@
 import { memo, useEffect, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
 import type { Quest, Role, Run, Task } from "../types.ts"
+import { questCiteAttr } from "./cite.tsx"
 import { ChangeCount } from "./diff-lazy.tsx"
 import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
 import { TaskProofLine } from "./proof.tsx"
+import { TaskRule } from "./teach/why.tsx"
 import { Icon, span, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon } from "./way.tsx"
 
@@ -88,6 +90,7 @@ function TaskMark({ state }: { state: TaskVisualState }) {
 export type TaskListProps = {
   q: Quest
   tasks: Task[]
+  citeDisabled?: boolean
   now?: number
   scope?: PlaceScope
   place?: PlaceFn
@@ -104,6 +107,7 @@ function TaskRow({
   q,
   t,
   tasks,
+  citeDisabled,
   now,
   scope,
   place,
@@ -116,6 +120,7 @@ function TaskRow({
   q: Quest
   t: Task
   tasks: Task[]
+  citeDisabled?: boolean
   now?: number
   scope?: PlaceScope
   place?: PlaceFn
@@ -191,6 +196,7 @@ function TaskRow({
   }, [cacheKey, preloadedCount, hasChangesLink, loadTaskCount, q.id, t.n])
 
   const count = preloadedCount ?? loadedCount
+  const taskCite = questCiteAttr(q, { task: t, disabled: citeDisabled })
 
   return <li
     ref={rowRef}
@@ -200,6 +206,7 @@ function TaskRow({
     data-target={`task:${t.id}`}
     data-task={st}
     data-flash={flashed || undefined}
+    {...taskCite}
   >
     <div className="task-lead">
       <TaskMark state={st} />
@@ -227,7 +234,7 @@ function TaskRow({
         <p className="task-again">{ts.again}</p>
       )}
 
-      <TaskProofLine q={q} task={t} />
+      <TaskProofLine q={q} task={t} citeDisabled={citeDisabled} />
 
       {hasAnyLink && scope && (
         <div className="task-links">
@@ -279,6 +286,8 @@ function TaskRow({
             <span className="qp-kicker">Done means</span>
             <Markdown text={t.done_means} place={place} />
           </div>}
+
+          <TaskRule t={t} />
 
           <dl className="task-raw-facts">
             {t.tries > 0 && <div><dt>Tries</dt><dd>{t.tries}</dd></div>}
@@ -335,6 +344,7 @@ function TaskRow({
 export const TaskList = memo(function TaskList({
   q,
   tasks,
+  citeDisabled,
   now,
   scope,
   place,
@@ -353,6 +363,7 @@ export const TaskList = memo(function TaskList({
         q={q}
         t={t}
         tasks={tasks}
+        citeDisabled={citeDisabled}
         now={now}
         scope={scope}
         place={place}

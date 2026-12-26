@@ -191,7 +191,7 @@ export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: Wai
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!
     if (e.what === "waits") return { open: true, ...(isWaitCause(e.cause) && { cause: e.cause }) }
-    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") return { open: false }
+    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") return { open: false }
   }
   return { open: false }
 }
@@ -336,6 +336,26 @@ const pausedBeforeNow: Record<QuestState, string> = {
   stuck: "Paused while stuck.",
   paused: "This quest is paused.",
 }
+
+const pausedBeforeSmall: Partial<Record<QuestState, string>> = {
+  posted: "Paused before building began.",
+  planning: "Paused before building began.",
+  asking: "Paused before building began.",
+  working: "Paused while building.",
+}
+
+const smallPostedWait: Record<WaitCause, string> = {
+  room: "Waiting for a free server before building begins.",
+  limit: "Waiting for a model limit to reset before building.",
+  git: "Waiting for the project storage before building.",
+  quest: "Waiting for another quest to finish first.",
+  owner: "Waiting for you before building can begin.",
+}
+
+const SMALL_NOW = "A builder is making this small change."
+const SMALL_NEXT = "Then the Angel looks at it once."
+const SMALL_JUDGING = "The Angel is looking at this small change."
+const LARGE_PLANNING = "This was not small after all, so a Leader is planning it."
 
 const waitByCause: Record<WaitCause, Record<"posted" | "planning" | "working" | "judging" | "short" | "pushing", string>> = {
   room: {
@@ -504,52 +524,84 @@ function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
   return opts.live ? "If it passes, it goes live." : "If it passes, it is added to the project."
 }
 
-type GuestFn = (opts: SayOpts) => Status
+type GuestFn = (q: Quest, opts: SayOpts) => Status
 
 const guestHandlers: Record<QuestState, GuestFn> = {
-  posted: () => ({
-    now: "This quest is waiting to start.",
-    next: "Next, a Leader will plan the work.",
-    you: "You have nothing to do.",
-    needs: false,
-    group: "wait",
-  }),
-  planning: () => ({
-    now: "A Leader is planning this quest.",
-    next: "Then the plan is reviewed or building begins.",
-    you: "You have nothing to do.",
-    needs: false,
-    group: "run",
-  }),
-  asking: () => ({
-    now: "The plan is ready for review.",
-    next: "Work starts once the owner approves.",
-    you: "The owner decides whether to start.",
-    needs: false,
-    group: "you",
-  }),
-  working: () => ({
-    now: "The team is working on this quest.",
-    next: "Then the Angel tries the whole.",
-    you: "You have nothing to do.",
-    needs: false,
-    group: "run",
-  }),
-  judging: opts => ({
-    now: "The Angel is checking the finished work.",
+  posted: q => q.small
+    ? {
+        now: SMALL_NOW,
+        next: SMALL_NEXT,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    : {
+        now: "This quest is waiting to start.",
+        next: "Next, a Leader will plan the work.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "wait",
+      },
+  planning: q => q.small
+    ? {
+        now: SMALL_NOW,
+        next: SMALL_NEXT,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    : {
+        now: q.large ? LARGE_PLANNING : "A Leader is planning this quest.",
+        next: "Then the plan is reviewed or building begins.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      },
+  asking: q => q.small
+    ? {
+        now: "This small change is waiting for approval.",
+        next: "Work starts once the owner approves.",
+        you: "The owner decides whether to start.",
+        needs: false,
+        group: "you",
+      }
+    : {
+        now: "The plan is ready for review.",
+        next: "Work starts once the owner approves.",
+        you: "The owner decides whether to start.",
+        needs: false,
+        group: "you",
+      },
+  working: q => q.small
+    ? {
+        now: SMALL_NOW,
+        next: SMALL_NEXT,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    : {
+        now: "The team is working on this quest.",
+        next: "Then the Angel tries the whole.",
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      },
+  judging: (q, opts) => ({
+    now: q.small ? SMALL_JUDGING : "The Angel is checking the finished work.",
     next: nextAfterJudge(opts, true),
     you: "You have nothing to do.",
     needs: false,
     group: "run",
   }),
-  "push?": opts => ({
+  "push?": (_q, opts) => ({
     now: "The work passed the Angel and is ready.",
     next: opts.live ? "It goes live once the owner approves." : "It is added to the project once the owner approves.",
     you: "The owner decides when to finish it.",
     needs: false,
     group: "you",
   }),
-  pushing: opts => ({
+  pushing: (_q, opts) => ({
     now: "The finished work is being added to the project.",
     next: opts.live ? "Then it goes live." : "It will be finished shortly.",
     you: "You have nothing to do.",
@@ -563,7 +615,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     needs: false,
     group: "run",
   }),
-  delivered: opts => ({
+  delivered: (_q, opts) => ({
     now: opts.live ? "This quest is live." : "This quest was added to the project.",
     next: "Nothing more to do.",
     you: "You have nothing to do.",
@@ -601,13 +653,15 @@ function lastEvent(q: Quest): Happened | undefined {
   return best
 }
 
+const JOINING_BEFORE_ANGEL = "Joining finished work with other changes before the Angel runs."
+
 function isJoinRepair(q: Quest, repairs: Task[]): boolean {
   if (repairs.some(t => /bring it together|what others changed|join/i.test(t.title))) return true
   const events = q.events ?? []
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!
     if (e.what === "back") return inferCause(e) === "merge"
-    if (e.what === "planned" || e.what === "posted") break
+    if (e.what === "planned" || e.what === "posted" || e.what === "large") break
   }
   return false
 }
@@ -617,6 +671,26 @@ type OwnerFn = (q: Quest, qTasks: Task[], opts: SayOpts) => Status
 const ownerHandlers: Record<QuestState, OwnerFn> = {
   posted: (q, _qTasks, _opts) => {
     const w = openWait(q)
+    if (q.small) {
+      if (w.open) {
+        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
+          ?? (w.cause ? smallPostedWait[w.cause] : "Waiting before building can begin.")
+        return {
+          now,
+          next: SMALL_NEXT,
+          you: "You have nothing to do.",
+          needs: false,
+          group: "wait",
+        }
+      }
+      return {
+        now: SMALL_NOW,
+        next: SMALL_NEXT,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    }
     const now = w.open
       ? (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindOwner) : undefined)
         ?? (w.cause === "room" ? roomWaitNow(q, "posted") : w.cause ? waitByCause[w.cause].posted : genericWait.posted)
@@ -631,6 +705,37 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   },
 
   planning: (q, _qTasks, opts) => {
+    if (q.small) {
+      if (!q.anyway && q.behind?.length) {
+        return {
+          now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest to finish first.",
+          next: SMALL_NEXT,
+          you: behindYou(q, opts),
+          needs: false,
+          group: "wait",
+          act: { what: "anyway", label: "Start anyway" },
+        }
+      }
+      const w = openWait(q)
+      if (w.open) {
+        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
+          ?? (w.cause ? smallPostedWait[w.cause] : "Waiting before building can begin.")
+        return {
+          now,
+          next: SMALL_NEXT,
+          you: "You have nothing to do.",
+          needs: false,
+          group: "wait",
+        }
+      }
+      return {
+        now: SMALL_NOW,
+        next: SMALL_NEXT,
+        you: "You have nothing to do.",
+        needs: false,
+        group: "run",
+      }
+    }
     if (!q.anyway && q.behind?.length) {
       return {
         now: behindSentence(q.behind, q.behindStuck, q.behindOwner) ?? "Waiting for another quest before planning.",
@@ -654,7 +759,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     return {
-      now: "A Leader is writing the plan.",
+      now: q.large ? LARGE_PLANNING : "A Leader is writing the plan.",
       next: "Then the plan is reviewed or building begins.",
       you: "You have nothing to do.",
       needs: false,
@@ -662,21 +767,30 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     }
   },
 
-  asking: () => ({
-    now: "The plan is ready for your review.",
-    next: "Once you press Go, the team starts building.",
-    you: "Read the plan and press Go.",
-    needs: true,
-    group: "you",
-    act: { what: "go", label: "Go" },
-  }),
+  asking: q => q.small
+    ? {
+        now: "This small change is ready for your approval.",
+        next: "Once you press Go, the builder starts.",
+        you: "Press Go to start.",
+        needs: true,
+        group: "you",
+        act: { what: "go", label: "Go" },
+      }
+    : {
+        now: "The plan is ready for your review.",
+        next: "Once you press Go, the team starts building.",
+        you: "Read the plan and press Go.",
+        needs: true,
+        group: "you",
+        act: { what: "go", label: "Go" },
+      },
 
   working: (q, qTasks, opts) => {
-    const next = "Then the Angel tries the whole."
+    const next = q.small ? SMALL_NEXT : "Then the Angel tries the whole."
     if (!q.anyway && q.behind?.length) {
       return {
         now: behindSentence(q.behind, q.behindStuck, q.behindOwner) ?? "Waiting for another quest to finish first.",
-        next: "Then the team starts building.",
+        next: q.small ? SMALL_NEXT : "Then the team starts building.",
         you: behindYou(q, opts),
         needs: false,
         group: "wait",
@@ -713,11 +827,16 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
           : "Preparing repairs for what the Angel found."
         return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
       }
+      if (q.small) {
+        return { now: SMALL_NOW, next, you: "You have nothing to do.", needs: false, group: "run" }
+      }
       if (!total) {
         return { now: "Preparing the tasks for this quest.", next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       const now = done === total
-        ? `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Angel.`
+        ? (isJoinRepair(q, [])
+            ? JOINING_BEFORE_ANGEL
+            : `All ${total} ${total === 1 ? "task is" : "tasks are"} done, preparing for the Angel.`)
         : `${done} of ${total} tasks are done, preparing the next.`
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
@@ -734,6 +853,10 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
               ? "Repairing what the Angel found."
               : `Repairing what the Angel found (${activeRepairs.length} tasks at work).`)
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
+    }
+
+    if (q.small) {
+      return { now: SMALL_NOW, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
 
     // Only helper checks running.
@@ -785,21 +908,23 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const last = lastEvent(q)
     if (!q.judge && last?.what === "step" && last.step === "join" && last.n === undefined) {
       return {
-        now: "Joining finished work with other changes before the Angel runs.",
+        now: JOINING_BEFORE_ANGEL,
         next,
         you: "You have nothing to do.",
         needs: false,
         group: "run",
       }
     }
-    const now = q.round > 1
-      ? `The Angel is trying the whole quest (round ${q.round}).`
-      : "The Angel is trying the whole quest."
+    const now = q.small
+      ? SMALL_JUDGING
+      : q.round > 1
+        ? `The Angel is trying the whole quest (round ${q.round}).`
+        : "The Angel is trying the whole quest."
     return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
   },
 
   "push?": (_q, _qTasks, opts) => {
-    const label = opts.live ? "Put it live" : "Add it to the project"
+    const label = opts.live ? "Go live" : "Add it to the project"
     return {
       now: "The Angel passed this quest and it is ready.",
       next: opts.live ? "Once you approve, it will be added and go live." : "Once you approve, it will be added to the project.",
@@ -881,9 +1006,11 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         group: "wait",
       }
     }
+    const stuckCause = inferStuckCause(q)
+    const stuckText = q.small && stuckCause === "plans" ? stuckNow.error : stuckNow[stuckCause]
     if (!q.may && q.help?.state === "asked") {
       return {
-        now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
+        now: clip(q.help.question || stuckText, MAX_SENTENCE),
         next: "It waits for your answer before going on.",
         you: "Answer in chat or open the quest to try again.",
         needs: true,
@@ -902,7 +1029,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     return {
-      now: stuckNow[inferStuckCause(q)],
+      now: stuckText,
       next: "It stays halted until you try again or stop it.",
       you: "Open the quest to see what failed, then press Try again.",
       needs: true,
@@ -912,7 +1039,9 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   },
 
   paused: q => ({
-    now: q.before ? pausedBeforeNow[q.before] : "This quest is paused.",
+    now: q.before
+      ? (q.small ? (pausedBeforeSmall[q.before] ?? pausedBeforeNow[q.before]) : pausedBeforeNow[q.before])
+      : "This quest is paused.",
     next: "When you resume, it continues from where it paused.",
     you: "Press Resume when you want it to continue.",
     needs: false,
@@ -934,6 +1063,7 @@ function ownerWaitYou(q: Quest): string {
 }
 
 function ownerWaitNext(q: Quest, opts: SayOpts): string {
+  if (q.small && (q.state === "posted" || q.state === "planning" || q.state === "working")) return SMALL_NEXT
   if (q.state === "posted") return "Next, a Leader will plan the work."
   if (q.state === "planning") return "Then the plan is reviewed or building begins."
   if (q.state === "working") return "Then the Angel tries the whole."
@@ -943,6 +1073,7 @@ function ownerWaitNext(q: Quest, opts: SayOpts): string {
 }
 
 function ownerWaitNow(q: Quest): string {
+  if (q.small && (q.state === "posted" || q.state === "planning")) return smallPostedWait.owner
   if (q.state === "posted") return waitByCause.owner.posted
   if (q.state === "planning") return waitByCause.owner.planning
   if (q.state === "working") return waitByCause.owner.working
@@ -963,7 +1094,7 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   // A member reads the same as the owner, but what only others may do waits for the owner.
   const s = sayAll(q, tasks, opts)
   if (s.group === "you" && !needsYou(q, opts.now)) {
-    const g = guestHandlers[q.state](opts)
+    const g = guestHandlers[q.state](q, opts)
     if (q.state === "asking" || q.state === "push?" || q.state === "stuck") return { ...g, group: "wait" }
     if (shownQuestions(q, opts.now).length > 0) {
       return { now: "An agent asks a question.", next: "Work continues once the owner answers.", you: "The owner answers this question.", needs: false, group: "wait" }
@@ -1024,7 +1155,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
         group: "you",
       }
     }
-    return q.state === "delivered" && q.report ? { ...guestHandlers.delivered(opts), now: ANSWER } : guestHandlers[q.state](opts)
+    return q.state === "delivered" && q.report ? { ...guestHandlers.delivered(q, opts), now: ANSWER } : guestHandlers[q.state](q, opts)
   }
 
   const active = q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused"
@@ -1412,7 +1543,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "questions" | "help" | "may" | "undo">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "questions" | "help" | "may" | "undo" | "small">,
   opts?: { guest?: boolean; now?: number },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1428,6 +1559,8 @@ export function badge(
     if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
   if (q.state === "stopped" && q.undo) return "Taken back"
+  if (q.small && q.state === "planning") return "Building"
+  if (q.small && q.state === "asking") return "Ready"
   return stateBadges[q.state]
 }
 
@@ -1498,8 +1631,9 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
     case "posted":
     case "planning":
     case "asking":
-      return make(0, "now")
+      return make(q.small ? 1 : 0, "now")
     case "working": {
+      if (q.small) return make(1, "now")
       const running = qTasks.filter(t => t.state === "running")
       const onlyChecks = running.length > 0 && running.every(t => t.check && !t.check.ended)
       return make(onlyChecks ? 2 : 1, "now")
@@ -1522,11 +1656,12 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
         for (let i = events.length - 1; i >= 0; i--) {
           const w = events[i]!.what
           if (w === "judge" || w === "back" || w === "passed") return true
-          if (w === "begun" || w === "check") return false
+          if (w === "begun" || w === "check" || w === "large") return false
         }
         return false
       })()
       if (cause === "rounds" || hasJudgeLater || q.judge || q.evidence?.length || q.found?.length) return make(3, "stuck")
+      if (q.small) return make(1, "stuck")
       if (cause === "plans" || (!qTasks.length && !q.plan)) return make(0, "stuck")
       const stuckInCheck = qTasks.some(t => t.check && !t.check.ended)
       if (stuckInCheck) return make(2, "stuck")
@@ -1624,12 +1759,15 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
   }
 
   const looks = lookOnly(qTasks)
-  return STEP_IDS.filter(step => !looks || step === "plan" || step === "build").map(step => {
-    const state = step === "build" && looks && q.state === "delivered" ? "done" : states[step]
+  const ids: readonly StepId[] = q.small
+    ? ["build", "judge", "live"]
+    : STEP_IDS.filter(step => !looks || step === "plan" || step === "build")
+  return ids.map(step => {
+    const state = step === "build" && !q.small && looks && q.state === "delivered" ? "done" : states[step]
     const ms = state === "later" ? undefined : msByStep[step]
     return {
       step,
-      label: looks && step === "build" ? "Look" : STEP_LABELS[step],
+      label: !q.small && looks && step === "build" ? "Look" : STEP_LABELS[step],
       state,
       ...(ms !== undefined && { ms }),
     }
@@ -1761,7 +1899,7 @@ export function eta(
   usualMap?: Usual,
   opts: EtaOpts = {},
 ): QuestEta | undefined {
-  if (opts.guest || opts.archived) return undefined
+  if (q.small || opts.guest || opts.archived) return undefined
   if (q.state === "delivered" || q.state === "stopped" || q.state === "stuck" || q.state === "paused") {
     return undefined
   }
@@ -1928,7 +2066,7 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
   if (pendingAfter.length === 1) return `Waits for task ${pendingAfter[0]} to finish.`
   if (pendingAfter.length > 1) return clip(`Waits for tasks ${joinList(pendingAfter.map(String))} to finish.`, MAX_SENTENCE)
 
-  if (q.state === "asking") return "Waits for you to approve the plan."
+  if (q.state === "asking") return q.small ? "Waits for you to approve." : "Waits for you to approve the plan."
   if (q.state === "paused") return "Paused with the quest."
   if (q.wants) return "Waits for you to choose a model."
   if (!q.anyway && q.behind?.length) return "Waits for another quest to finish first."

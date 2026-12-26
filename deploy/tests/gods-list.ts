@@ -660,7 +660,7 @@ try {
     // Alt+1 opens Lantern (currently showing 1)
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "1", code: "Digit1", modifiers: 1, windowsVirtualKeyCode: 49 })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "1", code: "Digit1", modifiers: 0, windowsVirtualKeyCode: 49 })
-    await waitFor(`location.hash === "#w/lantern"`, "Alt+1 opened Lantern")
+    await waitFor(`location.pathname === "/lantern"`, "Alt+1 opened Lantern")
 
     // Make Cinder Notes urgent (its newest message is 11m ago vs Lantern's 25m ago -> rises to #1!)
     await apiQuest("q-cinder-ask", "resume")
@@ -673,7 +673,7 @@ try {
     // Alt+1 now opens Cinder Notes!
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "1", code: "Digit1", modifiers: 1, windowsVirtualKeyCode: 49 })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "1", code: "Digit1", modifiers: 0, windowsVirtualKeyCode: 49 })
-    await waitFor(`location.hash === "#w/cinder"`, "Alt+1 opened Cinder Notes after reorder")
+    await waitFor(`location.pathname === "/cinder-notes"`, "Alt+1 opened Cinder Notes after reorder")
   }
 
   // --- Test 3D: Desktop steady under mouse hover, pointer down, keyboard focus, and Alt held ---
@@ -729,14 +729,14 @@ try {
     await apiQuest("q-quill-push", "pause")
     await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Bramble,Quill Accounting"`, "Quill back to #4 before Alt test")
     await evalPage(`location.hash = "#w/bramble"`)
-    await waitFor(`location.hash === "#w/bramble"`, "on Bramble before Alt hold")
+    await waitFor(`location.pathname === "/bramble"`, "on Bramble before Alt hold")
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Alt", code: "AltLeft", modifiers: 1, windowsVirtualKeyCode: 18 })
     await apiQuest("q-quill-push", "resume")
     await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row')].find(b => b.querySelector(".mn-row-name")?.textContent === "Quill Accounting")?.querySelector(".mn-row-line")?.hasAttribute("data-ask")`, "Quill gold while Alt held")
     eq((await readRail()).gods.map(x => x.name).join(","), "Cinder Notes,Lantern,Bramble,Quill Accounting", "order must NOT move while Alt is held")
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "1", code: "Digit1", modifiers: 1, windowsVirtualKeyCode: 49 })
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "1", code: "Digit1", modifiers: 1, windowsVirtualKeyCode: 49 })
-    await waitFor(`location.hash === "#w/cinder"`, "Alt+1 while Alt held opened Cinder Notes")
+    await waitFor(`location.pathname === "/cinder-notes"`, "Alt+1 while Alt held opened Cinder Notes")
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Alt", code: "AltLeft", modifiers: 0, windowsVirtualKeyCode: 18 })
     await waitFor(`[...document.querySelectorAll('.mn-list[data-list="gods"] .mn-row-name')].map(e => e.textContent).join(",") === "Cinder Notes,Lantern,Quill Accounting,Bramble"`, "Quill rose after Alt released")
   }

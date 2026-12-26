@@ -2,13 +2,14 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type ServerCatalog } from "../model-list.ts"
-import { historyLine, MIN_TASKS, modelHistory, type ModelStats } from "../model-history.ts"
+import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Settings, Tier } from "../types.ts"
 import { holds, order, useAllTasks, useLive } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
 import { findModels, HOME, listFor, markOf, railOf, startRail } from "./model-rail.ts"
 import "./models.css"
+import { TeachLink } from "./teach/link.tsx"
 import { clock, Icon, short } from "./ui.tsx"
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
@@ -450,6 +451,7 @@ export type ModelPickProps = {
   className?: string
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
+  report?: ModelReport
   now?: number
   /** Optional open state override for static rendering tests. */
   defaultOpen?: boolean
@@ -468,7 +470,7 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
   const rect = btn.getBoundingClientRect()
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const width = Math.min(560, vw - 16)
+  const width = Math.min(600, vw - 16)
   const left = Math.max(8, Math.min(rect.left, vw - width - 8))
   const below = vh - rect.bottom - 14
   const above = rect.top - 14
@@ -522,6 +524,7 @@ export function ModelPick({
   className,
   catalog,
   history: historyOverride,
+  report,
   now,
   defaultOpen,
 }: ModelPickProps) {
@@ -560,6 +563,8 @@ export function ModelPick({
   const panelRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const manualRef = useRef<HTMLInputElement>(null)
+  const manualBoxRef = useRef<HTMLDivElement>(null)
+  const manualFrameRef = useRef(0)
   const railRef = useRef<HTMLDivElement>(null)
   const railBarRef = useRef<HTMLSpanElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -584,9 +589,12 @@ export function ModelPick({
   const currentLimitText = limitNotice(currentLimit, now)
 
   // Only an open list shows it, and reading all quests for each closed field makes a page with ten of them slow.
+  const recent = useMemo(() => historyOverride ? undefined : report ??
+    (open && project ? recentModelHistory(live.quest, allTasks, project) : undefined),
+    [historyOverride, report, open, live.quest, allTasks, project])
   const stats = useMemo(
-    () => historyOverride ?? (open ? modelHistory(live.quest, allTasks, project) : {}),
-    [historyOverride, open, live.quest, allTasks, project],
+    () => historyOverride ?? (open && !recent ? modelHistory(live.quest, allTasks, project) : {}),
+    [historyOverride, recent, open, live.quest, allTasks, project],
   )
 
   const trimmedQuery = query.trim()
@@ -944,6 +952,33 @@ export function ModelPick({
     return () => window.removeEventListener("keydown", onAltDigit, true)
   }, [open])
 
+  // Above the phone keyboard the list is low. Only the list scrolls: scrollIntoView can move the page behind on an iPhone.
+  const showManual = useCallback(() => {
+    const body = bodyRef.current
+    const box = manualBoxRef.current
+    const field = manualRef.current
+    if (!body || !box || !field) return
+    const view = body.getBoundingClientRect()
+    const block = box.getBoundingClientRect()
+    body.scrollTop += block.height > body.clientHeight
+      ? field.getBoundingClientRect().top - view.top
+      : block.top + block.height / 2 - (view.top + view.height / 2)
+  }, [])
+
+  const showManualSoon = useCallback(() => {
+    cancelAnimationFrame(manualFrameRef.current)
+    manualFrameRef.current = requestAnimationFrame(showManual)
+  }, [showManual])
+
+  useEffect(() => () => cancelAnimationFrame(manualFrameRef.current), [])
+
+  // The keyboard may open after the field got focus, and an error makes the block higher.
+  useEffect(() => {
+    if (!open || !phone || document.activeElement !== manualRef.current) return
+    showManualSoon()
+    return () => cancelAnimationFrame(manualFrameRef.current)
+  }, [open, phone, vv?.height, manualErr, showManualSoon])
+
   const submitManual = () => {
     const trimmed = manualText.trim()
     if (!trimmed) return
@@ -1215,7 +1250,7 @@ export function ModelPick({
                       pickModelRow(m)
                     }}
                   >
-                    {showMaker && <span className="mp-mark" aria-hidden="true">{markOf(m.maker)}</span>}
+                    {showMaker && <span className="mp-mark" aria-hidden="true" title={m.maker}>{markOf(m.maker)}</span>}
                     <div className="mp-row-main">
                       <div className="mp-row-head">
                         <b className="mp-name">{m.name}</b>
@@ -1250,12 +1285,15 @@ export function ModelPick({
                     </div>
                   </div>
                   {histOpen && <div className="mp-hist-box" role="region" aria-label={`Details for ${m.name}`}>
+                    {gf && <p className="mp-hist-good">{gf}</p>}
+                    {recent ? <RecentDetails report={recent} model={m.key} /> : <>
                     {hl && <p className="mp-hist-line">{hl}</p>}
                     {st && st.enough ? <dl className="mp-hist-grid">
                       <div><dt>Tasks</dt><dd>{st.tasks}</dd></div>
                       <div><dt>Passed at the first try</dt><dd>{st.firstTry} of {st.tasks}</dd></div>
                       <div><dt>Typical time</dt><dd>{formatDuration(st.medianMinutes)}</dd></div>
                     </dl> : <p className="dim">Not enough tasks yet.{st && st.tasks > 0 ? ` (${st.tasks} of ${MIN_TASKS} finished tasks so far.)` : ""}</p>}
+                    </>}
                     {can && srvText && <p className="mp-srv">{srvText}</p>}
                   </div>}
                 </div>
@@ -1279,7 +1317,7 @@ export function ModelPick({
           >
             Another one
           </button>
-          {manualOpen && <div className="mp-manual">
+          {manualOpen && <div ref={manualBoxRef} className="mp-manual">
             <div className="joined">
               <input
                 ref={manualRef}
@@ -1293,9 +1331,11 @@ export function ModelPick({
                 aria-label="Type a model as provider/model:level"
                 value={manualText}
                 onChange={e => { setManualText(e.target.value); if (manualErr) setManualErr("") }}
+                onFocus={showManualSoon}
                 onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
               />
-              <button type="button" onClick={submitManual} disabled={!manualText.trim()}>Use</button>
+              {/* A tap must not take focus from the field: the layout would shift before the click. */}
+              <button type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</button>
             </div>
             {manualErr && <p className="why" role="alert">{manualErr}</p>}
           </div>}
@@ -1328,6 +1368,7 @@ export function ModelPick({
     </div>
 
     <footer className="mp-foot">
+      <TeachLink project={project} />
       <small className="mp-read-at">
         {cat.refreshing ? "Reading the list…" : cat.at > 0 ? `Last read ${short(cat.at)}` : "Not read yet"}
       </small>
@@ -1373,5 +1414,21 @@ export function ModelPick({
       <Icon name="down" size={small ? 14 : 15} />
     </button>
     {overlay && (typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay)}
+  </>
+}
+
+function RecentDetails({ report, model }: { report: ModelReport; model: string }) {
+  const row = report.rows.find(r => r.model === model)
+  return <>
+    <p className="dim">{report.questCount} recent delivered quests (up to 50)</p>
+    {row && row.started >= MIN_TASKS
+      ? <p className="mp-hist-line">In this workspace {row.firstTry} of {row.started} tasks passed at the first try when this model started them.</p>
+      : <p className="dim">Not enough tasks yet. ({row?.started ?? 0} of {MIN_TASKS} starts.)</p>}
+    {row && <dl className="mp-hist-grid mp-recent">
+      <div><dt>Tasks started</dt><dd>{row.started}</dd></div>
+      <div><dt>Passed at the first try</dt><dd>{row.firstTry} of {row.started}</dd></div>
+      <div><dt>Average per timed attempt</dt><dd>{row.timedAttempts
+        ? formatDuration(row.measuredMs / row.timedAttempts / 60_000) : "Unavailable"}</dd></div>
+    </dl>}
   </>
 }

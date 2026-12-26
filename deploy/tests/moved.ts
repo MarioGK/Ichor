@@ -35,7 +35,7 @@ const tell = (c: string) => { writeFileSync(`${releases}/moved.part`, c); rename
 
 const followed = (async () => {
 const first = commit()
-const follower = Bun.spawn([process.execPath, `${here}/follow.ts`], { stdout: process.env.LOUD ? "inherit" : "ignore", stderr: "inherit", env: { PATH: `${root}/bin:${dirname(process.execPath)}:${process.env.PATH}`, HOME: root, ICHOR_REPO: repo, ICHOR_RELEASES: releases, ICHOR_PORT: `${port}`, ICHOR_SELDOM_MS: "6000" } })
+const follower = Bun.spawn([process.execPath, `${here}/follow.ts`], { stdout: process.env.LOUD ? "inherit" : "ignore", stderr: "inherit", env: { PATH: `${root}/bin:${dirname(process.execPath)}:${process.env.PATH}`, HOME: root, ICHOR_REPO: repo, ICHOR_RELEASES: releases, ICHOR_PORT: `${port}`, ICHOR_SELDOM_MS: "6000", ICHOR_FOLLOW_GAP_MS: "0" } })
 try {
   await live(first)
   // Nothing was ever told: it looks as before.

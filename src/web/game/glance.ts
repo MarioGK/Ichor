@@ -4,6 +4,7 @@
  * No React, no fetch, no side effects. Memoized by document references so unchanged inputs
  * return the exact same object references.
  */
+import { overAt } from "../../clock.ts"
 import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample } from "../../eta.ts"
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
@@ -480,7 +481,7 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
     if (!openWait.open) {
       if (e.what === "waits") {
         openWait = { open: true, at: e.at, ...(isWaitCause(e.cause) && { cause: e.cause }) }
-      } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") {
+      } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") {
         break
       }
     }
@@ -752,6 +753,12 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
         stuck = true; leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = false; waitCause = null
         pushingOpen = false
         break
+      case "large":
+        closeAllRuns(e.at)
+        asking = false; pushWait = false; stuck = false
+        leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = true; waitCause = null
+        pushingOpen = false; nextJudgeIsShort = false
+        break
       case "delivered":
       case "stopped":
         closeAllRuns(e.at)
@@ -941,10 +948,7 @@ export const passedFirstTry = (q: Pick<Quest, "round" | "events">) =>
 
 // --- Quest text builders (plain human words, <= 90 chars per line) ---
 
-const isJoinTask = (t: Task, q: Quest): boolean => {
-  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
-  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
-  if (t.state === "done") return false
+function lastBackIsMerge(q: Quest): boolean {
   const evs = q.events ?? []
   for (let i = evs.length - 1; i >= 0; i--) {
     const e = evs[i]!
@@ -952,6 +956,13 @@ const isJoinTask = (t: Task, q: Quest): boolean => {
     if (e.what === "planned" || e.what === "posted") break
   }
   return false
+}
+
+const isJoinTask = (t: Task, q: Quest): boolean => {
+  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
+  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
+  if (t.state === "done") return false
+  return lastBackIsMerge(q)
 }
 
 function cleanGoalText(goal?: string): string {
@@ -1139,10 +1150,12 @@ function buildWhy(
       }
       return "Waits a moment, then goes on by itself."
     }
+    const stuckCause = inferStuckCause(q)
+    const fallbackStuck = q.small && stuckCause === "plans" ? STUCK_WHY.error : STUCK_WHY[stuckCause]
     if (!q.may && q.help?.state === "asked" && q.help.question) {
-      return questionLine(q.help.question) || STUCK_WHY[inferStuckCause(q)]
+      return questionLine(q.help.question) || fallbackStuck
     }
-    return STUCK_WHY[inferStuckCause(q)]
+    return fallbackStuck
   }
 
   if (CASE_STATES.has(q.state) && q.help?.case) {
@@ -1192,6 +1205,10 @@ function buildWhy(
   if (q.state === "push?") {
     const age = fmtWaitAge(an.stateSince, now)
     return age ? `Passed ${age} ago; goes live when you approve.` : undefined
+  }
+
+  if (!q.small && q.large && q.state === "planning") {
+    return "This was not small after all, so a Leader is planning it."
   }
 
   // Explain long times from real rounds, joins, replans, retries, or lost runs.
@@ -1400,14 +1417,18 @@ function buildDoing(
     }
 
     if (!out.length && q.state === "working" && !an.openWait.open && !(!q.anyway && q.behind?.length)) {
-      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined) {
+      const allDone = qTasks.length > 0 && qTasks.every(t => t.state === "done")
+      if (
+        (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined)
+        || (allDone && lastBackIsMerge(q))
+      ) {
         out.push({
           key: `join-${q.id}`,
           who: leader ? leaderName : "Ichor",
           ...(leader && { sigil: leader.avatar }),
           kind: leader ? "leader" : "ichor",
           does: `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`,
-          since: an.lastEvent.at,
+          since: an.lastEvent?.at ?? q.at,
         })
       } else if (qTasks.some(t => t.role === "repair" && t.state === "waiting" && isJoinTask(t, q))) {
         out.push({
@@ -1417,7 +1438,7 @@ function buildDoing(
           does: "Preparing to join it with what went live meanwhile",
           since: an.lastEvent?.at ?? q.at,
         })
-      } else if (qTasks.length > 0 && qTasks.every(t => t.state === "done")) {
+      } else if (allDone) {
         out.push({
           key: `prep-judge-${q.id}`,
           who: "Ichor",
@@ -1446,7 +1467,11 @@ function buildDoing(
           key: `judge-${q.judge.thread || q.id}`,
           who: "Angel",
           kind: "judge",
-          does: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
+          does: q.small
+            ? "The Angel is looking at this small change"
+            : q.round > 1
+              ? `The Angel tries everything, round ${q.round}`
+              : "The Angel tries everything",
           since: q.judge.started,
           ...meta(q.judge),
         })
@@ -1520,6 +1545,13 @@ function buildLeft(
   const eff: QuestState = q.state === "paused" ? (q.before ?? "working") : q.state
 
   if (eff === "posted" || eff === "planning") {
+    if (q.small) {
+      return [
+        { key: "step-build", text: "Make this small change", state: "now" },
+        { key: "step-judge", text: "The Angel looks at it once", state: "next" },
+        { key: "step-live", text: liveLabel, state: "next" },
+      ]
+    }
     return [
       { key: "step-plan", text: "Write the plan", state: eff === "planning" ? "now" : "next" },
       { key: "step-build", text: "Build the planned parts", state: "next" },
@@ -1545,7 +1577,11 @@ function buildLeft(
     } else {
       out.push({
         key: "step-judge",
-        text: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
+        text: q.small
+          ? "The Angel looks at this small change"
+          : q.round > 1
+            ? `The Angel tries everything, round ${q.round}`
+            : "The Angel tries everything",
         state: "now",
       })
     }
@@ -1554,7 +1590,7 @@ function buildLeft(
   }
 
   const tail: Line[] = [
-    { key: "step-judge", text: "The Angel tries everything", state: "next" },
+    { key: "step-judge", text: q.small ? "The Angel looks at it once" : "The Angel tries everything", state: "next" },
     { key: "step-live", text: liveLabel, state: "next" },
   ]
   const head: Line[] = []
@@ -1771,6 +1807,16 @@ function allYou(
   }
 
   if (q.state === "asking") {
+    if (q.small) {
+      return {
+        text: "This small change is ready. Start building.",
+        moves: [
+          { id: "go", say: "Start", tip: "Approve and begin building.", main: true },
+          { id: "change", say: "Change", tip: "Ask to revise this change." },
+          { id: "stop", say: "Stop", tip: "Cancel this quest without building it.", asksFirst: true },
+        ],
+      }
+    }
     return {
       text: "The plan is ready. Read it and start building.",
       moves: [
@@ -1928,8 +1974,8 @@ function buildQuestStats(
     name: "Parts",
     value: `${doneCount}/${qTasks.length}`,
     tip: qTasks.length
-      ? `${doneCount} of ${qTasks.length} planned parts are finished.`
-      : "No parts planned yet.",
+      ? `${doneCount} of ${qTasks.length} ${q.small ? "parts" : "planned parts"} are finished.`
+      : q.small ? "No builder work yet." : "No parts planned yet.",
     ...(qTasks.length > 0 && doneCount === qTasks.length && { tone: "done" }),
   })
 
@@ -2373,7 +2419,7 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const model = getCachedEtaModel(pQuests, ctx.tasks, project.id, tasksByQuest, now)
   const slots = countSlots(servers)
 
-  pQuests.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  pQuests.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   const you: QuestGlance[] = []
   const running: QuestGlance[] = []
@@ -2527,7 +2573,7 @@ export function leaderGlance(leader: Leader, ctx: LeaderGlanceCtx): LeaderGlance
       else if (!active) active = q
     }
   }
-  finished.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  finished.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   let tone: Tone
   let state: string

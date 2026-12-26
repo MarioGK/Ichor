@@ -49,6 +49,7 @@ function makeServersFixture(servers: Server[], now = NOW): State {
     room: [],
     quest: [],
     task: [],
+    schedule: [],
     leader: [],
     tavern: [],
     user: [owner],
@@ -57,6 +58,7 @@ function makeServersFixture(servers: Server[], now = NOW): State {
     server: servers,
     routine: [],
     habit: [],
+    todo: [],
     settings: [{ id: "main", rent: { ...rentDefaults }, home: "git@example.invalid:owner/ichor-home.git" }],
   }
 }

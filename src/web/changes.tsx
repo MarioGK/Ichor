@@ -24,6 +24,19 @@ import type {
   ChangesSummary,
   ChangesViews,
 } from "../changes.ts"
+import { formatChangeWhere } from "../cite.ts"
+import {
+  CiteGoneBanner,
+  clearLineCiteSelection,
+  GONE_OR_CHANGED_LINE,
+  passageStillInText,
+  registerCiteHandler,
+  setLineCiteSelection,
+  type CiteOpenRequest,
+  type CiteTarget,
+  type DraftCiteChange,
+  type RectBox,
+} from "./cite.tsx"
 import { ChangeCount, DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
 import { Icon, type IconName } from "./icons.tsx"
 
@@ -56,6 +69,9 @@ export type ChangesInitial = {
 
 export type ChangesViewProps = {
   questId: string
+  projectId?: string
+  questN?: number
+  citeDisabled?: boolean
   view: string
   path?: string
   line?: number
@@ -239,6 +255,109 @@ function patchContainsLine(patch: string, line: number, side: "additions" | "del
     }
   }
   return false
+}
+
+/** Extracts patch lines for a line range on one side: single line returns its words, multi-line returns raw +/-/space patch lines without line numbers. */
+export function extractPatchLines(
+  patch: string,
+  start: number,
+  end: number,
+  side: "additions" | "deletions",
+): { text: string; rawLines: string[] } {
+  const lo = Math.min(start, end)
+  const hi = Math.max(start, end)
+  const rawLines: string[] = []
+  let oldN = 0
+  let newN = 0
+  let inHunk = false
+
+  for (const raw of patch.split("\n")) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw)
+    if (m) {
+      oldN = Number(m[1])
+      newN = Number(m[3])
+      inHunk = true
+      continue
+    }
+    if (!inHunk || !raw) continue
+    const ch = raw[0]
+    if (ch === " ") {
+      if ((side === "additions" && newN >= lo && newN <= hi) || (side === "deletions" && oldN >= lo && oldN <= hi)) {
+        rawLines.push(raw)
+      }
+      oldN++
+      newN++
+    } else if (ch === "+") {
+      if (side === "additions" && newN >= lo && newN <= hi) rawLines.push(raw)
+      newN++
+    } else if (ch === "-") {
+      if (side === "deletions" && oldN >= lo && oldN <= hi) rawLines.push(raw)
+      oldN++
+    }
+  }
+
+  if (!rawLines.length) return { text: "", rawLines }
+  const text = lo === hi ? rawLines[0]!.slice(1).trim() : rawLines.join("\n")
+  return { text, rawLines }
+}
+
+function toRectBox(r: DOMRect): RectBox {
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+}
+
+function findPartShadowRoot(partEl: HTMLElement): ShadowRoot | null {
+  if (partEl.shadowRoot) return partEl.shadowRoot
+  const nodes = partEl.querySelectorAll("*")
+  for (let i = 0; i < nodes.length; i++) {
+    const sr = nodes[i]!.shadowRoot
+    if (sr) return sr
+  }
+  return null
+}
+
+function measureDiffLinesRect(
+  partEl: HTMLElement | null | undefined,
+  start: number,
+  end: number,
+  side: "additions" | "deletions",
+): { rect: RectBox; endRect: RectBox; clientRects: RectBox[] } | undefined {
+  if (!partEl) return undefined
+  const sr = findPartShadowRoot(partEl)
+  const lo = Math.min(start, end)
+  const hi = Math.max(start, end)
+  const boxes: RectBox[] = []
+  if (sr) {
+    const colSel = side === "deletions" ? "[data-deletions]" : "[data-additions]"
+    const col = sr.querySelector(colSel) ?? sr
+    const rows = col.querySelectorAll<HTMLElement>("[data-line]")
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!
+      const n = Number(row.getAttribute("data-line"))
+      if (!Number.isInteger(n) || n < lo || n > hi) continue
+      const lt = row.getAttribute("data-line-type")
+      if (side === "deletions" && lt === "change-addition") continue
+      if (side === "additions" && lt === "change-deletion") continue
+      const r = toRectBox(row.getBoundingClientRect())
+      if (r.width > 0 && r.height > 0) boxes.push(r)
+    }
+  }
+  if (!boxes.length) {
+    const fallback = toRectBox(partEl.getBoundingClientRect())
+    if (fallback.width <= 0 && fallback.height <= 0) return undefined
+    return { rect: fallback, endRect: fallback, clientRects: [fallback] }
+  }
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const b of boxes) {
+    if (b.left < left) left = b.left
+    if (b.top < top) top = b.top
+    if (b.right > right) right = b.right
+    if (b.bottom > bottom) bottom = b.bottom
+  }
+  const rect: RectBox = { left, top, right, bottom, width: right - left, height: bottom - top }
+  return { rect, endRect: boxes[boxes.length - 1]!, clientRects: boxes }
 }
 
 export function searchLoadedPatches(
@@ -606,6 +725,9 @@ function buildInitialStates(initial?: ChangesInitial): Map<string, FilePatchStat
 
 export function ChangesView({
   questId,
+  projectId,
+  questN,
+  citeDisabled,
   view,
   path,
   line,
@@ -648,6 +770,17 @@ export function ChangesView({
   const [summary, setSummary] = useState<ChangesSummary | null>(() => initial?.summary ?? null)
   const [loadingSummary, setLoadingSummary] = useState<boolean>(() => !initial?.summary && !initial?.error)
   const [summaryError, setSummaryError] = useState<string | null>(() => initial?.error ?? null)
+
+  type LineMark = { path: string; partIndex: number; start: number; end: number; side: "additions" | "deletions" }
+  const [linePick, setLinePick] = useState<LineMark | null>(null)
+  const linePickRef = useRef<LineMark | null>(null)
+  linePickRef.current = linePick
+  const [citedMark, setCitedMark] = useState<LineMark | null>(null)
+  const [citeScrollSeq, setCiteScrollSeq] = useState(0)
+  const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
+  const [pendingCiteJump, setPendingCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
+  const partElMapRef = useRef(new Map<string, HTMLDivElement>())
+  const canCiteChanges = Boolean(projectId) && !citeDisabled
   const [openEndedNote, setOpenEndedNote] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -752,6 +885,9 @@ export function ChangesView({
     setRequestedLarge(path ? new Set([path]) : new Set())
     setFileStates(new Map())
     setHitIndex(-1)
+    setLinePick(null)
+    setCitedMark(null)
+    clearLineCiteSelection({ notify: false })
 
     loader.summary(questId, view, ac.signal)
       .then(data => {
@@ -1320,6 +1456,257 @@ export function ChangesView({
     copyTimerRef.current = setTimeout(() => setCopiedPath(null), 1500)
   }, [])
 
+  // Clear published line-number selection on unmount.
+  useEffect(() => () => { clearLineCiteSelection({ notify: false }) }, [])
+
+  // Line-number selection handler (mouse click/drag/Shift-click, phone tap + 2nd tap range, keyboard Enter/Shift+Arrow).
+  const handleLineSelectionEnd = useCallback((
+    file: ChangeFile,
+    partIndex: number,
+    patch: string,
+    range: SelectedLineRange | null,
+  ) => {
+    const curSummary = summaryRef.current
+    if (!projectId || citeDisabled || !curSummary) return
+    if (!range) {
+      setLinePick(null)
+      clearLineCiteSelection({ notify: false })
+      return
+    }
+    let side: "additions" | "deletions" = range.side === "deletions" ? "deletions" : "additions"
+    let rStart = Math.min(range.start, range.end)
+    let rEnd = Math.max(range.start, range.end)
+    const prev = linePickRef.current
+    if (
+      rStart === rEnd &&
+      prev &&
+      prev.path === file.path &&
+      prev.partIndex === partIndex &&
+      prev.start === prev.end &&
+      prev.side === side
+    ) {
+      if (prev.start === rStart) {
+        setLinePick(null)
+        clearLineCiteSelection({ notify: false })
+        return
+      }
+      const clicked = rStart
+      rStart = Math.min(prev.start, clicked)
+      rEnd = Math.max(prev.start, clicked)
+    }
+
+    let extracted = extractPatchLines(patch, rStart, rEnd, side)
+    if (!extracted.text) {
+      const altSide: "additions" | "deletions" = side === "deletions" ? "additions" : "deletions"
+      const alt = extractPatchLines(patch, rStart, rEnd, altSide)
+      if (alt.text) {
+        side = altSide
+        extracted = alt
+      }
+    }
+    if (!extracted.text) return
+
+    const nextPick: LineMark = { path: file.path, partIndex, start: rStart, end: rEnd, side }
+    setLinePick(nextPick)
+
+    const change: DraftCiteChange = {
+      view: curSummary.view,
+      path: file.path,
+      line: rStart,
+      ...(rEnd > rStart ? { to: rEnd } : {}),
+      side: side === "deletions" ? "old" : "new",
+    }
+    const where = formatChangeWhere(change, questN !== undefined ? { n: questN } : undefined)
+    const partKey = `${file.path}::${partIndex}`
+    const partEl = partElMapRef.current.get(partKey)
+    if (!partEl) return
+    const measured = measureDiffLinesRect(partEl, rStart, rEnd, side)
+    if (!measured) return
+
+    setLineCiteSelection({
+      source: { quest: questId, project: projectId, from: "quest", change, where },
+      chat: projectId,
+      text: extracted.text,
+      rect: measured.rect,
+      endRect: measured.endRect,
+      clientRects: measured.clientRects,
+      sourceEl: partEl,
+      onClear: () => setLinePick(null),
+      measureRects: () => measureDiffLinesRect(partElMapRef.current.get(partKey), rStart, rEnd, side),
+    })
+  }, [projectId, citeDisabled, questId, questN])
+
+  // Register `openCite` jump-back handler for changed lines of this quest.
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const onPlaceRef = useRef(onPlace)
+  onPlaceRef.current = onPlace
+  useEffect(() => {
+    return registerCiteHandler(req => {
+      const ch = req.cite.change
+      if (req.cite.quest !== questId || !ch) return false
+      setGoneCite(undefined)
+      setLinePick(null)
+      setCitedMark(null)
+      clearLineCiteSelection({ notify: false })
+      setPendingCiteJump({ seq: req.seq, req })
+      if (ch.view && ch.view !== viewRef.current) {
+        onPlaceRef.current(ch.view, ch.path)
+      }
+      return true
+    })
+  }, [questId])
+
+  // Fulfill an active cite jump: open file, load parts up to the line, verify passage, mark & scroll or show gone notice.
+  useEffect(() => {
+    if (!pendingCiteJump) return
+    const { req } = pendingCiteJump
+    const ch = req.cite.change
+    if (!ch || !ch.path || !ch.line) {
+      setGoneCite(req.cite)
+      req.resolve("reached")
+      setPendingCiteJump(undefined)
+      return
+    }
+    const wantedView = ch.view || "quest"
+    if (wantedView !== view && !summaryError) return
+    if (loadingSummary || (!summaryError && (!summary || summary.view !== wantedView))) return
+
+    let cancelled = false
+    ;(async () => {
+      if (summaryError || !summary) {
+        if (!cancelled) {
+          setGoneCite(req.cite)
+          req.resolve("reached")
+          setPendingCiteJump(undefined)
+        }
+        return
+      }
+
+      const targetFile = summary.files.find(f => f.path === ch.path || f.old === ch.path)
+      if (!targetFile || targetFile.kind !== "text") {
+        if (!cancelled) {
+          setGoneCite(req.cite)
+          req.resolve("reached")
+          setPendingCiteJump(undefined)
+        }
+        return
+      }
+
+      if (targetFile.generated && prefs.hideGenerated) {
+        updatePrefs({ hideGenerated: false })
+      }
+      setFoldedMap(prev => (prev[targetFile.path] === false ? prev : { ...prev, [targetFile.path]: false }))
+      if (targetFile.large) {
+        setRequestedLarge(prev => {
+          if (prev.has(targetFile.path)) return prev
+          const next = new Set(prev)
+          next.add(targetFile.path)
+          return next
+        })
+      }
+
+      const wantedSide: "additions" | "deletions" = ch.side === "old" ? "deletions" : "additions"
+      const wantedStart = ch.line!
+      const wantedEnd = ch.to && ch.to >= wantedStart ? ch.to : wantedStart
+
+      // Ensure file parts are loaded until the cited line is present or all parts are fetched.
+      const existing = fileStatesRef.current.get(targetFile.path)
+      let parts: ChangeFilePatch[] =
+        existing && existing.mark === summary.mark && existing.parts.length > 0
+          ? [...existing.parts]
+          : []
+
+      const commitParts = (nextParts: ChangeFilePatch[]) => {
+        const bytes = nextParts.reduce((sum, p) => sum + p.patch.length * 2, 0)
+        setFileStates(prev => {
+          const map = new Map(prev)
+          map.set(targetFile.path, {
+            mark: summary.mark,
+            parts: nextParts,
+            loading: false,
+            loadingMore: false,
+            touchedAt: Date.now(),
+            bytes,
+          })
+          return map
+        })
+      }
+
+      if (parts.length === 0) {
+        try {
+          const firstPart = await loader.file(questId, summary.view, summary.mark, targetFile.path)
+          if (cancelled) return
+          parts = [firstPart]
+          commitParts(parts)
+        } catch {
+          if (cancelled) return
+        }
+      }
+
+      let foundPartIdx = -1
+      let extraLoads = 0
+      while (!cancelled && parts.length > 0) {
+        for (let i = 0; i < parts.length; i++) {
+          if (patchContainsLine(parts[i]!.patch, wantedStart, wantedSide)) {
+            foundPartIdx = i
+            break
+          }
+        }
+        if (foundPartIdx >= 0) break
+        const last = parts[parts.length - 1]
+        if (!last?.next || extraLoads >= 10) break
+        extraLoads++
+        try {
+          const nextPart = await loader.file(questId, summary.view, summary.mark, targetFile.path, last.next)
+          if (cancelled) return
+          parts = [...parts, nextPart]
+          commitParts(parts)
+        } catch {
+          break
+        }
+      }
+
+      if (cancelled) return
+
+      const part = foundPartIdx >= 0 ? parts[foundPartIdx] : undefined
+      let stillMatches = false
+      if (part) {
+        const extracted = extractPatchLines(part.patch, wantedStart, wantedEnd, wantedSide)
+        if (extracted.rawLines.length > 0) {
+          const rawJoined = extracted.rawLines.join("\n")
+          const codeJoined = extracted.rawLines.map(l => l.slice(1)).join("\n")
+          stillMatches = passageStillInText(req.cite.text, rawJoined) || passageStillInText(req.cite.text, codeJoined)
+        }
+      }
+
+      if (stillMatches && foundPartIdx >= 0) {
+        setCitedMark({ path: targetFile.path, partIndex: foundPartIdx, start: wantedStart, end: wantedEnd, side: wantedSide })
+        setCiteScrollSeq(s => s + 1)
+        requestAnimationFrame(() => {
+          const el = fileElMapRef.current.get(targetFile.path)
+          if (el) {
+            const rect = el.getBoundingClientRect()
+            if (rect.bottom < 0 || rect.top > window.innerHeight) {
+              el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+            }
+          }
+        })
+      } else {
+        setGoneCite(req.cite)
+        requestAnimationFrame(() => {
+          const el = rootRef.current
+          if (el) el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        })
+      }
+
+      req.resolve("reached")
+      setPendingCiteJump(undefined)
+    })()
+
+    return () => { cancelled = true }
+  }, [pendingCiteJump, loadingSummary, summary, summaryError, view, questId, loader, prefs.hideGenerated, updatePrefs])
+
   // View picker options
   const openViews = useMemo(
     () => (viewsData?.views ?? []).filter(v => v.id.startsWith("open-")),
@@ -1730,6 +2117,14 @@ export function ChangesView({
       )}
 
       {/* Loading / Error / Empty states */}
+      {goneCite && (
+        <CiteGoneBanner
+          cite={goneCite}
+          message={GONE_OR_CHANGED_LINE}
+          onDismiss={() => setGoneCite(undefined)}
+        />
+      )}
+
       {loadingSummary && !summary && (
         <div className="chg-state-box" role="status">
           <p>Loading changes…</p>
@@ -1943,7 +2338,14 @@ export function ChangesView({
 
                               let marked: SelectedLineRange | number | null | undefined
                               let scrollSeq = 0
-                              if (activeHit && activeHit.path === file.path && activeHit.partIndex === idx) {
+                              let isCiteLit = false
+                              if (linePick && linePick.path === file.path && linePick.partIndex === idx) {
+                                marked = { start: linePick.start, end: linePick.end, side: linePick.side }
+                              } else if (citedMark && citedMark.path === file.path && citedMark.partIndex === idx) {
+                                marked = { start: citedMark.start, end: citedMark.end, side: citedMark.side }
+                                scrollSeq = citeScrollSeq
+                                isCiteLit = true
+                              } else if (activeHit && activeHit.path === file.path && activeHit.partIndex === idx) {
                                 marked = { start: activeHit.line, end: activeHit.line, side: activeHit.side }
                                 scrollSeq = searchScrollSeq
                               } else if (
@@ -1961,8 +2363,28 @@ export function ChangesView({
                                 }
                               }
 
+                              const partKey = `${file.path}::${idx}`
+                              const citeDiffMeta = canCiteChanges
+                                ? JSON.stringify({
+                                    quest: questId,
+                                    project: projectId,
+                                    ...(questN !== undefined ? { questN } : {}),
+                                    view: summary.view,
+                                    path: file.path,
+                                  })
+                                : undefined
+
                               return (
-                                <div key={`${patchState.mark}:${idx}`} className="chg-part">
+                                <div
+                                  key={`${patchState.mark}:${idx}`}
+                                  ref={el => {
+                                    if (el) partElMapRef.current.set(partKey, el)
+                                    else partElMapRef.current.delete(partKey)
+                                  }}
+                                  className="chg-part"
+                                  data-cite-diff={citeDiffMeta}
+                                  data-cite-lit={isCiteLit ? "true" : undefined}
+                                >
                                   <DiffFile
                                     patch={part.patch}
                                     name={file.path}
@@ -1972,6 +2394,8 @@ export function ChangesView({
                                     loadFiles={part.whole ? getWholeLoader(file.path, patchState.mark) : undefined}
                                     markedLine={marked ?? null}
                                     scrollToMarked={scrollSeq}
+                                    enableLineSelection={canCiteChanges}
+                                    onLineSelectionEnd={canCiteChanges ? (range => handleLineSelectionEnd(file, idx, part.patch, range)) : undefined}
                                     scrollContainer={scrollContainer}
                                     className="chg-diff-body"
                                   />

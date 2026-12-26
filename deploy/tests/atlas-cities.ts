@@ -1,6 +1,6 @@
 /**
  * Pure tests for src/web/atlas/cities.ts and deploy/made-up-worlds.ts:
- * - 0, 1, 7, 8 and 20 cities with 3, 32 and 150 quests at 360x414, 390x440, 390x560, 788x720 and 1172x760
+ * - 0, 1, 7, 8 and 20 cities with 3, 32 and 150 quests at phone and desktop viewport and stage sizes
  * - every non-stopped quest is in exactly one place; counts sums match counts(...).forProject()
  * - zero overlaps among city cards and citadel; everything inside visible area above CONTROLS_H when whole
  * - full names preserved in nameLines without clipping or dots; building art strictly inside cards
@@ -145,12 +145,72 @@ function buildWorld(
   return { world, scope }
 }
 
+function checkTargets(layout: WorldLayout, label: string) {
+  if (!layout.whole) return
+  for (const card of [layout.citadel, ...layout.cities]) {
+    const width = card.box.w * layout.fit.z
+    const height = card.box.h * layout.fit.z
+    const id = "id" in card ? card.id : "citadel"
+    need(width >= 44 && height >= 44, `${label} ${id}: screen target ${width}x${height} < 44x44`)
+  }
+}
+
+function checkText(
+  layout: WorldLayout,
+  card: WorldLayout["citadel"] | WorldLayout["cities"][number],
+  place: WorldModel["citadel"] | WorldModel["cities"][number],
+  label: string,
+) {
+  const { body, art, box, border, numbers, font, lineH, iconSize, iconGap, partGap, rowGap } = card
+  need(border === (place.tone === "you" ? 2 : 1), `${label}: incorrect border`)
+  need(iconSize === 12 && lineH >= font && Math.min(iconGap, partGap, rowGap) > 0, `${label}: invalid text metrics`)
+  for (const area of [art, body]) {
+    need(
+      area.w > 0 && area.h > 0 && area.x > border && area.y > border
+      && area.x + area.w < box.w - border && area.y + area.h < box.h - border,
+      `${label}: ${JSON.stringify(area)} lacks padding inside ${JSON.stringify(box)}`,
+    )
+  }
+  need(art.x + art.w < body.x || art.y + art.h < body.y, `${label}: text touches art`)
+  const lines = [...card.nameLines]
+  let height = lines.length * lineH
+  if ("stuck" in place) {
+    const caption = place.stuck > 0 ? `${place.stuck} stuck` : `${place.delivered} delivered`
+    need("captionLines" in card, `${label}: no caption`)
+    need(card.captionLines.join("").replace(/ /g, "") === caption.replace(" ", ""), `${label}: incomplete caption ${card.captionLines.join("|")}`)
+    lines.push(...card.captionLines)
+    height += rowGap + card.captionLines.length * lineH
+  }
+  for (const line of lines) {
+    need(textWidth(line, font) <= body.w, `${label}: "${line}" too wide for ${body.w}px`)
+  }
+  for (const row of numbers) {
+    need(row.length, `${label}: empty number row`)
+    let width = (row.length - 1) * partGap
+    for (const part of row) width += 12 + iconGap + textWidth(part.text, font)
+    need(width <= body.w, `${label}: ${JSON.stringify(row)} needs ${width}px in ${body.w}px`)
+    height += rowGap + lineH
+  }
+  need(height <= body.h, `${label}: text needs ${height}px in ${body.h}px`)
+
+  const tight = layout.size === "tight"
+  const expected: string[] = []
+  if (place.needs) expected.push("needs=" + (tight ? place.needs : place.needs === 1 ? "1 needs you" : `${place.needs} need you`))
+  if (place.running) expected.push("running=" + (tight ? place.running : `${place.running} running`))
+  if (place.waiting) expected.push("waiting=" + (tight ? place.waiting : `${place.waiting} waiting`))
+  if (place.eta) expected.push("eta=" + (tight ? place.eta.replace(/ min$/, "m") : `Next live ${place.eta}`))
+  const actual = numbers.flat().map(part => `${part.kind}=${part.text}`)
+  need(actual.join("|") === expected.join("|"), `${label}: ${actual} != ${expected}`)
+}
+
 function checkLayoutInvariants(
   world: WorldModel,
   layout: WorldLayout,
   stage: { width: number; height: number },
   label: string,
 ): void {
+  checkTargets(layout, label)
+  checkText(layout, layout.citadel, world.citadel, `${label} citadel`)
   need(layout.cities.length === world.cities.length, `${label}: city layout count mismatch`)
   need(layout.roads.length === world.cities.length, `${label}: road count mismatch`)
   need(layout.citadel.box.w >= 44 && layout.citadel.box.h >= 44, `${label}: citadel card smaller than 44x44`)
@@ -171,6 +231,7 @@ function checkLayoutInvariants(
   for (const cl of layout.cities) {
     const city = cityById.get(cl.id)
     need(city, `${label}: layout references unknown city ${cl.id}`)
+    checkText(layout, cl, city, `${label} ${city.name}`)
     need(cl.box.w >= 44 && cl.box.h >= 44, `${label} ${cl.id}: card ${cl.box.w}x${cl.box.h} < 44x44`)
     need(cl.art.x >= 0 && cl.art.y >= 0, `${label} ${cl.id}: art negative origin`)
     need(
@@ -327,17 +388,92 @@ function checkLayoutInvariants(
 }
 
 // ============================================================================
-// 2. Matrix: 0, 1, 7, 8, 20 cities x 3, 32, 150 quests x 5 stage sizes
+// 2. Matrix: 0, 1, 7, 8, 20 cities x 3, 32, 150 quests x viewport and map sizes
 // ============================================================================
 const CITY_COUNTS = [0, 1, 7, 8, 20] as const
 const QUEST_COUNTS = [3, 32, 150] as const
 const STAGES: readonly { width: number; height: number }[] = [
+  { width: 360, height: 640 },
+  { width: 390, height: 664 },
+  { width: 1440, height: 900 },
+  // Map alone after the surrounding navigation, overview and chat.
   { width: 360, height: 414 },
+  { width: 390, height: 438 },
   { width: 390, height: 440 },
   { width: 390, height: 560 },
   { width: 788, height: 720 },
   { width: 1172, height: 760 },
 ]
+
+// Exercise the original public geometry before loading the new measurement
+// helper or inspecting new fields. Even one caption line must fit below
+// centred art together with every number row, before accounting for gaps.
+const busy = buildWorld(madeUpWorld({ cities: 7, quests: 150 })).world
+busy.citadel = { ...busy.citadel, tone: "you", needs: 2, running: 10, waiting: 3, eta: "~45 min", stuck: 2 }
+busy.cities[0]!.name = "Authentication"
+{
+  const crowded = buildWorld(madeUpWorld({ cities: 20, quests: 150 })).world
+  for (const stage of STAGES) {
+    checkTargets(worldLayout(crowded, stage), `20 cities ${stage.width}x${stage.height}`)
+  }
+  for (const stage of STAGES) {
+    const { box, art, numbers, font } = worldLayout(busy, stage).citadel
+    if (Math.abs(2 * art.x + art.w - box.w) > 1) continue
+    const below = box.h - art.y - art.h
+    const required = (1 + numbers.length) * font
+    need(below >= required, `${stage.width}x${stage.height}: citadel caption and rows need >=${required}px below art, have ${below}px`)
+  }
+}
+
+const { textWidth } = await import("../../src/web/atlas/text-width.ts")
+for (const name of ["Ichor", "North Atlantic Observatory and Coastal Research Station"]) {
+  const data = madeUpWorld({ cities: 7, quests: 32 })
+  data.project.name = name
+  const { world } = buildWorld(data)
+  for (const stage of STAGES.slice(0, 3)) {
+    let positions: string | undefined
+    for (const tone of ["calm", "run", "you"] as const) {
+      const label = `${name} ${tone} @ ${stage.width}`
+      const counts = {
+        tone, needs: tone === "you" ? 1 : 0, running: tone === "calm" ? 0 : 2,
+        waiting: tone === "calm" ? 0 : 3, eta: tone === "calm" ? undefined : "~45 min",
+      }
+      Object.assign(world.citadel, counts, { delivered: 8, stuck: tone === "you" ? 1 : 0 })
+      Object.assign(world.cities[0]!, counts)
+      const layout = worldLayout(world, stage)
+      const heading = `${name} Citadel`
+      need(layout.citadel.nameLines?.join("").replace(/ /g, "") === heading.replace(/ /g, ""),
+        `${label}: missing visible heading "${heading}" above the caption`)
+      need(world.citadel.name === heading, `${label}: wrong citadel name`)
+      need(layout.whole, `${label}: must open whole`)
+      checkLayoutInvariants(world, layout, stage, label)
+      const spots = JSON.stringify(layout.cities.map(c => [c.id, c.box.x, c.box.y]))
+      positions ??= spots
+      need(spots === positions, `${label}: cities moved when status changed`)
+    }
+  }
+}
+
+for (const stuck of [2, 0]) {
+  busy.citadel.stuck = stuck
+  for (const stage of STAGES) {
+    const layout = worldLayout(busy, stage)
+    const label = `busy citadel stuck=${stuck} ${stage.width}x${stage.height}`
+    need(layout.whole, `${label}: must open whole`)
+    checkLayoutInvariants(busy, layout, stage, label)
+  }
+}
+
+// A time can fit across the card but be too wide beside the picture.
+{
+  const stage = { width: 360, height: 414 }
+  const { world } = buildWorld(madeUpWorld({ cities: 1, quests: 150 }))
+  world.citadel.eta = "<12h 50m"
+  world.cities[0]!.eta = "<12h 50m"
+  const layout = worldLayout(world, stage)
+  need(layout.whole, "long times must fit on the phone")
+  checkLayoutInvariants(world, layout, stage, "long times")
+}
 
 for (const nCities of CITY_COUNTS) {
   for (const nQuests of QUEST_COUNTS) {
@@ -419,7 +555,7 @@ for (const nCities of CITY_COUNTS) {
       need(anyEta, `cities=${nCities}, quests=${nQuests}: expected at least one honest ETA`)
     }
 
-    // Check layout across all 5 stages.
+    // Check layout across all stages.
     for (const stage of STAGES) {
       const label = `c=${nCities} q=${nQuests} ${stage.width}x${stage.height}`
       const layout = worldLayout(world, stage)

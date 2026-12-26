@@ -17,9 +17,10 @@ import { say } from "../../src/status.ts"
 import type { Message } from "../../src/types.ts"
 import { citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
-import { needsEntries } from "../../src/web/atlas/needs.tsx"
+import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { AtlasSheetView, type SheetData, type WishStatusKind } from "../../src/web/atlas/sheet.tsx"
-import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
+import { textWidth } from "../../src/web/atlas/text-width.ts"
+import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -38,6 +39,41 @@ const hasText = (html: string, text: string) => html.includes(text) || html.incl
 
 const noop = () => {}
 const noopTell = () => true
+
+// Whole-string advances read from DejaVu Sans Bold's Unicode cmap and hmtx
+// independently of the layout tables, in font units at 2048 units per em.
+{
+  const references: [string, number][] = [
+    ["Authentication", 17150],
+    ["Payments", 11397],
+    ["São Paulo", 11427],
+    ["Sa\u0303o Paulo", 11427],
+    ["Łódź", 5380],
+    ["WWWmmm", 13179],
+    ["A/B: 5%", 8903],
+    ["150", 4275],
+    ["1 stuck", 8370],
+    ["12 delivered", 14411],
+    ["10 running", 12573],
+    ["1 needs you", 13972],
+    ["3 waiting", 10719],
+    ["Next live ~45 min", 20530],
+  ]
+  for (const digit of "0123456789") references.push([digit, 1425])
+  for (const font of [12, 13.5, 16]) {
+    for (const [label, units] of references) {
+      const expected = units * font / 2048
+      const actual = textWidth(label, font)
+      need(actual === expected, `${label} at ${font}px measured ${actual}px, expected ${expected}px`)
+    }
+    const unknown = textWidth("\u{20000}", font)
+    need(unknown >= font && unknown < 2 * font, "Reserve a wide glyph once per supplementary code point")
+  }
+
+  const source = readFileSync(resolve(import.meta.dir, "../../src/web/atlas/text-width.ts"), "utf8")
+  const host = /\b(import|require|Bun|process|globalThis|window|document|navigator|fetch|OffscreenCanvas|FontFace|measureText|React)\b/
+  need(!host.test(source), "Map text measurement must stay independent of imports and host APIs")
+}
 
 // =========================================================================
 // 1. Sheet for EVERY quest in deploy/made-up.ts: now/next/you, status.act button, Open link, foot outside body
@@ -246,6 +282,19 @@ const noopTell = () => true
     need(needsHtml.includes(`data-place="${e.id}"`), `Needs sheet missing ${e.id}`)
     need(hasText(needsHtml, e.title), `Needs sheet missing title ${e.title}`)
   }
+
+  // Strip at the top of the map says Go live (not Put it live) for a push? quest with a live address
+  const pushAsk = byKey.push_ask!
+  const pushEntries = needsEntries(project, [pushAsk], tasks, NOW)
+  need(pushEntries.length === 1 && pushEntries[0]!.act?.label === "Go live",
+    `Needs strip entry for push? with live address must have label "Go live", got ${JSON.stringify(pushEntries[0]?.act)}`)
+  const stripHtml = renderToStaticMarkup(createElement(NeedsStripView, {
+    entries: pushEntries,
+    onOpen: noop,
+    onAct: noop,
+  }))
+  need(stripHtml.includes(">Go live<"), `NeedsStripView for push? missing "Go live": ${stripHtml}`)
+  need(!stripHtml.includes("Put it live"), `NeedsStripView for push? must not say "Put it live": ${stripHtml}`)
 }
 
 // =========================================================================

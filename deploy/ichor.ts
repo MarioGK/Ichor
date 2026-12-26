@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { tell, type History } from "../src/history.ts"
 import { eta, say, shownQuestions, stateWord, taskSay, whoLabel, usual, type QuestEta, type Status, type StatusGroup, type Usual } from "../src/status.ts"
 import type { Message, Project, Quest, Question, Server, Task } from "../src/types.ts"
+import { laneRow, tellLane, type LaneQuest, type LaneRow } from "../src/lane.ts"
 
 export type QuestWithSay = Quest & { say?: Status; eta?: QuestEta }
 export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[]; /** What each workshop compiles and tests, and since when. */ shops?: { server: string; what: string; since: number }[] }
@@ -17,6 +18,13 @@ export const waits = ["asking", "push?", "stuck", "paused", "delivered", "stoppe
 
 const GROUP_ORDER: Record<StatusGroup, number> = { you: 0, run: 1, wait: 2, done: 3 }
 
+/** Whether the version that runs has this commit in it, as far as this copy of the repository knows. */
+const within = (commit: string, version: string) => {
+  if (!/^[0-9a-f]{40,64}$/.test(version)) return false
+  const git = (...a: string[]) => { try { return Bun.spawnSync(["git", ...a], { stdout: "ignore", stderr: "ignore" }).exitCode === 0 } catch { return false } }
+  if (!git("cat-file", "-e", `${version}^{commit}`)) git("fetch", "-q", "origin", "main")
+  return git("merge-base", "--is-ancestor", commit, version)
+}
 /** Present first line of a quest without the raw reason in brackets. */
 export const questLine = (q: Pick<Quest, "n" | "state" | "title">) => `Q${q.n} ${stateWord(q.state)}: ${q.title}`
 
@@ -136,6 +144,8 @@ export function formatWatch(q: Full, opts: { details?: boolean; project?: Projec
 
 export const HELP = `ichor state                      what runs, and where
 ichor history [WORKSPACE] [--json]  quest times, retries and what changed
+ichor lane [WORKSPACE] [Q...] [--json]  time of every step from wish to live: the small changes, or the quests you name
+  --evidence                     JSON with original messages, tasks, events, pictures and overlapping quests’ join history
 ichor say WORKSPACE TEXT|-       write to the God, and wait for what became of it
 ichor watch Q [--details]        follow a quest until it is delivered (exit 0) or needs somebody (exit 3); --details adds raw reasons
 ichor quest Q                    everything about a quest, as JSON
@@ -262,12 +272,66 @@ async function main(argv: string[]) {
       else if (!list.length) console.log("No workspaces yet.")
       else console.log(list.map(x => `${x.project.name}\n${tell(x.history)}`).join("\n\n"))
     }
+  } else if (what === "lane") {
+    const evidence = rest.includes("--evidence")
+    const asJson = evidence || rest.includes("--json")
+    const [name, ...refs] = rest.filter(a => a !== "--json" && a !== "--evidence")
+    if (!refs.every(a => /^q?\d+$/i.test(a))) fail("ichor lane [WORKSPACE] [Q...] [--json] [--evidence]", 2)
+    const proj = name ? await theProject(name) : undefined
+    const all: LaneQuest[] = (await api<State>("/api/state")).quests
+    const chosen = refs.length
+      ? [...new Set(refs.map(a => Number(a.replace(/^q/i, ""))))].map(n => {
+          const q = all.find(q => q.project === proj!.id && q.n === n) ?? fail(`There is no Q${n} in ${proj!.name}.`)
+          return q.state === "delivered" ? q : fail(`Q${n} is not live yet.`)
+        })
+      : all.filter(q => q.small === true && q.state === "delivered" && (!proj || q.project === proj.id))
+          .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at)).slice(0, 10)
+    // A message that is gone is only left out. Every other trouble is met as api() meets it.
+    const message = async (id: string) => {
+      const path = `/api/message/${encodeURIComponent(id)}`
+      const r = await fetch(url + path, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) }).catch(() => undefined)
+      if (r?.ok) return (await r.json()) as Message
+      return r?.status === 404 ? undefined : api<Message>(path)
+    }
+    const rows: LaneRow[] = []
+    for (const c of chosen) {
+      const q = await api<Full & LaneQuest>(`/api/quest/${encodeURIComponent(c.id)}`)
+      let wished = q.wished
+      const messages = []
+      if (evidence || wished === undefined) {
+        for (const id of q.notes ?? []) {
+          const m = await message(id)
+          if (!m || m.project !== q.project) continue
+          if (q.wished === undefined) wished = Math.min(m.at, wished ?? m.at)
+          messages.push({ id: m.id, at: m.at, from: m.from, text: m.text, became: m.became })
+        }
+      }
+      const peers = all.filter(o => o.project === q.project && o.id !== q.id)
+      const row = laneRow(q, q.tasks, peers, wished)
+      if (!row) {
+        if (refs.length) fail(`Q${q.n} is not live yet.`)
+        continue
+      }
+      if (evidence) {
+        const overlapping = peers.filter(o => o.at < row.live && (o.ended ?? Infinity) > row.posted)
+        Object.assign(row, {
+          notes: q.notes, messages, events: q.events,
+          tasks: q.tasks.map(({ n, role, tries }) => ({ n, role, tries })),
+          shots: q.shots?.map(shot => ({ ...shot, url: `${url}/media/${encodeURIComponent(shot.id)}` })),
+          peers: overlapping.map(({ n, id, at, ended, events }) => ({ n, id, at, ended, events })),
+        })
+      }
+      rows.push(row)
+    }
+    const link = (row: LaneRow) => `${url}/#w/${encodeURIComponent(row.project)}/quest/${encodeURIComponent(row.id)}`
+    console.log(asJson ? JSON.stringify(rows, null, 2) : tellLane(rows, link))
   } else if (what === "live") {
     const want = rest[0] ?? ""
     if (!/^[0-9a-f]{7,64}$/.test(want)) fail("ichor live COMMIT", 2)
     for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(1_000)) {
       const v = await fetch(`${url}/health`).then(r => r.json() as Promise<{ version: string }>).catch(() => undefined)
-      if (v?.version.startsWith(want)) { console.log(`${want.slice(0, 9)} is live`); process.exit(0) }
+      // Several versions may go live together. Then a newer one runs that has this one in it.
+      if (v?.version.startsWith(want) || (v && within(want, v.version))) { console.log(`${want.slice(0, 9)} is live`); process.exit(0) }
     }
     fail(`${want.slice(0, 9)} is not live after four minutes. Look at: ssh beta /usr/local/bin/container logs ichor-app`)
   } else {

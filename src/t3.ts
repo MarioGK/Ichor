@@ -59,7 +59,7 @@ export const titles = {
 }
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project) {
   const key = `${s.id} ${p.id}`
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
@@ -241,8 +241,8 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
-    // A rented machine has the same model under another name. The run keeps the name that everybody knows.
-    const there = s.rented ? onRented(x.model) ?? x.model : x.model
+    // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
+    const there = s.rented || s.proxied ? onRented(x.model) ?? x.model : x.model
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)

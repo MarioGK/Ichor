@@ -30,6 +30,14 @@
 
 /* --- Head & Nav (aligned with kit.tsx forged chrome) --- */
 
+/* Keep details quiet even when they replace the city overview. */
+main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet),
+main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet) *,
+main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .atlas-sheet *)::before,
+main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .atlas-sheet *)::after {
+  animation: none !important;
+}
+
 .atlas-head {
   background: var(--plate);
   border-bottom: 1px solid var(--seam);
@@ -433,8 +441,7 @@
 }
 
 .atlas-wish-state,
-.atlas-citadel-summary,
-.atlas-city-empty {
+.atlas-citadel-summary {
   margin: 0;
   font-size: 13.5px;
   color: var(--dim);

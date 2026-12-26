@@ -300,7 +300,7 @@ try {
     eq(hitsA.length, 1, "Three at once must become ONE notification per device")
     eq(hitsA[0]!.payload.title, "3 things need you", "Bundled title")
     eq(hitsA[0]!.payload.tag, "needs", "Bundled tag")
-    eq(hitsA[0]!.payload.url, "/#w/p1/board", "Same-workspace bundle URL")
+    eq(hitsA[0]!.payload.url, "/ichor/board", "Same-workspace bundle URL")
     eq(hitsA[0]!.payload.keys.length, 3, "Bundled keys count")
     need(!hitsA[0]!.payload.actions, "Bundled notification has no buttons")
     sent.length = 0
@@ -544,7 +544,7 @@ try {
     const toMember = async (at: number) => { sent.length = 0; await push.flushOnce(at, recordSend); return sent.filter(s => s.endpoint === epGuest).map(s => s.payload) }
     eq((await toMember(day)).length, 0, "Two minutes pass first")
     const [plan] = await toMember(day + push.WAIT_MS)
-    need(plan?.kind === "needs" && plan.title.includes("may the team start 'Paint it like another God") && plan.url === `/#w/${p1.id}/quest/q-mine`, `Their plan waits: ${JSON.stringify(plan)}`)
+    need(plan?.kind === "needs" && plan.title.includes("may the team start 'Paint it like another God") && plan.url === "/ichor/42-paint-it-like-another-god", `Their plan waits: ${JSON.stringify(plan)}`)
     store.save("quest", { ...mine, state: "stuck", events: [...mine.events!, { at: day + 200_000, what: "go" }, { at: day + 210_000, what: "stuck" }] })
     await toMember(day + 210_000)
     const [stuck] = (await toMember(day + 210_000 + push.WAIT_MS)).filter(p => !p.close)
@@ -611,7 +611,7 @@ try {
     for (const bad of ["go", "push", "stop", "9"]) {
       const rBad = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: bad })).json() as { ok: boolean; url?: string }
       eq(rBad.ok, false, `Action '${bad}' must be rejected`)
-      eq(rBad.url, modNeed.url, `Rejected action '${bad}' returns need url`)
+      eq(rBad.url, "/ichor/15-pick-model", `Rejected action '${bad}' returns need url`)
     }
     // Valid action "0" -> picks a/m2 via act()!
     const rModOk = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0" })).json() as { ok: boolean }
@@ -620,7 +620,7 @@ try {
     // Second tap on now-closed need -> { ok: false, url }
     const rModClosed = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0" })).json() as { ok: boolean; url?: string }
     eq(rModClosed.ok, false, "Closed need must return ok:false")
-    eq(rModClosed.url, `/#w/p1/quest/${qAnsMod.id}`, "Closed need returns quest URL")
+    eq(rModClosed.url, "/ichor/15-pick-model", "Closed need returns quest URL")
 
     // 13b. Stuck quest "Try again" via answer route
     const qAnsStuck = store.save("quest", {

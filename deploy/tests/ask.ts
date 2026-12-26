@@ -199,6 +199,8 @@ try {
     ["repair", prompts.repair(proj, qBase, { ...task1, role: "repair" }, { base: "origin/ichor/q7", branch: "ichor/q7-1", questBranch: "ichor/q7" })],
     ["mend", prompts.mend(proj, qBase, task1, { questBranch: "ichor/q7", branch: "ichor/q7-1", byAngel: false })],
     ["judge", prompts.judge(proj, qBase, { tasks: [task1], files: "" })],
+    ["small", prompts.small(proj, qBase, task1, { base: "origin/ichor/q7", branch: "ichor/q7-1", before: [], files: "" })],
+    ["look", prompts.look(proj, qBase, { files: "" })],
   ] as const
   for (const [name, text] of allPrompts) {
     need(text.includes(prompts.ASK_RULE), `${name} prompt missing ASK_RULE`)

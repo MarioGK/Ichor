@@ -127,6 +127,38 @@ try {
   store.save("quest", { ...store.get("quest", "q")!, judge: { ...run, ended: Date.now() } })
   await until("It does not sleep when nobody needs it.", () => store.get("server", big)?.rented?.state === "asleep" || !store.get("server", big))
   need(use.usedSince(0).some(u => u.server === big && u.tests >= 5 && u.awake_ms > 0), `It is not written down how it was used: ${JSON.stringify(use.usedSince(0))}`)
+
+  // --- There is an image now: a machine from before it finishes its test, takes nothing new, and the next one comes from the image ---
+  const home = shop.takeShop(p, "at home", "own")!
+  wants = ["long"]
+  await until("No machine for a long test.", () => where("long") && where("long") !== "own")
+  const before = where("long")!
+  store.save("settings", { ...store.get("settings", "main")!, rent_images: { shared: { use: "ichor-tools@2", mark: "m", at: Date.now(), tested: Date.now(), tried: Date.now() } } })
+  await until("A machine without the image goes on taking tests.", () => store.get("server", before)?.rented?.drain && !store.get("server", before)!.on)
+  need(got.has("long") && store.get("server", before)!.rented!.state === "awake", "Its test is cut off.")
+  wants = ["long", "next"]
+  await until("The next test gets no machine from the image.", () => { const at_ = where("next"); return at_ && (at_ === "own" || store.get("server", at_)!.rented!.from === "ichor-tools@2") })
+  wants = []
+  for (const s of got.values()) s.leave()
+  got.clear()
+  home.leave()
+  await until("The old one is not given back.", () => !store.get("server", before))
+
+  // --- Two that share what fits into one: the emptier one finishes its test, takes nothing new, and sleeps ---
+  const home2 = shop.takeShop(p, "at home", "own")!
+  wants = ["left"]
+  await until("No machine for the first of two.", () => where("left"))
+  loads[where("left")!] = 7.5
+  wants = ["left", "right"]
+  await until("No machine for the second of two.", () => where("right"))
+  const [left, right] = [where("left")!, where("right")!]
+  need(left !== right, "Both are on one machine already.")
+  loads[left] = 1.5; loads[right] = 0.8
+  await until("Both stay open although one is enough.", () => store.get("server", right)!.rented!.drain && !store.get("server", right)!.on)
+  need(got.has("right") && store.get("server", right)!.rented!.state === "awake" && store.get("server", left)!.on, "The wrong one is given up, or its test is cut off.")
+  wants = []
+  for (const s of got.values()) s.leave()
+  got.clear(); home2.leave()
   clearInterval(ask)
   ac.abort()
   console.log(`Rented machines work hard or sleep: ${did.join(", ")}.`)
