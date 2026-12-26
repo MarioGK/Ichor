@@ -306,24 +306,25 @@ _ichor_rt_main() {
 
   seen_bins="$nl"
   pref="$t3_home/runtime/versions/$rt_ver/t3"
-  if pref_abs=$(_ichor_rt_abs_file "$pref"); then
-    seen_bins="$seen_bins$pref_abs$nl"
+  if [ -x "$pref" ]; then
+    # Callers such as src/t3.ts unconditionally pick an executable version-dir binary when present,
+    # so if it is invalid, incompatible, or broken we must reject this host rather than falling back to PATH.
+    pref_abs=$(_ichor_rt_abs_file "$pref") || { _ichor_rt_fail "T3 Code executable path for version $rt_ver is invalid."; return ${AGENT_RUNTIME_EXIT}; }
     v_rc=0
     v_out=$(_ichor_rt_timeout 5 "$pref_abs" --version </dev/null 2>/dev/null) || v_rc=$?
     if [ "$v_rc" -eq 124 ] || [ "$v_rc" -eq 126 ] || [ "$v_rc" -eq 127 ] || [ "$v_rc" -gt 128 ]; then
-      saw_cli_fail=1
+      _ichor_rt_fail "T3 Code executable for version $rt_ver failed the read-only runtime check."
+      return ${AGENT_RUNTIME_EXIT}
     elif [ "$v_rc" -eq 0 ] && [ -n "$v_out" ] && ! _ichor_rt_ver_match "$v_out" "$rt_ver"; then
-      saw_incompatible=1
+      _ichor_rt_fail "T3 Code executable for version $rt_ver is incompatible."
+      return ${AGENT_RUNTIME_EXIT}
+    elif mcp_out=$(_ichor_rt_timeout 5 env T3CODE_HOME="$t3_home" "$pref_abs" mcp url --json </dev/null 2>/dev/null) && mcp_origin=$(_ichor_rt_parse_mcp "$mcp_out"); then
+      t3_bin="$pref_abs"
     else
-      if mcp_out=$(_ichor_rt_timeout 5 env T3CODE_HOME="$t3_home" "$pref_abs" mcp url --json </dev/null 2>/dev/null) && mcp_origin=$(_ichor_rt_parse_mcp "$mcp_out"); then
-        t3_bin="$pref_abs"
-      else
-        saw_cli_fail=1
-      fi
+      _ichor_rt_fail "T3 Code executable for version $rt_ver failed the read-only runtime check."
+      return ${AGENT_RUNTIME_EXIT}
     fi
-  fi
-
-  if [ -z "$t3_bin" ]; then
+  else
     while IFS= read -r fb; do
       [ -n "$fb" ] || continue
       fb_abs=$(_ichor_rt_abs_file "$fb") || continue

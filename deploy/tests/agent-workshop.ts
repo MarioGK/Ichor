@@ -263,7 +263,7 @@ printf '%s\\n' "$T3"
     console.log("ok   missing binary returns distinct infrastructure failure")
   }
 
-  // 7. Non-executable preferred binary is rejected.
+  // 7. Non-executable preferred binary is rejected (when no compatible fallback exists).
   {
     const t3Home = join(root, "case7-t3")
     writeRuntimeJson(t3Home, { serverVersion: ver, port: liveServer.port }, true)
@@ -272,6 +272,37 @@ printf '%s\\n' "$T3"
     need(res.code === AGENT_RUNTIME_EXIT, `Case 7 (non-executable binary) expected exit ${AGENT_RUNTIME_EXIT}, got ${res.code}`)
     need(res.err.includes(AGENT_RUNTIME_PREFIX), `Case 7 expected infra prefix, got: ${res.err}`)
     console.log("ok   non-executable runtime binary rejected")
+  }
+
+  // 7b. Incompatible, broken, or directory-shadowed executable in version dir must reject the host even when PATH has a compatible t3.
+  {
+    const t3Incompat = join(root, "case7b-incompat")
+    writeRuntimeJson(t3Incompat, { serverVersion: ver, port: liveServer.port }, false)
+    writeFakeT3(join(t3Incompat, "runtime", "versions", ver, "t3"), { version: "2.0.0", mcpPort: liveServer.port })
+    const rIncompat = await runBash(`${agentRuntime}\necho NO\n`, { PATH: `${compatBin}:${basePath}`, HOME: root, T3CODE_HOME: t3Incompat })
+    need(
+      rIncompat.code === AGENT_RUNTIME_EXIT && rIncompat.err.includes(AGENT_RUNTIME_PREFIX) && /incompatible/i.test(rIncompat.err),
+      `Case 7b (incompatible version-dir binary with compat PATH) expected exit ${AGENT_RUNTIME_EXIT}, got code=${rIncompat.code} err=${rIncompat.err}`,
+    )
+
+    const t3Broken = join(root, "case7b-broken")
+    writeRuntimeJson(t3Broken, { serverVersion: ver, port: liveServer.port }, false)
+    writeFakeT3(join(t3Broken, "runtime", "versions", ver, "t3"), { version: ver, mcpPort: liveServer.port, failMcp: true })
+    const rBroken = await runBash(`${agentRuntime}\necho NO\n`, { PATH: `${compatBin}:${basePath}`, HOME: root, T3CODE_HOME: t3Broken })
+    need(
+      rBroken.code === AGENT_RUNTIME_EXIT && rBroken.err.includes(AGENT_RUNTIME_PREFIX),
+      `Case 7b (broken version-dir binary with compat PATH) expected exit ${AGENT_RUNTIME_EXIT}, got code=${rBroken.code} err=${rBroken.err}`,
+    )
+
+    const t3DirShadow = join(root, "case7b-dir")
+    writeRuntimeJson(t3DirShadow, { serverVersion: ver, port: liveServer.port }, false)
+    mkdirSync(join(t3DirShadow, "runtime", "versions", ver, "t3"), { recursive: true, mode: 0o755 })
+    const rDir = await runBash(`${agentRuntime}\necho NO\n`, { PATH: `${compatBin}:${basePath}`, HOME: root, T3CODE_HOME: t3DirShadow })
+    need(
+      rDir.code === AGENT_RUNTIME_EXIT && rDir.err.includes(AGENT_RUNTIME_PREFIX),
+      `Case 7b (directory at version-dir binary path with compat PATH) expected exit ${AGENT_RUNTIME_EXIT}, got code=${rDir.code} err=${rDir.err}`,
+    )
+    console.log("ok   incompatible/broken/directory version-dir executable rejects host despite compatible PATH fallback")
   }
 
   // 8. Unreachable runtime (closed port) is rejected and leaks no secrets.
@@ -318,6 +349,15 @@ printf '%s\\n' "$T3"
     const home = join(root, "host-stale-only")
     writeRuntimeJson(join(home, ".t3"), { serverVersion: ver, port: liveServer.port }, true)
     hostEnvs.set("stale-only", { home, path: `${staleBin}:${basePath}` })
+  }
+
+  // Host 2b: `bad-version-dir` — compact metadata + incompatible executable in version dir, even with compatible PATH fallback.
+  {
+    const home = join(root, "host-bad-version-dir")
+    const t3Home = join(home, ".t3")
+    writeRuntimeJson(t3Home, { serverVersion: ver, host: "127.0.0.1", port: liveServer.port }, false)
+    writeFakeT3(join(t3Home, "runtime", "versions", ver, "t3"), { version: "2.0.0", mcpPort: liveServer.port })
+    hostEnvs.set("bad-version-dir", { home, path: `${compatBin}:${basePath}` })
   }
 
   // Host 3: `unreachable` — own server with matching binary but closed port.
@@ -388,6 +428,7 @@ printf '%s\\n' "$T3"
 
   // Seed pool with varying idle cores, eligibility, and resource limits.
   putServer("missing-bin", { load: freshLoad({ cores: 16, load1: 0 }) })
+  putServer("bad-version-dir", { load: freshLoad({ cores: 14, load1: 0 }) })
   putServer("stale-only", { load: freshLoad({ cores: 12, load1: 0 }) })
   putServer("unreachable", { load: freshLoad({ cores: 10, load1: 0 }) })
   putServer("good-host", { load: freshLoad({ cores: 4, load1: 0 }) })
@@ -410,7 +451,7 @@ printf '%s\\n' "$T3"
     need(!("wait" in res), `Expected workshop, got wait: ${"wait" in res ? res.wait : ""}`)
     need(res.server.id === "good-host", `Expected good-host, got ${res.server.id}`)
     need(
-      JSON.stringify(probed) === JSON.stringify(["missing-bin", "stale-only", "unreachable", "good-host"]),
+      JSON.stringify(probed) === JSON.stringify(["missing-bin", "bad-version-dir", "stale-only", "unreachable", "good-host"]),
       `Unexpected probe order: ${JSON.stringify(probed)}`,
     )
     need(
@@ -418,7 +459,7 @@ printf '%s\\n' "$T3"
       `Failed host reservations must be released; active jobs: ${JSON.stringify(shopJobs())}`,
     )
     need(
-      takeOwnShop(pAny, "competing", new Set(["missing-bin", "stale-only", "unreachable"])) === undefined,
+      takeOwnShop(pAny, "competing", new Set(["missing-bin", "bad-version-dir", "stale-only", "unreachable"])) === undefined,
       "good-host must remain reserved while held by agentWorkshop caller.",
     )
     res.leave()
