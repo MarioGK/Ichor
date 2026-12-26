@@ -514,7 +514,10 @@ function noteMedia(p: Project, notes: Note[]): string[] {
 
 function formatNote(p: Project, m: Note, wakeDir?: string): string {
   const aq = m.wake ? undefined : aboutQuestOf(p, m)
-  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}")` : ""
+  const rule = aq && !over(aq) && stage(aq) === "open"
+    ? "; same topic: steer add; a topic of its own: new quest in quests[]"
+    : ""
+  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}"${rule})` : ""
   const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
   const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}: ${body.replaceAll("\n", "\n    ")}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (!m.re || m.wake) return head
