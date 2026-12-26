@@ -54,7 +54,8 @@ await scenario("to-do: stopped quest brings tied to-do and promise back to the G
   need(tAfter?.when && "after" in tAfter.when && tAfter.when.after === q1.id, "tAfter must be after q1.")
 
   for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
-  need(wakePrompts.length === 0, "Neither to-do may wake while quest is still open.")
+  const wakesBeforeStop = wakePrompts.length
+  need(wakesBeforeStop === 0, "Neither to-do may wake while quest is still open.")
 
   c.act(c.store.get("quest", q1.id)!, "stop")
   await c.waitFor(q1.id, x => x.state === "stopped" && !!x.cleaned)
