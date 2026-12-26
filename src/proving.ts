@@ -1275,18 +1275,18 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
  * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
  * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
  */
-export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false): QuestProofPlan {
-  if (!starts) return plan
+export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false, older = false): QuestProofPlan {
+  if (!starts && !older) return plan
   const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
-  const what: Prove = { run: starts, minutes: 3, why: "It starts." }
-  const entries = [{ id: "P0", what }, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
+  const what: Prove = { run: starts ?? "", minutes: 3, why: "It starts." }, first = starts ? [{ id: "P0", what }] : []
+  const entries = [...first, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
   const at = (i: number) => entries.findIndex(e => e.id === plan.runIds[i])
   return {
     entries,
-    runIndexes: [0, ...keep.map(at)],
-    runWants: [what, ...keep.map(i => plan.runWants[i]!)],
-    runBases: [undefined, ...keep.map(i => plan.runBases[i])],
-    runIds: ["P0", ...keep.map(i => plan.runIds[i]!)],
+    runIndexes: [...first.map(() => 0), ...keep.map(at)],
+    runWants: [...first.map(() => what), ...keep.map(i => plan.runWants[i]!)],
+    runBases: [...first.map(() => undefined), ...keep.map(i => plan.runBases[i])],
+    runIds: [...first.map(() => "P0"), ...keep.map(i => plan.runIds[i]!)],
   }
 }
 
