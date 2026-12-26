@@ -292,6 +292,7 @@ try {
     await waitFor(waitExpr, name)
     await Bun.sleep(100)
     const audit = await evalPage<{ overflow: string[]; small: string[] }>(`(() => {
+      for (const a of document.getAnimations()) try { a.finish() } catch {}
       const overflow = [];
       for (const el of [document.documentElement, document.body, document.querySelector(".app"), document.querySelector("main"), document.querySelector("aside"), document.querySelector(".page"), document.querySelector(".panel"), document.querySelector(".gq-scroll")]) {
         if (!el || getComputedStyle(el).display === "none") continue;
@@ -345,6 +346,7 @@ try {
     await waitFor(waitExpr, `${name} (${theme})`)
     await Bun.sleep(80)
     const bad = await evalPage<{ text: string; ratio: number }[]>(`(() => {
+      for (const a of document.getAnimations()) try { a.finish() } catch {}
       const theme = ${JSON.stringify(theme)};
       const rootBg = theme === "light" ? [1,1,1,1] : [0,0,0,1];
       let ctx = null;
