@@ -98,18 +98,18 @@ export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undef
  * Puts new words into a quest: the goal says first what is different now, so that Leader, builders and Angel read one wish, and
  * the old goal stays as it was. Gives back the quest that has the words, a new one when this one takes nothing more.
  */
-export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean }): Quest {
+export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[] }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
   const at = stage(now), change = clean(x.change || x.text, 1_500)
   if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
     const campaign = joinCampaign(p, now)
-    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by, ...(campaign && { campaign }) })
+    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
   const wish = now.wish ?? now.goal
-  const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }) }].slice(-20)
+  const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
   save("quest", { ...now, wish, better, goal: whole(wish, better) })
   return add(now, x.text, x.media, { by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }

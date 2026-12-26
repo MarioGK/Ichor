@@ -6,7 +6,7 @@ import { formerly } from "./address.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
-import { all, get } from "./store.ts"
+import { all, get, listen } from "./store.ts"
 import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 
 type Me = { id: string }
@@ -52,9 +52,11 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 // --- Each kind of document. The same for every member, so it is made once for each version of a document. ---
 
 const made = new WeakMap<object, Map<string, unknown>>()
-function once<T extends object>(s: Seen, doc: T, make: () => T): T {
-  let all = made.get(doc)
-  if (!all) made.set(doc, all = new Map())
+let questMade = new WeakMap<object, Map<string, unknown>>()
+let privateTargets: Set<string> | undefined
+function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
+  let all = cache.get(doc)
+  if (!all) cache.set(doc, all = new Map())
   let v = all.get(s.unnamed?.source ?? "") as T | undefined
   if (!v) all.set(s.unnamed?.source ?? "", v = unname(s, make()))
   return v
@@ -91,17 +93,51 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 
-const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
-    "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
-    "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
-  ...pick(q, "commit"),
-  // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
-  ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
-  ...(q.help && { help: helpOf(q.help) }),
-  ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
-  ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
-}) as Quest
+function betterOf(q: Quest, hideWords: boolean): Quest["better"] {
+  if (!q.better) return undefined
+  return q.better.map(b => deep({
+    ...pick(b, "at", "text", "by", "from"),
+    words: hideWords ? "" : b.words,
+  }))
+}
+
+function eventsOf(q: Quest, hideAddedWhy: boolean): Quest["events"] {
+  if (!q.events) return undefined
+  if (!hideAddedWhy) return deep(q.events)
+  return deep(q.events.map(e => {
+    if (e.what !== "added" || e.why === undefined) return e
+    const { why: _, ...rest } = e
+    return rest
+  }))
+}
+
+function notesOf(q: Quest): string[] | undefined {
+  if (!q.notes?.length) return undefined
+  const kept = q.notes.filter(id => !isPrivateNote(get("message", id)))
+  return kept.length ? deep(kept) : undefined
+}
+
+function questOf(q: Quest): Quest {
+  const hideSource = hasPrivateSource(q)
+  const better = betterOf(q, hideSource)
+  const notes = notesOf(q)
+  const events = eventsOf(q, hideSource)
+  return {
+    ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+      "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
+      "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
+    ...(!hideSource && q.words && { words: deep(q.words) }),
+    ...(better && { better }),
+    ...(notes && { notes }),
+    ...(events && { events }),
+    ...pick(q, "commit"),
+    // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
+    ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
+    ...(q.help && { help: helpOf(q.help) }),
+    ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
+    ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
+  } as Quest
+}
 
 const taskOf = (t: Task): Task => ({
   ...deep(pick(t, "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs", "files", "after", "held", "state", "tries", "tried",
@@ -191,6 +227,51 @@ export function ownerOnlyMessage(m: Message): boolean {
   return false
 }
 
+const isPrivateNote = (m: Message | undefined) => !!m && !m.wake && ownerOnlyMessage(m)
+const hasPrivateNoteIds = (notes: readonly string[] | undefined) => !!notes?.some(id => isPrivateNote(get("message", id)))
+
+function privateQuestTargets(): ReadonlySet<string> {
+  if (privateTargets) return privateTargets
+  const out = new Set<string>()
+  for (const m of all("message")) {
+    if (!isPrivateNote(m)) continue
+    if (m.became?.quest && (m.became.kind === "quest" || m.became.kind === "steer")) out.add(m.became.quest)
+    for (const a of m.became?.also ?? []) {
+      if (a.kind === "quest" || a.kind === "steer") out.add(a.quest)
+    }
+    if (!m.became && m.quest) out.add(m.quest)
+  }
+  return (privateTargets = out)
+}
+
+/** True when any source provenance of `q` is an owner-only note (including closed to-do wakes), so raw source words stay private. */
+function hasPrivateSource(q: Quest | undefined, visited = new Set<string>()): boolean {
+  if (!q || visited.has(q.id)) return false
+  visited.add(q.id)
+  if (hasPrivateNoteIds(q.notes)) return true
+  if (privateQuestTargets().has(q.id)) return true
+  if (q.part?.from && hasPrivateSource(get("quest", q.part.from), visited)) return true
+  if (q.better?.some(b => hasPrivateNoteIds(b.notes) || (!!b.from && hasPrivateSource(get("quest", b.from), visited)))) return true
+  const rest = /^Rest of quest (\d+): /.exec(q.title)
+  if (rest) {
+    const parentN = Number(rest[1])
+    if (q.after?.includes(parentN)) {
+      const parent = all("quest").find(o => o.project === q.project && o.n === parentN)
+      if (hasPrivateSource(parent, visited)) return true
+    }
+  }
+  return false
+}
+
+listen(c => {
+  if (c.kind === "message") {
+    privateTargets = undefined
+    if ("gone" in c || isPrivateNote(c.doc) || c.doc.quest || c.doc.became?.quest || c.doc.became?.also?.length) questMade = new WeakMap()
+  } else if (c.kind === "quest") {
+    questMade = new WeakMap()
+  }
+})
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 const messageOf = (m: Message): Message => ({
   ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
@@ -213,8 +294,15 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const q = doc as Quest
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
-      const better = q.better?.some(b => b.by && !writer(s, b.by)) ? unname(s, deep(q.better.map(({ by, ...b }) => ({ ...b, ...(writer(s, by) && { by }) })))) : undefined
-      return { ...once(s, q, () => questOf(q)), ...(better && { better }), ...(by && { by }), may: moves(q, s.me.id) } as Quest
+      const base = once(s, q, () => questOf(q), questMade)
+      const better = q.better && base.better && q.better.some(b => b.by && !writer(s, b.by))
+        ? base.better.map((b, i) => {
+            const rawBy = writer(s, q.better![i]?.by)
+            const { by: _, ...rest } = b
+            return rawBy ? { ...rest, by: rawBy } : rest
+          })
+        : undefined
+      return { ...base, ...(better && { better }), ...(by && { by }), may: moves(q, s.me.id) } as Quest
     }
     case "task": {
       const t = doc as Task

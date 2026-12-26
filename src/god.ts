@@ -383,7 +383,7 @@ function fallbackAbout(p: Project, m: Note): boolean {
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
-  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur) })
+  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id] })
   close(cur, "steer", target)
   return true
 }
@@ -2117,7 +2117,7 @@ function applyStep(
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.
-        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)) })
+        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }) })
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "add", text: steerText, notes: from.map(m => m.id) }]
       }
     }

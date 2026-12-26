@@ -638,7 +638,7 @@ export type Quest = {
   /** The goal as it was before it got better. Then `goal` says first what is different now. */
   wish?: string
   /** What was added to improve it: what is different, the exact words, and who said them. `from`: the quest that was joined into it. */
-  better?: { at: number; text: string; words: string; by?: string; from?: string }[]
+  better?: { at: number; text: string; words: string; by?: string; from?: string; notes?: string[] }[]
   /** Others who asked for the same. */
   also?: string[]
   /** Number of the quest that does this now. */
