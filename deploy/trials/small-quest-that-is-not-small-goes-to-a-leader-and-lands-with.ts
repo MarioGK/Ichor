@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { scenario, passCheck } from "../trial-kit.ts"
+import { quests, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("small quest that is not small goes to a Leader and lands with nothing of the try", async c => {
   const p = c.project({ push: "alone" }, { "app.txt": "base\n" })
@@ -37,6 +37,7 @@ await scenario("small quest that is not small goes to a Leader and lands with no
   }))
 
   const q = c.post(p, { title: "Looks small at first", goal: "Refactor settings screen", small: true })
+  quests.setQuestModel(q, "party", p.models.party)
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   need(!done.small && !!done.hero, "After leaving the lane it must be a normal quest with a Leader.")
   need(done.large?.why.includes("five screens") && done.large.branch === tryBranch, `Expected large details preserved: ${JSON.stringify(done.large)}`)

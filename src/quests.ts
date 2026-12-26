@@ -21,7 +21,7 @@ import * as liveTry from "./live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "./takeback.ts"
 import { trying } from "./tryout.ts"
 import { bringFiles } from "./files.ts"
-import { allow, allowedFor, atLimit, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
+import { allow, atLimit, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
@@ -54,8 +54,9 @@ import { readTouched, unsureNotice } from "./touched.ts"
 import { lookUndo, rememberRange, type UndoLater, type UndoRange } from "./undo.ts"
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
-import { rulesOf } from "./taught.ts"
-import { choose, fitModels } from "./teach.ts"
+import { assessTask } from "./task-assessment.ts"
+import { chosenFields, currentAssessment, currentTask, ownerModel, planTask, supportsTask, type Preference } from "./task-dispatch.ts"
+import { routeAngel, routeTask } from "./task-routing.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
@@ -158,7 +159,7 @@ export type Kept = Quest & {
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
-export type KeptTask = Task & {
+export type KeptTask = Task & Preference & {
   /** It was given to another agent once because it took too long. */
   slow?: boolean
   /** Goes on in the thread of the part that it repairs, while others repair other failures. */
@@ -629,11 +630,14 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
 const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[]) =>
   pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid })
 
-/** The models that the owner's rules give for a task, so that start, parked work and the wait shown agree. */
-const fitFor = (p: Project, t: Pick<Task, "title" | "brief">) => fitModels(rulesOf(p), `${t.title} ${t.brief}`, modelList().models, allowedFor(p, "party"))
-
 /** The models that wrote the quest, which its Angel should not be. */
 const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
+
+export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>
+  routeTask(p, currentTask(t, q), q)
+
+const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
+  t.merge ? routeAngel(p, q, builtWith(q.id)) : dispatchTask(p, t, q)
 
 /** Puts the history of this workspace's quests on a scout's server, and says where. */
 async function bringHistory(s: Server, q: Quest): Promise<string> {
@@ -648,18 +652,32 @@ async function bringHistory(s: Server, q: Quest): Promise<string> {
 }
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
-export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
+export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
-  const m = pickFor(p, tier, q, x.model, x.instead, x.fit, x.avoid)
+  const decide = (): { model: string } | Wait => {
+    const project = get("project", p.id) ?? p
+    const now = q && fresh(q)
+    if (x.task) {
+      const task = get("task", x.task.id) as KeptTask | undefined
+      if (!now || !task || task.state !== "waiting") return { wait: "The task changed." }
+      return decisionFor(project, now, task)
+    }
+    if (tier === "party") return { wait: "The task is missing." }
+    if (tier === "judge") return now ? routeAngel(project, now, builtWith(now.id)) : { wait: "The quest is missing." }
+    return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid)
+  }
+  const m = decide()
   if ("wait" in m) return m
+  if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
   const pickedModel = m.model
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
+  const supports = x.task || tier === "judge" ? supportsTask : canRun
   const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
   // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
-  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
-  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
+  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && supports(sv, m.model), true) : undefined
+  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => supports(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
@@ -667,6 +685,13 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const extra = await x.extra?.(s)
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   try {
+    if (x.task || tier === "judge") {
+      const current = decide()
+      if ("wait" in current) return current
+      const server = get("server", s.id)
+      if (current.model !== pickedModel || !server?.on || !takes(get("project", p.id) ?? p, server) || !supports(server, pickedModel))
+        return { wait: "Model availability changed. Choosing again." }
+    }
     const r = await t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra) })
     const run: Run = runModel !== pickedModel ? { ...r, picked: pickedModel, here } : { ...r, here }
     if (get("project", p.id)?.archived) {
@@ -677,7 +702,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
     spent(pickedModel, message(e))
-    const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead, x.fit, x.avoid)
+    const next = decide()
     return "wait" in next ? next : { wait: `The model ${pickedModel} has reached its limit.`, cause: "limit" }
   }
 }
@@ -697,7 +722,7 @@ function currentWait(p: Project, q: Quest): Wait | undefined {
   for (const t of tasks) {
     if (t.state === "waiting" && t.after.every(done)) {
       if (stepIsHeld(q, "task", t.n)) continue
-      const m = pickFor(p, "party", q, t.model, undefined, (t as KeptTask).merge ? undefined : fitFor(p, t))
+      const m = decisionFor(p, q, t)
       if ("wait" in m) {
         if (m.wants) return m
         owner ??= m
@@ -865,7 +890,7 @@ function leaveLane(q: Kept, why: string, branch?: string) {
 function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   const after = x.after ?? (x.role === "repair" ? [] : tasks.map(t => t.n))
-  return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
+  return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, ...planTask(get("project", q.project), {}, x, q.small), after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
 }
 
 function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
@@ -883,8 +908,9 @@ function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?:
   })
   const run = x.owner?.run
   if (!run) return t
-  // The one who wrote it knows it best, and goes on in the same thread.
-  return save("task", { ...t, run: over(run), model: x.owner!.model, rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
+  // Reuse the writer's thread only if the repair still calls for that model.
+  const writer = currentTask(x.owner!, q)
+  return save("task", { ...t, run: over(run), ...(writer.modelSource === "owner" && writer.model && ownerModel(writer.model)), retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
 }
 
 function leftProblems(q: Kept): string[] {
@@ -1210,13 +1236,11 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
     : t.brief
   const parked = keptParked(t, opts.parkWork)
-  const nextModel = opts.model || t.model
   return save("task", {
     ...t,
     brief: nextBrief,
-    ...(nextModel && { model: nextModel }),
-    // A model that the owner chose was chosen by no rule.
-    ...(nextModel !== t.model && { rule: undefined, stands: undefined }),
+    ...assessTask(t, { ...t, brief: nextBrief }, get("quest", t.quest)?.small),
+    ...(opts.model && ownerModel(opts.model)),
     state: "waiting",
     tries: 0,
     tried: undefined,
@@ -1311,8 +1335,6 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const tasks = tasksOf(q) as KeptTask[]
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""
-  const withOverride = (brief: string) =>
-    repairText && !brief.includes(repairText) ? `${brief}\n\n${OVERRIDE_LINE}\n${repairText}` : brief
 
   const planUpdate = opts.model?.tier === "judge"
     ? {
@@ -1328,11 +1350,8 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     const problems = leftTexts.length ? leftTexts : (repairText ? [repairText] : [])
     if (problems.length) {
       const rt = addRepairTask(q, problems, { files: q.left?.files })
-      const nextBrief = leftTexts.length ? withOverride(rt.brief) : rt.brief
-      const nextModel = opts.model?.tier === "party" ? opts.model.model : rt.model
-      if (nextBrief !== rt.brief || nextModel !== rt.model) {
-        save("task", { ...rt, brief: nextBrief, ...(nextModel && { model: nextModel }), ...(nextModel !== rt.model && { rule: undefined, stands: undefined }) } as KeptTask)
-      }
+      const model = opts.model?.tier === "party" ? opts.model.model : undefined
+      if (repairText || model) resetTaskForRetry(rt, { repairText, model })
     }
     claim(p, set({
       ...helpUpdate,
@@ -1368,11 +1387,12 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   let createdTask = false
   if (!opts.parkStuck && leftTexts.length) {
-    addRepairTask(q, leftTexts, { files: q.left?.files })
+    const rt = addRepairTask(q, leftTexts, { files: q.left?.files })
+    if (opts.model?.tier === "party") save("task", { ...rt, ...ownerModel(opts.model.model) })
     createdTask = true
   } else if (opts.parkStuck && !openTasks.length && repairText) {
     const rt = addRepairTask(q, [repairText], { title: "Repair from the God" })
-    if (opts.model?.tier === "party") save("task", { ...rt, model: opts.model.model, rule: undefined, stands: undefined } as KeptTask)
+    if (opts.model?.tier === "party") save("task", { ...rt, ...ownerModel(opts.model.model) } as KeptTask)
     createdTask = true
   }
 
@@ -1563,20 +1583,17 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
   const number = new Map(raw.map((x, i) => [Number(x.t.n), offset + i + 1]))
   const tasks = raw.map(({ t, title, brief }, i) => {
     const n = offset + i + 1
-    const named = p ? allow(p, "party", t.model) : undefined
-    const chosen = p ? choose(rulesOf(p), { model: named, rule: t.rule }, `${title} ${brief}`, modelList().models, allowedFor(p, "party")) : {}
-    const { model, rule, stands } = chosen
     const plain = plainLine(t.plain)
     const prove = readProve(t.proof)
-    return {
-      n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder",
-      ...(model && { model }), ...(rule && { rule }), ...(stands && { stands }),
+    const task = {
+      n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder" as const,
       done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.",
       ...(prove.length && { prove }),
       files: texts(t.files, 200, 200),
       after: [...new Set(list(t.after, 20).map(a => { const k = Number(a); return done.has(k) ? k : number.get(k) }))].filter((a): a is number => !!a && a !== n),
       held: undefined as { n: number; file: string }[] | undefined,
     }
+    return { ...task, ...planTask(p, t, task) }
   })
   const can = new Set<number>(done)
   for (let more = true; more;) {
@@ -2205,13 +2222,15 @@ fi`
   }
   const all_ = [...(keepBranch ? doneTasks : []), ...tasks]
   // Several looked side by side: one more reads all of it and gives one answer.
-  if (lookOnly(all_) && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1)
-    tasks.push({
+  if (lookOnly(all_) && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1) {
+    const join = {
       n: Math.max(highestTask(now, existing), ...tasks.map(t => t.n)) + 1,
-      title: "Join the answers", role: "scout", after: all_.map(t => t.n), files: [], held: undefined,
+      title: "Join the answers", role: "scout" as const, after: all_.map(t => t.n), files: [], held: undefined,
       brief: "Join the reports of the earlier tasks into one short answer. Say where they disagree, and merge suggestions that are the same. Look again only where they disagree.",
       done_means: "One answer covers every report.",
-    })
+    }
+    tasks.push({ ...join, ...planTask(p, { hard: 2, risk: "low", riskWhy: "Combines existing reports." }, join) })
+  }
   let latest = now
   if (!now.absentAsked) {
     const paths = lookOnly(all_) ? [] : planPaths(tasks)
@@ -2491,13 +2510,13 @@ function updateQuestWait(p: Project, q: Quest, ...events: Event[]) {
 }
 
 /** Sends a failed check's reason or a merge conflict back to the builder in its own thread. Returns true when sent, false when a new agent must take over. */
-async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promise<boolean> {
+async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model: string): Promise<boolean> {
   if (get("project", p.id)?.archived) return false
   const r = t.run
   const s = r && serverOf(r)
-  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s)
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supportsTask(s, model)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
-  const away = stays ? leaves(p, t, q.id, sv => !r || canRun(sv, r.model)) : undefined
+  const away = stays ? leaves(p, t, q.id, sv => supportsTask(sv, model)) : undefined
   let said: string | undefined
   if (r && reach && (!stays || away)) {
     said = (await t3.look(r).catch(() => undefined))?.text
@@ -2513,6 +2532,12 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
       stepEvent(q, "start", t.n)
       await tellRun(r, async () => {
         const media = addedWords?.length ? await bring(s, q.media) : ""
+        const project = get("project", p.id), now = fresh(q), server = serverOf(r)
+        const task = get("task", t.id) as KeptTask | undefined
+        const next = project && now && task && decisionFor(project, now, task)
+        if (!project || project.archived || !task?.retryRun || now?.state !== "working" || !next || "wait" in next
+          || next.model !== model || !server?.on || !takes(project, server) || !supportsTask(server, model))
+          throw new Error("The task needs a new routing decision.")
         return merge
           ? merge.need
             ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
@@ -2525,19 +2550,21 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
         const cur = get("task", t.id) as KeptTask | undefined
         const nq = fresh(q)
         if (!get("project", p.id)?.archived && cur && cur.state === "waiting" && cur.retryRun && (nq?.state === "working" || nq?.state === "paused"))
-          save("task", { ...cur, state: "running", run: nextRun, retryRun: undefined, retryProof: undefined, retryMerge: undefined, wordsHad: had, tries: cur.retryMerge ? cur.tries : cur.tries + 1 } as KeptTask)
+          save("task", { ...cur, ...currentAssessment(t, q), ...chosenFields(cur, t, q), state: "running", run: nextRun, retryRun: undefined, retryProof: undefined, retryMerge: undefined, wordsHad: had, tries: cur.retryMerge ? cur.tries : cur.tries + 1 } as KeptTask)
         else void halt(nextRun)
       })
       if (sent && !get("project", p.id)?.archived) {
         taskWaits.delete(t.id)
         const nq = fresh(q)
-        const ev: Event[] = nq && !taskOpen(nq, t.n) ? [{ what: "begun", n: t.n, server: sent.server, model: sent.model }] : []
+        const ev: Event[] = nq && !taskOpen(nq, t.n) ? [{ what: "begun", n: t.n, server: sent.server, model: sent.model, why: t.modelWhy }] : []
         updateQuestWait(p, q, ...ev)
         late(q, had, sent, keepTask(t.id))
         return true
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
+      if (LIMIT.test(message(e))) spent(model, message(e))
+      await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
   }
@@ -2758,8 +2785,19 @@ async function taskStep(questId: string, id: string) {
     if (stepIsHeld(q, "task", t.n)) return
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = `${B}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}`).slice(0, 5)}`
+    const choice = decisionFor(p, q, t)
+    const assessment = currentAssessment(t, q)
+    if ("wait" in choice) {
+      if (t.modelWhy !== choice.wait || !t.riskWhy || !t.modelSource)
+        save("task", { ...t, ...assessment, modelSource: t.modelSource ?? currentTask(t, q).modelSource, modelWhy: choice.wait })
+      return wait(q, choice, id)
+    }
+    const fields = t.merge
+      ? { model: choice.model, modelSource: "automatic" as const, modelWhy: "The Angel resolves the merge.", stands: undefined, rule: undefined }
+      : chosenFields(t, choice, q)
+    const ready = { ...t, ...assessment, ...fields }
     if (t.retryRun) {
-      if (await sendBack(p, q, t, branch)) return
+      if (await sendBack(p, q, ready, branch, choice.model)) return
       const cur = get("task", id) as KeptTask | undefined
       if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working") return
     }
@@ -2767,7 +2805,7 @@ async function taskStep(questId: string, id: string) {
     if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working") return
     let base = `origin/${B}`, parked = false, conflict: string | undefined
     if (cur.parked) {
-      const m = pickFor(p, "party", q, cur.model, undefined, cur.merge ? undefined : fitFor(p, cur))
+      const m = decisionFor(p, q, cur)
       if ("wait" in m) return wait(fresh(q), m, id)
       if (cur.run && cur.parked.thread === cur.run.thread) {
         const s = serverOf(cur.run)
@@ -2796,7 +2834,7 @@ async function taskStep(questId: string, id: string) {
     const had = q.words?.length ?? 0
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? q.words?.slice(cur.wordsAt ?? q.words.length) : undefined
-    const r = await agent(p, cur.merge ? "judge" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n, ...(!cur.merge && { fit: fitFor(p, cur) }),
+    const r = await agent(p, cur.merge ? "judge" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
@@ -2804,14 +2842,18 @@ async function taskStep(questId: string, id: string) {
           ? prompts.small(p, q, cur, { base, branch, questBranch: B, parked, conflict, before, known: known(p, q), files })
           : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, siblings: campaignSiblings(q), history })) })
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
-    if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
+    if ("wait" in r) {
+      if (nq?.state !== "working") return
+      if (now?.state === "waiting" && now.modelWhy !== r.wait) save("task", { ...now, modelWhy: r.wait })
+      return wait(nq, r, id)
+    }
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    save("task", { ...now, stands: standsAfter(p, q, now, r.model), state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+    save("task", { ...now, ...assessment, ...fields, state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
     if (cur.parked?.from && cur.parked.from !== r.server) r.from = cur.parked.from
     if (r.from && cur.parked?.why) r.here = `${cur.parked.why} ${r.here ?? ""}`.trim()
     rememberThread(q.id, r.thread)
     taskWaits.delete(id)
-    const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model }]
+    const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: ready.modelWhy }]
     updateQuestWait(p, nq, ...ev)
     return late(q, had, r, keepTask(id))
   }
@@ -2854,8 +2896,12 @@ async function taskStep(questId: string, id: string) {
     if (!cur) return
     void settle(done)
     taskWaits.delete(id)
-    save("task", { ...cur, state: "waiting", run: done, tries: Math.max(0, cur.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined } as KeptTask)
+    const latest = fresh(q) ?? q
+    const next = decisionFor(get("project", p.id) ?? p, latest, cur)
+    save("task", { ...cur, state: "waiting", run: done, tries: Math.max(0, cur.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined,
+      ...("wait" in next ? { modelWhy: next.wait } : chosenFields(cur, next, latest)) } as KeptTask)
     record(q, { what: "lost", who: "task", n: cur.n, server: done.server, model: done.model, cause: "limit", why: `The model ${lm} has reached its limit.` })
+    if ("wait" in next) wait(fresh(q), next, id)
     return
   }
   if (l.lost) {
@@ -3459,7 +3505,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, ...(beforeJudge.small && { effort: "medium" }), instead: beforeJudge.instead, avoid: builtWith(q.id),
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, ...(beforeJudge.small && { effort: "medium" }),
       message: files => beforeJudge.small
         ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
         : prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })

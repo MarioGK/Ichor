@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { scenario, passCheck } from "../trial-kit.ts"
+import { quests, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("small quest that touches money or access of Ichor never reaches main by the lane", async c => {
   for (const path of ["src/rent-money.ts", "src/access.ts"]) {
@@ -45,6 +45,7 @@ await scenario("small quest that touches money or access of Ichor never reaches 
     }))
 
     const q = c.post(p, { title: "Innocent sounding change", goal: "Update a label", small: true })
+    quests.setQuestModel(q, "party", p.models.party)
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(judgeDuringLane === 0, `${path}: no Angel look may start in the lane when a guarded file was touched (saw ${judgeDuringLane}).`)
     need(leaderRuns === 1, `${path}: expected exactly one Leader run after leaving the lane, saw ${leaderRuns}.`)

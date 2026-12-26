@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { scenario, passCheck } from "../trial-kit.ts"
+import { quests, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("small quest that touches a forbidden place never reaches main by the lane", async c => {
   const p = c.project({ push: "alone" }, { "src/quests.ts": "// engine\n", "src/web/label.txt": "old\n" })
@@ -41,6 +41,7 @@ await scenario("small quest that touches a forbidden place never reaches main by
   }))
 
   const q = c.post(p, { title: "Innocent sounding change", goal: "Update a label", small: true })
+  quests.setQuestModel(q, "party", p.models.party)
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   need(judgeDuringLane === 0, `No Angel look may start in the lane when a forbidden file was touched (saw ${judgeDuringLane}).`)
   need(leaderRuns === 1, `Expected Leader to take over after leaving the lane, saw ${leaderRuns}.`)
