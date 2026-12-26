@@ -10,6 +10,7 @@ import { ArtIcon } from "../game/world.tsx"
 import { change, useLive } from "../live.ts"
 import { ModelPick, unavailableWhy, useModels, type ModelsHook } from "../models.tsx"
 import { useKeeper } from "../settings/save.ts"
+import { DeepSeek } from "./deepseek.tsx"
 import "./teach.css"
 
 const PHONE = "(max-width: 999px)"
@@ -113,7 +114,7 @@ function Cards({ p }: { p?: Project }) {
 
   const one = (id: string, f: (r: TeachRule) => TeachRule) => (l: TeachRule[]) => l.map(r => r.id === id ? f(r) : r)
   const toggle = (id: string) => setOpen(o => o.includes(id) ? o.filter(x => x !== id) : phone ? [id] : [...o, id])
-  const nameOf = (model: string) => label(splitModel(model).key, cat.models) || model
+  const nameOf = (model: string) => (label(splitModel(model).key, cat.models) || model).slice(0, 60)
   const pick = (id: string, model: string) => act(one(id, r => {
     const { families: _, ...rest } = r
     return { ...rest, model, name: nameOf(model) }
@@ -190,6 +191,12 @@ function Cards({ p }: { p?: Project }) {
       {why && <p className="st-note" data-bad="" role="alert">{why}</p>}
     </div>}
 
+    <DeepSeek cat={cat} p={p} gods={gods} rules={rules} choose={own ? (id, model) => {
+      if (!id) return add(model)
+      pick(id, model)
+      setOpen(o => phone ? [id] : [...new Set([...o, id])])
+      next.current = `[data-rule="${id}"] .tc-model .mp-trigger`
+    } : undefined} />
     {!rules.length && <p className="tc-none">No model is taught yet.</p>}
     <ol className="tc-list">
       {rules.map((r, i) => {
@@ -219,6 +226,7 @@ function Cards({ p }: { p?: Project }) {
             <div className="tc-model"><span>Model</span>
               <ModelPick value={(r.model ?? stateOf(r, cat.models, p ? allowedIn(p) : gods[0] ? allowedIn(gods[0]) : []).model) || ""} placeholder={r.name} onPick={m => pick(r.id, m)} label={`Model for ${r.name}`} tier="party" project={p?.id} small once />
             </div>
+            {r.model && <code className="tc-spec">{r.model}</code>}
             <span className="tc-label">What it is for</span>
             <Field {...words("for")} kind="for" label={`What ${r.name} is for`} placeholder="Such as: benchmarks and timing" max={600} value={r.for}
               onChange={v => edit(one(r.id, x => ({ ...x, for: v })))} onBlur={leave} />
@@ -274,6 +282,7 @@ function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Pro
     {bad === "server" && <p>No server can run it now. {unavailableWhy(servers)}</p>}
     {!!not.length && bad !== "unread" && bad !== "gone" && <>
       <p className="ask">{p ? "Not allowed yet" : `Not allowed yet in ${not.length} of ${gods.length} ${gods.length === 1 ? "God" : "Gods"}`}</p>
+      {model && <p><code>{model}</code>Party only · {p ? "this workspace only" : "all active workspaces"}</p>}
       {model && <Button size="sm" onClick={() => void allow()}>Allow it</Button>}
     </>}
     {why && <p className="st-note" data-bad="" role="alert">{why}</p>}

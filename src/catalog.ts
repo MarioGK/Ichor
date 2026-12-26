@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { readServerHearing, soundSummary } from "./hearing.ts"
 import {
+  CATALOG_FRESH_MS,
   defaultOptionId,
   extractLevelOption,
   humanName,
@@ -22,7 +23,6 @@ import { all, get, home, save } from "./store.ts"
 import { cli } from "./t3.ts"
 import type { Server } from "./types.ts"
 
-const REFRESH_MS = 30 * 60_000
 const INITIAL_WAIT_MS = 10_000
 const SEARCH_TERMS = "gpt claude gemini glm deepseek kimi minimax qwen grok llama mistral o3 o4 free"
 
@@ -68,6 +68,26 @@ const cachePath = () => `${home}/models.json`
 const snapshots = new Map<string, ServerSnapshot>()
 let inflight: Promise<ModelList> | undefined
 
+function snapshotGoodAt(s: Pick<ServerSnapshot, "at" | "ok" | "goodAt">): number | undefined {
+  if (typeof s.goodAt === "number" && Number.isFinite(s.goodAt)) return s.goodAt
+  if (s.ok && typeof s.at === "number" && Number.isFinite(s.at)) return s.at
+  return undefined
+}
+
+function failedSnapshot(serverId: string, prev: ServerSnapshot | undefined, why: string, now: number): ServerSnapshot {
+  const goodAt = prev ? snapshotGoodAt(prev) : undefined
+  if (prev && (prev.providers.length || goodAt !== undefined)) {
+    return {
+      ...prev,
+      at: now,
+      ok: false,
+      why,
+      ...(goodAt !== undefined ? { goodAt } : {}),
+    }
+  }
+  return { id: serverId, at: now, ok: false, more: 0, why, providers: [] }
+}
+
 function loadCache() {
   try {
     const p = cachePath()
@@ -76,7 +96,9 @@ function loadCache() {
     if (!Array.isArray(parsed?.servers)) return
     for (const s of parsed.servers) {
       if (!s || typeof s.id !== "string" || !Array.isArray(s.providers)) continue
-      snapshots.set(s.id, s)
+      const goodAt = snapshotGoodAt(s)
+      const { goodAt: _drop, ...rest } = s
+      snapshots.set(s.id, goodAt !== undefined ? { ...rest, goodAt } : rest)
     }
   } catch (e) {
     console.warn("Could not read cached models.json:", e instanceof Error ? e.message : String(e))
@@ -313,7 +335,7 @@ function limitUntilFor(accounts: ParsedAccountLimits[], driver: string, provider
     for (const w of acc.windows) {
       if (w.usedPercent < 100) continue
       if (!windowMatches(acc.driver, w.id, modelId)) continue
-      const until = w.resetsAt !== undefined ? (w.resetsAt > now ? w.resetsAt : undefined) : now + REFRESH_MS
+      const until = w.resetsAt !== undefined ? (w.resetsAt > now ? w.resetsAt : undefined) : now + CATALOG_FRESH_MS
       if (until !== undefined && (maxUntil === undefined || until > maxUntil)) maxUntil = until
     }
   }
@@ -424,11 +446,7 @@ async function readServer(s: Server): Promise<ServerSnapshot> {
     const errTag = r.out.match(/^@err (\w+)$/m)?.[1]
     const rawWhy = errTag === "auth" ? "not signed in" : r.err || errTag || "read failed"
     const why = plainWhy(rawWhy, "server")
-    const prev = snapshots.get(s.id)
-    if (prev && prev.providers.length) {
-      return { ...prev, at: now, ok: false, why }
-    }
-    return { id: s.id, at: now, ok: false, more: 0, why, providers: [] }
+    return failedSnapshot(s.id, snapshots.get(s.id), why, now)
   }
   const limBlock = extractBlocks(r.out, "@ichor-limits-begin", "@ichor-limits-end")[0]
   const limits = limBlock ? parseLimits(limBlock) : []
@@ -453,14 +471,12 @@ export function refreshModels(opts: { requireMeasured?: boolean } = {}): Promise
     const results = await Promise.all(targets.map(s => readServer(s).catch((e): ServerSnapshot => {
       const now = Date.now()
       const why = plainWhy(e instanceof Error ? e.message : String(e), "server")
-      const prev = snapshots.get(s.id)
-      return prev && prev.providers.length ? { ...prev, at: now, ok: false, why } : { id: s.id, at: now, ok: false, more: 0, why, providers: [] }
+      return failedSnapshot(s.id, snapshots.get(s.id), why, now)
     })))
     let changed = false
     for (const snap of results) {
-      const prev = snapshots.get(snap.id)
       snapshots.set(snap.id, snap)
-      if (snap.ok || !prev) changed = true
+      changed = true
     }
     // Drop cached snapshots for servers removed from the store.
     const liveIds = new Set(all("server").map(s => s.id))
@@ -484,7 +500,7 @@ export async function watchCatalog(): Promise<never> {
   }
   for (;;) {
     await refreshModels({ requireMeasured: true }).catch(e => console.error("Refreshing models:", e))
-    await Bun.sleep(REFRESH_MS)
+    await Bun.sleep(CATALOG_FRESH_MS)
   }
 }
 
@@ -496,7 +512,17 @@ export function modelList(now = Date.now()): ModelList {
   const activeSnaps = [...snapshots.values()].filter(s => !knownServers.size || knownServers.has(s.id))
 
   const servers: ServerCatalog[] = activeSnaps
-    .map(s => ({ id: s.id, at: s.at, ok: s.ok, more: s.more, ...(s.why ? { why: s.why } : {}) }))
+    .map(s => {
+      const goodAt = snapshotGoodAt(s)
+      return {
+        id: s.id,
+        at: s.at,
+        ...(goodAt !== undefined ? { goodAt } : {}),
+        ok: s.ok,
+        more: s.more,
+        ...(s.why ? { why: s.why } : {}),
+      }
+    })
     .sort((a, b) => a.id.localeCompare(b.id))
 
   type Merged = {
@@ -518,6 +544,9 @@ export function modelList(now = Date.now()): ModelList {
         const ms: ModelServer = {
           id: snap.id,
           can: prov.canRun,
+          listed: true,
+          levels: [...m.levels],
+          ...(m.level ? { level: m.level } : {}),
           ...(!prov.canRun && prov.why ? { why: prov.why } : {}),
           ...(until !== undefined ? { until } : {}),
         }
@@ -553,7 +582,7 @@ export function modelList(now = Date.now()): ModelList {
       if (prov.canRun) continue
       for (const cur of byKey.values()) {
         if (cur.provider !== prov.id || cur.servers.has(snap.id)) continue
-        cur.servers.set(snap.id, { id: snap.id, can: false, ...(prov.why ? { why: prov.why } : {}) })
+        cur.servers.set(snap.id, { id: snap.id, can: false, listed: false, ...(prov.why ? { why: prov.why } : {}) })
       }
     }
   }
