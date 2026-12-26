@@ -1,0 +1,418 @@
+/* Voice message and sound attachment player, waveform seek bar, folded words, and model delivery line.
+ * Dark-only: uses strictly the tokens from style.css. */
+
+.vm-audio {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* --- Player core (used in tray, chat, and quest page) --- */
+
+.vm-player {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--text);
+}
+
+.vm-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vm-play {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 3px;
+  background: var(--blood);
+  border: 1px solid var(--blood);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: inset 0 1px #ffffff26;
+  transition: background 0.14s, border-color 0.14s, opacity 0.1s;
+}
+
+.vm-play:hover:not(:disabled) {
+  background: var(--bright);
+  border-color: var(--bright);
+  color: #fff;
+}
+
+.vm-play:active:not(:disabled) {
+  opacity: 0.8;
+}
+
+.vm-play[data-playing="true"] {
+  background: var(--raise);
+  border-color: var(--blood);
+  color: var(--bright);
+  box-shadow: none;
+}
+
+.vm-play:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.vm-center {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+/* Seek slider: at least 44px tall touch target, touch-action: none for smooth thumb scrubbing */
+
+.vm-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding: 6px 2px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: 3px;
+}
+
+.vm-slider:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 1px;
+}
+
+/* Waveform from peaks */
+
+.vm-peaks {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.vm-bar {
+  flex: 1 1 0;
+  min-width: 1px;
+  min-height: 4px;
+  border-radius: 1px;
+  background: var(--seam-2);
+}
+
+.vm-bar[data-past="true"] {
+  background: var(--bright);
+}
+
+/* Fallback plain progress line when no peaks are present */
+
+.vm-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--seam-2);
+  pointer-events: none;
+}
+
+.vm-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--bright);
+}
+
+.vm-thumb {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: var(--text);
+  border: 1px solid var(--blood);
+}
+
+.vm-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--dim);
+}
+
+.vm-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--silver);
+}
+
+.vm-state-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--dim);
+}
+
+.vm-speed {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--raise);
+  border: 1px solid var(--seam-2);
+  color: var(--silver);
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vm-speed:hover:not(:disabled) {
+  border-color: var(--silver-mid);
+  color: var(--text);
+}
+
+.vm-speed[data-fast="true"] {
+  border-color: var(--blood);
+  color: var(--bright);
+}
+
+.vm-speed:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.vm-error {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ask);
+  overflow-wrap: anywhere;
+}
+
+/* --- Compact mode inside the composer tray --- */
+
+.tray.chip-tray > li.chip-sound {
+  grid-column: 1 / -1;
+  border-left-color: var(--blood);
+}
+
+.chip-sound-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 6px 5px 7px;
+  display: grid;
+  gap: 3px;
+}
+
+.chip-sound-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--dim);
+}
+
+.chip-sound-name {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.vm-player[data-compact="true"] .vm-controls {
+  gap: 6px;
+}
+
+.vm-player[data-compact="true"] .vm-peaks {
+  height: 24px;
+}
+
+.chip-sound-words {
+  margin: 0;
+  padding: 4px 8px 5px;
+  border-top: 1px solid var(--seam);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.chip-sound-words[data-missing="true"] {
+  color: var(--ask);
+  background: color-mix(in srgb, var(--ask) 10%, var(--plate));
+}
+
+/* --- Sound attachment card in chat & quest page --- */
+
+.vm-card {
+  display: grid;
+  gap: 6px;
+  width: min(400px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  padding: 9px 10px 7px;
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-left: 2px solid var(--blood);
+  border-radius: 3px;
+  color: var(--text);
+}
+
+.vm-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--dim);
+}
+
+.vm-file-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.vm-file-size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  margin-top: -2px;
+}
+
+/* Words below player (attached sound files & late transcription) */
+
+.vm-words-box {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--seam);
+}
+
+.vm-words {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vm-words[data-folded="true"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.vm-words-toggle {
+  justify-self: start;
+  min-height: 36px;
+  padding: 2px 8px;
+  font-size: 12.5px;
+  border-radius: 3px;
+}
+
+.vm-words-status {
+  margin: 0;
+  padding-top: 5px;
+  border-top: 1px solid var(--seam);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+/* One small delivery line below a message or quest file (Message.went / Run.went) */
+
+.vm-went {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+/* --- Narrow phone & touch adjustments --- */
+
+@media (max-width: 759px), (pointer: coarse) {
+  .vm-card {
+    width: 100%;
+    padding: 8px 9px 6px;
+  }
+
+  .vm-words-toggle {
+    min-height: 44px;
+    padding: 4px 10px;
+  }
+
+  .vm-peaks {
+    gap: 1.5px;
+  }
+}
+
+@media (max-height: 480px) {
+  .chip-sound-main {
+    padding: 3px 5px 3px 6px;
+  }
+
+  .vm-player[data-compact="true"] .vm-peaks {
+    height: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .vm-play {
+    transition: none;
+  }
+  :root:not([data-motion="anyway"]) .vm-play:active:not(:disabled) {
+    opacity: 1;
+  }
+}

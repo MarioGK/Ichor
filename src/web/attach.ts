@@ -15,6 +15,7 @@ import { parseKind, type Target } from "./outbox.ts"
 import { sniffPhoto } from "./photo-sniff.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 import type { Uploaded, UploadState, UploadTarget } from "./upload.ts"
+import { clearLargeAudioHearing, needsBrowserWords, transcribeLargeAudio } from "./voice-message.tsx"
 import "./attach.css"
 
 export type AttachFile = {
@@ -35,9 +36,15 @@ export type AttachFile = {
   label?: string
   /** Quiet note on a ready video when stills or words are missing. */
   quiet?: string
-  /** Object URL for a prepared displayable picture or video. Never HEIC before conversion, never SVG/HTML. */
+  /** Object URL for a prepared displayable picture, sound or video. Never HEIC before conversion, never SVG/HTML. */
   preview?: string
-  previewKind?: "picture" | "video"
+  previewKind?: "picture" | "video" | "sound"
+  seconds?: number
+  peaks?: number[]
+  takeId?: string
+  voicePending?: boolean
+  wordsStatus?: string
+  wordsFailed?: string
   /** Plain error sentence when a step failed. */
   error?: string
   /** Whether a "Try again" button can help. */
@@ -258,6 +265,8 @@ export function startAttach(args: RunAttachArgs): () => void {
         patch({ kind: "picture", preview: setPreview(workFile), previewKind: "picture", blob: workFile, type: photoMime })
       } else if (video) {
         patch({ kind: "video", preview: setPreview(workFile), previewKind: "video" })
+      } else if (!initialBlocked && detected.kind === "sound" && head.length) {
+        patch({ preview: setPreview(workFile), previewKind: "sound" })
       }
 
       // 2. Prepare photo: resize upright, strip location, convert HEIC on demand.
@@ -369,15 +378,34 @@ export function startAttach(args: RunAttachArgs): () => void {
         if (cancelled) return
       }
 
-      // Let server-detected kind, odd, and macros win; never keep a preview for SVG, HTML, or non-picture/video.
+      // Let server-detected kind, odd, and macros win; never keep a preview for SVG, HTML, or non-media files.
       const finalKind = parseKind(media.kind) ?? detected.kind
       const finalOdd = typeof media.odd === "string" && media.odd.trim() ? media.odd : undefined
       const finalMacros = media.macros === true ? true : undefined
       const finalBlocked = svgOrHtmlKind({ name: media.name, type: media.type, kind: finalKind })
-      const keepPreview = !finalBlocked && (finalKind === "picture" || finalKind === "video")
+      const keepPreview = !finalBlocked && (finalKind === "picture" || finalKind === "video" || finalKind === "sound")
       if (!keepPreview && previewUrl) {
         URL.revokeObjectURL(previewUrl)
         previewUrl = undefined
+      }
+
+      // Publishing ready synchronously releases a queued send. Wait for the final
+      // piece to be stored first, including the time the browser takes to decode.
+      if (speechEnabled() && needsBrowserWords(media)) {
+        const result = await transcribeLargeAudio(media.id, source, {
+          signal: ac.signal,
+          onProgress: p => patch({ wordsStatus: p.text }),
+        })
+        if (cancelled) {
+          void clearLargeAudioHearing(media.id)
+          return
+        }
+        patch({ wordsStatus: undefined })
+        if (!result.ok) {
+          await clearLargeAudioHearing(media.id)
+          onError(result.error || "The words are missing. Try again.", true)
+          return
+        }
       }
 
       // A voice recording through /media/up still delivers its transcribed text.
@@ -392,6 +420,7 @@ export function startAttach(args: RunAttachArgs): () => void {
           type: media.type,
           size: media.size,
           kind: finalKind,
+          ...(finalKind === "sound" && { seconds: media.seconds, peaks: media.peaks }),
           odd: finalOdd,
           macros: finalMacros,
           part: 1,

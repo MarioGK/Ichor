@@ -5,6 +5,8 @@ import { kindOfFile } from "./file-kind.ts"
 import { MOST } from "./limits.ts"
 import { get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
+import { recordingWords } from "./voice-results.ts"
+import { decodeWav } from "./wav.ts"
 
 export { MOST }
 const dir = `${home}/media`
@@ -52,7 +54,62 @@ function bucket() {
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
-type Meta = { name: string; by: string; project?: string; of?: string }
+const MAX_PEAKS = 64
+const MAX_SECONDS = 86_400
+
+/** Computes duration in seconds and up to 64 integer waveform peaks (0..100) from WAV bytes. */
+export function wavMetrics(bytes: Uint8Array): { seconds: number; peaks: number[] } | undefined {
+  try {
+    const { samples, sampleRate } = decodeWav(bytes)
+    if (!samples.length || sampleRate <= 0) return undefined
+    const seconds = Math.round((samples.length / sampleRate) * 100) / 100
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_SECONDS) return undefined
+    const bars = Math.min(MAX_PEAKS, samples.length)
+    const peaks: number[] = []
+    for (let b = 0; b < bars; b++) {
+      const from = Math.floor((b * samples.length) / bars)
+      const to = Math.max(from + 1, Math.floor(((b + 1) * samples.length) / bars))
+      let peak = 0
+      for (let i = from; i < to; i++) {
+        const v = Math.abs(samples[i]!)
+        if (v > peak) peak = v
+      }
+      peaks.push(Math.max(0, Math.min(100, Math.round(peak * 100))))
+    }
+    return { seconds, peaks }
+  } catch {
+    return undefined
+  }
+}
+
+/** Parses optional checked `seconds` and comma-separated `peaks` (at most 64 integers 0..100) query values. */
+export function parseAudioQuery(q: URLSearchParams): { seconds?: number; peaks?: number[] } {
+  const out: { seconds?: number; peaks?: number[] } = {}
+  const rawSec = q.get("seconds")
+  if (rawSec !== null && /^\d{1,5}(?:\.\d{1,3})?$/.test(rawSec.trim())) {
+    const n = Number(rawSec.trim())
+    if (Number.isFinite(n) && n > 0 && n <= MAX_SECONDS) out.seconds = Math.round(n * 100) / 100
+  }
+  const rawPeaks = q.get("peaks")
+  if (rawPeaks !== null && rawPeaks.trim()) {
+    const parts = rawPeaks.trim().split(",")
+    if (parts.length >= 1 && parts.length <= MAX_PEAKS) {
+      const parsed: number[] = []
+      let ok = true
+      for (const p of parts) {
+        const s = p.trim()
+        if (!/^\d{1,3}(?:\.\d+)?$/.test(s)) { ok = false; break }
+        const n = Number(s)
+        if (!Number.isFinite(n) || n < 0 || n > 100) { ok = false; break }
+        parsed.push(Math.round(n))
+      }
+      if (ok) out.peaks = parsed
+    }
+  }
+  return out
+}
+
+type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean; take?: string; of?: string }
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
@@ -68,6 +125,19 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     size,
   )
   const type = detected.type
+  let words: string | undefined
+  let seconds: number | undefined
+  let peaks: number[] | undefined
+  if (type === "audio/wav") {
+    const bytes = await file.bytes()
+    if (x.voiceDone && x.take) words = recordingWords(x.by, x.project, x.take, bytes)
+    const metrics = wavMetrics(bytes)
+    if (metrics) { seconds = metrics.seconds; peaks = metrics.peaks }
+  }
+  if (type.startsWith("audio/")) {
+    if (seconds === undefined && x.seconds !== undefined) seconds = x.seconds
+    if (peaks === undefined && x.peaks !== undefined) peaks = x.peaks
+  }
   if (terrascale) {
     const put = await (await bucket()).put(id, file, { contentType: type })
     if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
@@ -77,6 +147,10 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     kind: detected.kind,
     ...(detected.odd !== undefined && { odd: detected.odd }),
     ...(detected.macros && { macros: true }),
+    ...(words && { words }),
+    ...(type.startsWith("audio/") && x.voiceDone && { voice: true }),
+    ...(seconds !== undefined && { seconds }),
+    ...(peaks !== undefined && { peaks }),
     ...(x.of && { of: x.of }),
   }) as Media
 }
