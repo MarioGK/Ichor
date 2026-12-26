@@ -854,6 +854,11 @@ console.log("final tail marker");
   need("proofs" in res, "the job came back")
   eq(res.proofs.map(p => p.state).join(), "none,ok,bad", "too long is no fault, a real failure is")
   need(/Not proven/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
+  // After a restart of Ichor nobody waits for the same end once more, but who gives it longer gets a real answer.
+  const slow = { run: "sleep 3; echo through" }, server = all("server").find(s => s.on)!
+  await prove(project, { commit: c2, on: server, most: 1, wants: [slow] })
+  const t = Date.now(), cut = await prove(project, { commit: c2, on: server, most: 1, wants: [slow] }), longer = await prove(project, { commit: c2, on: server, most: 30, wants: [slow] })
+  need("proofs" in cut && cut.proofs[0]!.state === "none" && "proofs" in longer && longer.proofs[0]!.state === "ok", `${JSON.stringify([cut, longer]).slice(0, 400)} ${Date.now() - t}`)
 }
 
 // --- 16c. A long check is ended when its place is needed, and one left over from before a restart makes room ---

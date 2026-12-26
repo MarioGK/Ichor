@@ -720,7 +720,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
       }
     }
     const testNote = await waitNote(l => l.find(n => n.tag === "test"), "test notification")
-    need(testNote.title === "Notifications work" && testNote.url === "/#settings", `Unexpected test notification: ${JSON.stringify(testNote)}`)
+    need(testNote.title === "Notifications work" && testNote.url === "/settings", `Unexpected test notification: ${JSON.stringify(testNote)}`)
     checks.push(`test arrived: title="${testNote.title}", url="${testNote.url}"`)
     await clearAllNotes()
 
@@ -747,7 +747,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     need(
       modelNote.title === "Ichor: which model goes on with 'Build logo picker'?"
       && modelNote.body.length > 0
-      && modelNote.url === "/#w/p-model/quest/q-model",
+      && modelNote.url === "/ichor/1-build-logo-picker",
       `Bad model choice notification: ${JSON.stringify(modelNote)}`,
     )
     const maxActs = await drv.evalJson<number | null>(`return typeof Notification.maxActions === "number" ? Notification.maxActions : null;`)

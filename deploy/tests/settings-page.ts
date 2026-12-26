@@ -60,7 +60,8 @@ const everything = () => withPage({}, async page => {
   await page.eval(`document.querySelector(".write textarea").focus()`); await page.keys("Two"); await page.press("Enter"); await page.keys("lines")
   need(await page.eval(`document.querySelector(".write textarea").value`) === "Two\nlines", "Enter still sends.")
   await page.press("Enter", { ctrl: true }); await page.waitFor(`document.querySelector(".write textarea").value === ""`, { label: "Ctrl and Enter sends" }); passed++
-  await page.goto(ichor.url + "/?again"); await page.waitFor(`location.hash === "#w/harbor/chat"`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
+  // Harbor gets another name meanwhile, and so another address.
+  await page.goto(ichor.url + "/?again"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
   await open(page, "settings/you"); await click(page, "enter", "Sends"); await saved(page, "enter")
   await open(page, "settings/about"); await page.waitFor(`${row("keys")}?.innerText.includes("Missing")`, { label: "which keys are there" })
   need(await page.eval(`${row("version")}.innerText.includes("Ichor learned to fly")`), "What is new does not show.")
@@ -71,9 +72,9 @@ const everything = () => withPage({}, async page => {
   // The search leads to one setting, marks it, and Escape in a "?" closes only that.
   await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
-  await page.waitFor(`location.hash === "#settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
+  await page.waitFor(`location.pathname === "/settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
   await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
-  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.hash.startsWith("#settings/look")`), "Escape in a ? leaves the page.")
+  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.pathname.startsWith("/settings/look")`), "Escape in a ? leaves the page.")
   await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
 })
 

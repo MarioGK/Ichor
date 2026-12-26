@@ -1,0 +1,40 @@
+#!/bin/bash
+# Starts as root: the door for Ichor (SSH), the way to the models, and T3 Code as the user `god`. Each one starts again when it ends.
+set -u
+umask 077
+. /etc/profile.d/ichor-gods.sh
+chmod 700 /root
+mkdir -p /data/ssh /data/home/.ichor /data/home/.claude /data/home/.config/opencode /run/sshd
+chmod 755 /data /run/sshd
+[ -s /data/ssh/host_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C ichor-gods -f /data/ssh/host_ed25519
+install -m 644 /root/keys/ichor.pub /etc/ssh/ichor.pub
+# Ichor sees by this file that Git here has no login of its own, and gives it one that is worth something only at Ichor.
+# In it stands the nearest address of Ichor.
+printf %s "${ICHOR_NEAR:-}" > /data/home/.ichor/wants-git
+[ -s /data/home/.claude.json ] || echo '{"hasCompletedOnboarding":true}' > /data/home/.claude.json
+[ "$(stat -c %U /data/home/.t3 2>/dev/null)" = god ] || chown -R god:god /data/home
+chown god:god /data/home /data/home/.ichor /data/home/.ichor/wants-git /data/home/.claude /data/home/.claude.json /data/home/.config /data/home/.config/opencode
+as_god() { setpriv --reuid=god --regid=god --init-groups env HOME=/data/home USER=god LOGNAME=god SHELL=/bin/bash "$@"; }
+keep() {
+    local name=$1 began; shift
+    while :; do
+        began=$SECONDS
+        "$@"
+        echo "$(date '+%F %T') $name ended with $?, it starts again"
+        [ $((SECONDS - began)) -ge 10 ] && sleep 1 || sleep 3
+    done
+}
+trap 'trap - TERM INT; kill -TERM 0; sleep 3; exit 0' TERM INT
+keep "The door" /usr/sbin/sshd -D -e &
+keep "The way to the models" bun /app/models.ts &
+# What OpenCode offers: every model of the proxy, asked for again at each start. T3 Code does not wait for it.
+offer() {
+    for _ in $(seq 60); do curl -fs -m 5 -o /tmp/models.json http://127.0.0.1:8317/v1/models && break; sleep 1; done
+    [ -s /tmp/models.json ] || return
+    jq '{provider:{cliproxy:{npm:"@ai-sdk/openai",name:"CLI proxy",options:{baseURL:"http://127.0.0.1:8317/v1",apiKey:"{env:ICHOR_MODEL_KEY}"},models:([.data[].id|{(.):{}}]|add)}}}' /tmp/models.json > /tmp/opencode.json &&
+        install -o god -g god -m 600 /tmp/opencode.json /data/home/.config/opencode/opencode.json
+}
+offer &
+cd /data/home
+keep "T3 Code" as_god t3 serve --host 127.0.0.1 --port 3773 --no-browser &
+wait

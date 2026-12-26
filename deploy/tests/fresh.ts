@@ -321,8 +321,8 @@ try {
 
     await ownerPage.pressKey("Escape", "Escape", 27)
     await ownerPage.waitFor(`!document.querySelector(".fresh-menu")`, "menu closed on Escape")
-    const afterEscHash = await ownerPage.evalPage<string>(`location.hash`)
-    need(afterEscHash === "#w/p-main/chat", `Escape in phone menu must not navigate away, got ${afterEscHash}`)
+    const afterEscHash = await ownerPage.evalPage<string>(`location.pathname`)
+    need(afterEscHash === "/lantern/chat", `Escape in phone menu must not navigate away, got ${afterEscHash}`)
 
     // Open menu and close via outside click.
     await ownerPage.evalPage(`document.querySelector(".fresh-menu-btn").click()`)

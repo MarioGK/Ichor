@@ -10,6 +10,7 @@ import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf, writeTime } from "./clock.ts"
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
+import { collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
@@ -35,7 +36,7 @@ import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
 import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
-import { questsWait, shopFree, shopOpen, shopSpare, shopWait, takeShop } from "./shop.ts"
+import { began, questsWait, shopFree, shopSpare, shopWait, takeShop, shopFullest } from "./shop.ts"
 import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -63,6 +64,8 @@ const TASK_MERGES = 4
 /** So many finished quests are compiled and tested together at most: more would make it hard to find the guilty one. */
 const TOGETHER_MOST = 6
 const ROUNDS = 3
+/** Ichor itself goes live at most once in this time while tests run. */
+export const RELEASE = { everyMs: 5 * 60_000 }
 /** A Leader may wait for so many open quests that the wish did not name. */
 const WAITS_MOST = 3
 const ROUNDS_MOST = 6
@@ -639,7 +642,8 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const pickedModel = m.model
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
-  const angel = tier === "judge" ? place(p, quest, m.model, sv => !!sv.rented && canRun(sv, m.model) && shopOpen(sv), true) : undefined
+  const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
+  const angel = tier === "judge" ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
   const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
@@ -1421,18 +1425,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const into = all("quest").find(o => o.project === p.id && o.n === Number(text))
     if (into) joinInto(q, into, o => act(o, "stop"))
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
-    const openLater = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
-    if (!openLater.length) return
-    const listText = openLater.map(f => `- ${f.text}`).join("\n")
-    const goal = `Small things left from quest ${q.n} ("${q.title}"):\n${listText}`
-    const made = post(p, {
-      title: `Small things left from quest ${q.n}`,
-      goal,
-      words: openLater.map(f => f.text),
-      by: q.by,
-      hero: q.hero,
-    })
-    set({ laterQuest: made.n })
+    if (leftWords([q]).length) makeLeft(p, [q])
   } else if (what === "make" && q.state === "delivered" && q.report) {
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
@@ -1783,6 +1776,7 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
       liveAgent: begun && hasLiveAgent(q, tasks),
       replanned: !!q.replanned,
       anyway: q.anyway,
+      low: isLeftover(q),
       behind: q.behind,
       buildsOn: q.small || lookOnly(tasks) ? [] : buildsOnNumbers(q),
       archived: archived.has(q.project),
@@ -1983,6 +1977,8 @@ async function planning(p: Project, q: Kept) {
   if (!q.leader) {
     if (stepIsHeld(q, "leader")) return
     const existing = tasksOf(q)
+    if (isLeftover(q) && !existing.length && questsWait() && Date.now() - q.at < 2 * LEFT.everyMs)
+      return void wait(q, { wait: "Small things left over begin when no wish of a person waits for a workshop.", cause: "quest" })
     const doneTasks = existing.filter(t => t.state === "done")
     const keepBranch = !!q.replanned || !!q.advice || doneTasks.length > 0
     const fromWords = !existing.length && !q.replanned && !q.advice
@@ -2228,7 +2224,8 @@ fi`
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   const rest = now.clock?.again ? clean(a.rest, 8_000) : ""
-  if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
+  if (rest && makesNone(next)) leaveOver(next, [rest])
+  else if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
@@ -3158,7 +3155,7 @@ function turnTick(p: Project) {
   // A train that broke up leaves again as soon as its branch is back, before anybody else gets the turn.
   if (all_.some(q => fresh(q)?.unjoin && at(fresh(q)!))) return
   const line = all_.map(q => fresh(q)!).filter(q => at(q) && q.ride === undefined)
-  const { give, end } = turns(line.map(q => ({ n: q.n, at: q.at, passed: !!q.passed, round: q.round, clash: q.passed || !tried(q) ? q.clash : undefined, turn: q.turn, joined: q.state !== "working" && !!q.commit })), Date.now())
+  const { give, end } = turns(line.map(q => ({ n: q.n, at: q.at, passed: !!q.passed, low: isLeftover(q), round: q.round, clash: q.passed || !tried(q) ? q.clash : undefined, turn: q.turn, joined: q.state !== "working" && !!q.commit })), Date.now())
   for (const q of all_) { const now = fresh(q); if (now && !at(now) && (now.clash || now.turn)) save("quest", { ...now, clash: undefined, turn: undefined } as Kept) }
   const taken = new Set<number>()
   for (const q of line) {
@@ -3240,7 +3237,7 @@ function testTick(p: Project) {
     q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed) && q.provedCommit !== q.commit
     && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs).runWants.length > 0)
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
-    .sort((a, b) => Number(!!b.small) - Number(!!a.small) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
+    .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
   // Ichor was started again in the middle of a test: the same quests go on with the same version.
   const going_ = ready.find(q => q.trying)?.trying?.commits
@@ -4174,6 +4171,18 @@ async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept | undefi
   return deliver(get("project", p.id) ?? p, fresh(q) ?? q)
 }
 
+/** One quest out of what these left over. */
+function makeLeft(p: Project, from: Kept[]) {
+  const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.by, hero: from[0]!.hero })
+  for (const q of from) save("quest", { ...(fresh(q) ?? q), laterQuest: made.n } as Kept)
+}
+
+/** Every few hours what the Angels left over becomes one quest. */
+function leftTick(p: Project) {
+  const from = collect((all("quest") as Kept[]).filter(q => q.project === p.id))
+  if (from.length) makeLeft(p, from)
+}
+
 /** Marks a quest delivered, tells its chat and any God that asked for it. */
 function deliver(p: Project, q: Quest): Kept | undefined {
   const now = fresh(q)
@@ -4187,9 +4196,7 @@ function deliver(p: Project, q: Quest): Kept | undefined {
     : undefined
   const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
-  // What the Angel found and what stops nobody becomes one small repair right after.
-  // Such a repair makes no further one by itself: what is left then stands on its page.
-  if (done.findings?.some(f => f.weight === "later" && f.open) && !(all("quest") as Kept[]).some(o => o.project === done.project && o.laterQuest === done.n)) act(done, "later")
+  // What the Angel found and what stops nobody stands on its page and is collected with that of other quests, see leftTick().
   about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
   // Another God asked for it: its chat hears it too, without the picture.
   const asker = done.by ? get("project", done.by) : undefined
@@ -4336,6 +4343,14 @@ function landTick(p: Project) {
   const some = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing")
   if (!some.length) return void landWaits.delete(p.id)
   // One version after the other: each is looked at before the next one comes. What is ready meanwhile goes together after it.
+  // Each release starts Ichor again, and that costs every test that runs: 13 releases in 40 minutes kept some of them from ever ending. So while
+  // tests run, what is ready goes together. What is urgent or small does not wait.
+  const next = began.from + RELEASE.everyMs
+  if (testing.size && Date.now() < next && trying.own(p) && !some.some(q => q.small || /^urgent\b/i.test(q.title))) {
+    const at = new Date(next).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    for (const q of some) wait(q, { wait: `Finished. It goes live at ${at}, together with what else is ready then.`, cause: "quest" })
+    return
+  }
   const ahead = p.live ? (all("quest") as Kept[]).find(q => q.project === p.id && q.state === "going" && Date.now() - (q.pushed ?? 0) < liveTry.tryTiming.checkMs) : undefined
   if (ahead) { for (const q of some) wait(q, { wait: `Quest ${ahead.n} goes live first. Then it is this one's turn.`, cause: "quest" }); return }
   for (const q of some) if (!q.commit) move(q, { state: "judging", judge: undefined })
@@ -4513,6 +4528,12 @@ async function readQuestNotice(p: Project, q: Kept) {
 
 // --- The hour ---
 
+/** What a quest made of leftovers leaves over itself stands on its page, and becomes a quest only when the owner wants it. */
+function leaveOver(q: Kept, left: string[]) {
+  const now = fresh(q) ?? q, n = Math.max(0, ...(now.findings ?? []).map(f => f.n))
+  save("quest", { ...now, findings: [...(now.findings ?? []), ...left.map((text, i) => ({ n: n + 1 + i, text: clean(text, 2_000), weight: "later" as const, rounds: [now.round], open: true }))] } as Kept)
+}
+
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
 function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
   const made = post(p, {
@@ -4568,6 +4589,11 @@ export function keepHour(p: Project, q: Kept): boolean {
       if (x.run && !x.run.ended) void halt(x.run)
       taskWaits.delete(x.id)
       remove("task", x.id)
+    }
+    if (makesNone(q)) {
+      leaveOver(q, open.map(x => `${x.title}: ${x.brief}`))
+      record(fresh(q) ?? q, { what: "step", step: "cut", why: `It goes live with what is finished. Left over: ${open.map(x => x.title).join("; ")}` })
+      return true
     }
     const made = nextQuest(p, q, open.map(x => `${x.title}: ${x.brief}`), done.map(x => x.title))
     const now = fresh(q) ?? q
@@ -4676,6 +4702,7 @@ export function tick() {
   for (const p of open) landTick(p)
   for (const p of open) testTick(p)
   for (const p of open) {
+    leftTick(p)
     afterTick(p)
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})
     else if (p.live && !p.tried && !liveTries.size && (all("quest") as Kept[]).some(q => q.project === p.id && (q.state === "working" || q.state === "judging"))) once(`look ${p.id}`, () => baseline(p), () => {})

@@ -203,7 +203,7 @@ export async function startIchor(opts: {
 
   const url = await new Promise<string>((res, rej) => {
     let outBuf = ""
-    const timer = setTimeout(() => rej(new Error(`Ichor start timeout. stderr: ${stderrBuf}`)), 20_000)
+    const timer = setTimeout(() => rej(new Error(`Ichor start timeout. stderr: ${stderrBuf}`)), 60_000)
     ;(async () => {
       const r = proc.stdout.getReader()
       try {
