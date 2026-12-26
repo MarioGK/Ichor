@@ -102,10 +102,10 @@
 .mn-world-sub {
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.3;
   color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 /* Section headers */
@@ -221,6 +221,14 @@
 .mn-row-line[data-ask] {
   color: var(--gold);
   font-weight: 600;
+}
+
+.mn-row-counts {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .mn-row-top-right {
