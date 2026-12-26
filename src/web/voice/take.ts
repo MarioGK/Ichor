@@ -799,7 +799,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
 
     const wav = encodeWav(clampWavSamples(samples), SAMPLE_RATE)
     const lang = previousLang(rec, piece.n)
-    const url = voiceUrl(rec, piece.n, false, lang)
+    const url = voiceUrl(rec, piece.n, false, lang) + "&start=" + piece.startSample
 
     const res = await fetch(url, {
       method: "POST",

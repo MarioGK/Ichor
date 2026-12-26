@@ -24,6 +24,7 @@ export function recordingUploads(
     const x = new XMLHttpRequest()
     const where = `project=${encodeURIComponent(target.project!)}`
     const mode = opts?.voice ? `&voice=${encodeURIComponent(opts.voice)}` : ""
+    const take = opts?.takeId ? `&take=${encodeURIComponent(opts.takeId)}` : ""
     const sec = typeof opts?.seconds === "number" && Number.isFinite(opts.seconds) && opts.seconds > 0
       ? `&seconds=${encodeURIComponent((Math.round(opts.seconds * 100) / 100).toString())}`
       : ""
@@ -31,7 +32,7 @@ export function recordingUploads(
       ? `&peaks=${encodeURIComponent(opts.peaks.slice(0, 64).map(n => Math.max(0, Math.min(100, Math.round(n)))).join(","))}`
       : ""
     patch(chat, key, { error: undefined, part: 0, voicePending: false, stop: () => x.abort() })
-    x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}${mode}${sec}${pks}`)
+    x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}${mode}${take}${sec}${pks}`)
     x.setRequestHeader("content-type", file.type || "application/octet-stream")
     x.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) patch(chat, key, { part: e.loaded / e.total }) }
     const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why, part: 0, stop: undefined }); opts?.done?.({ ok: false }) }

@@ -9,6 +9,7 @@ import { hide, looksSecret } from "./secret.ts"
 import { makeRight, MEDIA_PIECE_MAX, PROXY_MAX_BYTES, transcribe, transcribeMediaPiece, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { all, get, listen, save } from "./store.ts"
 import type { LateVoice, Media, Message } from "./types.ts"
+import { rememberPiece } from "./voice-results.ts"
 import { joinParts } from "./seam.ts"
 import { fold, type Part, type Word } from "./words.ts"
 
@@ -155,25 +156,15 @@ export function deliverText(media: string, raw: string): boolean {
   return true
 }
 
-/** A message whose recording has its text already takes it along, and a `voice=done` recording keeps its words on Media.words. */
+/** Only deferred dictation adds text to a message. A caption never supplies recording words. */
 export function withText(words: string, media: readonly string[], me: Pick<Me, "id" | "owner">): string {
-  const voiceDoneDocs: Media[] = []
   for (const m of media) {
     const doc = get("media", m)
     if (!doc) continue
     if (isLateVoice(doc.voice) && doc.voice.text && (me.owner || doc.by === me.id)) {
       words = together(words, doc.voice.text)
       save("media", { ...doc, words: doc.words || doc.voice.text, voice: undefined, hearing: undefined })
-      continue
     }
-    if (doc.voice === true && doc.type.startsWith("audio/") && !doc.words && (me.owner || doc.by === me.id)) {
-      voiceDoneDocs.push(doc)
-    }
-  }
-  const cleanWords = hide(words).trim().slice(0, 20_000)
-  if (cleanWords && voiceDoneDocs.length === 1) {
-    const d = voiceDoneDocs[0]!
-    save("media", { ...d, words: cleanWords })
   }
   return words
 }
@@ -238,6 +229,7 @@ function clearLateVoice(mediaId: string) {
     save("media", {
       ...cur,
       ...(isLateVoice(cur.voice) && { voice: undefined }),
+      hearingParts: undefined,
       hearing: undefined,
     })
   }
@@ -268,9 +260,9 @@ export function wakeLateVoice() {
 const activeForeground = new Set<string>()
 
 function pendingTimestamp(m: Media): number | undefined {
-  if (activeForeground.has(m.id) || mediaParts.has(m.id) || isBrowserSplitAudio(m)) return undefined
+  if (m.words || activeForeground.has(m.id) || m.hearingParts || isBrowserSplitAudio(m)) return undefined
   if (isLateVoice(m.voice)) return m.voice.text ? undefined : m.voice.since
-  if (typeof m.hearing === "number" && !m.words && m.type.startsWith("audio/")) return m.hearing
+  if (typeof m.hearing === "number" && m.type.startsWith("audio/")) return m.hearing
   return undefined
 }
 
@@ -281,7 +273,7 @@ async function runLateVoice() {
     while (!ending()) {
       const now = Date.now()
       for (const m of all("media")) {
-        if (isBrowserSplitAudio(m) && typeof m.hearing === "number" && !mediaParts.has(m.id) && now - m.hearing >= MEDIA_PARTS_TTL_MS) {
+        if (isBrowserSplitAudio(m) && typeof m.hearing === "number" && now - m.hearing >= MEDIA_PARTS_TTL_MS) {
           clearLateVoice(m.id)
           continue
         }
@@ -295,6 +287,7 @@ async function runLateVoice() {
       if (!open.length) break
 
       const target = open[0]!
+      const since = pendingTimestamp(target)!
       const waitUntil = lateNext.get(target.id) ?? 0
       if (waitUntil > Date.now()) {
         const delay = Math.min(waitUntil - Date.now(), 60 * 60_000)
@@ -312,37 +305,30 @@ async function runLateVoice() {
       try {
         const raw = await transcribe(target.id, opts)
         if (ending()) break
-        const trimmed = raw.trim()
-        if (!trimmed) {
-          clearLateVoice(target.id)
-          continue
-        }
-        const tidied = trimmed.length > 20_000 ? trimmed : await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
-        if (ending()) break
-        const text = hide(tidied || trimmed).trim()
+        const text = hide(raw).trim()
+        const latest = get("media", target.id)
+        if (!latest || pendingTimestamp(latest) !== since) continue
         if (!text) {
           clearLateVoice(target.id)
           continue
         }
-        const latest = get("media", target.id)
-        if (!latest) continue
+        lateTries.delete(target.id)
+        lateNext.delete(target.id)
+        // Only a deferred take needs a message edit or a late reply. Keep the proxy
+        // original on the recording even when the composer uses tidied dictation.
         if (isLateVoice(latest.voice)) {
-          if (deliverText(target.id, text)) {
-            lateTries.delete(target.id)
-            lateNext.delete(target.id)
-            save("media", { ...latest, words: text, voice: undefined, hearing: undefined })
-          } else {
-            lateTries.delete(target.id)
-            lateNext.delete(target.id)
-            save("media", { ...latest, words: text, hearing: undefined, voice: { ...latest.voice, text } })
-          }
-        } else if (typeof latest.hearing === "number") {
-          lateTries.delete(target.id)
-          lateNext.delete(target.id)
+          const edited = text.length > 20_000 ? text : await makeRight([{ text }], opts).then(r => r.text || text, () => text)
+          if (ending()) break
+          if (get("media", target.id) !== latest) continue
+          const voice = deliverText(target.id, edited) ? undefined : { ...latest.voice, text: edited }
+          save("media", { ...latest, words: text, hearing: undefined, voice })
+        } else if (latest.hearing !== undefined) {
           save("media", { ...latest, words: text, hearing: undefined })
         }
       } catch (e) {
         if (ending()) break
+        const latest = get("media", target.id)
+        if (!latest || pendingTimestamp(latest) !== since) continue
         if (e instanceof VoiceBadError || e instanceof VoiceTooBigError || (e instanceof Error && e.message === "That is no recording.")) {
           console.error("Voice later:", e.message)
           clearLateVoice(target.id)
@@ -427,7 +413,9 @@ export async function route(r: Request, url: URL, ours: boolean, longer: (second
     if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
     longer(15)
     const bytes = await readBytes(r, VOICE_PIECE_MAX)
-    return Response.json(await transcribePiece(bytes, { me, take, n, early: earlyRaw === "1", lang: langRaw || undefined, project, signal: r.signal }))
+    const result = await transcribePiece(bytes, { me, take, n, early: earlyRaw === "1", lang: langRaw || undefined, project, signal: r.signal })
+    if (earlyRaw === "0" && q.has("start")) rememberPiece(me.id, project, take, n, Number(q.get("start")), bytes, result.text)
+    return Response.json({ ...result, text: result.text.slice(0, 20_000) })
   }
   if (path === "/voice/right" && r.method === "POST") {
     if (!ours) return wrong(403, "Wrong origin.")
@@ -459,18 +447,7 @@ export async function route(r: Request, url: URL, ours: boolean, longer: (second
 
 const MAX_MEDIA_PIECES = 200
 const MEDIA_PARTS_TTL_MS = 30 * 60_000
-
-type MediaParts = {
-  of: number
-  parts: Map<number, { text: string; overlapped: boolean }>
-  at: number
-}
-const mediaParts = new Map<string, MediaParts>()
-
-function pruneMediaParts(now: number) {
-  if (mediaParts.size <= 200) return
-  for (const [k, v] of mediaParts) if (now - v.at > MEDIA_PARTS_TTL_MS) mediaParts.delete(k)
-}
+const inFlightPieces = new Set<string>()
 
 /** Handles `POST /media/<id>/words?n=<index>&of=<count>` for browser-cut 16 kHz mono WAV pieces. */
 export async function mediaWordsPiece(
@@ -495,11 +472,7 @@ export async function mediaWordsPiece(
 
   const q = url.searchParams
   if (q.get("failed") === "1") {
-    mediaParts.delete(mediaId)
-    const latest = get("media", mediaId)
-    if (latest && latest.hearing !== undefined) {
-      save("media", { ...latest, hearing: undefined })
-    }
+    if (m.hearingParts || isBrowserSplitAudio(m)) clearLateVoice(mediaId)
     return Response.json({ ok: true, done: true })
   }
   const nRaw = q.get("n") ?? ""
@@ -516,60 +489,49 @@ export async function mediaWordsPiece(
   const ct = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
   if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
 
-  const now = Date.now()
-  pruneMediaParts(now)
-  let state = mediaParts.get(mediaId)
-  if (state && now - state.at > MEDIA_PARTS_TTL_MS) {
-    mediaParts.delete(mediaId)
-    state = undefined
-  }
-  if (state && state.of !== of) {
-    if (state.parts.size > 0) return wrong(400, "Piece count does not match earlier pieces.")
-    state = undefined
-  }
-  if (!state) {
-    state = { of, parts: new Map(), at: now }
-    mediaParts.set(mediaId, state)
-  }
-  state.at = now
-
-  if (m.hearing === undefined && !m.words) {
-    save("media", { ...m, hearing: now })
-  }
+  // Persist acknowledged pieces so the browser can continue at the next index after a restart.
+  if (m.hearingParts && m.hearingParts.of !== of) return wrong(400, "Piece count does not match earlier pieces.")
+  if (isBrowserSplitAudio(m) && m.words) return Response.json({ n, of, done: true, got: of, words: m.words })
+  const previous = m.hearingParts?.parts[n]
+  if (previous) return Response.json({ n, of, done: false, got: Object.keys(m.hearingParts!.parts).length, text: previous.text })
+  const key = `${mediaId}:${n}`
+  if (inFlightPieces.has(key)) throw new VoiceRetryError("This piece is still being transcribed.", 2, 503)
+  if (!m.hearingParts) save("media", { ...m, hearing: Date.now(), hearingParts: { of, parts: {} } })
 
   longer(65)
-  const bytes = await readBytes(r, MEDIA_PIECE_MAX)
-  const result = await transcribeMediaPiece(bytes, { me, n, project: m.project, signal: r.signal })
-
-  // Store piece (retries of the same index overwrite cleanly).
-  state.parts.set(n, { text: result.text, overlapped })
-  state.at = Date.now()
-
-  if (state.parts.size < of) {
-    return Response.json({ n, of, done: false, got: state.parts.size, text: result.text })
+  let text: string
+  inFlightPieces.add(key)
+  try {
+    const bytes = await readBytes(r, MEDIA_PIECE_MAX)
+    text = (await transcribeMediaPiece(bytes, { me, n, project: m.project, signal: r.signal })).text
+  } finally {
+    inFlightPieces.delete(key)
   }
-
-  const ordered: { text: string; overlapped: boolean }[] = []
-  for (let i = 0; i < of; i++) {
-    const p = state.parts.get(i)
-    if (!p) return Response.json({ n, of, done: false, got: state.parts.size, text: result.text })
-    ordered.push(p)
-  }
-  const joined = joinParts(ordered).trim()
-  const tidied = joined && joined.length <= 20_000 ? await makeRight([{ text: joined }], { me, project: m.project, signal: r.signal }).then(res => res.text, () => joined) : ""
-  const words = hide(tidied || joined).trim()
-  mediaParts.delete(mediaId)
-
   const latest = get("media", mediaId)
-  if (latest) {
-    save("media", { ...latest, ...(words ? { words } : {}), hearing: undefined })
+  if (!latest?.hearingParts || latest.hearingParts.of !== of) return wrong(409, "This upload has ended.")
+  const parts = { ...latest.hearingParts.parts, [n]: { text, overlapped } }
+  const got = Object.keys(parts).length
+  if (got < of) {
+    save("media", { ...latest, hearing: Date.now(), hearingParts: { of, parts } })
+    return Response.json({ n, of, done: false, got, text })
   }
-  return Response.json({ n, of, done: true, got: of, text: result.text, words })
+  const words = hide(joinParts(Array.from({ length: of }, (_, i) => parts[i]!))).trim()
+  save("media", { ...latest, ...(words && { words }), hearing: undefined, hearingParts: undefined })
+  return Response.json({ n, of, done: true, got, text, words })
 }
 
 /** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
 export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<Media & { text?: string }> {
-  if (mode === "done") return file
+  const current = get("media", file.id) ?? file
+  if (current.words?.trim() || current.hearing !== undefined || isLateVoice(current.voice)) {
+    return { ...file, words: current.words, hearing: current.hearing }
+  }
+  if (mode === "done") {
+    // Persist before returning. The boolean marker keeps this out of deferred message delivery.
+    const pending = save("media", { ...current, voice: true, hearing: Date.now() })
+    wakeLateVoice()
+    return pending
+  }
   if (mode === "later") { scheduleLateVoice(file, { me, project }); return file }
   // Non-WAV audio files over 25 MB are transcribed via browser-made WAV pieces at POST /media/<id>/words.
   // Register pending hearing right away so words-only recipients wait for the browser transcript.
