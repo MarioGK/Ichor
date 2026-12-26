@@ -2228,7 +2228,14 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
-        {q.report && <ReportView report={q.report} canAct={canAct} tell={tell} linkOf={linkOf} />}
+        {q.report && <ReportView
+          quest={q.id}
+          report={q.report}
+          cite={locked ? undefined : citeAttr({ quest: q.id, project: q.project, part: "report", where: `${questLabel}, report`, from: "quest" })}
+          canAct={canAct}
+          tell={tell}
+          linkOf={linkOf}
+        />}
         {voice.offers}
         {foldDrawer}
       </article>

@@ -1762,7 +1762,8 @@ export function highlightPassageInElement(
   onFallbackFlash?: () => void,
 ): boolean {
   for (let p = container.parentElement; p; p = p.parentElement) {
-    if (p instanceof HTMLDetailsElement && !p.open) p.open = true
+    // A visible summary can be searched without opening (and loading) its body.
+    if (p instanceof HTMLDetailsElement && !p.open && !(container.tagName === "SUMMARY" && container.parentElement === p)) p.open = true
   }
   for (const d of container.querySelectorAll("details")) d.open = true
   const ranges = findPassageRanges(container, passage)
