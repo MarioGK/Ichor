@@ -97,10 +97,17 @@ async function run(page: Page, width: number, atlas: boolean) {
   const resume = async (back: () => Promise<void>, n: number) => {
     const index = await page.eval<number>("returns.length")
     await back()
-    await count(n)
-    const latency = await page.eval<number>(`starts[${n - 1}].at - returns[${index}]`)
+    // A confirmed return with no draw inside the latency budget is a replay failure.
+    const limit = 350
+    const { start, returned } = await page.waitFor<{ start?: Start; returned: number }>(`
+      returns.length > ${index} && (starts.length >= ${n} || performance.now() - returns[${index}] >= ${limit}) &&
+      ({ start: starts[${n - 1}], returned: returns[${index}] })
+    `, { interval: 15, label: label + " return " + index })
+    assert.ok(start, `${label} missing replay draw ${n} within ${limit} ms of return`)
+    if (n === 1) assert.equal(start.id, "judge/q1", label + " first missed event")
+    const latency = start.at - returned
     console.log(label, "first draw after return (ms)", latency)
-    assert.ok(latency >= 0 && latency < 350, label + " first eligible draw " + latency)
+    assert.ok(latency >= 0 && latency < limit, label + " first eligible draw " + latency)
   }
   try {
     await page.setViewport({ width, height: 844, mobile: width < 500, touch: width < 500, scale: 1 })
