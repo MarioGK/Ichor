@@ -29,6 +29,7 @@ function tick() {
     let any = false
     for (const p of pages) if (maySee(p.me)) { any = true; break }
     if (!any) return
+    // First tick after nobody listened has no earlier sample, so busy is left out until the next tick.
     const next = readOwnUse({ prev: sample })
     if (!next) return
     sample = next.sample
