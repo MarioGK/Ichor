@@ -151,6 +151,7 @@ export default async function (kit: any) {
       need(readFakeThread(t.threadId)?.settled === false, `Thread ${t.threadId} must stay unsettled.`)
     }
     need(!res.threads?.length, `Expected 0 settled threads, got ${JSON.stringify(res.threads)}`)
+    need(!res.changes?.length, `Expected no Left/unknown lines, got ${JSON.stringify(res.changes)}`)
   })
 
   // 3. Ended quest, check, Judge, care, old God, lost start, child thread, uncleaned quest, open quest

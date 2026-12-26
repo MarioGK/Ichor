@@ -61,7 +61,7 @@ const mkThread = (overrides: Partial<Listed> = {}): Listed => ({
   snoozed: false,
   pinned: false,
   blockedOnThreadWait: false,
-  pendingBackgroundTasks: null,
+  pendingBackgroundTasks: [],
   waitingForInput: false,
   parentThreadId: null,
   ...overrides,
@@ -128,15 +128,16 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
   need(!checkQuiet({ ...mkThread(), pendingRequestCount: 1 }, opts).ok, "pendingRequestCount > 0 must skip")
   need(checkQuiet({ ...mkThread(), pendingRequestCount: 0 }, opts).ok, "pendingRequestCount = 0 is ok")
   need(checkQuiet(mkThread({ pendingBackgroundTasks: [] }), opts).ok, "pendingBackgroundTasks = [] (real T3 shape) must be quiet")
-  const bgArr = checkQuiet(mkThread({ pendingBackgroundTasks: [{ id: "bg-1" }] }), opts)
-  need(!bgArr.ok && !bgArr.unknown, "pendingBackgroundTasks = [{ id }] must skip as running, not unknown")
+  const nonEmptyBg = checkQuiet(mkThread({ pendingBackgroundTasks: [{ id: "bg-1" }] }), opts)
+  need(!nonEmptyBg.ok && !nonEmptyBg.unknown && nonEmptyBg.why === "background tasks are still running", `non-empty pendingBackgroundTasks array must skip as running, got ${JSON.stringify(nonEmptyBg)}`)
   need(checkQuiet(mkThread({ pendingBackgroundTasks: 0 }), opts).ok, "pendingBackgroundTasks = 0 is ok")
-  need(!checkQuiet(mkThread({ pendingBackgroundTasks: 2 }), opts).ok, "pendingBackgroundTasks > 0 must skip")
+  const numBg = checkQuiet(mkThread({ pendingBackgroundTasks: 2 }), opts)
+  need(!numBg.ok && !numBg.unknown && numBg.why === "background tasks are still running", `pendingBackgroundTasks > 0 must skip as running, got ${JSON.stringify(numBg)}`)
   need(checkQuiet(mkThread({ pendingBackgroundTasks: null }), opts).ok, "pendingBackgroundTasks = null is ok")
   need(checkQuiet(mkThread({ pendingBackgroundTasks: undefined }), opts).ok, "pendingBackgroundTasks = undefined is ok")
-  for (const badBg of ["2", {}, -1, Number.NaN] as unknown[]) {
+  for (const badBg of ["bogus", {}, -1, Number.NaN] as unknown[]) {
     const r = checkQuiet({ ...mkThread(), pendingBackgroundTasks: badBg }, opts)
-    need(!r.ok && r.unknown === true, `Malformed pendingBackgroundTasks (${JSON.stringify(badBg)}) must be flagged unknown`)
+    need(!r.ok && r.unknown === true, `Malformed pendingBackgroundTasks (${JSON.stringify(badBg)}) must be flagged unknown, got ${JSON.stringify(r)}`)
   }
   need(!checkQuiet(mkThread({ pinned: true }), opts).ok, "pinned must skip")
   need(checkQuiet(mkThread({ snoozed: true }), opts).ok, "Ichor check ignores snoozed")
