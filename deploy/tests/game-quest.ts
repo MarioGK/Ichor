@@ -373,7 +373,7 @@ for (const q of quests) {
   // What is said on the Go live card goes through the God too, and has its one line there.
   const goLiveAddHtml = renderPage(byKey.push_ask, { messages: [{ id: "m-golive", project: project.id, from: "you" as const, text: "Make the export button red", about: byKey.push_ask!.id, note: "open" as const, at: NOW - 1_000 }] })
   need(goLiveAddHtml.includes('data-golive-card="true"') && (goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length === 1 && goLiveAddHtml.includes("Make the export button red"),
-    "the page of a quest that waits for Go live must show exactly one line for an addition")
+    `the page of a quest that waits for Go live must show exactly one line for an addition: ${goLiveAddHtml.includes("data-golive-card=\"true\"")} ${(goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length}`)
 
   // Victory mode (isLive early return without QuestOrders) renders additions exactly once.
   const victoryAddMsgs = [

@@ -1557,7 +1557,7 @@ function QuestOrders({
       )}
       {shown && canAct && voice.offers}
 
-      <QuestAdditionsList additions={additions} />
+      {shown && <QuestAdditionsList additions={additions} />}
     </div>
   )
 }
