@@ -10,7 +10,7 @@ import { care, careNow, undo } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -345,10 +345,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
   "rent.of": setRentOf,
-  "rent.key": x => setRentKey(x),
+  "rent.key": async x => { const a = await setRentKey(x); if (!a.rentKey.ok) no(a.rentKey.why ?? "Nothing was saved."); return a },
   "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  // Saving the work of each takes a while, so nobody is kept waiting for the answer.
+  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
   "home.list": async x => {

@@ -35,7 +35,7 @@ const everything = () => withPage({}, async page => {
   await size(page, 1440)
   await enter(page, ichor.url, "owner", "settings/rent")
   await open(page, "settings/rent")
-  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, cpu: 8, memory_gb: 16, disk_gb: 50, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
+  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
   await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
   await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$3.00 a day and $40.00 a month")`, { label: "what renting may cost" })
   need(main().rent.on === false, "Renting is on before one has said yes.")

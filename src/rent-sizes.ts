@@ -1,6 +1,8 @@
 /** What Agent 37 offers and what it costs. Pure, for the loop, the orders and the page. Rates: agent37.com/docs/agents-api/billing.md */
 
 export type RentType = "default" | "vm" | "performance"
+/** What counts until somebody chooses something else: the biggest machine that an account may have at the beginning. */
+export const defaults = { on: false, most: 2, day_usd: 4, month_usd: 30, type: "performance" as RentType, cpu: 8, memory_gb: 32, disk_gb: 40, idle_min: 10, delete_days: 3, use: "both" as "both" | "tests" | "write", always: false, wait_s: 60 }
 export type Size = { type?: RentType; cpu: number; memory_gb: number; disk_gb: number }
 
 const MONTH_HOURS = 730
@@ -31,4 +33,10 @@ export function notOffered(s: Size): string | undefined {
   const type = s.type ?? "default", shape = SHAPES.find(x => x.cpu === s.cpu && x.memory_gb === s.memory_gb && x.types.includes(type))
   if (!shape) return `Agent 37 has no such machine: ${s.cpu} cores with ${s.memory_gb} GB of memory (${type}).`
   if (s.disk_gb < DISK_LEAST || s.disk_gb > shape.disk[type]) return `This machine can have ${DISK_LEAST} to ${shape.disk[type]} GB of disk.`
+}
+
+/** How many hours a day one machine of this size may be awake, by the limit of a day and by that of a month. */
+export function fits(r: Size & { day_usd: number; month_usd: number }): { day: number; month: number } {
+  const hour = hourly(r)
+  return { day: Math.min(24, r.day_usd / hour), month: Math.min(24, r.month_usd / hour / 30) }
 }

@@ -27,13 +27,11 @@ export { defaults } from "./rent-money.ts"
 /** Marks the machines of this Ichor at Agent 37. Two installations on one account need two names. Others are never touched. */
 const NAME = process.env.ICHOR_RENT_NAME || "ichor-rent"
 const TICK_MS = 2_000
-/** Work waits so long for an own server before a machine is worth it. */
-const PATIENCE_MS = 10_000
 /** A new or woken machine needs this long until its load is known. */
 const SETTLE_MS = 90_000
 const RETRY_MS = 5 * 60_000
-/** A test waits so long for the workshop of an own server. Waking a machine takes 15 seconds, making one about a minute. */
-const SHOP_WAKE_MS = 20_000, SHOP_MAKE_MS = 60_000
+/** Waking a machine is quick, so nobody waits longer than this for an own server when one sleeps. */
+const WAKE_MS = 20_000
 const PING_MS = 8 * 60_000
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
@@ -233,6 +231,7 @@ function tell(reason: string | undefined, owner = false) {
     halted,
     ...(owner && { owner: true }),
     ...(since !== undefined && { since }),
+    ...(account(undefined).wallet?.memory_limit_gb && { memory_gb: account(undefined).wallet!.memory_limit_gb }),
     ...(before && (before.day || before.month) ? { before: { day_usd: usd6(before.day), month_usd: usd6(before.month) } } : {}),
   }
   const rents = { ...cur.rents }
@@ -342,7 +341,7 @@ const fitting = new Set<string>()
 /** Makes it a workshop while agents may already write there. */
 function fitOut(id: string) {
   const s = get("server", id) as Machine | undefined
-  if (!s || s.rented.shop || fitting.has(id)) return
+  if (!s || s.rented.shop || fitting.has(id) || rentOf(s.rented.project).use === "write") return
   fitting.add(id)
   void tools(s).catch(e => console.error("Agent 37:", why(e))).finally(() => fitting.delete(id))
 }
@@ -542,7 +541,7 @@ export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; l
 
 /** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: number, opts: Timing) {
-  const patienceMs = opts.patienceMs ?? PATIENCE_MS, retryMs = opts.retryMs ?? RETRY_MS
+  const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
   const asked = JSON.stringify([r, together(), key.id])
@@ -553,8 +552,9 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   const spent = l.spent = over(l.id, [], 2) ?? (due && { why: PAST_DUE, owner: true, ...(due.rented.key === undefined && { shared: true }) })
   // Tests that wait for a workshop are work for a machine too, once they have waited longer than it takes.
   const since = tests.get(l.id), test = since === undefined ? undefined : now - since, shops = list.filter(s => s.rented.state === "awake" && s.on)
-  const forTests = test !== undefined && !shops.some(s => s.rented.shop && !shopJobs().some(j => j.server === s.id)) && !shops.some(s => fitting.has(s.id))
-  const p = waiting.find(p => p.id === l.id) ?? (forTests ? get("project", l.id) : undefined), fits = (s: Machine) => !!p && takes(p, s)
+  const forTests = test !== undefined && r.use !== "write" && !shops.some(s => s.rented.shop && !shopJobs().some(j => j.server === s.id)) && !shops.some(s => fitting.has(s.id))
+  const agents = r.use !== "tests" && waiting.some(p => p.id === l.id)
+  const p = (agents ? waiting.find(p => p.id === l.id) : undefined) ?? (forTests ? get("project", l.id) : undefined), fits = (s: Machine) => !!p && takes(p, s)
   // A workspace whose repository the key cannot write to would get a machine that can do nothing for it.
   const grows = p && key.key && !account(key.id).bad && r.on && reach(p)?.ok && takes(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id, key: key.id } }) ? p : undefined
   l.waitsSince = grows || list.some(fits) ? l.waitsSince || now : 0
@@ -589,10 +589,13 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, number>, now: 
   const called = list.find(s => s.rented.state === "asleep" && (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length))
   if (called) return step(l, () => wake(l, called))
 
-  const agents = waiting.some(p => p.id === l.id), waited = (n: number) => agents || (test ?? 0) >= Math.min(n, opts.shopMs ?? n)
-  if (!l.waitsSince || now - l.waitsSince < patienceMs || !waited(SHOP_WAKE_MS) || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
+  if (!l.waitsSince || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
+  // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for.
+  const own = all("server").some(s => s.on && !s.rented && p && takes(p, s)), wait = !own || r.always ? 0 : (r.wait_s ?? 60) * 1_000
+  const waited = (n: number) => (agents && now - l.waitsSince >= (opts.patienceMs ?? n)) || (test !== undefined && test >= (opts.shopMs ?? n))
+  if (!waited(sleeper ? Math.min(WAKE_MS, wait) : wait)) return
   if (sleeper) step(l, () => wake(l, sleeper))
-  else if (list.length < r.most && grows && waited(SHOP_MAKE_MS)) step(l, () => make(l, grows))
+  else if (list.length < r.most && grows) step(l, () => make(l, grows))
 }
 
 /** What is wrong with an older key, for the settings of its workspace. */
@@ -618,6 +621,7 @@ function tick(opts: Timing) {
       void a37.exec(s.rented.instance, "true")
     }
   }
+  for (const s of machines()) { const job = shopJobs().find(j => j.server === s.id)?.what; if (job !== s.rented.job) change(s.id, {}, { job }) }
   sweepKeys()
   for (const k of keyIds()) {
     const a = account(k)
@@ -685,6 +689,12 @@ export async function stopAll() {
     await sleeping
   }))
   for (const a of accounts.values()) a.looked = 0
+}
+
+/** Ends every machine for good. One whose work could not be saved stays asleep, and its card says why. */
+export async function endAll() {
+  await stopAll()
+  await Promise.all(machines().filter(s => s.rented.state === "asleep" && !s.rented.why).map(s => leave(s).catch(e => fail(lane(s.rented.project), e))))
 }
 
 export function go() {

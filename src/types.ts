@@ -16,7 +16,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The test that runs there now. */ job?: string }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -639,11 +639,11 @@ export type WorkspaceRent = {
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
-  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
+  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** What they are used for. Missing means both. */ use?: "both" | "tests" | "write"; /** At once and beside the own servers, not only when those are busy. */ always?: boolean; /** So many seconds work waits for an own server first. */ wait_s?: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
   /** By the id of the workspace. */
   rents?: Record<string, WorkspaceRent>
   /** What was spent, and what is left, as Agent 37 says it. */
-  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** GB of memory that the account may have awake at once. */ memory_gb?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */

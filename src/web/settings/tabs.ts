@@ -13,6 +13,7 @@ import { memory } from "./tabs/memory.tsx"
 import { models } from "./tabs/models.tsx"
 import { people } from "./tabs/people.tsx"
 import { rent } from "./tabs/rent.tsx"
+import { rented } from "./tabs/rented.tsx"
 import { routines } from "./tabs/routines.tsx"
 import { servers } from "./tabs/servers.tsx"
 import { where } from "./tabs/where.tsx"
@@ -35,6 +36,7 @@ export const tabs: readonly Tab[] = [
   goLive,
   models,
   where,
+  rented,
   memory,
   routines,
   end,

@@ -16,7 +16,9 @@ const FIELDS: { [K in keyof Rent]-?: (v: unknown) => NonNullable<Rent[K]> } = {
   on: v => typeof v === "boolean" ? v : no("That is yes or no."),
   most: whole(0, 20), day_usd: usd(1_000), month_usd: usd(10_000), all_day_usd: usd(10_000), all_month_usd: usd(100_000),
   type: v => TYPES.includes(v as RentType) ? v as RentType : no("Agent 37 has no such kind of machine."),
-  cpu: whole(1, 64), memory_gb: whole(1, 256), disk_gb: whole(1, 2_000), idle_min: whole(1, 10_080), delete_days: whole(0, 365),
+  cpu: whole(1, 64), memory_gb: whole(1, 256), disk_gb: whole(1, 2_000), idle_min: whole(1, 10_080), delete_days: whole(0, 365), wait_s: whole(0, 3_600),
+  always: v => typeof v === "boolean" ? v : no("That is yes or no."),
+  use: v => v === "both" || v === "tests" || v === "write" ? v : no("That is no use for a machine."),
 }
 const SIZE = ["type", "cpu", "memory_gb", "disk_gb"] as const
 /** Only what is named is changed. Null takes a value away, so that the one for all, or the usual one, counts again. */

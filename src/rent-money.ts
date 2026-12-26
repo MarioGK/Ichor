@@ -1,9 +1,10 @@
 /** What a workspace may rent, and why it may not at this moment. No calls and no steps, those are in elastic.ts. */
+import { defaults } from "./rent-sizes.ts"
 import { get } from "./store.ts"
 import { RENT_WAITS, type RentLimit } from "./rent-words.ts"
 import type { Settings } from "./types.ts"
 
-export const defaults: Settings["rent"] = { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }
+export { defaults }
 export const settings = (): Settings => get("settings", "main") ?? { id: "main", rent: defaults }
 
 /** The rules of a workspace: its own where it has them, else those for all. The switch for all is above its own one. */

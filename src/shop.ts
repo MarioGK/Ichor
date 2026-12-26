@@ -2,6 +2,7 @@
  * The workshop: installing, compiling, tests and browsers are what fills a server, not writing. So each server does one such job
  * at a time, over all quests and workspaces. Inside a job the independent commands may use all cores. Any server that is on may take a job.
  */
+import { rentOf } from "./rent-money.ts"
 import { shopFits, takes } from "./servers.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all } from "./store.ts"
@@ -23,11 +24,11 @@ export function shopWaiting(): { project: string; since: number }[] {
   return [...asked].map(([project, a]) => ({ project, since: a.since }))
 }
 
-const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
+const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop && rentOf(p.id).use !== "write")))
 
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
 /** The servers that could take a job, best first, whether they have one or not. */
-export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => Number(!!a.rented) - Number(!!b.rented) || idle(b) - idle(a))
+export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => (rentOf(p.id).always ? 0 : Number(!!a.rented) - Number(!!b.rented)) || idle(b) - idle(a))
 
 /** Takes a free workshop at once, or nothing. Own servers first, then the one whose cores have the least to do. */
 export function takeShop(p: Project, what: string): Shop | undefined {
