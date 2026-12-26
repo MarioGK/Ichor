@@ -17,7 +17,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Project } from "../../src/types.ts"
 import { Citadel, citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
-import { placeWords, worldLayout, worldModel, type CitadelPlace } from "../../src/web/atlas/cities.ts"
+import { placeWords, worldLayout, worldModel, type Box, type CitadelPlace, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
@@ -97,6 +97,57 @@ function renderWorld(
   return { project, quests, world, layout, html }
 }
 
+function expectPixels(tag: string, values: Record<string, number>, label: string) {
+  const style = readAttr(tag, "style")?.split(";") ?? []
+  for (const [key, value] of Object.entries(values)) {
+    need(style.includes(`${key}:${value}px`), `${label}: expected ${key}=${value}px in ${style}`)
+  }
+}
+
+function geometry(box: Box, inset = 0) {
+  return { left: box.x - inset, top: box.y - inset, width: box.w, height: box.h }
+}
+
+function expectCard(html: string, layout: WorldLayout["citadel"] | WorldLayout["cities"][number], label: string) {
+  const kind = "captionLines" in layout ? "citadel" : "city"
+  const { box, art, body, border, font, lineH, rowGap, partGap, iconGap, iconSize, numbers } = layout
+  const button = html.slice(0, html.indexOf(">") + 1)
+  need(border === (readAttr(button, "data-tone") === "you" ? 2 : 1), `${label}: wrong tone border`)
+  expectPixels(button, { ...geometry(box), "border-width": border }, label)
+  const spans = [...html.matchAll(/<span\b[^>]*>/g)].map(m => m[0])
+  function span(name: string) {
+    const tag = spans.find(t => readAttr(t, "class") === `atlas-${name}`)
+    need(tag, `${label}: missing ${name}`)
+    return tag
+  }
+  expectPixels(span(`${kind}-frame`), geometry(art, border), label)
+  expectPixels(span(`${kind}-body`), {
+    ...geometry(body, border), "font-size": font, "line-height": lineH, gap: rowGap,
+  }, label)
+  const lines = "captionLines" in layout ? layout.captionLines : layout.nameLines
+  const visible = [...html.matchAll(/<span class="atlas-(?:citadel|city)-line">([^<]*)<\/span>/g)]
+    .map(m => unescapeHtml(m[1]!))
+  need(JSON.stringify(visible) === JSON.stringify(lines), `${label}: heading ${visible} differs from ${lines}`)
+
+  const rows = html.split(/(?=<span class="atlas-num-row")/).slice(1)
+  need(rows.length === numbers.length, `${label}: wrong number of rows`)
+  if (rows.length) expectPixels(span("numbers"), { gap: rowGap }, label)
+  rows.forEach((row, i) => {
+    const [tag, ...parts] = row.split(/(?=<span class="atlas-num")/)
+    expectPixels(tag!, { gap: partGap }, label)
+    need(parts.length === numbers[i]!.length, `${label}: wrong part count in row ${i}`)
+    parts.forEach((part, j) => {
+      const expected = numbers[i]![j]!
+      expectPixels(part, { gap: iconGap }, label)
+      need(readAttr(part, "data-kind") === expected.kind && part.includes(`<span>${escapeHtml(expected.text)}</span>`),
+        `${label}: wrong number at ${i},${j}`)
+      const img = part.match(/<img\b[^>]*>/)?.[0] ?? ""
+      need(readAttr(img, "width") === String(iconSize) && readAttr(img, "height") === String(iconSize),
+        `${label}: wrong icon size at ${i},${j}`)
+    })
+  })
+}
+
 function findWholeButton(html: string): string {
   const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0]!)
   const hit = buttons.find(b => b.includes(">Whole world<"))
@@ -157,6 +208,7 @@ for (const cities of CITY_COUNTS) {
       const citadelMatch = bodyHtml.match(/<button\b[^>]*class="atlas-citadel"[^>]*>[\s\S]*?<\/button>/)
       need(citadelMatch, `${label}: missing citadel button`)
       const citadelHtml = citadelMatch[0]!
+      expectCard(citadelHtml, layout.citadel, label)
       const citadelTag = citadelHtml.slice(0, citadelHtml.indexOf(">") + 1)
       need(readAttr(citadelTag, "data-place") === "citadel", `${label}: citadel missing data-place="citadel"`)
       need(readAttr(citadelTag, "data-tone") === world.citadel.tone, `${label}: citadel data-tone mismatch`)
@@ -195,6 +247,7 @@ for (const cities of CITY_COUNTS) {
       for (const city of world.cities) {
         const btn = buttonByPlace.get(city.id)
         need(btn, `${label}: missing button for city ${city.id} (${city.name})`)
+        expectCard(btn, layout.cities.find(item => item.id === city.id)!, `${label} ${city.name}`)
         const openTag = btn.slice(0, btn.indexOf(">") + 1)
         need(readAttr(openTag, "data-tone") === city.tone, `${label}: city ${city.id} tone mismatch`)
         need(readAttr(openTag, "data-stage") === String(city.stage), `${label}: city ${city.id} stage mismatch`)
@@ -307,7 +360,8 @@ for (const cities of CITY_COUNTS) {
   const citadelLayout = {
     box: { x: 120, y: 120, w: 150, h: 132 },
     art: { x: 23, y: 8, w: 104, h: 72 },
-    numbers: [[{ kind: "running" as const, text: "2 running" }]],
+    body: { x: 5, y: 84, w: 140, h: 42 },
+    lineH: 16, rowGap: 3, partGap: 6, iconGap: 2, iconSize: 11,
     font: 13,
   }
 
@@ -321,7 +375,7 @@ for (const cities of CITY_COUNTS) {
   }[] = [
     {
       label: "whole/young/calm",
-      place: { tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
+      place: { quests: [], wishes: [], tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
       expectedStage: "young",
       expectedArtState: "whole",
       expectedCap: "2 delivered",
@@ -329,7 +383,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "night/rising/run",
-      place: { tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
+      place: { quests: [], wishes: [], tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
       expectedStage: "rising",
       expectedArtState: "night",
       expectedCap: "6 delivered",
@@ -337,7 +391,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "cracked/grown/you",
-      place: { tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
+      place: { quests: [], wishes: [], tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
       expectedStage: "grown",
       expectedArtState: "cracked",
       expectedCap: "1 stuck",
@@ -355,6 +409,8 @@ for (const cities of CITY_COUNTS) {
       place: c.place,
       layout: {
         ...citadelLayout,
+        border: c.place.tone === "you" ? 2 : 1,
+        captionLines: [cap.text],
         numbers: c.place.tone === "you"
           ? [[{ kind: "needs", text: "1 needs you" }]]
           : c.place.tone === "run"
@@ -374,6 +430,55 @@ for (const cities of CITY_COUNTS) {
     need(glows === c.expectedGlows, `${c.label}: expected ${c.expectedGlows} glow(s), got ${glows}`)
     need(!html.includes("data-quest"), `${c.label}: must not output data-quest`)
     assertNoTinyFonts(html, `citadel ${c.label}`)
+  }
+}
+
+// Check every tone in each mode, including a busy citadel on a short phone.
+for (const tone of ["you", "run", "calm"] as const) {
+  const { project, world } = renderWorld({ cities: 7, quests: 150 }, { width: 360, height: 414 })
+  const counts = {
+    tone, needs: tone === "you" ? 2 : 0, running: tone === "calm" ? 0 : 10,
+    waiting: 4, eta: tone === "calm" ? undefined : "~45 min",
+  }
+  Object.assign(world.citadel, counts)
+  Object.assign(world.cities[0]!, counts)
+  for (const size of ["tight", "normal"] as const) {
+    const layout = worldLayout(world, size === "tight" ? { width: 360, height: 414 } : { width: 1440, height: 900 })
+    need(layout.size === size, `Expected ${size} layout for ${tone}`)
+    const html = renderToStaticMarkup(createElement(WorldView, {
+      project, world, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,
+    }))
+    const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0])
+    for (const item of [layout.citadel, ...layout.cities]) {
+      const id = "id" in item ? item.id : "citadel"
+      const button = buttons.find(b => readAttr(b, "data-place") === id)
+      need(button, `Missing ${id}`)
+      expectCard(button, item, `${size} ${tone} ${id}`)
+    }
+  }
+}
+
+// Both cards have only 54px beside the art and 4px below. Use the supplied
+// side column even here, with deliberately distinct gaps and split headings.
+{
+  const { project, world, layout } = renderWorld({ cities: 1, quests: 3 }, { width: 360, height: 414 })
+  const city = layout.cities[0]!
+  const side = {
+    art: { x: 4, y: 4, w: 42, h: 54 }, body: { x: 49, y: 5, w: 48, h: 52 },
+    font: 12.5, lineH: 15, rowGap: 3, partGap: 5, iconGap: 1, iconSize: 10,
+    numbers: [[{ kind: "waiting" as const, text: "1" }]],
+  }
+  Object.assign(world.citadel, { stuck: 1, waiting: 1 })
+  Object.assign(world.cities[0]!, { name: "Old Port", waiting: 1 })
+  layout.citadel = { ...layout.citadel, ...side, box: { x: 110, y: 90, w: 100, h: 62 }, captionLines: ["1", "stuck"] }
+  layout.cities[0] = { ...city, ...side, box: { x: 110, y: 10, w: 100, h: 62 }, nameLines: ["Old", "Port"] }
+  const html = renderToStaticMarkup(createElement(WorldView, {
+    project, world, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,
+  }))
+  for (const kind of ["citadel", "city"] as const) {
+    const button = html.match(new RegExp(`<button[^>]*class="atlas-${kind}"[^>]*>.*?</button>`, "s"))?.[0]
+    need(button, `Missing low-row ${kind}`)
+    expectCard(button, kind === "citadel" ? layout.citadel : layout.cities[0]!, kind)
   }
 }
 
