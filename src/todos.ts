@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto"
 import { wish } from "./god.ts"
 import { defaultZone } from "./habits.ts"
-import { alike } from "./leaders.ts"
 import { clean, list, tellChat } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -34,45 +33,22 @@ export function todoWakeId(todoId: string, occasion: string): string {
   return createHash("sha256").update(`todo:${todoId}:${occasion}`).digest("hex").slice(0, 24)
 }
 
-// --- Deduplication: same normalised text or alike(), while different numbers or names stay distinct ---
+// A different wording needs its own entry unless the God supplied an id.
+// Keep symbols and combining marks, including emoji, distinct.
+const normTodo = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim()
 
-const normTodo = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
-const todoNums = (s: string) => [...new Set(s.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [])].sort().join(",")
-
-function properNames(s: string): string[] {
-  const out = new Set<string>()
-  for (const m of s.matchAll(/@([\p{L}\p{N}_-]+)/gu)) out.add(m[1]!.toLowerCase())
-  for (const m of s.matchAll(/["'“”‘’]([^"'“”‘’]{2,40})["'“”‘’]/gu)) {
-    const w = normTodo(m[1]!)
-    if (w) out.add(w)
-  }
-  const tokens = [...s.matchAll(/[\p{L}\p{N}_'-]+/gu)]
-  for (let i = 1; i < tokens.length; i++) {
-    const w = tokens[i]![0]
-    if (/^\p{Lu}[\p{L}\p{N}_'-]+$/u.test(w)) {
-      const low = w.toLowerCase().replace(/'s$/, "")
-      if (low.length >= 2) out.add(low)
-    }
-  }
-  return [...out]
-}
-
-/** True when two to-dos describe the same thing; different numbers or names are always distinct. */
 export function sameTodo(a: string, b: string): boolean {
-  const na = normTodo(a), nb = normTodo(b)
-  if (!na || !nb) return false
-  if (na === nb) return true
-  if (todoNums(a) !== todoNums(b)) return false
-  const namesA = properNames(a), namesB = properNames(b)
-  for (const n of namesA) if (!nb.includes(n)) return false
-  for (const n of namesB) if (!na.includes(n)) return false
-  return alike(a, b)
+  return normTodo(a) === normTodo(b)
 }
 
 // --- Order & store helpers ---
 
 function projectTodos(projectId: string): Todo[] {
   return all("todo").filter(t => t.project === projectId)
+}
+
+function openMatchFor(todos: Todo[], text: string, excludeId?: string): Todo | undefined {
+  return todos.find(t => t.state === "open" && t.id !== excludeId && sameTodo(t.text, text))
 }
 
 function lowestOpenOrder(projectId: string, excludeId?: string): number {
@@ -536,19 +512,17 @@ function cleanGodTodoText(raw: unknown): string | undefined {
 
 function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   if (typeof rawId !== "string") return undefined
-  const trimmed = rawId.trim().replace(/^\[|\]$/g, "").trim()
+  const trimmed = rawId.trim().replace(/^\[([^\[\]]+)\]$/, "$1").trim()
   if (!trimmed) return undefined
   const direct = get("todo", trimmed)
-  if (direct && direct.project === projectId) return direct
-  const todos = projectTodos(projectId)
-  const low = trimmed.toLowerCase()
-  const byExactTag = todos.find(t => t.state === "open" && todoTag(t.id).toLowerCase() === low)
-    ?? todos.find(t => todoTag(t.id).toLowerCase() === low)
-  if (byExactTag) return byExactTag
-  const hex = trimmed.replace(/[^0-9a-f]/gi, "").slice(-6).toLowerCase()
-  if (hex.length < 4) return undefined
-  return todos.find(t => t.state === "open" && todoTag(t.id).toLowerCase() === hex)
-    ?? todos.find(t => todoTag(t.id).toLowerCase() === hex)
+  if (direct) return direct.project === projectId ? direct : undefined
+  // Only the complete short tag shown in the prompt can stand in for an id.
+  if (trimmed.length !== 6) return undefined
+  const tag = trimmed.toLowerCase()
+  const matches = projectTodos(projectId).filter(t => todoTag(t.id).toLowerCase() === tag)
+  const open = matches.filter(t => t.state === "open")
+  if (open.length) return open.length === 1 ? open[0] : undefined
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 function recordTodoMissed(projectId: string, text: string, firstNoteId: string, idx: number) {
@@ -603,7 +577,8 @@ export function applyGodTodos(
 
   for (const { x, idx } of ordered) {
     if (!x || typeof x !== "object" || Array.isArray(x)) continue
-    const rawId = typeof x.id === "string" ? x.id.trim() : ""
+    if (x.id !== undefined && typeof x.id !== "string") continue
+    const rawId = x.id?.trim()
     const action = typeof x.do === "string" ? x.do.trim().toLowerCase() : ""
     const parsedText = x.text !== undefined ? cleanGodTodoText(x.text) : undefined
     const parsedWhen = parseGodWhen(x.when, p, { tz, now, newQuests: opts.newQuests })
@@ -645,6 +620,7 @@ export function applyGodTodos(
 
       // `keep` or edit (text and/or when).
       const nextText = parsedText ?? existing.text
+      if (nextText !== existing.text && openMatchFor(projectTodos(p.id), nextText, existing.id)) continue
       let nextWhen = parsedWhen.specified ? parsedWhen.when : existing.when
       // If `keep` without a new `when` on a due item, clear the fired `when` so it does not re-trigger immediately.
       if (action === "keep" && !parsedWhen.specified && existing.due) {
@@ -687,7 +663,7 @@ export function applyGodTodos(
       : (opts.inWakeTurn ? (wakeParent?.from ?? opts.firstNote.id) : opts.firstNote.id)
 
     const todosNow = projectTodos(p.id)
-    const openMatch = todosNow.find(t => t.state === "open" && sameTodo(t.text, parsedText))
+    const openMatch = openMatchFor(todosNow, parsedText)
 
     if (action === "done" || action === "drop") {
       if (!openMatch) continue
@@ -852,7 +828,13 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
       if (x.state !== "done" && x.state !== "dropped" && x.state !== "open") return no("That is none of the choices.")
       nextState = x.state
     }
-    if (old.state !== "open" && nextState === "open") {
+    const reopening = old.state !== "open" && nextState === "open"
+    const renaming = nextText !== old.text
+    if (nextState === "open" && (renaming || reopening)) {
+      const conflict = openMatchFor(projectTodos(old.project), nextText, old.id)
+      if (conflict) return no(`An open to-do already covers this: "${conflict.text}".`)
+    }
+    if (reopening) {
       const openCount = projectTodos(old.project).filter(t => t.state === "open").length
       if (openCount >= MAX_OPEN) return no(`This workspace already has ${MAX_OPEN} open to-dos. Finish or drop one first.`)
     }
@@ -934,7 +916,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
   const when = x.when === undefined || x.when === null ? undefined : parseOwnerWhen(x.when, p.id, now)
 
   const todosNow = projectTodos(p.id)
-  const existing = todosNow.find(t => t.state === "open" && sameTodo(t.text, text))
+  const existing = openMatchFor(todosNow, text)
   if (existing) {
     const nextWhen = x.when !== undefined ? when : existing.when
     const resched = x.when !== undefined && !sameWhen(nextWhen, existing.when)

@@ -1,10 +1,11 @@
+import { seededHome } from "../seeded-home.ts"
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
-import { gitCmd, god, homeMod, setHomeUrl, makeBareRepo, scenario } from "../trial-kit.ts"
+import { gitCmd, god, homeMod, setHomeUrl, scenario } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("multi-step turn: another God asking to read with became answer is told it cannot read, and repeated read emits plain line", async c => {
-  const homeBare = makeBareRepo({
+  const homeBare = seededHome({
     "god/INSTRUCTIONS.md": "Be visual.\n",
     "skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploy.\n---\nSECRET_DEPLOY_99\n",
   })

@@ -1,6 +1,6 @@
 /** Plain-language explanation of why a model was chosen for a task or try part. */
 import { label } from "../../model-words.ts"
-import type { RuleMark, Stands, Task } from "../../types.ts"
+import type { Project, RuleMark, Stands, Task } from "../../types.ts"
 import { useOwner } from "../live.ts"
 import "./try.css"
 
@@ -61,29 +61,26 @@ export function ruleWords(
 
 export type TaskRuleProps = {
   t: Pick<Task, "rule" | "stands" | "model" | "run" | "role">
+  project?: Pick<Project, "id" | "teach">
   /** Optional override for SSR tests. */
   owner?: boolean
 }
 
-/** One line explaining why a task got its model, with a "Change" link for the owner. */
-export function TaskRule({ t, owner }: TaskRuleProps) {
+/** Recorded reasons for a task’s model, with a "Change" link for the owner. */
+export function TaskRule({ t, project, owner }: TaskRuleProps) {
   const liveOwner = useOwner()
   const isOwner = owner ?? liveOwner
-  if (t.role === "repair") return null
+  if (t.role === "repair" || (!t.rule && !t.stands)) return null
 
   const model = t.run?.model ?? t.model
   const text = ruleWords({ rule: t.rule, stands: t.stands, model }, label)
   if (!text) return null
+  const href = project?.teach !== undefined ? `#w/${project.id}/setup/teach` : "#settings/teach"
 
   return (
     <p className="teach-why" data-stands={t.stands?.why || undefined}>
       <span className="teach-why-text">{text}</span>
-      {isOwner && (
-        <>
-          {" "}
-          <a className="teach-why-change" href="#settings/teach">Change</a>
-        </>
-      )}
+      {isOwner && <a className="teach-why-change" href={href}>Change</a>}
     </p>
   )
 }
