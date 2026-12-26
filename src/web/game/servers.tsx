@@ -6,6 +6,7 @@
  * - Rented machines stand among the others, with everything that runs on them: agents and tests.
  * - Orders of today have a tab of their own.
  */
+import { Usage } from "../settings/rent-parts.tsx"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { AgentJoinEntry } from "../../agents.ts"
 import type { OwnUse } from "../../own-use.ts"
@@ -908,6 +909,7 @@ function ForgeCard({
       {l?.error && !r && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
+      {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}
       {r && (
         <p className="sv-m-meta">
           Made {span(now - r.made)} ago

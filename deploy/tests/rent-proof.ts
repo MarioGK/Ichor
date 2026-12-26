@@ -45,24 +45,27 @@ try {
   const renew = setInterval(() => { for (const id of ["own", "far"]) show("server", { ...get("server", id)!, load: load() }) }, 500)
 
   // A rented machine that is awake costs money, so it is taken first. Then the own workshop is taken too, and the proofs go to the rented one.
-  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else")!
+  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else", "own")!
   need(paid.server.id === "far" && busy.server.id === "own", `The rented machine is not the first one: ${paid.server.id}, ${busy.server.id}`)
   paid.leave()
-  const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }] })
+  const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }, { run: `f="${root}/once-\${RENTED:-own}"; [ -e "$f" ] && echo steady || { touch "$f"; exit 1; }` }] })
   // The preparing, and each of the three commands.
-  for (const end = Date.now() + 40_000; ran.length < 4 && Date.now() < end;) await Bun.sleep(50)
-  need(ran.length >= 4, `Not everything ran on the rented machine: ${ran.length}`)
+  for (const end = Date.now() + 40_000; ran.length < 8 && Date.now() < end;) await Bun.sleep(50)
+  need(ran.length >= 8, `Not everything ran on the rented machine: ${ran.length}`)
   // The own server has its job all the time. When this waited for it, the rented machine stood locked and idle for up to 20 minutes.
   const res = await Promise.race([all, Bun.sleep(30_000).then(() => { throw new Error("What failed on the rented machine waits behind the job of the own server.") })])
-  need(takeShop(p, "third") !== undefined, "The rented machine is free as soon as the answer is there.")
+  const third = takeShop(p, "third")
+  need(third?.server.id === "far", "The rented machine is free as soon as the answer is there.")
   for (const s of ["far", "own"]) shopJobs().filter(j => j.server === s).length || need(false, `Nothing works on ${s}.`)
   if ("wait" in res) throw new Error(`It waits: ${res.wait}`)
-  const [fine, differs, wrong] = res.proofs
+  const [fine, differs, wrong, once] = res.proofs
+  need(once!.state === "ok" && once!.now!.server === "far", `What only failed once needs an own server: ${JSON.stringify(once)}`)
   need(fine!.state === "ok" && fine!.now!.server === "far", `What passes there does not count: ${JSON.stringify(fine)}`)
   need(differs!.state === "ok" && differs!.now!.server === "own" && differs!.now!.last === "here", `Something that only fails on the rented machine is a fault: ${JSON.stringify(differs)}`)
   need(wrong!.state === "bad" && wrong!.now!.server === "own" && wrong!.now!.code === 3, `A real fault is not one: ${JSON.stringify(wrong)}`)
   busy.leave()
-  need(takeShop(p, "after")?.server.id === "own", "The workshop of the own server is free again.")
+  third!.leave()
+  need(takeShop(p, "after", "own")?.server.id === "own", "The workshop of the own server is free again.")
   const places = [takeAgain(p), takeAgain(p), takeAgain(p)]
   need(places[0]?.server.id === "own" && places[1]?.server.id === "own" && !places[2], "Two at once are tried again on an own server, not more, and never on a rented one.")
   places[0]!.leave(); places[0]!.leave()
