@@ -15,7 +15,9 @@ const { member, seen } = await import("../../src/member.ts")
 const { ORDERS } = await import("../../src/rights.ts")
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
-function same(got: unknown, want: unknown, what: string) { const a = JSON.stringify(got), b = JSON.stringify(want); need(a === b, `${what}:\n  expected: ${b}\n  got:      ${a}`) }
+/** The order of the names inside a rule says nothing. The order in a list does. */
+const sorted = (_: string, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v
+function same(got: unknown, want: unknown, what: string) { const a = JSON.stringify(got, sorted), b = JSON.stringify(want, sorted); need(a === b, `${what}:\n  expected: ${b}\n  got:      ${a}`) }
 function refused(f: () => void, what: string) { try { f() } catch { return } throw new Error(`Not refused: ${what}`) }
 
 const mk = (key: string, levels: string[] = [], can = true): Pickable => ({ key, name: key.split("/")[1]!, maker: "x", levels, servers: [{ id: "delta", can }] })
