@@ -43,7 +43,7 @@ const local = activities("Harbor")
 const other = activities("Ridge")
 const city: City = {
   id: "city:harbor", key: "harbor", name: "Harbor", slot: 1, stage: 1, founder: "l1",
-  leaders: ["l1", "l2"], holds: [], tone: "run", running: 17, waiting: 2, needs: 0,
+  leaders: ["l1", "l2"], parties: [], holds: [], tone: "run", running: 17, waiting: 2, needs: 0,
   delivered: 25, eta: "~16 min",
   quests: [...Object.values(local.nowQuestByKey), ...local.nextLive.map(q => q.id), ...local.liveToday.map(q => q.id)],
 }
