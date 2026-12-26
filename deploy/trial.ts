@@ -810,13 +810,22 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     store,
     probe: going.probe,
   }
+  // The engine catches what a step throws and tries it again. A mistake in the code itself must not hide behind that.
+  const say_ = console.error, thrown: string[] = []
+  console.error = (...a: unknown[]) => {
+    const text = a.map(x => x instanceof Error ? x.message : String(x)).join(" ")
+    if (/Cannot access '|is not defined|is not a function|undefined is not an object|null is not an object|Cannot read propert/.test(text)) thrown.push(text)
+    say_(...a)
+  }
   try {
     await run(ctx)
+    need(!thrown.length, `The code itself threw: ${thrown[0]}`)
     console.log(`PASS ${name} (${Date.now() - started}ms)`)
   } catch (e) {
     failed++
     console.error(`FAIL ${name}: ${e instanceof Error ? e.message : e}`)
   } finally {
+    console.error = say_
     // ICHOR_TRIAL_TIMES=1 says when each step of each quest was, to see where a trial waits.
     if (process.env.ICHOR_TRIAL_TIMES) for (const q of store.all("quest"))
       console.log(`TIMES quest ${q.n}: ${(q.events ?? []).map((e, i, all) => `+${((e.at - (all[i - 1]?.at ?? q.at)) / 1_000).toFixed(1)} ${e.what}${e.step ? `/${e.step}` : ""}${e.n ? `#${e.n}` : ""}${e.cause ? `/${e.cause}` : ""}`).join(" ")}`)

@@ -47,6 +47,11 @@ const parts: RunPart[] = [
 const jobs = limit(2)
 const started = Date.now()
 const track = tracker()
+// After going live the types come first: a name used before it is made stops quests at once (25 December 2026), and nothing else says it so soon.
+if (process.env.ICHOR_PROOF) {
+  const [types] = await runParts(parts.splice(0, 1), 1, track)
+  if (!types!.ok) { console.error("Failed: tsc --noEmit"); process.exit(1) }
+}
 let results = await runParts(parts, jobs, track)
 
 // Beside many other agents a test can fail only because the server was full. A few failures get one more try, alone and one after the other.
