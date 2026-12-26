@@ -71,29 +71,17 @@ async function fetchTaskCount(questId: string, taskN: number, signal?: AbortSign
   return { files: typeof data.total === "number" ? data.total : 0, added: data.added, removed: data.removed }
 }
 
-/** Distinct geometric mark per state (never colour alone), in Blood geometry. */
+/** Distinct forged icon per state (never colour alone). */
 function TaskMark({ state }: { state: TaskVisualState }) {
+  const name =
+    state === "done" ? "check"
+      : state === "running" ? "now"
+      : state === "checking" ? "shield"
+      : state === "stuck" ? "alert"
+      : state === "stopped" ? "stop"
+      : "empty"
   return <span className="task-mark" data-task={state} aria-hidden="true">
-    <svg width="18" height="18" viewBox="0 0 18 18">
-      {state === "done" && <>
-        <path className="tm-shape" d="M9 1.5L16.5 9 9 16.5 1.5 9z" />
-        <path className="tm-glyph" d="M5.6 9.2l2.2 2.2 4.6-4.8" />
-      </>}
-      {state === "running" && <>
-        <path className="tm-shape" d="M9 1.5L16.5 9 9 16.5 1.5 9z" />
-        <path className="tm-core" d="M9 5.5L12.5 9 9 12.5 5.5 9z" />
-      </>}
-      {state === "checking" && <>
-        <path className="tm-shape" d="M9 1.8l6.2 2.7v4.4c0 3.4-2.4 5.8-6.2 7.2-3.8-1.4-6.2-3.8-6.2-7.2V4.5z" />
-        <path className="tm-glyph" d="M6.4 9l1.8 1.8 3.5-3.6" />
-      </>}
-      {state === "stuck" && <>
-        <path className="tm-shape" d="M9 1.5L15.2 4.8v8.4L9 16.5 2.8 13.2V4.8z" />
-        <path className="tm-glyph" d="M9 5.4v4.2 M9 11.8v1" />
-      </>}
-      {state === "stopped" && <path className="tm-shape" d="M4 4h10v10H4z" />}
-      {state === "waiting" && <path className="tm-shape" d="M9 2.5L15.5 9 9 15.5 2.5 9z" />}
-    </svg>
+    <Icon name={name} size={18} />
   </span>
 }
 
@@ -222,7 +210,7 @@ function TaskRow({
       </p>
       <p className="task-meta">
         <span className="task-who">
-          <RoleIcon role={role} size={13} />
+          <RoleIcon role={role} size={14} />
           <span>{ts.who}</span>
         </span>
         <span className="task-state" data-task={st}>{ts.word}</span>
@@ -275,7 +263,7 @@ function TaskRow({
           if (next !== isOpen) onToggleDetails?.(t.id, next)
         }}
       >
-        <summary><Icon name="down" size={13} />Details</summary>
+        <summary><Icon name="down" size={14} />Details</summary>
         <div className="task-details-body">
           <div className="task-raw-block">
             <span className="qp-kicker">Title</span>

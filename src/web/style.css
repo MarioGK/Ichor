@@ -28,7 +28,7 @@ small { font-size: 12.5px; color: var(--dim) }
 a { color: var(--text); text-decoration-color: var(--blood); text-underline-offset: 3px }
 ul, ol { list-style: none }
 .dim { color: var(--dim) } .ask { color: var(--ask) }
-.icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: miter; stroke-linecap: square }
+.icon { flex: none }
 
 /* --- What can be pressed and written in --- */
 
@@ -109,7 +109,7 @@ aside { border-left: 1px solid var(--seam) }
 .row-chat .dot { flex: none }
 .row-chat[aria-current=page] { background: var(--raise); box-shadow: inset 0 0 0 1px var(--seam) }
 .row-chat:hover { background: var(--plate) } .row-chat[aria-current=page]:hover { background: var(--raise) }
-.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 9px var(--blood) }
+.dot { width: 7px; height: 7px; rotate: 45deg; background: var(--blood); box-shadow: 0 0 9px var(--blood) }
 .dot[data-ask] { background: var(--ask); box-shadow: 0 0 9px color-mix(in srgb, var(--ask) 70%, transparent) }
 .add { width: 100%; justify-content: flex-start; margin-top: 4px; font-size: 13px }
 .section { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 4px; padding-left: 10px } .section h2 { color: var(--dim); font-size: 13px }
@@ -149,7 +149,7 @@ aside { border-left: 1px solid var(--seam) }
 .state-line-body { flex: 1; min-width: 0; display: grid; gap: 2px }
 .state-line-main { color: var(--text); font-weight: 500; line-height: 1.38; overflow-wrap: anywhere; word-break: break-word }
 .state-line-look { color: var(--dim); font-size: 12.5px; line-height: 1.38; overflow-wrap: anywhere; word-break: break-word }
-.state-line .state-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter }
+.state-line .state-icon { flex: none }
 .state-line-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500 }
 .state-line a.state-line-text { color: var(--dim); font-weight: 450; text-decoration-color: var(--seam-2) }
 .state-line a.state-line-text:hover { color: var(--text); text-decoration-color: var(--blood) }
@@ -159,7 +159,7 @@ aside { border-left: 1px solid var(--seam) }
 .state-line[data-kind=stuck] { border-color: color-mix(in srgb, var(--ask) 45%, var(--blood)); background: color-mix(in srgb, var(--blood) 10%, var(--plate)) }
 .state-line[data-kind=stuck] .state-icon { color: var(--ask) }
 .state-line[data-kind=done] { border-color: color-mix(in srgb, var(--done) 42%, var(--seam)); background: color-mix(in srgb, var(--done) 8%, var(--plate)) }
-.state-line[data-kind=done] .state-icon { color: var(--done) }
+.state-line[data-kind=done] .state-icon { color: var(--bright) }
 .state-line[data-kind=wait] .state-icon { color: var(--dim) }
 .msg { max-width: min(100%, 640px); min-width: 0; align-self: flex-start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; contain: layout style }
 .msg .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; max-width: 100%; justify-items: start }
@@ -178,7 +178,7 @@ aside { border-left: 1px solid var(--seam) }
 .meta a { color: var(--dim) }
 .msg[data-from=god] .meta { justify-content: flex-start; padding-left: 32px }
 .note-open::before { content: ""; display: inline-block; width: 6px; height: 6px; border: 1.5px solid var(--ask); rotate: 45deg; margin-right: 6px }
-.note-open { color: var(--ask) } .note-failed { color: var(--bright); font-weight: 650 } .note-failed::before { content: "✕ " }
+.note-open { color: var(--ask) } .note-failed { color: var(--bright); font-weight: 650 } .note-failed::before { content: ""; display: inline-block; width: 9px; height: 9px; background: currentColor; clip-path: polygon(14% 0%, 50% 36%, 86% 0%, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0% 86%, 36% 50%, 0% 14%); margin-right: 5px; vertical-align: -0.05em }
 
 .md { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; max-width: 100%; overflow-wrap: anywhere; justify-items: stretch }
 .md p { white-space: pre-wrap } .md ul { list-style: none; display: grid; gap: 3px } .md ul li { position: relative; padding-left: 16px } .md ul li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; background: var(--blood); rotate: 45deg }
@@ -222,9 +222,9 @@ aside { border-left: 1px solid var(--seam) }
 .md-quest-card .quest { width: 100% }
 .md-quest-ref { display: inline-flex; align-items: center; gap: 8px; max-width: min(100%, 480px); min-width: 0; padding: 6px 11px; border-radius: 10px; border: 1px solid var(--seam); background: var(--plate); text-decoration: none; font-size: 13px; color: var(--text); justify-self: start }
 a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
-.md-quest-ref .state-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: square; stroke-linejoin: miter; color: var(--bright) }
+.md-quest-ref .state-icon { flex: none; color: var(--bright) }
 .md-quest-ref[data-state=asking] .state-icon, .md-quest-ref[data-state="push?"] .state-icon, .md-quest-ref[data-state=stuck] .state-icon { color: var(--ask) }
-.md-quest-ref[data-state=delivered] .state-icon { color: var(--done) }
+.md-quest-ref[data-state=delivered] .state-icon { color: var(--bright) }
 .md-quest-ref[data-state=paused] .state-icon, .md-quest-ref[data-state=stopped] .state-icon, .md-quest-ref[data-state=posted] .state-icon { color: var(--dim) }
 .md-quest-ref-n { flex: none; font-weight: 650; color: var(--dim); font-variant-numeric: tabular-nums }
 .md-quest-ref-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550 }
@@ -267,8 +267,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .tray img, .tray video, .tray .kind { width: 42px; height: 42px; object-fit: cover; border-radius: 8px; flex: none; background: var(--raise) } .tray .kind { display: grid; place-items: center; color: var(--dim) }
 .tray .what { display: grid; flex: 1; min-width: 0 } .tray b { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .tray small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .tray [data-wrong] small { color: var(--ask); white-space: normal; line-height: 1.25 }
 .tray li > i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--blood); transition: width .2s }
-.recording { display: flex; align-items: center; gap: 4px }
-.rec { background: var(--mine); border-color: var(--blood); color: var(--bright); border-radius: 12px; font-variant-numeric: tabular-nums; min-width: 78px } .rec .icon { fill: currentColor; animation: beat 1.3s infinite }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 210px; max-width: 100%; background: var(--raise); border: 1px solid var(--seam-2); border-radius: 12px; padding: 5px; box-shadow: 0 10px 28px #0008; z-index: 5 }
 .mentions button { width: 100%; justify-content: flex-start; background: none; border-color: transparent } .mentions [aria-selected=true] button { background: var(--blood); color: #fff }
 .drop { position: fixed; inset: 10px; z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--ground) 82%, transparent); border: 2px dashed var(--blood); border-radius: 20px; font-size: 19px; font-weight: 650; pointer-events: none }
@@ -327,7 +325,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 
 .state { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: var(--bright); min-width: 0 }
 .state[data-large] { font-size: 14.5px; font-weight: 700; letter-spacing: -.01em }
-.state-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: square; stroke-linejoin: miter }
+.state-icon { flex: none }
 .state-word { min-width: 0 }
 .state-round { font-size: 11.5px; font-weight: 650; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; opacity: .9; white-space: nowrap; font-variant-numeric: tabular-nums }
 .state[data-state=asking], .state[data-state="push?"], .state[data-state=stuck] { color: var(--ask) }
@@ -335,7 +333,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .state[data-state=judging] { color: var(--text) }
 .state[data-state=stopped], .state[data-state=paused], .state[data-state=posted] { color: var(--dim) }
 .state[data-state=posted] .state-word { color: var(--text) }
-.state[data-live]::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 8px var(--blood); flex: none; animation: beat 1.8s infinite }
+.state[data-live]::after { content: ""; width: 5px; height: 5px; rotate: 45deg; background: var(--blood); box-shadow: 0 0 8px var(--blood); flex: none; animation: beat 1.8s infinite }
 
 .quest-head { display: flex; gap: 11px; align-items: flex-start }
 .quest-id { flex: 1; min-width: 0; display: grid; gap: 2px }
@@ -395,16 +393,12 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 @keyframes flow { to { stroke-dashoffset: -11 } }
 
 .way-start, .way-goal { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; align-self: center }
-.way-start svg { fill: var(--blood) }
-.way-goal svg { display: block; overflow: visible }
-.way-goal .gem { fill: var(--ground); stroke: var(--seam-2); stroke-width: 2 }
-.way-goal .tick { fill: none; stroke: var(--seam-2); stroke-width: 2.1; stroke-linecap: square; stroke-linejoin: miter }
-.way-goal[data-task=running] .gem { stroke: var(--bright); filter: drop-shadow(0 0 5px var(--blood)) }
-.way-goal[data-task=running] .tick { stroke: var(--bright) }
-.way-goal[data-task=done] .gem { fill: var(--blood); stroke: var(--blood) }
-.way-goal[data-task=done] .tick { stroke: #fff }
-.way-goal[data-task=stuck] .gem { stroke: var(--ask); stroke-dasharray: 3 2 }
-.way-goal[data-task=stuck] .tick { stroke: var(--ask) }
+.way-start { color: var(--blood) }
+.way[data-dir=vertical] .way-start .icon { transform: rotate(90deg) }
+.way-goal { color: var(--dim) }
+.way-goal[data-task=running] { color: var(--bright); filter: drop-shadow(0 0 5px var(--blood)) }
+.way-goal[data-task=done] { color: var(--blood) }
+.way-goal[data-task=stuck] { color: var(--ask) }
 
 .way-stages { position: relative; z-index: 1; flex: 1; display: flex; align-items: center; justify-content: space-evenly; gap: 14px; min-width: 0 }
 .way[data-dir=vertical] .way-stages { flex-direction: column; align-items: stretch; gap: 14px }
@@ -425,7 +419,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .node-num { font-size: 11.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--dim) }
 .way-node[data-task=done] .node-num, .way-node[data-task=running] .node-num { color: var(--text) }
 .way-node[data-task=stuck] .node-num { color: var(--ask) }
-.role-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; color: var(--dim) }
+.role-icon { color: var(--dim) }
 .way-node[data-task=done] .role-icon { color: var(--bright) }
 .way-node[data-task=running] .role-icon { color: var(--bright) }
 .way-node[data-task=stuck] .role-icon { color: var(--ask) }
@@ -433,12 +427,11 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .way-node[data-task=done] .node-role, .way-node[data-task=running] .node-role { color: var(--text) }
 .way-node[data-task=stuck] .node-role { color: var(--ask) }
 
-.node-mark { display: inline-grid; place-items: center; width: 12px; height: 12px }
-.node-mark svg { fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: square; stroke-linejoin: miter }
+.node-mark { display: inline-grid; place-items: center; width: 14px; height: 14px }
 .way-node[data-task=done] .node-mark { color: var(--bright) }
 .way-node[data-task=stuck] .node-mark { color: var(--ask) }
-.node-wait { width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid var(--seam-2) }
-.node-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--bright); box-shadow: 0 0 8px var(--blood); animation: beat 1.4s infinite }
+.node-wait { width: 6px; height: 6px; rotate: 45deg; border: 1.5px solid var(--seam-2) }
+.node-pulse { width: 6px; height: 6px; rotate: 45deg; background: var(--bright); box-shadow: 0 0 8px var(--blood); animation: beat 1.4s infinite }
 
 .way-detail { border-top: 1px solid var(--seam); padding-top: 10px; display: grid; gap: 8px }
 .way-detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px }
@@ -478,7 +471,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .party-top { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .party-top b { font-weight: 650; font-size: 13px }
 .party-top .agent-open { margin-left: auto }
-.party-live { width: 6px; height: 6px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 7px var(--blood); flex: none; animation: beat 1.6s infinite }
+.party-live { width: 5px; height: 5px; rotate: 45deg; background: var(--blood); box-shadow: 0 0 7px var(--blood); flex: none; animation: beat 1.6s infinite }
 .party-what { font-size: 13px; color: var(--text); line-height: 1.35 }
 .party-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 9px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums }
 .party-meta code { font: 11px ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); padding: 0 4px; border-radius: 4px }
@@ -488,9 +481,8 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .rounds-label { font-size: 11px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--dim) }
 .rounds-marks { display: flex; flex-wrap: wrap; gap: 6px }
 .round-mark { min-height: 30px; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; gap: 5px; background: var(--ground); border: 1px solid var(--seam-2); color: var(--dim) }
-.round-mark svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; flex: none }
 .round-mark[data-verdict=passed] { border-color: color-mix(in srgb, var(--done) 55%, var(--seam)); background: color-mix(in srgb, var(--done) 11%, var(--ground)); color: var(--done) }
-.round-mark[data-verdict=back] { border-color: color-mix(in srgb, var(--ask) 60%, var(--seam)); background: color-mix(in srgb, var(--ask) 11%, var(--ground)); color: var(--ask) }
+.round-mark[data-verdict=back] { border-color: color-mix(in srgb, var(--bright) 60%, var(--seam)); background: color-mix(in srgb, var(--bright) 11%, var(--ground)); color: var(--bright) }
 .round-mark[data-verdict=running] { border-color: var(--seam-2); color: var(--text) }
 .round-mark[aria-expanded=true] { box-shadow: 0 0 0 1.5px currentColor }
 
@@ -590,7 +582,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .timeline-row::before { content: ""; position: absolute; left: 6px; top: 12px; bottom: 0; width: 1.5px; background: var(--seam) }
 .timeline-item:last-child .timeline-row::before { display: none }
 
-.timeline-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; justify-self: center; position: relative; z-index: 1; background: var(--seam-2); border: 2px solid var(--plate); box-shadow: 0 0 0 1px var(--seam-2) }
+.timeline-dot { width: 8px; height: 8px; rotate: 45deg; margin-top: 4px; justify-self: center; position: relative; z-index: 1; background: var(--seam-2); border: 2px solid var(--plate); box-shadow: 0 0 0 1px var(--seam-2) }
 .timeline-item[data-kind=taken] .timeline-dot,
 .timeline-item[data-kind=go] .timeline-dot,
 .timeline-item[data-kind=begun] .timeline-dot,
@@ -706,7 +698,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   .tabbar button:disabled .icon { opacity: .45 }
   .tabbar [aria-current=page] { color: var(--bright) }
   .tabbar .count { position: absolute; top: 3px; left: calc(50% + 6px) }
-  .tabbar .tab-dot { position: absolute; top: 7px; left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--ask); box-shadow: 0 0 8px color-mix(in srgb, var(--ask) 70%, transparent) }
+  .tabbar .tab-dot { position: absolute; top: 8px; left: calc(50% + 10px); width: 7px; height: 7px; rotate: 45deg; background: var(--ask); box-shadow: 0 0 8px color-mix(in srgb, var(--ask) 70%, transparent) }
   .app:has(.write:focus-within, input:not([type=checkbox], [type=radio], [type=range]):focus, textarea:focus) .tabbar { display: none }
   .rail footer { padding-bottom: 6px }
   .stream { padding: 12px 12px 14px }
@@ -805,7 +797,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .open-note-state[data-state=waiting] { color: var(--ask) }
 .open-note-state[data-state=waiting]::before { content: ""; width: 6px; height: 6px; border: 1.5px solid var(--ask); rotate: 45deg }
 .open-note-state[data-state=failed] { color: var(--bright) }
-.open-note-state[data-state=failed]::before { content: "✕" }
+.open-note-state[data-state=failed]::before { content: ""; width: 9px; height: 9px; background: currentColor; clip-path: polygon(14% 0%, 50% 36%, 86% 0%, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0% 86%, 36% 50%, 0% 14%); flex: none }
 
 .archived-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--plate); border: 1px solid color-mix(in srgb, var(--ask) 55%, transparent); border-radius: 14px; padding: 10px 14px; font-size: 14px }
 .archived-bar p { color: var(--text) }

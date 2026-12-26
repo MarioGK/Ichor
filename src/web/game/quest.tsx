@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
 import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
@@ -28,6 +29,7 @@ import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Proje
 import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
 import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
+import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
@@ -1333,6 +1335,9 @@ function QuestOrders({
   canAct,
   composerMode,
   onComposerMode,
+  draft,
+  onDraft,
+  shown,
 }: {
   q: Quest
   status: Status
@@ -1341,8 +1346,14 @@ function QuestOrders({
   canAct: boolean
   composerMode: "change" | "add" | null
   onComposerMode: (m: "change" | "add" | null) => void
+  draft: string
+  onDraft: (t: string) => void
+  /** The page holds this row twice, for wide and narrow. Only the one that is seen has the form and its microphone. */
+  shown: boolean
 }) {
-  const [draft, setDraft] = useState("")
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const setDraft = (t: string) => { draftRef.current = t; onDraft(t) }
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -1351,6 +1362,10 @@ function QuestOrders({
     }
   }, [composerMode])
 
+  const changeable = q.state === "asking" || q.state === "push?" || q.state === "stuck"
+  const addable = busy(q) || q.state === "posted" || q.state === "paused"
+  const voice = useQuestVoice(q, composerMode, onComposerMode, shown && canAct && changeable, shown && canAct && addable)
+
   if (!canAct) return null
 
   const youIds = new Set((youMoves ?? []).map(m => m.id))
@@ -1358,8 +1373,8 @@ function QuestOrders({
   const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume"
   const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped")
-  const showChanges = (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
-  const showAdds = busy(q) || q.state === "posted" || q.state === "paused"
+  const showChanges = changeable && !youIds.has("change")
+  const showAdds = addable
   const showPause = can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
   const showStop = can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = can(q, "model") && !!(q.wants && !over(q))
@@ -1367,7 +1382,18 @@ function QuestOrders({
   const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
 
   const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
-  if (!hasRow && !composerMode && !showModels) return null
+  if (!hasRow && !composerMode && !showModels) return shown ? voice.offers : null
+
+  const send = () => {
+    const text = draftRef.current.trim()
+    if (!text || !composerMode) return
+    if (!tell(composerMode === "change" && q.state === "asking" ? "change" : "say", text)) return
+    notifySent(voice.field, text)
+    feel("send")
+    pushToast(composerMode === "change" ? "Change sent to the Leader." : "Note added to the quest.", { tone: "run" })
+    setDraft("")
+    onComposerMode(null)
+  }
 
   return (
     <div className="gq-orders-wrap">
@@ -1457,22 +1483,8 @@ function QuestOrders({
 
       <LimitModels q={q} hasMain={!!status.act} />
 
-      {composerMode && (
-        <form
-          className="gq-composer"
-          onSubmit={e => {
-            e.preventDefault()
-            const text = draft.trim()
-            if (!text) return
-            const what = composerMode === "change" && q.state === "asking" ? "change" : "say"
-            if (tell(what, text)) {
-              feel("send")
-              pushToast(composerMode === "change" ? "Change sent to the Leader." : "Note added to the quest.", { tone: "run" })
-              setDraft("")
-              onComposerMode(null)
-            }
-          }}
-        >
+      {composerMode && shown && (
+        <form className="gq-composer" onSubmit={e => { e.preventDefault(); send() }}>
           <textarea
             ref={inputRef}
             className="gq-textarea"
@@ -1494,6 +1506,7 @@ function QuestOrders({
               }
             }}
           />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={setDraft} textarea={inputRef} onSend={send} hideOffer />
           <div className="gq-composer-foot">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send
@@ -1504,6 +1517,7 @@ function QuestOrders({
           </div>
         </form>
       )}
+      {shown && voice.offers}
     </div>
   )
 }
@@ -1522,6 +1536,13 @@ const QUEST_TABS: readonly { id: QuestTab; label: string }[] = [
 ]
 
 type TaskWithChecks = Task & { checks?: { what: string; saw: string; passed?: boolean }[] }
+/** The same width at which quest.css swaps the two columns of controls. */
+const NARROW = "(max-width: 1180px)"
+const useNarrow = () => useSyncExternalStore(
+  fn => { const m = matchMedia(NARROW); m.addEventListener("change", fn); return () => m.removeEventListener("change", fn) },
+  () => matchMedia(NARROW).matches,
+  () => false,
+)
 
 const DETAIL_TARGETS = new Set([
   "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline",
@@ -1732,6 +1753,8 @@ export function QuestPageView({
   const [detailsOpen, setDetailsOpen] = useState<boolean>(() => !!(target && DETAIL_TARGETS.has(target)))
   const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
+  const [draft, setDraft] = useState("")
+  const narrow = useNarrow()
   const [flashed, setFlashed] = useState<string>()
 
   useEffect(() => {
@@ -2868,6 +2891,9 @@ export function QuestPageView({
                     canAct={canAct}
                     composerMode={composerMode}
                     onComposerMode={setComposerMode}
+                    draft={draft}
+                    onDraft={setDraft}
+                    shown={!narrow}
                   />
                 )}
                 {q.state !== "asking" && planSection}
@@ -2924,6 +2950,9 @@ export function QuestPageView({
                     canAct={canAct}
                     composerMode={composerMode}
                     onComposerMode={setComposerMode}
+                    draft={draft}
+                    onDraft={setDraft}
+                    shown={narrow}
                   />
                 </div>
               )}
