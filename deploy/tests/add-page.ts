@@ -377,6 +377,105 @@ try {
     need(!afterReopen.some(u => u.endsWith("/add/look")), `Reopen after found must ask only /add/see (not /add/look), saw: ${JSON.stringify(afterReopen)}`)
   }, ensureWelcomeSheetOpen)
 
+  // Hold response bodies even after abort, so a stale answer really reaches the client.
+  const branchField = '.add-more input[placeholder="main"]'
+  const disabled = 'document.querySelector(".add-submit").disabled'
+  const facts = 'document.querySelector(".add-facts")?.textContent'
+  const announcement = 'document.querySelector(".gk-sheet .sr-only[aria-live=polite]").textContent'
+  await evalPage(`(() => {
+    const original = window.fetch
+    const calls = window.addCalls = []
+    window.restoreFetch = () => { window.fetch = original }
+    window.fetch = async (path, init) => {
+      if (!["/add/branch", "/add/see", "/add/new", "/add/look"].includes(path)) return original(path, init)
+      const body = JSON.parse(init.body)
+      if (path === "/add/look" && body.text !== "owner/late") return original(path, init)
+      if (init.method !== "POST") throw new Error("Expected POST")
+      return { ok: true, json: () => new Promise(resolve => calls.push({ path, ...body, resolve })) }
+    }
+  })()`)
+  const calls = (path: string) => `window.addCalls.filter(c => c.path === "/add/${path}")`
+  const answer = async (path: string, index: number, body: object) => {
+    await waitFor(`${calls(path)}[${index}]`, `${path} request ${index}`)
+    await evalPage(`${calls(path)}[${index}].resolve(${JSON.stringify(body)})`)
+    await evalPage("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  }
+  try {
+    await setInput(".add-input", "owner/tiny-cli")
+    await pressKey("Enter", "Enter", 13)
+    await answer("see", 0, { files: 21 })
+    await waitFor(`${facts}?.includes("21 files") && !${disabled}`, "tiny-cli ready with preview")
+    await setInput(".add-input", "owner/lantern-web")
+    need(await evalPage(`!document.querySelector(".add-card") && !${announcement} && ${disabled}`),
+      "Before the 600 ms debounce, tiny-cli, its announcement and its Add action must be gone")
+    await evalPage('document.querySelector(".add-submit").click()')
+    await pressKey("Enter", "Enter", 13)
+    await waitFor(`document.querySelector(".add-card-found")?.textContent.includes("lantern-web") && ${calls("see")}[1]`, "Enter looks at lantern-web")
+    need(await evalPage(`!${calls("new")}.length`), "Click and Enter must never add tiny-cli after the edit")
+
+    await setInput(".add-input", "owner/late")
+    await pressKey("Enter", "Enter", 13)
+    await waitFor(`${calls("look")}[0]`, "held lookup body")
+    await setInput(".add-input", "owner/slow-see")
+    await answer("look", 0, { ok: true, name: "late", url: "https://github.com/owner/late", branch: "old" })
+    need(await evalPage(`!document.querySelector(".add-card-found") && ${disabled} && !${announcement}.includes("late")`),
+      "Late look must not repopulate the card or authorize adding")
+    await waitFor(`${calls("see")}[2]?.branch === "main" && !${disabled}`, "slow-see default branch")
+    await answer("see", 2, { files: 3 })
+    await answer("see", 1, { files: 99 })
+    need(await evalPage(`${facts}.includes("3 files") && !${facts}.includes("99 files")`), "Late lantern-web preview replaced slow-see")
+
+    await setViewport(390, 844, true)
+    await evalPage('document.querySelector(".add-more").open = true')
+    await setInput(branchField, "old")
+    need(await evalPage(`${disabled} && !${facts}.includes("files") && !${calls("branch")}.length`), "Block Add and hide default preview before branch debounce")
+    await waitFor(`${calls("branch")}[0]?.branch === "old"`, "first branch pending")
+    await setInput(branchField, "nope")
+    await waitFor(`${calls("branch")}[1]?.branch === "nope"`, "nope pending")
+    await answer("branch", 0, { exists: true })
+    await pressKey("Enter", "Enter", 13)
+    need(await evalPage(`${disabled} && !${calls("new")}.length && ${calls("see")}.length === 3`), "Late valid answer cannot approve or preview nope")
+    await answer("branch", 1, { exists: false })
+    await waitFor(`${disabled} && document.querySelector(".add-more label [role=status]")?.textContent === "That branch does not exist."`, "missing branch beside Main branch")
+    await evalPage('document.querySelector(".add-more label [role=status]").scrollIntoView({block:"center"})')
+    await shoot("dialog-missing-branch-390-dark")
+
+    await setInput(branchField, " release ")
+    await answer("branch", 2, { wrong: "Unavailable" })
+    await waitFor(`${disabled} && document.querySelector(".add-more [role=status]")?.textContent.includes("Try again")`, "verification error offers retry")
+    await evalPage('document.querySelector(".add-more-body > button").click()')
+    await answer("branch", 3, { exists: true })
+    await answer("see", 3, { files: 17 })
+    await waitFor(`!${disabled} && ${facts}.includes("Branch release") && ${facts}.includes("17 files")`, "valid override recovers with its preview")
+    await evalPage('document.querySelector(".add-submit").click()')
+    await answer("new", 0, { wrong: "Keep editing" })
+    need(await evalPage(`[${calls("branch")}[3], ${calls("see")}[3], ${calls("new")}[0]].every(c =>
+      c.url === "https://github.com/owner/slow-see" && c.branch === "release")
+      && JSON.parse(localStorage.getItem("ichor.add.draft")).branch === "release"`), "Branch check, preview, draft and Add must agree")
+    await setInput(branchField, "")
+    need(await evalPage(`!${disabled} && ${facts}.includes("Branch main") && !document.querySelector(".add-error")
+      && JSON.parse(localStorage.getItem("ichor.add.draft")).branch === "main"`), "Clearing restores detected branch immediately")
+    await answer("see", 4, { files: 3 })
+    await Bun.sleep(650)
+    need(await evalPage(`${calls("branch")}.length === 4`), "Detected branch must not require a check")
+
+    await setInput(branchField, "shared")
+    await waitFor(`${calls("branch")}[4]?.branch === "shared"`, "slow-see shared branch pending")
+    await setInput(".add-input", "owner/tiny-cli")
+    await pressKey("Enter", "Enter", 13)
+    await waitFor(`${calls("branch")}[5]?.url === "https://github.com/owner/tiny-cli"`, "same override checked again for tiny-cli")
+    await answer("branch", 4, { exists: true })
+    need(await evalPage(`${disabled} && ${calls("see")}.length === 5`), "A different repository cannot confirm the same branch")
+    await setInput(branchField, "")
+    await answer("branch", 5, { exists: false })
+    await answer("see", 5, { files: 2 })
+    need(await evalPage(`!${disabled} && ${facts}.includes("Branch trunk") && !document.querySelector(".add-more [role=status]")
+      && JSON.parse(localStorage.getItem("ichor.add.draft")).branch === "trunk"`), "Late failure must leave the non-main default intact")
+  } finally {
+    await evalPage('window.restoreFetch(); document.querySelector(".add-more").open = false')
+    await setViewport(1440, 900, false)
+  }
+
   // --- 4. Four kinds WITHOUT a key: empty + Look again recovery, private without access, wrong, secret in URL, public ---
   await setInput(".add-input", "owner/blank-repo")
   await pressKey("Enter", "Enter", 13)
@@ -687,7 +786,7 @@ try {
   // Grant access to secret-locked -> click Look again -> immediately reachable (404 not cached)
   gh.setLockedAccessible(true)
   await evalPage(`document.querySelector(".add-retry").click()`)
-  await waitFor(`document.querySelector(".add-card-found")?.textContent?.includes("Ichor can reach it")`, "Look again finds private repo after granting access")
+  await waitFor(`document.querySelector(".add-card-found")?.textContent?.includes("secret-locked") && !document.querySelector(".add-submit").disabled`, "Look again finds private repo after granting access")
   gh.setLockedAccessible(false)
 
   // --- 10. Responsive checks at 360, 390, 390 with open keyboard, and 1440 px, dark and light ---
@@ -776,6 +875,29 @@ try {
       need(!chatAudit.wishNotFull, `Wish buttons must be full width on phone at ${vp.w}px ${theme}`)
     }
   }
+
+  // API access permits adding on the detected branch even when no server can read the files.
+  await evalPage('document.querySelector(".rail .mn-add").click()')
+  await waitFor('document.querySelector(".add-input")', "open for private repository")
+  await setViewport(390, 844, true)
+  await setInput(".add-input", "owner/secret-api-only")
+  await pressKey("Enter", "Enter", 13)
+  await waitFor(`document.querySelector(".add-card-found")?.textContent.includes("secret-api-only") && !${disabled}`, "private default branch ready")
+  const access = await evalPage<{ card: string; live: string; warning: string; green: boolean }>(`({
+    card: document.querySelector(".add-card-found").textContent,
+    live: ${announcement},
+    warning: document.querySelector(".add-card-found p.add-notes")?.textContent || "",
+    green: Boolean(document.querySelector(".add-card-found .add-ok")),
+  })`)
+  need(!access.green && /server|local/i.test(access.warning) && /only read/i.test(access.card)
+    && [access.live, access.card].every(text => !text.includes("Ichor can reach it") && text.split(access.warning).length === 2),
+    `Expected one access warning in both places and the separate read-only note: ${JSON.stringify(access)}`)
+  await shoot("dialog-private-warning-390-dark")
+  await evalPage('document.querySelector(".add-submit").click()')
+  await waitFor(`[...document.querySelectorAll(".gchat-msg-text")].some(el =>
+    el.textContent.includes("secret-api-only") && !el.textContent.includes("still looking")
+    && /could not|couldn.t|cannot|can.t|unable|failed/i.test(el.textContent))`, "private hello finishes with a read failure", 20_000)
+  await shoot("hello-private-read-failed-390-dark")
 
   // --- 11. Security: GitHub key is NEVER in DOM, localStorage, or /add/* answers ---
   await Bun.sleep(100)

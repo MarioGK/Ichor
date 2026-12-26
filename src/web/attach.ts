@@ -9,6 +9,7 @@ import type { Film } from "../types.ts"
 import { svgOrHtmlKind } from "./filecard.tsx"
 import { nameFor } from "./filename.tsx"
 import { DIRECT_AUDIO_LIMIT, type PreparedFilm } from "./film-limits.ts"
+import { savedFilm } from "./film-refresh.ts"
 import { getLoadedUpload, loadFilm, loadPhoto, loadUpload } from "./media-chunks.ts"
 import { parseKind, type Target } from "./outbox.ts"
 import { sniffPhoto } from "./photo-sniff.ts"
@@ -458,7 +459,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       })
 
       let finalMedia = media
-      let filmSaved = false
+      let quiet: string | undefined = "No stills or words"
       const filmDeadline = new AbortController()
       let timedOut = false
       const onParentAbort = () => filmDeadline.abort()
@@ -478,7 +479,7 @@ export function startAttach(args: RunAttachArgs): () => void {
             patch({ part: 0.92, label: serverTranscribes ? "Listening to the words" : "Looking at the video" })
           }
         })
-        filmSaved = true
+        quiet = filmQuietNote(finalMedia.film)
       } catch {
         if (cancelled || ac.signal.aborted) return
         if (timedOut) {
@@ -495,9 +496,13 @@ export function startAttach(args: RunAttachArgs): () => void {
           ac.signal.addEventListener("abort", fbAbort, { once: true })
           try {
             finalMedia = await filmMod.sendFilm(media.id, fallback, fbAc.signal)
-            filmSaved = true
+            quiet = filmQuietNote(finalMedia.film)
           } catch {
-            // Video itself is already stored; continue with a quiet missing note.
+            if (cancelled) return
+            if (fbAc.signal.aborted) {
+              // The upload is safe. Only report missing parts confirmed by the live document.
+              quiet = filmQuietNote(await savedFilm(media.id, ac.signal))
+            }
           } finally {
             clearTimeout(fbTimer)
             ac.signal.removeEventListener("abort", fbAbort)
@@ -510,10 +515,6 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       if (cancelled) return
       uploadedVideos.delete(source)
-
-      const quiet = filmSaved
-        ? filmQuietNote(finalMedia.film)
-        : "No stills or words"
 
       patch({
         id: finalMedia.id,
