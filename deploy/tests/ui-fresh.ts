@@ -331,7 +331,7 @@ try {
   await checkPhoneTargets("#w/lantern/board", `document.querySelector(".board-quests")`, "phone board")
   await checkPhoneTargets(`#w/lantern/quest/${byKey.working_tasks!.id}`, `document.querySelector(".gq-page .gq-parts")`, "phone quest page")
   await checkPhoneTargets("#w/lantern/leaders", `document.querySelector(".gh-stage-info")`, "phone leaders")
-  await checkPhoneTargets("#w/lantern/tavern", `document.querySelector(".gh-tavern")`, "phone tavern")
+  await checkPhoneTargets("#w/lantern/history/notes", `document.querySelector(".ghist-notes-fold[open] .gn-form")`, "phone history notes")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
   await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".habit")`, "phone workspace settings")
@@ -399,7 +399,7 @@ try {
   }
 
   for (const theme of ["dark", "light"] as const) {
-    await checkContrast("#w/lantern/tavern", `document.querySelector(".gh-tavern-form button:disabled")`, theme, ".gh-tavern-form button:disabled", "disabled Tavern Write button")
+    await checkContrast("#w/lantern/history/notes", `document.querySelector(".gn-form button:disabled")`, theme, ".gn-form button:disabled", "disabled Notes Write button")
     await checkContrast("#w/lantern/setup/routines", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off]", "Workspace Settings off habit")
     await checkContrast("#w/lantern/setup/memory", `document.querySelector(".st-main button.go:disabled")`, theme, ".st-main button.go", "Workspace Settings disabled Remember")
   }

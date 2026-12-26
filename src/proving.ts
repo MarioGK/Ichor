@@ -681,7 +681,7 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
 /** Waits for a free workshop. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what, own)
+    const shop = takeShop(p, what, own ? "own" : undefined)
     if (shop) return shop
     const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
@@ -696,7 +696,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -886,7 +886,7 @@ export async function prove(
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
     // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
-    const again = retries.length && server.rented && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    const again = retries.length && server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {
@@ -1275,18 +1275,18 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
  * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
  * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
  */
-export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false): QuestProofPlan {
-  if (!starts) return plan
+export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false, older = false): QuestProofPlan {
+  if (!starts && !older) return plan
   const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
-  const what: Prove = { run: starts, minutes: 3, why: "It starts." }
-  const entries = [{ id: "P0", what }, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
+  const what: Prove = { run: starts ?? "", minutes: 3, why: "It starts." }, first = starts ? [{ id: "P0", what }] : []
+  const entries = [...first, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
   const at = (i: number) => entries.findIndex(e => e.id === plan.runIds[i])
   return {
     entries,
-    runIndexes: [0, ...keep.map(at)],
-    runWants: [what, ...keep.map(i => plan.runWants[i]!)],
-    runBases: [undefined, ...keep.map(i => plan.runBases[i])],
-    runIds: ["P0", ...keep.map(i => plan.runIds[i]!)],
+    runIndexes: [...first.map(() => 0), ...keep.map(at)],
+    runWants: [...first.map(() => what), ...keep.map(i => plan.runWants[i]!)],
+    runBases: [...first.map(() => undefined), ...keep.map(i => plan.runBases[i])],
+    runIds: [...first.map(() => "P0"), ...keep.map(i => plan.runIds[i]!)],
   }
 }
 
