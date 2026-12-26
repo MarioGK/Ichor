@@ -45,14 +45,18 @@ function serverModel(s: Server, model: string) {
 }
 
 // Keep the CLI verdict when truncation or a server alias would change it.
-function cliError(r: Ran, actual: string, selected: string) {
-  const raw = (r.err || r.out).trim()
-  const display = short(r)
+function formatCliError(rawText: string, actual: string, selected: string) {
+  const raw = rawText.trim()
+  const display = raw.slice(0, 300) || "no word from it"
   if (disabledForProject.test(raw) && !disabledForProject.test(display)) return raw.slice(0, 300)
   if (actual === selected && raw.length <= 300) return display
   const limited = LIMIT.test(raw, actual)
   if (limited === LIMIT.test(display, selected)) return display
   return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
+}
+
+function cliError(r: Ran, actual: string, selected: string) {
+  return formatCliError(r.err || r.out, actual, selected)
 }
 
 /** `claudeAgent/claude-opus-5-6:high` */
@@ -446,33 +450,40 @@ function parseMcp(raw) {
   return found;
 }
 
+function cleanErr(s, fallback) {
+  const t = String(s || "").replace(/Bearer\\s+\\S+/gi, "Bearer [redacted]").replace(/[\\x00-\\x1f\\x7f]+/g, " ").trim();
+  return (t || fallback).slice(0, 2000);
+}
+
 function toolResult(raw) {
   const rpc = parseMcp(raw);
-  if (!rpc || typeof rpc !== "object") return [null, "bad_rpc"];
+  if (!rpc || typeof rpc !== "object") return [null, "bad_rpc", "ambiguous"];
   if (rpc.error != null) {
-    const msg = typeof rpc.error === "object" ? rpc.error.message : String(rpc.error);
-    return [null, String(msg || "rpc_error").slice(0, 200)];
+    const code = typeof rpc.error === "object" ? rpc.error.code : undefined;
+    const kind = code === -32700 || code === -32600 || code === -32601 || code === -32602 ? "rejected" : "ambiguous";
+    const msg = typeof rpc.error === "object" ? (rpc.error.message || JSON.stringify(rpc.error)) : String(rpc.error);
+    return [null, cleanErr(msg, "rpc_error"), kind];
   }
   const res = rpc.result;
-  if (!res || typeof res !== "object") return [null, "no_result"];
+  if (!res || typeof res !== "object") return [null, "no_result", "ambiguous"];
   if (res.isError === true) {
     let txt = "";
     for (const item of Array.isArray(res.content) ? res.content : []) {
       if (item && typeof item === "object" && typeof item.text === "string") txt += item.text + " ";
     }
-    return [null, (txt.trim() || "tool_error").slice(0, 200)];
+    return [null, cleanErr(txt, "tool_error"), "ambiguous"];
   }
   if (Array.isArray(res.content)) {
     for (const item of res.content) {
       if (item && typeof item === "object" && typeof item.text === "string") {
         try {
           const parsed = JSON.parse(item.text);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return [parsed, null];
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return [parsed, null, null];
         } catch {}
       }
     }
   }
-  return [res, null];
+  return [res, null, null];
 }
 
 const [cmd, tmp, a3, a4, a5] = process.argv.slice(2);
@@ -560,15 +571,28 @@ if (cmd === "final_req") {
   writeJson("body.json", { jsonrpc: "2.0", id: 500, method: "tools/call", params: { name: tool, arguments: args } });
   process.exit(0);
 }
+if (cmd === "final_err") {
+  const f = path.join(tmp, "res.out");
+  if (!fs.existsSync(f)) process.exit(0);
+  const raw = fs.readFileSync(f, "utf8");
+  const rpc = parseMcp(raw);
+  if (rpc && rpc.error != null) {
+    const msg = typeof rpc.error === "object" ? (rpc.error.message || JSON.stringify(rpc.error)) : String(rpc.error);
+    console.log(cleanErr(msg, ""));
+    process.exit(0);
+  }
+  console.log(cleanErr(raw, ""));
+  process.exit(0);
+}
 if (cmd === "final_parse") {
   const req = readJson("req.json");
-  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
-  if (err || !data) { console.log("ERR " + (err || "failed")); process.exit(1); }
+  const [data, err, kind] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) { console.log((kind === "rejected" ? "REJECTED " : "AMBIGUOUS ") + (err || "failed")); process.exit(1); }
   if (req.mode === "launch") {
     const th = data.thread && typeof data.thread === "object" ? data.thread : {};
     const tid = data.threadId || th.threadId || th.id || data.id || "";
     const link = data.link || th.link || "";
-    if (!tid) { console.log("ERR no_thread_id"); process.exit(1); }
+    if (!tid) { console.log("AMBIGUOUS no_thread_id"); process.exit(1); }
     console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
   } else {
     console.log(JSON.stringify({ ok: true }));
@@ -579,7 +603,7 @@ JS
 helper() { "$rt" "$tmp/helper.cjs" "$@"; }
 else
 cat > "$tmp/helper.py" <<'PY'
-import json, os, sys
+import json, os, re, sys
 
 def parse_mcp(raw):
     raw = raw.strip()
@@ -605,23 +629,30 @@ def parse_mcp(raw):
             pass
     return found
 
+def clean_err(s, fallback=""):
+    t = re.sub(r"Bearer\\s+\\S+", "Bearer [redacted]", str(s or ""), flags=re.I)
+    t = re.sub(r"[\\x00-\\x1f\\x7f]+", " ", t).strip()
+    return (t or fallback)[:2000]
+
 def tool_result(raw):
     rpc = parse_mcp(raw)
     if not isinstance(rpc, dict):
-        return None, "bad_rpc"
+        return None, "bad_rpc", "ambiguous"
     if "error" in rpc and rpc["error"] is not None:
         err = rpc["error"]
-        msg = err.get("message") if isinstance(err, dict) else str(err)
-        return None, str(msg or "rpc_error")[:200]
+        code = err.get("code") if isinstance(err, dict) else None
+        kind = "rejected" if code in (-32700, -32600, -32601, -32602) else "ambiguous"
+        msg = (err.get("message") or json.dumps(err)) if isinstance(err, dict) else str(err)
+        return None, clean_err(msg, "rpc_error"), kind
     res = rpc.get("result")
     if not isinstance(res, dict):
-        return None, "no_result"
+        return None, "no_result", "ambiguous"
     if res.get("isError") is True:
         txt = ""
         for item in res.get("content") or []:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
                 txt += item["text"] + " "
-        return None, (txt.strip() or "tool_error")[:200]
+        return None, clean_err(txt, "tool_error"), "ambiguous"
     content = res.get("content")
     if isinstance(content, list):
         for item in content:
@@ -629,10 +660,10 @@ def tool_result(raw):
                 try:
                     parsed = json.loads(item["text"])
                     if isinstance(parsed, dict):
-                        return parsed, None
+                        return parsed, None, None
                 except Exception:
                     pass
-    return res, None
+    return res, None, None
 
 cmd = sys.argv[1]
 tmp = sys.argv[2]
@@ -737,18 +768,33 @@ if cmd == "final_req":
     json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
     sys.exit(0)
 
+if cmd == "final_err":
+    f = os.path.join(tmp, "res.out")
+    if not os.path.exists(f):
+        sys.exit(0)
+    raw = open(f).read()
+    rpc = parse_mcp(raw)
+    if isinstance(rpc, dict) and rpc.get("error") is not None:
+        err = rpc["error"]
+        msg = (err.get("message") or json.dumps(err)) if isinstance(err, dict) else str(err)
+        print(clean_err(msg, ""))
+        sys.exit(0)
+    print(clean_err(raw, ""))
+    sys.exit(0)
+
 if cmd == "final_parse":
     req = json.load(open(os.path.join(tmp, "req.json")))
-    data, err = tool_result(open(os.path.join(tmp, "res.out")).read())
+    data, err, kind = tool_result(open(os.path.join(tmp, "res.out")).read())
     if err or not isinstance(data, dict):
-        print("ERR " + str(err or "failed"))
+        prefix = "REJECTED " if kind == "rejected" else "AMBIGUOUS "
+        print(prefix + str(err or "failed"))
         sys.exit(1)
     if req["mode"] == "launch":
         th = data.get("thread") if isinstance(data.get("thread"), dict) else {}
         tid = data.get("threadId") or th.get("threadId") or th.get("id") or data.get("id") or ""
         link = data.get("link") or th.get("link") or ""
         if not tid:
-            print("ERR no_thread_id")
+            print("AMBIGUOUS no_thread_id")
             sys.exit(1)
         print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
     else:
@@ -762,6 +808,7 @@ mcp_sid=""
 mcp_post() {
   local body_file="$1"
   local code=""
+  rm -f "$tmp/res.out" "$tmp/res.hdr" "$tmp/res.code"
   if [ -n "$mcp_sid" ]; then
     code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
   else
@@ -827,18 +874,34 @@ while [ "$i" -lt "$att_count" ]; do
   i=$((i + 1))
 done
 
-helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+helper final_req "$tmp" "$project_id" || { echo "@err req"; exit 1; }
 if ! mcp_post "$tmp/body.json"; then
-  echo "@err $mode"
+  code=$(cat "$tmp/res.code" 2>/dev/null || echo "")
+  detail=$(helper final_err "$tmp" 2>/dev/null || true)
+  case "$code" in
+    400|401|403|404|405|413|415|422)
+      printf '@err rejected http=%s %s\\n' "$code" "$detail" ;;
+    *)
+      printf '@err ambiguous http=%s %s\\n' "\${code:-0}" "$detail" ;;
+  esac
   exit 1
 fi
-final_out=$(helper final_parse "$tmp") || { echo "@err $mode"; exit 1; }
+if ! final_out=$(helper final_parse "$tmp"); then
+  case "$final_out" in
+    "REJECTED "*) printf '@err rejected %s\\n' "\${final_out#REJECTED }" ;;
+    "AMBIGUOUS "*) printf '@err ambiguous %s\\n' "\${final_out#AMBIGUOUS }" ;;
+    *) echo "@err ambiguous $mode" ;;
+  esac
+  exit 1
+fi
 printf '@ichor-mcp-ok %s\\n' "$final_out"
 `
 
+const PRE_SEND_ERRS = new Set(["tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload", "req"])
+
 type McpSoundResult =
   | { ok: true; threadId?: string; link?: string }
-  | { ok: false; err: string; preSend: boolean; noProject?: boolean }
+  | { ok: false; err: string; rawErr: string; preSend: boolean; rejected: boolean; noProject?: boolean }
 
 function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[] {
   return atts.map(a => ({
@@ -861,11 +924,29 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   }
   const errLine = r.out.match(/^@err ([^\n]+)$/m)?.[1]?.trim()
   const errTag = errLine?.split(/\s+/)[0] ?? ""
-  const preSend = ["tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload"].includes(errTag)
+  const preSend = PRE_SEND_ERRS.has(errTag)
+  const rejected = errTag === "rejected"
+  let rawErr = errLine ? `sound ${errLine}` : short(r)
+  let err = rawErr
+  if (errLine && (rejected || errTag === "ambiguous")) {
+    const rest = errLine.slice(errTag.length).trim()
+    const httpMatch = /^http=(\d{1,3})(?:\s+(.*))?$/.exec(rest)
+    if (httpMatch) {
+      const code = httpMatch[1]!
+      const body = (httpMatch[2] ?? "").trim()
+      rawErr = body || `HTTP ${code}`
+      err = body || `sound HTTP ${code}`
+    } else {
+      rawErr = rest || `sound ${errTag}`
+      err = rawErr
+    }
+  }
   return {
     ok: false,
-    err: errLine ? `sound ${errLine}` : short(r),
+    err,
+    rawErr,
     preSend,
+    rejected,
     noProject: errTag === "noproject",
   }
 }
@@ -964,11 +1045,14 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      return { err: cliError(r, there, x.model), retryable: !disabledForProject.test(said(r)) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      const err = cliError(r, there, x.model)
+      return { err, retryable: !disabledForProject.test(said(r)) && !LIMIT.test(err, x.model) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
+    const actualModel = there
     const hasSound = !!x.sound?.attachments.length
     let fallback: string | undefined
+    let ambiguous = false
     const clientRequestId = hasSound ? `ichor-start-${crypto.randomUUID()}` : ""
     const modelSelection: Record<string, unknown> = {
       instanceId: m.provider,
@@ -981,7 +1065,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
       if (there) return finish(made(there.thread, there.link))
-      if (there === null) {
+      if (there === null && !ambiguous) {
         if (!hasSound || fallback !== undefined) {
           const res = await cliStart(fallback ?? message)
           if ("thread" in res) return res
@@ -1007,16 +1091,22 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
             return finish(made(res.threadId, link))
           }
-          why = res.ok ? "sound launch returned no thread" : res.err
+          if (res.ok) {
+            why = "sound launch returned no thread"
+            ambiguous = true
+          } else {
+            why = res.preSend ? res.err : formatCliError(res.rawErr, actualModel, x.model)
+          }
           if (!res.ok && res.noProject) {
             known.delete(`${s.id} ${p.id}`)
             await ready(s, p)
           } else {
+            if (!res.ok && !res.preSend && !res.rejected) ambiguous = true
             // Confirm the message did NOT arrive before ever falling back to words.
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
             if (after) return finish(made(after.thread, after.link))
-            if (disabledForProject.test(why)) break
-            if (after === null) {
+            if (disabledForProject.test(res.ok ? why : res.rawErr) || LIMIT.test(why, x.model)) break
+            if (after === null && !ambiguous) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
               // The fallback builder also updates the delivery record. A transient
@@ -1128,47 +1218,88 @@ export type SendOpts = {
   god?: boolean
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
-  /** Optional local-only guard invoked after show and before each sendCli dispatch including retries, with fresh runCount when known. */
+  /** Optional local-only guard invoked after show and before each MCP sound or CLI dispatch including retries, with fresh runCount when known. */
   guard?: (curCount?: number) => boolean | Promise<boolean>
 }
 
-async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: (curCount?: number) => boolean | Promise<boolean>) {
+function pendingInfo(t: ShownThread) {
+  const curPending = t.pendingRequestCount ?? 0
+  const curQIds = Array.isArray(t.pendingQuestionRequestIds)
+    ? t.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string")
+    : []
+  return { curPending, curQIds }
+}
+
+function didArrive(
+  t: ShownThread,
+  before: number | undefined,
+  beforePending: number | undefined,
+  beforeQIds: string[] | undefined,
+): boolean {
+  const curCount = t.runCount ?? 0
+  // One more turn than before: the message of a try without an answer did arrive.
+  if (before !== undefined && curCount > before) return true
+  // A pending question disappeared after a failed try: do not send again (it would start a new turn).
+  if (beforePending !== undefined && beforePending > 0) {
+    const { curPending, curQIds } = pendingInfo(t)
+    const idsGone = beforeQIds?.length ? beforeQIds.some(id => !curQIds.includes(id)) : false
+    if (curPending < beforePending || idsGone) return true
+  }
+  return false
+}
+
+function throwIfAsking(t: ShownThread, answers: boolean) {
+  const { curPending, curQIds } = pendingInfo(t)
+  if (curPending > 0 && !answers) {
+    const curReqs = Array.isArray(t.pendingRequests) && t.pendingRequests.length
+      ? t.pendingRequests
+      : undefined
+    const curApproval = isConfirmedApproval({
+      pendingRequestCount: curPending,
+      pendingQuestionRequestIds: curQIds,
+      pendingApprovalCount: t.pendingApprovalCount,
+      pendingApprovalRequestIds: t.pendingApprovalRequestIds,
+      pendingRequests: curReqs,
+    })
+    throw new Asking(curPending, curQIds, curReqs, curApproval)
+  }
+}
+
+function freshRunCount(t: ShownThread): number | undefined {
+  return typeof t.runCount === "number" && Number.isFinite(t.runCount) ? t.runCount : undefined
+}
+
+function sendLimitFailure(r: Run, diag: string): AgentFailure {
+  // Only surface the normalized limit signal. Provider details stay private.
+  if (diag && LIMIT.test(diag, r.model)) {
+    return new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
+  }
+  return new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
+}
+
+async function sendCli(
+  r: Run,
+  text: string,
+  s: Server,
+  answers: boolean,
+  initialBefore?: number,
+  guard?: (curCount?: number) => boolean | Promise<boolean>,
+  initialPending?: number,
+  initialQIds?: string[],
+) {
   fits(text)
   let before = initialBefore
-  let beforePending: number | undefined
-  let beforeQIds: string[] | undefined
+  let beforePending = initialPending
+  let beforeQIds = initialQIds
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
-      const curCount = d.thread.runCount ?? 0
-      const curPending = d.thread.pendingRequestCount ?? 0
-      const curQIds = Array.isArray(d.thread.pendingQuestionRequestIds)
-        ? d.thread.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string")
-        : []
-      // One more turn than before: the message of a try without an answer did arrive.
-      if (before !== undefined && curCount > before) return hear.unsure(r)
-      // A pending question disappeared after a failed try: do not send again (it would start a new turn).
-      if (beforePending !== undefined && beforePending > 0) {
-        const idsGone = beforeQIds?.length ? beforeQIds.some(id => !curQIds.includes(id)) : false
-        if (curPending < beforePending || idsGone) return hear.unsure(r)
-      }
-      if (curPending > 0 && !answers) {
-        const curReqs = Array.isArray(d.thread.pendingRequests) && d.thread.pendingRequests.length
-          ? d.thread.pendingRequests
-          : undefined
-        const curApproval = isConfirmedApproval({
-          pendingRequestCount: curPending,
-          pendingQuestionRequestIds: curQIds,
-          pendingApprovalCount: d.thread.pendingApprovalCount,
-          pendingApprovalRequestIds: d.thread.pendingApprovalRequestIds,
-          pendingRequests: curReqs,
-        })
-        throw new Asking(curPending, curQIds, curReqs, curApproval)
-      }
-      const freshCount = typeof d.thread.runCount === "number" && Number.isFinite(d.thread.runCount) ? d.thread.runCount : undefined
-      if (guard && !(await guard(freshCount))) throw new SendCancelled()
-      before ??= curCount
+      if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
+      throwIfAsking(d.thread, answers)
+      if (guard && !(await guard(freshRunCount(d.thread)))) throw new SendCancelled()
+      const { curPending, curQIds } = pendingInfo(d.thread)
+      before ??= d.thread.runCount ?? 0
       beforePending ??= curPending
       beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
@@ -1177,7 +1308,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       const typed = classifySendError(raw, r.server)
       if (typed) throw typed
       diag = cliError(x, serverModel(s, r.model), r.model)
-      if (!passing.test(raw)) break
+      if (disabledForProject.test(raw) || LIMIT.test(diag, r.model) || !passing.test(raw)) break
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
@@ -1186,11 +1317,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  // Only surface the normalized limit signal. Provider details stay private.
-  if (diag && LIMIT.test(diag, r.model)) {
-    throw new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
-  }
-  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
+  throw sendLimitFailure(r, diag)
 }
 
 export type Look = {
@@ -1224,51 +1351,68 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   text = tellShape(text)
   if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
+  const answers = !!opts?.answers
+  const actual = serverModel(s, r.model)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let before: number | undefined
+  let beforePending: number | undefined
+  let beforeQIds: string[] | undefined
+  let ambiguous = false
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
-      if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
-      if (d.thread.pendingRequestCount && !opts?.answers)
-        throw new Asking(d.thread.pendingRequestCount, d.thread.pendingQuestionRequestIds ?? [], d.thread.pendingRequests, isConfirmedApproval(d.thread))
-      before ??= d.thread.runCount ?? 0
-      const res = await runMcpSound(s, {}, {
-        mode: "send",
-        threadId: r.thread,
-        message: text,
-        clientRequestId,
-        attachments: sanitizeAttachments(sound.attachments),
-      }, 180_000)
-      if (res.ok) return hear.unsure(r)
-      const typedRes = classifySendError(res.err, r.server)
-      diag = res.err
-      // Before falling back, confirm the message did NOT arrive on T3.
-      const check = await show(s, r.thread)
-      if ("thread" in check) {
-        if ((check.thread.runCount ?? 0) > before) return hear.unsure(r)
-        if (typedRes?.refusal) throw typedRes
-        // Confirmed not arrived: fall back to sending words via the old CLI route.
-        const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
-        sound.onFallback?.("Could not send sound; sent words instead")
-        return sendCli(r, fb, s, false, before, opts?.guard)
+      if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
+      if (!ambiguous) {
+        throwIfAsking(d.thread, answers)
+        if (opts?.guard && !(await opts.guard(freshRunCount(d.thread)))) throw new SendCancelled()
+        const { curPending, curQIds } = pendingInfo(d.thread)
+        before ??= d.thread.runCount ?? 0
+        beforePending ??= curPending
+        beforeQIds ??= curQIds
+        const res = await runMcpSound(s, {}, {
+          mode: "send",
+          threadId: r.thread,
+          message: text,
+          clientRequestId,
+          attachments: sanitizeAttachments(sound.attachments),
+        }, 180_000)
+        if (res.ok) return hear.unsure(r)
+        const typedRes = classifySendError(res.rawErr, r.server)
+        diag = formatCliError(res.rawErr, actual, r.model)
+        const blocked = disabledForProject.test(res.rawErr) || LIMIT.test(diag, r.model)
+        if (!res.preSend && !res.rejected) ambiguous = true
+        // Before falling back or reporting failure, check whether the message arrived on T3.
+        const check = await show(s, r.thread)
+        if ("thread" in check) {
+          if (didArrive(check.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
+          if (typedRes) throw typedRes
+          if (blocked) break
+          if (res.preSend || res.rejected) {
+            // Confirmed not arrived: fall back to sending words via the old CLI route.
+            const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
+            sound.onFallback?.("Could not send sound; sent words instead")
+            return sendCli(r, fb, s, answers, before, opts?.guard, beforePending, beforeQIds)
+          }
+        } else {
+          const rawCheck = said(check)
+          if (GONE.test(rawCheck)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: rawCheck.slice(0, 300) })
+          if (typedRes) throw typedRes
+          if (blocked) break
+          // Cannot confirm whether the message arrived; retry checking rather than sending twice.
+          if (!ambiguous) diag = short(check)
+          if (!passing.test(rawCheck)) break
+        }
       }
-      const rawCheck = said(check)
-      if (GONE.test(rawCheck)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: rawCheck.slice(0, 300) })
-      if (typedRes) throw typedRes
-      // Cannot confirm whether the message arrived; retry checking rather than sending twice.
-      diag = short(check)
-      if (!passing.test(rawCheck)) break
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
-      diag = short(d)
+      if (!ambiguous) diag = short(d)
       if (!passing.test(raw)) break
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
+  throw sendLimitFailure(r, diag)
 }
 
 
