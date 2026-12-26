@@ -1005,8 +1005,8 @@ function CardStepLine({
 }) {
   return (
     <div className="gb-steps-wrap">
-      <ol className="gb-steps" data-way="" aria-label="Quest steps">
-        {qSteps.map(s => {
+      <ol className="gb-steps" data-way="" data-steps={qSteps.length} aria-label="Quest steps">
+        {qSteps.map((s, idx) => {
           const isCurrent = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCurrent)
           return (
@@ -1015,7 +1015,7 @@ function CardStepLine({
               className="gb-step"
               data-step={s.step}
               data-step-state={s.state}
-              data-way-start={s.step === "plan" ? "" : undefined}
+              data-way-start={idx === 0 ? "" : undefined}
               data-goal={s.step === "live" ? "" : undefined}
               aria-current={isCurrent ? "step" : undefined}
             >
@@ -1202,7 +1202,7 @@ function CardActionRow({
             value={draft}
             onChange={e => type(e.target.value)}
             aria-label={write === "change" ? "What to change" : "What to add"}
-            placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
+            placeholder={write === "change" ? "What should be different?" : q.small ? "What else should the builder know or do?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
               if (sends(e)) {
                 e.preventDefault()
@@ -1431,12 +1431,12 @@ export const QuestCardView = memo(function QuestCardView({
       <div className="gb-row-top">
         <div className="gb-row-art">
           <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
-          {owner && rowKind === "run" && (
+          {owner && rowKind === "run" && !q.small && (
             <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
               <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
             </span>
           )}
-          {owner && rowKind !== "run" && !isOpen && (
+          {owner && rowKind !== "run" && !isOpen && !q.small && (
             <span className="face" aria-hidden="true" />
           )}
         </div>
@@ -1487,13 +1487,13 @@ export const QuestCardView = memo(function QuestCardView({
         <div className="gb-row-detail">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              {owner && (
+              {owner && !q.small && (
                 <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
               )}
               <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
                 {glance.state}
               </Tag>
-              {owner && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
+              {owner && !q.small && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
             </div>
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
