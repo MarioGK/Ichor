@@ -31,6 +31,7 @@ import { landWaits, testTick } from "./engine/together.ts"
 import { judging } from "./engine/judging.ts"
 import { undoTick } from "./engine/undo.ts"
 import { afterTick, landTick, finish, readQuestNotice } from "./engine/land.ts"
+import { reconcileTick } from "./engine/reconcile.ts"
 import { keepHour, governScope } from "./engine/hour.ts"
 import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 
@@ -248,6 +249,7 @@ export function tick() {
   // What is nearest to going live comes first in the workshop.
   const open = all("project").filter(p => !p.archived)
   for (const p of open) turnTick(p)
+  for (const p of open) reconcileTick(p)
   for (const p of open) landTick(p)
   for (const p of open) testTick(p)
   if (manualOnly) return

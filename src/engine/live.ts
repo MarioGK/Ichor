@@ -190,7 +190,8 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
       if (!curProj.live) return void deliver(curProj, now)
       if (g.ready && g.ok) {
         if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
-        seen = running
+        // An unknown object may become available on the next fetch.
+        if (/^@not$/m.test(g.out)) seen = running
       }
     }
   }

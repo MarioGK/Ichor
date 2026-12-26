@@ -28,6 +28,7 @@ import { taskWaits, wait, gitWait } from "./waits.ts"
 import { deliveryChecks, reportFailure } from "./after-delivery.ts"
 import { markMainMoved, clashed, riding } from "./turn.ts"
 import { goingState } from "./live.ts"
+import { reconcile } from "./reconcile.ts"
 import { busy, fails, once } from "../quests.ts"
 
 /** Marks a quest delivered, tells its chat and any God that asked for it. */
@@ -60,7 +61,7 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
 }
 
 /** It is on the main branch, whatever was pressed meanwhile. `base`: main right before, so that what each quest changed can still be shown later. */
-export function landed(p: Project, group: Kept[], commit?: string, base?: string, joined?: Joined) {
+export function landed(p: Project, group: Kept[], commit?: string, base?: string, joined?: Joined, rechecking = false) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
   // Read before the loop, which clears who led and who rode, one by one.
@@ -69,12 +70,12 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: rechecking ? now.pushed : Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
   }
-  for (const q of on) markMainMoved(proj, q)
+  if (!rechecking) for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
   const current = get("project", p.id) ?? proj
-  const after = !manualOnly && last && on.length && deliveryChecks(current, last, on.flatMap(q => q.proofs ?? []), joined)
+  const after = !rechecking && !manualOnly && last && on.length && deliveryChecks(current, last, on.flatMap(q => q.proofs ?? []), joined)
   if (after) save("project", { ...current, after })
   if (!proj.live) for (const q of on) deliver(proj, q)
 }
@@ -97,7 +98,7 @@ export async function land(p: Project) {
   if ("wait" in j) { for (const q of group) if (same(q)) wait(fresh(q), j); return }
   // Ichor was started again right after the push.
   const there = group.filter(q => j.there.includes(q.n))
-  if (there.length) landed(p, there.flatMap(q => [q, ...riding(q)]))
+  if (there.length) await reconcile(p, there)
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length) return
@@ -111,10 +112,14 @@ export async function land(p: Project) {
   const cars = inside.flatMap(riding)
   // One that rode with them was stopped or got new words: turnTick() takes it out first.
   if (cars.length !== inside.reduce((n, q) => n + ((fresh(q) ?? q).turn?.with?.length ?? 0), 0)) return
+  // Save the exact release even when its tree reused an earlier test.
+  for (const q of inside) move(q, { tested: { commit: j.head, base: j.main, tree: j.tree, ref: j.ref, with: j.in } })
   const r = await git(p, `git merge-base --is-ancestor "\${COMMIT:?}" "origin/$MAIN" && exit 0
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
 base=$(git rev-parse "origin/$MAIN"); git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@base $base"; exit 0; }
-git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
+git fetch -q origin
+git merge-base --is-ancestor "$COMMIT" "origin/$MAIN" && { echo "@base $base"; exit 0; }
+git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
 exit 9`, { COMMIT: j.head })
   if (!r.ready) { for (const q of inside) if (same(q)) wait(fresh(q), gitWait(r.err)); return }
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
