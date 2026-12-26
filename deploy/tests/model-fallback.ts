@@ -46,20 +46,23 @@ async function policies(home: string) {
   }
   const fit = { wanted: first, fit: [first] }
   const own = { ...fit, own: { party: first } }
-  const waits = (result: ReturnType<typeof pick>) => assert.ok("wait" in result && result.owner, JSON.stringify(result))
+  const asksOwner = (result: ReturnType<typeof pick>) =>
+    assert.ok("wait" in result && result.owner === true && result.cause === "owner" && result.wants?.models.some(m => m.until === undefined), JSON.stringify(result))
+  const waitsForLimit = (result: ReturnType<typeof pick>) =>
+    assert.ok("wait" in result && result.owner === false && result.cause === "limit" && !result.wants?.models.some(m => m.until === undefined), JSON.stringify(result))
   const original = read()
   rendered(original, "default")
   spent(first)
   assert.deepEqual(pick(original, "party", fit), { model: next })
-  waits(pick(original, "party"))
-  waits(pick(original, "party", own))
+  asksOwner(pick(original, "party"))
+  asksOwner(pick(original, "party", own))
 
   orders.project({ id, fallback: "ask" })
   rendered(read("ask"), "ask")
   orders.project({ id, branch: "trunk" })
   const ask = read("ask")
   assert.equal(ask.branch, "trunk")
-  waits(pick(ask, "party", fit))
+  asksOwner(pick(ask, "party", fit))
   assert.throws(() => orders.project({ id, fallback: "default" }), /none of the choices/)
   read("ask")
 
@@ -69,13 +72,13 @@ async function policies(home: string) {
   assert.deepEqual(pick(auto, "party"), { model: next })
   assert.deepEqual(pick(auto, "party", own), { model: next })
   spent(next)
-  waits(pick(auto, "party", fit))
+  waitsForLimit(pick(auto, "party", fit))
   assert.deepEqual(pick({ ...auto, allowed: {} }, "party", fit), { model: leader })
 
   orders.project({ id, fallback: null })
   const reset = read()
-  waits(pick(reset, "party", fit))
-  waits(pick({ ...reset, allowed: {} }, "party", fit))
+  waitsForLimit(pick(reset, "party", fit))
+  waitsForLimit(pick({ ...reset, allowed: {} }, "party", fit))
   console.log("Default, Ask me and Go on with another match the saved project and real model limits.")
   return reset
 }

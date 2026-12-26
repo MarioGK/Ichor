@@ -1,5 +1,5 @@
 /** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
-import { Button } from "./game/kit.tsx"
+import { Button, Skeleton } from "./game/kit.tsx"
 import { useMemo, useState } from "react"
 import { recentModelHistory, type ModelStats } from "../model-history.ts"
 import { changes, FLASH_ANGEL, sets, type SetId } from "../model-sets.ts"
@@ -238,7 +238,14 @@ export function ModelSettings({
           </button>
         ))}
       </div>}
-      {!hasAvailable && !cat.loading && (
+      {!hasAvailable && !cat.error && (cat.loading || !cat.list) && (
+        <div className="ms-sets-grid" role="status" aria-label="Reading models…">
+          <Skeleton lines={3} />
+          <Skeleton lines={3} />
+          <Skeleton lines={3} />
+        </div>
+      )}
+      {!hasAvailable && !cat.loading && (cat.list || cat.error) && (
         <p className="dim">Ready sets appear once the model list is read. You can still type any model below.</p>
       )}
       {previewSet && <div className="ms-preview" role="region" aria-label={`Preview of ${previewSet.name} set`}>
