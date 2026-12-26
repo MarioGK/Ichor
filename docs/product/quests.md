@@ -27,6 +27,10 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 
 A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
 
+## What an estimate promises
+
+The [shared ETA formatter](../../src/status/eta.ts) decides both the words shown and the structured promise recorded beside them. A displayed "about" number gives the rounded midpoint; "at most" gives the rounded upper bound. Conditional text such as "after your Go" or "after you decide" starts only at that decision and shows no upper cap, so it records no upper bound. At-most-only text shows no midpoint. Short labels keep the same start condition and Live or Done target while carrying only the number they display, and waiting for another quest is already included in the totals. Guests, archived workspaces, small or paused quests, stopped, stuck or delivered quests, and too-early estimates show no presentation. Each known estimate exposes its quest, displayed minutes when present, start condition, target, estimator way and explicit version in `presentation` and `shortPresentation` without changing the existing raw estimates or wording. [Presentation checks](../../deploy/tests/eta-presentation.ts) compare those values with the actual full and short strings and verify that repeated formatting changes nothing.
+
 ## How the plan changes
 
 - **Small change.** A narrow low-risk fix can skip the Leader and go to one builder and a quick Angel review. The [builder instructions](../../src/prompts.ts) ask for one [focused command](../../deploy/tests/small-prompt.ts) that Ichor can run in a fresh checkout. A deletion, more than eight changed files or sensitive work such as authentication, keys, storage, billing, deployment or engine changes sends it through normal planning.
