@@ -1,4 +1,5 @@
-import { existsSync, writeFileSync } from "node:fs"
+import { loadAsk } from "./god-settles-1.ts"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { apply, wish } from "../../src/god.ts"
 import type { Question } from "../../src/types.ts"
@@ -9,12 +10,6 @@ import type { Trial } from "../trial.ts"
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const { scenario, json } = t
-  const loadAsk = async () => {
-    const askPath = join(import.meta.dir, "../../src/ask.ts")
-    need(existsSync(askPath), "Agent questions module src/ask.ts is missing")
-    return await import("../../src/ask.ts")
-  }
-
   await scenario("owner answers: restart releases legacy holds and retires obsolete runs without using results", async c => {
     const p = c.project()
     const at = Date.now()
@@ -53,7 +48,6 @@ for (const x of legacy.questions) {
   assert.ok(!("hold" in x) && !("settleRun" in x) && !x.answer)
   assert.ok(store.get("message", "ask-" + x.id)?.asks)
 }
-assert.ok(existsSync(askPath), "Agent questions module src/ask.ts is missing")
 assert.equal(posts, 2)
 const file = ${JSON.stringify(join(t3Home, "threads", thread + ".json"))}
 for (const end = Date.now() + 15000; !(await Bun.file(file).json()).settled;) {

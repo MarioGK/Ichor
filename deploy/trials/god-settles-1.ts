@@ -1,19 +1,23 @@
-import { existsSync } from "node:fs"
-import { join } from "node:path"
 import { apply, wish } from "../../src/god.ts"
 import { needsYou } from "../../src/status.ts"
 import { defaultModels } from "../trial-kit.ts"
 import type { Trial } from "../trial.ts"
 
+// Read saved work through the same public status API on both versions.
+export async function loadAsk() {
+  const question = {
+    id: "saved", n: 1, who: "leader", thread: "saved", server: "alpha", at: Date.now(),
+    parts: [{ text: "Which layout?" }], kind: "asked", about: "other", state: "open",
+  } satisfies import("../../src/types.ts").Question
+  if (!needsYou({ state: "working", questions: [question] })) {
+    throw new Error("The owner cannot see a stored question on a working quest")
+  }
+  return await import("../../src/ask.ts")
+}
+
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const { scenario, json, byRole } = t
-  const loadAsk = async () => {
-    const askPath = join(import.meta.dir, "../../src/ask.ts")
-    need(existsSync(askPath), "Agent questions module src/ask.ts is missing")
-    return await import("../../src/ask.ts")
-  }
-
   await scenario("owner answers: immediate publication even when the quest and memory agree", async c => {
     const text = "Always use JSON for CLI output."
     const p = c.project({ memory: [{ id: "format", text, from: "the owner", at: Date.now() }] })
