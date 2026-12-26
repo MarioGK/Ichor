@@ -1329,6 +1329,15 @@ a.gb-win-item:hover {
   100% { opacity: 0; transform: scale(1.05); }
 }
 
+:root:has(> #effect:not([data-still])) .gb-win-item[data-just-live="true"] {
+  animation-play-state: paused;
+}
+
+:root:has(> #effect:not([data-still])) .gb-win-item[data-just-live="true"]::after {
+  animation-play-state: paused;
+  opacity: 0;
+}
+
 .gb-win-body {
   min-width: 0;
   display: grid;

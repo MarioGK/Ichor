@@ -158,7 +158,9 @@
 .atlas-residents > div:nth-child(3n) i { animation-delay: calc(var(--map-journey) / -7); }
 .atlas-journeys[data-strength="none"] .atlas-traveler i,
 .atlas[data-hidden] .atlas-traveler i,
-:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i {
+:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i,
+:root:has(> #effect:not([data-still])) .atlas-residents .atlas-traveler i,
+.atlas:has(:is(textarea:focus, input[type="text"]:focus, [contenteditable="true"]:focus)) .atlas-residents .atlas-traveler i {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
