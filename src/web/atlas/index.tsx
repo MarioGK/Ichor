@@ -15,6 +15,7 @@ import { change, order, useAllTasks, useLive, type State } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
 import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
+import { citadelRoute } from "./citadel-route.ts"
 import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
 import { cityCards, cityPath } from "./city-model.ts"
 import { CityView } from "./city-view.tsx"
@@ -331,7 +332,11 @@ export default function Atlas({ project }: { project: Project }) {
   const etaNow = useSlowClock()
 
   const route = useRoute()
-  const [selection, setSelection] = useState<Selection>(null)
+  const routed = useMemo(() => citadelRoute(route, project.id), [route, project.id])
+  // useRoute returns a new snapshot for each navigation, including Back and Forward.
+  const [local, setLocal] = useState<{ route: Route; selection: NonNullable<Selection> } | null>(null)
+  const selection = local?.route === route ? local.selection : routed?.selection ?? null
+  const setSelection = useCallback((selection: Selection) => setLocal(selection ? { route, selection } : null), [route])
   const [announcement, setAnnouncement] = useState("")
   const [slotState, setSlotState] = useState<{ projectId: string; memory: SlotMemory | undefined }>(() => ({
     projectId: project.id,
@@ -341,11 +346,11 @@ export default function Atlas({ project }: { project: Project }) {
   const sheetRef = useRef<HTMLElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
-  const previousCity = useRef<string | undefined>(undefined)
+  const previousPlace = useRef<string | undefined>(undefined)
   useEffect(() => {
     returnFocusRef.current = null
-    setSelection(null)
-  }, [route])
+    if (routed) headingRef.current?.focus({ preventScroll: true })
+  }, [route, routed])
 
   const target = useCallback((_text: string) => ({ project: project.id }), [project.id])
 
@@ -391,19 +396,20 @@ export default function Atlas({ project }: { project: Project }) {
   const inCity = stage.kind === "city"
   const city = stage.city
   useEffect(() => {
-    const previous = previousCity.current
-    previousCity.current = city?.id
+    const previous = previousPlace.current
+    previousPlace.current = routed ? "citadel" : city?.id
+    if (routed) return
     if (inCity) {
       if (document.activeElement === document.body) {
         document.querySelector<HTMLElement>(".atlas-city-back")?.focus({ preventScroll: true })
       }
     } else if (previous) {
-      const button = document.querySelector<HTMLElement>(`button.atlas-city[data-place="${CSS.escape(previous)}"]`)
+      const button = document.querySelector<HTMLElement>(`button:is(.atlas-city, .atlas-citadel)[data-place="${CSS.escape(previous)}"]`)
       // WorldMap normally pans to focused places. Restoring focus must leave the camera alone.
       button?.addEventListener("focusin", e => e.stopPropagation(), { once: true })
       button?.focus({ preventScroll: true })
     }
-  }, [inCity, city?.id, live.seen])
+  }, [inCity, city?.id, live.seen, routed])
 
   const nextMemory = useMemo(() => remember(world, memory), [world, memory])
   useEffect(() => {
@@ -517,7 +523,7 @@ export default function Atlas({ project }: { project: Project }) {
     } else if (selection.kind === "needs") {
       if (!stripEntries.length) setSelection(null)
     }
-  }, [selection, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
+  }, [selection, setSelection, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
 
   const focusSheetSoon = useCallback(() => {
     requestAnimationFrame(() => {
@@ -534,16 +540,17 @@ export default function Atlas({ project }: { project: Project }) {
     }
     setSelection(next)
     if (next && !wide) focusSheetSoon()
-  }, [wide, focusSheetSoon])
+  }, [wide, focusSheetSoon, setSelection])
 
   const closeSheet = useCallback(() => {
     setSelection(null)
+    if (routed) return go(routed.closeTo)
     const back = returnFocusRef.current
     returnFocusRef.current = null
     if (back && back.isConnected) {
       requestAnimationFrame(() => back.focus({ preventScroll: true }))
     }
-  }, [])
+  }, [routed, setSelection])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -737,7 +744,7 @@ export default function Atlas({ project }: { project: Project }) {
           key={route.cityKey}
           projectId={project.id}
           city={city}
-          cards={city ? cityCards(city, questById, model.byId, allCounts.questGroup, !!project.archived) : []}
+          cards={city ? cityCards(city, questById, model.byId, allCounts.questGroup, !!project.archived, world) : []}
           marked={route.quest || undefined}
           hidden={pageHidden}
         /> : <p role="status">Opening city…</p>) : <WorldMap
