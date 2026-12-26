@@ -46,6 +46,7 @@ import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
+import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
@@ -568,6 +569,7 @@ const stateOf = (p?: Project) => {
     projects,
     quests,
     servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
+    shops: shopList(),
   }
 }
 /** What of a workspace is there now, as the events name it. */

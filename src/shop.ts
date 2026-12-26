@@ -6,10 +6,10 @@ import { rentOf } from "./rent-money.ts"
 import { tested } from "./rent-use.ts"
 import { shopFits, takes } from "./servers.ts"
 import { WAIT_SHOP } from "./status.ts"
-import { all } from "./store.ts"
+import { all, get } from "./store.ts"
 import type { Project, Server, WaitCause } from "./types.ts"
 
-export type Job = { server: string; project: string; what: string; since: number }
+export type Job = { server: string; project: string; what: string; since: number; /** Work that nobody waits for: it is ended as soon as a quest wants its place. */ yields?: () => void }
 export type Shop = { server: Server; leave: () => void }
 
 const jobs = new Map<string, Job[]>()
@@ -41,6 +41,11 @@ const ASKS_MS = 5_000
 
 /** What works now, one for each server at most. */
 export const shopJobs = (): Job[] => [...jobs.values()].flat()
+/** The same for people: who holds which workshop, and since when. */
+export const shopList = () => shopJobs().map(({ yields: _, ...j }) => j)
+let questAsked = 0
+/** Whether a quest found no free workshop just now. */
+export const questsWait = () => Date.now() - questAsked < ASKS_MS
 /** Since when each workspace has work for a workshop and found all of them taken. A rented machine may be worth it then. */
 export function shopWaiting(): { project: string; since: number; /** How many different ones wait. */ many: number }[] {
   const now = Date.now()
@@ -66,12 +71,18 @@ export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s
  * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
  * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
  */
-export function takeShop(p: Project, what: string, where?: "own" | "rented", again?: string): Shop | undefined {
+export function takeShop(p: Project, what: string, where?: "own" | "rented", again?: string, yields?: () => void): Shop | undefined {
   const own = where === "own"
   const free = shopServers(p).filter(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
   // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
   const server = free.find(s => s.id === again) ?? free[0]
   if (!server) {
+    if (!yields) {
+      if (!where) questAsked = Date.now()
+      // One that nobody waits for makes room. Its place is free a moment later.
+      const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !(own && get("server", j.server)?.rented))
+      if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
+    }
     // A rented machine would not help here.
     if (own) return
     const now = Date.now(), all = asked.get(p.id) ?? new Map<string, { since: number; last: number }>(), a = all.get(what)
@@ -79,7 +90,7 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
     return
   }
   asked.get(p.id)?.delete(what)
-  const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
+  const job: Job = { server: server.id, project: p.id, what, since: Date.now(), ...(yields && { yields }) }
   jobs.set(server.id, [...at(server.id), job])
   return { server, leave: () => {
     if (!at(server.id).includes(job)) return

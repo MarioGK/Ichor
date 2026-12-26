@@ -23,9 +23,8 @@ broken() { echo "npm error code ENOENT"; echo "npm error syscall spawn sh"; echo
 mkdir -p "$m"; echo $$ > "$m/of"; sleep 0.4; [ "$(cat "$m/of")" = $$ ] || broken
 n=$(cat "$HOME/fail" 2>/dev/null || echo 0); [ "$n" -le 0 ] || { echo $((n - 1)) > "$HOME/fail"; broken; }
 for t in t3 claude codex opencode bun; do printf '#!/bin/sh\\n' > "$HOME/bin/$t"; chmod +x "$HOME/bin/$t"; done`
-  // Where the usual programs are, by themselves, so that a real t3 or bun of this server does not count.
-  const tools = join(dir, "tools"); mkdirSync(tools)
-  for (const t of ["bash", "sh", "flock", "mkdir", "rm", "cat", "sleep", "grep", "head", "wc", "chmod", "env"]) { const at = Bun.which(t); if (at) Bun.spawnSync(["ln", "-s", at, join(tools, t)]) }
+  // The usual path, without the folders that hold a real T3 Code or OpenCode of this server: those would count as installed.
+  const tools = process.env.PATH!.split(":").filter(d => d && !existsSync(join(d, "t3")) && !existsSync(join(d, "opencode"))).join(":")
   const machine = (name: string, fail = 0) => {
     const home = join(dir, name); mkdirSync(join(home, "bin"), { recursive: true })
     writeFileSync(join(home, "bin", "npm"), NPM); chmodSync(join(home, "bin", "npm"), 0o755); writeFileSync(join(home, "fail"), `${fail}`)
