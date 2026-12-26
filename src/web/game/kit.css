@@ -570,6 +570,9 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-skel, .gk-live-pulse, .gk-tag[data-pulse="true"] .gk-tag-dot, .gk-meter-seg[data-s="active"] {
   animation: gkPulse 1.6s ease-in-out infinite;
 }
+:root:has(> #effect:not([data-still])) :is(.gk-live-pulse, .gk-tag[data-pulse="true"] .gk-tag-dot, .gk-meter-seg[data-s="active"]) {
+  animation-play-state: paused;
+}
 @keyframes gkSpin { to { transform: rotate(360deg) } }
 @keyframes gkPulse { 50% { opacity: .45 } }
 @keyframes gkFadeIn { from { opacity: 0 } }

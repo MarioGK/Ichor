@@ -120,10 +120,48 @@ try {
       if (shots && ["delivered", "healed"].includes(m.name)) { await Bun.sleep(700); await page.shot(`${shots}/plays-${m.name}.png`) }
     }
     for (let i = 0; i < MOVE_FEELS.length; i++) {
-      const seen = await page.eval<boolean>(`(() => { const b = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${i}]; b.scrollIntoView({ block: "center" }); b.click(); return !!document.querySelector(".tap-answer") || [b, ...b.querySelectorAll("b")].some(e => e.getAnimations().length > 0) })()`)
-      need(seen, `${MOVE_FEELS[i]} is not to be seen.`)
+      const res = await page.eval<{ seen: boolean; overlays: number; maxMs: number; maxDelay: number; gold: boolean; startedInMs: number }>(`(() => {
+        const b = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${i}]
+        b.scrollIntoView({ block: "center" })
+        const t0 = performance.now()
+        b.click()
+        const overlays = [...document.querySelectorAll(".tap-answer")]
+        const anims = [...overlays.flatMap(n => n.getAnimations({ subtree: true })), ...[b, ...b.querySelectorAll("b")].flatMap(e => e.getAnimations())]
+        const maxMs = anims.reduce((m, a) => Math.max(m, Number(a.effect?.getTiming().duration) || 0), 0)
+        const maxDelay = anims.reduce((m, a) => Math.max(m, Number(a.effect?.getTiming().delay) || 0), 0)
+        const gold = overlays.some(n => {
+          const inner = n.querySelector("i")
+          if (!inner) return false
+          const cs = getComputedStyle(inner)
+          return [cs.borderTopColor, cs.backgroundColor].some(c => c.includes("255, 207, 132"))
+        })
+        return { seen: overlays.length > 0 || anims.length > 0, overlays: overlays.length, maxMs, maxDelay, gold, startedInMs: performance.now() - t0 }
+      })()`)
+      need(res.seen, `${MOVE_FEELS[i]} is not to be seen.`)
+      need(res.overlays <= 1, `${MOVE_FEELS[i]} left competing tap overlays: ${res.overlays}`)
+      need(res.startedInMs <= 100, `${MOVE_FEELS[i]} took too long to answer: ${res.startedInMs} ms`)
+      need(res.maxDelay === 0, `${MOVE_FEELS[i]} delayed its feedback by ${res.maxDelay} ms`)
+      need(res.maxMs <= 240, `${MOVE_FEELS[i]} exceeded 240 ms ceiling: ${res.maxMs} ms`)
+      need(!res.gold, `${MOVE_FEELS[i]} used gold for a regular interaction answer.`)
       await Bun.sleep(120)
     }
+
+    // Rapid interaction taps never stack competing overlays or repeated shakes.
+    const openIdx = MOVE_FEELS.indexOf("open"), closeIdx = MOVE_FEELS.indexOf("close"), armIdx = MOVE_FEELS.indexOf("arm")
+    const rapid = await page.eval<{ overlays: number; armAnims: number }>(`(() => {
+      const rows = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")
+      rows[${openIdx}].click()
+      rows[${closeIdx}].click()
+      const overlays = document.querySelectorAll(".tap-answer").length
+      rows[${armIdx}].click()
+      rows[${armIdx}].click()
+      const armAnims = rows[${armIdx}].getAnimations().length
+      return { overlays, armAnims }
+    })()`)
+    need(rapid.overlays <= 1, `Rapid taps stacked ${rapid.overlays} competing overlays.`)
+    need(rapid.armAnims <= 1, `Repeated arm taps stacked ${rapid.armAnims} animations.`)
+    await Bun.sleep(220)
+
     for (let i = 0; i < MOTION_FACTS.length; i++) {
       const f = MOTION_FACTS[i]!
       if (f.look === "count") {
@@ -139,6 +177,37 @@ try {
     }
     need(await page.eval(`window.__ichorEffects.met().moments.delivered === undefined && Object.keys(window.__ichorEffects.met().moments).length === 0`), "Playing them on this page counts as met.")
 
+    // Foreground competition: non-still #effect pauses competing live pulses and resumes cleanly afterwards.
+    await press1(page, 2, "pulse", 0)
+    await page.waitFor(`getComputedStyle(document.querySelector(".fx-look[data-on] .gk-live-pulse")).animationPlayState === "running"`, { label: "pulse running before foreground effect" })
+    const fg = await page.eval<{ pausedDuring: string; resumedAfter: string }>(`(() => {
+      const pulse = document.querySelector(".fx-look[data-on] .gk-live-pulse")
+      const box = document.createElement("div")
+      box.id = "effect"
+      box.dataset.name = "delivered"
+      document.documentElement.append(box)
+      const pausedDuring = getComputedStyle(pulse).animationPlayState
+      box.remove()
+      const resumedAfter = getComputedStyle(pulse).animationPlayState
+      return { pausedDuring, resumedAfter }
+    })()`)
+    need(fg.pausedDuring === "paused", `Competing pulse did not pause during foreground effect: ${fg.pausedDuring}`)
+    need(fg.resumedAfter === "running", `Competing pulse did not resume after foreground effect: ${fg.resumedAfter}`)
+
+    // Strength "None" keeps previews and interaction overlays still; "Strong" restores them.
+    await press(page, "None")
+    await Bun.sleep(100)
+    const quietNone = await page.eval<{ overlays: number; running: number }>(`(() => {
+      const send = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${MOVE_FEELS.indexOf("send")}]
+      send.click()
+      const pulse = document.querySelectorAll(".fx-lists section")[2].querySelectorAll(".fx-row")[0]
+      pulse.click()
+      return { overlays: document.querySelectorAll(".tap-answer").length, running: document.getAnimations().filter(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-look")).length }
+    })()`)
+    need(quietNone.overlays === 0, `Strength None showed ${quietNone.overlays} tap overlays.`)
+    await press(page, "Strong")
+    await Bun.sleep(100)
+
     await page.eval(`document.querySelector(".fx-lists summary").click()`)
     await page.waitFor(`document.querySelectorAll(".fx-grow img").length === 38`, { label: "the pictures" })
     await sized(page, "pictures", [sizes[0], sizes[3]])
@@ -153,12 +222,22 @@ try {
     await press1(page, 2, "pulse", 0)
     await Bun.sleep(200)
     need(await playing(page) === 0, "Something moves although less motion is asked for.")
+    const noTapUnderReduce = await page.eval<number>(`(() => {
+      document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${MOVE_FEELS.indexOf("open")}].click()
+      return document.querySelectorAll(".tap-answer").length
+    })()`)
+    need(noTapUnderReduce === 0, "Tap answer moved although reduced motion is active.")
     await press1(page, 0, "delivered", 7)
     need(await page.waitFor(`document.querySelector("#effect")?.dataset.still === "true"`, { label: "a still picture" }), "Delivered moves.")
 
     await press(page, "Show effects anyway")
     await page.waitFor(`document.querySelector("#effect") && !document.querySelector("#effect").dataset.still`, { label: "Delivered to play after the tap" })
     need(await page.eval(`document.documentElement.dataset.motion`) === "anyway", "The style sheets do not hear of it.")
+    const tapUnderOverride = await page.eval<number>(`(() => {
+      document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${MOVE_FEELS.indexOf("open")}].click()
+      return document.querySelectorAll(".tap-answer").length
+    })()`)
+    need(tapUnderOverride === 1, "Tap answer did not play after 'Show effects anyway'.")
     await press1(page, 2, "pulse", 0)
     await page.waitFor(`document.getAnimations().some(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-row[data-on]"))`, { label: "the pulse after the tap" })
     await sized(page, "anyway", [sizes[0]])
