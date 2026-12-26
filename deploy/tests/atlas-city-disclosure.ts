@@ -29,7 +29,7 @@ const cards = [
 const city: City = {
   id: "interface", key: "interface", name: "Interface", founder: "a", slot: 0, stage: 1,
   tone: "you", running: 1, needs: 1, waiting: 2, delivered: 0,
-  leaders: [], quests: cards.map(card => card.quest.id), holds: [],
+  leaders: [], quests: cards.map(card => card.quest.id), parties: [], holds: [],
 }
 let openId: string | undefined
 function render(rows = cards) {
