@@ -687,7 +687,7 @@ const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w
 /** What a working quest still waits for across its tasks: a model choice comes before full servers or git. */
 function currentWait(p: Project, q: Quest): Wait | undefined {
   if (q.state !== "working") return
-  const tasks = tasksOf(q)
+  const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
   let owner: Wait | undefined
   for (const t of tasks) {
@@ -2712,7 +2712,7 @@ async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
 }
 
 /** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
-export function standsAfter(p: Project, q: Quest, t: Task, ran: string): Task["stands"] {
+export function standsAfter(p: Project, q: Quest, t: KeptTask, ran: string): Task["stands"] {
   if (t.merge || !t.model) return t.stands
   const own = splitModel(t.model).key
   if (splitModel(ran).key === own) return t.stands?.why === "limit" ? undefined : t.stands
