@@ -125,6 +125,7 @@ const t3State = {
   dropSendResponseAfterAccept: false,
   dropLaunchResponseAfterAccept: false,
   probeReplyForModel: new Map<string, { status?: string; text: string; error?: string }>(),
+  cliError: "",
   cliStarts: 0,
   cliSends: 0,
   mcpLaunches: 0,
@@ -192,6 +193,7 @@ const controlServer = Bun.serve({
     if (p === "/thread/start") {
       const body = await r.json() as { path: string; title: string; provider: string; model: string; branch: string; message: string }
       t3State.cliStarts++
+      if (t3State.cliError) return new Response(t3State.cliError, { status: 429 })
       if (t3State.failFirstWordsStart) {
         t3State.failFirstWordsStart = false
         t3State.failUpload = false
@@ -219,6 +221,7 @@ const controlServer = Bun.serve({
     if (p === "/thread/send") {
       const body = await r.json() as { id: string; message: string }
       t3State.cliSends++
+      if (t3State.cliError) return new Response(t3State.cliError, { status: 429 })
       const th = t3State.threads.get(body.id)
       if (!th) return new Response("thread was not found", { status: 404 })
       th.runCount++
@@ -642,6 +645,26 @@ try {
   })
   need(t3State.uploads.size === uploadsBefore, "Words-only route must not upload audio")
   need(t3State.threads.get(runWords.thread)?.messages[0]?.text.includes("Ship the lantern fix today."), "Words-only thread must receive transcript")
+  // Exercise both CLI wrappers with the provider code beyond the display cut.
+  const { LIMIT } = await import("../../src/models.ts")
+  const launch = { title: "[Q1][T3][BUILDER] CLI limits", message: "Start", model: "codex/gpt-6.3-astra:medium", base: "origin/main", branch: "ichor/cli-limits" }
+  const retry = await t3.start(localServer, proj, launch)
+  try {
+    for (const provider of ["codex", "anthropic"]) {
+      t3State.cliError = JSON.stringify({ provider, message: "Try again later. ".repeat(36), code: "usage_limit_reached" })
+      for (const attempt of [
+        () => t3.start(localServer, proj, { ...launch, title: "Another launch", branch: "ichor/another-launch" }),
+        () => t3.send(retry, "Retry", localServer),
+      ]) {
+        let why = ""
+        try { await attempt() } catch (e) { why = e instanceof Error ? e.message : String(e) }
+        need(why.startsWith("The server ") && why.length < 400 && LIMIT.test(why, launch.model) === (provider === "codex"), `Wrong CLI limit for ${provider}: ${why}`)
+      }
+    }
+  } finally {
+    t3State.cliError = ""
+  }
+
   // A typed caption or a matching prefix is not the transcript. Exercise both routes
   // and the actual words-only agent turn, including the tail beyond 20,000 characters.
   const report = await keep(clipBytes, { name: "long-report.wav", type: "audio/wav", by: "owner", project: proj.id })

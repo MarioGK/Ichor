@@ -122,7 +122,7 @@ export async function finishTry(id: string, p: Project, wish: string, run: Run, 
         failed(id, "The workspace was archived.")
         return await stop()
       }
-      if (limitHit(l)) {
+      if (limitHit(l, run.model)) {
         spent(run.model, l.why)
         return failed(id, "The Leader's model is at its limit. Try again later.")
       }
@@ -172,7 +172,7 @@ async function ask(id: string, p: Project, wish: string) {
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     console.warn("A try did not start:", why)
-    if (LIMIT.test(why)) spent(got.model, why)
+    if (LIMIT.test(why, got.model)) spent(got.model, why)
     return failed(id, "The Leader could not be asked. Try again.")
   }
   await finishTry(id, p, wish, run)

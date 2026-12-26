@@ -12,10 +12,26 @@ const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
 // T3 can report errors from any tool the agent used. A rate limit only
 // belongs to the model when the provider identifies itself or the whole
 // error is a known model quota response. Never search the surrounding log.
-const modelProvider = /^(?:OpenAI|Codex|Anthropic|Claude(?:Agent)?|Antigravity|Gemini|DeepSeek|OpenCode|model provider)$/i
+const modelProvider = /^(?:OpenAI|Codex|Anthropic|Claude(?:Agent)?|Antigravity|Gemini|Google|DeepSeek|OpenCode)$/i
 const capacity = /^(?:(?:HTTP )?429\b|(?:rate|usage|session|weekly|daily|spending)[ _-]limit[ _-](?:reached|exceeded|exhausted|error)|insufficient[ _-](?:credits?|balance|funds|quota)|quota (?:reached|exceeded|exhausted)|credit balance is too low)\b/i
 
-function providerLimit(raw: string): boolean {
+function providerMatches(source: unknown, model?: string): boolean {
+  if (typeof source !== "string" || !modelProvider.test(source)) return false
+  if (model === undefined) return true
+  const { provider, id } = splitModel(model)
+  const family = (name: string) => name.toLowerCase().replace(/^codex$/, "openai")
+    .replace(/^claude(agent)?$/, "anthropic").replace(/^gemini$/, "google")
+  return family(source) === family(provider) || family(source) === family(makerOf(provider, id))
+}
+
+const usage = /^You hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i
+const codexUsage = /^You['’]ve hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?| (?:Upgrade to |To get more usage, |Try again (?:at|in) |Visit https:\/\/chatgpt\.com\/codex\/settings\/usage).+)?$/i
+
+function usageLimit(detail: string, model?: string) {
+  return usage.test(detail) || (providerMatches("Codex", model) && codexUsage.test(detail))
+}
+
+function providerLimit(raw: string, model?: string): boolean {
   // The two wrappers come from t3.start and t3.send.
   let detail = raw.trim().replace(/^The server \S+ (?:started nothing|did not take the message):\s*/, "")
   if (detail.startsWith('"') || detail.startsWith("{")) {
@@ -24,14 +40,16 @@ function providerLimit(raw: string): boolean {
     if (typeof error === "string") detail = error
     else if (error && typeof error === "object") {
       const { providerInstanceId, provider: name, code, type, message, status } = error as Record<string, unknown>
-      const source = providerInstanceId ?? name
-      if (typeof source !== "string" || !modelProvider.test(source)) return false
+      if (!providerMatches(providerInstanceId ?? name, model)) return false
+      if (providerInstanceId != null && name != null && !providerMatches(name, model)) return false
+      if (typeof message === "string" && usageLimit(message, model)) return true
       return [code, type, status, message].some(value => (typeof value === "string" || typeof value === "number") && capacity.test(String(value)))
     } else return false
   }
-  const named = /^(model provider|\w+)(?: API| AI)?(?: returned)?[: ]+(.+)$/i.exec(detail)
-  if (named && modelProvider.test(named[1]!)) return capacity.test(named[2]!)
-  return /^(?:You(?:['’]ve)? hit your usage limit|You have reached your Antigravity quota for this period)\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)
+  const named = /^(\w+)(?: API| AI)?(?: returned)?[: ]+(.+)$/i.exec(detail)
+  if (named && providerMatches(named[1], model)) return capacity.test(named[2]!) || usageLimit(named[2]!, model)
+  if (usageLimit(detail, model)) return true
+  return providerMatches("Antigravity", model) && /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)
 }
 
 // The same evidence is required on launch, on retry and after a failed turn.
@@ -81,9 +99,9 @@ function limitUntil(m: string, now: number): number | undefined {
 export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 
 /** The agent did not work, because its model has nothing left. */
-export function limitHit(l: t3.Look & { lost?: boolean }) {
+export function limitHit(l: t3.Look & { lost?: boolean }, model?: string) {
   // text is the last assistant turn, even when T3 reports a failure without an error.
-  return l.state === "failed" && !l.lost && (l.providerLimited ?? LIMIT.test(l.why ?? ""))
+  return l.state === "failed" && !l.lost && (l.providerLimited ?? LIMIT.test(l.why ?? "", model))
 }
 
 export function deepSeek(model: string) {

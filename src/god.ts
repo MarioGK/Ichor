@@ -1264,7 +1264,7 @@ async function starting(p: Kept, snapshot: Project) {
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
     failedStarts.set(snapshot, { first, queued: open })
-    if (e instanceof Error && LIMIT.test(e.message)) spent(chosen.model, e.message)
+    if (e instanceof Error && LIMIT.test(e.message, chosen.model)) spent(chosen.model, e.message)
     throw e
   }
 }
@@ -1750,7 +1750,7 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) {
+  if (limitHit(l, run.model)) {
     const lm = limitModelOf(run)
     spent(lm, l.why)
     noteGodEnd(now.id, run.started, "failed", `The model ${lm} has reached its limit.`)
