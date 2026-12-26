@@ -4,6 +4,7 @@ import { keep, read } from "./media.ts"
 import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
 import {
   canReuseCachedRun,
+  classifyBeforeOutputFailure,
   cloneProofRun,
   failedLines,
   formatProofsList,
@@ -18,7 +19,7 @@ import { all, get } from "./store.ts"
 import type { Project, Proof, ProofFile, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
-export { failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
+export { classifyBeforeOutputFailure, failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
 const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
@@ -386,12 +387,12 @@ find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
-  # For before runs, ignore timed-out and legacy server caches without provenance (@prov 2).
+  # For before runs, ignore timed-out and legacy server caches without provenance (@prov 3).
   known() {
     local f
     if [ "\${ROLE:-now}" = before ]; then
       f="$root/done/$KEY"
-      [ -s "$f" ] && grep -qx '@prov 2' "$f" 2>/dev/null || return 1
+      [ -s "$f" ] && grep -qx '@prov 3' "$f" 2>/dev/null || return 1
       printf %s "$f"; return 0
     fi
     for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done
@@ -572,7 +573,7 @@ fi
 sz=$(wc -c < "$out" | tr -d '[:space:]')
 cap=${SERVER_CAP}
 answer() {
-printf '@prov 2\\n@commit %s\\n@tree %s\\n' "$head_sha" "$head_tree"
+printf '@prov 3\\n@commit %s\\n@tree %s\\n' "$head_sha" "$head_tree"
 if [ "\${#copied[@]}" -gt 0 ]; then
   for cf in "\${copied[@]}"; do printf '@copied %s\\n' "$cf"; done
 fi
@@ -623,6 +624,11 @@ if [ "$late" -ne 0 ] || [ -z "$code" ]; then
   inconclusive=1
 else
   case "$code" in 124|126|127|128|137|143) inconclusive=1 ;; esac
+fi
+if [ "\${ROLE:-now}" = before ] && [ "$inconclusive" -eq 0 ] && [ "$code" != "0" ]; then
+  if grep -qiE 'Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFoundError|ImportError|ModuleNotFound|Module not found|Failed to resolve import|Could not resolve|Script not found|Export named .* not found in module|No matching export in .* for import|does not provide an export named|Cannot use import statement|error TS(2307|2305|2724):|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal: *(pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error: *pathspec' "$out" 2>/dev/null; then
+    inconclusive=1
+  fi
 fi
 if [ "\${ROLE:-now}" = before ] && [ "$inconclusive" -eq 1 ]; then
   answer
@@ -841,15 +847,20 @@ async function executeRun(
       : undefined
 
     const allMatch = /^@all (.*)$/m.exec(r.out)
-    let outputText: string
-    if (allMatch) {
-      outputText = sanitizeOutput({ all: decodeB64(allMatch[1]!) })
-    } else {
-      const headB64 = /^@head (.*)$/m.exec(r.out)?.[1] ?? ""
-      const tailB64 = /^@tail (.*)$/m.exec(r.out)?.[1] ?? ""
-      const omittedBytes = Number(/^@omitted (\d+)$/m.exec(r.out)?.[1] ?? 0)
-      outputText = sanitizeOutput({ head: decodeB64(headB64), tail: decodeB64(tailB64), omittedBytes })
-    }
+    const rawAll = allMatch ? decodeB64(allMatch[1]!) : undefined
+    const rawHead = allMatch ? undefined : decodeB64(/^@head (.*)$/m.exec(r.out)?.[1] ?? "")
+    const rawTail = allMatch ? undefined : decodeB64(/^@tail (.*)$/m.exec(r.out)?.[1] ?? "")
+    const outputText = rawAll !== undefined
+      ? sanitizeOutput({ all: rawAll })
+      : sanitizeOutput({
+          head: rawHead,
+          tail: rawTail,
+          omittedBytes: Number(/^@omitted (\d+)$/m.exec(r.out)?.[1] ?? 0),
+        })
+    const startupError = spec.role === "before" && !late && code !== null && code !== (spec.expectedExit ?? 0)
+      ? (classifyBeforeOutputFailure(outputText)
+        ?? classifyBeforeOutputFailure(dropLeadingKeyTail(cleanText(rawAll !== undefined ? rawAll : `${rawHead ?? ""}\n${rawTail ?? ""}`))))
+      : undefined
 
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
     const header = [
@@ -878,13 +889,14 @@ async function executeRun(
       tree: actualTree,
       code,
       ...(late ? { late: true } : {}),
+      ...(startupError ? { error: startupError } : {}),
       ...(finalFiles !== undefined ? { files: finalFiles, from: spec.newCommit } : {}),
       reused: fromServerCache,
       cache: fromServerCache ? "server" : "fresh",
       ms,
       at: Date.now(),
       server: server.id,
-      last: lastNonEmptyLine(outputText),
+      last: startupError || lastNonEmptyLine(outputText),
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun }
