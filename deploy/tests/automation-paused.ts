@@ -24,7 +24,7 @@ try {
   assert.equal(health.automationPaused, true)
   const session = await fetch(app.url + "/open/" + app.key, { redirect: "manual" })
   const cookie = session.headers.getSetCookie()[0]!.split(";")[0]!
-  const ws = new WebSocket(app.url.replace(/^http/, "ws") + "/live", { headers: { cookie, origin: app.url } })
+  const ws = new WebSocket(app.url.replace(/^http/, "ws") + "/live", { headers: { cookie, origin: app.url } } as never)
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("No pause notice")), 5000)

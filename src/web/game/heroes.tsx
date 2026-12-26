@@ -479,6 +479,7 @@ export const LeadersView = memo(function LeadersView({
     btn?.scrollIntoView({ block: "nearest", inline: "center" })
   }
 
+  const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone: theme === "light" ? "light" : "dark" })), [theme])
   const emptyUrl = useMemo(() => svgUrl(emptyScene("no-heroes", { tone: theme === "light" ? "light" : "dark", size: 160 })), [theme])
 
   if (guest) {
@@ -510,7 +511,6 @@ export const LeadersView = memo(function LeadersView({
   const totalDelivered = records.reduce((s, r) => s + r.delivered, 0)
 
   const hrefOf = (q: Quest) => (questHref ? questHref(q) : `#w/${q.project}/quest/${q.id}`)
-  const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone: theme === "light" ? "light" : "dark" })), [theme])
 
   const assignBeing = (leaderId: string, beingId: string) => {
     const avatar = BEING_IDS.indexOf(beingId) + 1
