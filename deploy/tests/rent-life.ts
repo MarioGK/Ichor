@@ -38,6 +38,8 @@ const away = Bun.serve({
     }
     const [, , , id, what] = u.pathname.split("/")
     if (u.pathname === "/v1/billing") return Response.json(billing)
+    // The image has a test of its own (rent-image.ts). Here none can be built, and machines come from the plain one.
+    if (u.pathname.startsWith("/v1/template-builds")) return Response.json({ error: "not_found" }, { status: 404 })
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
     if (r.method === "GET") return Response.json({ data: instances })
     if (r.method === "POST" && !id) {

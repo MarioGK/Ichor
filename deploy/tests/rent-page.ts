@@ -26,6 +26,7 @@ made.server!.push(
   { id: "a37-one111", ssh: null, on: true, load: { at: now, online: true, cores: 8, load1: 5, freeGb: 20, totalGb: 32, diskGb: 30 }, rented: { instance: "i1", state: "awake", made: now - H, project: "harbor", size: big, shop: true, job: "Test of quest 12 and 14", used: { today: 0.82, now: 0.9, tests: 14, usd: 0.21 }, net: { ip: "100.101.102.103", at: now } } } as never,
   { id: "a37-two222", ssh: null, on: false, rented: { instance: "i2", state: "asleep", made: now - 9 * H, idle_since: now - 5 * H, project: "long", size: { type: "default", cpu: 4, memory_gb: 8, disk_gb: 20 }, why: long } } as never)
 Object.assign(made.settings![0]!, { rent: { on: false, most: 2, day_usd: 4, month_usd: 30, ...big, idle_min: 10, delete_days: 3 },
+  rent_images: { shared: { use: "ichor-tools@3", tested: now - 2 * H, tools: [{ name: "T3 Code", version: "0.1.18-nightly.20261225.6761" }, { name: "Browser (Chromium)", version: "153.0.8010.12" }, { name: "Agent: Neon (OpenCode)", why: "did not do its small task: the model is away for a while" }] } },
   rent_state: { at: now, balance_usd: 29.65, day_usd: 0.42, month_usd: 1.9, memory_gb: 40 },
   rents: { long: { own: { day_usd: 0.5 }, key: { own: true, old: 1, why: "Agent 37 refuses the older key, so Ichor cannot end i2. End it at Agent 37, then remove it here." }, state: { at: now, day_usd: 0.5, month_usd: 1.2, why: "This workspace has used the limit for one day (0.5 USD) for rented machines. It goes on tomorrow.", limit: "day" } } } })
 
@@ -49,7 +50,8 @@ const everything = () => withPage({}, async page => {
   await enter(page, ichor.url, "owner", "settings/rent")
   await open(page, "settings/rent")
   // --- For all of Ichor ---
-  await says(page, "machines", "Harbor"); await says(page, "machines", "Test of quest 12 and 14"); await says(page, "machines", "$0.16 an hour"); await says(page, "machines", "90 % of its processors at work now · 82 % today while awake · 14 tests today, $0.015 each"); await says(page, "machines", "In your network as a37-one111, 100.101.102.103")
+  await says(page, "machines", "Harbor"); await says(page, "machines", "Test of quest 12 and 14"); await says(page, "machines", "$0.16 an hour"); await says(page, "machines", "90 % of its processors at work now · 82 % today while awake · 14 tests today, $0.015 each"); await says(page, "machines", "In your network as a37-one111, 100.101.102.103"); await says(page, "tools", "2 of 3 work. Tested 2")
+  await page.eval(`${row("tools")}.querySelector("summary").click()`); await says(page, "tools", "0.1.18-nightly.20261225.6761")
   await page.waitFor(`document.querySelector(".st-main").innerText.includes("The day is enough for 24 hours, the month for about 6.2 hours a day")`, { label: "how far the limits reach" }); passed++
   const sizes = () => page.eval<string>(`${row("size")}.innerText`)
   need((await sizes()).includes("$0.16 an hour, $3.89 for 24 hours") && !(await sizes()).includes("64 GB"), `The price is missing, or a size is offered that this account may not have: ${await sizes()}`)

@@ -71,7 +71,7 @@ function projectOf(p: Project): Project {
   const { logo } = p
   return {
     ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "allowed", "fallback", "archived")),
-    ...pick(p, "members", "reading", "was"),
+    ...pick(p, "members", "reading", "was", "places"),
     ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
     ...(p.god && { god: agent(p.god) }), ...(p.memberGod && { memberGod: agent(p.memberGod) }),
     ...(p.fresh && { fresh: p.fresh.map(f => pick(f, "id", "at")) }),

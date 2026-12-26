@@ -191,8 +191,8 @@ export async function hearing(): Promise<never> {
     await Bun.sleep(1_000)
   }
 }
-/** A rented machine sleeps and is reached in another way, so it is looked at as before. */
-const servers = () => all("server").filter(s => s.on && !s.rented)
+/** A rented machine sleeps and an agent-only server has no ssh address, so both are reached in another way and looked at as before. */
+const servers = () => all("server").filter(s => s.on && !s.rented && !s.agent?.only)
 
 let wake = () => {}
 onEnd(() => wake())

@@ -120,6 +120,8 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 /* Rented machines */
 .st-machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px }
 .st-machines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--seam); border-left: 2px solid var(--seam-2); border-radius: 3px; background: var(--ground); font-size: 13.5px }
+.st-tools { list-style: none; margin: 0 0 8px; padding: 0 } .st-tools > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 2px 12px; padding: 6px 0; border-top: 1px solid var(--seam) }
+.st-tools > li > * { overflow-wrap: anywhere } .st-tools > li[data-bad] > small { grid-column: 1 / -1; color: var(--blood-text, inherit) }
 .st-machines > li[data-awake] { border-left-color: var(--blood) }
 .st-machines b { overflow-wrap: anywhere } .st-machines li > :is(p, small) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere }
 .st-key { margin: 0 } .st-keyform { display: grid; gap: 10px } .st-keyform input { width: 100%; min-height: 44px; font-size: 16px }
