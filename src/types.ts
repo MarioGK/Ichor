@@ -18,6 +18,8 @@ export type Server = {
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  /** Owner's own quiet threads on this server: off when missing. */
+  quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
   agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; why?: string }
 }
@@ -172,6 +174,7 @@ export type TurnDone = {
   saveKeys?: string[]
   remember?: string[]
   routines?: string[]
+  schedules?: string[]
   tell?: { god: string; text: string }[]
 }
 
@@ -263,6 +266,8 @@ export type Suggest = {
   | { kind: "model"; tier: Tier; model: string; was?: string }
   | { kind: "servers"; rule: Project["rule"]; servers: string[]; wasRule?: Project["rule"]; wasServers?: string[] }
   | { kind: "wish"; text: string; target?: string }
+  | { kind: "rule"; place: string; old: string; text?: string; note?: string }
+  | { kind: "skill"; name: string; description: string; text: string; from: string[] }
 )
 
 /** What a message answers to: a small snapshot built by the server so the page can show it without loading the original. */
@@ -547,6 +552,8 @@ export type Undo = {
   made?: number
   /** The live page was seen running without it. */
   seen?: boolean
+  /** Seen, and it has a problem. Only together with seen. */
+  bad?: boolean
   /** Why the last try did not work, in one plain sentence. */
   why?: string
   /** What the owner wants repaired. */
@@ -733,8 +740,8 @@ export type Task = {
 }
 
 /** Something learned. Only what a check can point at. */
-export type Memory = { id: string; text: string; from?: string; at: number; used?: number }
-export type Skill = { id: string; name: string; text: string; tried: number; at: number }
+export type Memory = { id: string; text: string; from?: string; at: number; used?: number; said?: boolean }
+export type Skill = { id: string; name: string; text: string; tried: number; at: number; from?: string }
 /** A lasting Leader. The level comes from delivered quests, tried skills and memory that helped. */
 export type Leader = { id: string; project: string; name: string; field: string; named?: "leader" | "owner"; avatar: number; xp: number; level: number; delivered: number; memory: Memory[]; skills: Skill[]; at: number; quest?: string; rested?: number; /** Quests that already counted, so that none counts twice. */ done?: string[]; archived?: number }
 
@@ -757,12 +764,46 @@ export type LateVoice = {
 }
 export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
 
-/** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
-export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
+/** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
+export type Routine = {
+  id: string
+  project: string
+  kind: "tidy" | "improve" | "fresh" | "threads"
+  state: "running" | "done" | "failed" | "undone"
+  run?: Run
+  at: number
+  ended?: number
+  undoneAt?: number
+  changes?: string[]
+  why?: string
+  undo?: { kind: Kind; doc: unknown }[]
+  threads?: { server: string; thread: string; title: string; own?: boolean }[]
+  folder?: { save: string }
+  seen?: string
+}
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
 export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+
+export type ScheduleId = "memory" | "learn" | "threads"
+export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: { at: number; why: string } }
+export type ScheduleOwn = { at: number; quiet: number; days: number; why?: string }
+/** One built-in schedule owned by Ichor: memory tightening, learning, or clearing away threads. */
+export type Schedule = {
+  id: ScheduleId
+  on: boolean
+  tz: string
+  when: When
+  from: number
+  slot?: number
+  next?: number
+  last?: number
+  said?: string
+  places?: Record<string, SchedulePlace>
+  keep?: string[]
+  own?: Record<string, ScheduleOwn>
+}
 
 /** What is special for one workspace about rented machines. What is missing is as for all. */
 export type WorkspaceRent = {
@@ -774,12 +815,19 @@ export type WorkspaceRent = {
   state?: { at: number; day_usd: number; month_usd: number; balance_usd?: number; why?: string; owner?: boolean; since?: number; limit?: RentLimit }
 }
 
+/** One tool of a rented machine: its version, and why it does not work when it does not. */
+export type Tool = { name: string; version?: string; why?: string }
+/** The image that rented machines of one account start from. `use` is the last one that passed its test. */
+export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
+
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
   rent: { on: boolean; /** Until 25 December 2026 the most machines at once. Only money limits them now. */ most?: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** What they are used for. Missing means both. */ use?: "both" | "tests" | "write"; /** At once and beside the own servers, not only when those are busy. */ always?: boolean; /** So many seconds work waits for an own server first. */ wait_s?: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
   /** By the id of the workspace. */
   rents?: Record<string, WorkspaceRent>
+  /** By the id of the key of Agent 37, "shared" for the shared one. */
+  rent_images?: Record<string, RentImage>
   /** What was spent, and what is left, as Agent 37 says it. */
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** GB of memory that the account may have awake at once. */ memory_gb?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
   /** Models that have reached their limit. */
@@ -794,6 +842,6 @@ export type Settings = {
   versions?: { version: string; at: number; news?: string[] }[]
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

@@ -3820,16 +3820,16 @@ const undoQuest = (q: Kept) => ({ n: q.n, title: q.title, base: q.base, tip: q.t
 /** Only what is taken out ends at its own version: the lead of a train has the others inside its `tip`. As newer work it keeps its whole range. */
 const undoTarget = (q: Kept) => ({ ...undoQuest(q), tip: ownTip(q) })
 
-/** What went live at the same time or later, and what is at work and builds on it. */
+/** What went live at the same time or later, and what is at work and builds on it. Those taken back since then come marked, only for their commits. */
 function laterThan(q: Kept): UndoLater[] {
   const since = q.pushed ?? q.ended ?? q.at, named = new RegExp(`^Builds on quest ${q.n}(?!\\d)`)
   const builds = (o: Quest) => !!o.after?.includes(q.n) || named.test(o.goal)
   return (all("quest") as Kept[])
-    .filter(o => o.project === q.project && o.id !== q.id && (o.state === "delivered" || o.state === "going"
+    .filter(o => o.project === q.project && o.id !== q.id && (o.state === "delivered" || o.state === "going" || (o.state === "stopped" && !!o.undo?.back)
       ? (o.pushed ?? 0) >= since
       : o.state !== "stopped" && builds(o) && hasBegun(o)))
     .sort((a, b) => a.n - b.n)
-    .map(o => ({ ...undoQuest(o), ...(builds(o) && { builds: true }) }))
+    .map(o => o.state === "stopped" ? { ...undoQuest(o), taken: true } : { ...undoQuest(o), ...(builds(o) && { builds: true }) })
 }
 
 /** Looks what taking it out would do. A train from before is stored first, and who went live together with it is not newer work. */
@@ -3952,7 +3952,7 @@ async function backTick(p: Project) {
     if (now?.backCheck?.commit !== c.commit) return
     save("project", { ...now, backCheck: undefined })
     // The owner took it back: the quest says that the live page runs without it.
-    if (c.asked && well !== undefined) for (const q of all("quest") as Kept[]) if (q.project === p.id && c.quests.includes(q.n) && q.undo?.back === c.commit) writeQuest(q, { undo: { ...q.undo, seen: true } })
+    if (c.asked && well !== undefined) for (const q of all("quest") as Kept[]) if (q.project === p.id && c.quests.includes(q.n) && q.undo?.back === c.commit) writeQuest(q, { undo: { ...q.undo, seen: true, ...(well === false && { bad: true }) } })
     tellChat(`takeback-${p.id}-${c.commit.slice(0, 12)}`, p.id, c.asked ? liveTry.takenOut(c.quests[0]!, well === undefined ? "unseen" : well ? "well" : "bad") : liveTry.takenBack(quests, c.saw, well))
   }
   const res = await probe.running(p.live), runs = "commit" in res ? res.commit.trim().toLowerCase() : ""

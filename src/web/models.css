@@ -531,7 +531,7 @@
   border-color: transparent;
 }
 .mp-star[aria-pressed="true"],
-.mp-star[aria-pressed="true"]:hover:not(:disabled) { color: var(--bright) }
+.mp-star[aria-pressed=true]:hover:not(:disabled) { color: var(--bright) }
 .mp-star-icon { opacity: .4 }
 .mp-star:hover:not(:disabled) .mp-star-icon { opacity: .75 }
 .mp-star[aria-pressed="true"] .mp-star-icon { opacity: 1 }
