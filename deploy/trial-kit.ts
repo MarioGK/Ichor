@@ -207,7 +207,8 @@ export const agentServer = Bun.serve({
   async fetch(r) {
     try {
       const reqUrl = new URL(r.url)
-      if (reqUrl.pathname === "/mcp") {
+      const endpoint = /^\/(?:([a-zA-Z0-9_-]+)\/)?mcp$/.exec(reqUrl.pathname)
+      if (endpoint) {
         const auth = r.headers.get("authorization") ?? ""
         const tok = auth.startsWith("Bearer ") ? auth.slice(7) : ""
         const sd = `${t3Home}/sessions`
@@ -219,7 +220,7 @@ export const agentServer = Bun.serve({
         if (rpc.method === "initialize") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": "trial-mcp-1" } })
         if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 })
         if (rpc.method === "tools/call" && rpc.params?.name === "orchestrator_capabilities") {
-          const srv = reqUrl.searchParams.get("server") ?? ""
+          const srv = endpoint[1] ? Buffer.from(endpoint[1], "base64url").toString() : ""
           const caps = (srv && serverCapabilities[srv]) || TRIAL_CAPABILITIES
           return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } })
         }

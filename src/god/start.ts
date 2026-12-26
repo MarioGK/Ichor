@@ -7,7 +7,7 @@ import { godModelLine, LIMIT, pick, spent } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
-import { all, get, newId, remove } from "../store.ts"
+import { all, get, newId, remove, save } from "../store.ts"
 import { writeWakeFiles } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, RunTold, RunTurn, TurnDone, Went } from "../types.ts"
@@ -21,6 +21,8 @@ import {
   freshId,
   inOrder,
   MISSES,
+  missedId,
+  privateNote,
   noteLane,
   noteMedia,
   NOTES_CHARS,
@@ -172,13 +174,14 @@ export async function starting(p: Kept, snapshot: Project) {
     if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
-    // All open notes of one lane (a wake note is always alone), the ones given up too.
+    // Failed notes normally travel with the next note. An uncertain dispatch
+    // must wait for explicit retry, even after restart or another note.
     let size = 0
     if (first.wake || first.todo) {
       notes = [first]
     } else {
       notes = []
-      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane)]) {
+      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !(m.soundUnknown && m.state === "failed"))]) {
         const len = formatNote(p, m).length + 1
         if (notes.length && size + len >= NOTES_CHARS) continue
         size += len
@@ -197,6 +200,15 @@ export async function starting(p: Kept, snapshot: Project) {
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
+  function holdUnknown(error: t3.SoundDeliveryUnknown) {
+    for (const note of notes) {
+      const cur = get("message", note.id) as Note | undefined
+      if (cur?.note !== "open") continue
+      save("message", { ...cur, missed: MISSES, state: "failed", soundUnknown: error.clientRequestId } as Note)
+      tellChat(missedId(cur), p.id, error.message, { ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
+    }
+    if (carriedTurn) setTurn(p, theirs, undefined, undefined, { lane, turn: { ...carriedTurn, missed: MISSES } })
+  }
   function acceptStart() {
     if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) return false
     // A successful turn in any lane ends the outage for wakes queued at its start.
@@ -277,6 +289,10 @@ export async function starting(p: Kept, snapshot: Project) {
       if (stopped) { godSendRetry.delete(retryKey); await t3.stop(stopped).catch(() => {}) }
       return
     } catch (e) {
+      if (e instanceof t3.SoundDeliveryUnknown) {
+        godSendRetry.delete(retryKey)
+        return holdUnknown(e)
+      }
       if (e instanceof FreshChanged || changed()) {
         godSendRetry.delete(retryKey)
         if (leftRun) addLeaving(p.id, leftRun)
@@ -367,6 +383,7 @@ export async function starting(p: Kept, snapshot: Project) {
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
+    if (e instanceof t3.SoundDeliveryUnknown) return holdUnknown(e)
     if (changed() || project(p.id)?.archived) return
     failedStarts.set(snapshot, { first, queued: open, carried: allNotes, model: chosen.model })
     if (e instanceof Error && LIMIT.test(e.message, chosen.model)) spent(chosen.model, e.message)
