@@ -1,6 +1,6 @@
 /** The rows of the settings. Each shows its name, what it does, its value, a "?", and says at its own place whether a change was kept. */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { Button, Tip } from "../game/kit.tsx"
+import { Button, Plate, Tip } from "../game/kit.tsx"
 import { ArtIcon } from "../game/world.tsx"
 import { useLive } from "../live.ts"
 import { same, useKeeper, type Keeper, type Kept } from "./save.ts"
@@ -13,10 +13,10 @@ export const useRole = () => roleOf(useLive())
 /** Things that belong together. It needs a title only when the names in it do not say it. `note` stands beside the title. */
 export function Section({ title, note, who, wide, children }: { title?: string; note?: string; who?: Who; wide?: boolean; children: ReactNode }) {
   if (!may(who, useRole())) return null
-  return <section className="st-section" data-wide={wide || undefined}>
+  return <Plate as="section" flush className="st-section" data-wide={wide || undefined}>
     {title && <header><h2>{title}</h2>{note && <small>{note}</small>}</header>}
     {children}
-  </section>
+  </Plate>
 }
 
 function Help({ s, usual }: { s: Named; usual?: string }) {

@@ -1,3 +1,4 @@
+import { Button } from "../../game/kit.tsx"
 import { useState } from "react"
 import { isOwner } from "../../../rights.ts"
 import { change, order, useLive } from "../../live.ts"
@@ -27,7 +28,7 @@ function View({ p }: ViewProps) {
         <Sure ask="Take the invitation back?" onYes={() => order("people.unadd", { project: p.id, email })}>Take back</Sure></li>)}
     </ul></Own>
     <Own s={S.add}><form className="joined add-person" onSubmit={e => { e.preventDefault(); const f = e.currentTarget, email = String(new FormData(f).get("email")).trim(); if (email) void change("people.add", { project: p.id, email }).then(a => { say(a.ok ? "" : a.why); if (a.ok) f.reset() }) }}>
-      <input name="email" type="email" required maxLength={254} placeholder="name@example.com" aria-label="Email address of the person" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="done" /><button className="go">Add</button></form>
+      <input name="email" type="email" required maxLength={254} placeholder="name@example.com" aria-label="Email address of the person" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="done" /><Button kind="main" type="submit" className="go">Add</Button></form>
       {why && <p className="st-note" data-bad="" role="alert">{why}</p>}</Own>
   </Section>
 }

@@ -1,4 +1,5 @@
 /** Thinking-level column for the model picker. */
+import { Button } from "./game/kit.tsx"
 import type { KeyboardEvent } from "react"
 import { levelWords } from "../model-words.ts"
 import type { Tier } from "../types.ts"
@@ -138,6 +139,6 @@ export function LevelColumn({
         </button>
       })}
     </div> : <p className="mp-levels-none">No levels for this model.</p>}
-    {onUse && <button type="button" className="go mp-use-btn" onClick={onUse}>{useLabel ?? "Use"}</button>}
+    {onUse && <Button kind="main" type="button" className="go mp-use-btn" onClick={onUse}>{useLabel ?? "Use"}</Button>}
   </div>
 }
