@@ -752,7 +752,17 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
       sendBtn = form.querySelector("button.send, button.go, button[type=submit], button:not([type=button])");
     }
     if (sendBtn && getComputedStyle(sendBtn).display !== "none") {
-      // For multi-field forms (where button sits below other inputs), scroll button into view if not in nearBox.
+      // A form can scroll inside the viewport (Quota). Only scroll containers
+      // a person can scroll, then check the actual hit target as usual.
+      if (!nearBox) {
+        for (let p = sendBtn.parentElement; p; p = p.parentElement) {
+          if (p.scrollHeight <= p.clientHeight || !["auto", "scroll"].includes(getComputedStyle(p).overflowY)) continue;
+          const top = p.getBoundingClientRect().top + p.clientTop;
+          const b = sendBtn.getBoundingClientRect();
+          if (b.bottom > top + p.clientHeight) p.scrollTop += b.bottom - top - p.clientHeight;
+          else if (b.top < top) p.scrollTop += b.top - top;
+        }
+      }
       const br0 = sendBtn.getBoundingClientRect();
       if (!nearBox && (br0.top < -1 || br0.bottom > vh + 1)) {
         sendBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1536,24 +1546,29 @@ export async function auditPage(
   // On WebKit, also specifically test visualViewport shrink without full layout resize where search.tsx listens to visualViewport.
   if (opts.testVisualViewport && page.setFakeVisualViewport) {
     const remH = Math.max(240, opts.height - 300)
-    await page.setFakeVisualViewport(remH)
-    await Bun.sleep(50)
-    const vvRes = await page.eval<{ ok: boolean; panelH: number; maxH: number }>(`(() => {
-      const p = document.querySelector(".sr-panel");
-      if (!p) return { ok: true, panelH: 0, maxH: ${remH} };
-      const r = p.getBoundingClientRect();
-      return { ok: r.bottom <= ${remH} + 2, panelH: Math.round(r.height), maxH: ${remH} };
-    })()`)
-    if (!vvRes.ok) {
+    try {
+      // Finish restoring layout before simulating a keyboard that only resizes
+      // the visual viewport. React processes the resize asynchronously.
+      await page.waitFor(`innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${opts.height}
+        && document.querySelector(".sr-panel")?.getBoundingClientRect().bottom > ${remH} + 2`, "restored Search panel", 4000)
+      await page.setFakeVisualViewport(remH)
+      await page.waitFor(`(() => {
+        const r = document.querySelector(".sr-panel")?.getBoundingClientRect();
+        return innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${remH}
+          && r && r.height > 0 && r.bottom <= ${remH} + 2;
+      })()`, "Search above the keyboard", 4000)
+    } catch (error) {
+      const sizes = await page.eval(`[innerHeight, visualViewport?.height, document.querySelector(".sr-panel")?.getBoundingClientRect().bottom]`)
       faults.push({
         engine: page.engine,
         page: opts.pageName,
         context: `${opts.context} visualViewport`,
         kind: "keyboard",
-        detail: `search panel height ${vvRes.panelH}px exceeded visualViewport ${vvRes.maxH}px`,
+        detail: `${error} (layout, visualViewport, Search bottom: ${sizes}, keyboard limit ${remH}px)`,
       })
+    } finally {
+      await page.setFakeVisualViewport(null)
     }
-    await page.setFakeVisualViewport(null)
   }
 
   const errs = await page.takeErrors()
