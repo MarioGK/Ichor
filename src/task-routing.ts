@@ -35,6 +35,6 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   return { model, modelWhy, rule, stands, modelSource: own ? "owner" : rule ? "rule" : "automatic" }
 }
 
-export function routeAngel(p: Project, q: Partial<Quest>, built: string[]) {
-  return pick(p, "judge", { own: q.own, instead: q.instead, avoid: built })
+export function routeAngel(p: Project, q: Partial<Quest>, built: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) {
+  return pick(p, "judge", { own: q.own, instead: q.instead, avoid: built, skip, eligible })
 }
