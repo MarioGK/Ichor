@@ -1022,12 +1022,21 @@ export class Asking extends Error {
   }
 }
 
+export class SendCancelled extends Error {
+  constructor(message = "Send cancelled by guard.") {
+    super(message)
+    this.name = "SendCancelled"
+  }
+}
+
 export type SendOpts = {
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
+  /** Optional local-only guard invoked after show and before each sendCli dispatch including retries. */
+  guard?: () => boolean | Promise<boolean>
 }
 
-async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number) {
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: () => boolean | Promise<boolean>) {
   fits(text)
   let before = initialBefore
   let beforePending: number | undefined
@@ -1061,6 +1070,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
         })
         throw new Asking(curPending, curQIds, curReqs, curApproval)
       }
+      if (guard && !(await guard())) throw new SendCancelled()
       before ??= curCount
       beforePending ??= curPending
       beforeQIds ??= curQIds
@@ -1099,7 +1109,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   const sound = extra && "attachments" in extra ? extra : undefined
   const plain = text
   text = tellShape(text)
-  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers)
+  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let before: number | undefined
@@ -1127,7 +1137,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
         // Confirmed not arrived: fall back to sending words via the old CLI route.
         const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
         sound.onFallback?.("Could not send sound; sent words instead")
-        return sendCli(r, fb, s, false, before)
+        return sendCli(r, fb, s, false, before, opts?.guard)
       }
       // Cannot confirm whether the message arrived; retry checking rather than sending twice.
       why = short(check)

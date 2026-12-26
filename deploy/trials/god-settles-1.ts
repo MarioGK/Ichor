@@ -1,5 +1,6 @@
 import { apply, wish } from "../../src/god.ts"
 import { needsYou } from "../../src/status.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import { defaultModels } from "../trial-kit.ts"
 import type { Trial } from "../trial.ts"
 
@@ -53,7 +54,7 @@ export default async (t: Trial) => {
       const before = JSON.stringify(c.store.get("quest", q.id))
       need(!answerQuestion(q.id, question.id, choice, "god", "From your words: " + choice).ok, "God chose " + choice)
       need(JSON.stringify(c.store.get("quest", q.id)) === before, "Refusal changed the quest")
-      need(answerQuestion(q.id, question.id, choice, "owner").ok, "Owner could not choose " + choice)
+      need(ownerAnswer(q.id, question.id, choice, "owner").ok, "Owner could not choose " + choice)
     }
   })
 
@@ -91,8 +92,8 @@ export default async (t: Trial) => {
     need(!recordQuestion(q, input).created, "Same agent created a second question")
     ensureOpenMessages(first.quest)
     need(c.store.all("message").filter(m => m.question === first.question.id).length === 1, "Duplicate message")
-    need(answerQuestion(q.id, first.question.id, "Gold", "owner").ok, "First answer rejected")
-    need(!answerQuestion(q.id, first.question.id, "Blue", "owner").ok, "Double answer accepted")
+    need(ownerAnswer(q.id, first.question.id, "Gold", "owner").ok, "First answer rejected")
+    need(!ownerAnswer(q.id, first.question.id, "Blue", "owner").ok, "Double answer accepted")
     const saved = c.store.get("quest", q.id)!
     need(saved.questions?.[0]?.answer === "Gold" && saved.events?.filter(x => x.what === "answered").length === 1, "Answer overwritten")
   })

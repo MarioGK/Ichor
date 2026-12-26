@@ -13,6 +13,7 @@ import {
 } from "./ask.ts"
 import { settingsParts } from "./ask-risk.ts"
 import { alike } from "./leaders.ts"
+import { verifiedOwnerNote } from "./owner-action.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
 import { looksSecret } from "./secret.ts"
@@ -59,7 +60,7 @@ export function hideSecretReply(project: string, text: string, replyTo?: string)
   if (matchSecretChoice(text)) return false
   // A direct reply can race a close or another device's answer.
   if (replyTo && all("quest").some(q => q.project === project && q.questions?.some(x =>
-    replyTo === "ask-" + x.id && secretQuestion(x)))) return true
+    (replyTo === "ask-" + x.id || replyTo === "settled-" + x.id) && secretQuestion(x)))) return true
   if (!openQuestions(project).some(x => secretQuestion(x.question))) return false
   return looksSecret(text)
     || /^\s*\p{Nd}{3,12}\s*$/u.test(text)
@@ -225,6 +226,53 @@ export type ApplyAnswersResult = {
   notices: string[]
 }
 
+/**
+ * Deterministically routes an authenticated owner reply to `settled-<question.id>` as a correction
+ * BEFORE any model can redirect it. Never consumes the same note twice and preserves secret shielding.
+ */
+export function applySettledCorrection(
+  p: Project,
+  notePool: readonly Message[],
+  doneNote?: DoneNoteFn,
+): { handled: Set<string>; notices: string[] } {
+  const handled = new Set<string>()
+  const notices: string[] = []
+  const ownerTurn = isOwnerTurn(notePool)
+  for (const rawNote of notePool) {
+    const replyId = rawNote.re?.message
+    if (!replyId?.startsWith("settled-")) continue
+    const stored = get("message", rawNote.id)
+    if (!stored || stored.project !== p.id || stored.note !== "open") continue
+    const qId = replyId.slice("settled-".length)
+    const found = findQuestion(p, qId)
+    if (!found || !found.question.repeat) continue
+    handled.add(stored.id)
+    if (!ownerTurn || !isOwnerNote(stored) || !verifiedOwnerNote(stored.id, p.id)) {
+      notices.push(OWNER_ONLY)
+      doneNote?.(stored, "answer", undefined, OWNER_ONLY, found.quest.id)
+      continue
+    }
+    if (stored.text === "(hidden)" || looksSecret(stored.text)) {
+      notices.push(SECRET_NOTICE)
+      doneNote?.(stored, "answer", undefined, SECRET_NOTICE, found.quest.id)
+      continue
+    }
+    if (found.question.correction?.note === stored.id) {
+      doneNote?.(stored, "steer", found.quest)
+      continue
+    }
+    const res = answerQuestion(found.quest.id, found.question.id, stored.text.trim(), "owner", undefined, stored.id)
+    if (!res.ok) {
+      const why = res.why ?? "Could not correct this answer."
+      notices.push(why)
+      doneNote?.(stored, "answer", undefined, why, found.quest.id)
+      continue
+    }
+    doneNote?.(stored, "steer", found.quest)
+  }
+  return { handled, notices }
+}
+
 /** Applies the model's `"answer"` entries with strict owner checks, exact note words, secret/unread guards, and TurnDone dedup. */
 export function applyAnswers(x: {
   p: Project
@@ -244,13 +292,14 @@ export function applyAnswers(x: {
   let refused = false
 
   for (const entry of entries) {
-    const m = x.noteOf(entry.note)
+    const rawM = x.noteOf(entry.note)
+    const m = rawM ? get("message", rawM.id) : undefined
     if (m) touchedNotes.add(m.id)
 
-    if (!ownerTurn || !m || !isOwnerNote(m)) {
+    if (!ownerTurn || !m || m.project !== x.p.id || !isOwnerNote(m) || !verifiedOwnerNote(m.id, x.p.id)) {
       refused = true
       addNotice(OWNER_ONLY)
-      if (m && (!ownerTurn || !isOwnerNote(m))) x.doneNote(m, "answer")
+      if (m && (!ownerTurn || !isOwnerNote(m) || !verifiedOwnerNote(m.id, x.p.id))) x.doneNote(m, "answer")
       continue
     }
 
@@ -296,7 +345,7 @@ export function applyAnswers(x: {
         x.doneNote(m, "answer", undefined, undefined, q.id)
         continue
       }
-      const res = answerQuestion(q.id, question.id, choice, "owner")
+      const res = answerQuestion(q.id, question.id, choice, "owner", undefined, m.id)
       if (!res.ok) {
         refused = true
         addNotice(res.why ?? "Could not answer this question.")
@@ -325,7 +374,7 @@ export function applyAnswers(x: {
         x.doneNote(m, "answer", undefined, undefined, q.id)
         continue
       }
-      const res = answerQuestion(q.id, question.id, TRY_AGAIN, "owner")
+      const res = answerQuestion(q.id, question.id, TRY_AGAIN, "owner", undefined, m.id)
       if (!res.ok) {
         refused = true
         addNotice(res.why ?? "Could not try again.")
@@ -339,7 +388,7 @@ export function applyAnswers(x: {
       continue
     }
 
-    const res = answerQuestion(q.id, question.id, m.text.trim(), "owner")
+    const res = answerQuestion(q.id, question.id, m.text.trim(), "owner", undefined, m.id)
     if (!res.ok) {
       refused = true
       addNotice(res.why ?? "Could not answer this question.")
@@ -428,7 +477,7 @@ export function applyOwnerDecision(x: {
       const retryQs = (nowQ.questions ?? []).filter(q => q.state === "open" && (q.kind === "unread" || q.kind === "approval"))
       if (retryQs.length === 1 && named.some(m => m.text.trim().length > 0)) {
         const rq = retryQs[0]!
-        const res = answerQuestion(nowQ.id, rq.id, TRY_AGAIN, "owner")
+        const res = answerQuestion(nowQ.id, rq.id, TRY_AGAIN, "owner", undefined, named[0]!.id)
         if (!res.ok) {
           for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
           return { ok: false, refused: true, notice: res.why ?? `Quest ${nowQ.n} cannot be tried again right now.` }

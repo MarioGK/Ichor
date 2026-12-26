@@ -23,6 +23,7 @@ try {
   const god = await import("../../src/god.ts")
   const decide = await import("../../src/decide.ts")
   const ask = await import("../../src/ask.ts")
+  const { ownerWish } = await import("../owner-fixture.ts")
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
 
@@ -123,7 +124,7 @@ try {
     const qTag = `q${qn}-1`
 
     // Negative Spanish reply without again:true -> MUST NOT restart.
-    const negEs = god.wish(p, { text: "No lo intentes otra vez", by: owner.id })
+    const negEs = ownerWish(p, { text: "No lo intentes otra vez", by: owner.id })
     god.apply(p, [negEs], {
       reply: "Retrying.",
       asks: false,
@@ -136,7 +137,7 @@ try {
       `${kind}: Refused Spanish negative reply must post a plain reason.`)
 
     // Negative Spanish reply with explicit again:false -> MUST NOT restart.
-    const negEsFalse = god.wish(p, { text: "No lo intentes otra vez", by: owner.id })
+    const negEsFalse = ownerWish(p, { text: "No lo intentes otra vez", by: owner.id })
     god.apply(p, [negEsFalse], {
       reply: "Understood, not retrying.",
       asks: false,
@@ -147,7 +148,7 @@ try {
       `${kind}: again:false must never restart work.`)
 
     // Ambiguous reply (God asks without setting again:true) -> MUST NOT restart.
-    const ambig = god.wish(p, { text: "Maybe later, not sure if we should retry", by: owner.id })
+    const ambig = ownerWish(p, { text: "Maybe later, not sure if we should retry", by: owner.id })
     god.apply(p, [ambig], {
       reply: "Should I try again now or wait?",
       asks: true,
@@ -157,7 +158,7 @@ try {
       `${kind}: Ambiguous reply must leave question open.`)
 
     // Non-retry words without again:true -> MUST NOT restart.
-    const other = god.wish(p, { text: "Use option B", by: owner.id })
+    const other = ownerWish(p, { text: "Use option B", by: owner.id })
     god.apply(p, [other], {
       reply: "Sent.",
       asks: false,
@@ -185,7 +186,7 @@ try {
         `${kind}/${label}: Non-owner must get owner-only notice.`)
     }
 
-    const wrongNote = god.wish(p, { text: "日本語でもう一度試してください", by: owner.id })
+    const wrongNote = ownerWish(p, { text: "日本語でもう一度試してください", by: owner.id })
     god.apply(p, [wrongNote], {
       reply: "Retrying.",
       asks: false,
@@ -196,7 +197,7 @@ try {
       `${kind}: Wrong note id with again:true must be blocked.`)
 
     // Owner Japanese retry request with God's explicit again:true -> ACCEPTED!
-    const jpRetry = god.wish(p, { text: "日本語でもう一度試してください", by: owner.id })
+    const jpRetry = ownerWish(p, { text: "日本語でもう一度試してください", by: owner.id })
     god.apply(p, [jpRetry], {
       reply: "Retrying now.",
       asks: false,
@@ -214,7 +215,7 @@ try {
   // 3. Explicit steer do:"again" on a quest with a single open unread question accepts Japanese retry request (and refuses when two are open).
   {
     const qSingle = mkQuestWithQuestion("q-steer-jp", 12, "unread")
-    const jpSteer = god.wish(p, { text: "日本語でもう一度試してください", by: owner.id })
+    const jpSteer = ownerWish(p, { text: "日本語でもう一度試してください", by: owner.id })
     god.apply(p, [jpSteer], {
       reply: "Trying again.",
       asks: false,
@@ -227,7 +228,7 @@ try {
 
     // Exact button text "Try again" with again:false is still refused, while with again omitted it succeeds.
     const qExact = mkQuestWithQuestion("q-exact", 13, "approval")
-    const exactFalse = god.wish(p, { text: "Try again", by: owner.id })
+    const exactFalse = ownerWish(p, { text: "Try again", by: owner.id })
     god.apply(p, [exactFalse], {
       reply: "Not retrying.",
       asks: false,
@@ -237,7 +238,7 @@ try {
     need(store.get("quest", qExact.id)!.questions![0]!.state === "open",
       "again:false must prevent restart even if note text matches Try again.")
 
-    const exactOk = god.wish(p, { text: "Try again", by: owner.id })
+    const exactOk = ownerWish(p, { text: "Try again", by: owner.id })
     god.apply(p, [exactOk], {
       reply: "Retrying.",
       asks: false,

@@ -2,6 +2,8 @@
  * Agent questions: parsing JSON asks, credential rules, open-question queries,
  * crash-safe chat messages, storing answers, and closing questions.
  */
+import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
+import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -10,12 +12,12 @@ import { all, get, save } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run, Task } from "./types.ts"
 
 export { formatAnswerForAgent } from "./answer-text.ts"
+export { ensureRepeatMessages } from "./answer-repeat.ts"
 export { asksForSecret, secretQuestion, SECRET_CHOICES, SECRET_NOTICE, shownQuestions, waitsForOwner, whoLabel }
 
 export const ABOUT_VALUES = ["delete", "money", "keys", "live", "other"] as const
 export const TRY_AGAIN = "Try again"
 
-const EVENTS_MAX = 400
 const MAX_QUESTION_TEXT = 20_000
 const MAX_CHOICE_TEXT = 2_000
 
@@ -337,13 +339,19 @@ export function ensureQuestionMessage(q: Quest, question: Question, now = Date.n
   })
 }
 
-/** Ensures chat messages exist for every open question of a quest (also after restart or crash between saves). */
+/** Revalidates an unsent repeat and immediately reopens it through the normal owner path if invalid. */
+export function reconcileRepeat(questId: string, questionId: string): boolean {
+  return reconcileRepeatWith(questId, questionId, validOwnerAnswer, ensureQuestionMessage)
+}
+
+/** Ensures chat messages exist for every open question and every settled repeat of a quest. */
 export function ensureOpenMessages(q: Quest, now = Date.now()) {
   if (q.state === "delivered" || q.state === "stopped") return
   if (get("project", q.project)?.archived) return
   for (const question of shownQuestions(q, now)) {
     ensureQuestionMessage(q, question, now)
   }
+  ensureRepeatMessages(q, now)
 }
 
 /** Lists all open questions, for one workspace or across all workspaces when `project` is omitted. */
@@ -375,20 +383,7 @@ export function unsentAnswers(q: Pick<Quest, "questions">): KeptQuestion[] {
   return ((q.questions as KeptQuestion[] | undefined) ?? []).filter(x => x.state === "answered" && !x.sent)
 }
 
-function appendEvent(q: Quest, ev: Omit<Happened, "at">, now = Date.now()): Happened[] {
-  const entry: Happened = { at: now, what: ev.what }
-  if (ev.n !== undefined) entry.n = ev.n
-  if (ev.who) entry.who = ev.who
-  if (ev.server) entry.server = ev.server
-  if (ev.model) entry.model = ev.model
-  if (ev.why) {
-    const w = cleanText(ev.why, 300)
-    if (w) entry.why = w
-  }
-  return [...(q.events ?? []), entry].slice(-EVENTS_MAX)
-}
-
-/** Records a new open question on `q` (deduplicated per thread), records an "asks" event, and posts its chat message. */
+/** Records a new open question (or atomically accepts a verified bounded repeat), posts its chat message, and avoids transient owner notifications on accepted repeats. */
 export function recordQuestion(
   q: Quest,
   x: {
@@ -401,6 +396,7 @@ export function recordQuestion(
     secret?: boolean
     atRunCount?: number
     atTextHash?: string
+    repeatEligible?: boolean
   },
 ): { quest: Quest; question: KeptQuestion; created: boolean } {
   const cur = get("quest", q.id) ?? q
@@ -414,28 +410,23 @@ export function recordQuestion(
   const secret = secretQuestion(x)
   const parts = secret ? settingsParts(x.parts) : x.parts
   const about: QuestionAbout = secret ? "keys" : x.about
-  const question: KeptQuestion = {
-    id: `${cur.id}-q${n}`,
-    n,
-    who: x.who,
-    ...(x.task !== undefined && { task: x.task }),
-    thread: x.run.thread,
-    server: x.run.server,
-    at: now,
-    parts,
-    about,
-    kind: x.kind,
-    ...(secret && { secret: true }),
-    state: "open",
+  const draft: KeptQuestion = {
+    id: `${cur.id}-q${n}`, n, who: x.who, ...(x.task !== undefined && { task: x.task }),
+    thread: x.run.thread, server: x.run.server, at: now, parts, about, kind: x.kind,
+    ...(secret && { secret: true }), state: "open",
     ...(x.atRunCount !== undefined && { atRunCount: x.atRunCount }),
     ...(x.atTextHash && { atTextHash: x.atTextHash }),
+    ...(x.repeatEligible && { repeatEligible: true }),
   }
-  const events = appendEvent(cur, {
-    what: "asks",
-    who: x.who,
-    ...(x.task !== undefined && { n: x.task }),
-    why: x.parts[0]?.text,
-  }, now)
+  const evidence = evaluateDraftRepeat(cur, draft, x, matchesLiveSlot(cur, x))
+  if (evidence) {
+    const ev = appendEvent(cur, { what: "answered", who: x.who, ...(x.task !== undefined && { n: x.task }), why: evidence.answer }, now)
+    const committed = commitSettledRepeat(cur, draft, evidence, ev, now)
+    if (committed.quest.state !== "paused") onAnswerHook?.(committed.quest.id, committed.question.id)
+    return { quest: committed.quest, question: committed.question, created: true }
+  }
+  const question: KeptQuestion = { ...draft, ...(x.repeatEligible !== undefined && { repeatEligible: false }) }
+  const events = appendEvent(cur, { what: "asks", who: x.who, ...(x.task !== undefined && { n: x.task }), why: x.parts[0]?.text }, now)
   const saved = save("quest", { ...cur, questions: [...(cur.questions ?? []), question], events })
   ensureQuestionMessage(saved, question, now)
   return { quest: saved, question, created: true }
@@ -475,8 +466,9 @@ export function allowedAnswer(
 }
 
 /**
- * Stores an answer to an open question and triggers delivery when the quest is not paused.
- * Refuses late/double answers, secrets, non-owner answers, and free words where only fixed choices count.
+ * Stores an authenticated owner answer to an open question (or overrides/corrects an automatic repeat)
+ * and triggers delivery when the quest is not paused.
+ * Rejects bare owner attribution, direct God calls, late/double answers, secrets, and disallowed choices.
  */
 export function answerQuestion(
   questId: string,
@@ -484,6 +476,7 @@ export function answerQuestion(
   text: string,
   by: "owner" | "god",
   _why?: string,
+  noteId?: string,
 ): { ok: boolean; why?: string } {
   if (by !== "owner") return { ok: false, why: "Only the owner can answer this question." }
   const q = get("quest", questId)
@@ -500,7 +493,6 @@ export function answerQuestion(
     }
     return { ok: false, why: q.state === "delivered" ? "This quest is already delivered." : "This quest was stopped." }
   }
-  if (question.state === "answered") return { ok: false, why: "This question was already answered." }
   if (question.state === "closed") {
     return { ok: false, why: question.why ? `This question is already closed (${question.why}).` : "This question is already closed." }
   }
@@ -508,21 +500,24 @@ export function answerQuestion(
   const allowed = allowedAnswer(question, text)
   if (!allowed.ok) return { ok: false, why: allowed.why }
 
-  const now = Date.now()
-  const updated: KeptQuestion = {
-    ...question,
-    state: "answered",
-    answer: allowed.text,
-    by,
-    ended: now,
+  const mode = question.state === "answered"
+    ? classifyRepeatOwnerReply(question, allowed.text, noteId ?? "")
+    : "ordinary"
+  if (question.state === "answered" && (mode === "ordinary" || mode === "duplicate")) {
+    return { ok: false, why: mode === "duplicate" ? "This correction was already recorded." : "This question was already answered." }
   }
+
+  const actionId = allowed.text !== text.trim()
+    ? commitCanonicalOwnerAnswer(questId, questionId, text, allowed.text, noteId)
+    : ownerActionFor(questId, questionId, allowed.text, noteId)
+  if (!actionId) {
+    return { ok: false, why: "Only an authenticated owner action can answer this question." }
+  }
+
+  const now = Date.now()
+  const updated = buildAnsweredUpdate(question, mode, allowed.text, actionId, noteId, now)
   const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
-  const events = appendEvent(q, {
-    what: "answered",
-    who: question.who,
-    ...(question.task !== undefined && { n: question.task }),
-    why: allowed.text,
-  }, now)
+  const events = appendEvent(q, { what: "answered", who: question.who, ...(question.task !== undefined && { n: question.task }), why: allowed.text }, now)
   save("quest", { ...q, questions: nextQuestions, events })
 
   if (q.state !== "paused") onAnswerHook?.(q.id, question.id)

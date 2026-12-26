@@ -1,5 +1,6 @@
 /** Orders of the page: memory. */
 import type { Orders } from "../orders.ts"
+import { bindOwnerMemory, revokeOwnerMemory } from "../owner-action.ts"
 import { hide } from "../secret.ts"
 import { save, newId } from "../store.ts"
 import { no, text, id, workspace } from "../asked.ts"
@@ -11,12 +12,15 @@ export const orders = {
     if (!note) no("That needs to be one line of text.")
     const memory = [...(p.memory ?? [])]
     if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
-    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now(), said: true })
+    const entryId = newId()
+    memory.push({ id: entryId, text: note, from: "the owner", at: Date.now(), said: true })
     save("project", { ...p, memory: memory.slice(-60) })
+    bindOwnerMemory(p.id, entryId, note)
   },
   "memory.forget"(x) {
     const p = workspace(x.project)
     const memory = id(x.memory)
+    revokeOwnerMemory(p.id, memory)
     const next = (p.memory ?? []).filter(m => m.id !== memory)
     if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
   },

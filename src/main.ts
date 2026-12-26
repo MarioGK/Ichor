@@ -7,6 +7,7 @@ import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { answerQuestion } from "./ask.ts"
+import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -239,6 +240,46 @@ async function body(r: Request): Promise<Record<string, unknown>> {
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 const missing = () => wrong(404, "Nothing here.")
 
+function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>): OwnerTarget {
+  if (order === "answer") {
+    const q = typeof rest.quest === "string" ? get("quest", rest.quest) : undefined
+    return {
+      ...(q && { project: q.project, quest: q.id }),
+      ...(typeof rest.question === "string" && { question: rest.question }),
+      ...(typeof rest.text === "string" && { text: rest.text }),
+    }
+  }
+  if (order === "say") {
+    const re = rest.re && typeof rest.re === "object" && !Array.isArray(rest.re)
+      ? (rest.re as { message?: unknown })
+      : undefined
+    return {
+      ...(typeof rest.project === "string" && { project: rest.project }),
+      ...(typeof rest.text === "string" && { text: rest.text }),
+      ...(typeof re?.message === "string" && { replyTo: re.message }),
+    }
+  }
+  if (order === "memory.add") {
+    return {
+      ...(typeof rest.project === "string" && { project: rest.project }),
+      ...(typeof rest.text === "string" && { text: rest.text }),
+    }
+  }
+  if (order === "memory.forget") {
+    return {
+      ...(typeof rest.project === "string" && { project: rest.project }),
+      ...(typeof rest.memory === "string" && { memoryId: rest.memory }),
+    }
+  }
+  if (order === "home.save") {
+    const paths = Array.isArray(rest.ops)
+      ? rest.ops.map(o => o && typeof o === "object" && typeof (o as { path?: unknown }).path === "string" ? (o as { path: string }).path : "").filter(Boolean)
+      : []
+    return { paths }
+  }
+  return { ...(typeof rest.version === "string" && { version: rest.version }) }
+}
+
 async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response> {
   if (!bearer(r)) return wrong(401, "Send the key of this Ichor as bearer.")
   if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
@@ -270,14 +311,26 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
       const cites = await shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
       if (!words && !cites?.length) no("Say something.")
-      return Response.json(wish(to, { id: mid, text: words, re, cites }))
+      return Response.json(runWithOwnerApi(
+        r,
+        "say",
+        { project: to.id, text: words, ...(re?.message && { replyTo: re.message }) },
+        () => wish(to, { id: mid, text: words, by: "owner", re, cites }),
+      ))
     }
     if (what === "quest") {
       const q = find(ref, p)
       if (!q) return missing()
       const x = await body(r)
       if (x.what === "answer") {
-        const res = answerQuestion(q.id, id(x.question), text(x.text, 20_000), "owner")
+        const qId = id(x.question)
+        const ansText = text(x.text, 20_000)
+        const res = runWithOwnerApi(
+          r,
+          "answer",
+          { project: q.project, quest: q.id, question: qId, text: ansText },
+          () => answerQuestion(q.id, qId, ansText, "owner"),
+        )
         if (!res.ok) no(res.why ?? "That could not be answered.")
         return Response.json(withTasks(get("quest", q.id)!))
       }
@@ -560,7 +613,11 @@ const server = Bun.serve<Socket>({
         if (!me.owner) allow(me, order as OrderName, rest)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
-        const answer = await orders[order as OrderName](rest, me, ws)
+        const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
+        const runOrder = () => orders[order as OrderName](rest, me, ws)
+        const answer = me.owner && !me.trying && ownerActions.has(order as OwnerActionKind)
+          ? await runWithOwnerSocket(me, order as OwnerActionKind, ownerSocketTarget(order as OwnerActionKind, rest), runOrder)
+          : await runOrder()
         if (answer) {
           const payload = JSON.stringify(answer)
           ws.send(payload, payload.length > 300)
