@@ -866,10 +866,9 @@ try {
         need(stored.cites![0]!.where.includes("task 3"), `s3 task where: ${stored.cites![0]!.where}`)
 
         // 3c. Way back: tapping task cite opens quest page, unfolds done stages, selects task 3, lights up exact words!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Check task 3 details."));
-          msg.querySelectorAll(".cite-card-main")[0].click();
-        })()`)
+        const taskCard = `.gchat-item-msg[data-msg=${JSON.stringify(msgId)}] .cite-card-main`
+        await page.waitFor(`document.querySelector(${JSON.stringify(taskCard)})`, "s3 task cite ready")
+        await clickVisible(page, taskCard, "s3 open task brief")
         await page.waitFor(`Boolean(document.querySelector('[data-task-detail="q-task-3"]')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s3 task 3 opened and lit up")
         const litTask = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
         need(litTask.includes("copper-brief-701"), `s3 lit task mismatch: ${litTask}`)
@@ -881,11 +880,8 @@ try {
         deleteSeedDoc(ichor.homeDir, "task", "q-task-3")
         await ichor.restart()
         await page.reload()
-        await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Check task 3 details."))`, "s3 reloaded after deleting task 3", 20_000)
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Check task 3 details."));
-          msg.querySelectorAll(".cite-card-main")[0].click();
-        })()`)
+        await page.waitFor(`document.querySelector(${JSON.stringify(taskCard)})`, "s3 reloaded after deleting task 3", 20_000)
+        await clickVisible(page, taskCard, "s3 open deleted task brief")
         await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-tasks-1") && document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s3 deleted task showed gone banner on quest page")
         need((await page.eval<string>(`document.querySelector(".cite-gone-banner-text")?.textContent || ""`)).includes("copper-brief-701"), "s3 gone banner kept task passage")
 
