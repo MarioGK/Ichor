@@ -85,20 +85,37 @@ function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): boolean {
 // Stage a concrete owner wish before duplicate review or posting. Until a
 // quest actually exists this is recoverable work, even on an interrupted turn.
 // No chat lines for the ordinary immediate handoff.
-export function stageQuestWish(p: Project, source: Message, title: string, now: number) {
-  const text = cleanGodTodoText(title)
+export function stageQuestWish(p: Project, source: Message, title?: string, now = source.at) {
+  const incoming = title === undefined
+  const text = incoming ? oneLine(source.text).slice(0, MAX_TEXT) : cleanGodTodoText(title)
   const note = get("message", source.id)
   if (!text || !note || note.project !== p.id || note.note !== "open" || note.other || !isOwnerNote(note)) return
   const todos = projectTodos(p.id)
   if (todos.some(t => (t.state === "open" && sameTodo(t.text, text)) ||
-      (t.from === source.id && (sameTodo(t.sourceText ?? t.text, text) || sameTodo(t.text, note.text))))) return
-  if (postedWish(p.id, source.id, text)) return
+      (t.from === source.id && (t.pendingWish || sameTodo(t.sourceText ?? t.text, text) || sameTodo(t.text, note.text))))) return
+  if (!incoming && postedWish(p.id, source.id, text)) return
   if (todos.filter(t => t.state === "open").length >= MAX_OPEN) {
     recordTodoMissed(p.id, text, undefined, "To-do not saved (20 open limit reached)")
     return
   }
   save("todo", { id: newId(), project: p.id, text, from: source.id, state: "open", by: "god",
+    ...(incoming && { pendingWish: true as const }),
     order: highestOpenOrder(p.id) + 1, at: now, changed: now })
+}
+
+// Only discard the temporary copy. An owner edit makes it independent.
+export function pendingWish(t: Todo) {
+  return t.pendingWish && t.state === "open" && t.touched === undefined && !t.when
+}
+
+export function releaseWishes(project: string, sources: Set<string>) {
+  if (!sources.size) return
+  for (const t of projectTodos(project)) {
+    if (pendingWish(t) && t.from && sources.has(t.from)) {
+      closeTodoWakeNotes(t.id, "Wish handled")
+      remove("todo", t.id)
+    }
+  }
 }
 
 // One source can also contain separate requests. A source id by itself
@@ -113,9 +130,20 @@ function postedWish(project: string, from: string, text: string, quests = all("q
 export function handOffQuestWishes(project: string, posted?: readonly Quest[]) {
   const quests = posted ? posted.flatMap(q => localQuest(project, q.id) ?? []) : all("quest").filter(q => q.project === project)
   if (!quests.length) return
-  for (const t of projectTodos(project)) {
+  const todos = projectTodos(project)
+  const sources = new Set(todos.some(pendingWish) ? quests.flatMap(q => q.notes ?? []) : [])
+  // A clarification can post the quest from the owner's reply alone.
+  for (const id of sources) {
+    const m = get("message", id)
+    const question = m?.re?.message && get("message", m.re.message)
+    if (!m || m.project !== project || !isOwnerNote(m) || !question || question.project !== project ||
+        question.from !== "god" || !question.asks) continue
+    const original = /^reply-(.+)-\d+$/.exec(question.id)?.[1]
+    if (original) sources.add(original)
+  }
+  for (const t of todos) {
     if (t.state !== "open" || t.by !== "god" || !t.from || t.touched !== undefined || t.when) continue
-    if (!postedWish(project, t.from, t.text, quests)) continue
+    if (!(t.pendingWish && sources.has(t.from)) && !postedWish(project, t.from, t.text, quests)) continue
     closeTodoWakeNotes(t.id, "Moved to a quest")
     remove("todo", t.id)
   }
@@ -319,6 +347,7 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
       continue
     }
 
+    if (pendingWish(t) && t.from && get("message", t.from)?.note === "open") continue
     const live = delivered(t)
     if (live) {
       const closed = `Quest ${live.n} is live`
@@ -406,6 +435,8 @@ export function buildTodoState(p: Project, tz: string): {
   const map: Record<string, string> = {}
   const lines: string[] = []
   for (const t of open) {
+    // The God already receives the incoming note in full.
+    if (pendingWish(t) && t.from && get("message", t.from)?.note === "open") continue
     const line = formatTodoPromptLine(t, tz)
     map[t.id] = line
     lines.push(line)
@@ -553,6 +584,7 @@ export function applyGodTodos(
     firstNote: Message
     turnStarted: number
     inWakeTurn: boolean
+    asks?: boolean
     wakeTodoId?: string
     newQuests: readonly Quest[]
     doneTodos: NonNullable<TurnDone["todos"]>
@@ -575,6 +607,15 @@ export function applyGodTodos(
   const doneTodos = [...opts.doneTodos]
   let applied = 0
 
+  // Make room for the actual commitments extracted from each incoming note.
+  const replaced = new Set<string>()
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue
+    const source = opts.noteOf(entry.note) ?? opts.firstNote
+    if (source.project !== p.id || source.note !== "open") continue
+    if (!opts.asks || (typeof entry.text === "string" && sameTodo(entry.text, source.text))) replaced.add(source.id)
+  }
+  if (replaced.size) releaseWishes(p.id, replaced)
   const active = new Set(opts.notes.filter(m => m.todo).map(m => m.id))
   reconcile(p, now, lines, undefined, active)
   const owners = ownerNotes(p.id, opts.notes)
@@ -653,6 +694,7 @@ export function applyGodTodos(
         const oldNote = existing.due?.note
         save("todo", {
           ...existing,
+          pendingWish: undefined,
           text: nextText,
           ...(existing.from && nextText !== existing.text && { sourceText: existing.sourceText ?? existing.text }),
           when: nextWhen,

@@ -11,7 +11,7 @@ process.env.ICHOR_DEV = "1"
 try {
   const god = await import("../../src/god.ts")
   const { save, get, all, listen } = await import("../../src/store.ts")
-  const { applyGodTodos, todosDue, setOwnerTodo, clearHeardTodoNews, stageQuestWish } = await import("../../src/todos.ts")
+  const { applyGodTodos, todosDue, setOwnerTodo, clearHeardTodoNews } = await import("../../src/todos.ts")
   const owner = save("user", { id: "owner", name: "Alex", email: "a@test.invalid", role: "owner", at: 1 })
   const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
   const workspace = (id: string) => save("project", { id, name: id, url: "https://example.invalid/test.git",
@@ -25,6 +25,30 @@ try {
   })
   const rows = () => all("todo").filter(t => t.project === p.id)
   const find = (text: string) => rows().find(t => t.text === text)!
+  const wishes = workspace("wishes")
+  const original = note("Build a dashboard", wishes)
+  const incoming = () => all("todo").filter(t => t.project === wishes.id && t.state === "open")
+  deepStrictEqual(incoming().map(t => [t.from, t.text]), [[original.id, original.text]], "visible on arrival")
+  const id = incoming()[0]!.id
+  const run = { server: "local", thread: wishes.id, link: "t3://test/wishes", model: models.god, started: ++now }
+  god.buildTurn(wishes, [original], "", { on: false, skills: [] }, undefined)
+  equal(get("todo", id)?.state, "open")
+  const clarify = { reply: "Which metrics?", asks: true, notes: [{ id: original.id, became: "answer" }] }
+  god.apply(wishes, [original], clarify, run, ++now)
+  god.wish(wishes, { id: original.id, text: original.text, by: owner.id })
+  todosDue(++now)
+  deepStrictEqual(incoming().map(t => t.id), [id], "clarification and replay keep the same entry")
+  const question = all("message").find(m => m.project === wishes.id && m.asks)!
+  const detail = god.wish(wishes, { text: "Show daily sales", by: owner.id, at: ++now,
+    re: { message: question.id, from: "god", text: question.text } })
+  god.apply(wishes, [detail], {
+    reply: "Started.", notes: [{ id: detail.id, became: "quest" }],
+    quests: [{ title: "Sales dashboard", goal: "Show daily sales", notes: [detail.id] }],
+  }, { ...run, started: ++now }, ++now)
+  ok(all("quest").some(q => q.notes?.includes(detail.id)))
+  deepStrictEqual(incoming(), [], "the clarification's quest takes over the original wish")
+  console.log("Owner wish visible on arrival, during processing and clarification, removed on posting.")
+
   const q = save("quest", { id: "ship", n: 1, project: p.id, title: "Ship", state: "stuck", goal: "ship", round: 1, at: now })
   const start = note("Ship and then check logs")
   const entries = [{ text: "Ship", when: "with 1" }, { text: "Check logs", when: "after 1" }]
@@ -113,20 +137,21 @@ try {
 
   // A wish must be visible before the quest exists. Posting transfers only
   // that wish, without a misleading completion line for undelivered work.
-  const wishes = workspace("wishes")
-  const request = note("Add a print button and send instructions later", wishes)
+  const requestId = "print-button-request"
   const events: string[] = []
   let staged = ""
   const stop = listen(c => {
     if ("gone" in c) {
       if (c.kind === "todo" && c.gone === staged) events.push("removed")
-    } else if (c.kind === "todo" && c.doc.from === request.id && c.doc.text === "Add print button") {
+    } else if (c.kind === "todo" && c.doc.from === requestId && !staged) {
       staged = c.doc.id
       events.push(c.doc.state)
-    } else if (c.kind === "quest" && c.doc.notes?.includes(request.id) && !events.includes("posted")) {
+    } else if (c.kind === "quest" && c.doc.notes?.includes(requestId) && !events.includes("posted")) {
       events.push("posted")
     }
   })
+  const request = god.wish(wishes, { id: requestId, text: "Add a print button and send instructions later", by: owner.id, at: ++now })
+  deepStrictEqual(events, ["open"])
   god.apply(wishes, [request], {
     reply: "Started the print button.",
     notes: [{ id: request.id, became: "quest" }],
@@ -140,8 +165,6 @@ try {
   ok(!all("message").some(m => m.todos?.some(l => l.text === "Add print button")))
 
   const held = note("Build a new menu", wishes)
-  stageQuestWish(wishes, held, held.text, ++now)
-  stageQuestWish(wishes, held, held.text, ++now)
   const pending = all("todo").filter(t => t.from === held.id)
   equal(pending.length, 1)
   todosDue(++now)

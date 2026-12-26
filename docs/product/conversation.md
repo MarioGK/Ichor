@@ -38,6 +38,8 @@ Use the owner-only **To-do** tab beside Quests for the God’s own follow-ups. I
 
 ### Proactive follow-ups and owner corrections
 
+When you send a wish, it appears on your private To-do list while the God handles it or waits for clarification. Reply to the question to keep the request connected. Posting a quest removes the temporary entry without marking the work done. A direct answer clears it too. Separate follow-ups and entries you edited stay on the list. See [wish intake](../../src/god/notes.ts) and [handoff checks](../../deploy/tests/todo-progress.ts).
+
 The God consults the list during relevant conversations and quest updates. Without waiting for “remind me”, it captures implicit commitments, one-off reminders and deferred parts of a wish that are not yet a quest; it updates entries when instructions change and settles them only from real progress. Examples:
 
 | What the owner says or does | What happens |

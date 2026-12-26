@@ -1050,6 +1050,8 @@ export type Todo = {
   text: string
   by: "god" | "you"
   from?: string
+  /** Temporary entry while an incoming owner wish awaits classification or clarification. */
+  pendingWish?: true
   /** Original wording for recognizing a replay from the same note after a rename. */
   sourceText?: string
   state: "open" | "done" | "dropped"

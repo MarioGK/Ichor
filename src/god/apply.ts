@@ -10,7 +10,7 @@ import { quickAnswers } from "../quick-answer.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
-import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, sameTodo, todoClock } from "../todos.ts"
+import { applyGodTodos, pendingWish, releaseWishes, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, sameTodo, todoClock } from "../todos.ts"
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
@@ -251,6 +251,7 @@ export function applyStep(
   }
   const notePool = original.filter(m => !consumed.has(m.id))
   if (consumed.size || deletes.length) {
+    releaseWishes(p.id, consumed)
     notes = notes.filter(m => !consumed.has(m.id))
     if (!notePool.length) return { left: [], turn, nextNotes: [], newlySaved: false }
     // Do not let an unbound action fall back to the sole remaining note.
@@ -349,7 +350,7 @@ export function applyStep(
       if (x.id || action) return false
       // An add can otherwise reschedule a private match through text deduplication.
       if (typeof x.text === "string" && all("todo").some(t =>
-        t.project === p.id && t.state === "open" && sameTodo(t.text, x.text))) return false
+        t.project === p.id && t.state === "open" && !(pendingWish(t) && t.from === source.id) && sameTodo(t.text, x.text))) return false
     }
     return true
   }) : []
@@ -414,6 +415,7 @@ export function applyStep(
       firstNote: first,
       turnStarted: turn.started,
       inWakeTurn: todoTurn || habitTurn,
+      asks: a.asks === true,
       wakeTodoId,
       newQuests,
       doneTodos: turn.done.todos ?? [],
@@ -606,6 +608,7 @@ export function applyStep(
       at: Math.max(Date.now(), freshAt(p)),
     })
   }
+  if (!asks && closed.size) releaseWishes(p.id, new Set([...closed].filter(id => !preClosed.has(id))))
   // Scan recovery must see the private question before it sees a closed wake.
   if (unresolved) {
     close(first, "answer", undefined, question)
