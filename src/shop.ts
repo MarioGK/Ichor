@@ -117,14 +117,21 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   } }
 }
 
-/** Reserves a free eligible own workshop, skipping server ids already ruled out by the caller. */
-export function takeOwnShop(p: Project, what: string, skip?: ReadonlySet<string>): Shop | undefined {
+/** Find a free own workshop without holding it during a runtime probe. */
+export function ownShopCandidate(p: Project, skip?: ReadonlySet<string>) {
   const server = shopServers(p).find(s => !s.rented && !skip?.has(s.id) && open(s))
   if (!server) {
     const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !skip?.has(j.server) && !get("server", j.server)?.rented)
     if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
-    return
   }
+  return server
+}
+
+/** After a probe, reserve only the server that passed it. */
+export function takeOwnShop(p: Project, what: string, skip?: ReadonlySet<string>, checked?: string): Shop | undefined {
+  const server = checked === undefined ? ownShopCandidate(p, skip)
+    : shopServers(p).find(s => s.id === checked && !s.rented && !skip?.has(s.id) && open(s))
+  if (!server) return
   asked.get(p.id)?.delete(what)
   const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
   jobs.set(server.id, [...at(server.id), job])

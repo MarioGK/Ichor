@@ -84,7 +84,7 @@ const deadProbe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new R
 const closedPort = deadProbe.port
 deadProbe.stop(true)
 
-function writeFakeT3(path: string, opts: { version: string; mcpPort?: number; failMcp?: boolean; executable?: boolean }) {
+function writeFakeT3(path: string, opts: { version: string; versionExit?: number; mcpPort?: number; failMcp?: boolean; executable?: boolean }) {
   mkdirSync(dirname(path), { recursive: true })
   const mcpBlock = opts.failMcp
     ? `echo "mcp failed" >&2; exit 1`
@@ -92,8 +92,8 @@ function writeFakeT3(path: string, opts: { version: string; mcpPort?: number; fa
   const script = `#!/usr/bin/env bash
 case "$1" in
   --version|-v)
-    printf 't3 v%s\\n' ${JSON.stringify(opts.version)}
-    exit 0
+    [ -z ${JSON.stringify(opts.version)} ] || printf 't3 v%s\\n' ${JSON.stringify(opts.version)}
+    exit ${opts.versionExit ?? 0}
     ;;
   mcp)
     if [ "$2" = "url" ]; then
@@ -285,6 +285,12 @@ printf '%s\\n' "$T3"
       `Case 7b (incompatible version-dir binary with compat PATH) expected exit ${AGENT_RUNTIME_EXIT}, got code=${rIncompat.code} err=${rIncompat.err}`,
     )
 
+    for (const opts of [{ version: "" }, { version: ver, versionExit: 1 }]) {
+      writeFakeT3(join(t3Incompat, "runtime", "versions", ver, "t3"), opts)
+      const r = await runBash(`${agentRuntime}\necho NO\n`, { PATH: `${compatBin}:${basePath}`, HOME: root, T3CODE_HOME: t3Incompat })
+      need(r.code === AGENT_RUNTIME_EXIT && r.err.includes(AGENT_RUNTIME_PREFIX), `Accepted invalid --version result: ${JSON.stringify(opts)}`)
+    }
+
     const t3Broken = join(root, "case7b-broken")
     writeRuntimeJson(t3Broken, { serverVersion: ver, port: liveServer.port }, false)
     writeFakeT3(join(t3Broken, "runtime", "versions", ver, "t3"), { version: ver, mcpPort: liveServer.port, failMcp: true })
@@ -382,8 +388,10 @@ printf '%s\\n' "$T3"
   hostEnvs.set("leaky-fail", { home: join(root, "host-leaky"), path: basePath, customErr: `ssh failed with Authorization: Bearer ${FAKE_BEARER}` })
 
   const probed: string[] = []
+  const reservedDuringProbe: string[] = []
   byAgent.run = async (server, script, env, input): Promise<Ran> => {
     probed.push(server.id)
+    if (shopJobs().some(j => j.server === server.id)) reservedDuringProbe.push(server.id)
     const cfg = hostEnvs.get(server.id)
     if (!cfg) return { ok: false, out: "", err: `Unknown simulated host ${server.id}` }
     if (cfg.customErr) return { ok: false, out: "", err: cfg.customErr }
@@ -449,6 +457,7 @@ printf '%s\\n' "$T3"
     probed.length = 0
     const res = await agentWorkshop(pAny, "agent proof")
     need(!("wait" in res), `Expected workshop, got wait: ${"wait" in res ? res.wait : ""}`)
+    need(!reservedDuringProbe.length, `Reserved before runtime validation: ${reservedDuringProbe.join(", ")}`)
     need(res.server.id === "good-host", `Expected good-host, got ${res.server.id}`)
     need(
       JSON.stringify(probed) === JSON.stringify(["missing-bin", "bad-version-dir", "stale-only", "unreachable", "good-host"]),

@@ -666,7 +666,8 @@ async function executeRun(
     const evidence = probe ? decodeB64(/^@agent (.*)$/m.exec(r.out)?.[1] ?? "") : ""
     const unavailable = probe && code === 0 && providerWait(probe, evidence)
     if (unavailable) return unavailable
-    const failure = probe && !late ? agentFailure(probe, evidence) : undefined
+    const failure = !probe || late ? undefined
+      : code !== 0 ? `Agent proof exited with ${code}, expected 0.` : agentFailure(probe, evidence)
     if (probe) outputText = cutMiddle([outputText, sanitizeOutput({ all: evidence }), failure].filter(Boolean).join("\n"), undefined)
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
     const header = [

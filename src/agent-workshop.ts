@@ -1,7 +1,7 @@
 /** Finds and reserves an eligible own workshop whose T3 Code runtime and matching CLI executable are reachable. */
 import { hide } from "./secret.ts"
 import { run, shopFits, takes, type Ran } from "./servers.ts"
-import { shopOpen, takeOwnShop, type Shop } from "./shop.ts"
+import { ownShopCandidate, shopOpen, takeOwnShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server } from "./types.ts"
@@ -312,10 +312,10 @@ _ichor_rt_main() {
     pref_abs=$(_ichor_rt_abs_file "$pref") || { _ichor_rt_fail "T3 Code executable path for version $rt_ver is invalid."; return ${AGENT_RUNTIME_EXIT}; }
     v_rc=0
     v_out=$(_ichor_rt_timeout 5 "$pref_abs" --version </dev/null 2>/dev/null) || v_rc=$?
-    if [ "$v_rc" -eq 124 ] || [ "$v_rc" -eq 126 ] || [ "$v_rc" -eq 127 ] || [ "$v_rc" -gt 128 ]; then
+    if [ "$v_rc" -ne 0 ]; then
       _ichor_rt_fail "T3 Code executable for version $rt_ver failed the read-only runtime check."
       return ${AGENT_RUNTIME_EXIT}
-    elif [ "$v_rc" -eq 0 ] && [ -n "$v_out" ] && ! _ichor_rt_ver_match "$v_out" "$rt_ver"; then
+    elif ! _ichor_rt_ver_match "$v_out" "$rt_ver"; then
       _ichor_rt_fail "T3 Code executable for version $rt_ver is incompatible."
       return ${AGENT_RUNTIME_EXIT}
     elif mcp_out=$(_ichor_rt_timeout 5 env T3CODE_HOME="$t3_home" "$pref_abs" mcp url --json </dev/null 2>/dev/null) && mcp_origin=$(_ichor_rt_parse_mcp "$mcp_out"); then
@@ -465,8 +465,8 @@ function noWorkshopWait(
 
 /**
  * Finds and reserves an eligible own workshop with a reachable T3 Code runtime and matching CLI executable.
- * Reuses a suitable `held` own workshop without releasing the caller's reservation, releases any failed probe
- * reservation before trying another host, and returns a sanitized room wait when no eligible host qualifies.
+ * Reuses a suitable held workshop. Otherwise probe before reserving, then recheck availability
+ * in case another job took the server while the probe was running.
  */
 export async function agentWorkshop(
   p: Project,
@@ -487,19 +487,15 @@ export async function agentWorkshop(
   }
 
   for (;;) {
-    const shop = takeOwnShop(p, what, skip)
-    if (!shop) return noWorkshopWait(p, skip, failed)
-    skip.add(shop.server.id)
-    let keep = false
-    try {
-      const probe = await probeServer(shop.server)
-      if (probe.ok) {
-        keep = true
-        return shop
-      }
-      failed.push({ id: shop.server.id, why: probe.why })
-    } finally {
-      if (!keep) shop.leave()
+    const candidate = ownShopCandidate(p, skip)
+    if (!candidate) return noWorkshopWait(p, skip, failed)
+    const probe = await probeServer(candidate)
+    if (!probe.ok) {
+      skip.add(candidate.id)
+      failed.push({ id: candidate.id, why: probe.why })
+      continue
     }
+    const shop = takeOwnShop(p, what, skip, candidate.id)
+    if (shop) return shop
   }
 }

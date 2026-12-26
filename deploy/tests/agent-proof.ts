@@ -58,8 +58,10 @@ case "$1 \${2:-}" in
     printf '%s %s\\n' "$1" "$2" >> "${trace}"
     if [[ "$1" = thread ]]; then
       case "$(cat "${mode}")" in
-        limit|mixed|limit-missing|limit-cleanup) echo '{"thread":{"status":"failed"},"error":{"message":"HTTP 429 monthly spending limit token=private12345"}}' ;;
-        failed) echo '{"thread":{"status":"failed"},"error":{"message":"unexpected failure"},"messages":[{"text":"HTTP 429 monthly spending limit"}]}' ;;
+        claude|mixed) echo '{"thread":{"status":"failed"},"error":"Claude API rate limit reached. Try again later.","messages":[{"text":"HTTP 429 monthly spending limit token=private12345"}]}' ;;
+        claude-only) echo '{"thread":{"status":"failed"},"error":"Claude API rate limit reached. Try again later."}' ;;
+        limit|limit-missing|limit-cleanup) echo '{"thread":{"status":"failed"},"error":{"message":"HTTP 429 monthly spending limit token=private12345"}}' ;;
+        failed) echo '{"thread":{"status":"failed"},"error":{"message":"unexpected failure"},"messages":[{"text":"Claude API rate limit reached. Try again later. HTTP 429 monthly spending limit"}]}' ;;
         done-no-ask) echo '{"thread":{"status":"completed"}}' ;;
       esac
     fi
@@ -102,7 +104,7 @@ function cli(command) {
 }
 cli("project add")
 console.log("a".repeat(110000))
-if (["limit", "failed", "mixed", "limit-missing", "limit-cleanup", "done-no-ask"].includes(mode)) {
+if (["claude", "claude-only", "limit", "failed", "mixed", "limit-missing", "limit-cleanup", "done-no-ask"].includes(mode)) {
   for (let n = 1; n <= 3; n++) {
     console.log("[Case 4 attempt " + n + "/3] Starting waiting agent...")
     if (mode === "mixed" && n === 3) {
@@ -126,9 +128,11 @@ for (const m of ["antigravity/gemini-helium", "opencode/opencode-go/glm-5.3-fast
 }
 console.log("Cleaning up 4 thread(s) and temporary project...")
 cli("project remove")
+if (mode === "unsettled") console.warn("The thread abc on server is not settled: failed")
 if (mode === "cleanup" || mode === "limit-cleanup") console.warn("Temp project remove note: token=private12345")
 if (mode === "lost") unlinkSync("${binary}")
 console.log("b".repeat(110000))
+if (mode === "nonzero") process.exit(1)
 `)
 
 function git(...args: string[]) {
@@ -167,7 +171,7 @@ const run = "bun deploy/ask-real.ts --cases 4 --providers"
 const ordinary = { run: 'test -z "$T3CODE_HOME$T3" && echo "bun deploy/ask-real.ts --cases 4 --providers"' }
 const attempt = async (name: string) => {
   writeFileSync(mode, name)
-  const result = await prove(project, { commit, on: held.server, wants: name === "ok" ? [ordinary, { run }] : [{ run }] })
+  const result = await prove(project, { commit, on: held.server, wants: name === "ok" ? [ordinary, { run }] : [{ run, exit: name === "nonzero" ? 1 : 0 }] })
   assert.deepEqual(shopJobs().map(j => j.server), ["ordinary"])
   assert(!readdirSync(join(host, "ichor/proofs")).some(f => f.startsWith("home-")))
   return result
@@ -187,11 +191,17 @@ const limited = await attempt("limit")
 assert("wait" in limited && limited.cause === "room", JSON.stringify(limited))
 assert.equal(limited.wait, "Provider HTTP 429: monthly spending limit")
 console.log(limited.cause, limited.wait)
-for (const name of ["failed", "mixed", "limit-missing", "limit-cleanup", "done-no-ask", "missing", "false", "provider", "cleanup"]) {
+for (const name of ["claude", "claude-only"]) {
+  const blocked = await attempt(name)
+  assert("wait" in blocked && blocked.cause === "room", JSON.stringify(blocked))
+  assert.equal(blocked.wait, "Provider rate limited: Claude API")
+  console.log(name, blocked.cause, blocked.wait)
+}
+for (const name of ["nonzero", "unsettled", "failed", "mixed", "limit-missing", "limit-cleanup", "done-no-ask", "missing", "false", "provider", "cleanup"]) {
   const failed = await attempt(name)
   assert("proofs" in failed, JSON.stringify(failed))
   const proof = failed.proofs[0]!
-  assert.equal(proof.now?.code, 0)
+  assert.equal(proof.now?.code, name === "nonzero" ? 1 : 0)
   assert.equal(proof.state, "bad", name)
   assert.doesNotMatch(await output(proof.now!.out!), /private12345/)
   console.log(name, proof.now?.code, proof.state, proof.why)

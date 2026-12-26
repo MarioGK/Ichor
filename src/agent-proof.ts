@@ -54,10 +54,13 @@ cat > "$hd/provider.js" <<'PROVIDER'
 try {
   const raw = require("fs").readFileSync(0, "utf8")
   const d = JSON.parse(raw.slice(raw.indexOf("{")))
-  const error = JSON.stringify(d.error ?? d.thread?.error ?? d.thread?.lastError ?? d.latestRun?.error ?? "")
-  if (["failed", "error", "errored"].includes(d.thread?.status) &&
-      /(?:http|status(?:code)?|api error|code)[" :]*429\\b|\\b429\\b.*(?:limit|too many requests|quota)/i.test(error)) {
-    console.log(/monthly spending limit/i.test(error) ? "Provider HTTP 429: monthly spending limit" : "Provider HTTP 429: rate limited")
+  const error = d.error ?? d.thread?.error ?? d.thread?.lastError ?? d.latestRun?.error ?? ""
+  const detail = JSON.stringify(error)
+  if (!["failed", "error", "errored"].includes(d.thread?.status)) process.exit(0)
+  if (error === "Claude API rate limit reached. Try again later.") {
+    console.log("Provider rate limited: Claude API")
+  } else if (/(?:http|status(?:code)?|api error|code)[" :]*429\\b|\\b429\\b.*(?:limit|too many requests|quota)/i.test(detail)) {
+    console.log(/monthly spending limit/i.test(detail) ? "Provider HTTP 429: monthly spending limit" : "Provider HTTP 429: rate limited")
   }
 } catch {}
 PROVIDER
@@ -70,7 +73,7 @@ reply=$(mktemp "$TMPDIR/reply-XXXXXX") || exit 1
 trap 'rm -f -- "$reply"' EXIT
 "$BASH" --noprofile "$@" | tee "$reply"
 rc=\${PIPESTATUS[0]}
-if grep -aq 429 "$reply"; then
+if grep -aqE '429|Claude API rate limit reached' "$reply"; then
   bun "$TMPDIR/../provider.js" < "$reply" >> "$TMPDIR/../events" 2>/dev/null
 fi
 exit "$rc"
@@ -92,11 +95,11 @@ if grep -aEi '(^|[ :/])t3: (command not found|No such file or directory)|(cannot
 fi
 awk '
   /^\\[.* attempt .*\\] Starting / { reported=0 }
-  /^Provider HTTP 429: / && reported++ { next }
-  /^Temp project remove note:/ || /ENOTEMPTY/ { failed=1 }
+  /^Provider (HTTP 429|rate limited): / && reported++ { next }
+  /^Temp project remove note:|^The thread .* is not settled:|^Not settled:|ENOTEMPTY/ { failed=1 }
   /^(Case [1-4]|Provider probe .*): (NOT )?PROVEN/ || /^Cleaning up / || /^Temp project remove note:/ ||
   /^t3.send succeeded! t3.look/ || /^t3.send threw an error:/ || /^\\[.* attempt .*\\] (Starting |Agent ended |Not proven yet)/ ||
-  /^Provider HTTP 429: / {
+  /^Provider (HTTP 429|rate limited): / {
     if (++n <= 64) print substr($0,1,300)
     else failed=1
   }
@@ -117,7 +120,7 @@ export function providerWait(probe: Probe, evidence: string) {
   for (const line of evidence.split("\n")) {
     const start = /^\[(.+) attempt (\d+)\/\d+\] Starting /.exec(line)
     if (start) { active = start[1] + " attempt " + start[2]; reason = ""; continue }
-    if (/^Provider HTTP 429: (monthly spending limit|rate limited)$/.test(line)) reason = line
+    if (/^Provider (HTTP 429: (monthly spending limit|rate limited)|rate limited: Claude API)$/.test(line)) reason = line
     const ended = /^\[(.+) attempt (\d+)\] Agent ended in state="failed"/.exec(line)
     if (ended && reason && active === ended[1] + " attempt " + ended[2]) {
       const attempts = blocked.get(ended[1]!) ?? new Set<string>()
