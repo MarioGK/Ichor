@@ -131,6 +131,8 @@ export type Project = {
   members?: string[]
   /** Unique member ids granted ownership here. The global owner is implicit. */
   owners?: string[]
+  /** Member feed only. The viewer currently owns this workspace. */
+  projectOwner?: boolean
   /** Revision of members, owners and invitations together. Absent means zero. */
   peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
