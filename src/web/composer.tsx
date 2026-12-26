@@ -1,6 +1,7 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { Button } from "./game/kit.tsx"
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { beginAnswer, endAnswer } from "./answer-session.ts"
 import { sends as sendsNow, useDevice } from "./device.ts"
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
@@ -295,13 +296,20 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping, renderOutbox }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void; renderOutbox?: (onEdit: (m: OutboxItem) => void) => ReactNode }) {
   const b = useSyncExternalStore(subscribe, () => box(chat))
   const cites = useDraftCites(chat)
+  const form = useRef<HTMLFormElement>(null)
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
+  const replyKeyRef = useRef<string | undefined>(undefined)
   const targetRef = useRef(target)
   targetRef.current = target
   const [dragging, setDragging] = useState(false)
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const meId = useLiveStore(s => s.me?.id), { enter } = useDevice()
+  const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message) : undefined)
+  const isQuestionReply = !!(b.re?.message && replyMsg?.from === "god" && replyMsg?.asks)
+  const answerKey = b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
+    ? `reply:${chat}:${b.re.message}`
+    : undefined
   speechOn = speech
 
   useEffect(() => {
@@ -323,6 +331,32 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
 
   const finishing = speech && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
     activeVoice?.state === "ending" || activeVoice?.state === "waits")
+
+  useEffect(() => {
+    const prev = replyKeyRef.current
+    if (prev && answerKey !== prev && !b.re?.message) {
+      replyKeyRef.current = undefined
+      endAnswer(prev)
+      return
+    }
+    if (prev && answerKey && prev !== answerKey) {
+      replyKeyRef.current = undefined
+      endAnswer(prev)
+    }
+    if (!answerKey || !form.current) return
+    if (replyKeyRef.current === answerKey) return
+    if (finishing || b.text.length > 0 || document.activeElement === field.current) {
+      replyKeyRef.current = answerKey
+      beginAnswer(answerKey, form.current)
+    }
+  }, [answerKey, b.re?.message, finishing, b.text, chat])
+
+  useEffect(() => () => {
+    if (replyKeyRef.current) {
+      endAnswer(replyKeyRef.current)
+      replyKeyRef.current = undefined
+    }
+  }, [chat])
 
   // Show a finished recording in the tray at once after Stop, playable from the device before upload begins.
   useEffect(() => {
@@ -388,6 +422,10 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     if (!res.ok) {
       addNotes(chat, [res.note])
       return change(chat, { queued: false })
+    }
+    if (replyKeyRef.current) {
+      endAnswer(replyKeyRef.current)
+      replyKeyRef.current = undefined
     }
     notifySent(chat, text)
     // The previews of the browser end here; a file that comes back shows from the server.
@@ -479,14 +517,21 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     requestAnimationFrame(() => { t.focus(); t.selectionStart = t.selectionEnd = at!.from + name.length + 1 })
   }
 
-  return <form className="say" onMouseDown={e => { if ((e.target as Element).closest("button")) e.preventDefault() }} onSubmit={e => { e.preventDefault(); send() }}>
+  return <form ref={form} className="say" onMouseDown={e => { if ((e.target as Element).closest("button")) e.preventDefault() }} onSubmit={e => { e.preventDefault(); send() }}>
     {dragging && <div className="drop">Drop to attach</div>}
     {found.length > 0 && <ul className="mentions" role="listbox" aria-label="People and Gods">
       {found.map((n, i) => <li key={n} role="option" aria-selected={i === at!.on}><button type="button" tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(n) }}>@{n}</button></li>)}
     </ul>}
     {renderOutbox ? renderOutbox(editQueued) : <Outbox chat={chat} open={open} onEdit={editQueued} />}
     <Tray files={b.files} onDrop={f => drop(chat, f)} onRetry={f => retry(chat, f)} onAttachMarked={file => attachMarked(chat, target(box(chat).text), file)} />
-    {b.re && <ComposerReplyBar re={b.re} onCancel={() => { change(chat, { re: undefined }); field.current?.focus() }} />}
+    {b.re && <ComposerReplyBar re={b.re} onCancel={() => {
+      if (replyKeyRef.current) {
+        endAnswer(replyKeyRef.current)
+        replyKeyRef.current = undefined
+      }
+      change(chat, { re: undefined })
+      field.current?.focus()
+    }} />}
     <ComposerCites
       chat={chat}
       projectId={chat}
@@ -526,6 +571,12 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
         <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" size={20} /></button>
         <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
         <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
+          onFocus={() => {
+            if (answerKey && form.current) {
+              replyKeyRef.current = answerKey
+              beginAnswer(answerKey, form.current)
+            }
+          }}
           onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
           onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
           onKeyDown={e => {

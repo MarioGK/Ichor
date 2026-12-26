@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { activeAnswer, subscribeAnswer } from "../../answer-session.ts"
 import { Button, Glyph } from "../kit.tsx"
 
 export const savedScroll = new Map<string, { top: number; stuck: boolean }>()
@@ -84,8 +85,26 @@ export function Scroll({
   const lastProgrammaticTop = useRef(0)
   const placingUnreadRef = useRef(placingUnread)
   placingUnreadRef.current = placingUnread
+  const answerDeferredRef = useRef(false)
+  const chatId = chatKey.startsWith("w:") ? chatKey.slice(2) : chatKey
+  const isAnswerGuarded = useCallback(() => {
+    const session = activeAnswer()
+    if (!session) return false
+    return Boolean(box.current?.contains(session.root) || session.key.startsWith(`reply:${chatId}:`))
+  }, [box, chatId])
   const [fresh, setFresh] = useState(false)
   const [away, setAway] = useState(false)
+
+  useEffect(() => subscribeAnswer(() => {
+    if (!answerDeferredRef.current || isAnswerGuarded()) return
+    answerDeferredRef.current = false
+    const b = box.current
+    if (pendingFocus.current) pendingFocus.current = undefined
+    if (b) {
+      height.current = b.scrollHeight
+      savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
+    }
+  }), [box, chatKey, isAnswerGuarded])
 
   const runProgrammaticScroll = useCallback((fn: () => void) => {
     programmaticRef.current++
@@ -147,6 +166,16 @@ export function Scroll({
 
   useLayoutEffect(() => {
     const b = box.current!
+    if (isAnswerGuarded()) {
+      answerDeferredRef.current = true
+      const changedLast = last !== seen.current.last
+      const grew = count > seen.current.count
+      if (changedLast || (grew && seen.current.first === first)) setFresh(true)
+      seen.current = { first, last, count }
+      height.current = b.scrollHeight
+      savedScroll.set(chatKey, { top: b.scrollTop, stuck: false })
+      return
+    }
     if (previousDivider.current !== divider) {
       previousDivider.current = divider
       needsRestore.current = false
@@ -184,7 +213,7 @@ export function Scroll({
         onReached?.(targetId)
         requestAnimationFrame(() => {
           const b2 = box.current
-          if (!b2 || previousDivider.current !== divider || !inner.current?.contains(el) || stuck.current) return
+          if (!b2 || isAnswerGuarded() || previousDivider.current !== divider || !inner.current?.contains(el) || stuck.current) return
           runProgrammaticScroll(() => { el.scrollIntoView({ block: "center" }) })
           anchor.current = { el, offset: relTop(b2, el) - b2.scrollTop }
           const far2 = b2.scrollHeight - b2.scrollTop - b2.clientHeight >= 80
@@ -232,7 +261,7 @@ export function Scroll({
           const seqNow = placeUnreadSeq
           requestAnimationFrame(() => {
             const b2 = box.current
-            if (!b2 || !inner.current?.contains(lineEl) || userScrolledSincePlace.current || stuck.current || pendingFocus.current || handledPlaceSeq.current !== seqNow) return
+            if (!b2 || isAnswerGuarded() || !inner.current?.contains(lineEl) || userScrolledSincePlace.current || stuck.current || pendingFocus.current || handledPlaceSeq.current !== seqNow) return
             const lineTop2 = relTop(b2, lineEl)
             const fits2 = b2.scrollHeight - lineTop2 <= b2.clientHeight - 16
             if (fits2) {
@@ -286,13 +315,17 @@ export function Scroll({
     height.current = b.scrollHeight
     recordAnchor()
     savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
-  }, [count, first, last, chatKey, divider, scrollToEnd, focus, focusSeq, placeUnreadSeq, hasNewLine, runProgrammaticScroll])
+  }, [count, first, last, chatKey, divider, scrollToEnd, focus, focusSeq, placeUnreadSeq, hasNewLine, runProgrammaticScroll, isAnswerGuarded])
 
   // Pictures that load and cards that grow must not push the end out of sight.
   useEffect(() => {
     const watch = new ResizeObserver(() => {
       const b = box.current
       if (!b || placingUnreadRef.current) return
+      if (isAnswerGuarded()) {
+        height.current = b.scrollHeight
+        return
+      }
       if (stuck.current && !pendingFocus.current) scrollToEnd()
       else if (anchor.current && inner.current?.contains(anchor.current.el)) {
         const targetEl = anchor.current.el
@@ -304,7 +337,7 @@ export function Scroll({
     watch.observe(inner.current!)
     watch.observe(box.current!)
     return () => watch.disconnect()
-  }, [scrollToEnd, runProgrammaticScroll])
+  }, [scrollToEnd, runProgrammaticScroll, isAnswerGuarded])
 
   const showEndButton = fresh || away
   const showUnreadCount = unreadCount > 0 && showEndButton
