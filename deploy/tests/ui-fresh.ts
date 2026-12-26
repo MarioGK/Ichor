@@ -6,7 +6,7 @@
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
  * 5. Search on phone does not crush hit titles next to metadata, and supports toggling between this workspace and All workspaces
  * 6. "+ Add a workspace" opens the Add workspace dialog with its field focused and the hash unchanged
- * 7. Escape inside Servers "Add a server" does not kick out to another page; desktop Settings hides phone-only back button
+ * 7. Escape inside Servers "Add a server" does not kick out to another page; desktop Settings has a Back button
  * 8. A field says "Saved" only when Ichor gives the value back: not for a refused or an empty one
  * 9. A Leader's name and field look different, folds keep their triangle on touch, a long workspace name in search keeps its start
  */
@@ -445,7 +445,7 @@ try {
     await evalPage(`[...document.querySelectorAll(".sr-head button")].find(b => b.textContent?.trim() === "Close").click()`)
   }
 
-  // --- Test E: "+ Add a workspace" opens the dialog with field focused and hash unchanged; desktop Settings hides back button ---
+  // --- Test E: "+ Add a workspace" opens the dialog with field focused and hash unchanged; desktop Settings can return to the menu ---
   {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#w/lantern"`)
@@ -454,14 +454,13 @@ try {
     await waitFor(`Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.activeElement === document.querySelector(".gk-sheet[role=dialog] input[role=combobox]") && location.pathname === "/lantern"`, "Add workspace sheet open and focused with unchanged hash")
     await pressEscape()
     await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.pathname === "/lantern"`, "Add workspace sheet closed on Escape")
-    // Desktop Settings should NOT show a phone-only "< Back to the menu" button
     await evalPage(`location.hash = "#settings"`)
     await waitFor(`document.querySelector(".st-main")`, "desktop device settings")
     const deskBackVisible = await evalPage<boolean>(`(() => {
-      const b = document.querySelector("main .bar-top .back");
+      const b = document.querySelector("main .bar-top .st-back");
       return Boolean(b && getComputedStyle(b).display !== "none");
     })()`)
-    need(!deskBackVisible, "Desktop Device Settings should hide the phone-only Back-to-menu button (matching Servers & Folder)")
+    need(deskBackVisible, "Desktop Settings shows a Back button")
   }
 
   // --- Test F: Escape inside Servers "Add a server" does not kick out ---
