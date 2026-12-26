@@ -76,15 +76,17 @@ export function formatNotes(p: Project, notes: Note[], wakeDir?: string): string
   return notes.map(m => formatNote(p, m, wakeDir))
 }
 
-function questEntries(p: Project, member: boolean) {
+function questEntries(p: Project, scope: ReturnType<typeof todoScope>) {
+  const publicOnly = scope !== "private"
+  const showCampaigns = scope !== "none"
   const mine = all("quest").filter(q => q.project === p.id).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   const open = mine.filter(q => !ended(q))
   const hasOpen = open.length > 0
-  const byN = new Map(mine.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
+  const byN = new Map(mine.map(q => [q.n, publicOnly ? safeQuestTitle(q) : q.title]))
   const campaignTotals = new Map<string, number>()
-  if (!member) {
+  if (showCampaigns) {
     for (const q of mine) {
       if (q.campaign?.id) campaignTotals.set(q.campaign.id, (campaignTotals.get(q.campaign.id) ?? 0) + 1)
     }
@@ -93,7 +95,7 @@ function questEntries(p: Project, member: boolean) {
   const list = [...open.slice(0, 40), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const tasks = tasksByQuest.get(q.id) ?? []
-      const status = statusLine(say(member ? publicQuest(q) : q, tasks, {
+      const status = statusLine(say(publicOnly ? publicQuest(q) : q, tasks, {
         ask: p.push === "ask",
         live: !!p.live,
         archived: !!p.archived,
@@ -105,7 +107,7 @@ function questEntries(p: Project, member: boolean) {
         ? proofLine(q, tasks)
         : ""
       const suggests = q.report?.suggests.map((s, i) => `${i + 1}. ${s.title.slice(0, 60)}${s.quest ? ` (quest ${s.quest})` : ""}`).join("; ")
-      const camp = !member && q.campaign?.id
+      const camp = showCampaigns && q.campaign?.id
         ? ` [${q.campaign.name} ${q.campaign.order} of ${Math.max(q.campaign.order, campaignTotals.get(q.campaign.id) ?? 1)}]`
         : ""
       return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
@@ -230,7 +232,7 @@ export function buildTurn(
   // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
   const scope = todoScope(p, notes)
-  const qInfo = safe(questEntries(p, scope !== "private"))
+  const qInfo = safe(questEntries(p, scope))
   const questMap: Record<string, string> = {}
   for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
 
