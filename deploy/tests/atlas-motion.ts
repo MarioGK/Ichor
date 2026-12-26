@@ -23,6 +23,8 @@ const atlas = await startIchor({
 })
 const weather = 'document.querySelector(".atlas-weather")'
 const playing = `${weather}.getAnimations({ subtree: true }).some(animation => animation.playState === "running")`
+const particles = 'document.querySelector(".atlas-particles")'
+const embersPlaying = `(${particles}?.getAnimations({ subtree: true }).some(animation => animation.playState === "running") ?? false)`
 const look = (page: Page, reduce: boolean) => page.cdp("Emulation.setEmulatedMedia", {
   features: [
     { name: "prefers-color-scheme", value: "dark" },
@@ -58,6 +60,10 @@ try {
     await page.waitFor('document.querySelectorAll("button.atlas-city[data-place]").length === 7', { label: "7 city pins" })
     await page.eval("document.fonts.ready.then(() => true)")
 
+    need(await page.eval(`(() => {
+      const counts = document.querySelector(".atlas-head small")
+      return counts?.textContent.includes("live today") && counts.scrollWidth <= counts.clientWidth && counts.scrollHeight <= counts.clientHeight
+    })()`), "The phone clips the map's progress counts.")
     need(await page.eval(`${weather}?.getAttribute("aria-hidden") === "true"`), "Map scenery is missing or exposed to assistive technology.")
     await page.waitFor(sceneryAligned, { label: "the animated layer matches the painted map crop" })
     need(await page.eval(`(async () => {
@@ -74,6 +80,15 @@ try {
       return [style.transform, style.opacity]
     })`
     await page.waitFor(playing, { label: "map scenery moving" })
+    await page.waitFor(embersPlaying, { label: "embers rise above active landmarks" })
+    need(await page.eval(`(() => {
+      const layer = ${particles}
+      const anchors = [...layer.querySelectorAll(".atlas-particle-anchor")]
+      return anchors.length > 0 && anchors.length <= 8
+        && layer.getAttribute("aria-hidden") === "true"
+        && getComputedStyle(layer).pointerEvents === "none"
+        && !layer.querySelector(".atlas-delivery-sparks")
+    })()`), "There must be at most eight ember anchors and no delivery burst on initial load.")
     const before = await page.eval(`JSON.stringify(${motion})`)
     const spot = await page.eval<{ x: number; y: number; width: number; height: number; label: string }>(pin)
     await page.waitFor(`JSON.stringify(${motion}) !== ${JSON.stringify(before)}`, { label: "mist or lights visibly changed" })
@@ -96,17 +111,17 @@ try {
     })`, { label: "a visible courier moves along the road" })
 
     await setHidden(page, true)
-    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing})`, { label: "motion paused on tab hide" })
+    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing}) && !${embersPlaying}`, { label: "motion paused on tab hide" })
     await setHidden(page, false)
     await page.waitFor(playing, { label: "motion resumed on tab show" })
 
     await look(page, true)
-    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing})`, { label: "no motion with reduced motion" })
+    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing}) && !${embersPlaying}`, { label: "no motion with reduced motion" })
     await look(page, false)
     await page.waitFor(playing, { label: "motion resumed after reduced motion" })
 
     await setStrength(page, "none")
-    await page.waitFor(`!(${playing})`, { label: "no motion with Effects set to None" })
+    await page.waitFor(`!(${playing}) && !${particles}`, { label: "no motion with Effects set to None" })
     await setStrength(page, "strong")
     await page.waitFor(playing, { label: "motion resumed with Effects set to Strong" })
 
@@ -114,7 +129,7 @@ try {
     await page.waitFor(`document.querySelector(".atlas-city-view h1")?.textContent === ${JSON.stringify(leaders[0]!.field)} && !${weather}`,
       { label: "touch opened the city and removed the animated map" })
   })
-  console.log("Atlas motion at 390 px passed. Scenery moves, city pins stay tappable, and motion stops when hidden, reduced, switched off or inside a city.")
+  console.log("Atlas motion at 390 px passed. Scenery and map embers move, city pins stay tappable, and motion stops when hidden, reduced, switched off or inside a city.")
 } finally {
   await atlas.close()
 }

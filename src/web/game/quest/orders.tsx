@@ -8,6 +8,7 @@ import type { Quest } from "../../../types.ts"
 import { sends } from "../../device.ts"
 import { Dictation, notifySent, useQuestVoice } from "../../dictation.tsx"
 import { feel } from "../../effects/feel.ts"
+import { hasHelpAnswer } from "../help-answer.tsx"
 import { LimitModels } from "../../model-places.tsx"
 import type { QuestAddition } from "../../quest.tsx"
 import { busy, over } from "../../ui.tsx"
@@ -54,7 +55,8 @@ export function QuestOrders({
     }
   }, [composerMode])
 
-  const changeable = q.state === "asking" || q.state === "push?" || q.state === "stuck"
+  const answering = hasHelpAnswer(q)
+  const changeable = q.state === "asking" || q.state === "push?" || (q.state === "stuck" && !answering)
   const addable = busy(q) || q.state === "posted" || q.state === "paused"
   const voice = useQuestVoice(q, composerMode, onComposerMode, shown && canAct && changeable, shown && canAct && addable)
 
@@ -63,7 +65,7 @@ export function QuestOrders({
   const youIds = new Set((youMoves ?? []).map(m => m.id))
   const mainAction = status.act?.what
   const showResume = canAct && can(q, "resume") && q.state === "paused" && mainAction !== "resume"
-  const showAgain = canAct && can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || (q.state === "stopped" && !q.undo))
+  const showAgain = canAct && !answering && can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || (q.state === "stopped" && !q.undo))
   const showChanges = canAct && changeable && !youIds.has("change")
   const showAdds = canAct && addable
   const showPause = canAct && can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")

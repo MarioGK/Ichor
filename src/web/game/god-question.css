@@ -1,0 +1,16 @@
+.god-question, .god-question-reply { display: grid; min-width: 0; gap: var(--space-2); }
+.god-question h3 { font: 700 var(--size-4)/1.25 var(--font-head); margin: 0; }
+.god-question p { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
+.god-question-reply > .gk-btn { justify-self: start; }
+.god-question-reply textarea { min-width: 0; font-size: var(--size-4); }
+.god-question .gk-btn { height: auto; min-height: var(--tap); max-width: 100%; }
+.god-question .gk-btn-label { white-space: normal; overflow-wrap: anywhere; }
+.ginbox-context > summary { min-height: var(--tap); align-content: center; cursor: pointer; color: var(--text-2); }
+.ginbox-choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.god-question-choice { display: flex; flex-direction: column; justify-content: end; gap: var(--space-1); min-width: 0; }
+.god-question-choice small { color: var(--text-2); font-size: var(--size-1); }
+
+@media (max-width: 520px) {
+  .god-question-reply > .gk-btn { justify-self: stretch; }
+  .god-question-choice { flex: 1 1 auto; }
+}

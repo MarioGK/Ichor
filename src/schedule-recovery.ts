@@ -15,16 +15,17 @@ function identity(r: Routine, id: ScheduleId): Launch {
   return { slot: r.slot ?? (manual ? r.at : s?.slot ?? r.at), manual, restartAttempt: r.restartAttempt ?? 0 }
 }
 
-export function interrupt(r: Routine, now: number) {
+export function interrupt(r: Routine, now: number, pausedForDeploy = false) {
   if (r.kind === "fresh") return
   const id = schedules[r.kind]
   const launch = identity(r, id)
-  const exhausted = launch.restartAttempt >= limit
-  const why = "Ichor restarted during this run."
+  const exhausted = !pausedForDeploy && launch.restartAttempt >= limit
+  const why = pausedForDeploy ? "Paused for an Ichor update." : "Ichor restarted during this run."
   const saved = save("routine", {
     ...r, ...launch, why, ended: Math.max(now, r.at),
     state: exhausted ? "failed" : "interrupted",
-    retryAt: exhausted ? undefined : r.retryAt ?? now + 60_000,
+    pausedForDeploy: pausedForDeploy ? true : undefined,
+    retryAt: exhausted ? undefined : r.retryAt ?? now + (pausedForDeploy ? 10_000 : 60_000),
   })
   reportRestart(saved)
 }
@@ -81,7 +82,7 @@ export function recoveries(): Recovery[] {
     if (due === undefined) continue
     const other = waiting.get(group)
     if (!other || due < other.due) {
-      waiting.set(group, { source: r, id, launch: { ...launch, restartAttempt: launch.restartAttempt + 1 }, due })
+      waiting.set(group, { source: r, id, launch: { ...launch, restartAttempt: launch.restartAttempt + (r.pausedForDeploy ? 0 : 1) }, due })
     }
   }
   return [...waiting.values()]

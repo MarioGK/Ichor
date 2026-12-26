@@ -171,7 +171,10 @@ try {
   const qChoices = {
     ...byKey.question_choices,
     at: byKey.question_choices.at + shift,
-    questions: byKey.question_choices.questions!.map(item => ({ ...item, at: item.at + shift })),
+    questions: byKey.question_choices.questions!.map(item => ({
+      ...item, at: item.at + shift,
+      parts: item.parts.map(part => ({ ...part, recommended: part.choices[1] })),
+    })),
   }
   const qMulti = {
     ...byKey.question_multi,
@@ -344,6 +347,20 @@ try {
   await cdp.send("Page.navigate", { url: `${baseUrl}/#w/${project.id}/board/${qChoices.id}` })
   const freeSel = `[data-question="${qChoicesAsk.id}"] textarea.gask-input`
   await waitFor(`document.querySelector(${JSON.stringify(freeSel)})`, "single-part textarea on board")
+  const recommendation = `[data-question="${qChoicesAsk.id}"] .gask-recommended`
+  for (const width of [360, 390, 1440]) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width < 1000 })
+    await waitFor(`innerWidth === ${width} && !!document.querySelector(${JSON.stringify(recommendation)})`, "recommendation at " + width + "px")
+    need(await cdp.eval(`(() => {
+      const badge = document.querySelector(${JSON.stringify(recommendation)})
+      const button = badge.closest("button")
+      const r = button.getBoundingClientRect()
+      return badge.getClientRects().length && r.width >= 44 && r.height >= 44 &&
+        r.left >= 0 && r.right <= innerWidth && !button.disabled
+    })()`), "Recommended answer must be visible and tappable at " + width + "px")
+  }
+  console.log("Recommended choices are visible and tappable at 360, 390 and 1440 px.")
+
   await cdp.eval(`(() => { const el = document.querySelector(${JSON.stringify(freeSel)}); el.focus(); })()`)
   await cdp.send("Input.insertText", { text: "Draft prefix " })
   await waitFor(`sessionStorage.getItem(${JSON.stringify(`ichor:qdraft:${qChoicesAsk.id}`)}) === "Draft prefix "`, "non-secret prefix saved in sessionStorage")

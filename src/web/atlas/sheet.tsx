@@ -3,7 +3,12 @@
  * (Plate, Button, Glyph, Tag, Now, Left, Stats) and forged quest sigils.
  * Every user-facing string uses "Angel" (never "Judge") and `data-place`.
  */
-import { memo, useMemo, useState, type RefObject } from "react"
+import { memo, useMemo, useState, type ReactNode, type RefObject } from "react"
+import { shownQuestions } from "../../status.ts"
+import { HelpAnswer, hasHelpAnswer } from "../game/help-answer.tsx"
+import { GodQuestion } from "../game/god-question.tsx"
+import { QuestionCard } from "../game/question.tsx"
+import { order } from "../live.ts"
 import type { QuestEta, Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { agentsLabel, formatCountLine, type CountGroup } from "../counts.ts"
@@ -25,9 +30,10 @@ import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
 import { clock } from "../ui.tsx"
 import type { City, WorldModel } from "./cities.ts"
+import { PartyProgress } from "./party-progress.tsx"
 import { CityPanel } from "./city-panel.tsx"
 import { angelCopy, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
-import type { NeedEntry } from "./needs.tsx"
+import { NeedRow, type NeedEntry } from "./needs.tsx"
 
 export type WishStatusKind =
   | "sending"
@@ -96,6 +102,7 @@ export type CitadelHere = {
 }
 
 export type SheetData =
+  | ({ kind: "question"; workspace: string } & NonNullable<NeedEntry["messageQuestion"]>)
   | {
       kind: "city"
       city: City
@@ -137,9 +144,12 @@ export type SheetData =
     }
 
 export type AtlasSheetViewProps = {
+  growthPanel?: ReactNode
   data: SheetData | null
   open: boolean
   offline?: boolean
+  owner?: boolean
+  error?: string
   canClose: boolean
   onClose: () => void
   onTell: (questId: string, what: string, text?: string) => boolean
@@ -231,6 +241,7 @@ function wishLine(kind: WishStatusKind, why?: string): string {
 function sheetPlaceAttr(data: SheetData): string {
   switch (data.kind) {
     case "city": return data.city.id
+    case "question": return data.need.key
     case "quest": return data.quest.id
     case "wish": return `wish-${data.messageId}`
     case "citadel": return "citadel"
@@ -428,8 +439,11 @@ export function CityQuestList({
 /** Pure sheet view (props in, no live store) so server tests can render every state directly. */
 export const AtlasSheetView = memo(function AtlasSheetView({
   data,
+  growthPanel,
   open,
   offline,
+  owner,
+  error,
   canClose,
   onClose,
   onTell,
@@ -444,11 +458,16 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   if (!data) return null
 
   const placeId = sheetPlaceAttr(data)
+  const canAnswer = data.kind === "quest" && owner && !data.archived
+    && !["delivered", "stopped", "paused"].includes(data.quest.state)
+  const help = canAnswer && hasHelpAnswer(data.quest)
+  const questions = canAnswer ? shownQuestions(data.quest) : []
+  const answering = help || questions.length > 0
   const isNeeds =
     (data.kind === "city" && !data.archived && data.city.needs > 0)
     || (data.kind === "quest" && !data.archived && data.status.needs)
     || (data.kind === "citadel" && data.stuck.length > 0)
-    || data.kind === "needs"
+    || data.kind === "needs" || data.kind === "question"
 
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
   const questEtaShort = data.kind === "quest" ? data.eta?.short : undefined
@@ -474,6 +493,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     data-kind={data.kind}
     data-place={placeId}
     data-needs={isNeeds || undefined}
+    data-answering={answering || data.kind === "question" || undefined}
     data-first={questFirst || undefined}
     aria-label="Place details"
   >
@@ -550,7 +570,11 @@ export const AtlasSheetView = memo(function AtlasSheetView({
       )}
     </header>
 
-    <div className="atlas-sheet-body">
+    <div key={placeId} className="atlas-sheet-body">
+      {data.kind === "question" && owner && <>
+        <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Question from {data.workspace}</h2>
+        <GodQuestion note={data.note} need={data.need} connected={!offline} workspace={data.workspace} />
+      </>}
       {data.kind === "city" && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
         <CityPanel
@@ -574,17 +598,21 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.quest.title}</h2>
         </div>
 
-        <NowNext status={offline && data.status.act?.what === "push"
+        {help && <HelpAnswer quest={data.quest} />}
+        {questions.map(question => <QuestionCard key={question.id} question={question} quest={data.quest}
+          compact connected={!offline} error={error} onAnswer={(id, text) => order("answer", { quest: data.quest.id, question: id, text })} />)}
+        {!answering && <PartyProgress quest={data.quest} tasks={data.tasks ?? []} glance={data.glance} />}
+        {!answering && <NowNext status={offline && data.status.act?.what === "push"
           ? { ...data.status, you: "Reconnect to review and approve this quest." }
-          : data.status} />
+          : data.status} />}
 
-        {data.eta && (data.eta.known || data.quest.state !== "push?") && <EtaLine eta={data.eta} />}
+        {!answering && data.eta && (data.eta.known || data.quest.state !== "push?") && <EtaLine eta={data.eta} />}
 
-        {data.glance && data.glance.now.length > 0 && (
+        {!answering && data.glance && data.glance.now.length > 0 && (
           <Now items={data.glance.now} label="At work" />
         )}
 
-        {data.glance && data.glance.left.length > 0 && (
+        {!answering && data.glance && data.glance.left.length > 0 && (
           <Left items={data.glance.left} max={4} label="Left" />
         )}
       </>}
@@ -609,6 +637,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           </p>
         </div>
 
+        {growthPanel}
         {/* Stuck quests right at top with gold action */}
         {data.stuck.length > 0 && (
           <ul className="atlas-citadel-stuck">
@@ -623,7 +652,9 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                   <span className="atlas-citadel-stuck-you">{angelCopy(status.you)}</span>
                 </button>
                 <div className="atlas-citadel-stuck-acts">
-                  {!data.archived && status.act && (
+                  {owner && !data.archived && (hasHelpAnswer(quest) || shownQuestions(quest).length > 0) ? (
+                    <Button kind="you" size="sm" className="atlas-need-act" onClick={() => onSelectQuest(quest.id)}>Answer</Button>
+                  ) : !data.archived && status.act && (
                     <Button
                       kind="you"
                       size="sm"
@@ -778,35 +809,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Needs you</h2>
         <ul className="atlas-needs-sheet-list">
           {data.entries.map(entry => (
-            <li key={entry.id} className="atlas-need" data-place={entry.id} data-needs="">
-              <button
-                type="button"
-                className="atlas-need-open"
-                onClick={() => (entry.href && onOpenHref ? onOpenHref(entry.href) : onSelectQuest(entry.id))}
-              >
-                <span className="atlas-need-title">{entry.title}</span>
-                <span className="atlas-need-you">{angelCopy(entry.you)}</span>
-              </button>
-              {entry.act ? (
-                <Button
-                  kind="you"
-                  size="sm"
-                  className="atlas-need-act"
-                  disabled={offline}
-                  onClick={() => onAct(entry.id, entry.act!)}
-                >
-                  {angelCopy(entry.act.label)}
-                </Button>
-              ) : entry.href && onOpenHref ? (
-                <Button
-                  kind="you"
-                  size="sm"
-                  className="atlas-need-act"
-                  onClick={() => onOpenHref(entry.href!)}
-                >
-                  {entry.kind === "question" ? "Answer" : "Open"}
-                </Button>
-              ) : null}
+            <li key={entry.id}>
+              <NeedRow entry={entry} onOpen={onSelectQuest} onAct={onAct} onOpenHref={onOpenHref} />
             </li>
           ))}
         </ul>
@@ -816,7 +820,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     {/* Foot with ALL action buttons sits outside the scrolling body so buttons never slide under the bottom bar */}
     {data.kind === "quest" && (
       <footer className="atlas-sheet-foot">
-        {!data.archived && !offline && (
+        {!answering && !data.archived && !offline && (
           <MainButton
             q={data.quest}
             status={data.status}
@@ -824,7 +828,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
             canAct={true}
           />
         )}
-        {!data.archived && !offline && (
+        {!answering && !data.archived && !offline && (
           <Orders
             q={data.quest}
             tasks={data.tasks}

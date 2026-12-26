@@ -3,6 +3,7 @@
  * city pages, 1440px command panel / phone bottom sheet, clean unseen God reply, shared Composer).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { isOwner } from "../../rights.ts"
 import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
@@ -21,6 +22,9 @@ import { activateCity, questSheet } from "./city-activation.ts"
 import { cityCards } from "./city-model.ts"
 import { CityView } from "./city-view.tsx"
 import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
+import { GrowthPanel, useGrowth } from "./growth.tsx"
+import realmCss from "./realm-style.css" with { type: "text" }
+import { QuestProgress } from "./quest-progress.tsx"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
 import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
 import {
@@ -128,6 +132,7 @@ type Selection =
   | { kind: "wish"; messageId: string; text: string }
   | { kind: "citadel" }
   | { kind: "needs" }
+  | { kind: "question"; key: string }
   | null
 
 function useIsWide(): boolean {
@@ -271,7 +276,7 @@ export function AtlasHead({
 }: {
   project: Project
   runningCount: number
-  progress?: { needs: number; waiting: number; today: number; open: () => void }
+  progress?: { level?: number; specialty?: string; needs: number; waiting: number; today: number; open: () => void }
   pulse?: boolean
   onBack?: () => void
   onSetup?: () => void
@@ -295,15 +300,23 @@ export function AtlasHead({
       <div className="who">
         <div className="atlas-who-line">
           <h1>{project.name}</h1>
+          {progress?.level && <span className="atlas-level">Lv {progress.level}<span>{progress.specialty && " · " + progress.specialty}</span></span>}
           {runningCount > 0 && (
             <Tag tone="run" size="sm" pulse={pulse}>
               {runningCount} running
             </Tag>
           )}
         </div>
-        {progress ? <small>{summary}</small> : cleanRepo && <small>{cleanRepo}</small>}
+        {progress ? <small className="atlas-totals" aria-hidden="true">
+          <span>{summary}</span>
+          <span className="atlas-compact">
+            {progress.needs > 0 && <span><Glyph name="you" size={12} />{progress.needs}</span>}
+            {progress.waiting > 0 && <span><Glyph name="clock" size={12} />{progress.waiting}</span>}
+            <span>{progress.today} live today</span>
+          </span>
+        </small> : cleanRepo && <small>{cleanRepo}</small>}
         {progress && <button type="button" className="atlas-progress" onClick={progress.open}
-          aria-label={`View progress, ${runningCount} running, ${summary}`} />}
+          aria-label={`View progress, ${runningCount} running, ${summary}. Level ${progress.level}, ${progress.specialty || project.name}. Map upgrades`} />}
       </div>
       <nav className="atlas-nav" aria-label="Workspace views">
         <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/chat`}>
@@ -333,6 +346,7 @@ export function AtlasHead({
 export default function Atlas({ project }: { project: Project }) {
   const live = useLiveSlice(s => ({
     me: s.me,
+    wrong: s.wrong,
     project: s.project,
     quest: s.quest,
     message: s.message,
@@ -433,6 +447,7 @@ export default function Atlas({ project }: { project: Project }) {
     }
   }, [inCity, city?.id, live.seen, routed])
 
+  const realm = useGrowth(world, project)
   const nextMemory = useMemo(() => remember(world, memory), [world, memory])
   useEffect(() => {
     const copy = project.places ?? nextMemory
@@ -561,10 +576,12 @@ export default function Atlas({ project }: { project: Project }) {
       if (!inModel && !inMessages && !inOutbox) {
         setSelection(null)
       }
+    } else if (selection.kind === "question") {
+      if (!stripEntries.some(e => e.id === selection.key && e.messageQuestion)) setSelection(null)
     } else if (selection.kind === "needs") {
       if (!stripEntries.length) setSelection(null)
     }
-  }, [selection, setSelection, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
+  }, [selection, setSelection, model.byId, live.message, project.id, sending, stripEntries, findQuestFromWish])
 
   const focusSheetSoon = useCallback(() => {
     requestAnimationFrame(() => {
@@ -613,8 +630,9 @@ export default function Atlas({ project }: { project: Project }) {
   }, [selection, closeSheet])
 
   const selectQuest = useCallback((questId: string, panelRow?: string) => {
-    openSelection({ kind: "quest", questId }, panelRow)
-  }, [openSelection])
+    if (stripEntries.some(e => e.id === questId && e.messageQuestion)) openSelection({ kind: "question", key: questId })
+    else openSelection({ kind: "quest", questId }, panelRow)
+  }, [openSelection, stripEntries])
 
   const selectCitadel = useCallback(() => {
     openSelection({ kind: "citadel" })
@@ -671,10 +689,16 @@ export default function Atlas({ project }: { project: Project }) {
     }
   }
 
+  const buildNeedSheet = (id: string): SheetData | null => {
+    const question = stripEntries.find(e => e.id === id)?.messageQuestion
+    return question && isOwner(live.me) ? { kind: "question", ...question, workspace: project.name } : buildQuestSheet(id)
+  }
   let sheetData: SheetData | null = null
   if (selection) {
     if (selection.kind === "quest") {
       sheetData = buildQuestSheet(selection.questId)
+    } else if (selection.kind === "question") {
+      sheetData = buildNeedSheet(selection.key)
     } else if (selection.kind === "wish") {
       const became = findQuestFromWish(selection.messageId)
       if (became) {
@@ -728,8 +752,8 @@ export default function Atlas({ project }: { project: Project }) {
     sheetData = { kind: "city", city, archived: !!project.archived, leaderNames, overview: citadelOverview }
   } else if (wide && !inCity) {
     // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel.
-    const firstNeedQuest = stripEntries.find(e => !e.kind || e.kind === "quest")
-    sheetData = (firstNeedQuest ? buildQuestSheet(firstNeedQuest.id) : null) ?? buildCitadelSheet()
+    const firstNeed = stripEntries.find(e => !e.href)
+    sheetData = (firstNeed ? buildNeedSheet(firstNeed.id) : null) ?? buildCitadelSheet()
   }
 
   const sheetOpen = sheetData !== null
@@ -751,9 +775,9 @@ export default function Atlas({ project }: { project: Project }) {
         ? "citadel"
       : null
 
-  return <main className="atlas" data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
-    <style>{css}</style>
-    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { needs: needsCount, waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
+  return <main className="atlas" data-realm={realm.style} data-level={realm.level} data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
+    <style>{css}{realmCss}</style>
+    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { level: realm.level, specialty: realm.specialty, needs: needsCount, waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip
       project={project}
@@ -783,6 +807,7 @@ export default function Atlas({ project }: { project: Project }) {
           onClearSelection={clearSelection}
         />}
 
+        {!inCity && !project.archived && <QuestProgress key={project.id} model={model} select={selectQuest} />}
         {unseen && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
           <Glyph name="chat" size={14} />
           <span className="atlas-reply-who">God</span>
@@ -809,7 +834,10 @@ export default function Atlas({ project }: { project: Project }) {
 
       <AtlasSheetView
         data={sheetData}
+        growthPanel={<GrowthPanel world={world} project={project} growth={realm} />}
         offline={live.state !== "open"}
+        owner={isOwner(live.me)}
+        error={live.wrong}
         open={sheetOpen}
         canClose={canClose}
         onClose={closeSheet}

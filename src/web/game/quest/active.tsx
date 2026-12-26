@@ -14,6 +14,7 @@ import type { QuestAddition } from "../../quest.tsx"
 import type { TaskChangeCount } from "../../tasks.tsx"
 import { questPath, WorkspaceLogo } from "../../ui.tsx"
 import { buildWounds, JudgeFight, ProofShots, QuestSigilArt, type FightCiteOpen, type TryTarget } from "../fight.tsx"
+import { HelpAnswer, hasHelpAnswer } from "../help-answer.tsx"
 import { GoLiveCard } from "../golive.tsx"
 import { Button, FirstMark, Glyph, KeysHelp, Plate, pushToast, Tag, TipAnnouncer, ToastStack, You } from "../kit.tsx"
 import { QuestDetails, QuestFindings } from "../quest-summary.tsx"
@@ -185,8 +186,9 @@ export function QuestActiveView({
 }) {
   const hasPulse = glance.now.length > 0 || glance.left.length > 0
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
+  const answeringHelp = canAct && !guest && hasHelpAnswer(q)
   const ordersProps = {
-    q, status, youMoves: isGoLive ? goLiveMoves : glance.you?.moves, tell, canAct,
+    q, status, youMoves: answeringHelp ? undefined : isGoLive ? goLiveMoves : glance.you?.moves, tell, canAct,
     composerMode: isGoLive ? null : composerMode, onComposerMode,
     additions, onSentAddition, draft, onDraft,
   }
@@ -259,6 +261,7 @@ export function QuestActiveView({
                 </div>
               </Plate>
 
+              {answeringHelp && <HelpAnswer quest={q} />}
               {openQuestions.map(item => (
                 <QuestionCard key={item.id} question={item} quest={q} projectName={undefined} questHref={questSelfHref}
                   owner={!guest} connected={connected} archived={!!locked} error={wrong} onAnswer={onAnswer} />
@@ -294,7 +297,7 @@ export function QuestActiveView({
                     </form>
                   ) : undefined}
                 />
-              ) : showGenericYou && glance.you ? (
+              ) : !answeringHelp && showGenericYou && glance.you ? (
                 <You text={angelWords(glance.you.text)} moves={glance.you.moves.map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) }))} onMove={onMove} />
               ) : null}
 

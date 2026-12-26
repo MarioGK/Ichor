@@ -16,6 +16,7 @@ import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Button } from "../game/kit.tsx"
 import { Weather } from "./weather.tsx"
+import { AtlasParticles } from "./particles.tsx"
 import { landmarkLayout } from "./landmarks.ts"
 import { stronghold } from "../game/sigil/stronghold.ts"
 import { useCamera } from "./camera.ts"
@@ -110,7 +111,7 @@ const CityCard = memo(function CityCard({
         data-pin={art.y < 0 || undefined}
         data-selected={selected || undefined}
         data-holds={city.holds.join(" ")}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel + " Level " + city.stage + "."}
         style={{ ...boxStyle(box), borderWidth: `${border}px` }}
         onClick={e => {
           e.stopPropagation()
@@ -252,6 +253,7 @@ export const WorldView = memo(function WorldView({
               )
             })}
           </ul>
+          <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
         </div>
 
         {emptyNote && (

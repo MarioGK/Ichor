@@ -27,10 +27,10 @@ const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\
 const fullBullets = (list: string[] | undefined) => list?.length ? list.map(x => `- ${x}`).join("\n") : undefined
 
 /** One constant sentence put into every quest agent prompt so agents make safe assumptions and ask in JSON only when needed. */
-export const ASK_RULE = `If you can go on with a safe assumption, do so and write the assumption down; only when a wrong guess would be costly or cannot be undone, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked) instead of the usual one, and never use a question tool.`
+export const ASK_RULE = `If you can go on with a safe assumption, do so and write the assumption down; only when a wrong guess would be costly or cannot be undone, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool.`
 
 /** Sent once when an agent uses a question tool so it repeats the question in the readable JSON form. */
-export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. Ask the same again by ending your message with only this json block, with every question and its choices (set "multi":true when more than one choice may be picked):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
+export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. Ask the same again by ending your message with only this json block, with every question and its choices (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
 
 /** Answered agent questions of a quest, included in every agent prompt of that quest. */
 export function answeredQuestions(q: Pick<Quest, "questions">): string | undefined {
@@ -55,6 +55,10 @@ export const QUEST_PROOF_RULE = "Say something is done only with its proof from 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
 export const GOD = `God,no code. Wishes only. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
+
+export const GOD_RULES = `${GOD}
+\`\`\`
+For ordinary reversible choices, put "Recommended: " followed by the exact preferred answer label on its own line in reply. Skip recommendations for approvals, spending, deletion or security.`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
@@ -140,7 +144,7 @@ ${part("Already done (do not repeat these):", done)}
 Answer once more, with a whole new "reply" for the person (never mention this check). Same \`\`\`json block as before.
 ${part("Notes:", notes.join("\n"))}`
 
-export const god = (x: GodState, chat: string[]) => `${GOD}
+export const god = (x: GodState, chat: string[]) => `${GOD_RULES}
 
 Suggest extras without starting them. Use one quest per wish or a campaign for requested parts.
 Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`

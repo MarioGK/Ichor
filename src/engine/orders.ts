@@ -187,7 +187,10 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = fitAddText(hide(text).trim(), 20_000)
   if (!text) return q
-  if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going") {
+  const askedCase = q.state !== "stuck" && q.help?.case && q.help.state === "asked" && isCaseStillActive(q, q.help.case)
+    ? q.help.case
+    : undefined
+  if (q.state === "delivered" || q.state === "stopped" || (q.state === "pushing" && !askedCase) || q.state === "going") {
     const campaign = q.campaign
       ? { ...q.campaign, order: nextOrder(all("quest").filter(o => o.project === p.id), q.campaign.id) }
       : undefined
@@ -200,9 +203,6 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       ...(campaign && { campaign }),
     })
   }
-  const askedCase = q.state !== "stuck" && q.help?.case && q.help.state === "asked" && isCaseStillActive(q, q.help.case)
-    ? q.help.case
-    : undefined
   const askedQuestion = !!askedCase || (q.state === "stuck" && q.help?.state === "asked" && !!q.help.question)
   const sender = x.by ? get("user", x.by) : undefined
   const isNote = !!x.note || sender?.role === "guest"

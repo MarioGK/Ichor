@@ -116,7 +116,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
 
     const multipart = pickedQuests[1]!
     multipart.questions![0]!.parts = [
-      { text: "Which format?", choices: ["Text", "Markdown"] },
+      { text: "Which format?", choices: ["Text", "Markdown"], recommended: "Markdown" },
       { text: "Which title?", choices: [] },
     ]
     const credential = pickedQuests[3]!
@@ -176,7 +176,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     for (const [i, id] of godQuestionIds.entries()) {
       putDoc.run("message", id, JSON.stringify({
         id, project: project.id, from: "god", asks: true, at: now - (i + 1) * 60_000,
-        text: i === 0 ? "Readers can share reports in two formats. Which export format?" : "Which summary length?",
+        text: i === 0 ? "Readers can share reports in two formats. Which export format?\nRecommended answer: Markdown" : "Which summary length?",
         answers: i === 0 ? ["Plain text", "Markdown"] : ["One sentence", "One paragraph"],
       }))
     }
@@ -344,6 +344,56 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
             saved.push(path)
           }
         }
+      }
+    }
+    async function press(selector: string, touch: boolean) {
+      const { x, y } = await cdp.eval<{ x: number; y: number }>(`(() => {
+        const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length)
+        button.scrollIntoView({ block: "nearest" })
+        const r = button.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      })()`)
+      if (touch) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      } else {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 })
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 })
+      }
+    }
+
+    const atlasQuestions = [
+      { id: multipart.id, panel: `[data-question="${multipart.questions![0]!.id}"]`, mark: ".gask-recommended", label: "Agent" },
+      { id: "ask:" + godQuestionIds[0], panel: ".god-question", mark: ".god-question-choice small", label: "God" },
+    ]
+    for (const width of [360, 390, 1440]) {
+      const touch = width < 900
+      await setView(width, width === 360 ? 800 : width === 390 ? 844 : 900, "dark")
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: touch })
+      for (const { id, panel, mark, label } of atlasQuestions) {
+        await nav(`${baseUrl}/#w/${project.id}`)
+        await waitFor('document.querySelector(".atlas-needs-bar")', "Atlas with pending questions")
+        const action = `.atlas-need[data-place="${id}"] .atlas-need-act`
+        const visible = `[...document.querySelectorAll(${JSON.stringify(action)})].some(el => el.getClientRects().length)`
+        if (!await cdp.eval(visible)) await press(".atlas-needs-more", touch)
+        await waitFor(visible, `${label} question action in Atlas`)
+        await press(action, touch)
+        const active = `.atlas-sheet-body ${panel}`
+        await waitFor(`document.querySelector(${JSON.stringify(active + " " + mark)})?.getClientRects().length`, `${label} recommendation in Atlas`)
+        const fits = await cdp.eval(`(() => {
+          const card = document.querySelector(${JSON.stringify(active)})
+          const r = card.getBoundingClientRect()
+          const marker = card.querySelector(${JSON.stringify(mark)})
+          const button = marker.closest("button") || marker.parentElement.querySelector("button")
+          return r.left >= -1 && r.right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1 &&
+            /Recommended/.test(marker.textContent) && /Markdown/i.test(button.innerText) &&
+            button.getBoundingClientRect().height >= 44 && !button.disabled &&
+            [...card.querySelectorAll("textarea, input")].every(field => parseFloat(getComputedStyle(field).fontSize) >= 16)
+        })()`)
+        need(fits, `${label} recommendation at ${width}px must fit and offer a 44px answer target and 16px reply text`)
+        await press(".atlas-sheet-close", touch)
+        await waitFor(`!document.querySelector(${JSON.stringify(active)})`, `${label} question closed in Atlas`)
+        console.log(`${width}px Atlas opened ${label} question with the recommended answer and reply controls.`)
       }
     }
     await setView(390, 844, "dark")

@@ -1,25 +1,29 @@
 /** A restart loses the in-process promises. Only the real routine and schedule documents survive. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
+import { fakeTs } from "../fake-ts.ts"
 import type { Routine, ScheduleId } from "../../src/types.ts"
 
 const child = process.argv[2] === "--restart"
 const home = child ? process.argv[3]! : mkdtempSync("/tmp/ichor-schedule-restart-")
 process.env.HOME = process.env.ICHOR_HOME = home
 process.env.T3CODE_HOME = home + "/t3"
-delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 const minute = 60_000
 const six = Date.parse("2026-12-26T06:00:00Z")
 let now = six
+const realNow = Date.now
+const ts = child ? undefined : fakeTs()
+if (ts) Object.assign(process.env, ts.env)
 Date.now = () => now
 if (!child) {
   process.on("exit", () => rmSync(home, { recursive: true, force: true }))
-  const seed = Bun.spawnSync([process.execPath, import.meta.path, "--restart", home], { stderr: "inherit" })
-  assert.equal(seed.exitCode, 0)
+  const seed = Bun.spawn([process.execPath, import.meta.path, "--restart", home], { stderr: "inherit", env: { ...process.env } })
+  assert.equal(await seed.exited, 0)
 }
 
-const { all, get, newId, remove, save, show } = await import("../../src/store.ts")
+const { all, get, newId, openStore, remove, save, settled, show } = await import("../../src/store.ts")
+await openStore()
 const { begin, care } = await import("../../src/care.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { ensureDefaults, look, runNow, scheduleHooks, setSchedule } = await import("../../src/schedules.ts")
@@ -38,6 +42,8 @@ if (child) {
   save("routine", { id: "legacy", project: "", kind: "threads", at: now, state: "running",
     threads: [thread], pendingThread: { ...thread, thread: "two" } })
   care()
+  Date.now = realNow
+  await settled()
   process.exit(0)
 }
 
@@ -284,3 +290,6 @@ for (const manual of [false, true]) {
   if (!manual) remove("routine", last("threads").id)
   console.log(manual ? "Run now" : "Automatic cleanup", "replaced the warning and kept both December failures.")
 }
+
+await ts?.close()
+process.exit(0)

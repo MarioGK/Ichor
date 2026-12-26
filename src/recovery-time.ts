@@ -10,7 +10,7 @@ export function recoveryTime(
   project: Project | undefined,
   { slot = r.at, manual, restartAttempt = 0 }: Pick<Routine, "slot" | "manual" | "restartAttempt"> = r,
 ): number | undefined {
-  if (restartAttempt >= recoveryLimit) return
+  if (restartAttempt >= recoveryLimit && !r.pausedForDeploy) return
   if (!manual && (!schedule?.on || schedule.from > slot)) return
   if (r.kind !== "threads" && (!project || project.archived || (!manual && project.care === false))) return
   const due = r.retryAt ?? r.ended ?? r.at

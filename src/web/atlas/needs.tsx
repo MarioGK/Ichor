@@ -1,7 +1,9 @@
 /** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
 import { noticeOf } from "../../notice.ts"
-import { say, type Status, type StatusAction } from "../../status.ts"
+import type { Need } from "../../needs.ts"
+import { hasHelpAnswer } from "../game/help-answer.tsx"
+import { shownQuestions, say, type Status, type StatusAction } from "../../status.ts"
 import type { Message, Project, Quest, Settings, Task, User } from "../../types.ts"
 import { counts, type ScopeCounts } from "../counts.ts"
 import { Button, Glyph } from "../game/kit.tsx"
@@ -18,6 +20,7 @@ export type NeedEntry = {
   status?: Status
   kind?: "quest" | "question" | "unread"
   href?: string
+  messageQuestion?: { need: Need; note: Message }
 }
 
 export type NeedsEntriesExtra = {
@@ -85,21 +88,24 @@ export function needsEntries(
       next: angelCopy(raw.next),
       you: q.state === "push?" ? noticeOf(q).line : angelCopy(raw.you),
     }
-    out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: status.you, act: status.act, status, kind: "quest" })
+    const question = !q.may && !project.archived && (hasHelpAnswer(q) ? q.help!.question : shownQuestions(q, now)[0]?.parts[0]?.text)
+    out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: question || status.you,
+      act: question ? undefined : status.act, status, kind: question ? "question" : "quest" })
   }
-  out.sort((a, b) => b.n - a.n)
 
+  const notes = new Map(extra?.messages?.map(m => [m.id, m]))
   for (const n of scope.otherNeeds) {
+    const note = n.kind === "question" && n.message && !project.archived && notes.get(n.message)
     out.push({
       id: n.key,
       n: 0,
       title: stripGodPrefix(n.title, project.name),
       you: n.body || (n.kind === "question" ? "The God asked a question." : "Not answered yet."),
       kind: n.kind === "question" ? "question" : "unread",
-      href: needHref(n.url),
+      ...(note ? { messageQuestion: { note, need: n } } : { href: needHref(n.url) }),
     })
   }
-  return out
+  return out.sort((a, b) => Number(b.kind === "question") - Number(a.kind === "question") || b.n - a.n)
 }
 
 export type NeedsStripViewProps = {
@@ -112,7 +118,7 @@ export type NeedsStripViewProps = {
   initialExpanded?: boolean
 }
 
-function NeedRow({
+export function NeedRow({
   entry,
   onOpen,
   onAct,
@@ -135,7 +141,9 @@ function NeedRow({
       <span className="atlas-need-title">{entry.title}</span>
       <span className="atlas-need-you">{offline && entry.act?.what === "push" ? "Awaiting approval" : entry.you}</span>
     </button>
-    {entry.act && !offline ? (
+    {entry.kind === "question" && !entry.href ? (
+      <Button kind="you" size="sm" className="atlas-need-act" onClick={() => onOpen(entry.id)}>Answer</Button>
+    ) : entry.act && !offline ? (
       <Button
         kind="you"
         size="sm"

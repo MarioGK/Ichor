@@ -27,6 +27,7 @@ import { questPath } from "../../ui.tsx"
 import type { EtaModel } from "../glance.ts"
 import { GoLiveCard } from "../golive.tsx"
 import { Button, FirstMark, Meter, Tag, useSlowClock, type Move, type Tone } from "../kit.tsx"
+import { HelpAnswer, hasHelpAnswer } from "../help-answer.tsx"
 import { QuestionCard } from "../question.tsx"
 import { BeingArt, beingStateForQuest, QuestArt } from "./art.tsx"
 import {
@@ -320,7 +321,7 @@ export const QuestCardView = memo(function QuestCardView({
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
 
-          {!isPushAsk && (
+          {owner && !locked && hasHelpAnswer(q) ? <HelpAnswer quest={q} /> : !isPushAsk && (
             <div className="gb-status" aria-live="polite" aria-atomic="true">
               <p className="gb-status-now">{status.now}</p>
               <p className="gb-status-next">{status.next}</p>

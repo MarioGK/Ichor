@@ -43,7 +43,7 @@ import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
-import { ensureDefaults, schedules } from "./schedules.ts"
+import { drainSchedules, ensureDefaults, schedules } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
@@ -539,7 +539,7 @@ async function stop() {
   setTimeout(() => process.exit(0), 10_500).unref?.()
   // Stop accepting new connections without forcibly resetting active /relay/ streams or in-flight God/quest steps.
   void server.stop(false).catch(() => {})
-  await Promise.all([drainEngine(5_000), drainRelay(5_000)])
+  await Promise.all([drainEngine(5_000), drainRelay(5_000), drainSchedules(5_000)])
   agents.stop()
   push.stop()
   stopAgents()

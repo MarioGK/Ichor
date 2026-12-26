@@ -1,0 +1,33 @@
+import { useState, useSyncExternalStore } from "react"
+import { prefs, subscribePrefs } from "../effects/prefs.ts"
+import { Icon } from "../icons.tsx"
+import type { AtlasModel, AtlasQuestPlace } from "./model.ts"
+import css from "./quest-progress.css" with { type: "text" }
+
+/** Keep the focus on the same quest as workers report in. A tap opens its map panel. */
+export function QuestProgress({ model, select }: { model: AtlasModel; select: (id: string) => void }) {
+  const [selected, setSelected] = useState("")
+  const { strength } = useSyncExternalStore(subscribePrefs, prefs, prefs)
+  const items = model.list.map(item => model.byId[item.id]).filter((item): item is AtlasQuestPlace =>
+    item?.kind === "quest" && !item.needs && (item.state === "building" || item.state === "judging" || item.state === "waiting" || item.state === "planned"))
+  const index = Math.max(0, items.findIndex(item => item.id === selected))
+  const current = items[index]
+  if (!current) return null
+  const { glance, n, title, id, sub } = current
+  const percent = Math.round(glance.progress * 100)
+  const party = current.state === "waiting" ? 0 : glance.now.filter(w => w.kind !== "ichor").length
+  return <section className="atlas-focus" aria-label="Quest progress" data-strength={strength} data-tone={glance.tone}>
+    <style>{css}</style>
+    <button type="button" className="atlas-focus-open" onClick={() => select(id)}>
+      <Icon name="quests" size={18} />
+      <span className="atlas-focus-title"><b>#{n} {title}</b><small>{sub}</small></span>
+      <span className="atlas-focus-party" aria-label={party + " active party members"}><Icon name="heroes" size={16} />{party}</span>
+      <strong>{percent}%</strong>
+      <span className="atlas-focus-track" aria-hidden="true"><i key={id} style={{transform: 'scaleX(' + glance.progress + ')'}} /></span>
+    </button>
+    {items.length > 1 && <button type="button" className="atlas-focus-next" aria-label={`Next quest, showing ${index + 1} of ${items.length}`}
+      onClick={() => setSelected(items[(index + 1) % items.length]!.id)}>
+      {index + 1}/{items.length}<Icon name="next" size={14} />
+    </button>}
+  </section>
+}

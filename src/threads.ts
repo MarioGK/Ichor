@@ -630,7 +630,10 @@ function liveSnapshot(): StoreThreads {
  * Clears ended Ichor threads across all own servers and active workspaces, cleans safe worktrees of ended quests
  * and old care/God threads, and counts (and optionally settles) quiet owner threads without touching their worktrees.
  */
-export async function clearThreads(r: Routine, opts?: { now?: number }): Promise<Partial<Routine>> {
+export async function clearThreads(r: Routine, opts?: { now?: number; paused?: () => boolean }): Promise<Partial<Routine>> {
+  const checkActive = () => {
+    if (opts?.paused?.()) throw new Error("Paused for an Ichor update.")
+  }
   const now = opts?.now ?? Date.now()
   const ownServers = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   const activeProjects = all("project").filter(p => !p.archived).sort((a, b) => a.id.localeCompare(b.id))
@@ -648,6 +651,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
   let unsure = false
   /** Settles one thread and counts it. Resolves to why it was not cleared, or nothing. */
   const clear = async (item: (typeof settled)[number]): Promise<string | undefined> => {
+    checkActive()
     const res = await settleKept(r.id, item)
     if (res.ok) {
       settled.push(item)
@@ -662,6 +666,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
   const visitedHosts = new Set<string>()
 
   for (const s of ownServers) {
+    checkActive()
     const days = s.quietThreads?.days ?? 7
     if (s.load && !s.load.online) {
       const why = sanitize(s.load.error || "server does not answer")
@@ -699,6 +704,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
 
     // --- Part A: Ichor's own threads & worktrees across non-archived workspaces ---
     for (const p of activeProjects) {
+      checkActive()
       const list = await t3.listThreads(s, p)
       if (!list) {
         failedLines.push(`Could not list threads for ${p.name} on ${s.id}`)
@@ -831,6 +837,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
         }
         if (unknownQuestBranch) continue
 
+        checkActive()
         const wt = await runWorktreeCleanup(s, p.id, { mode: "quest", questN: q.n, unsettled: unsettledQuestBranches })
         if (!wt.ok) {
           failedLines.push(`Could not clean quest ${q.n} folders on ${s.id}: ${wt.err || "worktree cleanup failed"}`)
@@ -886,6 +893,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
     // Remove safe old care and God worktrees on this server (only when no unsettled/active branch was unknown).
     if (!unknownCareGodBranchOnServer) {
       for (const { project: p, keepBranches } of careGodProjects) {
+        checkActive()
         const wt = await runWorktreeCleanup(s, p.id, { mode: "other", keep: [...keepBranches] })
         if (!wt.ok) {
           failedLines.push(`Could not clean care and God folders for ${p.name} on ${s.id}: ${wt.err || "worktree cleanup failed"}`)
@@ -899,6 +907,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
     }
 
     // --- Part B: The owner's threads (strictly read-only SQLite, never touching any worktree, never logging titles) ---
+    checkActive()
     const dbRes = await readT3Projects(s)
     if (dbRes.answered) serverAnswered = true
 
@@ -1001,6 +1010,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number }): Promise
     changes.push(...failedLines)
   }
 
+  checkActive()
   const sched = get("schedule", "threads")
   if (sched) {
     save("schedule", { ...sched, own: ownResults })

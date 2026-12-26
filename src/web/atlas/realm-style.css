@@ -1,0 +1,53 @@
+/* Only the landscape changes with the realm style. The text and status colors
+   stay on the same War Table palette, and the weather layers animate separately. */
+.atlas[data-realm="ember"] .atlas-realm {
+  filter: sepia(.56) saturate(1.22) hue-rotate(-22deg) contrast(1.06) brightness(.91);
+}
+
+.atlas[data-realm="verdant"] .atlas-realm {
+  filter: sepia(.34) saturate(1.2) hue-rotate(47deg) contrast(1.06) brightness(.94);
+}
+
+.atlas[data-realm="frost"] .atlas-realm {
+  filter: sepia(.45) saturate(1.23) hue-rotate(157deg) contrast(1.05) brightness(.96);
+}
+
+/* Lived-in routes gain a solid line as the realm grows. Priority and active
+   roads retain their own styling. */
+.atlas[data-level]:not([data-level="1"]) .atlas-road[data-tone="calm"] {
+  stroke-dasharray: none;
+}
+
+/* Silver marks show city levels even on compact map pins, which have no room
+   for the full building art. They do not add to the pin's layout or hit area. */
+.atlas[data-level] .atlas-city[data-pin]::after {
+  --city-level-pips: none;
+  position: absolute;
+  bottom: -3px;
+  left: 50%;
+  width: 4px;
+  height: 2px;
+  background: var(--silver-bright);
+  box-shadow: var(--city-level-pips);
+  transform: translateX(-50%);
+  pointer-events: none;
+  content: "";
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="2"]::after {
+  --city-level-pips: 6px 0 var(--silver-bright);
+  transform: translateX(-5px);
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="3"]::after {
+  --city-level-pips: -6px 0 var(--silver-bright), 6px 0 var(--silver-bright);
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="4"]::after {
+  --city-level-pips: -6px 0 var(--silver-bright), 6px 0 var(--silver-bright), 12px 0 var(--silver-bright);
+  transform: translateX(-5px);
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="5"]::after {
+  --city-level-pips: -12px 0 var(--silver-bright), -6px 0 var(--silver-bright), 6px 0 var(--silver-bright), 12px 0 var(--silver-bright);
+}

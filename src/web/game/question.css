@@ -183,6 +183,13 @@
   overflow-wrap: anywhere;
 }
 
+.gask-recommended {
+  display: block;
+  font-size: var(--size-1);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .gask-guest-choices {
   margin: 0;
   padding-left: var(--space-5);

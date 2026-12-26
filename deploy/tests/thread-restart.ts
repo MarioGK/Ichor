@@ -7,16 +7,24 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fakeTs } from "../fake-ts.ts"
 import type { Listed } from "../../src/t3.ts"
 
 const phase = process.argv[2]
 const home = phase ? process.argv[3]! : mkdtempSync(join(tmpdir(), "ichor-thread-restart-"))
 
 if (!phase) {
-  process.on("exit", () => rmSync(home, { recursive: true, force: true }))
-  for (const [name, code] of [["--before", 0], ["--clear", 42], ["--after", 0]] as const) {
-    const run = Bun.spawnSync([process.execPath, import.meta.path, name, home], { stdout: "inherit", stderr: "inherit" })
-    assert.equal(run.exitCode, code, `The phase ${name} failed`)
+  const ts = fakeTs()
+  try {
+    for (const [name, code] of [["--before", 0], ["--clear", 42], ["--after", 0]] as const) {
+      const run = Bun.spawn([process.execPath, import.meta.path, name, home], {
+        stdout: "inherit", stderr: "inherit", env: { ...process.env, ...ts.env },
+      })
+      assert.equal(await run.exited, code, `The phase ${name} failed`)
+    }
+  } finally {
+    await ts.close()
+    rmSync(home, { recursive: true, force: true })
   }
   console.log("Cleared threads were counted once through a restart, and Take back restored exactly them.")
   process.exit(0)
@@ -25,13 +33,13 @@ if (!phase) {
 process.env.HOME = home
 process.env.ICHOR_HOME = home
 process.env.T3CODE_HOME = join(home, ".t3")
-delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 
-const { get, save } = await import("../../src/store.ts")
+const { get, save, openStore, settled } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { clearThreads, takeBackThreads } = await import("../../src/threads.ts")
 
+await openStore()
 const now = Date.now()
 const old = new Date(now - 10 * 86_400_000).toISOString()
 const listed = (threadId: string, title: string): Listed => ({
@@ -80,6 +88,7 @@ byAgent.run = async (_, script, env) => {
         console.error(error)
         process.exit(1)
       }
+      await settled()
       process.exit(42)
     }
     return success()
@@ -194,5 +203,18 @@ if (phase === "--before") {
   await assert.rejects(takeBackThreads(routine("doubt")), /does not answer/)
   assert.deepEqual(routine("doubt").pendingThread, own("f"))
   assert.deepEqual(calls, [])
+
+  // When a read finishes after the deploy pause, the old pass must not start mutating work.
+  answers = true
+  let paused = false
+  const originalRun = byAgent.run
+  byAgent.run = async (...args) => {
+    const res = await originalRun!(...args)
+    if (args[1].includes("thread list")) paused = true
+    return res
+  }
+  await assert.rejects(clearThreads(routine("next"), { now, paused: () => paused }), /Paused for an Ichor update/)
+  assert.deepEqual(calls, [])
 }
+await settled()
 process.exit(0)

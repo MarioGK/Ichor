@@ -200,7 +200,7 @@ const noopTell = () => true
 need(madeUp.byKey.question_choices && madeUp.byKey.question_answered, "deploy/made-up.ts must include question_choices and question_answered fixtures")
 need(existsSync(join(REPO, "src/ask.ts")), "Missing agent question module src/ask.ts")
 need(existsSync(join(REPO, "src/web/game/question.tsx")), "Missing question UI component src/web/game/question.tsx")
-const { formatAnswerForAgent } = await import("../../src/ask.ts")
+const { formatAnswerForAgent, parseAsk, parsePendingRequests } = await import("../../src/ask.ts")
 const {
   formatMultiAnswer,
   QuestionCard,
@@ -255,6 +255,34 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
   need(hasText(html, "Or answer in your own words") && html.includes("<textarea"), "choices: missing free-text field")
 }
 
+// The asking agent can recommend a choice by its label or by option metadata.
+{
+  const parsed = parseAsk({ ask: [
+    { question: "Choose a format", choices: ["Text", "Markdown"], recommended: "Markdown" },
+    { question: "Choose fields", choices: ["Date", "Title (Recommended)"], multi: true },
+  ] })
+  need(parsed, "Could not parse a question with a recommended answer")
+  eq(parsed.parts[0]?.recommended, "Markdown", "Retain a part's recommendation")
+  eq(parsed.parts[1]?.choices[1], "Title (Recommended)", "Retain the exact selection value")
+  const card = drawCard(mkQ({ parts: parsed.parts }))
+  eq([...card.matchAll(/class="gask-recommended"/g)].length, 2, "Show one recommendation per part")
+  need(!card.includes('aria-pressed="true"'), "Recommended answers must start unselected")
+
+  const recovery = parsePendingRequests([{ question: "Which view?", options: [
+    { label: "List", recommended: true }, { label: "Grid" },
+  ] }])
+  eq(recovery?.parts[0]?.recommended, "List", "Retain the provider's recommendation")
+  const single = drawCard(mkQ({ parts: recovery!.parts }))
+  need(single.includes('<span class="gask-recommended">Recommended</span>List'), "Show the recommendation on a single-choice card")
+
+  const plain = drawCard(mkQ({ parts: [{ text: "Which view?", choices: ["List", "Grid"] }] }))
+  need(!plain.includes('class="gask-recommended"'), "Do not infer a recommendation from the order")
+
+  const secret = parseAsk({ about: "keys", ask: [
+    { question: "Enter the token", choices: ["Read it from Settings"], recommended: "Read it from Settings" },
+  ] })
+  need(secret?.secret && secret.parts.every(part => part.recommended === undefined), "Credential questions must drop recommendations")
+}
 // 1b. Several parts (with multi-select + numbered answer formatting)
 {
   const multiParts = [
@@ -417,7 +445,7 @@ const mixed = drawCard(mkQ({ parts: [
 need(mixed.includes("<input") && mixed.includes("<textarea"), "Multipart free text missing")
 eq(mixed.split(warning).length - 1, 2, "Each multipart field needs its own warning")
 const css = readFileSync(join(REPO, "src/web/game/question.css"), "utf8")
-need(/\.gask-quest\s*\{[^}]*min-height:\s*44px/.test(css), "The full quest anchor must be at least 44px high")
+need(/\.gask-quest\s*\{[^}]*min-height:\s*(?:44px|var\(--tap\))/.test(css), "The full quest anchor must be at least 44px high")
 
 // 1h. Unread
 {

@@ -1,0 +1,57 @@
+.atlas-focus, .atlas-focus button, .atlas-focus-party {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.atlas-focus {
+  flex: none;
+  background: var(--plate);
+  border-block: 1px solid var(--seam);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.atlas-focus button {
+  min-height: var(--tap);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  color: inherit;
+  background: none;
+  font-size: var(--size-2);
+  text-align: left;
+}
+.atlas-focus-open {
+  flex: 1;
+  position: relative;
+}
+.atlas-focus-title {
+  min-width: 0;
+  flex: 1;
+}
+.atlas-focus-title > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-focus-title small {
+  font-size: var(--size-1);
+  color: var(--text-2);
+}
+.atlas-focus .atlas-focus-next { border-left: 1px solid var(--seam); }
+.atlas-focus-track {
+  position: absolute;
+  inset: auto 0 0;
+  background: var(--raise);
+  height: 3px;
+}
+.atlas-focus-track i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: var(--live);
+}
+.atlas-focus[data-tone="wait"] .atlas-focus-track i { background: var(--wait); }
+@media (prefers-reduced-motion: no-preference) {
+  .atlas-focus:not([data-strength="none"]) .atlas-focus-track i { transition: transform var(--move); }
+}

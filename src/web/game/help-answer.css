@@ -1,0 +1,24 @@
+.help-answer {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  min-width: 0;
+  background: var(--plate);
+  border: 1px solid var(--gold-border);
+  overflow-wrap: anywhere;
+}
+.help-answer h3 { margin: 0; font-size: var(--size-4); }
+.help-answer p { margin: 0; }
+.help-answer details > summary {
+  align-content: center;
+  min-height: var(--tap);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.help-answer form, .help-answer-recommended {
+  display: grid;
+  gap: var(--space-2);
+}
+.help-answer-recommended strong { color: var(--ask); }
+.help-answer textarea { font-size: var(--size-4); }
+.help-answer .gk-btn { justify-self: start; }

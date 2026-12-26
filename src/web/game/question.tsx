@@ -15,6 +15,22 @@ export { SECRET_CHOICES, SECRET_NOTICE }
 const WARNING = "Never type keys or passwords here. Put them in Settings."
 export const TRY_AGAIN = "Try again"
 
+// Older provider requests may mark the recommendation in the option label.
+const RECOMMENDATION_SUFFIX = /\s*(?:\(recommended\)|\[recommended\])$/i
+
+function recommendedChoice(part: QuestionPart) {
+  if (part.recommended && part.choices.includes(part.recommended)) return part.recommended
+  return part.choices.find(choice => RECOMMENDATION_SUFFIX.test(choice))
+}
+
+function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boolean }) {
+  const label = recommended ? choice.replace(RECOMMENDATION_SUFFIX, "") || choice : choice
+  return <>
+    {recommended && <span className="gask-recommended">Recommended</span>}
+    {label}
+  </>
+}
+
 // Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
 const draftStore = new Map<string, string>()
 const picksStore = new Map<string, Record<number, string[]>>()
@@ -295,6 +311,7 @@ export const QuestionCard = memo(function QuestionCard({
       }]
   const multiPart = !isFallbackKind && !isSecret && parts.length > 1
   const singlePart = parts[0]!
+  const recommended = question.kind === "asked" && !isSecret ? recommendedChoice(singlePart) : undefined
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
   const who = whoLabel(question.who, question.task)
   const headingWho = isFallbackKind
@@ -505,6 +522,7 @@ export const QuestionCard = memo(function QuestionCard({
             <ol className="gask-parts">
               {parts.map((part, i) => {
                 const picked = picks[i] ?? []
+                const recommended = recommendedChoice(part)
                 return (
                   <li key={i} className="gask-part">
                     <p className="gask-text">
@@ -527,7 +545,7 @@ export const QuestionCard = memo(function QuestionCard({
                                   disabled={disabled}
                                   onClick={() => togglePick(i, choice, part.multi)}
                                 >
-                                  {choice}
+                                  <ChoiceLabel choice={choice} recommended={choice === recommended} />
                                 </Button>
                               )
                             })}
@@ -577,6 +595,7 @@ export const QuestionCard = memo(function QuestionCard({
                 {singlePart.multi && <p className="gask-hint">Pick one or more</p>}
                 <div className="gask-choices" role="group" aria-label="Answer choices">
                   {singlePart.choices.map((choice, idx) => {
+                    const suggested = choice === recommended
                     if (singlePart.multi) {
                       const selected = (picks[0] ?? []).includes(choice)
                       return (
@@ -588,20 +607,20 @@ export const QuestionCard = memo(function QuestionCard({
                           disabled={disabled}
                           onClick={() => togglePick(0, choice, true)}
                         >
-                          {choice}
+                          <ChoiceLabel choice={choice} recommended={suggested} />
                         </Button>
                       )
                     }
                     return (
                       <Button
                         key={choice}
-                        kind={idx === 0 ? "you" : "quiet"}
+                        kind={suggested || isFallbackKind && idx === 0 ? "you" : "quiet"}
                         className="gask-choice"
                         disabled={disabled}
                         loading={busyTag === `c:${idx}`}
                         onClick={() => sendReply(choice, `c:${idx}`)}
                       >
-                        {choice}
+                        <ChoiceLabel choice={choice} recommended={suggested} />
                       </Button>
                     )
                   })}

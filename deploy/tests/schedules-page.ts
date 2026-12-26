@@ -137,6 +137,9 @@ const REPO = resolve(import.meta.dir, "../..")
     const status = scheduleStatus("threads", schedule, [run, ...routines.slice(0, 2)], [])
     need(!status.failed && status.retryAt === run.retryAt, `Expected retry after attempt ${attempt}`)
   }
+  const paused = { ...routines.at(-1)!, pausedForDeploy: true as const, why: "Paused for an Ichor update." }
+  const afterDeploy = scheduleStatus("threads", schedule, [paused], [])
+  need(!afterDeploy.failed && afterDeploy.retryReason === paused.why, "Deployment pause should show the actual reason while waiting for a retry")
   const queued = recoveryFixture("queued")
   const second = queued.routines.at(-1)!
   const retry = scheduleStatus("threads", queued.schedule, queued.routines, [])
@@ -154,6 +157,7 @@ const REPO = resolve(import.meta.dir, "../..")
   const memory = { ...schedule, id: "memory" as const, last: 3, said: "Failed: Model timed out." }
   const status = scheduleStatus("memory", memory, [failed, attached], [])
   need(!status.failed && status.summary === "Joined two notes.", "Attached completion must clear the old summary")
+  need(status.workspaceFailures.some(f => f.id === "other"), "A successful workspace must not hide the most recent failure in another workspace")
 }
 
 // --- 2. Live server + headless Chromium checks ---
@@ -510,6 +514,15 @@ try {
         why: "Model timed out.",
       },
       {
+        id: "rt-learn-2",
+        project: "northbridge",
+        kind: "improve",
+        state: "done",
+        at: min(220),
+        ended: min(210),
+        changes: ["Reviewed recent work."],
+      },
+      {
         id: "rt-threads-1",
         project: "",
         kind: "threads",
@@ -640,8 +653,8 @@ try {
     need(menuMark.present && (menuMark.mark === "Failed" || menuMark.mark === "Waiting"), `Expected Schedules menu entry with Failed/Waiting mark, got ${JSON.stringify(menuMark)}`)
 
     // Open care suggestion cards at top of page (rule + skill)
-    need(pageText.includes("Your words now") && pageText.includes("Would be removed") && pageText.includes("Keep my words"), "Open rule suggestion card missing expected fields/buttons")
-    need(pageText.includes("mobile-sweep") && pageText.includes("What it is for") && pageText.includes("Quest 12, Angel round 1") && pageText.includes("Add the skill"), "Open skill suggestion card missing expected fields/buttons")
+    need(pageText.includes("Your words now") && pageText.includes("Would be removed") && /keep my words/i.test(pageText), "Open rule suggestion card missing expected fields/buttons")
+    need(pageText.includes("mobile-sweep") && pageText.includes("What it is for") && pageText.includes("Quest 12, Angel round 1") && /add the skill/i.test(pageText), "Open skill suggestion card missing expected fields/buttons")
 
     // Built-in waiting notice shown immediately (unfolded) & skipped notice shown
     need(pageText.includes("Ichor: waits since 03:00, quest 12 is being built"), `Expected immediate wait notice, got:\n${pageText.slice(0, 1200)}`)
@@ -857,6 +870,27 @@ try {
       const li = [...document.querySelectorAll(".sched-page .habit")].find(el => (el.textContent || "").includes("Summarize open PR checks"));
       return Boolean(li && (li.textContent || "").includes("waiting for the God"));
     })()`, "owner routine Run now sent message")
+
+    // Filter failed runs, then reach the creation form from the header.
+    await browser.evalPage(`[...document.querySelectorAll(".sched-filters button")]
+      .find(b => /needs attention/i.test(b.textContent)).click()`)
+    const filtered = await browser.evalPage<string[]>(`[...document.querySelectorAll(".sched-card:not([hidden])")]
+      .map(c => c.dataset.schedule)`)
+    need(filtered.includes("threads"), "Thread cleanup failure should be visible in Needs attention")
+    need(filtered.includes("learn"), "A successful workspace must not hide another workspace's failure from Needs attention")
+    const retry = await browser.evalPage<string>(`(() => {
+      const failure = document.querySelector('[data-schedule="learn"] .sched-workspace-failures');
+      failure.open = true;
+      return failure.innerText + " " + failure.querySelector("button").getAttribute("aria-label");
+    })()`)
+    need(/try again in ichor/i.test(retry) && retry.includes("Model timed out."), "A workspace failure should show its reason and offer a targeted retry")
+    await browser.evalPage(`[...document.querySelectorAll(".sched-head button")]
+      .find(b => /new routine/i.test(b.textContent)).click()`)
+    await browser.waitFor(`document.activeElement?.matches(".sched-add-head")`, "new routine jumps to the form")
+    need(await browser.evalPage(`document.querySelector('.sched-filters [aria-selected="true"]')?.textContent.trim() === "All"`),
+      "New routine must reset filters so its form is visible")
+    await browser.evalPage(`document.querySelector('.sched-back').click()`)
+    await browser.waitFor(`location.pathname === "/menu"`, "desktop Schedules Back returns to the menu")
 
     // 5. Workspace settings shows "Routines and care" linking to #schedules and history (no .habit or .routines)
     await browser.navigate(`${srvA.url}/#w/ichor/setup/routines`)

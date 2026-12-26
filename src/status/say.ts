@@ -252,9 +252,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
       : q0.kind === "approval"
         ? `${whoLabel(q0.who, q0.task)} waits for a permission.`
         : `${whoLabel(q0.who, q0.task)} asks you something.`
-    const youText = openQs.length === 1 && (q0.kind === "unread" || q0.kind === "approval")
-      ? "Answer in the God's conversation or press Try again."
-      : "Answer in the God's conversation or open the quest."
+    const youText = "Answer on the map, in Inbox or on the quest."
     return {
       now: nowText,
       next: "Work continues once you answer.",
@@ -271,7 +269,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
       next: hCase.what === "twice"
         ? (q.may ? "It waits for the owner's answer before going on." : "It waits for your answer before going on.")
         : (q.may ? "Work goes on while it waits for the owner's answer." : "Work goes on while it waits for your answer."),
-      you: "Answer in chat.",
+      you: "Answer on the map, in Inbox or on the quest.",
       needs: true,
       group: "you",
     }

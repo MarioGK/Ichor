@@ -17,13 +17,15 @@
 }
 
 .sched-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ground);
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 54px;
-  max-height: 64px;
   padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-4) var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
@@ -44,8 +46,17 @@
   text-overflow: ellipsis;
 }
 
-.sched-back {
+.sched-page [hidden] {
   display: none;
+}
+
+.sched-filters {
+  align-self: start;
+  padding: 0;
+}
+
+.sched-filters .gk-tab {
+  min-height: var(--tap);
 }
 
 .sched-body {
@@ -226,7 +237,7 @@
 
 .sched-toggle {
   flex: none;
-  min-height: 36px;
+  min-height: var(--tap);
   justify-content: center;
 }
 
@@ -417,6 +428,7 @@
 }
 
 .sched-fold > summary {
+  min-height: var(--tap);
   cursor: pointer;
   font-size: var(--size-3);
   font-weight: 560;
@@ -701,18 +713,15 @@
   font-size: var(--size-3);
   font-weight: 640;
   color: var(--text);
+  margin-block-end: var(--space-2);
+  scroll-margin-block-start: calc(var(--tap) * 2);
 }
 
 /* --- Phone & touch adjustments (360px / 390px) --- */
 
 @media (max-width: 759px), (pointer: coarse) {
-  .sched-back {
-    display: inline-flex;
-  }
-
   .sched-head {
     padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-2) var(--space-1) var(--space-2);
-    min-height: 52px;
   }
 
   .sched-body {
@@ -772,4 +781,11 @@
     font-size: var(--size-1);
     padding: var(--space-1) var(--space-hair);
   }
+}
+
+.sched-run-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }

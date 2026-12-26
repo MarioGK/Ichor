@@ -537,7 +537,7 @@ export type StepFails = { n: number; until: number }
 export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "unknown"
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
-export type QuestionPart = { text: string; choices: string[]; multi?: boolean }
+export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string }
 export type Question = {
   id: string
   n: number
@@ -969,6 +969,7 @@ export type Routine = {
   slot?: number
   manual?: boolean
   restartAttempt?: number
+  pausedForDeploy?: true
   retryAt?: number
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run

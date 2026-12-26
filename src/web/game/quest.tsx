@@ -362,7 +362,7 @@ export function QuestPageView({
         tabsBar={tabsBar} subHeader={subHeader} q={q} qBase={qBase} here={here} scope={scope} project={project} tasks={tasks} hero={hero}
         laterQuest={laterQuest} rounds={rounds} locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled}
         fightCiteOpen={fightCiteOpen} flashed={flashed} clockNow={clockNow} place={place} target={target} goneCite={goneCite}
-        onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} agents={agents} loadAgents={loadAgents}
+        onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} proofRevealSeq={proofRevealSeq} agents={agents} loadAgents={loadAgents}
         changesLoad={changesLoad} changesInitial={changesInitial} markProof={markProof} tell={tell} onRestore={onRestore}
         navigate={navigate} onSelectTaskForQuest={selectTask} onSwitchTab={switchTab} onTry={handleTry} />
     )

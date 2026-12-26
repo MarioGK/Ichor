@@ -13,6 +13,8 @@ import { questPath, WorkspaceLogo } from "../../ui.tsx"
 import { JudgeFight, otherShots, ProofEntry, ProofShots, shouldShowJudgeFight, type FightCiteOpen, type TryTarget } from "../fight.tsx"
 import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
 import { TaskEvidence, taskEvidence } from "../task-evidence.tsx"
+import { QuestDetails } from "../quest-summary.tsx"
+import { ProofOverview } from "./proof-overview.tsx"
 import type { Tone } from "../types.ts"
 import { angelWords, parseChangesTarget, type QuestTab, type TaskWithChecks } from "./helpers.ts"
 
@@ -137,6 +139,7 @@ export function QuestNonQuestTab({
   goneCite,
   onClearGoneCite,
   proofSection,
+  proofRevealSeq,
   agents,
   loadAgents,
   changesLoad,
@@ -177,6 +180,7 @@ export function QuestNonQuestTab({
   goneCite?: CiteTarget
   onClearGoneCite: () => void
   proofSection: ReactNode
+  proofRevealSeq?: number
   agents?: readonly AgentRun[]
   loadAgents?: (questId: string, signal?: AbortSignal) => Promise<AgentRun[]>
   changesLoad?: Partial<ChangesLoader>
@@ -271,144 +275,151 @@ export function QuestNonQuestTab({
 
           {activeTab === "proof" && (
             <div className="qp-proof-tab">
-              <h1 ref={headingRef} tabIndex={-1} className="gq-proof-heading">Proof · {q.title}</h1>
-
-              {!hasAnyProof && (
-                <Plate tone="calm" cut="md" className="qp-proof-empty">
-                  <p className="gq-dim">No proof yet. Checks, Angel rounds and pictures appear here as the quest runs.</p>
-                </Plate>
+              <ProofOverview quest={q} project={project} tasks={tasks} headingRef={headingRef} onQuest={() => onSwitchTab("quest")} />
+              {!hasAnyProof && <p className="gq-dim">Checks and evidence appear here as the quest runs.</p>}
+              {proofSection && (
+                <QuestDetails label="Proof checks and output" open={!!proofRevealSeq} reveal={proofRevealSeq}>
+                  {proofSection}
+                </QuestDetails>
               )}
 
-              {proofSection}
-
               {shouldShowJudgeFight(q) && (
-                <JudgeFight
-                  q={q}
-                  tasks={tasks}
-                  project={project}
-                  laterQuest={laterQuest}
-                  laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
-                  guest={guest}
-                  canAct={canAct}
-                  citeDisabled={citeDisabled}
-                  citeOpen={fightCiteOpen}
-                  flashed={flashed}
-                  now={clockNow}
-                  place={place}
-                  scope={scope}
-                  defaultProofOpen
-                  tell={tell}
-                  onSelectTask={taskId => {
-                    onSelectTaskForQuest(taskId)
-                    onSwitchTab("quest")
-                  }}
-                  onTry={onTry}
-                />
+                <QuestDetails label="Angel review and evidence" open={!!fightCiteOpen || /^(?:evidence|rounds|shots|later)$/.test(target ?? "")} reveal={fightCiteOpen?.seq}>
+                  <JudgeFight
+                    q={q}
+                    tasks={tasks}
+                    project={project}
+                    laterQuest={laterQuest}
+                    laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
+                    guest={guest}
+                    canAct={canAct}
+                    citeDisabled={citeDisabled}
+                    citeOpen={fightCiteOpen}
+                    flashed={flashed}
+                    now={clockNow}
+                    place={place}
+                    scope={scope}
+                    tell={tell}
+                    onSelectTask={taskId => {
+                      onSelectTaskForQuest(taskId)
+                      onSwitchTab("quest")
+                    }}
+                    onTry={onTry}
+                  />
+                </QuestDetails>
               )}
 
               {!shouldShowJudgeFight(q) && !!q.evidence?.length && (
-                <Plate
-                  as="section"
-                  tone="calm"
-                  cut="md"
-                  aria-label="What the Angel saw"
-                  data-target="evidence"
-                  data-flash={flashed === "evidence" || flashed === "result" || undefined}
-                >
-                  <h2>What the Angel saw</h2>
-                  <div
-                    className="jf-proof-list"
-                    {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+                <QuestDetails label="What the Angel saw" open={target === "evidence" || !!fightCiteOpen} reveal={fightCiteOpen?.seq}>
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="What the Angel saw"
+                    data-target="evidence"
+                    data-flash={flashed === "evidence" || flashed === "result" || undefined}
                   >
-                    {q.evidence.map((ev, i) => (
-                      <ProofEntry key={i} text={ev} place={place} />
-                    ))}
-                  </div>
-                </Plate>
+                    <h2>What the Angel saw</h2>
+                    <div
+                      className="jf-proof-list"
+                      {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+                    >
+                      {q.evidence.map((ev, i) => (
+                        <ProofEntry key={i} text={ev} place={place} />
+                      ))}
+                    </div>
+                  </Plate>
+                </QuestDetails>
               )}
 
               {checkedTasks.length > 0 && (
-                <Plate
-                  as="section"
-                  tone="calm"
-                  cut="md"
-                  aria-label="Commands and checks"
-                  data-target="checks"
-                  data-flash={flashed === "checks" || undefined}
-                >
-                  <h2>Commands and checks</h2>
-                  <ol className="qp-proof-checks">
-                    {checkedTasks.map(({ t, entries }) => {
-                      const tc = t.checks
-                      return (
-                        <li key={t.id} className="qp-proof-check">
-                          <div className="qp-proof-check-head">
-                            <b>Part {t.n}: {t.title}</b>
-                            <div className="qp-proof-check-links">
-                              {scope && t.check?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.check.thread)}>Open the check</a>}
-                              {scope && !t.check?.thread && t.run?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.run.thread)}>Open</a>}
+                <QuestDetails label="Task commands and checks" open={target === "checks"} reveal={fightCiteOpen?.seq}>
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="Commands and checks"
+                    data-target="checks"
+                    data-flash={flashed === "checks" || undefined}
+                  >
+                    <h2>Commands and checks</h2>
+                    <ol className="qp-proof-checks">
+                      {checkedTasks.map(({ t, entries }) => {
+                        const tc = t.checks
+                        return (
+                          <li key={t.id} className="qp-proof-check">
+                            <div className="qp-proof-check-head">
+                              <b>Part {t.n}: {t.title}</b>
+                              <div className="qp-proof-check-links">
+                                {scope && t.check?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.check.thread)}>Open the check</a>}
+                                {scope && !t.check?.thread && t.run?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.run.thread)}>Open</a>}
+                              </div>
                             </div>
-                          </div>
-                          <TaskEvidence entries={entries} place={place} />
-                          {!!tc?.length && (
-                            <ul className="qp-proof-cmds">
-                              {tc.map((c, idx) => (
-                                <li key={idx} className="qp-proof-cmd">
-                                  <div className="qp-proof-cmd-what"><Markdown text={c.what} place={place} /></div>
-                                  {c.saw && <div className="qp-proof-cmd-saw"><Markdown text={c.saw} place={place} /></div>}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ol>
-                </Plate>
+                            <TaskEvidence entries={entries} place={place} />
+                            {!!tc?.length && (
+                              <ul className="qp-proof-cmds">
+                                {tc.map((c, idx) => (
+                                  <li key={idx} className="qp-proof-cmd">
+                                    <div className="qp-proof-cmd-what"><Markdown text={c.what} place={place} /></div>
+                                    {c.saw && <div className="qp-proof-cmd-saw"><Markdown text={c.saw} place={place} /></div>}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  </Plate>
+                </QuestDetails>
               )}
 
               {!shouldShowJudgeFight(q) && laterFindings.length > 0 && (
-                <Plate
-                  as="section"
-                  tone="calm"
-                  cut="md"
-                  aria-label="Small things left"
-                  data-target="later"
-                  data-flash={flashed === "later" || undefined}
-                >
-                  <h2>Small things left</h2>
-                  <ul
-                    className="gq-list"
-                    {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+                <QuestDetails label="Optional findings" open={target === "later" || !!fightCiteOpen} reveal={fightCiteOpen?.seq}>
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="Small things left"
+                    data-target="later"
+                    data-flash={flashed === "later" || undefined}
                   >
-                    {laterFindings.map(f => <li key={f.n} data-finding={f.n}><Markdown text={f.text} place={place} /></li>)}
-                  </ul>
-                  {canAct && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined && (
-                    <div className="gq-orders">
-                      <Button kind="quiet" size="sm" onClick={() => tell("later")}>Make a quest of it</Button>
-                    </div>
-                  )}
-                  {q.laterQuest !== undefined && (
-                    <p className="gq-dim">
-                      {laterQuest
-                        ? <>Made into <a href={`#${questPath(laterQuest)}`}>Quest {q.laterQuest}</a>.</>
-                        : <>Made into Quest {q.laterQuest}.</>}
-                    </p>
-                  )}
-                </Plate>
+                    <h2>Small things left</h2>
+                    <ul
+                      className="gq-list"
+                      {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+                    >
+                      {laterFindings.map(f => <li key={f.n} data-finding={f.n}><Markdown text={f.text} place={place} /></li>)}
+                    </ul>
+                    {canAct && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined && (
+                      <div className="gq-orders">
+                        <Button kind="quiet" size="sm" onClick={() => tell("later")}>Make a quest of it</Button>
+                      </div>
+                    )}
+                    {q.laterQuest !== undefined && (
+                      <p className="gq-dim">
+                        {laterQuest
+                          ? <>Made into <a href={`#${questPath(laterQuest)}`}>Quest {q.laterQuest}</a>.</>
+                          : <>Made into Quest {q.laterQuest}.</>}
+                      </p>
+                    )}
+                  </Plate>
+                </QuestDetails>
               )}
 
               {!shouldShowJudgeFight(q) && allShots.length > 0 && (
-                <Plate
-                  as="section"
-                  tone="calm"
-                  cut="md"
-                  aria-label="Pictures"
-                  data-target="shots"
-                  data-flash={flashed === "shots" || undefined}
-                >
-                  <ProofShots shots={allShots} label="Pictures" onMark={markProof} />
-                </Plate>
+                <QuestDetails label="Pictures" open={target === "shots"} reveal={fightCiteOpen?.seq}>
+                  <Plate
+                    as="section"
+                    tone="calm"
+                    cut="md"
+                    aria-label="Pictures"
+                    data-target="shots"
+                    data-flash={flashed === "shots" || undefined}
+                  >
+                    <ProofShots shots={allShots} label="Pictures" onMark={markProof} />
+                  </Plate>
+                </QuestDetails>
               )}
             </div>
           )}

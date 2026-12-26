@@ -1,0 +1,65 @@
+.atlas-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.atlas-particle-anchor, .atlas-particle-anchor span, .atlas-particle-anchor i {
+  position: absolute;
+  pointer-events: none;
+}
+.atlas-particle-anchor i {
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  opacity: 0;
+}
+.atlas-embers {
+  color: var(--blood-bright);
+  left: -9px;
+  top: 7px;
+}
+.atlas-embers i {
+  --drift: -8px;
+  animation: atlasEmber calc(var(--map-journey) / 4) ease-out infinite;
+}
+.atlas-embers i:nth-child(2) {
+  --drift: 9px;
+  left: 11px;
+  animation-delay: calc(var(--map-journey) / -12);
+}
+.atlas-embers i:nth-child(3) {
+  --drift: 6px;
+  left: 19px;
+  animation-delay: calc(var(--map-journey) / -6);
+}
+.atlas-particles[data-strength="calm"] .atlas-embers i:nth-child(n+2) { display: none; }
+.atlas-particles[data-strength="wild"] .atlas-embers i { animation-duration: calc(var(--map-journey) / 6); }
+@keyframes atlasEmber {
+  0% { transform: translateY(1px) rotate(30deg); opacity: 0; }
+  24% { opacity: .75; }
+  100% { transform: translate(var(--drift), -28px) rotate(70deg); opacity: 0; }
+}
+.atlas-delivery-sparks {
+  color: var(--done-ink);
+}
+.atlas-delivery-sparks i {
+  --spark-x: -22px;
+  --spark-y: -24px;
+  width: 4px;
+  height: 4px;
+  animation: atlasDeliverySpark calc(var(--map-journey) / 12) ease-out both;
+}
+.atlas-delivery-sparks i:nth-child(2) { --spark-x: 19px; --spark-y: -28px; }
+.atlas-delivery-sparks i:nth-child(3) { --spark-x: -29px; --spark-y: 5px; }
+.atlas-delivery-sparks i:nth-child(4) { --spark-x: 24px; --spark-y: 15px; }
+@keyframes atlasDeliverySpark {
+  0% { transform: scale(.25) rotate(45deg); opacity: 0; }
+  20% { opacity: .95; }
+  100% { transform: translate(var(--spark-x), var(--spark-y)) scale(.5) rotate(100deg); opacity: 0; }
+}
+.atlas[data-hidden] .atlas-particle-anchor i { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-particles { display: none; }
+}

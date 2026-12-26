@@ -1,6 +1,6 @@
 /**
  * Regression tests for the fresh UI/UX pass:
- * 1. Phone tabbar shows current workspace "needs you" count on Quests and an elsewhere cue on Gods
+ * 1. Phone tabbar shows decisions from all workspaces once in Inbox
  * 2. Quest page in "asking" state shows the open Plan right after the hero, before Tasks
  * 3. Touch targets are >= 44px across key pages on a 390px phone with zero horizontal overflow
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
@@ -252,36 +252,15 @@ try {
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await waitFor(`document.querySelector(".tabbar")`, "app shell loaded")
 
-  // --- Test A: Phone tabbar per-workspace Map/Quests badge & Gods elsewhere indicator ---
+  // The owner gets a single Inbox badge across all workspaces.
   {
-    const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean }>(`(() => {
-      const btns = [...document.querySelectorAll(".tabbar button")];
-      const badgeBtn = btns.find(b => /^Quests/i.test((b.textContent || "").trim()));
-      return {
-        badge: badgeBtn?.querySelector('[data-tone="you"]')?.textContent ?? null,
-        godsElsewhere: Boolean(btns[0]?.querySelector('[data-tone="you"]')),
-      };
-    })()`)
-
-    // In Cinder Notes (0 quests needing you, while Lantern has 2 and Design Review has 1 -> 3 total elsewhere)
-    await evalPage(`location.hash = "#w/cinder"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Cinder Notes"`, "Cinder atlas")
-    const cinderTab = await tabState()
-    need(cinderTab.badge === null, `Cinder Notes (0 quests) must show no badge on Quests tab, got ${JSON.stringify(cinderTab.badge)}`)
-    need(cinderTab.godsElsewhere, `Cinder Notes must show an elsewhere indicator on Gods tab when Lantern needs you`)
-
-    // In Design Review (1 quest needing you here, 2 in Lantern elsewhere)
-    await evalPage(`location.hash = "#w/design/chat"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Design Review chat")
-    const designTab = await tabState()
-    need(designTab.badge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(designTab.badge)}`)
-    need(designTab.godsElsewhere, `Design Review must show an elsewhere indicator on Gods tab when Lantern needs you`)
-
-    // In Lantern (2 quests needing you)
-    await evalPage(`location.hash = "#w/lantern"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Lantern"`, "Lantern atlas")
-    const lanternTab = await tabState()
-    need(lanternTab.badge === "2", `Lantern must show 2 on Quests tab, got ${JSON.stringify(lanternTab.badge)}`)
+    for (const [hash, name] of [["#w/cinder", "Cinder Notes"], ["#w/design/chat", "Design Review"], ["#w/lantern", "Lantern"]] as const) {
+      await evalPage(`location.hash = ${JSON.stringify(hash)}`)
+      await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === ${JSON.stringify(name)}`, name)
+      const badges = await evalPage<string[]>(`[...document.querySelectorAll('.tabbar button [data-tone="you"]')].map(b =>
+        b.closest("button").querySelector(".mn-ptab-label").textContent + " " + b.textContent)`)
+      need(badges.length === 1 && badges[0] === "Inbox 3", `${name} should show all three decisions once in Inbox, got ${JSON.stringify(badges)}`)
+    }
   }
 
   // --- Test B: Touch targets >= 44px & zero horizontal overflow at 390px ---
@@ -522,7 +501,7 @@ try {
     need(Number(lead.name) >= 600 && Number(lead.field) < Number(lead.name), `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
 
     await evalPage(`location.hash = "#w/quill"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent.startsWith("Quill")`, "Quill chat")
+    await waitFor(`document.querySelector(".atlas-head .who h1")?.textContent.startsWith("Quill")`, "Map after leaving Heroes for a workspace without Leaders")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".sr-trigger")`, "search trigger")
     await evalPage(`document.querySelector(".sr-trigger").click()`)

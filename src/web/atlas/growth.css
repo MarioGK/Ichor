@@ -1,0 +1,64 @@
+.atlas-growth {
+  min-width: 0;
+  border: 1px solid var(--seam);
+  background: var(--plate);
+}
+.atlas-growth > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-2);
+  font: 700 var(--size-3)/1.3 var(--font-head);
+  cursor: pointer;
+  list-style: none;
+}
+.atlas-growth > summary::-webkit-details-marker { display: none; }
+.atlas-growth > summary > span, .atlas-growth > summary > svg { flex: none; }
+.atlas-growth > summary > small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--size-2);
+}
+.atlas-growth[open] > summary > svg:last-child { transform: rotate(180deg); }
+.atlas-growth-body {
+  display: grid;
+  gap: var(--space-2);
+  border-top: 1px solid var(--seam);
+  padding: var(--space-2);
+  font-size: var(--size-2);
+  color: var(--text-2);
+}
+.atlas-growth-progress { display: grid; gap: var(--space-1); }
+.atlas-growth-progress progress {
+  width: 100%;
+  height: var(--space-1);
+  accent-color: var(--done-ink);
+}
+.atlas-growth-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.atlas-growth-cities {
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.atlas-growth-cities > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-half) var(--space-2);
+  border-top: 1px solid var(--seam);
+  padding-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.atlas-growth-cities strong { color: var(--text); }
+.atlas-growth-cities small { font-size: var(--size-2); }

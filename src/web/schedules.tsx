@@ -2,13 +2,12 @@
  * Schedules: one owner-only page for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
  * open care suggestions, own-server quiet thread controls, and all owner routines grouped by workspace.
  */
-import { Button } from "./game/kit.tsx"
+import { Button, Tabs } from "./game/kit.tsx"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { threadText } from "../schedule-text.ts"
 import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
 import { ALL_DAYS, normalizeWhen, sayWhen, validZone } from "../when.ts"
 import { feel } from "./effects/feel.ts"
-import { ArtIcon } from "./game/world.tsx"
 import {
   allZones,
   clockInZone,
@@ -20,10 +19,11 @@ import {
   WhenFields,
   type WhenDraft,
 } from "./habits.tsx"
-import { order, useLiveSlice } from "./live.ts"
+import { change, order, useLiveSlice } from "./live.ts"
 import { interruptedReason, scheduleKinds, scheduleStatus } from "./schedule-status.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
+import habitsCss from "./habits.css" with { type: "text" }
 import schedulesCss from "./schedules.css" with { type: "text" }
 
 type BuiltinMeta = {
@@ -148,30 +148,46 @@ export function SchedulesPage() {
     return map
   }, [habitGroups])
 
+  const [filter, setFilter] = useState("all")
+  const createRef = useRef<HTMLHeadingElement>(null)
+  const cards = useMemo(() => BUILTINS.map(meta => {
+    const schedule = scheduleById.get(meta.id) ?? {
+      id: meta.id, on: true, tz: "UTC", when: meta.fallbackWhen, from: 0,
+    }
+    const status = scheduleStatus(meta.id, schedule, live.routine, live.project)
+    const runs = live.routine.filter(r => r.kind === scheduleKinds[meta.id]).sort((a, b) => b.at - a.at)
+    const attention = status.failed || status.workspaceFailures.length > 0 || status.workspaceWait || status.retryAt !== undefined
+      || Object.entries(schedule.places ?? {}).some(([pid, place]) =>
+        !!place.skipped && projectById.has(pid) && !projectById.get(pid)?.archived && projectById.get(pid)?.care !== false)
+      || ownServers.some(server => meta.id === "threads" && !!schedule.own?.[server.id]?.why)
+    return { meta, schedule, status, runs, attention }
+  }).sort((a, b) => Number(b.attention) - Number(a.attention)), [scheduleById, live.routine, live.project, projectById, ownServers])
+  const habitAttention = (h: Habit) => !!h.skipped || lastHabitMsg.get(h.id)?.became?.kind === "dropped"
+  const show = (attention: boolean, on: boolean) => filter === "all" || (filter === "attention" && attention) || (filter === "paused" && !on)
+  const attentionCount = cards.filter(c => c.attention).length + live.habit.filter(habitAttention).length
+  const pausedCount = cards.filter(c => !c.schedule.on).length
+    + live.habit.filter(h => !h.on || projectById.get(h.project)?.archived).length
   const [editingHabit, setEditingHabit] = useState<string | null>(null)
 
   return (
     <div className="sched-page" data-page-root="schedules">
       <style>{schedulesCss}</style>
+      <style>{habitsCss}</style>
       <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
 
       <header className="sched-head">
         <div className="sched-head-left">
-          <button
-            type="button"
-            className="icon-button sched-back"
-            aria-label="Back to the menu"
-            title="Back to the menu"
-            onClick={() => {
-              feel("switch")
-              go("menu")
-            }}
-          >
-            <Icon name="back" />
-          </button>
-          <ArtIcon name="schedule" size={20} />
+          <Button kind="quiet" size="sm" className="sched-back" aria-label="Back to the menu"
+            icon={<Icon name="back" />} onClick={() => go("menu")}>Back</Button>
           <h1 className="sched-head-title">Schedules</h1>
         </div>
+        {activeProjects.length > 0 && <Button kind="main" size="sm" onClick={() => {
+          setFilter("all")
+          requestAnimationFrame(() => {
+            createRef.current?.focus({ preventScroll: true })
+            createRef.current?.scrollIntoView({ block: "start" })
+          })
+        }}>New routine</Button>}
       </header>
 
       <div className="sched-body">
@@ -181,8 +197,28 @@ export function SchedulesPage() {
           </p>
         )}
 
+        <Tabs className="sched-filters" label="Filter schedules" value={filter} onChange={setFilter}
+          items={[
+            { id: "all", label: "All" },
+            { id: "attention", label: "Needs attention", count: attentionCount, tone: attentionCount ? "bad" : undefined },
+            { id: "paused", label: "Paused", count: pausedCount },
+          ]} />
+        {filter === "attention" && !attentionCount && <p className="dim" role="status">No schedules need attention.</p>}
+        {filter === "paused" && !pausedCount && <p className="dim" role="status">No paused schedules.</p>}
+        <section className="sched-sec" aria-label="Built-in schedules"
+          hidden={!cards.some(c => show(c.attention, c.schedule.on))}>
+          <div className="sched-cards">
+            {cards.map(({ meta, schedule, status, runs, attention }) => (
+              <ScheduleCard key={meta.id} meta={meta} schedule={schedule} status={status} runs={runs}
+                projectById={projectById} activeProjects={activeProjects}
+                ownServers={meta.id === "threads" ? ownServers : undefined}
+                connected={connected} hidden={!show(attention, schedule.on)} />
+            ))}
+          </div>
+        </section>
+
         {openSuggestions.length > 0 && (
-          <section className="sched-sec" aria-label="Proposals from care">
+          <section className="sched-sec" aria-label="Proposals from care" hidden={filter !== "all"}>
             <div className="sched-sec-head">
               <h2>Waiting for your decision</h2>
               <span className="sched-sec-sub">{openSuggestions.length} open</span>
@@ -206,37 +242,8 @@ export function SchedulesPage() {
           </section>
         )}
 
-        <section className="sched-sec" aria-label="Built-in schedules">
-          <div className="sched-cards">
-            {BUILTINS.map(meta => {
-              const sched: Schedule = scheduleById.get(meta.id) ?? {
-                id: meta.id,
-                on: true,
-                tz: "UTC",
-                when: meta.fallbackWhen,
-                from: 0,
-              }
-              const runs = live.routine
-                .filter(r => r.kind === scheduleKinds[meta.id])
-                .sort((a, b) => b.at - a.at)
-              return (
-                <ScheduleCard
-                  key={meta.id}
-                  meta={meta}
-                  schedule={sched}
-                  status={scheduleStatus(meta.id, sched, live.routine, live.project)}
-                  runs={runs}
-                  projectById={projectById}
-                  activeProjects={activeProjects}
-                  ownServers={meta.id === "threads" ? ownServers : undefined}
-                  connected={connected}
-                />
-              )
-            })}
-          </div>
-        </section>
-
-        <section className="sched-sec" aria-label="Your routines">
+        <section className="sched-sec" aria-label="Your routines"
+          hidden={filter !== "all" && !habitGroups.some(g => g.list.some(h => show(habitAttention(h), h.on && !g.project?.archived)))}>
           <div className="sched-sec-head">
             <h2>Your routines</h2>
             <span className="sched-sec-sub">Recurring wishes sent to each workspace’s God</span>
@@ -245,7 +252,8 @@ export function SchedulesPage() {
           {habitGroups.length > 0 ? (
             <div className="sched-ws-groups">
               {habitGroups.map(({ projectId, project, list }) => (
-                <div key={projectId} className="sched-ws-group">
+                <div key={projectId} className="sched-ws-group"
+                  hidden={!list.some(h => show(habitAttention(h), h.on && !project?.archived))}>
                   <div className="sched-ws-head">
                     {project && <Tile kind="workspace" id={project.id} size={24} />}
                     <h3>{project?.name ?? projectId}{project?.archived ? " (archived)" : ""}</h3>
@@ -253,7 +261,7 @@ export function SchedulesPage() {
                   </div>
                   <ul className="habits">
                     {list.map(h => editingHabit === h.id ? (
-                      <li key={h.id} className="habit">
+                      <li key={h.id} className="habit" hidden={!show(habitAttention(h), h.on && !project?.archived)}>
                         <HabitForm
                           project={h.project}
                           initial={h}
@@ -264,6 +272,7 @@ export function SchedulesPage() {
                     ) : (
                       <HabitRow
                         key={h.id}
+                        hidden={!show(habitAttention(h), h.on && !project?.archived)}
                         h={h}
                         onEdit={() => setEditingHabit(h.id)}
                         lastMessage={lastHabitMsg.get(h.id)}
@@ -280,18 +289,20 @@ export function SchedulesPage() {
             <p className="dim">No routines of your own yet.</p>
           )}
 
-          {activeProjects.length > 0 ? (
-            <>
-              <h3 className="sched-add-head">Add a routine</h3>
-              <HabitForm
-                projects={activeProjects}
-                countsByProject={habitCounts}
-                connected={connected}
-              />
-            </>
-          ) : (
-            <p className="dim">Add a workspace first to create your own routines.</p>
-          )}
+          <div hidden={filter !== "all"}>
+            {activeProjects.length > 0 ? (
+              <>
+                <h3 ref={createRef} tabIndex={-1} className="sched-add-head">Add a routine</h3>
+                <HabitForm
+                  projects={activeProjects}
+                  countsByProject={habitCounts}
+                  connected={connected}
+                />
+              </>
+            ) : (
+              <p className="dim">Add a workspace first to create your own routines.</p>
+            )}
+          </div>
         </section>
       </div>
     </div>
@@ -307,6 +318,7 @@ function ScheduleCard({
   activeProjects,
   ownServers,
   connected,
+  hidden,
 }: {
   meta: BuiltinMeta
   schedule: Schedule
@@ -316,7 +328,10 @@ function ScheduleCard({
   activeProjects: readonly Project[]
   ownServers?: readonly Server[]
   connected: boolean
+  hidden: boolean
 }) {
+  const [pending, setPending] = useState<"run" | "save" | "toggle" | null>(null)
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
 
@@ -346,13 +361,29 @@ function ScheduleCard({
 
   const { when, error } = evaluateDraft(draft)
 
-  const saveTime = (e: FormEvent) => {
-    e.preventDefault()
-    if (!connected || error) return
-    if (order("schedule", { id: schedule.id, when: normalizeWhen(when), tz: draft.tz.trim() })) {
+  const send = async (action: NonNullable<typeof pending>, fields: object = {}) => {
+    if (!connected || pending) return
+    setPending(action)
+    setFeedback(undefined)
+    const result = await change(action === "run" ? "schedule.run" : "schedule", { id: schedule.id, ...fields })
+    setPending(null)
+    if (!result.ok) {
+      setFeedback({ text: result.why, error: true })
+      return
+    }
+    if (action === "save") {
       feel("send")
       setEditing(false)
+      setFeedback({ text: "Schedule saved." })
+    } else if (action === "run") {
+      setFeedback({ text: "Run requested. See Last runs for the result." })
     }
+  }
+
+  const saveTime = (e: FormEvent) => {
+    e.preventDefault()
+    if (error) return
+    void send("save", { when: normalizeWhen(when), tz: draft.tz.trim() })
   }
 
   // Group folded runs by workspace for memory/learn; flat list for threads.
@@ -369,11 +400,12 @@ function ScheduleCard({
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [meta.id, runs, projectById])
 
-  const cardState = running ? "running" : failed ? "failed" : retryAt !== undefined ? "waiting" : undefined
+  const cardState = running ? "running" : failed ? "failed" : workspaceWait || retryAt !== undefined ? "waiting" : undefined
 
   return (
     <article
       className="sched-card"
+      hidden={hidden}
       data-schedule={schedule.id}
       data-off={!schedule.on || undefined}
       data-state={cardState}
@@ -388,20 +420,20 @@ function ScheduleCard({
               <span className="sched-pill" data-tone={retryAt !== undefined ? "quiet" : "wait"}>Waiting</span>
             )}
           </h3>
-          <p className="sched-card-desc">{meta.what}</p>
         </div>
         <label className="switch sched-toggle">
           <input
             type="checkbox"
             role="switch"
             checked={schedule.on}
-            disabled={!connected}
+            disabled={!connected || !!pending}
             aria-label={`${schedule.on ? "Turn off" : "Turn on"} ${meta.title}`}
             onChange={e => {
               feel("switch")
-              order("schedule", { id: schedule.id, on: e.target.checked })
+              void send("toggle", { on: e.target.checked })
             }}
           />
+          <span>{schedule.on ? "On" : "Paused"}</span>
         </label>
       </div>
 
@@ -412,9 +444,9 @@ function ScheduleCard({
         </p>
         <p className="sched-run-line" data-failed={failed || undefined}>
           {retryAt !== undefined ? (
-            <span role="status">{meta.id === "threads" ? threadText(retryReason) : retryReason} Trying again at {retryTime(retryAt, schedule.tz)}.</span>
+            <><span role="status" className="sched-run-reason">{meta.id === "threads" ? threadText(retryReason) : retryReason}</span>{" "}<b>Trying again at {retryTime(retryAt, schedule.tz)}.</b></>
           ) : lastAt ? (
-            <><b>Last:</b> {formatRun(lastAt, schedule.tz)}{lastSaid ? ` — ${lastSaid}` : ""}</>
+            <><b>Last:</b> {formatRun(lastAt, schedule.tz)}{lastSaid && <span className="sched-run-reason">{lastSaid}</span>}</>
           ) : (
             <>Not run yet.</>
           )}
@@ -422,8 +454,10 @@ function ScheduleCard({
         <p className="sched-run-line">
           {schedule.on && schedule.next ? (
             <><b>Next:</b> {formatRun(schedule.next, schedule.tz)}</>
+          ) : schedule.on ? (
+            <>Next run pending</>
           ) : (
-            <>Off</>
+            <>Paused</>
           )}
         </p>
       </div>
@@ -455,18 +489,18 @@ function ScheduleCard({
         <Button kind="main" feelKind={false}
           type="button"
           className="go"
-          disabled={!canRunNow}
+          disabled={!canRunNow || !!pending}
           onClick={() => {
             feel("send")
-            order("schedule.run", { id: schedule.id })
+            void send("run")
           }}
         >
-          {running ? "Running…" : "Run now"}
+          {running || pending === "run" ? "Running…" : "Run now"}
         </Button>
         <Button kind="quiet" feelKind={false}
           type="button"
           className="quiet"
-          disabled={!connected}
+          disabled={pending === "save"}
           aria-expanded={editing}
           onClick={() => (editing ? setEditing(false) : openEditor())}
         >
@@ -474,12 +508,37 @@ function ScheduleCard({
         </Button>
       </div>
 
+      {feedback && <p className={feedback.error ? "why" : "sched-run-line"}
+        role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
+
+      {status.workspaceFailures.length > 0 && (
+        <details className="sched-fold sched-workspace-failures">
+          <summary className="fold-sum">
+            <Icon name="down" size={14} />
+            {status.workspaceFailures.length === 1 ? "1 workspace failed" : `${status.workspaceFailures.length} workspaces failed`}
+          </summary>
+          <ul className="sched-runs">
+            {status.workspaceFailures.map(failure => (
+              <li key={failure.id} className="sched-run-item" data-state="failed">
+                <b>{failure.name}</b>
+                <p>{failure.reason}</p>
+                {projectById.has(failure.id) && <div className="sched-actions">
+                  <Button kind="quiet" size="sm" disabled={!connected || !!pending || running}
+                    aria-label={`Try again in ${failure.name}`}
+                    onClick={() => void send("run", { project: failure.id })}>Try again</Button>
+                </div>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       {editing && (
         <form className="sched-editor" onSubmit={saveTime}>
-          <WhenFields draft={draft} onChange={setDraft} disabled={!connected} />
+          <WhenFields draft={draft} onChange={setDraft} disabled={pending === "save"} />
           <div className="orders">
-            <Button kind="main" type="submit" className="go" disabled={!connected || !!error}>Save time</Button>
-            <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button kind="main" type="submit" className="go" disabled={!connected || !!error || !!pending}>{pending === "save" ? "Saving…" : "Save time"}</Button>
+            <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={pending === "save"} onClick={() => setEditing(false)}>Cancel</Button>
           </div>
         </form>
       )}
@@ -494,6 +553,7 @@ function ScheduleCard({
 
       <details className="sched-fold">
         <summary className="fold-sum"><Icon name="down" size={14} />Last runs ({runs.length})</summary>
+        <p className="sched-card-desc">{meta.what}</p>
         {!runs.length ? (
           <p className="dim" style={{ marginTop: 8 }}>Nothing has run yet.</p>
         ) : meta.id === "threads" ? (
@@ -522,7 +582,7 @@ function ScheduleCard({
 }
 
 function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: boolean }) {
-  const statusText = r.state === "interrupted" ? "interrupted" : r.state === "running"
+  const statusText = r.state === "interrupted" ? (r.pausedForDeploy ? "paused for update" : "interrupted") : r.state === "running"
     ? "under way"
     : r.state === "failed"
       ? "failed"
@@ -533,7 +593,7 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
           : "done"
 
   const undoable = canTakeBack(r)
-  const reason = r.state === "interrupted" ? interruptedReason : r.why
+  const reason = r.state === "interrupted" ? interruptedReason(r) : r.why
 
   return (
     <li className="sched-run-item" data-state={r.state} data-routine={r.id}>

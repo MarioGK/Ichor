@@ -1,0 +1,63 @@
+.atlas-party-progress {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  --party-fill: var(--calm);
+}
+.atlas-party-progress[data-tone="run"] { --party-fill: var(--live); }
+.atlas-party-progress[data-tone="you"] { --party-fill: var(--ask); }
+.atlas-party-progress[data-tone="done"] { --party-fill: var(--done-ink); }
+.atlas-party-progress[data-tone="bad"] { --party-fill: var(--bad-bright); }
+
+.atlas-party-heading,
+.atlas-party-details,
+.atlas-party-details ul,
+.atlas-party-details li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.atlas-party-heading {
+  justify-content: space-between;
+  font: 700 var(--size-3) / 1.25 var(--font-head);
+}
+.atlas-party-heading strong,
+.atlas-party-details {
+  font-size: var(--size-2);
+  font-variant-numeric: tabular-nums;
+}
+.atlas-party-track {
+  height: var(--space-1);
+  overflow: hidden;
+  background: var(--raise);
+}
+.atlas-party-track > span {
+  display: block;
+  height: 100%;
+  background: var(--party-fill);
+  transform-origin: left;
+  transition: transform var(--move);
+}
+.atlas-party-progress[data-strength="none"] .atlas-party-track > span,
+.atlas[data-hidden] .atlas-party-track > span { transition: none; }
+
+.atlas-party-details {
+  flex-wrap: wrap;
+  color: var(--text-2);
+}
+.atlas-party-details:empty { display: none; }
+.atlas-party-details ul {
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.atlas-party-details li { gap: var(--space-1); }
+.atlas-party-details .icon { flex: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-party-track > span { transition: none; }
+}

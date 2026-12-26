@@ -1,11 +1,13 @@
 /** Shared schedule time fields and owner routines ("habits"): list row, Run now, last-run outcome, and form. */
-import { Button } from "./game/kit.tsx"
-import { useMemo, useState, type FormEvent } from "react"
+import { Button, pushToast } from "./game/kit.tsx"
+import { useMemo, useRef, useState, type FormEvent } from "react"
+import { looksSecret } from "../secret.ts"
 import type { Habit, Message, Project, Quest, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
 import { Icon } from "./icons.tsx"
-import { order, useLiveSlice } from "./live.ts"
-import { questPath, Sure } from "./ui.tsx"
+import { change, useLiveSlice } from "./live.ts"
+import { questPath } from "./ui.tsx"
+import css from "./habits.css" with { type: "text" }
 
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 export const MAX_HABITS = 20
@@ -268,6 +270,7 @@ export function HabitRow({
   lastMessage,
   quests,
   projectArchived,
+  hidden,
   connected = true,
 }: {
   h: Habit
@@ -275,14 +278,34 @@ export function HabitRow({
   lastMessage?: Message
   quests?: readonly Quest[]
   projectArchived?: boolean
+  hidden?: boolean
   connected?: boolean
 }) {
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState("")
+  const busy = useRef(false)
+  const disabled = pending || !connected
   const isOpen = lastMessage?.note === "open"
   const became = lastMessage?.became
   const linkedQuest = became?.quest ? quests?.find(q => q.id === became.quest) : undefined
 
+  async function act(name: string, payload: object, success?: string) {
+    if (busy.current || disabled) return
+    busy.current = true
+    setPending(true)
+    setFeedback("")
+    try {
+      const result = await change(name, payload)
+      if (!result.ok) setFeedback(result.why)
+      else if (success) pushToast(success, { tone: "done" })
+    } finally {
+      busy.current = false
+      setPending(false)
+    }
+  }
+
   return (
-    <li className="habit" data-off={!h.on || undefined}>
+    <li className="habit routine-row" hidden={hidden} data-off={!h.on || undefined}>
       <div className="habit-head">
         <p className="habit-text">{h.text}</p>
         <label className="switch habit-toggle">
@@ -290,9 +313,9 @@ export function HabitRow({
             type="checkbox"
             role="switch"
             checked={h.on}
-            disabled={!connected}
+            disabled={disabled}
             aria-label={`${h.on ? "Turn off" : "Turn on"} routine: ${h.text}`}
-            onChange={e => order("habit", { id: h.id, on: e.target.checked })}
+            onChange={e => void act("habit", { id: h.id, on: e.target.checked }, e.target.checked ? "Routine enabled." : "Routine paused.")}
           />
         </label>
       </div>
@@ -302,7 +325,7 @@ export function HabitRow({
       </p>
       <p className="habit-runs">
         <small>{h.last ? `Last: ${formatRun(h.last, h.tz)}` : "Not run yet"}</small>
-        <small>{h.on && h.next ? `Next: ${formatRun(h.next, h.tz)}` : "Off"}</small>
+        <small>{projectArchived ? "Workspace archived" : !h.on ? "Paused" : h.next ? `Next: ${formatRun(h.next, h.tz)}` : "Next run pending"}</small>
       </p>
       {lastMessage && (
         <p className="habit-became">
@@ -341,14 +364,16 @@ export function HabitRow({
         <Button kind="main"
           type="button"
           className="go"
-          disabled={!connected || !!projectArchived || isOpen}
-          onClick={() => order("schedule.run", { id: `habit:${h.id}` })}
+          disabled={disabled || !!projectArchived || isOpen}
+          onClick={() => void act("schedule.run", { id: `habit:${h.id}` }, "Routine sent to the God.")}
         >
           Run now
         </Button>
-        <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={!connected} onClick={onEdit}>Change</Button>
-        <Sure className="quiet" ask="Delete routine?" onYes={() => order("habit.gone", { id: h.id })}>Delete</Sure>
+        <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={pending} onClick={onEdit}>Edit</Button>
+        <Button kind="quiet" type="button" className="quiet" asksFirst confirmLabel="Delete routine?" disabled={disabled}
+          onClick={() => void act("habit.gone", { id: h.id }, "Routine deleted.")}>Delete</Button>
       </div>
+      {feedback && <p className="why" role="alert">{feedback}</p>}
     </li>
   )
 }
@@ -371,6 +396,9 @@ export function HabitForm({
   zoneListId?: string
 }) {
   const defaultTz = useMemo(browserZone, [])
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState("")
+  const sending = useRef(false)
   const [selectedProject, setSelectedProject] = useState(initial?.project ?? project ?? projects?.[0]?.id ?? "")
   const [sentence, setSentence] = useState("")
   const [wish, setWish] = useState(initial?.text ?? "")
@@ -394,34 +422,53 @@ export function HabitForm({
   const { when, error } = evaluateDraft(draft)
   const wishText = wish.trim()
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!connected || error || !wishText || !targetProject || atLimit) return
+    if (sending.current || !connected || error || !wishText || !targetProject || atLimit) return
+    if (looksSecret(wishText)) {
+      setFailure("Use Settings for credentials. Remove them from the routine before saving.")
+      return
+    }
+    sending.current = true
+    setSaving(true)
+    setFailure("")
     const payload = {
       ...(initial ? { id: initial.id } : { project: targetProject, on: true }),
       text: wishText,
       tz: draft.tz.trim(),
       when: normalizeWhen(when),
     }
-    if (!order("habit", payload)) return
-    if (initial) {
-      onDone?.()
-    } else {
-      setSentence("")
-      setWish("")
-      setWishEdited(false)
-      setDraft(draftFromWhen(undefined, defaultTz))
+    try {
+      const result = await change("habit", payload)
+      if (!result.ok) {
+        setFailure(result.offline
+          ? "Ichor did not confirm the save. Your draft is still here. Check the routine list before retrying."
+          : result.why)
+        return
+      }
+      pushToast(initial ? "Routine saved." : "Routine added.", { tone: "done" })
+      if (initial) {
+        onDone?.()
+      } else {
+        setSentence("")
+        setWish("")
+        setWishEdited(false)
+        setDraft(draftFromWhen(undefined, defaultTz))
+      }
+    } finally {
+      sending.current = false
+      setSaving(false)
     }
   }
 
   return (
-    <form className="stack boxed habit-form" onSubmit={submit}>
+    <form className="stack boxed habit-form routine-form" onSubmit={submit}>
       {!initial && projects && (
         <label>
           Workspace
           <select
             value={targetProject}
-            disabled={!connected}
+            disabled={saving}
             onChange={e => setSelectedProject(e.target.value)}
             required
           >
@@ -438,29 +485,31 @@ export function HabitForm({
           onChange={e => onSentence(e.target.value)}
           placeholder="Every weekday at 8, tell me what is open"
           maxLength={2_000}
-          disabled={!connected}
+          disabled={saving}
         />
       </label>
       <label>
         Wish sent to the God
         <input
           value={wish}
-          onChange={e => { setWish(e.target.value); setWishEdited(true) }}
+          onChange={e => { setWish(e.target.value); setWishEdited(true); setFailure("") }}
           placeholder="Tell me what is open"
           maxLength={2_000}
-          disabled={!connected}
+          disabled={saving}
           required
         />
       </label>
-      <WhenFields draft={draft} onChange={setDraft} zoneListId={zoneListId} disabled={!connected} />
+      <WhenFields draft={draft} onChange={setDraft} zoneListId={zoneListId} disabled={saving} />
       {atLimit && (
         <p className="why" role="alert">This workspace has reached the limit of {MAX_HABITS} routines.</p>
       )}
+      {!connected && <p role="status">Reconnect to save. You can keep editing.</p>}
+      {failure && <p className="why" role="alert">{failure}</p>}
       <div className="orders">
-        <Button kind="main" type="submit" className="go" disabled={!connected || !!error || !wishText || !targetProject || atLimit}>
-          {initial ? "Save" : "Add routine"}
+        <Button kind="main" type="submit" className="go" disabled={saving || !connected || !!error || !wishText || !targetProject || atLimit}>
+          {saving ? "Saving…" : initial ? "Save routine" : "Add routine"}
         </Button>
-        {initial && onDone && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={onDone}>Cancel</Button>}
+        {initial && onDone && <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={saving} onClick={onDone}>Cancel</Button>}
       </div>
     </form>
   )
@@ -484,6 +533,7 @@ export function Habits({ project }: { project: Project }) {
 
   return (
     <section>
+      <style>{css}</style>
       <h2>Routines</h2>
       <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
       {!list.length && <p><small>No routines yet.</small></p>}

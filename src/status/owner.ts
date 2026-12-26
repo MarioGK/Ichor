@@ -410,10 +410,9 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       return {
         now: clip(q.help.question || stuckText, MAX_SENTENCE),
         next: "It waits for your answer before going on.",
-        you: "Answer in chat or open the quest to try again.",
+        you: "Answer on the map, in Inbox or on the quest.",
         needs: true,
         group: "you",
-        act: { what: "again", label: "Try again" },
       }
     }
     if (q.broke) {

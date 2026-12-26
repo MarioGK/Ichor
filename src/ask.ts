@@ -73,6 +73,7 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
   let text: string | undefined
   const choices: string[] = []
   let multi = false
+  let recommended: string | undefined
   if (typeof item === "string") {
     text = fullCleanText(item, MAX_QUESTION_TEXT)
   } else if (item && typeof item === "object" && !Array.isArray(item)) {
@@ -84,6 +85,7 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
       title?: unknown
       choices?: unknown
       options?: unknown
+      recommended?: unknown
       multi?: unknown
       multiSelect?: unknown
       multiple?: unknown
@@ -117,15 +119,18 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
         for (const c of rawChoices) {
           const s = choiceText(c)
           if (!s) return undefined
+          if (c && typeof c === "object" && (c as { recommended?: unknown }).recommended === true) recommended ??= s
           if (seen.has(s)) continue
           seen.add(s)
           choices.push(s)
         }
       }
     }
+    const explicit = fullCleanText(obj.recommended, MAX_CHOICE_TEXT)
+    if (explicit && choices.includes(explicit)) recommended = explicit
   }
   if (!text) return undefined
-  return { text, choices, ...(multi && choices.length > 0 && { multi: true }) }
+  return { text, choices, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
 }
 
 function finalizeParsedAsk(

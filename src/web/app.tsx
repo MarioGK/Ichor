@@ -224,7 +224,10 @@ function App() {
     seen: s.seen, me: s.me, projects: s.project, speech: s.speech,
   }))
   const route = useRoute()
-  const viewRoute = useDeferredValue(route)
+  const deferredRoute = useDeferredValue(route)
+  // Atlas reads the current city route directly. Record its Back destination
+  // in the same render so a quick quest tap can't inherit the map's route.
+  const viewRoute = route.view === "city" || route.view === "quest" ? route : deferredRoute
   const [switching, startSwitch] = useTransition()
   const guest = me?.role === "guest", member = me?.role === "member", owner = isOwner(me)
   const waitingNew = !guest && route.at === "w" && !!route.id

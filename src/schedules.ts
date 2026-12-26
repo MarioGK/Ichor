@@ -6,7 +6,7 @@
 import * as care from "./care.ts"
 import { wish } from "./god.ts"
 import { defaultZone, habitMessageId, parseWhen } from "./habits.ts"
-import { original, recoveries, slotStatus, type Launch, type Recovery } from "./schedule-recovery.ts"
+import { interrupt, original, recoveries, slotStatus, type Launch, type Recovery } from "./schedule-recovery.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as threads from "./threads.ts"
 import type { Message, Project, Routine, Schedule, ScheduleId, SchedulePlace, When } from "./types.ts"
@@ -30,7 +30,7 @@ const CARE_KIND: Record<"memory" | "learn", "tidy" | "improve"> = {
 /** Replaceable in unit tests so tests never start real models or touch real T3 threads. */
 export const scheduleHooks = {
   begin: (p: Project, kind: "tidy" | "improve", opts?: { at?: number } & Partial<Launch>) => care.begin(p, kind, opts),
-  clearThreads: (r: Routine) => threads.clearThreads(r),
+  clearThreads: (r: Routine, paused?: () => boolean) => threads.clearThreads(r, { paused }),
 }
 
 const no = (why: string): never => { throw new Error(why) }
@@ -300,7 +300,7 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
   const kind = CARE_KIND[id]
   const { slot, manual, restartAttempt } = launch
   const p = get("project", projectId)
-  if (!p || p.archived || (!manual && !byItself(p))) return
+  if (schedulesStopping || !p || p.archived || (!manual && !byItself(p))) return
   const sched = get("schedule", id)
   if (!restartAttempt) {
     if (!sched?.on || sched.slot !== slot) return
@@ -365,17 +365,34 @@ async function finishCare(id: "memory" | "learn", routine: Routine, done: Promis
 const reason = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 300)
 const clearing = () => all("routine").some(r => r.kind === "threads" && r.state === "running")
 
+let schedulesStopping = false
+let threadRun: { id: string; done: Promise<void> } | undefined
+
+/** Keep the process alive briefly for cleanup. Any unfinished cleanup remains recoverable after deployment. */
+export async function drainSchedules(ms = 5_000) {
+  schedulesStopping = true
+  const active = threadRun
+  if (!active) return
+  await Promise.race([active.done.catch(() => {}), Bun.sleep(ms)])
+  const r = get("routine", active.id)
+  if (r?.state === "running") interrupt(r, Date.now(), true)
+}
+
 function beginThreads(now: number, launch: Launch) {
   if (clearing()) return no("Clearing threads is already under way.")
   const routine = save("routine", { id: newId(), project: "", kind: "threads", state: "running", at: now, ...launch })
   care.pruneRoutines("", "threads")
-  return { routine, done: finishThreads(routine) }
+  const active = { id: routine.id, done: finishThreads(routine) }
+  threadRun = active
+  const clear = () => { if (threadRun === active) threadRun = undefined }
+  void active.done.then(clear, clear)
+  return { routine, done: active.done }
 }
 
 async function finishThreads(r: Routine) {
   let result: Partial<Routine>
   try {
-    result = { state: "done", ...await scheduleHooks.clearThreads(r) }
+    result = { state: "done", ...await scheduleHooks.clearThreads(r, () => get("routine", r.id)?.state !== "running") }
   } catch (e) {
     result = { state: "failed", why: reason(e) }
   }
@@ -401,6 +418,7 @@ async function recover({ id, source, launch, due }: Recovery, now: number) {
 
 /** One clock step across all built-in schedules. Tests may call this with any timestamp `now`. */
 export async function look(now = Date.now()): Promise<void> {
+  if (schedulesStopping) return
   ensureDefaults(now)
 
   const waiting = recoveries()
@@ -441,6 +459,7 @@ export async function look(now = Date.now()): Promise<void> {
 
 /** Runs one built-in schedule or an owner habit ("habit:<id>") right now. */
 export function runNow(id: string, project?: string): Routine | Routine[] | Message {
+  if (schedulesStopping) return no("Ichor is restarting. Try again in a moment.")
   const now = Date.now()
   if (id.startsWith("habit:")) {
     const habitId = id.slice("habit:".length)

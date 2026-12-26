@@ -282,7 +282,7 @@ export function buildTurn(
   const noteLines = formatNotes(p, notes, wakeDir)
   const examples = theirs || wakeTurn ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(wakeTurn ? [] : nearLines(p, notes))
-  const rules = shortHash(prompts.GOD), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))
+  const rules = shortHash(prompts.GOD_RULES), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))
 
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
@@ -418,7 +418,7 @@ export function buildTurn(
   }
 
   const message = prompts.godOn({
-    rules: newRules ? prompts.GOD : undefined,
+    rules: newRules ? prompts.GOD_RULES : undefined,
     near,
     abilities: newAbilities.length ? newAbilities : undefined,
     fix: wakeTurn ? prompts.FIX : undefined,
