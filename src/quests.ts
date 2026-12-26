@@ -30,7 +30,7 @@ import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
 import { apart, joinInto } from "./same.ts"
 import { proofLine } from "./proven.ts"
-import { changesHome, checksAll, collectQuestProofs, endProof, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
+import { changesHome, checksAll, collectQuestProofs, endProof, lightShop, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
@@ -654,7 +654,8 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
   const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
-  const angel = tier === "judge" ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
+  // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
+  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
   const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
@@ -3077,7 +3078,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on && { on }), ...((!on || group.every(q => q.small)) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
@@ -3264,6 +3265,15 @@ function testTick(p: Project) {
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
+  // One line of a page has one short test. It waits for no workshop and for no other test: two small quests waited four minutes for 40 seconds
+  // of work (26 December 2026).
+  const small = ready.filter(q => q.small && !q.clash && !q.turn?.with?.length), quick = small.length ? lightShop(p) : undefined
+  if (quick && !("wait" in quick)) {
+    for (const q of small) testing.add(q.id)
+    once(`test ${small[0]!.id}`, async () => { try { await sift(p, quick.server, small) } finally { for (const q of small) testing.delete(q.id) } },
+      (why, n) => { if (n < 6) wait(fresh(small[0]!), why); else stuck(fresh(small[0]!) ?? small[0]!, why, "error") })
+    return
+  }
   // Ichor was started again in the middle of a test: the same quests go on with the same version.
   const going_ = ready.find(q => q.trying)?.trying?.commits
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)

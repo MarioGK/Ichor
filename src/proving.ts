@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { elsewhere, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
+import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
@@ -67,6 +67,26 @@ type SlotEntry = { alone: boolean; run: () => void }
 type ServerSlot = { active: number; exclusive: boolean; queue: SlotEntry[] }
 const serverSlots = new Map<string, ServerSlot>()
 
+/** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
+export function roomForMore(s: Server | undefined, active: number): boolean {
+  const l = s?.load
+  return !!s?.rented && !!l?.online && active < l.cores * 3 && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
+}
+/** One more every two seconds, so that the next look already sees what the last one costs. */
+let looking: ReturnType<typeof setInterval> | undefined
+function lookForRoom() {
+  looking ??= setInterval(() => {
+    let waits = false
+    for (const [id, slot] of serverSlots) {
+      const head = slot.queue[0]
+      if (head && !head.alone && !slot.exclusive && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head.run() }
+      queued.set(id, slot.queue.length)
+      if (slot.queue.length) waits = true
+    }
+    if (!waits) { clearInterval(looking); looking = undefined; queued.clear() }
+  }, 2_000)
+}
+
 function drainServerSlot(serverId: string, slot: ServerSlot) {
   while (slot.queue.length > 0 && !slot.exclusive) {
     const head = slot.queue[0]!
@@ -100,7 +120,7 @@ async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone =
     slot.active++
     if (alone) slot.exclusive = true
   } else {
-    await new Promise<void>(resolve => slot!.queue.push({ alone, run: resolve }))
+    await new Promise<void>(resolve => { slot!.queue.push({ alone, run: resolve }); lookForRoom() })
   }
   try {
     return await fn()
@@ -724,7 +744,7 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   return { state: "ok" }
 }
 
-const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
+export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
   // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
   const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
   const server = shopServers(p).sort((a, b) => part(a) - part(b))[0]
@@ -802,6 +822,7 @@ export async function prove(
   const shop = x.on ? { server: x.on, leave: () => {} } : x.light ? lightShop(p) : await shopFor(p, qn ? `Quest ${qn}` : "proof")
   if ("wait" in shop) return shop
   const server = shop.server
+  // `on` and `light` together: that server is chosen already, and it waits for nobody there.
   const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
