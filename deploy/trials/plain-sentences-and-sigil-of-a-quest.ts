@@ -10,7 +10,7 @@ await scenario("plain sentences and sigil of a quest", async c => {
     const mustText = "src/greet.ts:12 returns 'helo' instead of 'hello'"
     const mustPlain = "The greeting has a spelling mistake."
     const wishPlain = "The greeting is missing its polite sign-off."
-    const laterText = "greet.txt has an extra trailing space in formatGreet()"
+    const laterText = "Typo: greet.txt has an extra trailing space in formatGreet()"
     const laterPlain = "The greeting formatting has a tiny stray space."
     let repairPrompt = ""
 
@@ -124,7 +124,7 @@ await scenario("plain sentences and sigil of a quest", async c => {
           ],
           findings: [
             { text: "bare.txt says v1 instead of v2", stops: "must", was: 0 },
-            { text: "bare.txt could have a header", stops: "later", was: 0 },
+            { text: "Header wording in bare.txt could be clearer", stops: "later", was: 0 },
           ],
           gone: [],
         }),
@@ -204,7 +204,7 @@ await scenario("plain sentences and sigil of a quest", async c => {
           ],
           findings: [
             { text: "wild.txt has v1 in writeWild()", plain: ["not", "text"], stops: "must", was: 0 },
-            { text: "wild.txt spacing nit", plain: longFindingPlain, stops: "later", was: 0 },
+            { text: "wild.txt wording nit", plain: longFindingPlain, stops: "later", was: 0 },
           ],
           gone: [],
         }),
@@ -231,7 +231,7 @@ await scenario("plain sentences and sigil of a quest", async c => {
     need(typeof tasks[0]?.plain === "string" && tasks[0].plain.length > 0 && tasks[0].plain.length <= 90,
       `300-char task plain must be cut to <= 90 chars: ${JSON.stringify(tasks[0]?.plain)}`)
     const fMust = done.findings?.find(f => f.text === "wild.txt has v1 in writeWild()")
-    const fLater = done.findings?.find(f => f.text === "wild.txt spacing nit")
+    const fLater = done.findings?.find(f => f.text === "wild.txt wording nit")
     need(fMust && !("plain" in fMust), `Array finding plain must not be stored: ${JSON.stringify(fMust)}`)
     need(fLater && typeof fLater.plain === "string" && fLater.plain.length > 0 && fLater.plain.length <= 90,
       `Long finding plain must be cut to <= 90 chars: ${JSON.stringify(fLater)}`)

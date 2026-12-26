@@ -180,6 +180,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const openNote: Message = { id: "n-open", project: pLive.id, from: "you", by: ownerUser.id, text: "Hello", at: NOW - 20_000, note: "open" }
   for (const [prefix, entry] of Object.entries(RULE.notice)) {
     need(entry.why.trim().length > 0, `RULE.notice.${prefix} missing why`)
+    eq(entry.yes, prefix === "backs-ask" || prefix === "waits", `RULE.notice.${prefix} can need the owner`)
     const msg: Message = {
       id: `${prefix}-sample-1`,
       project: pLive.id,
@@ -202,7 +203,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
 // 3. Source scan: fail when ANY tellChat( or about( prefix in src/ is not in RULE.notice
 {
   const srcDir = join(root, "src")
-  const tsFiles = readdirSync(srcDir).filter(f => f.endsWith(".ts"))
+  const tsFiles = readdirSync(srcDir, { recursive: true }).filter(f => f.endsWith(".ts"))
   const found = new Set<string>()
   for (const file of tsFiles) {
     const code = readFileSync(join(srcDir, file), "utf8")
@@ -215,8 +216,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       const beforeInterp = arg.split("${")[0]!.replace(/-$/, "")
       found.add(beforeInterp || prefix)
     }
-    // In src/quests.ts, scan about(q, "key", ...) calls
-    if (file === "quests.ts") {
+    // In the engine, scan about(q, "key", ...) calls
+    if (file === "quests.ts" || file.startsWith("engine/")) {
       for (const m of code.matchAll(/\babout\s*\([^,]+,\s*"([^"]+)"/g)) {
         found.add(m[1]!)
       }

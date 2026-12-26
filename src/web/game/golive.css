@@ -374,6 +374,17 @@
   }
 }
 
+/* Leave room for the composer or bottom bar when an answer wraps. */
+@media (max-width: 760px) and (max-height: 700px) {
+  .gl-row {
+    padding: 3px 6px;
+  }
+
+  .gl-q {
+    letter-spacing: normal;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) .gl-details-chev {
     transition: none !important;

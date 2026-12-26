@@ -6,7 +6,7 @@ const at = (list: Record<string, [what: string, names: string]>): Move["to"] =>
 
 export const move: Move = {
   from: "src/quests.ts",
-  stay: ["TICK_MS", "step", "busy", "fails", "once", "tick", "engine"],
+  stay: ["TICK_MS", "illTick", "step", "busy", "fails", "once", "tick", "engine"],
   to: at({
     kept: ["What the engine keeps with a quest, a task and an agent, and the small helpers of every step. Knows only the store.",
       "Kept KeptRun KeptTask TRIES ROUNDS FINDING_MAX FINDINGS_MAX PLAN_TOTAL_MAX PLAN_TASKS_MAX message hash clean list texts tasksOf branchOf fresh highestTask unchanged sameNums hasBegun hasLiveAgent parseFiles RELEASE WAITS_MOST"],

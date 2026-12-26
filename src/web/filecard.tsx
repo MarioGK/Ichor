@@ -10,6 +10,7 @@ import type { IconName } from "./icons.tsx"
 import { openPicture } from "./picture-open.ts"
 import { Icon, size } from "./ui.tsx"
 import type { ViewerFile } from "./viewer.tsx"
+import { SoundAttachment, type QuestRunEntry } from "./voice-message.tsx"
 import "./filecard.css"
 
 const SAFE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|heic)$/i
@@ -248,7 +249,21 @@ function DownloadIcon() {
 
 // --- Attachment renderer ---
 
-export function FileAttachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
+export function FileAttachment({
+  id,
+  media,
+  messageText,
+  wentLine,
+  questRuns,
+  onMark,
+}: {
+  id: string
+  media?: Media
+  messageText?: string
+  wentLine?: string
+  questRuns?: readonly QuestRunEntry[]
+  onMark?: (file: File) => true | string | Promise<true | string>
+}) {
   const [broken, setBroken] = useState(false)
   const url = `/media/${encodeURIComponent(id)}`
 
@@ -312,24 +327,7 @@ export function FileAttachment({ id, media, onMark }: { id: string; media?: Medi
   }
 
   if (!blocked && kind === "sound") {
-    return (
-      <div className="fc-media fc-media-sound" data-kind="sound" data-media-id={id}>
-        <div className="fc-sound-row">
-          <audio src={url} controls preload="metadata" aria-label={media.name} />
-          <a
-            className="fc-media-dl"
-            href={downloadUrl}
-            download={media.name}
-            aria-label={`Download ${media.name}`}
-            data-download="true"
-          >
-            <DownloadIcon />
-            <span>Download</span>
-          </a>
-        </div>
-        {media.odd ? <p className="fc-odd" role="note">{media.odd}</p> : null}
-      </div>
-    )
+    return <SoundAttachment id={id} media={media} messageText={messageText} wentLine={wentLine} questRuns={questRuns} />
   }
 
   if (!blocked && kind === "video") {

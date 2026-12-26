@@ -11,7 +11,7 @@ Read this before you write code. It says where a new thing goes, so that two que
 | Words and sums | `src/status.ts`, `src/words.ts`, `src/clock.ts`, `src/needs.ts`, `src/need-rules.ts` | Decide and say, without waiting for anything | only each other and types |
 | Store | `src/store.ts`, `src/schema.ts` | Keeps every document | types |
 | Hands | `src/git.ts`, `src/t3.ts`, `src/servers.ts` | Git, agents and commands on the servers | store, words |
-| Engine | `src/quests.ts` | Takes each quest one step further | store, hands, words, and the God to tell it |
+| Engine | `src/engine/`, one file for each step; `src/quests.ts` is its door and its clock | Takes each quest one step further | store, hands, words, and the God to tell it |
 | God | `src/god.ts`, `src/prompts.ts`, `src/prompt-folder.ts` | Answers people and makes quests | engine, store, words |
 | Door | `src/main.ts`, `src/orders/` | Signing in, the API; what the page may ask for | all of `src/`; nothing imports `src/main.ts` |
 | Page | `src/web/` | What one sees | itself, and words and sums |
@@ -33,7 +33,7 @@ Checked by `deploy/tests/design.ts`:
 | A setting | One file in `src/web/settings/tabs/`, as `docs/ui.md` says | its import and its place in `src/web/settings/tabs.ts` |
 | A page or a part of one | `src/web/game/NAME.tsx`, and `NAME.css` beside it | a line in `src/web/routes.ts`, and where it is shown |
 | An order of the page | `src/orders/NAME.ts`: `export const orders = { "thing.do"(x, me) { … } } satisfies Orders`. It is found by itself. What the page sends is checked with `src/asked.ts`. The work itself is in `src/NAME.ts`. | one line in `src/rights.ts` |
-| A step or a rule of the engine | `src/NAME.ts`: decide there, without the store, as `src/turn.ts` does; the engine asks it | the line in `src/quests.ts` that asks |
+| A step or a rule of the engine | A step: `src/engine/NAME.ts`. A rule: `src/NAME.ts`, which decides without the store, as `src/turn.ts` does. Others import from `src/quests.ts`, the engine itself from its own files. | the line in the step that asks, or in `tick` in `src/quests.ts` |
 | A prompt, or a rule in one | The text as a constant in the file of your feature | one `${…}` in `src/prompts.ts` |
 | A kind of document | Its type in the file of your feature | a line in `src/types.ts`, `src/schema.ts`, `src/member.ts` |
 | A sentence people read | With its feature; the state of a quest only in `src/status.ts` | |
