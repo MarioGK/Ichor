@@ -4,12 +4,12 @@
  * Example for future fields (such as src/web/question.tsx or an inbox reply):
  *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
  */
-import { reducedMotion } from "./effects/prefs.ts"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
 import type { Project, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
+import { reducedMotion } from "./effects/prefs.ts"
 import { notice, order, useLive } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
 import { Icon, type Route } from "./ui.tsx"

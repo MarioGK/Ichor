@@ -6,12 +6,13 @@ import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, split
 import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
+import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting, writeTime } from "./clock.ts"
 import { giveBack as giveTryBack } from "./tries.ts"
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
-import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
+import { AFTER_LIVE, allOf, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "./leftovers.ts"
 import { git, type Git } from "./git.ts"
 import { blames, due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep, wish } from "./god.ts"
@@ -1559,7 +1560,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const into = all("quest").find(o => o.project === p.id && o.n === Number(text))
     if (into) joinInto(q, into, o => act(o, "stop"))
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
-    if (leftWords([q]).length) makeLeft(p, [q])
+    const left = allOf(q)
+    if (left.length) makeLeft(p, left)
   } else if (what === "make" && q.state === "delivered" && q.report) {
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
@@ -4398,9 +4400,9 @@ async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept | undefi
 }
 
 /** One quest out of what these left over. */
-function makeLeft(p: Project, from: Kept[]) {
-  const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.by, hero: from[0]!.hero })
-  for (const q of from) save("quest", { ...(fresh(q) ?? q), laterQuest: made.n } as Kept)
+function makeLeft(p: Project, from: Pick_<Kept>[]) {
+  const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero })
+  for (const { q, found } of from) { const now = (fresh(q) ?? q) as Kept; save("quest", { ...now, ...takenBy(now, found, made.n) } as Kept) }
 }
 
 /** Every few hours what the Angels left over becomes one quest. */
@@ -5009,6 +5011,7 @@ export function tick() {
       // After many tries it is left as it is: a branch too many harms nobody.
       if (!q.cleaned) { if (due(q)) once(`end ${q.id}`, () => finish(q), (_, n) => { if (n >= 30) move(q, { cleaned: true }) }) }
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
+      else if (needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else if (q.state === "stuck") {
       if (stuckHelp.on) stuckTick(q)
     } else if (q.state === "push?") {

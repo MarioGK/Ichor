@@ -2,7 +2,6 @@
  * Lazy-loaded diff components backed by @pierre/diffs (no editing, no WebAssembly, no external fetches).
  * Import this module only through ./diff-lazy.tsx so the first page stays light.
  */
-import { reducedMotion } from "./effects/prefs.ts"
 import {
   i18n,
   parsePatchFiles,
@@ -29,6 +28,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import "./diff.css"
 import { DIFF_WORKER_URL, isSupportedDiffLang } from "./diff-langs.ts"
+import { reducedMotion } from "./effects/prefs.ts"
 import { useTheme } from "./plate.ts"
 
 export type { FileDiffMetadata, SelectedLineRange }
@@ -646,8 +646,7 @@ function DiffFileInner({
     let cancelled = false
     let raf1 = 0
     let raf2 = 0
-    const reduce = reducedMotion()
-    const behavior: ScrollBehavior = reduce ? "auto" : "smooth"
+    const behavior: ScrollBehavior = reducedMotion() ? "auto" : "smooth"
 
     const tryDirect = (b: ScrollBehavior) => {
       const el = findMarkedElement(wrapRef.current?.querySelector("diffs-container")?.shadowRoot, selectedLines)

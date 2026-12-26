@@ -4,7 +4,6 @@
  * virtualization, and context expansion; draws the surrounding file list, folding, search, preferences,
  * and before/after image views in Ichor's style.
  */
-import { reducedMotion } from "./effects/prefs.ts"
 import {
   useCallback,
   useEffect,
@@ -39,6 +38,7 @@ import {
   type RectBox,
 } from "./cite.tsx"
 import { ChangeCount, DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
+import { reducedMotion } from "./effects/prefs.ts"
 import { Icon, type IconName } from "./icons.tsx"
 
 registerDiffSelection(diffSelection)

@@ -11,6 +11,7 @@
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
 import { clockSay } from "../../clock.ts"
+import questCss from "./quest.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
 import {
   memo,
@@ -3358,7 +3359,7 @@ export function QuestPageView({
                   )
                 })()}
 
-                {questEta && <EtaLine eta={questEta} large />}
+                {questEta && !(narrow && isGoLive) && <EtaLine eta={questEta} large />}
 
                 {/* Single clean progress vein (no duplicate ring, no duplicate numbers or state sentence!) */}
                 <div
@@ -3440,6 +3441,8 @@ export function QuestPageView({
                   onMove={handleMove}
                 />
               ) : null}
+
+              {narrow && isGoLive && questEta && <EtaLine eta={questEta} large />}
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
@@ -3738,6 +3741,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined}
       questChanges={summaryInfo?.count}
     />
+    <style>{questCss}</style>
     <style>{fightCss}</style>
   </>
 }
