@@ -117,6 +117,30 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   } }
 }
 
+/** Find a free own workshop without holding it during a runtime probe. */
+export function ownShopCandidate(p: Project, skip?: ReadonlySet<string>) {
+  const server = shopServers(p).find(s => !s.rented && !skip?.has(s.id) && open(s))
+  if (!server) {
+    const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !skip?.has(j.server) && !get("server", j.server)?.rented)
+    if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
+  }
+  return server
+}
+
+/** After a probe, reserve only the server that passed it. */
+export function takeOwnShop(p: Project, what: string, skip?: ReadonlySet<string>, checked?: string): Shop | undefined {
+  const server = checked === undefined ? ownShopCandidate(p, skip)
+    : shopServers(p).find(s => s.id === checked && !s.rented && !skip?.has(s.id) && open(s))
+  if (!server) return
+  asked.get(p.id)?.delete(what)
+  const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
+  jobs.set(server.id, [...at(server.id), job])
+  return { server, leave: () => {
+    if (!at(server.id).includes(job)) return
+    jobs.set(server.id, at(server.id).filter(j => j !== job))
+  } }
+}
+
 /** So many commands that failed on a rented machine are tried once more on one own server at the same time, beside its job. */
 const AGAIN_MOST = 2
 const agains = new Map<string, number>()
