@@ -3,6 +3,7 @@ import type { Kind as FileKind } from "./kinds.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
+import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
 /** A machine with T3 Code. No project has a server: work goes where there is room. */
@@ -63,11 +64,19 @@ export type Project = {
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
   routing?: string
+  /** False: no care at night, only when the owner asks for it. */
+  care?: boolean
   /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
   god?: Run
+  /** How the live page looked when it was tried last. The next version is compared with it. */
+  tried?: Tried & { commit: string }
+  /** Quests that broke the live page and were taken back, one after the other. */
+  backs?: number[]
+  /** The version that takes something back: once it runs, the page is looked at again. */
+  backCheck?: { commit: string; quests: number[]; saw: string[]; at: number }
   /** The last 40 turns of the God. Stripped from browser sockets. */
   godTurns?: GodTurn[]
   /** The God's second thread, for every turn with a member's words. Nothing from the folder or from other Gods was ever in it. */
@@ -192,6 +201,11 @@ export type RunTurn = {
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
 }
+
+export type LiveLook = { path?: string; words?: string }
+export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok: boolean; saw: string }
+/** The live page, opened and looked at. */
+export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
@@ -413,6 +427,36 @@ export type QuestHelpTried = {
   at: number
 }
 
+export type QuestHelpCaseStep = "plan" | "build" | "repair" | "check" | "judge" | "prepare" | "leader" | "task"
+
+export type QuestHelpCase = {
+  what: "slow" | "twice"
+  key: string
+  step: QuestHelpCaseStep
+  n?: number
+  thread?: string
+  server?: string
+  since: number
+  /** limitWords() for a slow step, or summary line for ended-twice. */
+  line: string
+  fromHistory?: boolean
+  /** Reasons of both ends for an ended-twice case. */
+  reasons?: [string, string]
+  /** Causes of both ends for an ended-twice case. */
+  causes?: ["answer" | "server", "answer" | "server"]
+  /** Last ended run for an ended-twice case, so said/ has its last words even after leader/judge is cleared. */
+  run?: Run
+}
+
+export type QuestHelpPending = {
+  n: number
+  do: "repair" | "model" | "owner" | "smaller"
+  text: string
+  tier?: Tier
+  model?: string
+  reply?: string
+}
+
 export type QuestHelp = {
   state: "looking" | "waiting" | "asked"
   /** Counts wakes for this quest, never reused. */
@@ -434,6 +478,16 @@ export type QuestHelp = {
   question?: string
   /** Short log of what the God already tried for this quest. */
   tried?: QuestHelpTried[]
+  /** Active non-stuck case (slow step or agent ended twice). On non-stuck quests ONLY `case` means help is active. */
+  case?: QuestHelpCase
+  /** Stored async decision for a case, carried out by the tick so a restart neither loses nor repeats it. */
+  pending?: QuestHelpPending
+}
+
+export type QuestGodNote = {
+  step: "plan" | "judge" | "check"
+  n?: number
+  text: string
 }
 
 export type LostTask = {
@@ -499,6 +553,12 @@ export type Quest = {
   lostTasks?: LostTask[]
   /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
   help?: QuestHelp
+  /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
+  looked?: string[]
+  /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
+  twiceReset?: Record<string, number>
+  /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
+  godNote?: QuestGodNote
   /** The God's words for the next Leader when replanning smaller. */
   advice?: string
   /** Id of the stuck quest that this urgent Ichor quest was made for. */
@@ -526,6 +586,10 @@ export type Quest = {
   /** Judge's check of each numbered wish, and which proofs back it. */
   asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
+  /** What broke on the live page since this is there. The owner decides whether it is taken back. */
+  broke?: { saw: string[]; at: number }
+  /** It is to be taken back from the main branch now. */
+  backWanted?: boolean
   /** The quest's own last commit, when `commit` is the one that it reached main with, together with others. */
   tip?: string
   /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
@@ -617,7 +681,18 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean }
+/** A recording whose text comes later, because the speech service was away or used up. */
+export type LateVoice = {
+  /** Who sent it, and whether that was the owner: their words are known then. */
+  by: string
+  owner?: boolean
+  project?: string
+  /** The oldest comes first, and after seven days it is given up. */
+  since: number
+  /** The text, when it was there before the message. */
+  text?: string
+}
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
@@ -648,8 +723,12 @@ export type Settings = {
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
   stars?: string[]
+  /** The owner's own speech word list (canonical spelling and "heard as" variants). Never sent to guests. */
+  words?: Word[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
+  /** The last versions of Ichor that ran, the newest first, and what was new in each. */
+  versions?: { version: string; at: number; news?: string[] }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }

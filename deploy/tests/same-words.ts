@@ -249,9 +249,10 @@ for (const q of quests) {
       import { quests } from "./deploy/made-up.ts"
       await openStore()
       const allNeeds = currentNeeds()
-      const guest = { id: "u-guest", owner: false, session: "s" }
-      const guestNeeds = tellsOf(guest, needsFor(guest))
       const needByQuest = new Map(allNeeds.filter(n => n.quest).map(n => [n.quest, n]))
+      // A member is told of their own wishes only, and none of these quests is theirs.
+      const member = { id: "u-guest", owner: false, name: "Guest", email: "guest@example.com" }
+      const memberTold = new Map(tellsOf(member, needsFor(member)).filter(n => n.quest).map(n => [n.quest, n]))
       const now = Date.UTC(2026, 5, 1, 12, 0, 0)
       const ownerDev = {
         id: "dev-owner", owner: true, endpoint: "https://fcm.googleapis.com/fcm/send/o",
@@ -268,8 +269,8 @@ for (const q of quests) {
         const ownerNeed = n ? decide({ now, device: ownerDev, needs: [n], seen: new Map([[n.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
         const liveItem = q.state === "delivered" ? buildLiveItem(q) : undefined
         const ownerLive = liveItem ? decide({ now, device: ownerLiveDev, needs: [], seen: new Map(), told: [], lives: [liveItem] }).send?.payload : undefined
-        const g = guestNeeds.filter(n => n.quest === q.id)
-        const guestRes = g.length ? decide({ now, device: guestDev, needs: g, seen: new Map(g.map(n => [n.key, now - WAIT_MS])), told: [] }).send?.payload : undefined
+        const g = memberTold.get(q.id)
+        const guestRes = g ? decide({ now, device: guestDev, needs: [g], seen: new Map([[g.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
         out[q.id] = { need: n, owner: ownerNeed ?? ownerLive, guest: guestRes }
       }
       console.log(JSON.stringify(out))
@@ -304,7 +305,7 @@ for (const q of quests) {
       }
 
       const pushed = pushById[q.id]
-      need(!pushed?.guest, `A member hears of a quest that is not their wish: ${q.id}`)
+      need(!pushed?.guest, `A member must never be told of a quest that is not their own: ${q.id}`)
       if (pushed?.need) {
         need(pushed.owner, `Missing owner push payload for needing quest ${q.id}`)
         eq(pushed.owner!.title, pushed.need.title, `Owner notification title must match openNeeds for ${q.id}`)

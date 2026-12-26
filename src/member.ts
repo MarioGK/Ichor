@@ -82,11 +82,17 @@ function projectOf(p: Project): Project {
   } as Project
 }
 
+const helpOf = (h: Quest["help"]): Quest["help"] => h && {
+  ...deep(pick(h, "state", "n", "reasons", "total", "after", "afterId", "forIchor", "until", "then", "mustAsk", "question", "tried")),
+  ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
+}
+
 const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "help", "instead", "ready", "behind", "behindStuck",
+  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
     "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
   ...pick(q, "commit"),
+  ...(q.help && { help: helpOf(q.help) }),
   ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
   ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
 }) as Quest

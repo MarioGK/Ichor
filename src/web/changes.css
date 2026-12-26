@@ -31,11 +31,8 @@
 
 .chg-icon {
   flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.9;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
+  fill: currentColor;
+  stroke: none;
 }
 
 /* --- Inline +12 -3 count --- */

@@ -34,12 +34,6 @@ const TIER_NAMES: Record<Tier, string> = {
 
 const MAX_ALLOWED = 20
 
-function ArrowIcon({ dir, size = 13 }: { dir: "up" | "down"; size?: number }) {
-  return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d={dir === "up" ? "M18 15l-6-6-6 6" : "M6 9l6 6 6-6"} />
-  </svg>
-}
-
 export function ModelSettings({
   p,
   catalog,
@@ -199,7 +193,7 @@ export function ModelSettings({
         <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}
           draw={(m, put) => <ModelPick value={m} onPick={m => { if (m) put(m) }} label={`Model of the ${name}`} tier={tier} project={p.id} first={inUse} catalog={catalog} history={history} />}>
         <details className="st-fold">
-          <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
+          <summary className="fold-sum"><Icon name="down" size={14} />{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
           <div className="ms-allowed">
             {allowed.length > 0 && <ul className="ms-chips">
               {allowed.map((m, idx) => {
@@ -215,7 +209,7 @@ export function ModelSettings({
                       disabled={idx === 0}
                       onClick={() => moveAllowed(tier, idx, idx - 1)}
                     >
-                      <ArrowIcon dir="up" size={13} />
+                      <Icon name="up" size={14} />
                     </button>
                     <button
                       type="button"
@@ -225,7 +219,7 @@ export function ModelSettings({
                       disabled={idx === allowed.length - 1}
                       onClick={() => moveAllowed(tier, idx, idx + 1)}
                     >
-                      <ArrowIcon dir="down" size={13} />
+                      <Icon name="down" size={14} />
                     </button>
                   </>}
                   <button
@@ -238,7 +232,7 @@ export function ModelSettings({
                       setTierAllowed(tier, allowed.filter(x => x !== m))
                     }}
                   >
-                    <Icon name="close" size={12} />
+                    <Icon name="close" size={14} />
                   </button>
                 </li>
               })}
