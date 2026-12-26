@@ -6,10 +6,12 @@
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
+import { testVoiceDeliveryInteractions } from "./voice-delivery-controls.ts"
 
 let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
+await testVoiceDeliveryInteractions()
 const q = JSON.stringify, ichor = await start()
 const row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
 const state = (page: Page, id: string) => page.eval<string>(`${row(id)}?.dataset.state`)
@@ -101,6 +103,19 @@ const oneGod = () => withPage({}, async page => {
   need(P().models.judge === reviewer && await page.eval(`!!${row("judge")}.querySelector(".mp-trigger")`), "The selected Angel must remain editable while other roles change.")
   await model(page, "judge", "codex/reviewer:low"); await until("Angel model", () => P().models.judge === "codex/reviewer:low")
   await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto")
+  // Voice delivery: only Automatic and Transcript only are exposed; changing a route leaves roles untouched.
+  const modelsBefore = JSON.stringify(P().models)
+  const vdRadios = await page.eval<string[]>(`[...${row("voiceDelivery")}.querySelectorAll('input[type="radio"]')].map(e => e.value)`)
+  need(vdRadios.length === 2 && vdRadios[0] === "automatic" && vdRadios[1] === "transcript", `Unexpected voice delivery choices: ${vdRadios.join(",")}`)
+  await page.eval(`(() => { const s = ${row("voiceDelivery")}.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'codex/god'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await click(page, "voiceDelivery", "Transcript only")
+  await until("voice delivery transcript saved", () => P().voiceDelivery?.["codex/god"] === "transcript")
+  need(JSON.stringify(P().models) === modelsBefore, "Changing voice delivery must not change role models.")
+  await page.eval(`(() => { const s = ${row("voiceDelivery")}.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'codex/party'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  need(await page.eval(`${row("voiceDelivery")}.querySelector('input[value="automatic"]').checked`), "Another route must stay Automatic.")
+  await page.eval(`(() => { const s = ${row("voiceDelivery")}.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'codex/god'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  await click(page, "voiceDelivery", "Reset to Automatic")
+  await until("voice delivery reset", () => !P().voiceDelivery?.["codex/god"])
   await open(page, "w/cinder/setup/teach"); await write(page, "words", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
   await open(page, "w/cinder/setup/servers"); await click(page, "rule", "Only"); await click(page, "servers", "delta"); await until("the servers", () => P().rule === "only" && P().servers.join() === "delta")
   await open(page, "w/cinder/setup/routines"); await click(page, "night"); await until("no care at night", () => P().care === false)

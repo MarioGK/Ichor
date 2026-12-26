@@ -7,6 +7,7 @@ import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
 import { atCapacity } from "../model-capacity.ts"
 import { canRun } from "../catalog.ts"
+import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { getHearing, needsTry } from "../hearing.ts"
 import { rentedName } from "../rent-models.ts"
@@ -256,19 +257,23 @@ export const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(()
 export const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
 export const serverOf = (r: Run): Server | undefined => get("server", r.server)
 
-/** Puts the files of a message on a server, and says where. Agents have no key to fetch them themselves. */
-export async function bring(s: Server | undefined, ids: string[] | undefined): Promise<string> {
+/** Match the provider route used by T3 on a machine without logins. */
+function receivingModel(s: Server | undefined, model: string) {
+  return s?.rented || s?.proxied ? rentedName(model)?.model : model
+}
+
+export async function bring(s: Server | undefined, ids: string[] | undefined, project?: string, model = ""): Promise<string> {
   // Text-only question replies have no attachment transport.
-  return (await bringFilesWithSound(s, ids, { model: "", forceWords: true })).text
+  return (await bringFilesWithSound(s, ids, { project, model: receivingModel(s, model) ?? model, forceWords: true })).text
 }
 
 /** Puts files on a server and routes audio files as sound or words for the target model. */
 export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
   // Use only a current probe for this exact destination. Only the owner's hearing order may run a probe.
-  const model = s?.rented || s?.proxied ? rentedName(opts.model)?.model : opts.model
+  const model = receivingModel(s, opts.model)
   const heard = s && model && getHearing(s.id, model)
   if (!s || !model || !heard || heard.real !== "heard" || !heard.at || heard.at > Date.now() || needsTry(s.id, model)) {
-    return bringFilesWithSound(s, ids, opts)
+    return bringFilesWithSound(s, ids, { ...opts, model: model ?? opts.model })
   }
   return bringFilesWithSound(s, ids, { ...opts, model, directSound: { decideSound, getHearing } })
 }
@@ -394,7 +399,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     // Quest history can be shortened or omitted in an agent prompt. Only suppress
     // a transcript if the actual prompt already carries the complete words.
     const brought = x.media?.length
-      ? await bringWithSound(s, x.media, { model: runModel, noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
+      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
       : undefined
     const files = brought ? brought.text : ""
     const extra = await x.extra?.(s)
@@ -455,6 +460,11 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       }
       throw e
     }
+  } catch (e) {
+    if (!(e instanceof TranscriptUnavailable) || !quest) throw e
+    const current = get("quest", quest)
+    if (current) stuck(current, e.message, "error")
+    return { wait: e.message }
   } finally {
     hold?.()
   }
@@ -465,7 +475,7 @@ export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => voi
   if (!canResumeReview(r)) return
   tellRun(r, async () => {
     if (!q.media?.length) return prompts.steer(text, "")
-    const brought = await bringWithSound(serverOf(r), q.media, { model: r.model, noteText: text, forceWords: (q as Kept).soundFailed?.judge })
+    const brought = await bringWithSound(serverOf(r), q.media, { project: q.project, model: r.model, noteText: text, forceWords: (q as Kept).soundFailed?.judge })
     return {
       text: prompts.steer(text, brought.text),
       went: brought.went,
@@ -473,7 +483,7 @@ export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => voi
     }
   }, keep, { guardAsk: "judge" })
     .catch(e => {
-      if (e instanceof t3.SoundDeliveryUnknown) stuck(q, e.message, "error")
+      if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) stuck(q, e.message, "error")
       else console.error(`Quest ${q.n}: a thread did not get the message:`, message(e))
     })
 }
