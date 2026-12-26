@@ -205,6 +205,13 @@ class CDP {
     throw new Error(`Timed out waiting for: ${what}\nDiag: ${JSON.stringify(diag)}`)
   }
 
+  async reload() {
+    // The old document already satisfies the tray and speed checks.
+    await this.eval("window.__beforeReload = true")
+    await this.send("Page.reload")
+    await this.waitFor("new document", "!window.__beforeReload && document.readyState === 'complete'")
+  }
+
   async screenshot(path: string) {
     mkdirSync(resolve(path, ".."), { recursive: true })
     const { data } = await this.send("Page.captureScreenshot", { format: "png" })
@@ -565,6 +572,9 @@ async function main() {
   writeFileSync(micWav, encodeWav(mic48, 48_000))
 
   // Fake STT proxy (controllable)
+  // Startup resumes pending transcripts. Keep this one pending until the desktop sees it.
+  let finishHearing!: () => void
+  const hearing = new Promise<void>(resolve => { finishHearing = resolve })
   let sttText = "Listen before sending works cleanly"
   let sttMode: "normal" | "slow" = "normal"
   const sttServer = Bun.serve({
@@ -573,7 +583,8 @@ async function main() {
     async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === "/v1/audio/transcriptions" && req.method === "POST") {
-        await req.formData().catch(() => null)
+        const file = (await req.formData()).get("file")
+        if (file instanceof File && file.name === "late-upload.wav") await hearing
         if (sttMode === "slow") {
           return Response.json({ error: { message: "temporarily busy" } }, { status: 503, headers: { "retry-after": "2" } })
         }
@@ -613,7 +624,7 @@ async function main() {
       ICHOR_ORIGIN: ichorUrl,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
-      SPEECH: `http://127.0.0.1:${sttServer.port}/v1/audio/transcriptions`,
+      SPEECH: JSON.stringify({ url: `http://127.0.0.1:${sttServer.port}/v1` }),
       MODEL_URL: `http://127.0.0.1:${modelServer.port}/v1/chat/completions`,
       MODEL_KEY: "test-key",
     },
@@ -696,7 +707,7 @@ async function main() {
       await cdp.eval(`document.querySelector(".tray .chip-sound .vm-play").click()`)
 
       // 2. Reload before sending -> ready sound player survives reload in tray!
-      await cdp.send("Page.reload")
+      await cdp.reload()
       await cdp.waitFor("tray player survived reload", `!!document.querySelector(".tray .chip-sound .vm-play") && (document.querySelector(".say textarea")?.value || "").toLowerCase().includes("listen before sending")`, 12_000)
 
       // 3. Remove recording keeps the words in the textarea!
@@ -745,7 +756,7 @@ async function main() {
       await cdp.waitFor("failed upload shows Try again in tray", `document.querySelector(".tray .chip-sound")?.getAttribute("data-wrong") === "true" && !!document.querySelector(".tray .chip-sound .chip-retry")`, 12_000)
 
       // Reload while upload is failed: recording survives via IndexedDB, fails once more, then Try again succeeds!
-      await cdp.send("Page.reload")
+      await cdp.reload()
       await cdp.waitFor("reloaded failed recording shows Try again", `document.querySelector(".tray .chip-sound")?.getAttribute("data-wrong") === "true" && !!document.querySelector(".tray .chip-sound .chip-retry") && (document.querySelector(".say textarea")?.value || "").toLowerCase().includes("survived failed upload")`, 15_000)
       await cdp.eval(`document.querySelector(".tray .chip-sound .chip-retry").click()`)
       await cdp.waitFor("retry upload succeeded", `document.querySelector(".tray .chip-sound")?.getAttribute("data-state") === "ready"`, 10_000)
@@ -847,11 +858,12 @@ async function main() {
       await cdp.eval(`document.querySelector('[data-media-id="mv_words_2"] .vm-play').click()`)
 
       // 4. Seek by mouse click AND keyboard arrows with role=slider and spoken aria-valuetext
-      const seekCheck = await cdp.eval(`(() => {
+      const seekCheck = await cdp.eval(`(async () => {
         const sl = document.querySelector('[data-media-id="mv_sound_1"] .vm-slider');
         const r = sl.getBoundingClientRect();
         sl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, clientX: r.left + r.width * 0.5, clientY: r.top + r.height / 2 }));
         sl.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, clientX: r.left + r.width * 0.5, clientY: r.top + r.height / 2 }));
+        await new Promise(requestAnimationFrame);
         return { role: sl.getAttribute("role"), afterMouse: sl.getAttribute("aria-valuetext") || "", now: Number(sl.getAttribute("aria-valuenow")) };
       })()`)
       need(seekCheck.role === "slider" && seekCheck.now >= 1 && seekCheck.afterMouse.includes("of"), `Mouse seek failed: ${JSON.stringify(seekCheck)}`)
@@ -869,7 +881,7 @@ async function main() {
       await cdp.waitFor("speed is 1.5x", `document.querySelector('[data-media-id="mv_sound_1"] .vm-speed')?.textContent?.trim() === "1.5x"`)
       await cdp.eval(`document.querySelector('[data-media-id="mv_sound_1"] .vm-speed').click()`)
       await cdp.waitFor("speed is 2x", `document.querySelector('[data-media-id="mv_sound_1"] .vm-speed')?.textContent?.trim() === "2x"`)
-      await cdp.send("Page.reload")
+      await cdp.reload()
       await cdp.waitFor("speed 2x remembered after reload", `document.querySelector('[data-media-id="mv_sound_1"] .vm-speed')?.textContent?.trim() === "2x"`, 12_000)
       // Cycle back to 1x
       await cdp.eval(`document.querySelector('[data-media-id="mv_sound_1"] .vm-speed').click()`)
@@ -895,6 +907,7 @@ async function main() {
           wide: document.documentElement.scrollWidth > innerWidth + 1,
         };
       })()`)
+      finishHearing()
       need(chatChecks.wentSound && chatChecks.wentWords && chatChecks.wentFail, `Message.went lines missing: ${JSON.stringify(chatChecks)}`)
       need(chatChecks.m1NoDupWords, "Voice message must not duplicate words below player")
       need(chatChecks.m3Folded, "Long attached sound words must fold after ~4 lines")
@@ -961,6 +974,7 @@ async function main() {
       `Real iPhone not tried (unproven on device: microphone permission prompt, playback with mute switch on, locked screen, incoming call).`,
     )
   } finally {
+    finishHearing()
     for (const c of cdps) c.close()
     for (const p of procs) {
       try { p.kill("SIGTERM") } catch {}
