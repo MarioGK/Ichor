@@ -5,6 +5,7 @@
  * cookie auth (owner & member), 360x640 and 390x664 touch viewports, dark & light themes,
  * safe-area insets, reduced motion, open <details>, virtual keyboard height reduction,
  * first-page weight budget (+10% max), Chromium + WebKit (when available), and one proof sheet < 5 MB.
+ * `--page NAME` is the short look for a small change: that one routed page, at both phone widths.
  */
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -63,6 +64,8 @@ export type PhoneRunOptions = {
   budgetOverride?: BudgetSpec
   skipWebKit?: boolean
   quiet?: boolean
+  /** The name of one route: only that page is checked and pictured. */
+  page?: string
 }
 
 export type PhoneRunResult = {
@@ -1373,6 +1376,14 @@ export class WebKitBrowser {
 
 // --- Route verification helpers ---
 
+export function pageRoute(name: string): RouteDef | undefined {
+  return routes.find(r => r.name === name)
+}
+
+function noPage(name: string): string {
+  return `No page is named ${name}. Pages: ${routes.map(r => r.name).join(", ")}`
+}
+
 export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
   const values: Record<string, string | undefined> = {
     workspace: seeded.placeholders.workspace,
@@ -1590,8 +1601,8 @@ export async function auditPage(
 
 type SheetPanel = { label: string; png: Buffer }
 
-async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string): Promise<number> {
-  const cols = 8
+async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string, shown = "owner &amp; member, dark &amp; light"): Promise<number> {
+  const cols = Math.min(8, panels.length)
   const tileW = 210
   const tileH = 358
   const gap = 12
@@ -1619,7 +1630,7 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
     figure { display: grid; gap: 4px; }
     figcaption { font-size: 11px; color: #b5bac7; font-weight: 600; height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     img { width: ${tileW}px; height: ${tileH}px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
-  </style><body><h1>Ichor Phone Proof Sheet (owner &amp; member, dark &amp; light, ${panels.length} tiles)</h1><div class="grid">${
+  </style><body><h1>Ichor Phone Proof Sheet (${shown}, ${panels.length} tiles)</h1><div class="grid">${
     imgPaths.map(p => `<figure><figcaption>${esc(p.label)}</figcaption><img src="${p.href}"></figure>`).join("")
   }</div></body>`
 
@@ -1665,8 +1676,9 @@ async function runRoutedMatrix(opts: {
   checkKeyboard: boolean
   capturePanels?: SheetPanel[]
   verifyMemberBlocks?: boolean
+  only?: string
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
-  const { page, server, role, datasetLabel, width, height, theme, safeArea, openDetails, checkKeyboard, capturePanels, verifyMemberBlocks } = opts
+  const { page, server, role, datasetLabel, width, height, theme, safeArea, openDetails, checkKeyboard, capturePanels, verifyMemberBlocks, only } = opts
   const faults: PhoneFault[] = []
   let checked = 0
   const member = role === "member"
@@ -1681,7 +1693,7 @@ async function runRoutedMatrix(opts: {
   await page.waitFor(`!document.querySelector(".notices p[role=alert]")`, `${datasetLabel} ${role} socket open`)
   await page.clearErrors()
 
-  const allowedRoutes = routes.filter(r => canSee(r.name, false, member))
+  const allowedRoutes = routes.filter(r => canSee(r.name, false, member) && (!only || r.name === only))
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
     await page.eval(`location.hash = ${JSON.stringify(hash)}`)
@@ -1746,7 +1758,7 @@ async function runRoutedMatrix(opts: {
   }
 
   // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
-  if (role === "owner" && server.seeded.goLiveQuests?.length) {
+  if (!only && role === "owner" && server.seeded.goLiveQuests?.length) {
     const ws = server.seeded.placeholders.workspace
     for (const item of server.seeded.goLiveQuests) {
       const hash = `#w/${ws}/quest/${item.id}`
@@ -1962,14 +1974,96 @@ async function runNonRouteChecks(opts: {
   return { faults, checked }
 }
 
+async function writeProofSheet(
+  browser: ChromiumBrowser,
+  panels: SheetPanel[],
+  tmpDir: string,
+  faults: PhoneFault[],
+  outPath = defaultSheetPath(),
+  shown?: string,
+): Promise<Pick<PhoneRunResult, "sheetPath" | "sheetBytes" | "sheetTiles">> {
+  if (panels.length === 0) return {}
+  const sheetBytes = await composeSheet(browser, panels, tmpDir, outPath, shown)
+  if (sheetBytes > MAX_SHEET_BYTES) {
+    faults.push({
+      engine: "chromium",
+      page: "sheet",
+      context: "proof sheet",
+      kind: "budget",
+      detail: `proof sheet ${outPath} is ${(sheetBytes / 1048576).toFixed(2)} MB (> 5 MB limit)`,
+    })
+  }
+  return { sheetPath: outPath, sheetBytes, sheetTiles: panels.map(p => p.label) }
+}
+
+/** The short check for a small change: one page as the owner, with much data, dark, at both phone widths, in Chromium. */
+async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions): Promise<PhoneRunResult> {
+  const started = Date.now()
+  const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-"))
+  let much: RunningIchor | undefined
+  let chromium: ChromiumBrowser | undefined
+
+  try {
+    const muchHome = join(tmp, "ichor-much")
+    const fakeHome = join(tmp, "home")
+    mkdirSync(fakeHome, { recursive: true })
+    much = await startIchor({ ichorHome: muchHome, homeDir: fakeHome, seeded: seedPhoneDb(muchHome, "much") })
+
+    const measured = await measureFirstPageWeight(much.url)
+    const spec = opts.budgetOverride ?? loadBudget()
+    const faults: PhoneFault[] = [...checkBudget(measured, spec)]
+
+    chromium = await ChromiumBrowser.launch(chromeBin, tmp)
+    const page = await chromium.newPage()
+    const panels: SheetPanel[] = []
+    const wantSheet = opts.writeSheet !== false
+    let checked = 0
+    for (const size of [{ width: 390, height: 664, safeArea: true }, { width: 360, height: 640, safeArea: false }]) {
+      const res = await runRoutedMatrix({
+        ...size, page, server: much, role: "owner", datasetLabel: "much", only: name,
+        theme: "dark", openDetails: true, checkKeyboard: true,
+        capturePanels: wantSheet ? panels : undefined,
+      })
+      faults.push(...res.faults)
+      checked += res.checked
+    }
+    await page.close()
+
+    const sheet = wantSheet ? await writeProofSheet(chromium, panels, tmp, faults, opts.sheetPath, "owner, dark") : {}
+
+    return {
+      faults,
+      ...sheet,
+      chromiumRan: true,
+      webkitRan: false,
+      webkitNote: "WebKit skipped: one page only; the whole check runs it.",
+      budget: {
+        rawBytes: measured.rawBytes,
+        gzipBytes: measured.gzipBytes,
+        baselineRaw: spec.rawBytes,
+        baselineGzip: spec.gzipBytes,
+        maxIncreasePct: spec.maxIncreasePct,
+      },
+      pagesChecked: checked,
+      elapsedMs: Date.now() - started,
+    }
+  } finally {
+    await Promise.all([chromium?.close(), much?.stop()])
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+}
+
 export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRunResult> {
   const started = Date.now()
+  if (opts.page !== undefined && !pageRoute(opts.page)) throw new Error(noPage(opts.page))
   const chromeBin = findChromium()
   if (!chromeBin) {
     throw new Error(
       "Chromium is not installed. Install Playwright Chromium with `bunx playwright install chromium` or point ICHOR_CHROME to a Chromium executable.",
     )
   }
+
+  if (opts.page !== undefined) return runOnePage(opts.page, chromeBin, opts)
 
   const wkInfo = opts.skipWebKit ? { bin: undefined, why: "WebKit skipped by option." } : findWebKit()
   const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-"))
@@ -2174,23 +2268,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       ...pairThemes(memberDarkPanels, memberLightPanels),
       ...pairThemes(nonRouteDarkPanels, nonRouteLightPanels),
     ]
-    let sheetPath: string | undefined
-    let sheetBytes: number | undefined
-    let sheetTiles: string[] | undefined
-    if (wantSheet && sheetPanels.length > 0) {
-      sheetPath = opts.sheetPath ?? defaultSheetPath()
-      sheetBytes = await composeSheet(ch, sheetPanels, tmp, sheetPath)
-      sheetTiles = sheetPanels.map(p => p.label)
-      if (sheetBytes > MAX_SHEET_BYTES) {
-        faults.push({
-          engine: "chromium",
-          page: "sheet",
-          context: "proof sheet",
-          kind: "budget",
-          detail: `proof sheet ${sheetPath} is ${(sheetBytes / 1048576).toFixed(2)} MB (> 5 MB limit)`,
-        })
-      }
-    }
+    const sheet = wantSheet ? await writeProofSheet(ch, sheetPanels, tmp, faults, opts.sheetPath) : {}
 
     const webkitNote = wk
       ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search.tsx), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
@@ -2198,9 +2276,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
     return {
       faults,
-      sheetPath,
-      sheetBytes,
-      sheetTiles,
+      ...sheet,
       chromiumRan: true,
       webkitRan: !!wk,
       webkitNote,
@@ -2234,6 +2310,7 @@ if (import.meta.main) {
   let writeSheet = true
   let updateBudget = false
   let skipWebKit = false
+  let onePage: string | undefined
   for (let i = 2; i < process.argv.length; i++) {
     const a = process.argv[i]!
     if (a === "--out" && process.argv[i + 1]) outPath = process.argv[++i]
@@ -2241,6 +2318,14 @@ if (import.meta.main) {
     else if (a === "--no-sheet") writeSheet = false
     else if (a === "--update-budget") updateBudget = true
     else if (a === "--no-webkit") skipWebKit = true
+    else if (a === "--page") onePage = process.argv[i + 1]?.startsWith("--") === false ? process.argv[++i]! : ""
+    else if (a.startsWith("--page=")) onePage = a.slice(7)
+  }
+
+  // Before any server or browser is started.
+  if (onePage !== undefined && !pageRoute(onePage)) {
+    console.error(noPage(onePage || "(none given)"))
+    process.exit(2)
   }
 
   if (updateBudget) {
@@ -2260,7 +2345,7 @@ if (import.meta.main) {
     process.exit(0)
   }
 
-  const res = await runPhoneCheck({ writeSheet, sheetPath: outPath, skipWebKit })
+  const res = await runPhoneCheck({ writeSheet, sheetPath: outPath, skipWebKit, page: onePage })
   console.log(
     `Phone check (${(res.elapsedMs / 1000).toFixed(1)}s): ${res.pagesChecked} page audits across Chromium${res.webkitRan ? " + WebKit" : ""}, ` +
     `first-page weight ${(res.budget.gzipBytes / 1024).toFixed(1)} KB gz / ${(res.budget.rawBytes / 1024).toFixed(1)} KB raw ` +
