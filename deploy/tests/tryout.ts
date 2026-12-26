@@ -227,6 +227,19 @@ const chk = (what: TryCheck["what"], ok: boolean, saw = `${what} ${ok ? "ok" : "
   need(trying.page === tryPage && trying.own === isOwn && typeof trying.failed === "function", "trying object must expose page, own, failed")
 }
 
+// --- 4b. Right after a start no server is measured yet: the look waits for that ---
+{
+  const { save, show } = await import("../../src/store.ts"), { measured } = await import("../../src/tryout.ts"), p = mkProject("https://app.example.com/health")
+  const late = save("server", { id: "late", ssh: null, on: true })
+  let over = false
+  const look = measured(p, 20_000).then(() => { over = true })
+  await Bun.sleep(600)
+  need(!over, "The look did not wait for the servers.")
+  show("server", { ...late, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 8, totalGb: 16 } })
+  await Promise.race([look, Bun.sleep(3_000)])
+  need(over, "The look must go on once a server is measured.")
+}
+
 // --- 5. Real headless Chromium against a made-up local page ---
 
 const beforeProfiles = new Set(readdirSync(tmpdir()).filter(n => n.startsWith("ichor-tryout-")))

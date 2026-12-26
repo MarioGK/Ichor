@@ -25,8 +25,8 @@ export function judge(now: Tried, before?: Tried): Finding {
   }
   return { hard, soft }
 }
-/** Whether this try can be what the next one is compared with: nothing in it was only slow. */
-export const clear = (t: Tried) => t.checks.length > 0 && t.checks.every(c => c.ok || !SLOW.test(c.saw))
+/** Whether this try can be what the next one is compared with: nothing in it was only slow, and Ichor's own page was seen with eyes, signed in. */
+export const clear = (t: Tried, own = false) => t.checks.length > 0 && (!own || t.how === "browser") && t.checks.every(c => c.ok || !SLOW.test(c.saw))
 
 export const tryTiming = { againMs: 20_000, checkMs: 10 * 60_000 }
 
