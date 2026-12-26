@@ -305,8 +305,12 @@ function Field({ kind, row, label, placeholder, max, value, field, at, target, o
         setTimeout(() => { if (document.activeElement === el) el.scrollIntoView({ block: "nearest" }) }, 300)
       }}
       onChange={e => onChange(e.target.value)}
-      onBlur={e => onBlur(e.target.value)}
+      // To its own microphone is not leaving: an empty row would go away with it.
+      onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) onBlur(e.target.value) }}
       onKeyDown={e => { if (onEnter && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter() } }} />
-    {used && target && <Dictation field={field} target={{ project: target }} value={value} onChange={onChange} textarea={ref} />}
+    {/* A tap on the microphone leaves the cursor in the field, also in Safari, where a button takes no focus. */}
+    {used && target && <div onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}>
+      <Dictation field={field} target={{ project: target }} value={value} onChange={onChange} textarea={ref} />
+    </div>}
   </div>
 }
