@@ -993,6 +993,12 @@ main.atlas .atlas-needs-more {
   animation-play-state: paused !important;
 }
 
+/* Subdue ambient map loops during foreground effects or while typing in the map view */
+:root:has(> #effect:not([data-still])) :is(.atlas-vein-pulse, .atlas-beacon),
+.atlas:has(:is(textarea:focus, input[type="text"]:focus, [contenteditable="true"]:focus)) :is(.atlas-vein-pulse, .atlas-beacon) {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {
     .atlas-vein-pulse,

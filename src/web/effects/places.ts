@@ -15,10 +15,11 @@ export function visibleBox(el: Element | null | undefined): VisibleBox | null {
   if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true })) return null
   const r = el.getBoundingClientRect()
   if (r.width <= 0 || r.height <= 0) return null
-  let clipLeft = 0
-  let clipRight = innerWidth
-  let clipTop = 0
-  let clipBottom = innerHeight
+  const vv = window.visualViewport
+  let clipLeft = vv?.offsetLeft ?? 0
+  let clipRight = clipLeft + (vv?.width ?? innerWidth)
+  let clipTop = vv?.offsetTop ?? 0
+  let clipBottom = clipTop + (vv?.height ?? innerHeight)
   for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
     const cs = getComputedStyle(p)
     const clipX = cs.overflowX !== "visible"
@@ -40,9 +41,9 @@ export function visibleBox(el: Element | null | undefined): VisibleBox | null {
     const tr = tabbar.getBoundingClientRect()
     if (tr.width > 0 && tr.height > 0) clipBottom = Math.min(clipBottom, tr.top)
   }
-  // On QuestPage, `data-quest` sits on `<main class="questpage">` whose scroll area is `.qp-scroll` inside it.
-  if (el.classList.contains("questpage")) {
-    const sr = el.querySelector(".qp-scroll")?.getBoundingClientRect()
+  // Keep the quest tabs outside the stage even when the whole page owns the target.
+  if (el.matches(".questpage, .gq-page")) {
+    const sr = el.querySelector(".qp-scroll, .gq-scroll")?.getBoundingClientRect()
     const pane = sr && sr.width > 0 && sr.height > 0 ? sr : r
     clipLeft = Math.max(clipLeft, pane.left)
     clipRight = Math.min(clipRight, pane.right)
@@ -262,10 +263,10 @@ export function writingRects(): DOMRect[] {
   const active = document.activeElement
   if (active instanceof Element) {
     const field = active.closest(
-      'input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"]), textarea, select, [contenteditable="true"], [contenteditable=""]',
+      'input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"]), textarea, select, [contenteditable]:not([contenteditable="false"])',
     )
     if (field) {
-      const box = field.closest(".write, form") ?? field
+      const box = field.closest("form") ?? field.closest(".write") ?? field
       if (!added.has(box)) {
         const r = box.getBoundingClientRect()
         if (r.width > 0 && r.height > 0) rects.push(r)
