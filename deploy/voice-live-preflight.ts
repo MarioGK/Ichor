@@ -7,6 +7,7 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { MODEL_KEY_RE } from "../src/model-list.ts"
+import { hide, looksSecret } from "../src/secret.ts"
 import { decodeWav } from "../src/wav.ts"
 
 export const DEFAULT_SOUND_MODEL = "antigravity/gemini-4-neon"
@@ -16,9 +17,15 @@ const PROXY_MAX_BYTES = 25 * 1024 * 1024
 const PROBE_MAX_BYTES = 10 * 1024 * 1024
 const SILENCE_PEAK = 0.008
 const SILENCE_FRAME_RMS = 0.003
-const REQUIRED_TOOLS = ["bash", "git", "base64", "flock"] as const
+const REQUIRED_TOOLS = ["bash", "git", "base64", "flock", "timeout", "head", "sed"] as const
+const SAFE_FLAG_RE = /^--?[a-z][a-z0-9-]{0,31}$/i
 const SAFE_VERSION_RE = /^[^\s/\\]+$/
 const COMPACT_VERSION_RE = /"serverVersion":"[^"]+"/
+const CHUNK_ID_RE = /^[\x20-\x7e]{4}$/
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+
+const describeUnknownArg = (arg: string): string =>
+  SAFE_FLAG_RE.test(arg) && !looksSecret(arg) ? arg : "(hidden)"
 
 export type VoiceLiveArgs = {
   help?: boolean
@@ -48,7 +55,7 @@ export function parseVoiceLiveArgs(argv: readonly string[]): VoiceLiveArgs {
     } else if (a === "-h" || a === "--help") {
       return { help: true, soundModel, wordsModel, soundModelExplicit, wordsModelExplicit }
     } else {
-      throw new Error(`Unknown option: ${a}`)
+      throw new Error(`Unknown option: ${describeUnknownArg(a)}`)
     }
   }
   return { soundModel, wordsModel, soundModelExplicit, wordsModelExplicit }
@@ -130,6 +137,9 @@ function validateSpeechJson(raw: string, label: string): string | undefined {
   const obj = parsed as Record<string, unknown>
   if (typeof obj.url !== "string" || !obj.url.trim()) {
     return `${label} is missing a valid url.`
+  }
+  if (obj.url !== obj.url.trim() || CONTROL_CHAR_RE.test(obj.url) || !/^https?:\/\//.test(obj.url)) {
+    return `${label} url must start with lowercase http:// or https:// without surrounding whitespace.`
   }
   let url: URL
   try {
@@ -267,6 +277,102 @@ export type ValidatedRecording = {
   peak: number
 }
 
+function validateWavStructure(
+  bytes: Uint8Array,
+  path: string,
+  opts: { label: string; require16kMono?: boolean },
+): string | undefined {
+  const expectedKind = opts.require16kMono ? "16000 Hz mono 16-bit PCM WAV" : "WAV file"
+  if (bytes.byteLength < 44) {
+    return `${opts.label} recording at ${path} is not a valid ${expectedKind}.`
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tag = (off: number) => String.fromCharCode(bytes[off]!, bytes[off + 1]!, bytes[off + 2]!, bytes[off + 3]!)
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") {
+    return `${opts.label} recording at ${path} is not a valid ${expectedKind}.`
+  }
+
+  const riffSize = view.getUint32(4, true)
+  const expectedRiff = bytes.byteLength - 8
+  if (riffSize < 36 || riffSize > expectedRiff || expectedRiff - riffSize > 1) {
+    return `${opts.label} recording at ${path} has a WAV header length that does not match its bytes.`
+  }
+
+  let hasFmt = false
+  let audioFormat = 0
+  let channels = 0
+  let sampleRate = 0
+  let byteRate = 0
+  let blockAlign = 0
+  let bitsPerSample = 0
+  let dataOffset = -1
+  let dataSize = 0
+  let off = 12
+  const end = Math.min(bytes.byteLength, riffSize + 8)
+
+  while (off + 8 <= end) {
+    const id = tag(off)
+    if (!CHUNK_ID_RE.test(id)) {
+      return `${opts.label} recording at ${path} contains an invalid WAV chunk identifier.`
+    }
+    const size = view.getUint32(off + 4, true)
+    const body = off + 8
+    if (body + size > end) {
+      return `${opts.label} recording at ${path} has a WAV chunk whose length exceeds the file bytes.`
+    }
+    if (id === "fmt ") {
+      if (hasFmt) {
+        return `${opts.label} recording at ${path} has duplicate WAV fmt chunks.`
+      }
+      if (size < 16) {
+        return `${opts.label} recording at ${path} has an incomplete WAV fmt chunk.`
+      }
+      audioFormat = view.getUint16(body, true)
+      channels = view.getUint16(body + 2, true)
+      sampleRate = view.getUint32(body + 4, true)
+      byteRate = view.getUint32(body + 8, true)
+      blockAlign = view.getUint16(body + 12, true)
+      bitsPerSample = view.getUint16(body + 14, true)
+      hasFmt = true
+    } else if (id === "data") {
+      if (dataOffset >= 0) {
+        return `${opts.label} recording at ${path} has duplicate WAV data chunks.`
+      }
+      dataOffset = body
+      dataSize = size
+    }
+    off = body + size + (size & 1)
+  }
+
+  if (!hasFmt || dataOffset < 0) {
+    return `${opts.label} recording at ${path} is missing a WAV fmt or data chunk.`
+  }
+  if (off < end) {
+    return `${opts.label} recording at ${path} has unexpected trailing WAV bytes.`
+  }
+  if (channels < 1 || sampleRate < 1) {
+    return `${opts.label} recording at ${path} has an invalid WAV fmt chunk.`
+  }
+  if (audioFormat !== 1 && audioFormat !== 3) {
+    return `${opts.label} recording at ${path} uses unsupported WAV format ${audioFormat}.`
+  }
+  if ((audioFormat === 1 && bitsPerSample !== 16) || (audioFormat === 3 && bitsPerSample !== 32)) {
+    return `${opts.label} recording at ${path} uses unsupported ${bitsPerSample}-bit WAV sample depth for format ${audioFormat}.`
+  }
+
+  const frameBytes = channels * (bitsPerSample / 8)
+  if (opts.require16kMono && (audioFormat !== 1 || channels !== 1 || sampleRate !== 16_000 || bitsPerSample !== 16)) {
+    return `${opts.label} recording at ${path} must be 16000 Hz mono 16-bit PCM WAV (got ${sampleRate} Hz, ${channels} ch, ${bitsPerSample}-bit fmt ${audioFormat}).`
+  }
+  if (blockAlign !== frameBytes || byteRate !== sampleRate * frameBytes) {
+    return `${opts.label} recording at ${path} has an invalid WAV fmt header (byteRate/blockAlign mismatch).`
+  }
+  if (dataSize === 0 || dataSize % frameBytes !== 0) {
+    return `${opts.label} recording at ${path} has an invalid WAV data chunk length.`
+  }
+  return undefined
+}
+
 export function validateRecordingFile(
   path: string,
   opts: { label: string; require16kMono?: boolean; maxBytes?: number; minSeconds?: number; maxSeconds?: number },
@@ -291,6 +397,9 @@ export function validateRecordingFile(
     return { ok: false, error: `${opts.label} recording at ${path} exceeds ${Math.round(maxBytes / 1024)} KB.` }
   }
 
+  const structureError = validateWavStructure(bytes, path, opts)
+  if (structureError) return { ok: false, error: structureError }
+
   let sampleRate = 0
   let channels = 0
   let samples: Float32Array
@@ -300,34 +409,15 @@ export function validateRecordingFile(
     channels = decoded.channels
     samples = decoded.samples
   } catch {
-    return { ok: false, error: `${opts.label} recording at ${path} is not a valid 16-bit PCM mono WAV.` }
+    const expectedKind = opts.require16kMono ? "16000 Hz mono 16-bit PCM WAV" : "WAV file"
+    return { ok: false, error: `${opts.label} recording at ${path} is not a valid ${expectedKind}.` }
   }
 
   if (!Number.isFinite(sampleRate) || sampleRate <= 0 || samples.length === 0) {
     return { ok: false, error: `${opts.label} recording at ${path} has no audio samples.` }
   }
-  if (opts.require16kMono) {
-    if (channels !== 1 || sampleRate !== 16_000) {
-      return { ok: false, error: `${opts.label} recording at ${path} must be 16000 Hz mono 16-bit PCM WAV (got ${sampleRate} Hz, ${channels} ch).` }
-    }
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    let fmtOk = false
-    let dataOk = false
-    for (let off = 12; off + 8 <= bytes.byteLength; ) {
-      const id = String.fromCharCode(bytes[off]!, bytes[off + 1]!, bytes[off + 2]!, bytes[off + 3]!)
-      const size = view.getUint32(off + 4, true)
-      const body = off + 8
-      if (body + size > bytes.byteLength) break
-      if (id === "fmt " && size >= 16) {
-        fmtOk = view.getUint16(body, true) === 1 && view.getUint16(body + 2, true) === 1 && view.getUint32(body + 4, true) === 16_000 && view.getUint16(body + 14, true) === 16
-      } else if (id === "data") {
-        dataOk = size > 0 && size % 2 === 0
-      }
-      off = body + size + (size & 1)
-    }
-    if (!fmtOk || !dataOk) {
-      return { ok: false, error: `${opts.label} recording at ${path} must be a complete 16000 Hz mono 16-bit PCM WAV.` }
-    }
+  if (opts.require16kMono && (channels !== 1 || sampleRate !== 16_000)) {
+    return { ok: false, error: `${opts.label} recording at ${path} must be 16000 Hz mono 16-bit PCM WAV (got ${sampleRate} Hz, ${channels} ch).` }
   }
 
   const seconds = samples.length / sampleRate
@@ -388,10 +478,10 @@ export function runVoiceLivePreflight(opts: VoiceLivePreflightOptions): VoiceLiv
   }
 
   if (!MODEL_KEY_RE.test(opts.args.soundModel)) {
-    problems.push(`Invalid --sound-model "${opts.args.soundModel}" (expected provider/model).`)
+    problems.push("Invalid --sound-model (expected provider/model).")
   }
   if (!MODEL_KEY_RE.test(opts.args.wordsModel)) {
-    problems.push(`Invalid --words-model "${opts.args.wordsModel}" (expected provider/model).`)
+    problems.push("Invalid --words-model (expected provider/model).")
   }
 
   const speech = validateSpeechConfig({ env: opts.env, homes: opts.homes })
@@ -416,5 +506,5 @@ export function runVoiceLivePreflight(opts: VoiceLivePreflightOptions): VoiceLiv
 }
 
 export function formatPreflightFailure(problems: readonly string[]): string {
-  return `Voice live preflight failed before any model call:\n${problems.map(p => `- ${p}`).join("\n")}`
+  return `Voice live preflight failed before any model call:\n${problems.map(p => `- ${hide(p)}`).join("\n")}`
 }
