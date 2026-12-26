@@ -36,7 +36,7 @@ import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLAC
 import { all, get, newId, remove, save } from "./store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import { IN_THE_WAY, inTheWay, turns, turnWhy, type Clash, type Turn } from "./turn.ts"
+import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, readJoin, type Joined, type Owner } from "./together.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
@@ -3287,16 +3287,8 @@ async function land(p: Project) {
   const easy = ready.filter(q => !q.alone)
   const group = (easy.length ? easy : ready.slice(0, 1)).slice(0, TOGETHER_MOST)
   const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "pushing" && now.commit === q.commit }
-  // What would clash with a quest that has the turn lets that one go first.
-  const holders = (all("quest") as Kept[]).filter(q => q.project === p.id && q.turn && ["working", "judging", "pushing"].includes(q.state))
-  if (holders.some(h => group.some(q => q.id !== h.id))) {
-    const g = await git(p, IN_THE_WAY, { GROUP: group.map(q => `${q.n} ${q.commit}`).join("\n"), TURNS: holders.map(h => `${h.n} ${branchOf(h)}`).join("\n") })
-    if (g.ready && g.ok) for (const [n, by] of inTheWay(g.out, holders.map(h => ({ n: h.n, files: h.turn!.files })))) {
-      const i = group.findIndex(q => q.n === n && !q.turn)
-      if (i >= 0) { const [q] = group.splice(i, 1); if (same(q!)) wait(fresh(q!), { wait: turnWhy(by), cause: "quest" }) }
-    }
-    if (!group.length) return
-  }
+  // What the Angel has passed and Git joins cleanly lands at once and waits for nobody, not even for one that has the turn: that one is
+  // joined once more, which costs less than finished quests that stand still (25 December 2026: five of them, one for 27 minutes).
   for (const q of group) stepEvent(q, "send")
   const j = await joinAll(p, group)
   if ("wait" in j) { for (const q of group) if (same(q)) wait(fresh(q), j); return }
