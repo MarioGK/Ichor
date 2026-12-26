@@ -6,6 +6,7 @@ import type { Quest, Task } from "../../src/types.ts"
 import { QuestLineView } from "../../src/web/game/chat.tsx"
 import { questGlance } from "../../src/web/game/glance.ts"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
+import { Icon } from "../../src/web/icons.tsx"
 import { ReportView } from "../../src/web/report.tsx"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
@@ -25,6 +26,8 @@ const project = { id: "p", name: "Trial", live: "https://x.test", push: "alone",
 const view = renderToStaticMarkup(createElement(ReportView, { report, canAct: true, tell, linkOf: (n: number) => `#/q/${n}` }))
 need(view.indexOf("SHORT-ANSWER") < view.indexOf("Findings"), "The short answer comes first.")
 need(view.includes("Read the full report") && !/<details[^>]* open/.test(view), "A long report is folded.")
+const downIcon = renderToStaticMarkup(createElement(Icon, { name: "down", size: 16 }))
+need(count(view, `<summary>${downIcon}`) === 2, "Both report folds start with the shared down icon.")
 need(view.includes("Eye one") && view.includes("PART-TEXT"), "Each scout's part is there.")
 need(count(view, "Make a quest of it") === 1 && view.includes('href="#/q/8"'), "One button for the open suggestion, a link for the made one.")
 
