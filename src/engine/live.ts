@@ -1,4 +1,5 @@
 /** Step 6: is it live, does the page open, and back when it is broken. */
+import { git } from "../git.ts"
 import { hide } from "../secret.ts"
 import { clearQuestHelp } from "../stuck.ts"
 import { lateMates, onMain, timedOut } from "./reconcile-live.ts"
@@ -54,7 +55,7 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (!now || now.archived || !now.live || now.live !== p.live || now.branch !== p.branch || now.url !== p.url) return
       const all_ = mates(now, commit)
       if (r?.hard.length) {
-        if (!manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
+        if (all_.length && !manualOnly && !all_.some(o => o.recoveredRelease === commit) && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
@@ -64,7 +65,7 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (r?.tried.checks.some(c => c.what === "page" && c.ok)) {
         for (const late of lateMates(now, commit)) {
           clearQuestHelp(late.id)
-          const resumed = move(late, { state: "going", help: undefined, godNote: undefined, why: LOOKING }, { what: "resumed" })
+          const resumed = move(late, { state: "going", recoveredRelease: commit, help: undefined, godNote: undefined, why: LOOKING }, { what: "resumed" })
           if (resumed) all_.push(resumed)
         }
       }
@@ -182,7 +183,7 @@ export async function reconcileLive(p: Project, q: Kept) {
   if (!lateMates(cur, q.commit).length) retryAt.delete(key)
 }
 
-export async function going(p: Project, q: Kept) {
+export async function going(p: Project, q: Kept, run = git) {
   const proj = get("project", p.id) ?? p
   if (proj.archived) return
   if (!proj.live) return void deliver(proj, q)
@@ -217,7 +218,7 @@ export async function going(p: Project, q: Kept) {
     // Only cache proven ancestors. Unknown or off-branch versions can reach main between polls.
     const due = seen !== running || started - (checked ?? 0) >= 60_000 || started - pushed >= liveTiming.waitMs
     if (/^[0-9a-f]{7,64}$/.test(running) && due) {
-      const confirmed = await onMain(curProj, want, running)
+      const confirmed = await onMain(curProj, want, running, run)
       now = fresh(now)
       curProj = get("project", p.id) ?? curProj
       if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
@@ -231,7 +232,7 @@ export async function going(p: Project, q: Kept) {
   if (liveTries.has(p.id + " " + commit)) return
   // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
-  if (never && manualOnly) return stuck(now, never, "live")
+  if (never && (manualOnly || now.recoveredRelease === commit)) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
   goingState.set(q.id, { at: Date.now(), seen, checked, answered: "commit" in res })
