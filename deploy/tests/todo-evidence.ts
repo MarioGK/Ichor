@@ -97,7 +97,7 @@ try {
   need(!section.includes("src/god.ts:1596-1606,1882"), "Stale line-numbered engine-fault paragraph must be updated.")
   need(section.includes('"as"') && section.includes('"became"') && section.includes('"act"') && section.includes('"become"'),
     "Quest 27 section must explain current `as` handling and explicitly keep other typos (`act`, `become`) unsupported.")
-  need(/not retroactively counted as passes/i.test(section) && /remain unsupported/i.test(section),
+  need(/\b(?:not|none\b[^.\n]*?are)\s+retroactively counted as passes/i.test(section) && /remain unsupported/i.test(section),
     "Quest 27 section must state that historical misses are not retroactively counted as passes and other typos remain unsupported.")
 
   // 6. Verify source attribution table names every reported final-line source and keeps current HEAD Not proven.
