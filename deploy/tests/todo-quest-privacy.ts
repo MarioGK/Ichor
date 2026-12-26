@@ -1618,7 +1618,7 @@ try {
       const savedWake = store.get("message", wake.id)
       need(savedWake?.note === "done" && savedWake.became?.kind === "dropped", "todo wake closed safely")
       const savedTodo = wake.todo ? store.get("todo", wake.todo.id) : undefined
-      need(savedTodo?.state === "dropped", "todo dropped without rearming")
+      need(savedTodo?.state === "open" && !savedTodo.due, "failed match leaves work open without rearming")
       return undefined
     }
     need(child && child.id !== parent.id && child.goal.includes(String(parent.n)), "new quest names the stopped parent")
@@ -1776,7 +1776,7 @@ try {
   for (const q of [exported, savedExport]) {
     const view = await publicOnMain(q, ["Export invoices", "Export invoices as PDF for all customers."])
     eq(view.title, "Export invoices", "the title is only a prefix")
-    need(address.words(`w/${pShared.id}/quest/${q.id}`, [pShared], [view])?.includes("export-invoices"), "public title in address")
+    eq(address.words(`w/${pShared.id}/quest/${q.id}`, [pShared], [view]), `/lantern/${q.n}`, "quest address omits the public title")
     await checkUpgrade(q, ["OrchidBanner", "TulipBanner"], updates, q.id)
   }
   const notices = "Show maintenance notices on the dashboard."
@@ -1843,7 +1843,7 @@ try {
     const view = await publicOnMain(q, ["Enable dark theme"])
     eq(view.title, "Enable dark theme", "identical public title preserved")
     eq(view.goal, "Enable dark theme", "identical public goal preserved")
-    need(address.words(`w/${pShared.id}/quest/${q.id}`, [pShared], [view])?.includes("enable-dark-theme"), "identical public title in address")
+    eq(address.words(`w/${pShared.id}/quest/${q.id}`, [pShared], [view]), `/lantern/${q.n}`, "quest address omits the identical public title")
     await checkUpgrade(q, ["OrchidBanner", "TulipBanner"], identicalUpdates, q.id)
   }
   // Negative control for #20: non-wake ownerOnlyMessage fallback with title === goal stays hidden (present and pruned).

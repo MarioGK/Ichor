@@ -9,6 +9,10 @@ import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
 import type { Quest, Question, QuestionPart } from "../../types.ts"
+import { activeAnswer } from "../answer-session.ts"
+import { liveSnapshot, type State } from "../live.ts"
+import { isOwner } from "../../rights.ts"
+import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
@@ -152,7 +156,15 @@ export function setQuestionPartDrafts(questionId: string, next: Record<number, s
   }
 }
 
+// A disappearing Inbox entry or a second, read-only card is not an acknowledgement.
+const recovering = new Set<string>()
 export function clearQuestionDraft(questionId: string) {
+  if (activeAnswer()?.key === questionId || recovering.has(questionId)) return
+  discardDraft(questionId)
+}
+
+function discardDraft(questionId: string) {
+  recovering.delete(questionId)
   draftStore.delete(questionId)
   picksStore.delete(questionId)
   partDraftStore.delete(questionId)
@@ -211,12 +223,13 @@ function safeInternalHref(href?: string): string | undefined {
 
 export type QuestionCardProps = {
   question: Pick<Question, "id" | "state" | "kind" | "parts" | "about" | "secret" |
-    "answer" | "ended" | "by" | "why" | "task"> & { who?: Question["who"] }
+    "answer" | "ended" | "by" | "why" | "task"> & Partial<Pick<Question, "who" | "at" | "thread" | "server" | "n">>
   asker?: string
   since?: string
   body?: ReactNode
   project?: string
   queued?: boolean
+  godState?: (live: State) => AnswerState
   quest?: Pick<Quest, "id" | "n" | "title" | "project"> & Partial<Pick<Quest, "state" | "may" | "pushed">>
   /** Workspace name when shown in a room or inbox. */
   projectName?: string
@@ -224,7 +237,7 @@ export type QuestionCardProps = {
   questHref?: string
   /** True for the owner, false for a guest (read-only). */
   owner?: boolean
-  /** True when the live socket is open; false disables answering and explains why. */
+  /** True when the live socket is open. Offline drafts remain editable. */
   connected?: boolean
   /** True when the workspace is archived. */
   archived?: boolean
@@ -238,24 +251,56 @@ export type QuestionCardProps = {
   onTryAgain?: () => boolean
 }
 
-export const QuestionCard = memo(function QuestionCard({
-  question,
-  quest,
-  asker,
-  since,
-  body,
-  project = quest?.project,
-  queued,
-  projectName,
-  questHref,
-  owner = true,
-  connected = true,
-  archived = false,
-  error,
-  compact = false,
-  onAnswer,
-  onTryAgain,
-}: QuestionCardProps) {
+export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps) {
+  const editor = useAnswerEditor(props.question.id, props)
+  const {
+    question,
+    quest,
+    asker,
+    since,
+    body,
+    project = quest?.project,
+    godState,
+    projectName,
+    questHref,
+    owner = true,
+    archived = false,
+    compact = false,
+    onAnswer,
+    onTryAgain,
+  } = editor.original
+  const { queued, error } = props
+  const submitted = useRef<string | undefined>(undefined)
+  const revised = useRef(false)
+  function inspect(live: State): AnswerState {
+    if (live.state !== "open") return "offline"
+    if (godState) {
+      const result = godState(live)
+      return result === "sent" && revised.current ? "stale" : result
+    }
+    const q = live.quest.find(q => q.id === quest?.id)
+    const current = q?.questions?.find(item => item.id === question.id)
+    if (!isOwner(live.me) || !q || q.project !== project || !current ||
+      !live.project.some(p => p.id === project && !p.archived) ||
+      current.at !== question.at || current.thread !== question.thread || current.n !== question.n ||
+      current.server !== question.server || current.who !== question.who || current.task !== question.task ||
+      current.kind !== question.kind || current.about !== question.about || current.secret !== question.secret ||
+      JSON.stringify(current.parts) !== JSON.stringify(question.parts)) return "stale"
+    if (current.state === "answered" && submitted.current && current.by === "owner" && current.answer === submitted.current) {
+      return revised.current ? "stale" : "sent"
+    }
+    return current.state === "open" && q.state !== "delivered" && q.state !== "stopped" ? "open" : "stale"
+  }
+  const status = useAnswerState(editor.active, props.connected ?? true, inspect)
+  const connected = status !== "offline"
+  const stale = status === "stale"
+  useEffect(() => {
+    if (stale) recovering.add(question.id)
+    if (status === "sent") {
+      discardDraft(question.id)
+      editor.finish()
+    }
+  }, [status, question.id])
   const inputId = useId()
   const isSecret = secretQuestion(question)
   const [busyTag, setBusyTag] = useState<string | null>(null)
@@ -271,10 +316,12 @@ export const QuestionCard = memo(function QuestionCard({
 
   // Unlock buttons whenever the quest changes (state/answer/ended), connection changes, or a server error arrives.
   useEffect(() => {
+    if (godState && submitted.current && !error && connected) return
     const pendingTag = pendingTagRef.current
     pendingTagRef.current = null
     setBusyTag(null)
     if (error) {
+      submitted.current = undefined
       setLocalError(error)
       if (error.includes(SECRET_NOTICE)) {
         if (pendingTag === "__free__" || looksSecret(draftRef.current)) {
@@ -339,11 +386,12 @@ export const QuestionCard = memo(function QuestionCard({
   const safeHref = owner ? safeInternalHref(questHref) : undefined
   const settingsHref = owner && project ? safeInternalHref(`#w/${project}/setup`) : undefined
   const busy = queued || busyTag !== null
-  const disabled = !owner || !connected || archived || busy || !isOpen
+  const locked = !owner || archived || !isOpen || (busy && !stale && connected)
+  const disabled = locked || status !== "open"
 
   const sendReply = (text: string, tag: string) => {
     const clean = text.trim()
-    if (!clean || disabled) return
+    if (!clean || disabled || pendingTagRef.current || inspect(liveSnapshot()) !== "open") return
     if (looksSecret(clean)) {
       if (tag === "__free__") {
         setQuestionDraft(question.id, "")
@@ -364,10 +412,12 @@ export const QuestionCard = memo(function QuestionCard({
       return
     }
     setLocalError("")
-    const ok = onAnswer(question.id, clean)
+    const ok = tag === "__again__" && onTryAgain ? onTryAgain() : onAnswer(question.id, clean)
     if (typeof ok === "string") return setLocalError(ok)
     if (ok) {
       feel("send")
+      revised.current = false
+      submitted.current = clean
       pendingTagRef.current = tag
       setBusyTag(tag)
     } else {
@@ -375,21 +425,11 @@ export const QuestionCard = memo(function QuestionCard({
     }
   }
 
-  const sendTryAgain = () => {
-    if (disabled) return
-    setLocalError("")
-    const ok = onTryAgain ? onTryAgain() : onAnswer(question.id, TRY_AGAIN)
-    if (typeof ok === "string") return setLocalError(ok)
-    if (ok) {
-      feel("send")
-      setBusyTag("__again__")
-    } else {
-      setLocalError("Offline. Nothing was sent yet.")
-    }
-  }
+  const sendTryAgain = () => sendReply(TRY_AGAIN, "__again__")
 
   const togglePick = (partIdx: number, choice: string, multi?: boolean) => {
-    if (disabled) return
+    if (locked || stale || looksSecret(choice)) return
+    revised.current = true
     feel("switch")
     setLocalError("")
     setPicks(prev => {
@@ -404,12 +444,14 @@ export const QuestionCard = memo(function QuestionCard({
   }
 
   const updateDraft = (val: string) => {
+    revised.current = true
     setDraft(val)
     setQuestionDraft(question.id, val)
     if (localError) setLocalError("")
   }
 
   const updatePartText = (partIdx: number, val: string) => {
+    revised.current = true
     setPartTexts(prev => {
       const next = { ...prev, [partIdx]: val }
       setQuestionPartDrafts(question.id, next)
@@ -450,7 +492,7 @@ export const QuestionCard = memo(function QuestionCard({
         rows={1}
         maxLength={20_000}
         value={draft}
-        disabled={!connected || archived || busy}
+        readOnly={locked}
         placeholder="Write your answer…"
         onChange={e => updateDraft(e.target.value)}
         onKeyDown={e => {
@@ -483,6 +525,7 @@ export const QuestionCard = memo(function QuestionCard({
       cut="md"
       pad={compact ? "sm" : "md"}
       className="gask"
+      {...(owner && isOpen && !archived ? editor.events : {})}
       data-question={question.id}
       data-state={question.state}
       data-kind={question.kind}
@@ -596,7 +639,7 @@ export const QuestionCard = memo(function QuestionCard({
                                   aria-pressed={selected}
                                   icon={selected && <Icon name="check" size={14} />}
                                   feelKind={false}
-                                  disabled={disabled}
+                                  disabled={locked || stale}
                                   onClick={() => togglePick(i, choice, part.multi)}
                                 >
                                   <ChoiceLabel choice={choice} recommended={choice === recommended} />
@@ -616,7 +659,7 @@ export const QuestionCard = memo(function QuestionCard({
                           type="text"
                           className="gask-input gask-part-input"
                           value={partTexts[i] ?? ""}
-                          disabled={disabled}
+                          readOnly={locked}
                           aria-label={`Answer for part ${i + 1}`}
                           aria-describedby={inputId + "-warning-" + i}
                           placeholder="Write your answer…"
@@ -663,7 +706,7 @@ export const QuestionCard = memo(function QuestionCard({
                           aria-pressed={selected}
                           icon={selected && <Icon name="check" size={14} />}
                           feelKind={false}
-                          disabled={disabled}
+                          disabled={locked || stale}
                           onClick={() => togglePick(0, choice, true)}
                         >
                           <ChoiceLabel choice={choice} recommended={suggested} />
@@ -728,8 +771,15 @@ export const QuestionCard = memo(function QuestionCard({
 
         {/* Live status announcements for owner (offline, archived, sending, or refusal error) */}
         {isOpen && owner && (
-          !connected ? (
-            <p className="gask-status" role="status">
+          stale ? (
+            <div className="gask-status" role="status">
+              This question changed or closed. You can’t send this answer. Copy anything you want to keep before leaving.
+              {grouped && ready > 0 && !looksSecret(formatMultiAnswer(parts, picks, partTexts)) &&
+                <p className="gask-answered-text">{formatMultiAnswer(parts, picks, partTexts)}</p>}
+              <Button kind="quiet" onClick={editor.finish}>Done</Button>
+            </div>
+          ) : !connected ? (
+            <p data-answer-offline className="gask-status" role="status">
               Offline. Your draft is kept and can be sent once Ichor reconnects.
             </p>
           ) : archived ? (

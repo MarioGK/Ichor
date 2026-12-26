@@ -8,8 +8,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { freePort } from "./side.ts"
 
-const began = Date.now(), home = mkdtempSync(join(tmpdir(), "ichor-starts-")), port = freePort(), url = `http://127.0.0.1:${port}`
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
+// Fresh proof checkouts install dependencies only when a lockfile is present.
+if (process.env.ICHOR_PROOF) {
+  need(await Bun.file(join(import.meta.dir, "..", "bun.lock")).exists(), "Fresh Ichor proofs need bun.lock to install React and the other page dependencies.")
+}
+const began = Date.now(), home = mkdtempSync(join(tmpdir(), "ichor-starts-")), port = freePort(), url = `http://127.0.0.1:${port}`
 const app = Bun.spawn([process.execPath, "src/main.ts"], {
   cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit",
   env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", TS_URL: "http://127.0.0.1:9" },

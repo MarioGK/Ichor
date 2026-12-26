@@ -76,6 +76,7 @@ export function QuestVictoryView({
   tell,
   onAnswer,
   onBack,
+  onOpenChat,
   onRestore,
   onOpenDetails,
   onTry,
@@ -133,6 +134,7 @@ export function QuestVictoryView({
   tell: (what: string, text?: string) => boolean
   onAnswer: (questionId: string, text: string) => boolean
   onBack: () => void
+  onOpenChat?: () => void
   onRestore?: () => void
   onOpenDetails: () => void
   onTry: (t: TryTarget) => void
@@ -172,6 +174,11 @@ export function QuestVictoryView({
             <Tag tone="run" size="md" shape="bolt">
               {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
             </Tag>
+            {onOpenChat && (
+              <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
+                Chat
+              </Button>
+            )}
           </header>
 
           <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
