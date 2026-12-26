@@ -294,6 +294,14 @@ const ANCHORS: readonly [number, number][] = [
  * secondary to the Citadel and always reachable with a >= 44px button target.
  */
 export function cathedralLayout(layout: WorldLayout): CathedralLayout {
+  const upright = placeCathedral(layout, false)
+  if (!upright.fallback) return upright
+  // Short maps can leave a wide, shallow gap below the Citadel.
+  const beside = placeCathedral(layout, true)
+  return beside.fallback ? upright : beside
+}
+
+function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const compact = layout.size === "tight"
   const font = compact ? 12 : 13
   const lineH = font + 4
@@ -306,19 +314,22 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
   const scaled = Math.round(layout.citadel.art.h * 0.74)
   const underCitadel = layout.citadel.art.h > 36 ? layout.citadel.art.h - 4 : layout.citadel.art.h
   const fitHeight = Math.max(32, layout.height - h - 10)
-  const artH = Math.max(32, Math.min(scaled, maxArtH, underCitadel, fitHeight))
+  const artH = beside ? 32 : Math.max(32, Math.min(scaled, maxArtH, underCitadel, fitHeight))
   const artW = Math.round(artH * (64 / 72))
-  const art: Box = { x: Math.round((w - artW) / 2), y: -artH, w: artW, h: artH }
+  const art: Box = beside
+    ? { x: -artW, y: h - artH, w: artW, h: artH }
+    : { x: Math.round((w - artW) / 2), y: -artH, w: artW, h: artH }
   const body: Box = { x: 4, y: 4, w: w - 8, h: h - 8 }
 
-  const span = Math.max(w, artW)
-  const tall = h + artH
+  const span = beside ? w + artW : Math.max(w, artW)
+  const above = beside ? 0 : artH
+  const tall = h + above
 
   const hasSky = layout.citadel.art.y < 0
   const sky = hasSky ? skyline(layout.width, layout.height + CONTROLS_H) : undefined
   const hard: Box[] = [
     cardBounds(layout.citadel, 6),
-    ...layout.cities.map(city => cardBounds(city, 4)),
+    ...layout.cities.map(city => cardBounds(city, beside ? 2 : 4)),
   ]
   if (sky) hard.push(sky.sun)
 
@@ -329,7 +340,7 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
 
   const maxX = Math.max(4, layout.width - span - 4)
   const maxY = Math.max(4, layout.height - tall - 4)
-  const minY = sky ? Math.max(4, Math.min(sky.ground - artH, maxY)) : 4
+  const minY = sky ? Math.max(4, Math.min(sky.ground - above, maxY)) : 4
 
   const clampX = (x: number) => Math.round(Math.min(maxX, Math.max(4, x)))
   const clampY = (y: number) => Math.round(Math.min(maxY, Math.max(minY, y)))
@@ -338,7 +349,7 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
   const ys = new Set<number>([minY, maxY])
   const anchorPts = ANCHORS.map(([fx, fy]) => {
     const px = clampX(layout.width * fx - span / 2)
-    const py = clampY(layout.height * fy - artH)
+    const py = clampY(layout.height * fy - above)
     xs.add(px)
     ys.add(py)
     return { x: px, y: py }
@@ -394,7 +405,7 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
   const chosen = bestClean ?? bestNoHard ?? bestFallback ?? { x: clampX(layout.width - span - 8), y: minY }
   const fallback = !bestClean && !bestNoHard
   const boxX = chosen.x - Math.min(0, art.x)
-  const boxY = chosen.y + artH
+  const boxY = chosen.y + above
 
   return {
     box: { x: boxX, y: boxY, w, h },
