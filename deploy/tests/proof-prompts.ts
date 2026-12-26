@@ -128,6 +128,8 @@ need(flashPrompt.includes(quest.goal) && flashPrompt.includes(quest.words![0]!) 
   "Shorter review must keep requested work and the check against weakened repair tests.")
 need(flashPrompt.includes("material regression") && flashPrompt.includes("hypothetical failures") && !flashPrompt.includes("Unrelated leader memory"),
   "Flash should focus on material evidence.")
+need(flashPrompt.includes("Report each failure only once") && flashPrompt.includes('Leave "findings":[] unless there is a separate blocker'),
+  "A missed wish must not also be requested as a separate repair.")
 const recheck = prompts.judge(flash, quest, { tasks: [], files: "", passed: "abcdef1" })
 need(recheck.includes("git diff abcdef1..HEAD") && recheck.includes("Reuse earlier wish evidence"), "A passing Angel's recheck must focus on the join.")
 console.log(`Flash review input on the eight-proof fixture: ${originalPrompt.length} → ${flashPrompt.length} characters, ${Math.round((1 - flashPrompt.length / originalPrompt.length) * 100)}% smaller.`)
