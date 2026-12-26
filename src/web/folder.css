@@ -663,6 +663,49 @@
     gap: 14px;
   }
 
+  /* The page already sits between the header and the safe-area-aware tab bar.
+     Leave short screens and conflict previews free to scroll the whole form. */
+  .page:has(> .folder-column > .folder-writing) {
+    margin-bottom: var(--folder-keyboard, 0px);
+  }
+
+  .folder-column:has(> .folder-writing) {
+    display: block;
+    height: 100%;
+    padding-bottom: 0;
+  }
+
+  .folder-writing {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    gap: 10px;
+  }
+
+  .folder-writing > * {
+    flex: none;
+  }
+
+  .folder-writing label {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .folder-writing label:has(.folder-textarea) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 140px;
+    min-height: 0;
+  }
+
+  .folder-writing .folder-textarea {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 0;
+    overflow-y: auto;
+    resize: none;
+  }
+
   .folder-search {
     max-width: none;
     flex-basis: 100%;

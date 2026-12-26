@@ -65,7 +65,6 @@ export const Way = memo(function Way({
   const [hovered, setHovered] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
   const [dismissed, setDismissed] = useState<number | null>(null)
-  const [fullResult, setFullResult] = useState(false)
   const [box, setBox] = useState<{ w: number; h: number; lines: Line[] }>({ w: 0, h: 0, lines: [] })
   const prevBoxRef = useRef<{ w: number; h: number; sig: string }>({ w: 0, h: 0, sig: "" })
 
@@ -89,8 +88,6 @@ export const Way = memo(function Way({
     if (focused !== null && !tasks.some(t => t.n === focused)) setFocused(null)
     if (hovered !== null && !tasks.some(t => t.n === hovered)) setHovered(null)
   }, [tasks, pinned, focused, hovered])
-
-  useEffect(() => { setFullResult(false) }, [activeTask?.n])
 
   // Draw crisp SVG blood-vein curves between measured start, task buttons, and goal.
   const measureLines = () => {
@@ -254,10 +251,6 @@ export const Way = memo(function Way({
     if (focused !== null) setDismissed(focused)
   }
 
-  const summary = activeTask?.summary ?? ""
-  const longSummary = summary.length > 260 || summary.split("\n").length > 5
-  const shownSummary = longSummary && !fullResult ? `${summary.slice(0, 240).trimEnd()}…` : summary
-
   return <div ref={wrapRef} className="way" data-way="" data-target="way" data-dir={vertical ? "vertical" : "horizontal"} data-compact={compact || undefined} data-large={large || undefined}>
     <div className="way-head">
       <span className="way-title">Task graph</span>
@@ -360,11 +353,27 @@ export const Way = memo(function Way({
         {!!activeTask.held?.length && <div><dt>Held for file</dt><dd>{activeTask.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
       </dl>}
 
-      {summary && <div className="way-result">
-        <Markdown text={shownSummary} />
-        {longSummary && <button type="button" className="quiet more-btn" aria-expanded={fullResult} onClick={() => setFullResult(v => !v)}>{fullResult ? "Show less" : "Show all"}</button>}
-      </div>}
-      {!summary && activeTask.done_means && <p className="way-hint"><b>Done means:</b> {activeTask.done_means}</p>}
+      <TaskPreview key={activeTask.id} task={activeTask} />
     </div>}
   </div>
 })
+
+function TaskPreview({ task }: { task: Task }) {
+  const [expanded, setExpanded] = useState(false)
+  return <WayPreview task={task} expanded={expanded} toggle={() => setExpanded(v => !v)} />
+}
+
+export function WayPreview({ task, expanded, toggle }: {
+  task: Pick<Task, "summary" | "done_means">
+  expanded: boolean
+  toggle: () => void
+}) {
+  const text = task.summary || task.done_means
+  if (!text) return null
+  const long = text.length > 260 || text.split("\n").length > 5
+  const shown = long && !expanded ? `${text.slice(0, 240).trimEnd()}…` : text
+  return <div className={task.summary ? "way-result" : undefined}>
+    {task.summary ? <Markdown text={shown} /> : <p className="way-hint"><b>Done means:</b> {shown}</p>}
+    {long && <button type="button" className="quiet more-btn" aria-expanded={expanded} onClick={toggle}>{expanded ? "Show less" : "Show all"}</button>}
+  </div>
+}

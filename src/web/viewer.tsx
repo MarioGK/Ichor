@@ -1,6 +1,6 @@
 /**
  * In-chat file viewer for text, code, HTML/SVG source, CSV/TSV/Excel tables, PDF canvases,
- * Word, PowerPoint, zip listings, and safe fallback for programs and unknown files.
+ * Word, PowerPoint, zip listings, script source, and safe fallback for unreadable files.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind, type Readable } from "../kinds.ts"
@@ -239,8 +239,6 @@ type LoadedContent =
 
 function fallbackSentence(kind: Kind): string {
   switch (kind) {
-    case "program":
-      return "Programs are never opened or run here. Download the file only if you trust it."
     case "oldoffice":
       return "Old Office files (.doc, .xls, .ppt) cannot be shown here. Download the file to open it."
     case "archive":
@@ -255,7 +253,17 @@ function fallbackSentence(kind: Kind): string {
 }
 
 async function loadNonPdf(file: ViewerFile, kind: Kind, signal: AbortSignal): Promise<{ ok: true; content: LoadedContent } | { ok: false; err: LoadError }> {
-  if (kind === "program" || kind === "oldoffice" || kind === "archive" || kind === "picture" || kind === "sound" || kind === "video" || kind === "unknown") {
+  if (kind === "program") {
+    // Only the reader can distinguish decoded script source from binary bytes.
+    const v = await fetchViewJson(file.id, signal)
+    if (!v.ok) return v
+    const { text, missing = [] } = v.data
+    if (text) return { ok: true, content: { view: "text", text, mono: true, hasMore: false, missing } }
+    const [reason = "No readable source is available.", ...notes] = missing.filter(note => note.trim())
+    return { ok: true, content: { view: "fallback", sentence: reason, missing: notes } }
+  }
+
+  if (kind === "oldoffice" || kind === "archive" || kind === "picture" || kind === "sound" || kind === "video" || kind === "unknown") {
     return { ok: true, content: { view: "fallback", sentence: fallbackSentence(kind), missing: [] } }
   }
 
@@ -1194,7 +1202,7 @@ export function Files() {
 
   const banners: { tone: "warn" | "info"; text: string }[] = []
   if (file.odd) banners.push({ tone: "warn", text: file.odd })
-  if (kind === "program") banners.push({ tone: "warn", text: "Program file — kept safely as a download and never run." })
+  if (kind === "program") banners.push({ tone: "warn", text: "Not run. Download only if you trust this file." })
   if (file.macros) banners.push({ tone: "warn", text: "Contains macros — macros are never run here." })
   for (const m of missingNotes) {
     if (m.trim()) banners.push({ tone: "info", text: m })

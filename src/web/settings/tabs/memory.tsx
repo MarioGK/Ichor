@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { change, order, useLive } from "../../live.ts"
+import { freshNote } from "../../../fresh-notes.ts"
 import { FreshDialog } from "../../fresh.tsx"
 import { Known, short } from "../../ui.tsx"
 import { Own, Section, useRole } from "../row.tsx"
@@ -29,7 +30,7 @@ function View({ p }: ViewProps) {
       </Own>
     </Section>
     {!p.archived && <Section who="owner"><Own s={S.fresh}><div className="fresh-section"><button onClick={() => setOpen(true)}>Start fresh</button></div>
-      <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={live.message.filter(m => m.project === p.id && m.note === "open" && !m.wake)} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
+      <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={live.message.filter(m => m.project === p.id && freshNote(m))} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
   </>
 }
 export const memory: Tab = { id: "memory", place: "god", name: "Memory", what: "What this God knows about you and the project.", icon: "note", who: "member", items: S, now: ({ p }) => `${p?.memory?.length ?? 0} notes`, View }

@@ -56,7 +56,7 @@ function checkStatus(s: Status, label: string) {
   if (s.act) {
     checkSentence(s.act.label, `${label}.act.label`)
     need(
-      ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model"].includes(s.act.what),
+      ["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "say", "model"].includes(s.act.what),
       `${label}.act.what unknown: ${s.act.what}`,
     )
   }
@@ -226,30 +226,34 @@ const ALL_STATES: readonly QuestState[] = [
   eq(needsYou(ownerWaitQ), true, "needsYou owner wait")
   need(!sOwnerWait.now.includes(ownerWaitQ.why!), "owner wait must not leak raw q.why")
 
-  // q.behind uses one plain line without title and offers Start anyway
+  // q.behind uses one plain line without title and offers This one first
   const sBehind = say(byKey.working_behind!, tasks, { title: titleOf, now: NOW })
   eq(sBehind.group, "wait", "behind group")
   eq(sBehind.now, "Comes after quest 14.", "behind plain sentence without title")
-  eq(sBehind.you, "You have nothing to do, or press Start anyway.", "behind you")
-  eq(sBehind.act?.what, "anyway", "behind act.what")
-  eq(sBehind.act?.label, "Start anyway", "behind act.label")
+  eq(sBehind.you, "You have nothing to do, or press This one first.", "behind you")
+  eq(sBehind.act?.what, "first", "behind act.what")
+  eq(sBehind.act?.label, "This one first", "behind act.label")
+
+  const smallPlan = say({ ...byKey.working_behind!, small: true, state: "planning" }, tasks, { now: NOW })
+  eq(smallPlan.act?.what, "first", "small plans also keep Start anyway inside Details")
 
   // q.behind with two quests
   const sBehindTwo = say({ ...byKey.working_behind!, behind: [11, 12] }, tasks, { title: titleOf, now: NOW })
   eq(sBehindTwo.now, "Comes after quests 11 and 12.", "two behind quests")
   checkStatus(sBehindTwo, "behind_two")
 
-  // q.behind when stuck: plain stuck line, and `you` names short title + Start anyway
+  // q.behind when stuck: plain stuck line, and `you` names short title without Start anyway
   const sBehindStuck = say({ ...byKey.working_behind!, behind: [14], behindStuck: [14] }, tasks, { title: titleOf, now: NOW })
   eq(sBehindStuck.group, "wait", "stuck behind group")
   eq(sBehindStuck.now, "Comes after quest 14, which is stuck.", "stuck behind now")
   need(
     sBehindStuck.you.includes("Help quest 14")
     && sBehindStuck.you.includes("Redesign the weekly reading progress view")
-    && sBehindStuck.you.includes("Start anyway"),
+    && sBehindStuck.you.endsWith(" on.")
+    && !sBehindStuck.you.includes("Start anyway"),
     `stuck behind you wrong: ${sBehindStuck.you}`,
   )
-  eq(sBehindStuck.act?.what, "anyway", "stuck behind act.what")
+  eq(sBehindStuck.act?.what, "first", "stuck behind act.what")
   checkStatus(sBehindStuck, "behind_stuck")
 
   // q.behind with very long title stays <= 160 (both normal and stuck)
@@ -258,15 +262,15 @@ const ALL_STATES: readonly QuestState[] = [
   checkStatus(sBehindLong, "behind_long")
   const sBehindLongStuck = say({ ...byKey.working_behind_long!, behindStuck: [22] }, tasks, { title: titleOf, now: NOW })
   eq(sBehindLongStuck.now, "Comes after quest 22, which is stuck.", "behind long stuck now")
-  need(sBehindLongStuck.you.includes("Help quest 22") && sBehindLongStuck.you.includes("Start anyway"), `behind long stuck you: ${sBehindLongStuck.you}`)
+  need(sBehindLongStuck.you.includes("Help quest 22") && sBehindLongStuck.you.endsWith(" on.") && !sBehindLongStuck.you.includes("Start anyway"), `behind long stuck you: ${sBehindLongStuck.you}`)
   checkStatus(sBehindLongStuck, "behind_long_stuck")
 
-  // planning behind (builds on an open quest): plain line, Start anyway, Waiting badge, hidden from guests
+  // planning behind (builds on an open quest): plain line, This one first, Waiting badge, hidden from guests
   const qPlanBehind: Quest = { ...byKey.planning!, leader: undefined, behind: [14] }
   const sPlanBehind = say(qPlanBehind, tasks, { title: titleOf, now: NOW })
   eq(sPlanBehind.group, "wait", "planning behind group")
   eq(sPlanBehind.now, "Comes after quest 14.", "planning behind now")
-  eq(sPlanBehind.act?.what, "anyway", "planning behind act.what")
+  eq(sPlanBehind.act?.what, "first", "planning behind act.what")
   eq(badge(qPlanBehind), "Waiting", "planning behind badge")
   eq(badge(qPlanBehind, { guest: true }), "Plan", "guest hides planning behind badge")
   eq(
@@ -283,13 +287,17 @@ const ALL_STATES: readonly QuestState[] = [
   const qPlanBehindStopped: Quest = { ...byKey.planning!, leader: undefined, behind: [12], behindStopped: [12] }
   const sStopped1 = say(qPlanBehindStopped, tasks, { title: titleOf, now: NOW })
   eq(sStopped1.now, "Comes after quest 12, which was stopped.", "single stopped behind now")
-  eq(sStopped1.you, "Start quest 12 again, or press Start anyway.", "single stopped behind you")
+  eq(sStopped1.you, "Start quest 12 again.", "single stopped behind you")
   eq(sStopped1.needs, true, "single stopped behind needs")
   eq(sStopped1.group, "you", "single stopped behind group")
-  eq(sStopped1.act?.what, "anyway", "single stopped behind act.what")
-  eq(sStopped1.act?.label, "Start anyway", "single stopped behind act.label")
+  eq(sStopped1.act?.what, "first", "single stopped behind act.what")
+  eq(sStopped1.act?.label, "This one first", "single stopped behind act.label")
   eq(needsYou(qPlanBehindStopped), true, "needsYou planning behindStopped")
   checkStatus(sStopped1, "planning_behind_stopped_1")
+  const markedStopped = say({ ...qPlanBehindStopped, first: { at: NOW, with: [] } }, tasks, { now: NOW })
+  eq(markedStopped.now, "First in line. Waits for quest 12, which was stopped.", "marked stopped dependency")
+  eq(markedStopped.needs, true, "marked stopped dependency still needs the owner")
+  eq(markedStopped.act, undefined, "marked quest offers no duplicate action")
   // Guest hides behindStopped completely
   const sStoppedGuest = say(qPlanBehindStopped, tasks, { guest: true, title: titleOf, now: NOW })
   eq(sStoppedGuest.needs, false, "guest behindStopped needs false")
@@ -303,7 +311,7 @@ const ALL_STATES: readonly QuestState[] = [
   const qWorkStopped: Quest = { ...byKey.working_behind!, behind: [12], behindStopped: [12] }
   const sWorkStopped = say(qWorkStopped, tasks, { title: titleOf, now: NOW })
   eq(sWorkStopped.now, "Comes after quest 12, which was stopped.", "working stopped behind now")
-  eq(sWorkStopped.you, "Start quest 12 again, or press Start anyway.", "working stopped behind you")
+  eq(sWorkStopped.you, "Start quest 12 again.", "working stopped behind you")
   eq(sWorkStopped.needs, true, "working stopped behind needs")
   eq(sWorkStopped.group, "you", "working stopped behind group")
   eq(needsYou(qWorkStopped), true, "needsYou working behindStopped")
@@ -318,7 +326,7 @@ const ALL_STATES: readonly QuestState[] = [
   const qStopped2: Quest = { ...byKey.planning!, leader: undefined, behind: [12, 15], behindStopped: [12, 15] }
   const sStopped2 = say(qStopped2, tasks, { title: titleOf, now: NOW })
   eq(sStopped2.now, "Comes after quests 12 and 15, which were stopped.", "two stopped behind now")
-  eq(sStopped2.you, "Start quests 12 and 15 again, or press Start anyway.", "two stopped behind you")
+  eq(sStopped2.you, "Start quests 12 and 15 again.", "two stopped behind you")
   eq(sStopped2.needs, true, "two stopped needs")
   eq(sStopped2.group, "you", "two stopped group")
   eq(needsYou(qStopped2), true, "needsYou two stopped")
@@ -327,20 +335,20 @@ const ALL_STATES: readonly QuestState[] = [
   const qMixedStopRun: Quest = { ...byKey.planning!, leader: undefined, behind: [12, 14], behindStopped: [12] }
   const sMixedStopRun = say(qMixedStopRun, tasks, { title: titleOf, now: NOW })
   eq(sMixedStopRun.now, "Comes after quests 12 and 14 (quest 12 was stopped).", "mixed stopped+running now")
-  eq(sMixedStopRun.you, "Start quest 12 again, or press Start anyway.", "mixed stopped+running you")
+  eq(sMixedStopRun.you, "Start quest 12 again.", "mixed stopped+running you")
   eq(sMixedStopRun.needs, true, "mixed stopped+running needs")
   eq(sMixedStopRun.group, "you", "mixed stopped+running group")
-  eq(sMixedStopRun.act?.what, "anyway", "mixed stopped+running act")
+  eq(sMixedStopRun.act?.what, "first", "mixed stopped+running act")
   eq(needsYou(qMixedStopRun), true, "needsYou mixed stopped+running")
   checkStatus(sMixedStopRun, "behind_mixed_stop_run")
   // Mixed: one stopped + one stuck + one running
   const qMixedAll: Quest = { ...byKey.planning!, leader: undefined, behind: [12, 13, 14], behindStopped: [12], behindStuck: [13] }
   const sMixedAll = say(qMixedAll, tasks, { title: titleOf, now: NOW })
   eq(sMixedAll.now, "Comes after quests 12, 13 and 14 (quest 12 was stopped; quest 13 is stuck).", "mixed stopped+stuck+running now")
-  eq(sMixedAll.you, "Start quest 12 again, help quest 13 on, or press Start anyway.", "mixed stopped+stuck+running you")
+  eq(sMixedAll.you, "Start quest 12 again, help quest 13 on.", "mixed stopped+stuck+running you")
   eq(sMixedAll.needs, true, "mixed all needs")
   eq(sMixedAll.group, "you", "mixed all group")
-  eq(sMixedAll.act?.what, "anyway", "mixed all act")
+  eq(sMixedAll.act?.what, "first", "mixed all act")
   eq(needsYou(qMixedAll), true, "needsYou mixed all")
   checkStatus(sMixedAll, "behind_mixed_all")
   // Very many mixed behind quests stay within length limits
@@ -349,7 +357,7 @@ const ALL_STATES: readonly QuestState[] = [
   const sManyMixed = say(qManyMixed, tasks, { title: titleOf, now: NOW })
   eq(sManyMixed.needs, true, "many mixed needs")
   eq(sManyMixed.group, "you", "many mixed group")
-  eq(sManyMixed.act?.what, "anyway", "many mixed act")
+  eq(sManyMixed.act?.what, "first", "many mixed act")
   checkStatus(sManyMixed, "behind_many_mixed")
 
   // Only checks running

@@ -9,6 +9,7 @@ import { Icon, over } from "./ui.tsx"
 
 export type ChatModelsProps = {
   project?: Project
+  gods?: Project[]
   archived?: boolean
   /** Optional overrides for SSR tests. */
   owner?: boolean
@@ -18,13 +19,29 @@ export type ChatModelsProps = {
 }
 
 /** Model selector of the God in the head of its chat. Somebody without a God renders nothing and never fetches /models. */
-export function ChatModels({ project, owner, ...rest }: ChatModelsProps) {
+export function ChatModels({ project, gods, owner, ...rest }: ChatModelsProps) {
   const live = useLive()
   const sees = owner !== undefined ? owner : (live.seen && !!live.me && live.me.role !== "guest")
-  return sees && project ? <ChatModelsInner project={project} {...rest} /> : null
+  if (!sees) return null
+  if (gods && gods.length > 1) {
+    return <div className="mp-head-models" data-multiple>
+      {gods.map(g => <div className="mp-head-god" key={g.id}>
+        <strong>{g.name}</strong>
+        <GodModel {...rest} project={g} archived={!!g.archived} />
+      </div>)}
+    </div>
+  }
+  const god = gods?.[0] ?? project
+  if (!god) return null
+  const archived = rest.archived || !!god.archived
+  return <div className="mp-head-models" data-archived={archived || undefined}>
+    <GodModel {...rest} project={god} archived={archived} />
+  </div>
 }
 
-function ChatModelsInner({ project: g, archived, catalog, onPickGod, defaultOpen }: Omit<ChatModelsProps, "project" | "owner"> & { project: Project }) {
+type GodModelProps = Omit<ChatModelsProps, "project" | "gods" | "owner"> & { project: Project }
+
+function GodModel({ project: g, archived, catalog, onPickGod, defaultOpen }: GodModelProps) {
   const fetched = useModels()
   const cat = catalog ?? fetched
   const displayName = (raw: string) => {
@@ -35,32 +52,30 @@ function ChatModelsInner({ project: g, archived, catalog, onPickGod, defaultOpen
   }
   const current = g.models?.god ?? ""
   const shown = displayName(current)
-  if (archived) return <div className="mp-head-models" data-archived>
-    <span className="mp-head-static" title={shown}><span className="mp-head-val">{shown}</span></span>
-  </div>
+  if (archived) return <span className="mp-head-static" title={shown}>
+    <span className="mp-head-val">{shown}</span>
+  </span>
 
   const run = g.god
   const oldRaw = run && !run.ended ? run.model || current : undefined
   const notes = oldRaw === undefined ? undefined : [`The answer under way still comes from ${oldRaw ? displayName(oldRaw) : "the previous model"}.`]
-  return <div className="mp-head-models">
-    <ModelPick
-      value={current}
-      onPick={val => {
-        if (!val || val === current) return
-        if (onPickGod) onPickGod(g, val)
-        else order("project", { id: g.id, models: { god: val } })
-      }}
-      label={`Model of the God of ${g.name}`}
-      tier="god"
-      project={g.id}
-      notes={notes}
-      first={[current, ...(g.allowed?.god ?? [])].filter(Boolean)}
-      hideTriggerLimit
-      className="mp-head-btn"
-      catalog={cat}
-      defaultOpen={defaultOpen}
-    />
-  </div>
+  return <ModelPick
+    value={current}
+    onPick={val => {
+      if (!val || val === current) return
+      if (onPickGod) onPickGod(g, val)
+      else order("project", { id: g.id, models: { god: val } })
+    }}
+    label={`Model of the God of ${g.name}`}
+    tier="god"
+    project={g.id}
+    notes={notes}
+    first={[current, ...(g.allowed?.god ?? [])].filter(Boolean)}
+    hideTriggerLimit
+    className="mp-head-btn"
+    catalog={cat}
+    defaultOpen={defaultOpen}
+  />
 }
 
 const QUEST_TIERS: readonly [Exclude<Tier, "god">, string][] = [

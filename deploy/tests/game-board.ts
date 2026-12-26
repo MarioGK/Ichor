@@ -1,7 +1,7 @@
 /**
  * Comprehensive SSR + real-Chromium tests for the Round 2 forged Quest Board (src/web/game/board.tsx & board.css):
  * 1. Every quest state in deploy/made-up.ts (standalone full/small + strict guest redaction)
- * 2. All owner actions (Go, Go live / Add it to the project, Try again, Resume, Start anyway,
+ * 2. All owner actions (Go, Go live / Add it to the project, Try again, Resume, This one first,
  *    model choice + Other models, Change something, Add something, Pause, Stop, Open the quest,
  *    Thread links, Details, History, Show older)
  * 3. Dependency chains ("8 wait for Quest 11"), Today's wins (lit red), folded Older done
@@ -228,7 +228,7 @@ for (const q of quests) {
   need(stoppedHtml.includes(">Try again<") && countMatches(stoppedHtml, /data-main-button=""/g) === 0, "stopped: wrong actions")
 
   const behindHtml = renderCard("working_behind")
-  need(behindHtml.includes(">Start anyway<") && behindHtml.includes(">Pause<"), "working_behind: missing Start anyway / Pause")
+  need(behindHtml.includes(">This one first<") && !behindHtml.includes(">Start anyway<") && behindHtml.includes(">Pause<"), "working_behind: expected This one first and Pause, and no Start anyway on board card")
 
   const wantsHtml = renderCard("working_wants")
   need(wantsHtml.includes(">Use Anvil<") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"), "working_wants: missing model choice UI")
