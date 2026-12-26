@@ -27,7 +27,7 @@ import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
 import { apart, joinInto } from "./same.ts"
 import { proofLine } from "./proven.ts"
-import { changesHome, checksAll, collectQuestProofs, endProof, lightShop, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
+import { changesHome, checksAll, collectQuestProofs, endProof, lightShop, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, planProofProblems, planProveAll, proofText, prove, proveKey, readProve } from "./proving.ts"
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
@@ -3081,32 +3081,24 @@ async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
-  const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
-  const plans = group.map(q => {
-    const now = fresh(q) ?? q
-    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing, j.older)
-    const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
-    const where = plan.runWants.map((full, i) => {
-      // That it fails on the old code is shown once. After that only the new version counts.
-      const { before: _b, files: _f, ...now_ } = full
-      const shown = plan.entries[plan.runIndexes[i]!]?.before
-      const w: Prove = landing || (shown && (shown.late || shown.code !== (full.exit ?? 0))) ? now_ : full
-      const key = `${proveKey(w)}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${w.minutes ?? ""}`
-      let k = at.get(key)
-      if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
-      if (failed.has(plan.runIds[i]!)) first.add(k)
-      if (full.before) news.add(k)
-      return k
-    })
-    return { q, plan, where }
-  })
-  const share = (proofs?: Proof[]) => new Map(plans.map(({ q, plan, where }) => [q.id, mergeQuestProofs(plan, proofs && where.map(k => proofs[k]!), q.proofs)]))
+  const { plans, wants, bases, first, news } = planProveAll(
+    group.map(q => {
+      const now = fresh(q) ?? q
+      return { id: q.id, tasks: tasksOf(now), proofs: now.proofs }
+    }),
+    { main: j.main, starts: j.starts, older: j.older, landing },
+  )
+  const byId = new Map(group.map(q => [q.id, q]))
+  const share = (proofs?: Proof[]) => new Map(plans.map(({ id, plan, where, had }) => [id, mergeQuestProofs(plan, proofs && where.map(k => proofs[k]!), had)]))
   const show = (proofs?: Proof[]) => {
     const all_ = share(proofs)
-    for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
+    for (const { id } of plans) {
+      const q = byId.get(id)!
+      if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(id) } as Kept)
+    }
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on && { on }), ...((!on || group.every(q => q.small)) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first, ...(on && { on }), ...((!on || group.every(q => q.small)) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
