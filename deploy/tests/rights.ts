@@ -31,9 +31,9 @@ const docs: Record<string, any[]> = {
     { id: "h2", n: 2, project: "harbor", title: "Mine to go", goal: "g", state: "asking", by: "mem", round: 1, at: now, plan: { summary: "Paint", tests: [], risks: [], assumed: [] } },
     { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", better: [{ at: 1, text: "Now blue", words: "blue", by: "quarry" }], round: 1, at: now },
     { id: "h4", n: 4, project: "harbor", title: "Passed", goal: "g", state: "push?", by: "mem", round: 1, at: now },
-    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, bad: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 5, title: "Blast granite" }], data: "no", payments: "no" } } },
+    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, bad: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 1, title: "Blast granite" }], data: "no", payments: "no" } } },
     { id: "h6", n: 7, project: "harbor", title: "Asked about", goal: "g", state: "delivered", by: "mem", commit: "abc1234", round: 1, at: now, undo: { state: "asks", at: 1, found: { main: "abc1234", can: "yes", newer: [{ title: "granite" }], data: "yes", payments: "no" } } },
-    { id: "q1", n: 5, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
+    { id: "q1", n: 1, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
   task: [{ id: "th", quest: "h1", n: 1, title: "Brush", brief: "Brush it", after: [], state: "done", tries: 0, run: run("t1", "delta", { ended: 9 }), summary: "Brushed the pier" }, { id: "tq", quest: "q1", n: 1, title: "Drill granite", brief: "granite", after: [], state: "running", tries: 0, run: run("t2") }],
   leader: [{ id: "lh", project: "harbor", name: "Sable", field: "boats", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }, { id: "lq", project: "quarry", name: "Granite", field: "stone", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }],
   tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk about quarry", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
@@ -80,7 +80,9 @@ try {
   await started(`${url}/health`, app.exited)
   const ONLY = "Only the owner can do that."
   const owner = live("owner"), mem = live("mem")
-  await owner.until("The owner gets nothing", m => m.docs)
+  const initial = await owner.until("The owner gets nothing", m => m.docs)
+  const hidden = initial.quest.find((q: any) => q.id === "q1")
+  need(hidden?.project === "quarry" && hidden.n === 1 && hidden.state === "asking", "Missing Quarry Q1")
   const hello = await mem.until("A member gets nothing", m => m.docs && m)
 
   // 1. What they are sent.
@@ -90,6 +92,7 @@ try {
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
   need(hello.me.role === "member" && hello.home === undefined, "A member is not called a member, or is told of the God's folder")
   const h1 = hello.docs.quest.find((q: any) => q.id === "h1")
+  need(h1.n === 1 && h1.project === "harbor", "The member must see Harbor Q1")
   need(h1.goal.startsWith("Blue, by ssh") && h1.leader.server === "delta" && h1.leader.link === "" && h1.plan, "A member does not see the quest with its plan and Leader")
   need(hello.docs.project[0].memory.length === 1 && hello.docs.quest.find((q: any) => q.id === "h3").by === undefined, "Another God shows through the memory or a quest")
 
@@ -118,6 +121,7 @@ try {
   // 4. "Not yours" and "not there" sound the same.
   const same = async (order: string, theirs: object, none: object) => { const a = await mem.refused(order, theirs), b = await mem.refused(order, none); need(a === b, `${order} tells what is there: "${a}" and "${b}"`) }
   await same("quest", { id: "q1", what: "pause" }, { id: "nope", what: "pause" })
+  await same("quest", { id: "q1", what: "change", text: "Unauthorized" }, { id: "nope", what: "change", text: "Unauthorized" })
   await same("project", { id: "quarry", name: "x" }, { id: "nope", name: "x" })
   const stone = { stone: { slot: 1, founder: "lq" } }
   await same("places", { project: "quarry", places: stone }, { project: "nope", places: stone })
@@ -145,6 +149,14 @@ try {
   need(quota.status === 200 && JSON.stringify(await quota.json()) === '{"models":[]}', "A member gets no quota, or more than what is left")
   for (const a of ["login", "refresh"]) need(await status(`/quota/${a}`, { method: "POST", body: "{}" }) === 403, `A member can do quota/${a}`)
   need(await status("/api/state") === 401 && await status("/add/repos") >= 400, "The API or adding is open to a member")
+  for (const ref of ["q1", "q1?project=harbor", "1?project=quarry"]) {
+    for (const init of [{}, { method: "POST", body: JSON.stringify({ what: "pause" }) }]) {
+      const denied = await as("mem", `/api/quest/${ref}`, init)
+      need(denied.status === 401, "A member session reached the bearer quest API")
+      quiet("Denied quest request", await denied.text())
+    }
+  }
+  need(await status("/changes/q1/views") === 404, "A member can read Quarry Q1 changes")
   need((await as("out", "/live")).status === 403 && (await as("out", "/quota")).status !== 200, "Somebody in no God gets in")
 
   for (const path of ["/media/mh", "/media/mh/view", "/media/mh?download=1"]) { const t = await (await as("mem", path)).text(); need(t.includes("pier, seen from"), `${path} is empty`); quiet(path, t) }
@@ -159,6 +171,10 @@ try {
   mem.told.length = owner.told.length = 0
   mem.send("quest", { id: "h1", what: "pause" })
   await mem.until("A member cannot pause", m => m.doc?.id === "h1" && m.doc.state === "paused")
+  const check = live("owner")
+  const after = await check.until("No owner snapshot after member actions", m => m.docs)
+  deepStrictEqual(after.quest.find((q: any) => q.id === "q1"), hidden, "Member actions changed Quarry Q1")
+  check.close()
   mem.send("project", { id: "harbor", name: "Harbour" })
   await owner.until("A member cannot rename", m => m.doc?.id === "harbor" && m.doc.name === "Harbour" && m.doc.members?.[0] === "mem" && m.doc.routing === "OWNER-ROUTING")
   mem.send("server", { id: "delta", on: false })
@@ -204,6 +220,7 @@ try {
   await owner.until("The owner's order was lost", m => m.doc?.id === "q1" && m.doc.state === "paused")
   owner.send("quest", { id: "h1", what: "resume" })
   await mem.until("A change in their God is not told", m => m.doc?.id === "h1" && m.doc.state === "asking")
+  need(!mem.told.some(m => m.doc?.id === "q1"), "A member received a Quarry Q1 update")
   quiet("A change", mem.told); need(!mem.told.some(m => /^(quarry|q1|vq)$/.test(m.gone ?? "")), "A member hears of a God that is not theirs")
 
   // 9. Taken out: all is gone at once on the open page, and nothing opens any more.
