@@ -6,11 +6,12 @@
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota, Settings.
- * - The fifth phone slot goes to Inbox when wired, otherwise Teach for the owner.
+ * - The owner has Inbox in the fifth phone slot. Teach stays in the menu.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useEffect, useMemo, useState } from "react"
 import { godAt } from "../device.ts"
+import { inInbox } from "../../needs.ts"
 import { plain } from "../../blocks.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Task } from "../../types.ts"
@@ -74,6 +75,8 @@ function GodPicture({ p, active, surface }: { p: Project; active: boolean; surfa
 // 1. SIDE MENU (Desktop rail + Phone #menu view)
 // ==========================================================================
 
+const questionLabel = (n: number) => n === 1 ? "1 question waits" : `${n} questions wait`
+
 export type MenuProps = {
   route: Route
   current?: string
@@ -104,6 +107,7 @@ export function Menu({
 
   const allCounts = liveCounts(live, tasks, now)
   const totalAsks = allCounts.all.needsYou
+  const inboxCount = owner ? allCounts.all.needs.filter(inInbox).length : 0
   const totalRunning = allCounts.all.running
   const hasMoney = allCounts.hasMoney
   const activeAgents = allCounts.all.agentsCount
@@ -144,10 +148,10 @@ export function Menu({
       </header>
 
       <SearchTrigger />
-      {owner && <button type="button" className="mn-foot-btn" aria-current={route.at === "inbox" ? "page" : undefined}
-        onClick={() => nav("inbox")}>
-        <ArtIcon name="inbox" size={18} tone={tone} /> Inbox
-        {totalAsks > 0 && <span className="mn-badge" data-tone="you">{totalAsks}</span>}
+      {owner && <button type="button" className="mn-foot-btn mn-inbox" aria-current={route.at === "inbox" ? "page" : undefined}
+        onClick={() => { feel("switch"); nav("inbox") }}>
+        <ArtIcon name="inbox" size={18} tone={tone} /><span>Inbox</span>
+        {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={questionLabel(inboxCount)}>{inboxCount}</span>}
       </button>}
 
       <div className="mn-scroll" {...listProps}>
@@ -436,39 +440,34 @@ export function PhoneBar({
   const tasks = propTasks ?? tasksStore
   const tone = useArtTone()
   const nav = onGo ?? go
-  const guest = live.me?.role === "guest"
 
   const id = project?.id
   const allCounts = liveCounts(live, tasks)
-  const totalAsks = allCounts.all.needsYou
-  const hereScope = project ? allCounts.forProject(project.id) : undefined
-  const hereAsks = guest ? 0 : (hereScope?.needsYou ?? 0)
-  const hereRunning = hereScope?.running ?? 0
+  const needs = onOpenInbox ? allCounts.all.needs.filter(n => !inInbox(n)) : allCounts.all.needs
+  const hereAsks = id ? needs.filter(n => n.project === id).length : 0
+  const hereRunning = id ? allCounts.forProject(id).running : 0
 
   // A single workspace opens its Atlas directly on the home route.
   const inSpace = view === "atlas" || (route.at === "w" && (view === "chat" || view === "board" || view === "quest"))
-  const elsewhereAsks = Math.max(0, totalAsks - hereAsks)
-  const worldBadge = inSpace ? elsewhereAsks : totalAsks
+  const worldBadge = inSpace || onOpenInbox ? needs.length - hereAsks : needs.length
 
   const godReading =
     [project?.god, project?.memberGod].some(run => run && !run.ended)
 
   const base = `w/${id}`
-  const showTeach = isOwner(live.me) && !onOpenInbox
-  const teaching = showTeach && route.at === "settings" && route.id === "teach"
-  const cols = onOpenInbox || showTeach ? 5 : 4
+  const cols = onOpenInbox ? 5 : 4
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
       <button
         type="button"
         className="mn-ptab"
-        aria-current={view === "menu" || (view === "page" && !teaching && !inboxActive) ? "page" : undefined}
+        aria-current={view === "menu" || (view === "page" && !inboxActive) ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
         <ArtIcon name="citadel" size={18} tone={tone} />
         <span className="mn-ptab-label">Gods</span>
-        {!onOpenInbox && worldBadge > 0 && (
+        {worldBadge > 0 && (
           <span
             className="mn-ptab-badge"
             data-tone="you"
@@ -511,20 +510,13 @@ export function PhoneBar({
       >
         <ArtIcon name="quests" size={18} tone={tone} />
         <span className="mn-ptab-label">Quests</span>
-        {!onOpenInbox && hereAsks > 0 ? (
+        {hereAsks > 0 ? (
           <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(hereAsks)}>{hereAsks}</span>
         ) : hereRunning > 0 ? (
           <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />
         ) : null}
       </button>
 
-      {showTeach && (
-        <button type="button" className="mn-ptab" aria-label="Teach models" aria-current={teaching ? "page" : undefined}
-          onClick={() => { feel("switch"); nav("settings/teach") }}>
-          <ArtIcon name="tune" size={18} tone={tone} />
-          <span className="mn-ptab-label">Teach</span>
-        </button>
-      )}
       {onOpenInbox && (
         <button
           type="button"
@@ -535,7 +527,7 @@ export function PhoneBar({
           <ArtIcon name="inbox" size={18} tone={tone} />
           <span className="mn-ptab-label">Inbox</span>
           {inboxCount > 0 && (
-            <span className="mn-ptab-badge" data-tone="you">{inboxCount}</span>
+            <span className="mn-ptab-badge" data-tone="you" aria-label={questionLabel(inboxCount)}>{inboxCount}</span>
           )}
         </button>
       )}

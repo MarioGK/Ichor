@@ -1432,6 +1432,7 @@ export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
     thread: seeded.placeholders.thread,
     turn: seeded.placeholders.turn,
     file: seeded.placeholders.file,
+    entry: seeded.placeholders.entry,
   }
   const filled = fillRoute(def.pattern, values)
   return filled ? `#${filled}` : "#"
@@ -1472,7 +1473,8 @@ export function waitExprForRoute(
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
     case "inbox":
-      return `${base} && Boolean(document.querySelector(".ginbox h1"))`
+    case "inbox-entry":
+      return `${base} && Boolean(document.querySelector(".ib-page .ib-list, .ib-page .ib-empty"))`
     case "quota":
       return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":
@@ -1800,11 +1802,12 @@ async function runRoutedMatrix(opts: {
       const hash = hashForRoute(def, server.seeded)
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(80)
-      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasAgentPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
+      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasInbox: boolean; hasQuestPage: boolean; hasAgentPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
         hasServers: Boolean(document.querySelector(".sv-body")),
+        hasInbox: Boolean(document.querySelector(".ib-page, .ib-item, .mn-inbox")),
         hasFolder: Boolean(document.querySelector(".folder-group, .folder-card, .folder-off")),
         hasQuestPage: Boolean(document.querySelector(".gq-page")),
         hasAgentPage: Boolean(document.querySelector(".agentpage, [data-agent-view]")),
@@ -1814,6 +1817,7 @@ async function runRoutedMatrix(opts: {
       const leaked =
         (def.name === "workspace-atlas" && (state.view === "atlas" || state.hasAtlas)) ||
         (def.name === "servers" && (state.page === "servers" || state.hasServers)) ||
+        (def.page === "inbox" && (state.page === "inbox" || state.hasInbox)) ||
         ((def.name === "folder" || def.name === "folder-file") && (state.page === "folder" || state.hasFolder)) ||
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||

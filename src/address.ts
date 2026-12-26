@@ -8,7 +8,7 @@ export type Numbered = Pick<Quest, "id" | "n" | "project" | "title">
 /** What the server answers itself, by the first part of the path. A page never lies there. */
 export const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "looks", "media", "models", "open", "pdfjs", "push", "quota", "relay", "report", "share", "voice"]
 /** Pages of Ichor itself: how each route begins that does not lie in a workspace. */
-const PAGES = ["menu", "servers", "quota", "skills", "folder", "schedules", "settings"]
+const PAGES = ["menu", "inbox", "servers", "quota", "skills", "folder", "schedules", "settings"]
 /** Pages that share their name with an answer: opened in the browser it is the page, what the page asks for there is the answer. */
 const BOTH = ["quota"]
 /** No workspace is called so in an address. "w" and "r" are how addresses began before. */
