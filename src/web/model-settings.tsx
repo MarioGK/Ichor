@@ -30,9 +30,9 @@ export const MODEL_ITEMS = items({
   },
   voiceDelivery: {
     name: "Voice delivery",
-    what: "Choose whether each model route gets audio or only a transcript.",
-    help: "Automatic follows existing hearing and transport rules. Transcript only keeps the recording in Ichor while sending words. Settings match each provider route and ignore thinking level.",
-    words: "voice audio sound recording stt transcript model route delivery opus",
+    what: "Choose whether each model route gets audio, only a transcript, or audio without transcription.",
+    help: "Automatic follows existing hearing and transport rules. Transcript only keeps the recording in Ichor while sending words. Audio without transcription skips automatic transcription and sends the original recording only when fresh hearing evidence and transport limits allow; if delivery fails, the recording stays saved for playback, retry, or a deliberate model or preference change. Settings match each provider route and ignore thinking level.",
+    words: "voice audio sound recording stt transcript model route delivery opus direct",
   },
 })
 const TIERS: readonly [Tier, string][] = [["god", "God"], ["leader", "Leader"], ["party", "Party"], ["judge", "Angel"], ["helper", "Helpers"]]

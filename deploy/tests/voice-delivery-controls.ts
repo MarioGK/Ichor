@@ -1,9 +1,10 @@
-/** Per-model voice delivery controls: search, route deduplication, save failure recovery, retry, reset isolation, and reload. */
+/** Per-model voice delivery controls: search, route deduplication, three choices, save failure recovery, retry, reset isolation, recording recovery, and reload. */
 import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import type { Project } from "../../src/types.ts"
+import type { VoiceMedia } from "../../src/voice-intent.ts"
 import { MODEL_ITEMS, ModelSettings } from "../../src/web/model-settings.tsx"
 import type { CatalogModel } from "../../src/web/models.tsx"
 import { find } from "../../src/web/settings/find.ts"
@@ -66,10 +67,11 @@ function testSearchAndItemMetadata() {
   assert.equal(item.id, "voiceDelivery")
   assert.match(item.help, /Automatic follows existing hearing and transport rules/)
   assert.match(item.help, /Transcript only keeps the recording in Ichor while sending words/)
+  assert.match(item.help, /Audio without transcription skips automatic transcription/)
 
   const seen = (role: Seen["role"]) =>
     ({ role, live: { project: [], room: [], settings: [], server: [], habit: [] } } as unknown as Seen)
-  for (const query of ["voice delivery", "transcript", "opus", "recording"]) {
+  for (const query of ["voice delivery", "transcript", "opus", "recording", "direct"]) {
     const ownerHits = find(tabs, query, seen("owner")).map(h => `${h.tab.id}/${h.item?.id ?? ""}`)
     const memberHits = find(tabs, query, seen("member")).map(h => `${h.tab.id}/${h.item?.id ?? ""}`)
     assert.ok(ownerHits.includes("models/voiceDelivery"), `Owner search for "${query}" missed models/voiceDelivery: ${ownerHits.join(", ")}`)
@@ -78,6 +80,7 @@ function testSearchAndItemMetadata() {
 }
 
 type VoiceControls = typeof import("../../src/web/voice-delivery-settings.tsx")
+type VoiceMessageMod = typeof import("../../src/web/voice-message.tsx")
 
 function testRouteDeduplicationAndProviders({ voiceRouteOptions }: VoiceControls) {
   const p = baseProject({
@@ -105,11 +108,11 @@ function testRouteDeduplicationAndProviders({ voiceRouteOptions }: VoiceControls
   assert.equal(retired.mode, "transcript")
 
   const reserved = routes.find(r => r.key === reservedAudioKey)!
-  assert.ok(reserved, "Stored reserved audio route must stay accessible for reset")
+  assert.ok(reserved, "Stored audio route must stay accessible for reset")
   assert.equal(reserved.mode, "audio")
 }
 
-function testStaticRenderNoDirectAudioChoice({ VoiceDeliverySettings }: VoiceControls) {
+function testStaticRenderThreeChoices({ VoiceDeliverySettings }: VoiceControls) {
   const p = baseProject({
     voiceDelivery: {
       [opusKey]: "transcript",
@@ -131,12 +134,15 @@ function testStaticRenderNoDirectAudioChoice({ VoiceDeliverySettings }: VoiceCon
   assert.deepEqual(radios(opusHtml), [
     { value: "automatic", checked: false },
     { value: "transcript", checked: true },
+    { value: "audio", checked: false },
   ])
   assert.match(opusHtml, /Automatic<\/b><small>Follows existing hearing and transport rules\./)
   assert.match(opusHtml, /Transcript only<\/b><small>Keeps the recording in Ichor while sending words\./)
+  assert.match(opusHtml, /Audio without transcription<\/b><small>Skips automatic transcription and sends the original recording when hearing and limits allow\./)
+  assert.match(opusHtml, /recording stays saved for playback, retry, or a model or preference change/)
   assert.match(opusHtml, /Reset to Automatic/)
   assert.match(opusHtml, new RegExp(retiredKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
-  assert.ok(!/value="audio"/.test(opusHtml), "Direct audio choice must not be exposed")
+  assert.ok(!/upcoming release/.test(opusHtml), "Reserved audio copy must be replaced")
 
   const codexHtml = renderToStaticMarkup(
     createElement(VoiceDeliverySettings, {
@@ -149,10 +155,11 @@ function testStaticRenderNoDirectAudioChoice({ VoiceDeliverySettings }: VoiceCon
   assert.deepEqual(radios(codexHtml), [
     { value: "automatic", checked: true },
     { value: "transcript", checked: false },
+    { value: "audio", checked: false },
   ])
   assert.ok(!/Reset to Automatic/.test(codexHtml), "Unconfigured route should not show Reset to Automatic")
 
-  const reservedHtml = renderToStaticMarkup(
+  const audioHtml = renderToStaticMarkup(
     createElement(VoiceDeliverySettings, {
       p,
       item: MODEL_ITEMS.voiceDelivery,
@@ -160,18 +167,96 @@ function testStaticRenderNoDirectAudioChoice({ VoiceDeliverySettings }: VoiceCon
       initialRoute: reservedAudioKey,
     }),
   )
-  assert.deepEqual(radios(reservedHtml), [
+  assert.deepEqual(radios(audioHtml), [
     { value: "automatic", checked: false },
     { value: "transcript", checked: false },
+    { value: "audio", checked: true },
   ])
-  assert.match(reservedHtml, /Direct audio is already saved for this route/)
-  assert.match(reservedHtml, /Reset to Automatic/)
+  assert.ok(!/Direct audio is already saved for this route by an upcoming release/.test(audioHtml))
+  assert.match(audioHtml, /Audio without transcription/)
+  assert.match(audioHtml, /Reset to Automatic/)
 
   const modelHtml = renderToStaticMarkup(
     createElement(Space.Provider, { value: "vd-test" }, createElement(ModelSettings, { p })),
   )
   assert.match(modelHtml, /data-setting="voiceDelivery"/)
   assert.match(modelHtml, /DeepSeek V4\.1 Flash/)
+}
+
+function testRecordingRecoveryAndSkipSTT({ SoundAttachment, formatWent, isUncertainDelivery, plainWentWhy, wordsState }: VoiceMessageMod) {
+  const skipMedia: VoiceMedia = {
+    id: "m-skip",
+    name: "voice-2026-12-26T18-00-00.webm",
+    type: "audio/webm",
+    size: 4096,
+    by: "owner",
+    at: 1,
+    kind: "sound",
+    voice: true,
+    hearing: 1,
+    skipVoiceSTT: true,
+  }
+  assert.deepEqual(wordsState(skipMedia), { kind: "none" }, "skipVoiceSTT must suppress pending STT warnings")
+  assert.deepEqual(
+    wordsState({ ...skipMedia, hearing: undefined }),
+    { kind: "none" },
+    "skipVoiceSTT must suppress missing-words warnings",
+  )
+  assert.equal(
+    wordsState({ ...skipMedia, words: "Typed note stays" }).kind,
+    "words",
+    "Existing words still render when present",
+  )
+
+  const skipHtml = renderToStaticMarkup(
+    createElement(SoundAttachment, {
+      id: skipMedia.id,
+      media: skipMedia,
+    }),
+  )
+  assert.ok(!/Writing down the words/.test(skipHtml), "No false pending STT status for skipVoiceSTT")
+  assert.ok(!/No words are available/.test(skipHtml), "No false missing-words warning for skipVoiceSTT")
+
+  const failedHtml = renderToStaticMarkup(
+    createElement(SoundAttachment, {
+      id: skipMedia.id,
+      media: skipMedia,
+      failure: "This model does not take direct sound.",
+      onRetry: () => {},
+      recoveryLabel: "Change voice setting",
+      onRecover: () => {},
+    }),
+  )
+  assert.match(failedHtml, /role="alert"/)
+  assert.match(failedHtml, /Recording not sent/)
+  assert.match(failedHtml, /This model does not take direct sound\./)
+  assert.match(failedHtml, /Play voice-2026-12-26T18-00-00\.webm/)
+  assert.match(failedHtml, /Try again/)
+  assert.match(failedHtml, /Change voice setting/)
+
+  const uncertainHtml = renderToStaticMarkup(
+    createElement(SoundAttachment, {
+      id: skipMedia.id,
+      media: skipMedia,
+      failure: "Delivery outcome is uncertain after connection drop.",
+      onRetry: () => {},
+    }),
+  )
+  assert.match(uncertainHtml, /data-uncertain="true"/)
+  assert.match(uncertainHtml, /role="status"/)
+  assert.match(uncertainHtml, /Delivery uncertain/)
+  assert.match(uncertainHtml, /Check whether the message arrived before retrying\./)
+
+  assert.equal(isUncertainDelivery("ambiguous response"), true)
+  assert.equal(isUncertainDelivery("too large for direct sound"), false)
+  assert.match(plainWentWhy("none", "stale evidence"), /unverified or stale/)
+  assert.match(plainWentWhy("none", "aggregate size limit"), /total sound size/)
+  assert.match(plainWentWhy("none", "too many sound files"), /too many sound files/)
+  assert.match(plainWentWhy("none", "rejected by transport"), /rejected by the transport/)
+  assert.match(
+    formatWent([{ media: "m-skip", way: "none", model: codexKey, why: "ambiguous transport response" }], catalogModels),
+    /Delivery to GPT 5\.5 is uncertain/,
+  )
 }
 
 // The Settings browser suite has the installed web dependencies. Use a separate
@@ -222,9 +307,17 @@ export async function testVoiceDeliveryInteractions() {
       const audit390 = await page.eval<string[]>(AUDIT)
       assert.deepEqual(audit390, [], `390 px audit failed: ${audit390.join("; ")}`)
 
-      // Verify only two radio choices exist (no direct audio choice).
+      // Verify all three named radio choices exist.
       const values = await page.eval<string[]>(`[...${row}.querySelectorAll('input[type="radio"]')].map(e => e.value)`)
-      assert.deepEqual(values, ["automatic", "transcript"])
+      assert.deepEqual(values, ["automatic", "transcript", "audio"])
+      const groupName = await page.eval<string>(`${row}.querySelector('[role="radiogroup"]')?.getAttribute('aria-label') || ''`)
+      assert.match(groupName, /^Voice delivery for /)
+      const radioText = await page.eval<string>(`[...${row}.querySelectorAll('[role="radiogroup"] label b')].map(e => e.textContent.trim()).join('|')`)
+      assert.equal(radioText, "Automatic|Transcript only|Audio without transcription")
+
+      // Keyboard focus reaches the active radio cleanly.
+      await page.eval(`${radio("automatic")}.focus()`)
+      assert.equal(await page.eval<boolean>(`document.activeElement === ${radio("automatic")}`), true, "Radio must accept keyboard focus")
 
       // Select Opus 5.6 route and verify failed save restores saved choice and allows retry.
       await page.eval(`(() => {
@@ -247,7 +340,7 @@ export async function testVoiceDeliveryInteractions() {
       const orders = await page.eval<{ id: string; voiceDelivery: { model: string; mode: string } }[]>(`window.__voiceOrders`)
       assert.deepEqual(orders.at(-1), { id: "harbor", voiceDelivery: { model: opusKey, mode: "transcript" } })
 
-      // Another route stays independent (Automatic).
+      // Another route stays independent (Automatic), then save Audio without transcription.
       await page.eval(`(() => {
         const s = ${select};
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${codexKey}');
@@ -255,26 +348,39 @@ export async function testVoiceDeliveryInteractions() {
       })()`)
       assert.equal(await page.eval<boolean>(`${radio("automatic")}.checked`), true, "Other route must stay Automatic")
 
-      // Also set second route so we can verify isolated reset.
-      await page.eval(`${radio("transcript")}.click()`)
-      await page.waitFor(`${row}.innerText.includes("Saved Transcript only.")`, { label: "Second route saved" })
-      assert.equal(stored(ichor.home, "project", "harbor").voiceDelivery?.[codexKey], "transcript")
+      await page.eval(`${radio("audio")}.click()`)
+      await page.waitFor(`${row}.innerText.includes("Saved Audio without transcription.")`, { label: "Second route saved as audio" })
+      assert.equal(stored(ichor.home, "project", "harbor").voiceDelivery?.[codexKey], "audio")
 
-      // Reload preserves both independent settings.
+      // Reload preserves mixed independent settings (transcript + audio) and route chips.
       await page.reload()
       await page.waitFor(`!!${row}`, { label: "Voice delivery row after reload" })
+      const chipsText = await page.eval<string>(`${row}.querySelector('.vd-chips')?.innerText || ''`)
+      assert.match(chipsText, /Transcript only/)
+      assert.match(chipsText, /Audio without transcription/)
       await page.eval(`(() => {
         const s = ${select};
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${opusKey}');
         s.dispatchEvent(new Event('change', { bubbles: true }));
       })()`)
       assert.equal(await page.eval<boolean>(`${radio("transcript")}.checked`), true, "Opus 5.6 must stay Transcript only after reload")
+      await page.eval(`(() => {
+        const s = ${select};
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${codexKey}');
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`)
+      assert.equal(await page.eval<boolean>(`${radio("audio")}.checked`), true, "GPT 5.5 must stay Audio without transcription after reload")
 
-      // Reset removes ONLY Opus 5.6 and preserves the other route.
+      // Reset removes ONLY Opus 5.6 and preserves Audio without transcription on the other route.
+      await page.eval(`(() => {
+        const s = ${select};
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${opusKey}');
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`)
       await page.eval(`(() => { const b = [...${row}.querySelectorAll('button')].find(x => x.textContent.trim() === 'Reset to Automatic'); b.click() })()`)
       await page.waitFor(`${row}.innerText.includes("Saved Automatic.")`, { label: "Opus 5.6 reset" })
       assert.equal(stored(ichor.home, "project", "harbor").voiceDelivery?.[opusKey], undefined)
-      assert.equal(stored(ichor.home, "project", "harbor").voiceDelivery?.[codexKey], "transcript")
+      assert.equal(stored(ichor.home, "project", "harbor").voiceDelivery?.[codexKey], "audio")
 
       // Role selections and allowed alternatives remain untouched.
       assert.equal(JSON.stringify(stored(ichor.home, "project", "harbor").models), modelsBefore)
@@ -302,8 +408,10 @@ if (import.meta.main) {
   // The original Models page must fail the setting assertion before loading the new component.
   testSearchAndItemMetadata()
   const controls = await import("../../src/web/voice-delivery-settings.tsx")
+  const voiceMessage = await import("../../src/web/voice-message.tsx")
   testRouteDeduplicationAndProviders(controls)
-  testStaticRenderNoDirectAudioChoice(controls)
-  console.log("Voice delivery search, model routes and rendered controls passed.")
+  testStaticRenderThreeChoices(controls)
+  testRecordingRecoveryAndSkipSTT(voiceMessage)
+  console.log("Voice delivery search, model routes, three choices and recording recovery passed.")
   process.exit(0)
 }
