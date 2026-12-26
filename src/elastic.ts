@@ -15,6 +15,7 @@ import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
+import * as answers from "./rent-answers.ts"
 import * as net from "./rent-net.ts"
 import { imageTick, npmTools, PLAIN, readTools, template, testScript } from "./rent-image.ts"
 import { reach } from "./rent-reach.ts"
@@ -501,6 +502,7 @@ async function make(l: Lane, p: Project, opts: Timing) {
     time.part("order")
     void net.join(id)
     if (!halted) await setup(instance)
+    void answers.ask(id).catch(() => {})
     time.part("setup")
     if (!halted) await attachAgent(id, instance, opts)
     time.part("agent")
@@ -564,7 +566,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
-  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined })
+  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined })
   try {
     const time = clock(`${s.id} woke`)
     await a37.start(k, id)
@@ -572,6 +574,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
     time.part("start")
     void net.join(s.id)
     if (!halted) await setup(id)
+    void answers.ask(s.id).catch(() => {})
     time.part("setup")
     if (!halted) await attachAgent(s.id, id, opts)
     time.part("agent")
@@ -843,6 +846,7 @@ function tick(opts: Timing) {
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
   if (!halted && !missing() && all("project").some(p => !p.archived && rentOf(p.id).on)) imageTick(now, keyIds(), tryImage)
+  answers.look(now)
   net.look(now, machines().filter(s => s.rented.state === "awake"))
   const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
   for (const id of laneIds()) {
