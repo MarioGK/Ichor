@@ -34,10 +34,58 @@ export function todoWakeId(todoId: string, occasion: string): string {
   return createHash("sha256").update(`todo:${todoId}:${occasion}`).digest("hex").slice(0, 24)
 }
 
-// --- Deduplication: same normalised text or alike(), while different numbers or names stay distinct ---
+// --- Deduplication: same normalised text or alike(), while different numbers, names, or opposing instructions stay distinct ---
 
 const normTodo = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
 const todoNums = (s: string) => [...new Set(s.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [])].sort().join(",")
+
+const TOGGLE_ON = new Set(["on", "enable", "enabled", "enabling", "activate", "activated", "activating"])
+const TOGGLE_OFF = new Set(["off", "disable", "disabled", "disabling", "deactivate", "deactivated", "deactivating"])
+const OPPOSITE_WORDS: readonly [ReadonlySet<string>, ReadonlySet<string>][] = [
+  [new Set(["up", "increase", "increased", "increasing", "raise", "raised", "raising"]), new Set(["down", "decrease", "decreased", "decreasing", "lower", "lowered", "lowering"])],
+  [new Set(["start", "started", "starting", "resume", "resumed", "resuming", "unpause", "unpaused", "unpausing"]), new Set(["stop", "stopped", "stopping", "pause", "paused", "pausing", "halt", "halted", "halting"])],
+  [new Set(["open", "opened", "opening", "reopen", "reopened", "reopening"]), new Set(["close", "closed", "closing"])],
+  [new Set(["allow", "allowed", "allowing", "permit", "permitted", "grant", "granted", "granting"]), new Set(["block", "blocked", "blocking", "deny", "denied", "denying", "forbid", "revoke", "revoked", "revoking"])],
+  [new Set(["add", "added", "adding", "include", "included", "including"]), new Set(["remove", "removed", "removing", "delete", "deleted", "deleting", "exclude", "excluded", "excluding"])],
+  [new Set(["show", "shown", "showing", "unhide", "unhid"]), new Set(["hide", "hidden", "hiding"])],
+  [new Set(["lock", "locked", "locking"]), new Set(["unlock", "unlocked", "unlocking"])],
+  [new Set(["mute", "muted", "muting"]), new Set(["unmute", "unmuted", "unmuting"])],
+  [new Set(["pin", "pinned", "pinning"]), new Set(["unpin", "unpinned", "unpinning"])],
+  [new Set(["install", "installed", "installing"]), new Set(["uninstall", "uninstalled", "uninstalling"])],
+  [new Set(["subscribe", "subscribed", "subscribing"]), new Set(["unsubscribe", "unsubscribed", "unsubscribing"])],
+  [new Set(["connect", "connected", "connecting"]), new Set(["disconnect", "disconnected", "disconnecting"])],
+  [new Set(["mount", "mounted", "mounting"]), new Set(["unmount", "unmounted", "unmounting"])],
+  [new Set(["attach", "attached", "attaching"]), new Set(["detach", "detached", "detaching"])],
+  [new Set(["archive", "archived", "archiving"]), new Set(["unarchive", "unarchived", "unarchiving", "restore", "restored", "restoring"])],
+  [new Set(["online"]), new Set(["offline"])],
+  [new Set(["public"]), new Set(["private"])],
+  [new Set(["keep", "kept", "keeping"]), new Set(["drop", "dropped", "dropping"])],
+  [new Set(["approve", "approved", "approving", "accept", "accepted", "accepting"]), new Set(["reject", "rejected", "rejecting", "decline", "declined", "declining"])],
+]
+const PHRASAL_IN = /(?:^| )(?:log|logged|logging|sign|signed|signing|opt|opted|opting|check|checked|checking|clock|clocked|clocking|zoom|zoomed|zooming) in(?: |$)/
+const PHRASAL_OUT = /(?:^| )(?:log|logged|logging|sign|signed|signing|opt|opted|opting|check|checked|checking|clock|clocked|clocking|zoom|zoomed|zooming) out(?: |$)/
+
+function hasWord(words: ReadonlySet<string>, group: ReadonlySet<string>): boolean {
+  for (const w of words) if (group.has(w)) return true
+  return false
+}
+
+function opposingTodo(na: string, nb: string): boolean {
+  const wa = new Set(na.split(" "))
+  const wb = new Set(nb.split(" "))
+  const aOn = hasWord(wa, TOGGLE_ON), aOff = hasWord(wa, TOGGLE_OFF)
+  const bOn = hasWord(wb, TOGGLE_ON), bOff = hasWord(wb, TOGGLE_OFF)
+  if ((aOn && !aOff && bOff) || (bOn && !bOff && aOff)) return true
+  const aIn = PHRASAL_IN.test(na), aOut = PHRASAL_OUT.test(na)
+  const bIn = PHRASAL_IN.test(nb), bOut = PHRASAL_OUT.test(nb)
+  if ((aIn && !aOut && bOut && !bIn) || (bIn && !bOut && aOut && !aIn)) return true
+  for (const [pos, neg] of OPPOSITE_WORDS) {
+    const aPos = hasWord(wa, pos), aNeg = hasWord(wa, neg)
+    const bPos = hasWord(wb, pos), bNeg = hasWord(wb, neg)
+    if ((aPos && !aNeg && bNeg && !bPos) || (bPos && !bNeg && aNeg && !aPos)) return true
+  }
+  return false
+}
 
 function properNames(s: string): string[] {
   const out = new Set<string>()
@@ -57,7 +105,7 @@ function properNames(s: string): string[] {
   return [...out]
 }
 
-/** True when two to-dos describe the same thing; different numbers or names are always distinct. */
+/** True when two to-dos describe the same thing; different numbers, names, or opposing instructions are always distinct. */
 export function sameTodo(a: string, b: string): boolean {
   const na = normTodo(a), nb = normTodo(b)
   if (!na || !nb) return false
@@ -66,6 +114,7 @@ export function sameTodo(a: string, b: string): boolean {
   const namesA = properNames(a), namesB = properNames(b)
   for (const n of namesA) if (!nb.includes(n)) return false
   for (const n of namesB) if (!na.includes(n)) return false
+  if (opposingTodo(na, nb)) return false
   return alike(a, b)
 }
 
@@ -852,7 +901,15 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
       if (x.state !== "done" && x.state !== "dropped" && x.state !== "open") return no("That is none of the choices.")
       nextState = x.state
     }
-    if (old.state !== "open" && nextState === "open") {
+    const reopening = old.state !== "open" && nextState === "open"
+    const renaming = nextText !== old.text
+    if (nextState === "open" && (renaming || reopening)) {
+      const conflict = projectTodos(old.project).find(
+        t => t.id !== old.id && t.state === "open" && sameTodo(t.text, nextText),
+      )
+      if (conflict) return no(`An open to-do already covers this: "${conflict.text}".`)
+    }
+    if (reopening) {
       const openCount = projectTodos(old.project).filter(t => t.state === "open").length
       if (openCount >= MAX_OPEN) return no(`This workspace already has ${MAX_OPEN} open to-dos. Finish or drop one first.`)
     }
