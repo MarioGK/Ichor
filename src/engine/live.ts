@@ -174,7 +174,7 @@ export async function reconcileLive(p: Project, q: Kept) {
   if (!("commit" in res)) return
   const running = res.commit.trim().toLowerCase()
   if (!/^[0-9a-f]{7,64}$/.test(running)) return
-  if (!q.commit.toLowerCase().startsWith(running) && !await onMain(p, q.commit, running)) return
+  if (!q.commit.toLowerCase().startsWith(running) && await onMain(p, q.commit, running) !== "live") return
   const cur = get("project", p.id)
   if (!cur || cur.archived || cur.live !== p.live || cur.url !== p.url || cur.branch !== p.branch) return
   const late = lateMates(cur, q.commit)[0]
@@ -214,7 +214,7 @@ export async function going(p: Project, q: Kept) {
     const running = res.commit.trim().toLowerCase()
     const want = (now.commit ?? commit).toLowerCase()
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
-    // Main may have caught up with a previously unknown or off-branch version.
+    // Only cache proven ancestors. Unknown or off-branch versions can reach main between polls.
     const due = seen !== running || started - (checked ?? 0) >= 60_000 || started - pushed >= liveTiming.waitMs
     if (/^[0-9a-f]{7,64}$/.test(running) && due) {
       const confirmed = await onMain(curProj, want, running)
@@ -223,8 +223,8 @@ export async function going(p: Project, q: Kept) {
       if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
       if (!curProj.live) return void deliver(curProj, now)
       if (now.commit !== commit || curProj.live !== proj.live || curProj.branch !== proj.branch || curProj.url !== proj.url) return
-      if (confirmed) return void await afterLive(curProj, now)
-      if (confirmed === false) { seen = running; checked = started }
+      if (confirmed === "live") return void await afterLive(curProj, now)
+      if (confirmed === "older") { seen = running; checked = started }
     }
   }
 

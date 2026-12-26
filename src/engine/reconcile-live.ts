@@ -16,7 +16,11 @@ export function lateMates(p: Project, commit: string) {
 
 export async function onMain(p: Project, want: string, running: string) {
   const g = await git(p, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
+if git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN"; then echo @live
+elif git merge-base --is-ancestor "$c" "$COMMIT"; then echo @older
+else echo @not; fi`,
     { RUN: running, COMMIT: want })
-  if (g.ready && g.ok) return /^@live$/m.test(g.out)
+  if (!g.ready || !g.ok) return
+  if (/^@live$/m.test(g.out)) return "live"
+  if (/^@older$/m.test(g.out)) return "older"
 }

@@ -89,7 +89,9 @@ export const testing = new Set<string>()
 export const landWaits = new Map<string, number>()
 
 export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
-  const g = await git(p, JOIN_ALL, { LIST: group.map(q => `${q.n} ${q.commit}`).join("\n"), LEAD: String(group[0]!.n) })
+  const parts = group.flatMap(q => [q, ...riding(q)]).flatMap(tasksOf)
+    .flatMap(t => t.state === "done" && t.role !== "repair" && t.base && t.commit && t.base !== t.commit ? [t.commit] : [])
+  const g = await git(p, JOIN_ALL, { PROOF_PARTS: [...new Set(parts)].join(" "), LIST: group.map(q => `${q.n} ${q.commit}`).join("\n"), LEAD: String(group[0]!.n) })
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   // Kept with the quest while the test runs, so without the long lists of files.
@@ -120,7 +122,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     return { id: q.id, tasks: tasksOf(now), proofs: now.proofs, scope: now.scope }
   })
   const { plans, wants, bases, first, news } = planProveAll(quests, {
-    main: j.main, starts: j.starts, older: j.older, landing,
+    included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
     merged: merged ? {
       plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, repoKey(p.url) === repoKey(ichorRepo())),
       key: what => checkKey(what, j),
