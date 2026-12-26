@@ -152,6 +152,22 @@ try {
   const stored = reload(store.get("quest", "hour") as Kept)
   eq([stored.scope, chosen(tasksOf("hour"), stored.proofs, stored.scope)], [undefined, [proxy]], "an automatic cut of before is not read as a revised plan")
 
+  // Saved on main, where the unfinished part's words may look like the words of a plan. Only the order of the events tells.
+  const saved = (id: string, n: number, events: object[]) => put(id, n, {
+    state: "working", rest: { quest: 126, what: ["Compare live: True when done: both ways were heard."], movedFindings: [] }, events,
+    plan: { summary: "Both ways", tests: [`\`${proxy}\``, live], risks: [], hard: 1 },
+  }, [part(id, 1, "builder", [{ run: proxy }], [ran(proxy, 0)])])
+  const moved = { what: "step", step: "cut", why: "Deferred to quest 126.\nCompare live", at: 3 }
+  const selected = (id: string) => {
+    govern?.(store.get("quest", id) as never)
+    const now = reload(store.get("quest", id) as Kept), plan = collectQuestProofs(tasksOf(id), now.proofs, now.scope)
+    return [plan.runWants.map(w => w.run).sort(), startFirst(plan, undefined).runWants.map(w => w.run).sort()]
+  }
+  saved("byhour", 41, [{ at: 1, what: "planned" }, { at: 2, what: "done", n: 1 }, moved])
+  eq(selected("byhour"), [[proxy], [proxy]], "a saved automatic cut keeps the proxy alone at testing and landing")
+  saved("byplan", 42, [{ at: 1, what: "planned" }, { at: 2, what: "done", n: 1 }, moved, { at: 4, what: "on" }, { at: 5, what: "planned" }])
+  eq(selected("byplan"), [[live, proxy], [live, proxy]], "a saved cut of an accepted plan takes what that plan names")
+
   console.log(`After a smaller cut these run: ${chosen(tasksOf("q38").filter(t => t.n < 5), after.proofs, after.scope).join(" · ")}`)
 } finally {
   rmSync(root, { recursive: true, force: true })

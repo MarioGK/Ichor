@@ -94,16 +94,21 @@ export function cutScope(x: { tasks: readonly Part[]; keep: readonly string[]; t
   return { tasks: [...new Set([...(x.before?.tasks ?? []), ...done.map(t => t.n)])], retired: [...retired], planned, history }
 }
 
-type Older = { rest?: { what?: string[]; movedFindings?: number[] }; plan?: { tests?: string[] }; events?: Happened[]; proofs?: Proof[] }
+type Older = { rest?: { movedFindings?: number[] }; plan?: { tests?: string[] }; events?: Happened[]; proofs?: Proof[] }
 
 /**
- * The scope of a cut that was accepted before scopes were kept. A cut records "movedFindings", and what a plan moved away says
- * "True when done"; what the hour moved by itself does not, and its plan is still the old one. The last plan is the one in
- * force, and its tests name what stays. Only commands are superseded, and nothing when the plan names no command exactly.
+ * The scope of a cut that was accepted before scopes were kept. A cut records "movedFindings". A cut of an accepted plan is
+ * recorded right before that plan, and one that the hour made by itself is not: its plan is still the old one. The first cuts
+ * of all recorded nothing, and only plans made them. The last plan is the one in force, and its tests name what stays. Only
+ * commands are superseded, and nothing when the plan names no command exactly.
  */
 export function olderScope(q: Older, tasks: readonly Part[]): ProofScope | undefined {
-  if (!q.rest?.movedFindings || !q.rest.what?.some(w => /True when done:\s*\S/i.test(w))) return
-  const events = q.events ?? [], last = events.findLastIndex(e => e.what === "planned")
+  if (!q.rest?.movedFindings) return
+  const events = q.events ?? []
+  const cuts = events.flatMap((e, i) => e.what === "step" && e.step === "cut" && e.why?.startsWith("Deferred ") ? [i] : [])
+  // Between a cut and its plan stands at most the end of a wait.
+  if (cuts.length && !cuts.some(i => events.slice(i + 1).find(e => e.what !== "on")?.what === "planned")) return
+  const last = events.findLastIndex(e => e.what === "planned")
   if (last < 0) return
   const earlier = new Set(events.slice(0, last).flatMap(e => e.what === "done" && e.n !== undefined ? [e.n] : []))
   const known = namesOf(tasks.filter(t => t.state === "done"))
