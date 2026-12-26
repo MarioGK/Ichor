@@ -135,7 +135,7 @@ try {
     assert.equal(outcome(denied)?.kind, "answer")
     assert.deepEqual(quests(), [q])
     const member = send(update, { by: "guest" })
-    removePerson(p.id, "guest")
+    removePerson({ id: "owner", owner: true, session: "" }, p.id, "guest")
     apply(p, [member], proposal(member), run)
     assert.deepEqual(quests(), [q])
     const answer = send()
