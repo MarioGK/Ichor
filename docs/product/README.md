@@ -19,6 +19,18 @@ A workspace brings together a project, the people who can use it and its God. A 
 | Run, inspect, pause or deploy Ichor | [Operations](operations.md) |
 | Look up a route, setting, permission, order or stored type | [Generated reference](reference.md) |
 
+## Decide when to ask
+
+For Ichor, ask the owner before implementing a major change. Describe the current behavior, proposed result, trade-offs and affected guides. Wait for a clear decision in the thread or [owner question](recovery.md). Keep the decision with the work so other agents can reuse it for the same scope. If declined, preserve the existing behavior and guide. Reopen the decision if the impact materially expands.
+
+| Example | Action |
+| --- | --- |
+| Replace the quest approval workflow, remove a core feature, change permissions or migrate stored data | Ask before implementation, even for a small diff. |
+| Implement the specific proposal the owner approved | Update the relevant guide and proof in the same change automatically. |
+| Fix a broken link, restore documented behavior or clarify current behavior | Proceed directly and edit only what needs correction. |
+
+A handbook edit that changes what users are promised follows the same approval rule. Before delivery, the reviewer checks the agreed scope, working behavior and guide together.
+
 ## Keep work across threads
 
 1. Before planning, read the relevant guides and their linked checks. Compare the latest main branch with your starting point. Identify what must keep working, including member access, saved work and recovery after interruption.

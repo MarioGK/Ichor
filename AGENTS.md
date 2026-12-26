@@ -8,9 +8,11 @@ The word people see is "Angel"; only code and data say "judge" (state `judging`,
 
 ## Keep the product handbook current across threads
 
-Before planning or changing behavior, read [the product handbook](docs/product/README.md) and the affected guides. Preserve existing features and recovery paths unless the request changes them. Put the relevant documentation files in the task scope and assign one writer per shared page.
-
-Update affected guides in the same change as the behavior, with links to implementation and proof. Link new pages from the handbook. For a refactor, fix moved links and check accuracy. After integrating other threads’ changes, reconcile both versions of shared sections, regenerate tables with `bun deploy/product-docs.ts --write` when needed and run `bun deploy/tests/product-docs.ts`. Reviewers and Angels check that the guide matches the actual result and that earlier features still work.
+1. Before planning, read [the product handbook](docs/product/README.md) and only the guides relevant to the request. Preserve existing features, permissions and recovery paths outside the approved scope.
+2. **Ask the owner before implementing a major change.** This includes adding or retiring a core feature, materially changing a workflow or default, breaking compatibility, migrating stored data or changing who can do what. Apply the same rule to a handbook rewrite that redefines expected behavior. Show what changes, what users could lose and which guides will change. Ask one focused question in this thread or through the quest’s owner question. Wait for explicit approval. If declined, leave that behavior and its description intact.
+3. Reuse explicit approval for the same proposal across tasks. Record its scope in the quest or conversation. Ask again only if the impact materially expands. Routine fixes, clarifications and documentation of existing behavior proceed automatically.
+4. **Update affected guides in the same change** as any new behavior, including every approved major change. No second approval is needed to document it. Assign one writer per affected page, link implementation and proof, and add new pages to the index. For unchanged behavior, check accuracy and fix moved links without rewriting unrelated text.
+5. Reconcile concurrent edits after joining main. Regenerate changed tables with `bun deploy/product-docs.ts --write` and run `bun deploy/tests/product-docs.ts`. Reviewers and Angels must return changes missing approval or accurate documentation before delivery.
 
 ## From done to live, without asking
 
@@ -24,7 +26,7 @@ The owner wants finished work on `main` and live by itself. Do not ask whether t
   4. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
   5. When it is broken there: `git revert`, push, and say so.
 
-Stop and ask only when it deletes data of the owner, costs money, changes who may sign in, or touches keys. Never commit a key.
+In addition to major changes, require owner approval before deleting owner data, spending money, changing who may sign in or touching keys. Never commit a key.
 
 ## Proof, not words
 
