@@ -13,6 +13,7 @@ import { Any, Choice, Own, Section } from "./settings/row.tsx"
 import { items } from "./settings/tab.ts"
 import { TeachLink } from "./teach/link.tsx"
 import { Icon, useNow } from "./ui.tsx"
+import { VoiceDeliverySettings } from "./voice-delivery-settings.tsx"
 
 export const MODEL_ITEMS = items({
   sets: { name: "Ready sets", what: "Fills all five roles at once. You see what changes before it does.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. The Angel stays on DeepSeek Flash.", words: "preset balanced best saving quick" },
@@ -26,6 +27,12 @@ export const MODEL_ITEMS = items({
     what: "Choose when another model can take over.",
     help: "Go on with another tries the allowed models first. Ichor can borrow a model from another role only if no extra models are listed for this role. If none is available, work waits.",
     words: "quota limit replace switch fallback",
+  },
+  voiceDelivery: {
+    name: "Voice delivery",
+    what: "Choose whether each model route gets audio or only a transcript.",
+    help: "Automatic follows existing hearing and transport rules. Transcript only keeps the recording in Ichor while sending words. Settings match each provider route and ignore thinking level.",
+    words: "voice audio sound recording stt transcript model route delivery opus",
   },
 })
 const TIERS: readonly [Tier, string][] = [["god", "God"], ["leader", "Leader"], ["party", "Party"], ["judge", "Angel"], ["helper", "Helpers"]]
@@ -305,6 +312,7 @@ export function ModelSettings({
         <TeachLink project={p.id} />
       </div>}
     </Section>
+    <VoiceDeliverySettings p={p} item={MODEL_ITEMS.voiceDelivery} catalog={cat} history={history} report={report} />
     </ModelHistory>
   </div>
 }
