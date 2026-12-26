@@ -13,6 +13,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
+// Programs that Ichor starts see the home this process began with, not one that is set later. So the test starts itself again in a home of its own.
+if (!process.env.ICHOR_GAPS_HOME) {
+  const own = mkdtempSync("/tmp/ichor-gaps-home-")
+  const child = Bun.spawnSync([process.execPath, import.meta.path], { env: { ...process.env, HOME: own, ICHOR_HOME: own, ICHOR_GAPS_HOME: own, PATH: `${dirname(process.execPath)}:${process.env.PATH}` }, stdout: "inherit", stderr: "inherit" })
+  rmSync(own, { recursive: true, force: true })
+  process.exit(child.exitCode ?? 1)
+}
+
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
@@ -70,7 +78,7 @@ function commitBranch(work: string, branch: string, files: Record<string, string
 
 const tmp = mkdtempSync("/tmp/ichor-touched-gaps-")
 const reposDir = join(tmp, "repos")
-const unitHome = join(tmp, "unit")
+const unitHome = process.env.HOME!
 mkdirSync(reposDir, { recursive: true })
 mkdirSync(unitHome, { recursive: true })
 delete process.env.TS_KEY
@@ -236,8 +244,10 @@ try {
     const blobSha = gitExec(r.work, ["rev-parse", `${commit}:src/app.ts`])
     const relObj = join("objects", blobSha.slice(0, 2), blobSha.slice(2))
     const cloneObj = join(cloneDir, ".git", relObj)
-    need(existsSync(cloneObj), `Expected loose blob in clone at ${cloneObj}`)
+    // Whether the object lies loose here depends on how this version of Git fetched it, so what counts is that it cannot be read afterwards.
     rmSync(cloneObj, { force: true })
+    const still = Bun.spawnSync(["git", "cat-file", "-e", blobSha], { cwd: cloneDir, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdout: "ignore", stderr: "ignore" })
+    need(still.exitCode !== 0, `The blob ${blobSha} can still be read, so nothing is broken here`)
 
     const res = await touched.readTouched(proj, commit)
     if (res.ok) {
