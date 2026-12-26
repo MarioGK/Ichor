@@ -7,6 +7,7 @@ import {
   answerQuestion,
   closeQuestions,
   ensureQuestionMessage,
+  inferRiskFromText,
   isRisky,
   setMayHold,
   whoLabel,
@@ -76,7 +77,7 @@ export function isOwnerQuest(q: Pick<Quest, "notes" | "by">): boolean {
  */
 export function canSettle(
   q: Pick<Quest, "project" | "notes" | "by" | "state">,
-  question: Pick<Question, "about" | "secret" | "kind" | "state">,
+  question: Pick<Question, "about" | "secret" | "kind" | "state"> & Partial<Pick<Question, "parts">>,
 ): boolean {
   if (q.state === "delivered" || q.state === "stopped" || q.state === "paused") return false
   if (get("project", q.project)?.archived) return false
@@ -141,10 +142,16 @@ const normTag = (raw: string) => raw.trim().replace(/^\[|\]$/g, "").trim().toLow
 export function validateSettled(
   p: Pick<Project, "memory">,
   q: Pick<Quest, "n" | "words">,
-  question: Pick<Question, "id" | "n">,
+  question: Pick<Question, "id" | "n"> & Partial<Pick<Question, "about" | "secret" | "kind" | "parts">>,
   raw: unknown,
   folder?: FolderSnapshot,
 ): SettledChoice | undefined {
+  if (isRisky({
+    about: question.about ?? "other",
+    secret: question.secret,
+    kind: question.kind ?? "asked",
+    parts: question.parts,
+  })) return undefined
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
   const settled = (raw as { settled?: unknown }).settled
   if (!Array.isArray(settled) || settled.length === 0) return undefined
@@ -159,13 +166,14 @@ export function validateSettled(
     if (rawQ !== wantTag && rawQ !== wantId) continue
 
     const rawText = typeof rec.text === "string" ? rec.text.trim().slice(0, 20_000) : ""
-    if (!rawText || looksSecret(rawText)) return undefined
+    if (!rawText || looksSecret(rawText) || inferRiskFromText(rawText)) return undefined
 
     const rawFrom = typeof rec.from === "string" ? rec.from.trim().toLowerCase() : ""
     if (rawFrom !== "quest" && rawFrom !== "folder" && rawFrom !== "memory") return undefined
     const from = rawFrom as SettleSource
 
     const rawQuote = typeof rec.quote === "string" ? normSpace(rec.quote) : ""
+    if (inferRiskFromText(rawQuote)) return undefined
     if (!quoteInSource(from, rawQuote, { words: q.words, folder, memory: p.memory })) return undefined
 
     return { question: wantTag, text: rawText, from, quote: rawQuote }
