@@ -325,6 +325,8 @@ function formatTime(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
 }
 
+const UPLOAD_FAILED = "The upload failed, but your recording is safe on this device."
+
 function waitingSentence(why?: string): string {
   const base = why?.trim() || "Waiting to turn your recording into text."
   return /safe|kept/i.test(base) ? base : `${base} Your sound is safe.`
@@ -665,7 +667,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       if (ok) {
         s.uploadFailed = false
         setRetryUpload(false)
-        setNote(prev => prev === "The upload did not get through." ? "" : prev)
+        setNote(prev => prev === UPLOAD_FAILED ? "" : prev)
         return { ok: true, text: res ? res.text : undefined }
       }
       setPending(current => current?.session === s ? null : current)
@@ -676,14 +678,14 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       }
       s.uploadFailed = true
       setRetryUpload(true)
-      setNote("The upload did not get through.")
+      setNote(UPLOAD_FAILED)
       return { ok: false }
     } catch {
       if (mountedRef.current) {
         setPending(current => current?.session === s ? null : current)
         s.uploadFailed = true
         setRetryUpload(true)
-        setNote("The upload did not get through.")
+        setNote(UPLOAD_FAILED)
       }
       return { ok: false }
     }
@@ -817,7 +819,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   useEffect(() => {
     if (!voice) {
       setRetryUpload(false)
-      setNote(prev => prev === "The upload did not get through." ? "" : prev)
+      setNote(prev => prev === UPLOAD_FAILED ? "" : prev)
       return
     }
     if (voice.state === "done" && settledTakeIds.has(voice.id)) return
@@ -915,6 +917,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       if (tidying && !pending.early) return
       setPending(null)
       onSendRef.current?.(s.takeId)
+      if (s.sentEarly) setNote("Your recording is safe even though the words aren’t ready yet.")
       return
     }
     if (!voice || s.uploadStarted) return

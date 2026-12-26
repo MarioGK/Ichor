@@ -278,10 +278,15 @@ async function sends(page: Page, db: Database) {
     for (const focus of [true, false]) {
       const text = `${touch ? "touch" : "mouse"} ${focus ? "focused" : "blurred"}`
       await input.write(text)
-      if (!focus) await page.eval(`${field}.blur()`)
+      if (!focus) await page.eval(`
+        ${field}.blur()
+        window.draftAtFocus = null
+        ${field}.addEventListener("focus", e => { window.draftAtFocus = e.target.value }, { once: true })
+      `)
       need(await page.eval(focused) === focus, "Wrong initial focus for " + text)
       await input.tap(send)
       await delivered(text, false)
+      if (!focus) need(await page.eval("window.draftAtFocus") === text, "Send did not focus the draft before clearing it")
       need(await page.eval(focused), "Send left the empty field unfocused for " + text)
     }
   }
@@ -319,6 +324,10 @@ async function sends(page: Page, db: Database) {
       gate = undefined
     }
     await delivered(text, true)
+    if (away) need(await page.eval(`(() => {
+      const status = document.querySelector(".say .voice-status")
+      return status?.getClientRects().length && /recording is safe/i.test(status.innerText)
+    })()`), "The speech service was away and Send did not explain that the recording was kept")
     need(await page.eval(focused), "Voice Send left the empty field unfocused for " + mode)
     need(requests > before, "The microphone never reached the speech service for " + mode)
   }
