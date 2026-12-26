@@ -1,10 +1,11 @@
+import { seededHome } from "../seeded-home.ts"
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
-import { gitCmd, god, homeMod, setHomeUrl, makeBareRepo, scenario } from "../trial-kit.ts"
+import { gitCmd, god, homeMod, setHomeUrl, scenario } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("question beside a save refused twice gets an answer-only turn and never closes without its answer", async c => {
-  const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
+  const homeBare = seededHome({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   setHomeUrl(homeBare)
   await homeMod.refresh()
   const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()
