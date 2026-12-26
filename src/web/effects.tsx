@@ -1,11 +1,12 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
-import { audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { playWhenBack } from "./effects/back.ts"
+import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
+import { mapOpen } from "./effects/map-place.ts"
+import { claimedByMap, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { currentFeast, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
@@ -38,11 +39,15 @@ let stage: Stage | undefined, coming: Promise<void> | undefined
 /** Fetches the stage. Asked for quietly soon after the first page stands, so that the first moment does not wait. */
 export function loadStage(): Promise<void> {
   // A failed try is forgotten: after a new version, or without a connection, the next moment asks again.
-  return coming ??= import("./effects/stage.ts").then(s => { stage = s }, () => { coming = undefined })
+  return coming ??= import("./effects/stage.ts").then(s => {
+    stage = s
+    s.onDeliveryStart(acceptDelivery)
+  }, () => { coming = undefined })
 }
 
 /** Plays a moment where its quest is seen. */
 export function triggerMoment(m: MomentDetail) {
+  if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
   if (document.hidden) return metMoment(m.name, "hidden")
   void loadStage().then(() => stage?.triggerMoment(m))
@@ -50,7 +55,7 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { id: string; project?: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -58,13 +63,68 @@ const bloomedIds = new Set<string>()
 
 function addPending(item: PendingDelivery) {
   if (bloomedIds.has(item.id)) return
-  const i = pendingDeliveries.findIndex(d => d.id === item.id)
-  if (i >= 0) pendingDeliveries[i] = item
-  else pendingDeliveries.push(item)
+  // A repeated hello cannot turn an earlier silent delivery into an audible one.
+  if (pendingDeliveries.some(d => d.id === item.id)) return
+  pendingDeliveries.push({ ...item, silent: !soundEligible(), past: item.past || document.hidden })
 }
 
-function flushDeliveries(past = false) {
-  if (document.hidden || !pendingDeliveries.length) return
+// Hello precedes the first React commit. Feast wakes us after that commit, then
+// only a pending delivery needs to watch the lazy Atlas placeholder disappear.
+let mounting: MutationObserver | undefined
+let submitted: string | undefined
+
+function markSeen(list: PendingDelivery[]) {
+  for (const d of list) bloomedIds.add(d.id)
+  const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
+  if (newestEnded > 0) {
+    localFeast = Math.max(localFeast, newestEnded)
+    order("feast", { at: newestEnded })
+  }
+}
+
+// Only one Atlas batch is in the stage queue. Keep it pending until launch so
+// hiding the tab or changing routes during the wait does not spend its feast.
+function acceptDelivery(detail: MomentDetail) {
+  if (!submitted || detail.questId !== submitted) return true
+  submitted = undefined
+  const batch = pendingDeliveries.filter(d => d.project === detail.project && (d.ended === undefined || d.ended > localFeast))
+  pendingDeliveries = pendingDeliveries.filter(d => d.project !== detail.project)
+  queueMicrotask(flushDeliveries)
+  if (!batch.some(d => d.id === detail.questId)) {
+    pendingDeliveries.push(...batch)
+    return false
+  }
+  detail.questIds = batch.map(d => d.id)
+  detail.count = batch.length
+  detail.silent ||= batch.some(d => d.silent)
+  claimedByMap(detail.questIds)
+  markSeen(batch)
+  return true
+}
+
+function retryDelivery() {
+  submitted = undefined
+  setTimeout(flushDeliveries, 0)
+}
+
+function flushDeliveries() {
+  mounting?.disconnect()
+  mounting = undefined
+  if (document.hidden || submitted || !pendingDeliveries.length) return
+  const app = document.querySelector(".app")
+  if (!app) return
+  const atlas = app.matches('[data-view="atlas"]')
+  if (atlas && !mapOpen()) {
+    mounting = new MutationObserver(flushDeliveries)
+    mounting.observe(app, { childList: true, attributeFilter: ["data-view"] })
+    const root = app.querySelector(".atlas")
+    if (root) mounting.observe(root, { attributeFilter: ["data-hidden", "hidden", "inert", "aria-hidden"] })
+    return
+  }
+  if (atlas && !stage) {
+    void loadStage().then(() => { if (stage) flushDeliveries() })
+    return
+  }
   const f = currentFeast()
   const cutoff = Math.max(f ?? -1, localFeast)
   const list = pendingDeliveries.filter(
@@ -74,30 +134,33 @@ function flushDeliveries(past = false) {
   if (!list.length) return
 
   list.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
-  for (const d of list) bloomedIds.add(d.id)
-  const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
-  if (newestEnded > 0) {
-    localFeast = Math.max(localFeast, newestEnded)
-    order("feast", { at: newestEnded })
+  const visible = atlas ? [...new Set(list.map(d => d.project))].find(project => mapOpen(project)) : undefined
+  const here = atlas ? list.filter(d => d.project === visible) : list
+  const primary = here[0]
+  if (!primary) return markSeen(list)
+  if (!atlas) markSeen(list)
+  if (atlas) {
+    pendingDeliveries = list
+    submitted = primary.id
   }
-  const primary = list[0]!
   const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
     project: primary.project,
-    questIds: list.map(d => d.id),
+    questIds: here.map(d => d.id),
+    silent: here.some(d => d.silent),
     questN: primary.n,
     questTitle: primary.title,
-    ended: newestEnded || primary.ended,
-    count: list.length,
+    ended: primary.ended,
+    count: here.length,
     delivery: true,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
-  if (past) {
+  if (!atlas && here.every(d => d.past)) {
     for (const _ of list) metMoment("delivered", "hidden")
     return
   }
-  if (reducedMotion()) {
+  if (!atlas && reducedMotion()) {
     for (const _ of list) metMoment("delivered", "off")
     announceQuiet(wordsFor(detail))
     return
@@ -110,32 +173,33 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
 
   // First time for this user (feast is undefined): record newest ended (or 0) and play nothing.
-  if (feast === undefined) {
+  if (feast === undefined && localFeast < 0) {
     localFeast = Math.max(localFeast, newestEnded)
     order("feast", { at: newestEnded })
     return
   }
 
-  const cutoff = Math.max(feast, localFeast)
+  const cutoff = Math.max(feast ?? -1, localFeast)
   const unseen = delivered.filter(
     (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
   )
-  for (const q of unseen) addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
+  for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
 
   if (reconnect) {
     for (const q of newlyDelivered) {
       if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
-        addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
+        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
       }
     }
   }
-  flushDeliveries(true)
+  flushDeliveries()
 })
 
 onFeastUpdate(feast => {
   if (feast > localFeast) localFeast = feast
   if (pendingDeliveries.length) {
     pendingDeliveries = pendingDeliveries.filter(d => typeof d.ended !== "number" || d.ended > localFeast)
+    if (!pendingDeliveries.length) { mounting?.disconnect(); mounting = undefined }
   }
 })
 
@@ -155,11 +219,13 @@ onMoment((m: MomentDetail) => {
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && pendingDeliveries.length) flushDeliveries(true)
+    if (document.hidden) {
+      mounting?.disconnect()
+      submitted = undefined
+      for (const d of pendingDeliveries) { d.silent = true; d.past = true }
+    } else flushDeliveries()
   })
-}
-
-if (typeof document !== "undefined") {
+  addEventListener("hashchange", () => { if (submitted) retryDelivery() })
   playWhenBack(questsHeard)
   const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
 }
@@ -193,6 +259,7 @@ if (typeof window !== "undefined") {
 
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
+  useEffect(flushDeliveries, [])
   const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
   return (
     <>

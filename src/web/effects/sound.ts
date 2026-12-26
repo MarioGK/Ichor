@@ -616,9 +616,15 @@ function onGesture() {
 function ensureChain(): (AudioChain & { ctx: AudioContext }) | undefined {
   if (!prefs().sound || !gestureSeen) return undefined
   if (!shared && typeof AudioContext !== "undefined") {
-    const ctx = new AudioContext()
-    shared = createChain(ctx, prefs().volume) as AudioChain & { ctx: AudioContext }
-    detachUnlock()
+    let ctx: AudioContext | undefined
+    try {
+      ctx = new AudioContext()
+      shared = createChain(ctx, prefs().volume) as AudioChain & { ctx: AudioContext }
+      detachUnlock()
+    } catch {
+      void ctx?.close().catch(() => {})
+      return undefined
+    }
   }
   return shared
 }
@@ -639,11 +645,15 @@ export function syncSoundPrefs() {
     suspendAudio()
   } else if (gestureSeen) {
     ensureChain()
+    queueMicrotask(suspendAudio)
   } else {
     attachUnlock()
   }
 }
 
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopAllSounds() })
+}
 subscribePrefs(syncSoundPrefs)
 // Only attach unlock listener at startup if sound was already saved as ON in localStorage.
 if (prefs().sound) attachUnlock()
@@ -656,125 +666,75 @@ let soundCoalescedCount = 0
 /** Coalescing window (ms): multiple triggers of the same kind in one burst play as one sound. */
 const MOMENT_COALESCE_MS = 140
 const MOVE_COALESCE_MS = 75
+const RESUME_LIMIT_MS = 140
 
-export function playMomentSound(name: MomentName, scale = 1): ActiveSound | undefined {
-  if (!prefs().sound) return undefined
-  if (typeof document !== "undefined" && document.hidden) return undefined
-  const nowMs = performance.now()
-  const prev = lastMomentAt.get(name) ?? -1e9
-  if (nowMs - prev < MOMENT_COALESCE_MS) {
-    soundCoalescedCount++
-    return undefined
-  }
-  const chain = ensureChain()
-  if (!chain) return undefined
-  lastMomentAt.set(name, nowMs)
-  soundPlayedCount++
-  const ctx = chain.ctx
+/** Capture this before waiting for the stage, its place or an earlier scene. */
+export const soundEligible = () => gestureSeen && prefs().sound && prefs().volume > 0 && (typeof document === "undefined" || !document.hidden)
 
+/** A resume is only good for this instant. In particular, Safari can leave it pending until another tap. */
+function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, schedule: (at: number) => ActiveSound) {
+  const { ctx } = chain
   let inner: ActiveSound | undefined
-  let cancelled = false
-
-  const start = () => {
-    if (cancelled || !prefs().sound || document.hidden) return
-    chain.loud.gain.value = loudness(prefs().volume)
-    inner = scheduleMomentSound(chain, name, ctx.currentTime + 0.015, scale)
-  }
-
+  let timer: ReturnType<typeof setTimeout> | undefined
   const handle: ActiveSound = {
-    get endAt() {
-      return inner?.endAt ?? ctx.currentTime + SOUND_LENGTH[name]
-    },
+    get endAt() { return inner?.endAt ?? ctx.currentTime + length },
     stop(fade = false) {
-      cancelled = true
-      activeSounds.delete(handle)
+      if (!activeSounds.delete(handle)) return
+      clearTimeout(timer)
       inner?.stop(fade)
       inner = undefined
       if (!activeSounds.size) {
-        if (fade) setTimeout(() => { if (!activeSounds.size) suspendAudio() }, 55)
-        else suspendAudio()
+        if (fade) setTimeout(idle, 55)
+        else idle()
       }
     },
   }
+  const idle = () => { if (!activeSounds.size) suspendAudio() }
+  const missed = () => { if (activeSounds.has(handle)) handle.stop(); else idle() }
+  const deadline = performance.now() + RESUME_LIMIT_MS
+  const start = () => {
+    if (!activeSounds.has(handle) || ctx.state !== "running" || !soundEligible() || performance.now() > deadline) return missed()
+    clearTimeout(timer)
+    chain.loud.gain.value = loudness(prefs().volume)
+    inner = schedule(ctx.currentTime)
+    soundPlayedCount++
+    // Also release sounds without a stage (the return lights on other pages).
+    timer = setTimeout(() => handle.stop(), Math.ceil((length + .08) * 1000))
+  }
   activeSounds.add(handle)
-
-  if (ctx.state === "running") {
-    start()
-  } else {
-    void ctx.resume().then(start, () => {
-      activeSounds.delete(handle)
-    })
+  if (ctx.state === "running") start()
+  else {
+    timer = setTimeout(missed, RESUME_LIMIT_MS)
+    try { void ctx.resume().then(start, missed) } catch { missed() }
   }
   return handle
 }
 
-/** Plays a short forged UI move sound, coalesced per kind so ten at once sound like one. */
-export function playMoveSound(kind: MoveFeel, scale = 0.72): ActiveSound | undefined {
-  if (!prefs().sound) return undefined
-  if (typeof document !== "undefined" && document.hidden) return undefined
+export function playMomentSound(name: MomentName, scale = 1): ActiveSound | undefined {
+  if (!soundEligible()) return
   const nowMs = performance.now()
-  const prev = lastMoveAt.get(kind) ?? -1e9
-  if (nowMs - prev < MOVE_COALESCE_MS) {
+  if (nowMs - (lastMomentAt.get(name) ?? -1e9) < MOMENT_COALESCE_MS) {
     soundCoalescedCount++
-    return undefined
+    return
   }
   const chain = ensureChain()
-  if (!chain) return undefined
+  if (!chain) return
+  lastMomentAt.set(name, nowMs)
+  return playNow(chain, SOUND_LENGTH[name], at => scheduleMomentSound(chain, name, at + .015, scale))
+}
+
+/** Plays a short forged UI move sound, coalesced per kind so ten at once sound like one. */
+export function playMoveSound(kind: MoveFeel, scale = 0.72): ActiveSound | undefined {
+  if (!soundEligible()) return
+  const nowMs = performance.now()
+  if (nowMs - (lastMoveAt.get(kind) ?? -1e9) < MOVE_COALESCE_MS) {
+    soundCoalescedCount++
+    return
+  }
+  const chain = ensureChain()
+  if (!chain) return
   lastMoveAt.set(kind, nowMs)
-  soundPlayedCount++
-  const ctx = chain.ctx
-
-  let inner: ActiveSound | undefined
-  let cancelled = false
-  let doneTimer: ReturnType<typeof setTimeout> | undefined
-
-  const finish = () => {
-    if (doneTimer !== undefined) {
-      clearTimeout(doneTimer)
-      doneTimer = undefined
-    }
-    activeSounds.delete(handle)
-    inner?.stop(false)
-    inner = undefined
-    if (!activeSounds.size) suspendAudio()
-  }
-
-  const start = () => {
-    if (cancelled || !prefs().sound || document.hidden) return
-    chain.loud.gain.value = loudness(prefs().volume)
-    inner = scheduleMoveSound(chain, kind, ctx.currentTime + 0.008, scale)
-    doneTimer = setTimeout(finish, Math.ceil((MOVE_SOUND_LENGTH[kind] + 0.08) * 1000))
-  }
-
-  const handle: ActiveSound = {
-    get endAt() {
-      return inner?.endAt ?? ctx.currentTime + MOVE_SOUND_LENGTH[kind]
-    },
-    stop(fade = false) {
-      cancelled = true
-      if (doneTimer !== undefined) {
-        clearTimeout(doneTimer)
-        doneTimer = undefined
-      }
-      activeSounds.delete(handle)
-      inner?.stop(fade)
-      inner = undefined
-      if (!activeSounds.size) {
-        if (fade) setTimeout(() => { if (!activeSounds.size) suspendAudio() }, 40)
-        else suspendAudio()
-      }
-    },
-  }
-  activeSounds.add(handle)
-
-  if (ctx.state === "running") {
-    start()
-  } else {
-    void ctx.resume().then(start, () => {
-      activeSounds.delete(handle)
-    })
-  }
-  return handle
+  return playNow(chain, MOVE_SOUND_LENGTH[kind], at => scheduleMoveSound(chain, kind, at + .008, scale))
 }
 
 /** Plays a quick preview sound from a direct user gesture (e.g. turning sound on or adjusting volume). */
@@ -794,7 +754,7 @@ export function stopAllSounds(fade = false) {
 }
 
 export function suspendAudio() {
-  if (shared && shared.ctx.state === "running") {
+  if (!activeSounds.size && shared && shared.ctx.state === "running") {
     void shared.ctx.suspend().catch(() => {})
   }
 }

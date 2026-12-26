@@ -383,7 +383,7 @@ class Stage implements StageView {
 
   start() {
     if (this.ended) return
-    this.sound = playMomentSound(this.name, this.place.small ? 0.65 : 1)
+    if (!this.detail.silent) this.sound = playMomentSound(this.name, this.place.small ? 0.65 : 1)
     vibrateMoment(this.name)
     if (this.stands) {
       this.showStill()
@@ -632,6 +632,7 @@ function enqueue(detail: MomentDetail) {
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
+      existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
       return
@@ -680,7 +681,18 @@ function finishCurrent(detail: MomentDetail) {
   }
 }
 
+/** A delivery can wait behind another scene and be cancelled before it starts. */
+let acceptDelivery: ((detail: MomentDetail) => boolean) | undefined
+export function onDeliveryStart(accept: (detail: MomentDetail) => boolean) {
+  acceptDelivery = accept
+}
+
 function launch(detail: MomentDetail, place: Place) {
+  if (detail.delivery && acceptDelivery && !acceptDelivery(detail)) {
+    busy = false
+    pump()
+    return
+  }
   const p = prefs()
   const visual = POWER[p.strength] > 0
   const reduced = reducedMotion()
@@ -690,9 +702,9 @@ function launch(detail: MomentDetail, place: Place) {
     if (reduced || MOMENT_INFO[detail.name].alwaysStatus) {
       announceQuiet(wordsFor(detail))
     }
-    playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
+    playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound && !detail.silent })
     if (!detail.sample) metMoment(detail.name, "off")
-    if (p.sound && !document.hidden) {
+    if (p.sound && !detail.silent && !document.hidden) {
       soundOnlyHandle = playMomentSound(detail.name, place.small ? 0.65 : 1)
       soundOnlyTimer = setTimeout(() => {
         clearSoundOnly(false)
@@ -712,7 +724,7 @@ function launch(detail: MomentDetail, place: Place) {
   }
   active = stage
   if (!detail.sample) metMoment(detail.name, "seen")
-  playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
+  playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound && !detail.silent })
   stage.start()
 }
 
