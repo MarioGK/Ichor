@@ -155,7 +155,7 @@ function illTick() {
 export function tick() {
   illTick()
   homeTick()
-  const { orderedGroupIds, groupIds } = admitLine()
+  const { orderedGroupIds, groupIds, starts } = admitLine()
   if (!manualOnly) todosDue()
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
@@ -163,18 +163,21 @@ export function tick() {
     once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
   }
   const allQuests = (all("quest") as Kept[]).sort((a, b) => (a.small ? 0 : 1) - (b.small ? 0 : 1))
-  const ordered = groupIds.size
-    ? (() => {
-        const byId = new Map(allQuests.map(q => [q.id, q]))
-        const out: Kept[] = []
-        for (const id of orderedGroupIds) {
-          const q = byId.get(id)
-          if (q) out.push(q)
-        }
-        for (const q of allQuests) if (!groupIds.has(q.id)) out.push(q)
-        return out
-      })()
-    : allQuests
+  const byId = new Map(allQuests.map(q => [q.id, q]))
+  const ordered: Kept[] = []
+  for (const id of orderedGroupIds) {
+    const q = byId.get(id)
+    if (q) ordered.push(q)
+  }
+  // Only exchange positions of ordinary starts. Keep the fast lane and the
+  // relative order of ongoing reviews, releases and cleanup untouched.
+  const pending = new Set(starts.filter(q => byId.has(q.id)).map(q => q.id))
+  const ranked = [...pending].map(id => byId.get(id)!)
+  let next = 0
+  for (const q of allQuests) {
+    if (groupIds.has(q.id)) continue
+    ordered.push(pending.has(q.id) ? ranked[next++]! : q)
+  }
   for (let q of ordered) {
     q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
