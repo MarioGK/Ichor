@@ -1687,6 +1687,7 @@ export const Message = memo(function Message({
                   text={m.text}
                   names={names}
                   allowBrackets={god}
+                  canMark={!!onMark}
                   projectId={m.project}
                   projects={projects as Project[]}
                   quests={quests as Quest[]}
