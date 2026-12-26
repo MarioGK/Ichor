@@ -16,6 +16,7 @@ import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
+import { checkingDelivery, recoverDeliveries, recoveryBatch } from "./engine/delivery-recovery.ts"
 import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
 import { reportQuest } from "./engine/quest-reports.ts"
@@ -185,6 +186,13 @@ export function tick() {
         return out
       })()
     : allQuests
+  const recovering = new Set<string>()
+  for (const [id, group] of recoveryBatch(allQuests)) {
+    const p = get("project", id), key = `delivery ${id}`
+    if (!p || p.archived || busy.has(key)) continue
+    once(key, () => recoverDeliveries(p, group), () => {})
+    if (busy.has(key)) for (const q of group) recovering.add(q.id)
+  }
   for (let q of ordered) {
     q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
@@ -223,7 +231,7 @@ export function tick() {
     } else {
       tickQuest(q)
       if (q.state === "stuck") {
-        if (stuckHelp.on) stuckTick(q)
+        if (stuckHelp.on && !recovering.has(q.id) && !checkingDelivery(q.id)) stuckTick(q)
       } else if (q.state === "push?") {
       if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
         const commit = q.commit
