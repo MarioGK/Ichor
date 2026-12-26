@@ -109,7 +109,7 @@ export type Project = {
   todoMissed?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "shared" | "todo"
+export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "cut" | "shared" | "todo"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -150,7 +150,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string; /** Its place in the God's own cut, kept while it is held back. */ campaign?: Quest["campaign"]; after?: number[]; whole?: number }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -581,6 +581,8 @@ export type Quest = {
   joined?: number
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */
+  whole?: number
   media?: string[]
   by?: string
   state: QuestState
@@ -600,6 +602,8 @@ export type Quest = {
   behind?: number[]
   /** Numbers in `behind` that are stuck. */
   behindStuck?: number[]
+  /** Numbers in `behind` that were stopped. */
+  behindStopped?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
   /** Set on every quest that came from a Leader's cut: id of the cut quest, the whole wish's goal before the cut, and how many leading `words` belong to the whole wish. */

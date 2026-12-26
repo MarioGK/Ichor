@@ -243,6 +243,32 @@ export function campaignContext(
   return lines.join("\n")
 }
 
+/**
+ * Prompt section for quests that the God cut from one wish (`q.whole` is set): which part it is, what the others do,
+ * and for the Leader the whole wish. Undefined for every other quest, so their prompts stay unchanged.
+ */
+export function godCutContext(
+  q: Pick<Quest, "id" | "campaign" | "whole" | "words">,
+  others: readonly Pick<Quest, "id" | "n" | "title" | "state" | "campaign">[],
+  who: "leader" | "party" | "judge",
+): string | undefined {
+  const camp = q.campaign
+  if (!camp || !q.whole) return undefined
+  const peers = others
+    .filter(o => o.id !== q.id && o.campaign?.id === camp.id)
+    .sort((a, b) => (a.campaign!.order - b.campaign!.order) || (a.n - b.n))
+  const of = `art ${camp.order} of ${Math.max(camp.order, peers.length + 1)} in campaign "${camp.name}".`
+  const titles = peers.map(o => o.title).join("; ")
+  if (who === "party") return `P${of}${titles ? ` Other parts (do not do these): ${titles}.` : " Do not do other parts of the campaign."}`
+  if (who === "judge") return `This quest is p${of}${titles ? ` Other parts: ${titles}.` : ""} Check only the wishes listed here; a missing thing belonging to another part is no finding.`
+  const whole = (q.words ?? []).slice(0, q.whole).map(w => `- ${w}`).join("\n").slice(-30_000)
+  return [
+    `This quest is p${of} Plan ONLY this quest's goal.`,
+    peers.length ? `Other parts of this campaign:\n${peers.map(o => `- Quest ${o.n}: ${o.title} (${o.state})`).join("\n")}` : "",
+    whole ? `Whole campaign wish (for orientation only — do not plan other parts):\n${whole}` : "",
+  ].filter(Boolean).join("\n")
+}
+
 /** Two short chat lines describing a Leader's cut: what comes first, what then, with quest numbers. */
 export function splitChatMessage(
   campaignName: string,

@@ -5,6 +5,7 @@
  */
 import { Database } from "bun:sqlite"
 import { chmodSync } from "node:fs"
+import { CUT_PATH, CUT_SKILL, type TakenBackCut } from "./cut.ts"
 import { homeGit } from "./git.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, home as ichorHome, listen, newId, save as saveDoc } from "./store.ts"
@@ -24,6 +25,8 @@ const MAX_WHY = 300
 const MAX_SKILL_NAME = 64
 const MAX_SKILL_DESC = 1_024
 const FIRST_ID = "seed-first-instructions"
+const CUT_ID = "seed-cut-a-wish"
+const CUT_WHY = "Create the skill cut-a-wish"
 
 /** First instruction created once when god/INSTRUCTIONS.md has never existed in the repository. Task 4 may tune it. */
 export const FIRST_INSTRUCTIONS = `# How to answer
@@ -385,6 +388,8 @@ type Cache = {
   head: string
   empty: boolean
   hadInstructions: boolean
+  hadCut: boolean
+  takenBackCut: TakenBackCut[]
   syncedAt: number
   offline?: string
   files: Map<string, CachedFile>
@@ -544,6 +549,7 @@ function overlaidFiles(url: string): Map<string, OverlayEntry> {
 
 const SYNC_SCRIPT = `if [ "$EMPTY" = "1" ]; then
   echo "@had_inst 0"
+  echo "@had_cut 0"
   exit 0
 fi
 if [ -n "$KNOWN_HEAD" ] && [ "$REMOTE_HEAD" = "$KNOWN_HEAD" ]; then
@@ -554,6 +560,37 @@ if [ -n "$(git log -n 1 --format='%H' "origin/$BRANCH" -- god/INSTRUCTIONS.md 2>
   echo "@had_inst 1"
 else
   echo "@had_inst 0"
+fi
+if [ -n "$(git log -n 1 --format='%H' "origin/$BRANCH" -- ${CUT_PATH} 2>/dev/null || true)" ]; then
+  echo "@had_cut 1"
+  while IFS=$'\\t' read -r tb_sha tb_subj; do
+    [ -n "$tb_sha" ] || continue
+    case "$tb_subj" in
+      "Take back "*)
+        rest="\${tb_subj#Take back }"
+        orig="\${rest%%:*}"
+        why="\${rest#*: }"
+        case "$orig" in
+          ""|*[!0-9a-fA-F]*) continue ;;
+        esac
+        [ "\${#orig}" -ge 7 ] || continue
+        if full_orig=$(git rev-parse -q --verify "$orig^{commit}" 2>/dev/null); then
+          why_clean=$(printf '%s' "$why" | tr '\\t\\r\\n' '   ')
+          after_b64=""
+          if git cat-file -e "$full_orig:${CUT_PATH}" 2>/dev/null; then
+            after_b64=$(git cat-file blob "$full_orig:${CUT_PATH}" | head -c 20480 | base64 | tr -d '\\r\\n')
+          fi
+          before_b64=""
+          if git cat-file -e "$full_orig^:${CUT_PATH}" 2>/dev/null; then
+            before_b64=$(git cat-file blob "$full_orig^:${CUT_PATH}" | head -c 20480 | base64 | tr -d '\\r\\n')
+          fi
+          printf '@cut_tb\\t%s\\t%s\\t%s\\t%s\\n' "$full_orig" "$why_clean" "$before_b64" "$after_b64"
+        fi
+        ;;
+    esac
+  done < <(git log -n 20 --format='%H%x09%s' "origin/$BRANCH" -- ${CUT_PATH} 2>/dev/null || true)
+else
+  echo "@had_cut 0"
 fi
 total=0
 max_total=${MAX_TOTAL_CACHE_BYTES}
@@ -666,6 +703,8 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     return cache
   }
   const hadInstructions = /^@had_inst 1$/m.test(r.out)
+  const hadCut = /^@had_cut 1$/m.test(r.out)
+  const takenBackCutList: TakenBackCut[] = []
   const files = new Map<string, CachedFile>()
   const skillBad = new Map<string, string>()
   const metaMap = new Map<string, { at: number; who: string; why: string }>()
@@ -709,6 +748,16 @@ async function syncNow(url: string): Promise<Cache | undefined> {
         size: Number(sizeStr) || buf.length,
         sha,
       })
+    } else if (line.startsWith("@cut_tb\t")) {
+      const [, commit = "", why = "", beforeB64 = "", afterB64 = ""] = line.split("\t")
+      if (HEX_SHA.test(commit)) {
+        takenBackCutList.push({
+          commit,
+          why,
+          before: beforeB64 ? Buffer.from(beforeB64, "base64").toString("utf8") : "",
+          after: afterB64 ? Buffer.from(afterB64, "base64").toString("utf8") : "",
+        })
+      }
     } else if (line.startsWith("@meta\t")) {
       const [, atSec = "0", who = "", why = ""] = line.split("\t")
       curMeta = { at: Number(atSec) * 1000, who, why }
@@ -739,6 +788,8 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     head: r.head,
     empty: r.empty,
     hadInstructions,
+    hadCut,
+    takenBackCut: takenBackCutList,
     syncedAt: Date.now(),
     offline: r.offline,
     files,
@@ -1435,6 +1486,21 @@ if [ "$WITH_PREV" = "1" ]; then
 fi
 `
 
+/** Synchronous read of one file from the cache with pending saves overlaid (undefined when off or not loaded). */
+export function readCached(path: string): string | undefined {
+  const url = resetIfUrlChanged()
+  if (!url || !validReadPath(path)) return undefined
+  if (!cache || cache.url !== url) return undefined
+  return overlaidFiles(url).get(path)?.text
+}
+
+/** Synchronous list of taken-back commits on skills/cut-a-wish/SKILL.md from the loaded cache. */
+export function takenBackCut(): TakenBackCut[] {
+  const url = resetIfUrlChanged()
+  if (!url || !cache || cache.url !== url) return []
+  return cache.takenBackCut
+}
+
 /** Reads a file from the folder. Without `version`, returns the cached state with pending saves overlaid (works offline). */
 export async function read(path: string, version?: string, opts?: { withPrev?: boolean }): Promise<ReadResult | undefined> {
   const url = resetIfUrlChanged()
@@ -2125,6 +2191,24 @@ export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | 
 
 // --- Background tick (hooked into quests.ts tick()) ---
 
+function needsCutSeed(url: string): boolean {
+  if (!cache || cache.url !== url || cache.offline || cache.hadCut || cache.files.has(CUT_PATH)) return false
+  if (qById.get(url, CUT_ID)) return false
+  return !qLiveForUrl.all(url).some(row => {
+    try { return (JSON.parse(row.ops) as ChangeOp[]).some(o => o.path === CUT_PATH) } catch { return false }
+  })
+}
+
+function queueCutSeedIfNeeded(url: string) {
+  if (!needsCutSeed(url)) return
+  queueSave(
+    [{ op: "write", path: CUT_PATH, text: CUT_SKILL, base: cache!.head || "" }],
+    CUT_WHY,
+    "Ichor",
+    CUT_ID,
+  )
+}
+
 /**
  * One non-blocking step of the God's folder engine with its own pauses.
  * Returns immediately when the folder is off or idle.
@@ -2135,7 +2219,7 @@ export function homeTick() {
   const now = Date.now()
   const needsSync = !cache || cache.url !== url || syncWanted || now >= nextSyncAt
   const hasReady = !!qReadyForUrl.get(url, now)
-  if (!needsSync && !hasReady) return
+  if (!needsSync && !hasReady && !needsCutSeed(url)) return
 
   stepping = true
   void serialized(async () => {
@@ -2144,10 +2228,15 @@ export function homeTick() {
     if (!cache || cache.url !== curUrl || syncWanted) {
       await syncNow(curUrl)
     }
+    queueCutSeedIfNeeded(curUrl)
     if (qReadyForUrl.get(curUrl, Date.now())) {
       await drainReady(curUrl)
     } else if (Date.now() >= nextSyncAt) {
       await syncNow(curUrl)
+      queueCutSeedIfNeeded(curUrl)
+      if (qReadyForUrl.get(curUrl, Date.now())) {
+        await drainReady(curUrl)
+      }
     }
   }).catch(e => {
     console.error("homeTick:", e instanceof Error ? e.message : e)

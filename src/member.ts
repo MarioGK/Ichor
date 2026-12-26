@@ -90,7 +90,7 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
 }
 
 const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck", "behindStopped",
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
     "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
   ...pick(q, "commit"),

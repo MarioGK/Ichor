@@ -10,6 +10,7 @@ import { say } from "../src/status.ts"
 import type { Message, Quest } from "../src/types.ts"
 import { started, within } from "./pace.ts"
 import { freePort } from "./side.ts"
+import { todoStaysTheOwners } from "./smoke-todo.ts"
 
 const home = mkdtempSync("/tmp/ichor-smoke-"), port = freePort(), url = `http://127.0.0.1:${port}`
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
@@ -582,21 +583,7 @@ try {
   const guestFresh = await guest2.until("The member does not see the fresh line.", m => m.kind === "project" && m.doc?.id === hall.id && m.doc?.fresh?.length === 1 && m.doc)
   need(JSON.stringify(guestFresh.fresh) === JSON.stringify([{ id: hallFresh.fresh[0].id, at: hallFresh.fresh[0].at }]) && !("leaving" in guestFresh), `A member sees more of a fresh start than its line: ${JSON.stringify(guestFresh)}`)
 
-  // God's to-do list: owner-only order, guest refused and sees nothing of it.
-  const guestWrongsBeforeTodo = guest2.told.filter(m => m.wrong === "Only the owner can do that.").length
-  guest2.order("todo", { project: project.id, text: "Guest todo attempt" })
-  await guest2.until("Guest was allowed to add a to-do.", (_, all) =>
-    all.filter(m => m.wrong === "Only the owner can do that.").length >= guestWrongsBeforeTodo + 1)
-
-  const todoSecret = ["sk_live", "SmokeTodoKey123456"].join("_")
-  owner2.order("todo", { project: project.id, text: `Owner private todo ${todoSecret}` })
-  const addedTodo = await owner2.until("Owner could not add a to-do.", m => m.kind === "todo" && m.doc?.project === project.id && m.doc)
-  need(addedTodo.text === "Owner private todo (hidden)" && addedTodo.state === "open" && addedTodo.touched > 0 && addedTodo.news, `Unexpected added todo: ${JSON.stringify(addedTodo)}`)
-  await owner2.until("Adding a to-do did not emit a chat line.", m => m.kind === "message" && Array.isArray(m.doc?.todos) && m.doc.todos.length > 0)
-  owner2.order("todo", { id: addedTodo.id, state: "done" })
-  await owner2.until("Owner could not tick a to-do.", m => m.kind === "todo" && m.doc?.id === addedTodo.id && m.doc?.state === "done")
-  need(!guest2.told.some(m => m.kind === "todo" || JSON.stringify(m).includes("Owner private todo")), "Guest saw owner to-do.")
-  need(!storedBytes().includes(todoSecret) && !JSON.stringify(owner2.told).includes(todoSecret), "To-do secret leaked.")
+  await todoStaysTheOwners({ owner: owner2, member: guest2, project: project.id, storedBytes })
 
   owner2.close()
   guest2.close()

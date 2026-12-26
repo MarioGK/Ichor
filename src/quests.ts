@@ -708,16 +708,22 @@ export function gitWait(err: string): Wait {
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string }): Quest {
+export function post(p: Project, x: { title: string; goal: string; words?: string[]; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; whole?: number; part?: Quest["part"]; fault?: string }): Quest {
   const n = 1 + Math.max(0, ...all("quest").map(q => q.n)), at = Date.now()
+  const after = x.after?.length
+    ? [...new Set(x.after.filter(k => Number.isInteger(k) && k > 0 && k !== n))].sort((a, b) => a - b)
+    : undefined
+  const whole = typeof x.whole === "number" && Number.isInteger(x.whole) && x.whole > 0
+    ? Math.min(x.whole, x.words?.length ?? 0)
+    : undefined
   const q = save("quest", {
     id: newId(), n, project: p.id,
     ...(x.campaign && { campaign: x.campaign }),
-    ...(x.after?.length && { after: x.after }),
+    ...(after?.length && { after }),
     ...(x.part && { part: x.part }),
     ...(x.fault && { fault: x.fault }),
     title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000),
-    words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes,
+    words: x.words, ...(whole && { whole }), media: x.media, by: x.by, hero: x.hero, notes: x.notes,
     state: "posted", round: 1, at, clock: { from: at }, events: [{ at, what: "posted" }],
   } as Kept)
   // A Leader takes it at once. When that fails, the engine tries again.
@@ -903,10 +909,10 @@ function late(q: Quest, had: number, r: Run, keep: (r: Run) => void) {
 }
 
 /** The words of a quest with one more, the newest 30. What a cut quest had before its cut stays counted. */
-function withWord(q: Quest, text: string): Pick<Quest, "words" | "part"> {
+function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" | "whole"> {
   if (q.words?.includes(text)) return { words: q.words, ...(q.part && { part: q.part }) }
   const all_ = [...(q.words ?? []), text], dropped = Math.max(0, all_.length - 30)
-  return { words: all_.slice(dropped), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }) }
+  return { words: all_.slice(dropped), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }), ...(q.whole !== undefined && { whole: Math.max(0, q.whole - dropped) || undefined }) }
 }
 
 /**
@@ -1274,7 +1280,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
     if (q.help?.case) clearQuestHelp(q.id)
     set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused" })
@@ -1600,8 +1606,8 @@ const BUILDS_ON = new RegExp(
   "giu",
 )
 
-export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">): number[] {
-  const text = [q.title, q.goal, ...(q.words ?? [])].filter(Boolean).join("\n")
+export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words" | "whole">): number[] {
+  const text = [q.title, q.goal, ...(q.words ?? []).slice(q.whole ?? 0)].filter(Boolean).join("\n")
   const out = new Set<number>()
   for (const m of text.matchAll(BUILDS_ON)) {
     const raw = m[3] ? [m[3]] : ((m[1] ?? m[2] ?? "").match(/\d+/g) ?? [])
@@ -1618,8 +1624,11 @@ function buildOnBlockers(q: Quest, opts: { afterOnly?: boolean } = {}): Quest[] 
   const fromAfter = (q.after ?? []).filter(n => Number.isInteger(n) && n > 0 && n !== q.n)
   const wanted = new Set([...fromWords, ...fromAfter])
   if (!wanted.size) return []
+  // What the God cut from one wish needs the part before it: when that was stopped, it waits and asks. A part that a Leader cut goes on without it.
+  const holdsStopped = !!q.campaign && !q.part
   return all("quest")
-    .filter(o => o.project === q.project && o.id !== q.id && wanted.has(o.n) && isOpenQuest(o))
+    .filter(o => o.project === q.project && o.id !== q.id && wanted.has(o.n)
+      && (isOpenQuest(o) || (holdsStopped && o.state === "stopped" && !o.pushed && o.joined === undefined && fromAfter.includes(o.n))))
     .sort((a, b) => a.n - b.n)
 }
 
@@ -1675,6 +1684,7 @@ function holdRoom(q: Kept, now: number) {
     q.ready === undefined
     || !!q.behind?.length
     || !!q.behindStuck?.length
+    || !!q.behindStopped?.length
     || (keepReset && !q.resetBranch)
     || q.why !== place
     || q.wants
@@ -1685,6 +1695,7 @@ function holdRoom(q: Kept, now: number) {
       ...(keepReset && { resetBranch: true }),
       behind: undefined,
       behindStuck: undefined,
+      behindStopped: undefined,
       why: place,
     }, ...waitEv)
   }
@@ -1712,6 +1723,7 @@ function admitLine() {
         ...(needsReset && { resetBranch: true }),
         behind: undefined,
         behindStuck: undefined,
+        behindStopped: undefined,
         why: undefined,
       }, ...closeWait(q))
     } else if (d.action === "named") {
@@ -1738,6 +1750,8 @@ function holdBehind(
   const behind = blockers.map(o => o.n)
   const stuckNums = blockers.filter(o => o.state === "stuck").map(o => o.n)
   const behindStuck = stuckNums.length ? stuckNums : undefined
+  const stoppedNums = blockers.filter(o => o.state === "stopped").map(o => o.n)
+  const behindStopped = stoppedNums.length ? stoppedNums : undefined
   const waited = opts.recordWaited ? [...new Set([...(q.waited ?? []), ...behind])].sort((a, b) => a - b) : q.waited
   const curWait = openWait(q)
   const waitEv: Event[] = !curWait.open || curWait.cause !== "quest"
@@ -1748,6 +1762,7 @@ function holdBehind(
     readyChanged
     || !sameNums(q.behind, behind)
     || !sameNums(q.behindStuck, behindStuck)
+    || !sameNums(q.behindStopped, behindStopped)
     || (opts.recordWaited && !sameNums(q.waited, waited))
     || q.why !== opts.why
     || q.wants
@@ -1757,6 +1772,7 @@ function holdBehind(
       ...(opts.ready !== undefined && { ready: opts.ready }),
       behind,
       behindStuck,
+      behindStopped,
       ...(opts.recordWaited && { waited }),
       why: opts.why,
     }, ...waitEv)
@@ -1869,7 +1885,7 @@ async function planning(p: Project, q: Kept) {
     }
     const waitedBeforePlan = !!q.behind?.length
     if (waitedBeforePlan) {
-      const cleared = move(q, { behind: undefined, behindStuck: undefined, why: undefined }, ...closeWait(q))
+      const cleared = move(q, { behind: undefined, behindStuck: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
       q = cleared
     }
@@ -2174,7 +2190,7 @@ async function working(p: Project, q: Kept) {
       if (get("project", p.id)?.archived) return
       if (!r.ready) return wait(q, gitWait(r.err))
       if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
-      const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, moved: undefined, why: undefined }, ...closeWait(q))
+      const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, moved: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
       q = cleared
     }
@@ -2190,7 +2206,7 @@ async function working(p: Project, q: Kept) {
   const cur = tasksOf(q)
   if (hasBegun(q, cur) && q.behind?.length) {
     // Already begun: NEVER push main over its branch, only clear the wait.
-    const cleared = move(q, { behind: undefined, behindStuck: undefined, why: undefined }, ...closeWait(q))
+    const cleared = move(q, { behind: undefined, behindStuck: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
     if (!cleared) return
     q = cleared
   }
@@ -3971,7 +3987,7 @@ function deliver(p: Project, q: Quest): Kept | undefined {
   const proofs = !p.live && now.proofs?.some(pr => pr.what.page && pr.state === "none" && !pr.why)
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
-  const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
+  const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
   // What the Angel found and what stops nobody becomes one small repair right after.
   // Such a repair makes no further one by itself: what is left then stands on its page.
@@ -3995,7 +4011,7 @@ function landed(p: Project, group: Kept[], commit?: string, base?: string) {
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), before: undefined, behind: undefined, behindStuck: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -4154,7 +4170,7 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   }
   writeQuest(q, {
     state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
-    before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
     ...(clean(gets, 600) && { built: clean(gets, 600) }),
   }, ...closeWait(q), { what: "pushing" })
 }
@@ -4297,7 +4313,7 @@ async function readQuestNotice(p: Project, q: Kept) {
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
 function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
   const made = post(p, {
-    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: q.words, media: q.media, by: q.by,
+    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: q.words, ...(q.whole && { whole: q.whole }), media: q.media, by: q.by,
     goal: `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`.slice(0, 8_000),
   })
   const now = get("quest", made.id) as Kept | undefined

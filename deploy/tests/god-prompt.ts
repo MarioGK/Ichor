@@ -466,9 +466,99 @@ try {
     const madeNormal = store.all("quest").find(q => q.project === p.id && q.title === "Export filters")
     need(madeNormal && !madeNormal.campaign && !store.get("quest", otherQuest.id)?.campaign,
       `Foreign quest number must make a normal quest without touching foreign quest: ${JSON.stringify(madeNormal)}`)
+
+    // 10. `cut` ability gating (state-only: folder on + may read + cut-a-wish skill present), CUT_FORM, questEntries campaign tag, and campaign prompts.
+    const folderWithCut = {
+      ...folderSnap,
+      skills: [...folderSnap.skills, { name: "cut-a-wish", path: "skills/cut-a-wish/SKILL.md", description: "Cut multi-part wishes." }],
+    }
+    const plainNote = god.wish(p, { text: "Fix the typo.", by: owner.id })
+    const tCutOn = god.buildTurn(store.get("project", p.id)!, [plainNote], "", folderWithCut, undefined)
+    need(tCutOn.told.abilities.includes("cut") && tCutOn.message.includes("- cut:") && tCutOn.message.includes('skills/cut-a-wish/SKILL.md'),
+      `Owner turn with folder on and cut-a-wish skill must offer cut:\n${tCutOn.message}`)
+    // Not offered when skill is missing, folder is off, for a member, or for another God.
+    const tCutNoSkill = god.buildTurn(store.get("project", p.id)!, [plainNote], "", folderSnap, undefined)
+    need(!tCutNoSkill.told.abilities.includes("cut") && !tCutNoSkill.message.includes("- cut:"), "cut must not be offered without cut-a-wish skill.")
+    const tCutFolderOff = god.buildTurn(store.get("project", p.id)!, [plainNote], "", { on: false, skills: folderWithCut.skills }, undefined)
+    need(!tCutFolderOff.told.abilities.includes("cut") && !tCutFolderOff.message.includes("- cut:"), "cut must not be offered when folder is off.")
+    const directGuestNote = god.wish(p, { text: "Build part A and part B.", by: guest.id })
+    const tCutGuest = god.buildTurn(store.get("project", p.id)!, [directGuestNote], "", folderWithCut, undefined)
+    need(!tCutGuest.told.abilities.includes("cut") && !tCutGuest.message.includes("- cut:"), "cut must not be offered to members.")
+    const otherGodTurnNote = god.wish(p, { text: "Build part A and part B.", by: "proj-secret" })
+    const tCutOtherGod = god.buildTurn(store.get("project", p.id)!, [otherGodTurnNote], "", folderWithCut, undefined)
+    need(!tCutOtherGod.told.abilities.includes("cut") && !tCutOtherGod.message.includes("- cut:"), "cut must not be offered to another God.")
+    // Offered once on delta turn when cut-a-wish skill appears later, and never repeated.
+    const tCutDelta = god.buildTurn(store.get("project", p.id)!, [plainNote], "", folderWithCut, tCutNoSkill.told)
+    need(tCutDelta.message.includes("- cut:") && tCutDelta.told.abilities.includes("cut"), "cut must appear on delta turn when skill becomes present.")
+    const tCutDelta2 = god.buildTurn(store.get("project", p.id)!, [plainNote], "", folderWithCut, tCutDelta.told)
+    need(!tCutDelta2.message.includes("- cut:"), "cut must not repeat once told.")
+
+    // CUT_FORM appears in godRead ONLY when cutForm is true.
+    const readWithCut = prompts.godRead("=== skills/cut-a-wish/SKILL.md ===\nbody", ["[aaaaaa] Alex: hi"], false, undefined, { cutForm: true })
+    const readWithoutCut = prompts.godRead("=== skills/deploy/SKILL.md ===\nbody", ["[aaaaaa] Alex: hi"], false, undefined)
+    need(readWithCut.includes(prompts.CUT_FORM), "godRead with cutForm:true must include CUT_FORM.")
+    need(!readWithoutCut.includes(prompts.CUT_FORM), "godRead without cutForm must not include CUT_FORM.")
+
+    // questEntries names the campaign ([Inbox 2 of 2]).
+    const cId = "camp-test-1"
+    store.save("quest", { id: "q-camp-1", n: 20, project: p.id, title: "Inbox: answer", goal: "g1", state: "working", round: 1, at: 50, campaign: { id: cId, name: "Inbox", order: 1 } })
+    store.save("quest", { id: "q-camp-2", n: 21, project: p.id, title: "Inbox: undo", goal: "g2", state: "planning", round: 1, at: 51, campaign: { id: cId, name: "Inbox", order: 2 } })
+    const tWithCamp = god.buildTurn(store.get("project", p.id)!, [plainNote], "", folderWithCut, undefined)
+    need(tWithCamp.message.includes("20. Inbox: answer [Inbox 1 of 2]:") && tWithCamp.message.includes("21. Inbox: undo [Inbox 2 of 2]:"),
+      `questEntries must include the campaign label:\n${tWithCamp.message}`)
+
+    // Non-campaign quests get exact same Leader, Replan, Party and Judge prompts; campaign quests isolate ownWords and add Campaign block.
+    const questsMod = await import("../../src/quests.ts")
+    const normalQ: Quest = { id: "q-norm", n: 30, project: p.id, title: "Normal", goal: "Goal one", words: ["User word A", "Build on quest 20"], state: "working", round: 1, at: 60 }
+    const campQ: Quest = { id: "q-cpart", n: 31, project: p.id, title: "Part one", goal: "Goal part one", words: ["Build on quest 20 and also do part two"], whole: 1, campaign: { id: "c-p", name: "Big", order: 1 }, state: "working", round: 1, at: 61 }
+    const campPeer = { id: "q-cpart-2", n: 32, title: "Part two", state: "planning" as const, campaign: { id: "c-p", name: "Big", order: 2 } }
+    const sampleTask = { id: "q-cpart-1", quest: campQ.id, n: 1, title: "Do part one", brief: "Implement part one", role: "builder" as const, done_means: "ok", after: [], state: "waiting" as const, tries: 0 }
+    need(prompts.wishesOf(normalQ).length === 3, "Normal quest wishesOf must include goal + all words.")
+    need(prompts.wishesOf(campQ).length === 1 && prompts.wishesOf(campQ)[0]!.text === "Goal part one", "Campaign quest wishesOf must skip whole words.")
+    need(questsMod.buildsOnNumbers(normalQ).join(",") === "20", "Normal quest buildsOnNumbers reads words.")
+    need(questsMod.buildsOnNumbers(campQ).length === 0, "Campaign quest buildsOnNumbers must ignore whole words.")
+    const normLeader = prompts.leader(p, normalQ, { brief: "B", tavern: "", files: "" })
+    need(normLeader.includes("\nWords:\n") && !normLeader.includes("Campaign:") && !normLeader.includes("The person's own words:"), "Normal Leader prompt must stay unchanged.")
+    const campLeader = prompts.leader(p, campQ, { brief: "B", tavern: "", files: "", siblings: [campPeer] })
+    need(campLeader.includes("Campaign:") && campLeader.includes('part 1 of 2 in campaign "Big"') && campLeader.includes("Quest 32: Part two (planning)") && campLeader.includes("Plan ONLY this quest's goal.") && campLeader.includes("orientation only") && !campLeader.includes("The person's own words:"),
+      `Unexpected campaign Leader prompt:\n${campLeader}`)
+    const campParty = prompts.party(p, campQ, sampleTask, { base: "origin/ichor/q31", branch: "ichor/q31-1", before: [], files: "", siblings: [campPeer] })
+    need(campParty.includes("Campaign:") && campParty.includes("Part two") && !campParty.includes("also do part two"),
+      `Campaign Party prompt must list other titles without whole wish:\n${campParty}`)
+    const normJudge = prompts.judge(p, normalQ, { tasks: [], files: "" })
+    need(!normJudge.includes("Campaign:") && normJudge.includes("2. User word A"), "Normal Judge prompt must stay unchanged.")
+    const campJudge = prompts.judge(p, campQ, { tasks: [], files: "", siblings: [campPeer] })
+    need(campJudge.includes("Campaign:") && campJudge.includes("no finding") && !campJudge.includes("also do part two"),
+      `Campaign Judge prompt must scope to part and skip whole words:\n${campJudge}`)
+
+    // add() keeps `whole` accurate when trimming words past 30.
+    const trimQ = store.save("quest", {
+      id: "q-trim", n: 40, project: p.id, title: "Trim", goal: "Goal trim",
+      words: ["Whole 1", "Whole 2", ...Array.from({ length: 28 }, (_, i) => `Add ${i + 1}`)],
+      whole: 2, campaign: { id: "c-t", name: "Trim", order: 1 }, state: "posted", round: 1, at: 70,
+    })
+    const afterAdd1 = questsMod.add(trimQ, "Add 29")
+    need(afterAdd1.words?.length === 30 && afterAdd1.whole === 1 && prompts.ownWords(afterAdd1).length === 29 && prompts.ownWords(afterAdd1)[0] === "Add 1",
+      `Expected whole=1 after 1 word dropped: whole=${afterAdd1.whole} len=${afterAdd1.words?.length}`)
+    const afterAdd2 = questsMod.add(afterAdd1, "Add 30")
+    need(afterAdd2.words?.length === 30 && afterAdd2.whole === undefined && prompts.ownWords(afterAdd2).length === 30 && prompts.ownWords(afterAdd2)[0] === "Add 1",
+      `Expected whole=undefined after 2nd whole word dropped: whole=${afterAdd2.whole}`)
+
+    // A part that looks like an open quest is held back and asked about. It keeps its place in the cut, and what comes after it never starts without it.
+    const heldNote = god.wish(p, { text: "Ship the badge printer driver and then the badge printer queue page.", by: owner.id })
+    const nearQ = store.save("quest", { id: "q-near-cut", n: 60, project: p.id, title: "Badge printer driver", goal: "Write the badge printer driver", state: "working", round: 1, at: 80 })
+    const heldPart = {
+      title: "Badge printer driver for labels", goal: "Write the badge printer driver for labels", words: [heldNote.text], notes: [heldNote.id], near: nearQ.n,
+      whole: 1, campaign: { id: "c-held", name: "Badges", order: 1 },
+    }
+    const queuePage = questsMod.post(p, { title: "Badge printer queue page", goal: "Show the queue", words: [heldNote.text], whole: 1, notes: [heldNote.id], campaign: { id: "c-held", name: "Badges", order: 2 }, after: [nearQ.n] })
+    const { postNear } = await import("../../src/same.ts")
+    const heldMade = postNear(p, heldPart)
+    need(heldMade.campaign?.id === "c-held" && heldMade.campaign.order === 1 && heldMade.whole === 1, `A held part must keep its place in the cut: ${JSON.stringify(heldMade.campaign)} whole=${heldMade.whole}`)
+    need(JSON.stringify(store.get("quest", queuePage.id)!.after) === JSON.stringify([heldMade.n]), `What comes after a held part must wait for it: ${JSON.stringify(store.get("quest", queuePage.id)!.after)}`)
   }
 
-  console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 940 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, turns with a member's words).")
+  console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 940 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, cut gating & CUT_FORM, campaign prompts, delta turns, removals, full resend, turns with a member's words).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
   code = 1

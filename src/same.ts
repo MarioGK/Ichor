@@ -152,6 +152,10 @@ export const postNear = (p: Project, h: Held, why = "") => {
   const near = all("quest").find(q => q.project === p.id && q.n === h.near)
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
-  const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(campaign && { campaign }) })
+  const campaign = h.campaign ?? (chain && chain.project === p.id ? joinCampaign(p, chain) : undefined)
+  const made = post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, whole: h.whole, after: h.after, ...(campaign && { campaign }) })
+  // The parts of the same cut that come after it waited for the near one meanwhile.
+  if (h.whole) for (const q of all("quest")) if (q.whole && q.id !== made.id && q.project === p.id && q.after?.includes(h.near) && q.notes?.some(n => h.notes.includes(n)))
+    save("quest", { ...q, after: [...new Set(q.after.map(n => n === h.near ? made.n : n))].sort((a, b) => a - b) })
+  return made
 }

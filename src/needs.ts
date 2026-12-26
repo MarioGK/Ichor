@@ -3,6 +3,7 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
+import { behindStoppedNums, personAt } from "./need-facts.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, Task, User, WaitCause } from "./types.ts"
@@ -171,7 +172,7 @@ const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "wor
 
 type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "question"
 
-function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): QuestNeedKind | undefined {
+function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "anyway" | "behind" | "behindStopped">>): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
   if (RULE.questState[q.state].yes) {
     if (q.state === "asking") return "plan"
@@ -187,6 +188,7 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
     return "question"
   }
+  if (behindStoppedNums(q).length) return "owner"
   const w = openWait({ events: q.events })
   if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
   return undefined
@@ -194,19 +196,9 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
 
 const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model" } as const
 /** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may">>): boolean {
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may" | "anyway" | "behind" | "behindStopped">>): boolean {
   const kind = questNeedKind(q)
   return kind !== undefined && (!q.may || (kind !== "owner" && kind !== "question" && can(q, NEEDED[kind])))
-}
-
-function personAt(q: Quest): number {
-  let best = -1
-  for (const e of q.events ?? []) {
-    if (e.what === "go" || e.what === "added" || e.what === "resumed") {
-      if (e.at > best) best = e.at
-    }
-  }
-  return best >= 0 ? best : q.at
 }
 
 function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
@@ -244,6 +236,8 @@ function openWaitWhy(q: Quest): string {
 }
 
 function ownerWaitKind(q: Quest): string {
+  const stopped = behindStoppedNums(q)
+  if (stopped.length) return `behind-stopped/${stopped.join(",")}`
   const w = oneLine(openWaitWhy(q)).toLowerCase()
   const modelTier = w.match(/no model is chosen for the ([a-z]+)/)?.[1]
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
@@ -256,6 +250,7 @@ function ownerWaitKind(q: Quest): string {
 function ownerWaitTitle(ws: string, q: Quest): string {
   const reason = ownerWaitKind(q)
   const qt = oneLine(q.title) || "this work"
+  if (reason.startsWith("behind-stopped/")) return framedTitle(`${ws}: '`, qt, "' waits on a stopped quest")
   if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
   if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
   if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
