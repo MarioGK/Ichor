@@ -1412,6 +1412,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".mn-rail .mn-row, .mn-rail .mn-foot"))`
     case "workspace-board":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Quests") === true`
+    case "workspace-todo":
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("To-do") === true`
     case "workspace-leaders":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Heroes") === true`
     case "workspace-trophies":
@@ -1824,7 +1826,7 @@ async function runRoutedMatrix(opts: {
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||
         (def.name === "workspace-quest" && (state.view === "quest" || state.hasQuestPage)) ||
         ((def.name === "workspace-agent" || def.name === "workspace-god") && state.hasAgentPage) ||
-        ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-trophies") && state.view === "board") ||
+        ((def.name === "workspace-board" || def.name === "workspace-todo" || def.name === "workspace-leaders" || def.name === "workspace-trophies") && state.view === "board") ||
         ((def.page !== "chat" || def.view !== "chat") && state.page === def.page && state.view === def.view)
       if (leaked) {
         faults.push({

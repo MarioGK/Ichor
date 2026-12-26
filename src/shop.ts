@@ -21,6 +21,8 @@ export async function elsewhere<T>(server: string, f: () => Promise<T>): Promise
   away.set(server, (away.get(server) ?? 0) + 1)
   try { return await f() } finally { away.set(server, (away.get(server) ?? 1) - 1) }
 }
+/** Whether a test really works there. One that only waits for another server keeps no rented machine awake. */
+export const shopBusy = (id: string) => at(id).length > (away.get(id) ?? 0)
 /** A server above this part of its cores is busy: then a rented machine goes first. */
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY

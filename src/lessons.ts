@@ -307,7 +307,7 @@ export function collectSources(
 
   // 2. Owner chat corrections & repeated wishes (never guests/members, other Gods, or habits).
   const chat = all("message")
-    .filter(m => m.project === p.id && !m.wake && !isGuestUser(m.by))
+    .filter(m => m.project === p.id && !m.wake && !m.todo && !m.todos && !m.todoOnly && !isGuestUser(m.by))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 
   const msgSourceByMsgId = new Map<string, Source>()

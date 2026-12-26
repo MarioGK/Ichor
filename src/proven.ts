@@ -11,6 +11,8 @@ export type Row = {
   why?: string
 }
 
+export const noSmallProof = "No proof check is available yet."
+
 const LINE_MAX = 200
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
@@ -31,13 +33,13 @@ function hasPicture(p: Proof): boolean {
   return !!p.shot && p.state !== "bad"
 }
 
-function taskRow(t: Task): Row {
+function taskRow(t: Task, small: boolean): Row {
   const key = `task-${t.n}`
   const what = oneLine(t.plain ?? "") || oneLine(t.title)
   const proofs = t.proofs ?? []
   const prove = t.prove ?? []
 
-  if (!proofs.length && !prove.length) {
+  if (!proofs.length && !prove.length && !small) {
     return { key, what, state: "not", proofs: [], why: "Its plan named no proof." }
   }
 
@@ -49,7 +51,8 @@ function taskRow(t: Task): Row {
     if (t.state === "stuck") {
       return { key, what, state: "not", proofs: planned, why: oneLine(t.why ?? "") || "The task did not finish." }
     }
-    return { key, what, state: "not", proofs: planned, why: "Proof checks have not run." }
+    const why = small && !planned.length ? "The builder gave no proof command." : "Proof checks have not run."
+    return { key, what, state: "not", proofs: planned, why }
   }
 
   const bad = proofs.find(p => p.state === "bad")
@@ -105,7 +108,7 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
       if (!a.there) {
         why = "Not there according to the Angel."
       } else if (!ids.length) {
-        why = "No proof was named for this."
+        why = q.small ? "The Angel linked no proof to this wish." : "No proof was named for this."
       } else if (!matched.length) {
         why = "The named proof was not found."
       } else {
@@ -124,7 +127,7 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
   return [...tasks]
     .filter(t => t.role !== "scout")
     .sort((a, b) => a.n - b.n)
-    .map(taskRow)
+    .map(t => taskRow(t, !!q.small))
 }
 
 /** Counts rows proven by Ichor out of all rows. */
@@ -186,5 +189,5 @@ export function proofLine(q: Quest, tasks: Task[], guest = false): string {
   if (notRow?.why) return clip(`Not proven: ${notRow.why}`, LINE_MAX)
   if (rows.some(r => r.state === "runs")) return clip("Not proven: proof checks are still running.", LINE_MAX)
   if (rows.some(r => r.state === "waits")) return clip("Not proven: proof checks have not run yet.", LINE_MAX)
-  return clip("Not proven: no proof checks were planned.", LINE_MAX)
+  return clip(q.small ? `Not proven: ${noSmallProof}` : "Not proven: no proof checks were planned.", LINE_MAX)
 }
