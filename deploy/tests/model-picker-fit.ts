@@ -19,8 +19,10 @@ if (!findChromium()) {
   process.exit(0)
 }
 
-const WAIT = 25_000
-const SETTLE = 3_000
+// Ichor runs this beside all other tests: a page may then take long to come. What is checked does not depend on these.
+const FIRST_WAIT = 90_000
+const WAIT = 45_000
+const SETTLE = 6_000
 const NAMES = ["Claude Opus 5.6", "Claude Sonnet 5.6", "Claude Haiku 5.5", "Gemini Neon"]
 const OPUS = "Claude Opus 5.6"
 const GOD_TRIGGER = `document.querySelector('.mp-trigger[aria-label^="Model of the God"]')`
@@ -85,11 +87,14 @@ async function clickEl(page: Page, find: string, label: string) {
   await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 })
 }
 
-/** A fresh page, so that one part's open picker never reaches the next. */
-async function go(page: Page, url: string, ready: string) {
-  await page.goto(url)
-  await page.reload()
-  await page.waitFor(ready, { label: `${url} ready`, timeout: WAIT })
+/** A fresh page, loaded once, so that one part's open picker never reaches the next. */
+async function go(page: Page, url: string, ready: string, timeout = WAIT) {
+  await page.goto("about:blank", timeout)
+  await page.goto(url, timeout)
+  await page.waitFor(ready, { label: `${url} ready`, timeout }).catch(async (e: Error) => {
+    const seen = await page.eval<string>(`JSON.stringify({ at: location.href, head: ${HEAD}?.textContent ?? null, text: document.body.innerText.slice(0, 200) })`)
+    throw new Error(`${e.message}; the page shows ${seen}`)
+  })
 }
 
 /** Waits until the panel is there and no longer moves. */
@@ -258,6 +263,8 @@ try {
     const desktop = () => page.setViewport({ width: 1440, height: 900, scale: 1, mobile: false, touch: false })
 
     await desktop()
+    // The first load of a new server and browser is the slowest.
+    await part("first load", () => go(page, chat, headReady, FIRST_WAIT))
     await part("1440 head", async () => {
       await go(page, chat, headReady)
       await desktopNames(page, "God's head", HEAD, "q85-1440-head.png")
