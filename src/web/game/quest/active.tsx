@@ -102,6 +102,7 @@ export function QuestActiveView({
   tell,
   onAnswer,
   onBack,
+  onOpenChat,
   onRestore,
   onMove,
   onOpenDetails,
@@ -181,6 +182,7 @@ export function QuestActiveView({
   tell: (what: string, text?: string) => boolean
   onAnswer: (questionId: string, text: string) => boolean
   onBack: () => void
+  onOpenChat?: () => void
   onRestore?: () => void
   onMove: (m: Move) => void
   onOpenDetails: () => void
@@ -227,6 +229,11 @@ export function QuestActiveView({
                 <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
                   {angelWords(glance.state)}
                 </Tag>
+                {onOpenChat && (
+                  <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
+                    Chat
+                  </Button>
+                )}
               </div>
             </div>
             <div className="gq-hud-main">

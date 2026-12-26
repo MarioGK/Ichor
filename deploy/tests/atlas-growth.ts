@@ -4,7 +4,7 @@ import type { City, WorldModel } from "../../src/web/atlas/cities.ts"
 
 const city = (name: string, delivered: number, stage: City["stage"]): City => ({
   id: "city:" + name, key: name, name, delivered, stage, slot: 0, founder: "leader",
-  tone: "calm", running: 0, waiting: 0, needs: 0, leaders: [], quests: [], holds: [],
+  tone: "calm", running: 0, waiting: 0, needs: 0, leaders: [], quests: [], parties: [], holds: [],
 })
 const world: WorldModel = {
   cities: [city("Interface", 5, 3), city("Database", 20, 5)],
