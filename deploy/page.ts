@@ -156,7 +156,8 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
         ...opts.env,
       },
     })
-    for (let i = 0; i < 400; i++) {
+    // Ichor bundles its page at the start, which takes far longer on a busy server.
+    for (const end = Date.now() + 60_000; Date.now() < end;) {
       if (await fetch(`${url}/health`).then(r => r.ok, () => false)) return
       if (proc.exitCode !== null) {
         const err = proc.stderr && typeof proc.stderr !== "number" ? await new Response(proc.stderr).text() : ""
