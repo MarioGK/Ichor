@@ -30,32 +30,8 @@ if (!process.env.ICHOR_ASK_CHILD) {
 
 const home = process.env.ICHOR_HOME!
 
-const {
-  SECRET_CHOICES,
-  SECRET_NOTICE,
-  TRY_AGAIN,
-  answerQuestion,
-  approvalParts,
-  asksForSecret,
-  closeQuestions,
-  ensureQuestionMessage,
-  formatAnswerForAgent,
-  hasUnreadAsk,
-  hear,
-  onlyQuestions,
-  openQuestions,
-  parseAsk,
-  parsePendingRequests,
-  questionMessageText,
-  recordQuestion,
-  setAnswerHandler,
-  unheard,
-  unreadParts,
-  waitsForOwner,
-  whoLabel,
-  wordsTotal,
-} = await import("../../src/ask.ts")
 const { past, PARTS } = await import("../../src/history.ts")
+const { reallyWorking } = await import("../../src/line.ts")
 const { openNeeds } = await import("../../src/needs.ts")
 const prompts = await import("../../src/prompts.ts")
 const memberMod = await import("../../src/member.ts")
@@ -75,6 +51,101 @@ function eq<T>(actual: T, expected: T, what: string) {
 const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|worktree|worktrees|thread|threads|rebase|rebased|rebasing|undefined|nan|t3 code)\b/i
 
 try {
+  // Run behavioral checks against pre-existing modules before importing new src/ask.ts so a `before` run on main fails on missing behavior rather than a startup module error.
+  const proj: Project = store.save("project", {
+    id: "p-ask", name: "AskProj", url: "https://example.invalid/ask.git", branch: "main",
+    rule: "any", servers: [], push: "ask",
+    models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
+  })
+
+  // 0a. openNeeds gives each open agent question its own stable identity and body text.
+  {
+    const qA: Question = {
+      id: "a", n: 1, who: "task", task: 1, thread: "thr-na", server: "alpha", at: 1_000,
+      parts: [{ text: "Which format?", choices: ["JSON", "YAML"] }],
+      about: "other", kind: "asked", state: "open",
+    }
+    const qB: Question = {
+      id: "b", n: 2, who: "task", task: 2, thread: "thr-nb", server: "alpha", at: 2_000,
+      parts: [{ text: "Which language?", choices: ["English", "Spanish"] }],
+      about: "other", kind: "asked", state: "open",
+    }
+    const baseNeedQuest: Quest = {
+      id: "q-multi-need", n: 80, project: proj.id, title: "Multi question notifications", goal: "Notify once per question",
+      state: "working", round: 1, at: 1, events: [{ at: 1, what: "posted" }],
+    }
+    const ownerU: User = { id: "u-need-owner", name: "Owner", email: "o@example.test", role: "owner", at: 1 }
+
+    const onlyA = openNeeds({
+      quests: [{ ...baseNeedQuest, questions: [qA] }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(onlyA.length, 1, "one open question produces one need")
+    const keyA = onlyA[0]!.key
+    eq(onlyA[0]!.body, "Which format?", "single open question uses its own text")
+    eq(onlyA[0]!.at, 1_000, "single open question uses its own timestamp")
+
+    const bothAB = openNeeds({
+      quests: [{ ...baseNeedQuest, questions: [qA, qB] }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(bothAB.length, 2, "two open questions produce two distinct needs")
+    eq(bothAB[0]!.key, keyA, "opening second question must not change first question's key")
+    eq(bothAB[0]!.body, "Which format?", "first question keeps its own text")
+    const keyB = bothAB[1]!.key
+    need(keyB !== keyA, `second question must have a distinct key from first: ${keyA} vs ${keyB}`)
+    eq(bothAB[1]!.body, "Which language?", "second question uses its own text")
+    eq(bothAB[1]!.at, 2_000, "second question uses its own timestamp")
+
+    const onlyB = openNeeds({
+      quests: [{ ...baseNeedQuest, questions: [{ ...qA, state: "answered", answer: "JSON", by: "owner", ended: 2_500 }, qB] }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(onlyB.length, 1, "answering a leaves only b open")
+    eq(onlyB[0]!.key, keyB, "answering first question must not change second question's key")
+    eq(onlyB[0]!.body, "Which language?", "remaining question keeps its own text")
+
+    const onlyBAfterAdd = openNeeds({
+      quests: [{
+        ...baseNeedQuest,
+        events: [{ at: 1, what: "posted" }, { at: 3_000, what: "added" }],
+        questions: [{ ...qA, state: "answered", answer: "JSON", by: "owner", ended: 2_500 }, qB],
+      }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(onlyBAfterAdd.length, 1, "b still open after added words")
+    eq(onlyBAfterAdd[0]!.key, keyB, "adding quest words must not change an open question's notification key")
+  }
+
+  // 0b. line.ts: a quest with onlyQuestions=true does not hold back overlapping quests.
+  eq(reallyWorking({ state: "working", begun: true, onlyQuestions: true }), false, "onlyQuestions quest is not reallyWorking")
+  eq(reallyWorking({ state: "working", begun: true, onlyQuestions: false }), true, "active quest without onlyQuestions is reallyWorking")
+
+  const {
+    SECRET_CHOICES,
+    SECRET_NOTICE,
+    TRY_AGAIN,
+    answerQuestion,
+    approvalParts,
+    asksForSecret,
+    closeQuestions,
+    ensureQuestionMessage,
+    formatAnswerForAgent,
+    hasUnreadAsk,
+    hear,
+    onlyQuestions,
+    openQuestions,
+    parseAsk,
+    parsePendingRequests,
+    questionMessageText,
+    recordQuestion,
+    setAnswerHandler,
+    unheard,
+    unreadParts,
+    waitsForOwner,
+    whoLabel,
+    wordsTotal,
+  } = await import("../../src/ask.ts")
   // 1. parseAsk: boolean ask ignored, array ask parsed without truncating parts or choices, clean() hides keys, unknown/missing about is preserved.
   eq(parseAsk({ ask: true, tasks: [] }), undefined, "boolean ask=true is not an agent question")
   eq(parseAsk({ ask: false, tasks: [] }), undefined, "boolean ask=false is not an agent question")
@@ -280,11 +351,6 @@ try {
   need(unreadParts("task", 2, 2)[0]!.text.includes("2 questions that Ichor cannot read"), "multi-question unreadParts states question count")
 
   // 4. Prompts: ASK_RULE in all 7 agent prompts, and "Questions already answered" appears when answered.
-  const proj: Project = store.save("project", {
-    id: "p-ask", name: "AskProj", url: "https://example.invalid/ask.git", branch: "main",
-    rule: "any", servers: [], push: "ask",
-    models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" },
-  })
   const qBase: Quest = store.save("quest", {
     id: "q-ask-1", n: 7, project: proj.id, title: "Add dark theme", goal: "Support dark theme",
     state: "working", round: 1, at: Date.now() - 60_000,
@@ -497,11 +563,6 @@ try {
   // 10. answerQuestion refuses nonexistent quest/question cleanly.
   eq(answerQuestion("no-quest", "no-q", "hi", "owner").ok, false, "unknown quest refused")
   eq(answerQuestion(qWithOpen.id, "no-q", "hi", "owner").ok, false, "unknown question refused")
-
-  // 11. line.ts: a quest with onlyQuestions=true does not hold back overlapping quests.
-  const { reallyWorking } = await import("../../src/line.ts")
-  eq(reallyWorking({ state: "working", begun: true, onlyQuestions: true }), false, "onlyQuestions quest is not reallyWorking")
-  eq(reallyWorking({ state: "working", begun: true, onlyQuestions: false }), true, "active quest without onlyQuestions is reallyWorking")
 
   // 12. t3.send refuses a waiting thread with t3.Asking unless { answers: true }, on try 1 and on later tries.
   {
@@ -986,65 +1047,6 @@ process.exit(1)
     } finally {
       setAnswerHandler(undefined)
     }
-  }
-
-  // 16. openNeeds gives each open agent question its own stable identity and body text.
-  {
-    const qA: Question = {
-      id: "a", n: 1, who: "task", task: 1, thread: "thr-na", server: "alpha", at: 1_000,
-      parts: [{ text: "Which format?", choices: ["JSON", "YAML"] }],
-      about: "other", kind: "asked", state: "open",
-    }
-    const qB: Question = {
-      id: "b", n: 2, who: "task", task: 2, thread: "thr-nb", server: "alpha", at: 2_000,
-      parts: [{ text: "Which language?", choices: ["English", "Spanish"] }],
-      about: "other", kind: "asked", state: "open",
-    }
-    const baseNeedQuest: Quest = {
-      id: "q-multi-need", n: 80, project: proj.id, title: "Multi question notifications", goal: "Notify once per question",
-      state: "working", round: 1, at: 1, events: [{ at: 1, what: "posted" }],
-    }
-    const ownerU: User = { id: "u-need-owner", name: "Owner", email: "o@example.test", role: "owner", at: 1 }
-
-    const onlyA = openNeeds({
-      quests: [{ ...baseNeedQuest, questions: [qA] }],
-      messages: [], projects: [proj], users: [ownerU],
-    })
-    eq(onlyA.length, 1, "one open question produces one need")
-    const keyA = onlyA[0]!.key
-    eq(onlyA[0]!.body, "Which format?", "single open question uses its own text")
-    eq(onlyA[0]!.at, 1_000, "single open question uses its own timestamp")
-
-    const bothAB = openNeeds({
-      quests: [{ ...baseNeedQuest, questions: [qA, qB] }],
-      messages: [], projects: [proj], users: [ownerU],
-    })
-    eq(bothAB.length, 2, "two open questions produce two distinct needs")
-    eq(bothAB[0]!.key, keyA, "opening second question must not change first question's key")
-    eq(bothAB[0]!.body, "Which format?", "first question keeps its own text")
-    const keyB = bothAB[1]!.key
-    need(keyB !== keyA, `second question must have a distinct key from first: ${keyA} vs ${keyB}`)
-    eq(bothAB[1]!.body, "Which language?", "second question uses its own text")
-    eq(bothAB[1]!.at, 2_000, "second question uses its own timestamp")
-
-    const onlyB = openNeeds({
-      quests: [{ ...baseNeedQuest, questions: [{ ...qA, state: "answered", answer: "JSON", by: "owner", ended: 2_500 }, qB] }],
-      messages: [], projects: [proj], users: [ownerU],
-    })
-    eq(onlyB.length, 1, "answering a leaves only b open")
-    eq(onlyB[0]!.key, keyB, "answering first question must not change second question's key")
-    eq(onlyB[0]!.body, "Which language?", "remaining question keeps its own text")
-
-    const onlyBAfterAdd = openNeeds({
-      quests: [{
-        ...baseNeedQuest,
-        events: [{ at: 1, what: "posted" }, { at: 3_000, what: "added" }],
-        questions: [{ ...qA, state: "answered", answer: "JSON", by: "owner", ended: 2_500 }, qB],
-      }],
-      messages: [], projects: [proj], users: [ownerU],
-    })
-    eq(onlyBAfterAdd.length, 1, "b still open after added words")
-    eq(onlyBAfterAdd[0]!.key, keyB, "adding quest words must not change an open question's notification key")
   }
 
   // 17. Missing question-ID metadata (e.g. real Codex: pendingRequestCount=1, pendingQuestionRequestIds=null)

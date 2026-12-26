@@ -657,7 +657,11 @@ console.log("final tail marker");
   eq(verdict({ run: "x", exit: 3 }, mkRun({ code: 3 })).state, "ok", "verdict exit 3 ok")
   eq(verdict({ run: "x", minutes: 7 }, mkRun({ code: null, late: true })).why, "Stopped after 7 minutes (time limit).", "verdict timeout mentions minutes")
   eq(verdict({ run: "x", before: true }, mkRun({ code: 0 }), mkRun({ code: 1 })).state, "ok", "verdict fail-before pass-now ok")
-  eq(verdict({ run: "x", before: true }, mkRun({ code: 0 }), mkRun({ code: null, late: true })).state, "ok", "verdict hang-before counts as failing there")
+  const hangBefore = verdict({ run: "x", before: true }, mkRun({ code: 0 }), mkRun({ code: null, late: true }))
+  eq(hangBefore.state, "bad", "verdict hang-before is inconclusive and rejected")
+  need(/timed out|proves nothing/i.test(hangBefore.why ?? ""), `verdict hang-before reason: ${hangBefore.why}`)
+  eq(verdict({ run: "x", before: true }, mkRun({ code: 0 }), mkRun({ code: null })).state, "bad", "verdict null-exit before is rejected")
+  eq(verdict({ run: "x", before: true }, mkRun({ code: 0 }), mkRun({ code: null, error: 'File "t.ts" could not be checked out.' })).state, "bad", "verdict checkout-error before is rejected")
   const both = verdict({ run: "x", before: true }, mkRun({ code: 0 }), mkRun({ code: 0 }))
   eq(both.state, "bad", "verdict pass-both is bad")
   need(both.why?.includes("passes on the code from before"), `verdict pass-both reason: ${both.why}`)
@@ -1231,7 +1235,7 @@ console.log("final tail marker");
   need(rBefore2.proofs[0]!.why?.toLowerCase().includes("before"), `second prove explains baseline passed: ${rBefore2.proofs[0]!.why}`)
   eq(countLines(baseSleepLog), 2, "same-limit re-run executed baseline a second time")
 
-  // 18h. A real baseline hang at the command's own timeout (without most) still satisfies before:true, without caching the timeout on re-run.
+  // 18h. A real baseline hang at the command's own timeout (without most) cannot prove a fix and must not cache the timeout on re-run.
   const baseHangLog = `${root}/cache-before-hang-base.txt`
   const baseHangCmd = `if [ "$(git rev-parse HEAD)" = "${c1}" ]; then echo base >> "${baseHangLog}"; n=$(wc -l < "${baseHangLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then sleep 5; fi; fi; echo ok`
   const prevSecHang = timing.seconds
@@ -1243,7 +1247,7 @@ console.log("final tail marker");
       wants: [{ run: baseHangCmd, before: true, minutes: 2 }],
     })
     need("proofs" in rHang1, "unbounded before hang first prove returned proofs")
-    eq(rHang1.proofs[0]!.state, "ok", "fresh baseline hang at command timeout satisfies before:true")
+    eq(rHang1.proofs[0]!.state, "bad", "a baseline timeout cannot prove a fix")
     eq(rHang1.proofs[0]!.now!.code, 0, "current commit exited 0 on hang test")
     eq(rHang1.proofs[0]!.before!.late, true, "first baseline hung at command timeout")
     eq(rHang1.proofs[0]!.before!.code, null, "first baseline hang has null exit")

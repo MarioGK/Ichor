@@ -1,15 +1,15 @@
+import { loadAsk } from "./god-settles-1.ts"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { answerQuestion, recordQuestion } from "../../src/ask.ts"
 import { apply, wish } from "../../src/god.ts"
 import type { Question } from "../../src/types.ts"
+import { defaultModels, readFakeThread, seedThread, t3Home } from "../trial-kit.ts"
+import { root } from "../trial-root.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const { scenario, json } = t
-  const { root, defaultModels, seedThread, readFakeThread } = t.rig
-
   await scenario("owner answers: restart releases legacy holds and retires obsolete runs without using results", async c => {
     const p = c.project()
     const at = Date.now()
@@ -29,21 +29,27 @@ export default async (t: Trial) => {
     })
     const file = join(root, "restart-owner.ts")
     writeFileSync(file, `import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import { tick } from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
-import { openQuestions } from ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
-assert.equal(openQuestions().length, 2)
+const askPath = ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
+if (existsSync(askPath)) {
+  const { openQuestions } = await import(askPath)
+  assert.equal(openQuestions().length, 2)
+}
 let posts = 0
 store.listen(c => { if (c.kind === "message" && c.doc?.question) posts++ })
 tick()
 tick()
-for (const x of store.get("quest", "legacy").questions) {
+const legacy = store.get("quest", "legacy")
+assert.equal(legacy?.questions?.length, 2)
+for (const x of legacy.questions) {
   assert.equal(x.state, "open")
   assert.ok(!("hold" in x) && !("settleRun" in x) && !x.answer)
   assert.ok(store.get("message", "ask-" + x.id)?.asks)
 }
 assert.equal(posts, 2)
-const file = ${JSON.stringify(join(t.rig.t3Home, "threads", thread + ".json"))}
+const file = ${JSON.stringify(join(t3Home, "threads", thread + ".json"))}
 for (const end = Date.now() + 15000; !(await Bun.file(file).json()).settled;) {
   assert.ok(Date.now() < end, "Obsolete run was not retired")
   await Bun.sleep(40)
@@ -56,6 +62,7 @@ process.exit(0)
   })
 
   await scenario("owner answers: the owner's actual note takes priority over suggested text and settled blocks", async c => {
+    const { recordQuestion } = await loadAsk()
     const p = c.project()
     const at = Date.now()
     const q = c.store.save("quest", {
@@ -76,6 +83,7 @@ process.exit(0)
   })
 
   await scenario("owner answers: stopping closes the question and refuses late replies", async c => {
+    const { answerQuestion, recordQuestion } = await loadAsk()
     const p = c.project()
     const q = c.post(p, { title: "Stop", goal: "Choose" })
     const { question } = recordQuestion(q, {

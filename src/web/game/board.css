@@ -541,25 +541,8 @@
   contain-intrinsic-size: auto 280px;
 }
 
-/* Localized live-change / part-done flash (GPU opacity only, zero layout jump) */
-.gb-row-flash {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border: 2px solid var(--blood-bright);
-  opacity: 0;
-  animation: gbFlash 1.4s ease-out 1;
-  z-index: 2;
-}
-
 .gb-row[data-row="you"] .gb-row-flash {
   border-color: var(--gold);
-}
-
-@keyframes gbFlash {
-  0% { opacity: 0.9; }
-  35% { opacity: 0.5; }
-  100% { opacity: 0; }
 }
 
 /* Compact row top strip */
@@ -1337,12 +1320,6 @@ a.gb-win-item:hover {
   animation: gbLiveHalo 1.6s ease-out 1;
 }
 
-@keyframes gbLiveIgnite {
-  0% { transform: scale(0.96); opacity: 0.7; }
-  35% { transform: scale(1.02); opacity: 1; }
-  100% { transform: scale(1); opacity: 1; }
-}
-
 @keyframes gbLiveHalo {
   0% { opacity: 0.95; transform: scale(0.98); }
   100% { opacity: 0; transform: scale(1.05); }
@@ -1604,7 +1581,6 @@ a.gb-win-item:hover {
 
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {
-    .gb-row-flash,
     .gb-win-item,
     .gb-win-item::after,
     .gb-done-chev {

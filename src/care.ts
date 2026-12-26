@@ -21,6 +21,7 @@ import {
   resolveSources,
 } from "./lessons.ts"
 import { memoryRoom } from "./level.ts"
+import { interrupt, original, reportRestart, type Launch } from "./schedule-recovery.ts"
 import { allowed, place, room } from "./servers.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import {
@@ -638,7 +639,7 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
 }
 
 /** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
-export function begin(p: Project, kind: Care, opts?: { at?: number }) {
+export function begin(p: Project, kind: Care, opts?: { at?: number } & Partial<Launch>) {
   if (get("project", p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (kind !== "tidy" && kind !== "improve") throw new Error("There is no such routine.")
   if (all("routine").some(r => r.project === p.id && r.state === "running")) throw new Error("A routine of this workspace runs already.")
@@ -646,7 +647,8 @@ export function begin(p: Project, kind: Care, opts?: { at?: number }) {
   if (why) throw new Error(why)
   const server = ownServer(p)
   if (!server) throw new Error("No own server has room now. Care never uses a rented one.")
-  const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", at: opts?.at ?? Date.now() })
+  const at = opts?.at ?? Date.now()
+  const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", ...original(at, true), ...opts, at })
   pruneRoutines(p.id, kind)
   return { routine, done: start(routine, p, server) }
 }
@@ -664,7 +666,11 @@ export function care(): void {
       if (r.run && !r.run.ended) void t3.stop(r.run).catch(() => {})
       update(r, { state: "failed", ended: Math.max(Date.now(), r.at), run: r.run ? { ...r.run, ended: r.run.ended ?? Date.now() } : undefined, why: "The workspace was archived." })
     } else if (r.run) {
-      void finish(r, r.run).catch(e => console.error("A routine failed", e))
+      void finish(r, r.run).then(saved => {
+        if (saved) reportRestart(saved)
+      }).catch(e => console.error("A routine failed", e))
+    } else if (r.kind !== "fresh") {
+      interrupt(r, Date.now())
     } else {
       update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: "Ichor was restarted before the agent began." })
     }
