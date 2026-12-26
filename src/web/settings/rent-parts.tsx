@@ -2,7 +2,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import { fits, hourly, SHAPES, type RentType, type Size } from "../../rent-sizes.ts"
 import { running } from "../runs.ts"
-import type { Project, Server, Settings } from "../../types.ts"
+import type { Project, RentImage, Server, Settings } from "../../types.ts"
 import { change, useAllTasks, useLive, type Answer } from "../live.ts"
 import { Button } from "../game/kit.tsx"
 import { money, span, useNow } from "../ui.tsx"
@@ -10,6 +10,18 @@ import { Choice, Num, Own } from "./row.tsx"
 import type { Named } from "./tab.ts"
 
 export type Rent = Settings["rent"]
+/** What a new machine brings along, and whether each of it worked at the last test. What does not work stands first. */
+export function Tools({ image, s }: { image?: RentImage; s: Named }) {
+  const now = useNow() || Date.now(), tools = [...image?.tools ?? []].sort((a, b) => Number(!!b.why) - Number(!!a.why)), broken = tools.filter(t => t.why).length
+  return <Own s={s}>
+    {image?.use
+      ? <p>{broken ? `${tools.length - broken} of ${tools.length} work.` : `All ${tools.length} work.`} Tested {span(now - (image.tested ?? 0))} ago.</p>
+      : <p>{image?.building ? "The first image is being built. Until then a new machine fetches its tools at the start." : "There is no image yet. A new machine fetches its tools at the start."}</p>}
+    {image?.use && image.building && <p className="dim">A newer one is being built. It is used when it has passed its test.</p>}
+    {image?.bad && <p className="st-note">{image.use ? "The newest image is not used, the last good one is. " : ""}{image.bad.why}</p>}
+    {tools.length > 0 && <details className="st-fold"><summary>Show each tool</summary><ul className="st-tools">{tools.map(t => <li key={t.name} data-bad={t.why ? "" : undefined}><b>{t.name}</b><span>{t.version ?? ""}</span><small>{t.why ?? "works"}</small></li>)}</ul></details>}
+  </Own>
+}
 /** Small amounts need a third digit: a small machine costs $0.014 an hour. */
 export const price = (n: number) => `$${n.toFixed(n < 0.1 ? 3 : 2)}`
 const kinds: [RentType, string][] = [["default", "Shared"], ["vm", "Its own"], ["performance", "Fast"]]
@@ -73,7 +85,7 @@ export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
     const r = s.rented!, size = r.size, asleep = r.state === "asleep", n = running(live, tasks, s.id)
     const does = r.job ? r.job : n ? `${n} ${n === 1 ? "agent works" : "agents work"} there` : r.drain ? "Hardly used, so it sleeps soon" : r.state === "awake" ? "Nothing to do, so it sleeps soon" : undefined
     return <li key={s.id} data-awake={!asleep || undefined}>
-      <b>{named ? live.project.find(p => p.id === r.project)?.name ?? "From before" : s.id}</b>
+      <b>{named ? r.project === "image" ? "Test of the image" : live.project.find(p => p.id === r.project)?.name ?? "From before" : s.id}</b>
       <span>{STATE[r.state]}{asleep && r.idle_since ? ` for ${span(now - r.idle_since)}` : ` · ${span(now - r.made)} old`}</span>
       {does && <p>{does}</p>}
       {size && <small>{words(size)} · {price(hourly(size, asleep))} an hour{asleep ? " while asleep" : ""}</small>}
