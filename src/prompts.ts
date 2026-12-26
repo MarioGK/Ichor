@@ -266,7 +266,7 @@ const PLAN_RULES = `A review or question: only scouts, side by side ("after" [])
 Builders only write, all at the same time: nobody compiles or tests a single task. Ichor puts all tasks together and then compiles and tests everything once. So cut the work into as many tasks as can be written side by side, each with files of its own; one builder per small topic, about 15 minutes of writing.
 "after" only where a task truly cannot be written without the other's code. What tasks share (types, names, formats, texts) you fix word for word in each brief, so that nobody waits for it. List edited files; tasks with a shared file run one after the other, so group per file and put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
-When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
+When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
 A check of the whole project (such as bun run check) is named once, in the last task. A task's own proof is the one fast test of what it changes; its builder writes that test and Ichor runs it.
 No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it).
 "role": scout|builder. "after": prior #s. "hard": 1-5.

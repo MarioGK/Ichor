@@ -62,6 +62,8 @@ const TASK_MERGES = 4
 /** So many finished quests are compiled and tested together at most: more would make it hard to find the guilty one. */
 const TOGETHER_MOST = 6
 const ROUNDS = 3
+/** A Leader may wait for so many open quests that the wish did not name. */
+const WAITS_MOST = 3
 const ROUNDS_MOST = 6
 /** A single slow test of one quest held up the workshop for all the others for minutes (25 December 2026). */
 export const TEST_MOST = { seconds: 240 }
@@ -1322,6 +1324,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const near = doubleOf(s, open, SURE)?.q
     const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
+  } else if (what === "anyway" && restOf(q)) {
+    return { note: `This is the rest of quest ${restOf(q)!.n} and needs its code. It begins by itself as soon as that is live.` }
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
     set({ anyway: true }, ...closeWait(q))
   } else if (what === "model" && q.wants) {
@@ -1612,6 +1616,9 @@ export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">
   return [...out].sort((a, b) => a - b)
 }
 
+/** The open quest that this one is the rest of. Without its code there is nothing to go on with, whatever anybody presses. */
+const restOf = (q: Quest): Kept | undefined => (all("quest") as Kept[]).find(o => o.project === q.project && o.rest?.quest === q.n && isOpenQuest(o))
+
 function buildOnBlockers(q: Quest, opts: { afterOnly?: boolean } = {}): Quest[] {
   const fromWords = opts.afterOnly ? [] : buildsOnNumbers(q)
   const fromAfter = (q.after ?? []).filter(n => Number.isInteger(n) && n > 0 && n !== q.n)
@@ -1858,6 +1865,8 @@ async function planning(p: Project, q: Kept) {
     const doneTasks = existing.filter(t => t.state === "done")
     const keepBranch = !!q.replanned || !!q.advice || doneTasks.length > 0
     const fromWords = !existing.length && !q.replanned && !q.advice
+    const first = restOf(q)
+    if (first && q.anyway) return void holdBehind(q, [first], { why: buildsOnWhy([first]) })
     if (!q.anyway) {
       // A quest that it builds on by name only has to have a plan: then this one is planned too, and is written the minute the other is live.
       const blockers = buildOnBlockers(q, { afterOnly: !fromWords }).filter(o => (q.after ?? []).includes(o.n) || !o.plan)
@@ -1945,12 +1954,12 @@ fi`
   }
   const a = l.state === "done" && !limitHit(l) ? t3.answer<Plan>(l.text) : undefined
   if (!a) return unusable(now, "leader", r, l, "The Leader made no plan")
-  const handleAbsent = async (cur: Kept, hits: { quest: number; files: string[] }[]): Promise<boolean> => {
+  const handleAbsent = async (cur: Kept, hits: { quest: number; files: string[] }[], none = false): Promise<boolean> => {
     const projectQuests = all("quest").filter(o => o.project === p.id)
     const openNow = new Set(projectQuests.filter(o => o.id !== cur.id && isOpenQuest(o)).map(o => o.n))
     const active = hits.filter(h => openNow.has(h.quest))
     if (!active.length) return false
-    const { wait: waitNums, cannot } = splitWaitable(cur, active, projectQuests, buildsOnNumbers)
+    const { wait: waitNums, cannot } = none ? { wait: [], cannot: active } : splitWaitable(cur, active, projectQuests, buildsOnNumbers)
     if (waitNums.length) {
       const after = [...new Set([...(cur.after ?? []), ...waitNums])].sort((a, b) => a - b)
       const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, tries: 0, state: "planning", why: undefined })
@@ -1971,7 +1980,8 @@ fi`
   if (!now.absentAsked) {
     const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o) && !named.has(o.n)).map(o => o.n))
     const waitNums = readWaits(a.waits, now.n, openSet)
-    if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })))) return
+    // Quest 60 wanted to wait for all 21 that were open. That is no need, but fear of a join, and Ichor does the joins.
+    if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })), waitNums.length > WAITS_MOST)) return
   }
   const existing = tasksOf(now)
   const doneTasks = existing.filter(t => t.state === "done")
@@ -2889,7 +2899,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
@@ -3029,6 +3039,7 @@ async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
   const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
   if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits, server: on.id } } as Kept)
+  if (was) for (const q of ready) if (same(q) && fresh(q)!.trying && fresh(q)!.trying!.server !== on.id) save("quest", { ...fresh(q)!, trying: { ...fresh(q)!.trying!, server: on.id } } as Kept)
   // It clashes with the main branch: judging() joins it again and finds the same, so it is solved there.
   for (const q of ready) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = ready.filter(q => (j.in.includes(q.n) || j.there.includes(q.n)) && same(q))
@@ -4151,7 +4162,11 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
     taskWaits.delete(t.id)
     save("task", { ...t, state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
   }
+  // What was still being tried is tried no more. It is not said to run for ever.
+  const quiet = (list: Proof[] | undefined) => list?.map(pr => pr.state === "runs" || pr.state === "waits" ? { ...pr, state: "none" as const, why: "Not tried by Ichor: it was put live by hand." } : pr)
+  for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.state === "runs" || pr.state === "waits")) save("task", { ...t, proofs: quiet(t.proofs) })
   writeQuest(q, {
+    ...(q.proofs && { proofs: quiet(q.proofs) }),
     state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
     before: undefined, behind: undefined, behindStuck: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
     ...(clean(gets, 600) && { built: clean(gets, 600) }),
