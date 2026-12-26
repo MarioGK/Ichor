@@ -3,23 +3,26 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
+import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
-import { fitAddText } from "./cite.ts"
+import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
+import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting, writeTime } from "./clock.ts"
 import { giveBack as giveTryBack } from "./tries.ts"
-import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
+import { saidSoFar } from "./said-so-far.ts"
+import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
+import { AFTER_LIVE, allOf, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "./leftovers.ts"
 import { git, type Git } from "./git.ts"
 import { blames, due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
 import { ended, heard } from "./hear.ts"
-import { reviewDecision, reviewPlanProblem, reviewProblem, scoutsOnly } from "./review-only.ts"
 import { scoutFiles } from "./history.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
 import { canRun, modelList } from "./catalog.ts"
-import { decideLine, isActiveState, type LineQuest } from "./line.ts"
+import { decideLine, type LineQuest, isActiveState } from "./line.ts"
 import * as liveTry from "./live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "./takeback.ts"
 import { trying } from "./tryout.ts"
@@ -35,34 +38,32 @@ import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
-import { agentsFit, clearFirstClaim, forgetWaiting, place, reserve, run, takes, type Ran } from "./servers.ts"
-import { questsWait, shopFree, shopWait, takeShop, began, shopSpare, shopFullest } from "./shop.ts"
+import { agentsFit, forgetWaiting, place, run, takes, type Ran, clearFirstClaim, reserve } from "./servers.ts"
+import { began, questsWait, shopFree, shopSpare, shopWait, takeShop, waits as shopWaits, shopFullest } from "./shop.ts"
+import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
-import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey, clockMayReplace } from "./stuck.ts"
+import { clearedCaseHelp, clearQuestHelp, clockMayReplace, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { todosDue } from "./todos.ts"
 import { joinAllWhy, pickRiders, rideWhy, riderFaults, type Car } from "./train.ts"
 import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
-import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier, Shot, Undo, UndoFound } from "./types.ts"
-import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
-import { sortsThroughGod } from "./additions.ts"
-import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
-import { saidSoFar } from "./said-so-far.ts"
-import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
-import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
-import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
 import { readTouched, unsureNotice } from "./touched.ts"
 import { lookUndo, rememberRange, type UndoLater, type UndoRange } from "./undo.ts"
+import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, Shot, StepKind, StuckCause, Task, Tier, Undo, UndoFound } from "./types.ts"
+import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { rulesOf } from "./taught.ts"
 import { choose, fitModels } from "./teach.ts"
+import { fitAddText } from "./cite.ts"
+import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
+import { reviewDecision, reviewPlanProblem, reviewProblem, scoutsOnly } from "./review-only.ts"
 
-export { buildsOnNumbers } from "./first.ts"
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
+export { buildsOnNumbers } from "./first.ts"
 
 const TICK_MS = 1_500
 const LOOK_MS = 2_500
@@ -1525,7 +1526,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const into = all("quest").find(o => o.project === p.id && o.n === Number(text))
     if (into) joinInto(q, into, o => act(o, "stop"))
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
-    if (leftWords([q]).length) makeLeft(p, [q])
+    const left = allOf(q)
+    if (left.length) makeLeft(p, left)
   } else if (what === "make" && q.state === "delivered" && q.report) {
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
@@ -3415,7 +3417,7 @@ function testTick(p: Project) {
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
-  if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
+  if (!shop) { for (const q of ready) { shopWaits(p, `Test of quest ${q.n}`); wait(q, shopWait(p)) } return }
   for (const q of group) testing.add(q.id)
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
   const lead = group[0]!
@@ -4356,9 +4358,9 @@ async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept | undefi
 }
 
 /** One quest out of what these left over. */
-function makeLeft(p: Project, from: Kept[]) {
-  const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.by, hero: from[0]!.hero })
-  for (const q of from) save("quest", { ...(fresh(q) ?? q), laterQuest: made.n } as Kept)
+function makeLeft(p: Project, from: Pick_<Kept>[]) {
+  const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero })
+  for (const { q, found } of from) { const now = (fresh(q) ?? q) as Kept; save("quest", { ...now, ...takenBy(now, found, made.n) } as Kept) }
 }
 
 /** Every few hours what the Angels left over becomes one quest. */
@@ -4967,6 +4969,7 @@ export function tick() {
       // After many tries it is left as it is: a branch too many harms nobody.
       if (!q.cleaned) { if (due(q)) once(`end ${q.id}`, () => finish(q), (_, n) => { if (n >= 30) move(q, { cleaned: true }) }) }
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
+      else if (needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else if (q.state === "stuck") {
       if (stuckHelp.on) stuckTick(q)
     } else if (q.state === "push?") {

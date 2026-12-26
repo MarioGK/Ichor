@@ -6,6 +6,7 @@ import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from 
 import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
 import type { CiteChange, Quest, Task } from "../types.ts"
+import { reducedMotion } from "./effects/prefs.ts"
 import { makeId, parseDraftCite, parseDraftCiteChange, parseDraftCites, visibleCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
 import { citeLabel, validCiteTime } from "./cite-label.ts"
@@ -1249,8 +1250,7 @@ export function highlightPassageInElement(
   if (!ranges.length) return false
 
   const anchorEl = ranges[0]!.startContainer.parentElement ?? container
-  const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  anchorEl.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "auto" })
+  anchorEl.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "auto" })
 
   const cssHighlights = typeof CSS !== "undefined" ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined
   const HighlightCtor = (globalThis as unknown as { Highlight?: new (...ranges: AbstractRange[]) => unknown }).Highlight
