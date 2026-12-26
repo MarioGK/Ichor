@@ -107,8 +107,7 @@ const looks = () => withPage({}, async page => {
     await size(page, w)
     for (const [name, hash] of [["ichor", "settings/rent"], ["god", "w/long/setup/rent"]] as const) {
       await open(page, hash)
-      // The page glides in, and is measured when it stands.
-      await Bun.sleep(900)
+      await Bun.sleep(300)
       const bad = await page.eval<string[]>(AUDIT)
       need(!bad.length, `${name} at ${w}: ${bad.slice(0, 6).join("; ")}`)
       if (dir) await page.shot(`${dir}/rent-${name}-${w}.png`)

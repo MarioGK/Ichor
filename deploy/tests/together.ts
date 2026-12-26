@@ -57,6 +57,12 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(shopJobs().length, 3, "three servers, three jobs")
   first.leave(); first.leave()
   eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
+  const beside = takeShop(a, "Whole check", "rented")!
+  eq(beside.server.id, "rent", "a rented one with idle cores takes one more job beside the first")
+  beside.leave()
+  third.leave()
+  eq(takeShop(a, "Whole check", "rented")?.server.id, "rent", "the long check asks for the rented one alone")
+  eq(takeShop(b, "Whole check", "rented"), undefined, "which is not there for another workspace")
   first.leave()
   eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
   second.leave()

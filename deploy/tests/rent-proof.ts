@@ -45,7 +45,7 @@ try {
   const renew = setInterval(() => { for (const id of ["own", "far"]) show("server", { ...get("server", id)!, load: load() }) }, 500)
 
   // A rented machine that is awake costs money, so it is taken first. Then the own workshop is taken too, and the proofs go to the rented one.
-  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else", true)!
+  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else", "own")!
   need(paid.server.id === "far" && busy.server.id === "own", `The rented machine is not the first one: ${paid.server.id}, ${busy.server.id}`)
   paid.leave()
   const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }, { run: `f="${root}/once-\${RENTED:-own}"; [ -e "$f" ] && echo steady || { touch "$f"; exit 1; }` }] })
@@ -64,7 +64,7 @@ try {
   need(fine!.state === "ok" && fine!.now!.server === "far", `What passes there does not count: ${JSON.stringify(fine)}`)
   need(differs!.state === "ok" && differs!.now!.server === "own" && differs!.now!.last === "here", `Something that only fails on the rented machine is a fault: ${JSON.stringify(differs)}`)
   need(wrong!.state === "bad" && wrong!.now!.server === "own" && wrong!.now!.code === 3, `A real fault is not one: ${JSON.stringify(wrong)}`)
-  const after = [takeShop(p, "after"), takeShop(p, "after that", true)].map(x => x?.server.id)
+  const after = [takeShop(p, "after"), takeShop(p, "after that", "own")].map(x => x?.server.id)
   need(after.join() === "far,own", `Both workshops are free again, the rented one first: ${after.join()}`)
   clearInterval(renew)
   console.log("Proofs on a rented machine: passed counts, failed only when an own server says the same.")

@@ -62,9 +62,13 @@ export const shopOpen = (s: Server) => open(s) && shopFits(s)
 /** Whether a rented machine is awake with cores left: then it gets what is useful anyway. */
 export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s))
 
-/** Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. */
-export function takeShop(p: Project, what: string, own = false): Shop | undefined {
-  const server = shopServers(p).find(s => open(s) && !(own && s.rented))
+/**
+ * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
+ * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
+ */
+export function takeShop(p: Project, what: string, where?: "own" | "rented"): Shop | undefined {
+  const own = where === "own"
+  const server = shopServers(p).find(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
   if (!server) {
     // A rented machine would not help here.
     if (own) return

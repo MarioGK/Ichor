@@ -119,7 +119,7 @@ try {
   await until("One that is hardly used goes on as if it were not.", () => store.get("server", big)?.rented?.drain && !store.get("server", big)!.on)
   need(store.get("server", big)!.rented!.state === "awake", "Its agent is cut off in the middle.")
   // Work that waits opens it again at once, because it is awake and paid.
-  const first = shop.takeShop(p, "at home", true)!
+  const first = shop.takeShop(p, "at home", "own")!
   wants = ["again"]
   await until("It stays closed although a test waits.", () => where("again") === big)
   wants = []
