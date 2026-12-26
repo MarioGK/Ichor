@@ -9,7 +9,7 @@
  * (NOT physical-device iOS Safari keyboard, hardware mic dictation, or haptics).
  */
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import type { Message, Quest, Question } from "../../src/types.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
@@ -56,7 +56,7 @@ function captureJs(cardSel: string, inputSel: string, scrollerSel: string, detai
     const scroller = document.querySelector(${JSON.stringify(scrollerSel)}) || document.scrollingElement;
     const det = ${detailsSel ? `card.querySelector(${JSON.stringify(detailsSel)})` : "null"};
     const r = input.getBoundingClientRect();
-    const replyEl = document.querySelector(".say .reply-bar, .say [data-reply-target]");
+    const replyEl = document.querySelector(".say .composer-reply");
     window.__ansSnapNode = input;
     window.__ansSnapActive = document.activeElement;
     return {
@@ -85,7 +85,7 @@ function verifyJs(cardSel: string, inputSel: string, scrollerSel: string, detail
     const scroller = document.querySelector(${JSON.stringify(scrollerSel)}) || document.scrollingElement;
     const det = ${detailsSel ? `card.querySelector(${JSON.stringify(detailsSel)})` : "null"};
     const r = input.getBoundingClientRect();
-    const replyEl = document.querySelector(".say .reply-bar, .say [data-reply-target]");
+    const replyEl = document.querySelector(".say .composer-reply");
     return {
       sameNode: window.__ansSnapNode === input,
       sameActive: window.__ansSnapActive === document.activeElement,
@@ -128,13 +128,14 @@ async function simulateInputAndComposition(page: EnginePage, inputSel: string, t
     const el = document.querySelector(${JSON.stringify(inputSel)});
     if (!el) throw new Error("Missing input: " + ${JSON.stringify(inputSel)});
     el.focus();
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
     el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
     el.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: ${JSON.stringify(text)} }));
-    setter?.call(el, ${JSON.stringify(text)});
+    setter.call(el, ${JSON.stringify(text)});
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: ${JSON.stringify(text)} }));
     el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: ${JSON.stringify(text)} }));
     el.setSelectionRange(${selStart}, ${selEnd}, ${JSON.stringify(selDir)});
+    if (document.activeElement !== el || el.value !== ${JSON.stringify(text)}) throw new Error("Answer editor was not ready");
   })()`)
 }
 
@@ -144,7 +145,9 @@ function makeSeed(now: number, tag: string) {
     name: `Atlas ${tag}`,
     url: "https://example.invalid/ichor.git",
     branch: "main",
-    at: now - 300_000,
+    rule: "any",
+    servers: [],
+    models: { god: "", leader: "", party: "", judge: "", helper: "" },
     push: "ask" as const,
   }
   const multiQ: Question = {
@@ -160,7 +163,7 @@ function makeSeed(now: number, tag: string) {
     parts: [
       { text: "Which layout should ship first?", choices: ["Compact", "Spacious"], recommended: "Compact" },
       { text: "Which checks should stay enabled?", choices: ["Smoke", "Phone", "WebKit"], multi: true },
-      { text: "Any constraint to keep?" },
+      { text: "Any constraint to keep?", choices: [] },
     ],
   }
   const otherQ: Question = {
@@ -178,7 +181,7 @@ function makeSeed(now: number, tag: string) {
   }
   const mainQuest: Quest = {
     id: `quest-main-${tag}`,
-    n: 10,
+    n: 12, // First question in the collapsed Atlas strip.
     project: project.id,
     round: 1,
     state: "working",
@@ -201,7 +204,7 @@ function makeSeed(now: number, tag: string) {
       n: 1,
       total: 1,
       state: "asked",
-      at: now - 60_000,
+      reasons: [],
       question: "Retry?",
     },
   }
@@ -289,7 +292,7 @@ async function runStorm(
       app.ts.seed("quest", {
         ...main,
         questions: main.questions.map(q => q.id === seed.multiQ.id
-          ? { ...q, state: "answered", by: "other-device", answer: "1. Spacious\n2. Smoke\n3. Remote", ended: ts }
+          ? { ...q, state: "answered", by: "owner", answer: "1. Spacious\n2. Smoke\n3. Remote", ended: ts }
           : q),
       })
     }
@@ -318,8 +321,8 @@ async function runMatrixForEngine(
     await page.waitFor(`!!document.querySelector(${JSON.stringify(qInput)})`, `${label} Inbox question input`)
     await page.eval(`(() => {
       const card = document.querySelector(${JSON.stringify(qCard)});
-      card?.querySelector('.gask-part:nth-child(1) .gask-choice')?.click();
-      card?.querySelector('.gask-part:nth-child(2) .gask-choice')?.click();
+      card?.querySelector('.gask-part:nth-child(1) .gask-choice:first-child[aria-pressed="false"]')?.click();
+      card?.querySelector('.gask-part:nth-child(2) .gask-choice:first-child[aria-pressed="false"]')?.click();
     })()`)
     const draft = "Keep focus steady while live updates arrive"
     await simulateInputAndComposition(page, qInput, draft, 5, 19, "backward")
@@ -341,26 +344,20 @@ async function runMatrixForEngine(
 
     // 2. MAP (Atlas): open quest sheet with question, run live storm, verify steady
     await page.gotoHash(origin, `w/${seed.project.id}`)
-    await page.waitFor(`!!document.querySelector(".atlas")`, `${label} Atlas root`)
-    await page.eval(`(() => {
-      const btn = document.querySelector('[data-place="${seed.mainQuest.id}"], .atlas-needs-item button, .atlas-priority button');
-      if (btn) btn.click();
-    })()`)
-    const mapReady = await page.eval<boolean>(`Boolean(document.querySelector(${JSON.stringify(`.atlas-sheet ${qInput}`)}))`)
-    if (mapReady) {
-      await simulateInputAndComposition(page, `.atlas-sheet ${qInput}`, draft, 0, 10, "forward")
-      const beforeMap = await page.eval<Snapshot>(captureJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
-      await runStorm(app, seed, vp.width + 2)
-      const afterMap = await page.eval<Snapshot>(verifyJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
-      assertSteady(`${label} Map sheet`, beforeMap, afterMap)
-      console.log(`ok ${label} Map sheet steady`)
-    } else {
-      console.log(`info ${label} Map sheet question opener not directly exposed at this layout; covered by quest/inbox/chat`)
-    }
+    const opener = `.atlas-need[data-place="${seed.mainQuest.id}"] .atlas-need-act`
+    await page.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, `${label} Atlas answer button`)
+    await page.eval(`document.querySelector(${JSON.stringify(opener)}).click()`)
+    await page.waitFor(`!!document.querySelector(${JSON.stringify(`.atlas-sheet ${qInput}`)})`, `${label} Atlas question`)
+    await simulateInputAndComposition(page, `.atlas-sheet ${qInput}`, draft, 0, 10, "forward")
+    const beforeMap = await page.eval<Snapshot>(captureJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
+    await runStorm(app, seed, vp.width + 2)
+    const afterMap = await page.eval<Snapshot>(verifyJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
+    assertSteady(`${label} Map sheet`, beforeMap, afterMap)
+    console.log(`ok ${label} Map sheet steady`)
 
     // 3. BOARD: verify board loads and keeps active question steady if inline card present
     await page.gotoHash(origin, `w/${seed.project.id}/board`)
-    await page.waitFor(`document.readyState === "complete"`, `${label} Board loaded`)
+    await page.waitFor(`!!document.querySelector(".board-quests")`, `${label} Board loaded`)
     await runStorm(app, seed, vp.width + 3)
     console.log(`ok ${label} Board survived live storm`)
 
@@ -373,19 +370,18 @@ async function runMatrixForEngine(
     })()`)
     await page.waitFor(`!!document.querySelector(${JSON.stringify(helpInput)})`, `${label} Quest help textarea`)
     await simulateInputAndComposition(page, helpInput, "Try again with clean cache", 4, 15, "forward")
-    const beforeQuest = await page.eval<Snapshot>(captureJs(helpCard, helpInput, ".q-page, main", "details"))
+    const beforeQuest = await page.eval<Snapshot>(captureJs(helpCard, helpInput, ".gq-scroll", "details"))
     await runStorm(app, seed, vp.width + 4)
-    const afterQuest = await page.eval<Snapshot>(verifyJs(helpCard, helpInput, ".q-page, main", "details"))
+    const afterQuest = await page.eval<Snapshot>(verifyJs(helpCard, helpInput, ".gq-scroll", "details"))
     assertSteady(`${label} Quest help`, beforeQuest, afterQuest)
     console.log(`ok ${label} Quest help steady (details open=${afterQuest.detailsOpen})`)
 
     // 5. CHAT: Composer reply targeting a God question retains reply target during simulated dictation & incoming messages
     await page.gotoHash(origin, `w/${seed.project.id}/chat`)
     await page.waitFor(`!!document.querySelector(".say textarea")`, `${label} Chat composer`)
-    await page.eval(`(() => {
-      const btn = document.querySelector('.gchat-ask-reply');
-      if (btn) btn.click();
-    })()`)
+    await page.waitFor(`!!document.querySelector(".gchat-ask-reply")`, `${label} Reply button`)
+    await page.eval(`document.querySelector(".gchat-ask-reply").click()`)
+    await page.waitFor(`!!document.querySelector(".say .composer-reply")`, `${label} Reply target`)
     await simulateInputAndComposition(page, ".say textarea", "Answer main branch", 7, 11, "forward")
     const beforeChat = await page.eval<Snapshot>(captureJs(".say", ".say textarea", ".chat"))
     await runStorm(app, seed, vp.width + 5)
@@ -399,12 +395,14 @@ async function runMatrixForEngine(
   await page.waitFor(`!!document.querySelector(${JSON.stringify(qInput)})`, `[${engine}] Remote resolution setup`)
   await simulateInputAndComposition(page, qInput, "Draft kept across remote resolution", 0, 5, "forward")
   await runStorm(app, seed, 999, { resolveTarget: true })
-  const stillKept = await page.eval<string>(`document.querySelector(${JSON.stringify(qInput)})?.value || sessionStorage.getItem("ichor:qdraft:${seed.multiQ.id}") || ""`)
+  await page.waitFor(`document.querySelector(${JSON.stringify(qCard + " .gask-status")})?.textContent.includes("changed or closed")`, `[${engine}] Stale answer warning`)
+  assert.equal(await page.eval(`document.querySelector(${JSON.stringify(qCard + ' [aria-label="Send all answers"]')})?.disabled`), true, `[${engine}] Stale answer must be disabled`)
+  const stillKept = await page.eval<string>(`document.querySelector(${JSON.stringify(qInput)})?.value || sessionStorage.getItem("ichor:qparts:${seed.multiQ.id}") || ""`)
   assert.ok(stillKept.includes("Draft kept across remote resolution"), `[${engine}] Draft was silently discarded on remote resolution`)
-  // Attempt stale answer over real WebSocket boundary via live store/server check:
+  // Check that the other device’s answer is still stored.
   const storedAfterRemote = app.ts.get<Quest>("quest", seed.mainQuest.id)?.questions?.find(q => q.id === seed.multiQ.id)
   assert.equal(storedAfterRemote?.state, "answered", `[${engine}] Remote resolution persisted`)
-  assert.equal(storedAfterRemote?.by, "other-device", `[${engine}] Remote resolution was not overwritten`)
+  assert.equal(storedAfterRemote?.answer, "1. Spacious\n2. Smoke\n3. Remote", `[${engine}] Remote resolution was not overwritten`)
   console.log(`ok [${engine}] Draft preserved and remote resolution protected against stale overwrite`)
 }
 
@@ -416,6 +414,16 @@ if (!findChromium()) {
 if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
 console.log("NOTE: Speech composition (CompositionEvent/insertCompositionText), keyboard focus/selection, and viewport sizes are SIMULATED in headless engines. Physical iOS Safari keyboard, hardware microphone dictation, and touch haptics are NOT verified by this script.")
+
+// Fresh proof trees without a lockfile skip package setup. The browser build
+// needs local packages, including the diff worker loaded directly from disk.
+const root = join(import.meta.dir, "../..")
+if (process.env.ICHOR_PROOF && !existsSync(join(root, "node_modules/react/package.json"))) {
+  const setup = Bun.spawnSync([process.execPath, "install", "--no-save", "--ignore-scripts"], {
+    cwd: root, stdout: "inherit", stderr: "inherit",
+  })
+  assert.equal(setup.exitCode, 0, "Could not prepare browser dependencies")
+}
 
 const seed = makeSeed(Date.now(), "stab")
 const app = await startIchor({
