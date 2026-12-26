@@ -258,6 +258,24 @@ try {
   assert.deepEqual(replies(), [])
   store.remove("message", account.id)
   await close(owner, options.tag)
+  // Older questions may still contain a choice that wish() would mask.
+  for (const field of ["token", "api_key"]) {
+    now += 24 * hour
+    const label = `Use ${field}=dummy123`
+    const legacy = ask("legacy-" + field, undefined, "Which settings?", [label, "Use defaults"])
+    await silent()
+    const settings = await alert(owner, now + 120_000)
+    assert.deepEqual(settings.actions?.map(a => a.title), ["Use defaults"])
+    assert.doesNotMatch(JSON.stringify(settings), /dummy123/)
+    const stale = auth.sha(JSON.stringify(["ask:" + legacy.id, label])).slice(0, 20)
+    assert.equal(await tap(owner, settings, stale), false)
+    assert.deepEqual(replies(), [])
+    assert.equal(await tap(owner, settings, settings.actions![0]!.action), true)
+    assert.deepEqual(replies(), [[project.id, "owner", "Use defaults"]])
+    await close(owner, settings.tag)
+    store.remove("message", legacy.id)
+    store.remove("message", store.all("message").find(m => m.from === "you")!.id)
+  }
 
   const keep = "Keep the old database"
   const use = "Use  the new database"
