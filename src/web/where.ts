@@ -6,6 +6,8 @@ import { liveSnapshot, onLive } from "./live.ts"
 const browser = typeof document !== "undefined" && typeof location !== "undefined" && typeof history !== "undefined"
 /** The present inner address, the browser's address that it was read from, and whether all of it is known. */
 let at = "", from: string | undefined, sure = false
+/** The browser's address that the page was told of last. What comes from the server in between may have read a newer one already. */
+let told = browser ? location.href : ""
 
 /** The inner address of any link to Ichor. */
 export function innerOf(address: string): string {
@@ -30,8 +32,10 @@ function tidy() {
   if (!liveSnapshot().seen) return
   const to = where(), url = to ? inWords(to) : "/"
   if (!sure || !url || (!location.href.includes("#") && (location.pathname + location.search === url || (!to && location.pathname === "/")))) return
+  const before = location.href
   try { history.replaceState(history.state, "", url) } catch { return }
   from = location.href
+  if (told === before) told = from
 }
 const tell = () => dispatchEvent(new HashChangeEvent("hashchange"))
 
@@ -51,12 +55,10 @@ export function go(to: string, instead = false) {
 export const onWhere = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
 
 if (browser) {
-  addEventListener("hashchange", tidy, true)
+  addEventListener("hashchange", () => { tidy(); told = location.href }, true)
   // Back and forward between two addresses in words. With a "#" the browser says so itself.
   addEventListener("popstate", () => {
-    const before = at
-    if (location.href.includes("#") || where() === before) return
-    tidy()
+    if (location.href.includes("#") || location.href === told) return
     tell()
   }, true)
   let projects: unknown, quests: unknown

@@ -57,9 +57,11 @@ for (const [path, accept] of [["/chunk-gone.js", undefined], ["/harbor", "*/*"],
 
 async function tryIt(name: string, page: PageHandle, width: number) {
   const said = (what: string) => `${name}, ${width} px: ${what}`
+  const steps: string[] = []
   const at = async (path: string, shows = "true") => {
     await page.waitFor(`location.pathname + location.search + location.hash === ${JSON.stringify(path)} && document.querySelector(".app") && (${shows})`, said(`${path} with ${shows}`))
-      .catch(async e => { throw new Error(`${(e as Error).message}, but the page is at ${await page.eval("location.href")}`) })
+      .catch(async e => { throw new Error(`${(e as Error).message}, but the page is at ${await page.eval("location.href")} after ${steps.join(", ")}`) })
+    steps.push(path)
   }
   // A new page, not the one from before that still stands there for a moment.
   const open = async (to: string) => {
@@ -74,8 +76,8 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   // Signing in comes back to the address that one wanted.
   await page.clearCookies()
   await open(`${url}/harbor/83-paint`)
-  await page.waitFor(`document.querySelector('a[href^="/auth/login?to="]')`, said("the way to sign in"))
-  await page.eval(`document.querySelector('a[href^="/auth/login?to="]').click()`)
+  // In one step: the page draws itself anew while it tries to connect.
+  await page.waitFor(`(() => { const a = document.querySelector('a[href^="/auth/login?to="]'); a?.click(); return !!a })()`, said("the way to sign in"))
   await at("/harbor/83-paint-the-long-pier", QUEST)
 
   // Loaded again in the middle of a quest, an old title, only the number.
