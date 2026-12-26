@@ -239,6 +239,9 @@ export function applyQuestsAndSteers(x: {
   }
   const proposals = new Set(wanted.filter(w => clean(w?.title, 120) && clean(w?.goal, 6_000)).flatMap(sources).map(m => m.id))
   const actions = list(rawSteer, 20)
+  // A note may fall back to its reply target. An unmatched priority action must never imply an addition.
+  const unmatchedPriority = actions.some(a => a?.do === "priority"
+    && (!Number.isSafeInteger(a.quest) || !said.some(s => s.kind === "steer" && s.quest === a.quest)))
   const decisions = new Set<string>()
   const resolved = new Set<string>()
   const clarify: Note[] = []
@@ -247,9 +250,10 @@ export function applyQuestsAndSteers(x: {
     if (pickup || resolved.has(m.id)) continue
     const entries = said.filter(s => s.m === m)
     const forNote = actions.filter(a => a?.note ? noteOf(a.note) === m : entries.some(s => s.kind === "steer" && s.quest === Number(a?.quest)))
+    const canAdd = forNote.length ? forNote.some(a => a.do === "add") : !unmatchedPriority
     const proposed = proposals.has(m.id) && (!entries.length || entries.some(s => s.kind === "quest"))
       || entries.some(s => s.kind === "quest" && turn.held?.some(h => h.notes.includes(m.id)))
-      || entries.some(s => s.kind === "same" || (s.kind === "steer" && (!forNote.length || forNote.some(a => a.do === "add"))))
+      || entries.some(s => s.kind === "same" || (s.kind === "steer" && canAdd))
     if (!proposed) continue
     if (forNote.some(a => isOwnerDecision(String(a.do)))) {
       decisions.add(m.id)
@@ -557,8 +561,7 @@ export function applyQuestsAndSteers(x: {
     if (!from.length && notePool.every(m => preClosed.has(m.id))) continue
     if (!todo.length) {
       if (!from.length) continue
-      // A missing or foreign priority target must never become an implicit addition.
-      if (steers.some(s => s.do === "priority" && !said.some(entry => entry.kind === "steer" && entry.quest === s.n))) {
+      if (unmatchedPriority) {
         for (const m of from) doneNote(m, "answer")
         continue
       }
