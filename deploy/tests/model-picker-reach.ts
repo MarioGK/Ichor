@@ -103,7 +103,79 @@ function project() {
 }
 
 const all = providers.flatMap(p => p.models.map(m => `${m.name} via ${p.id}`))
-const phone = (height: number) => ({ width: 360, height, scale: 3, mobile: true, touch: true })
+const phone = (height: number, width = 360) => ({ width, height, scale: 3, mobile: true, touch: true })
+
+// Measure before any action that could scroll the pane. Tap only the measured centres.
+async function visibleChoice(page: Page, where: string) {
+  const state = await page.eval<{
+    labels: string[]; clipped: string[]; scroll: number[]; points: Record<string, [number, number]>
+  }>(`(() => {
+    const pane = document.querySelector(".mp-levels");
+    const box = pane.getBoundingClientRect();
+    const footer = document.querySelector(".mp-foot").getBoundingClientRect();
+    const top = Math.max(box.top, visualViewport.offsetTop);
+    const bottom = Math.min(box.bottom, footer.top, visualViewport.offsetTop + visualViewport.height);
+    const clipped = [], points = {}, labels = [];
+    for (const el of pane.querySelectorAll(".mp-levels-head b, .mp-levels-head small, .mp-limit, button")) {
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const label = el.dataset.level || el.textContent;
+      labels.push(label);
+      if (r.top < top || r.bottom > bottom || r.left < Math.max(0, box.left) ||
+          r.right > Math.min(innerWidth, box.right) || !r.height || !r.width ||
+          !el.contains(document.elementFromPoint(x, y)) || el.scrollHeight > el.clientHeight + 1 ||
+          el.scrollWidth > el.clientWidth + 1 || (el.matches("button") && (r.height < 44 || r.width < 44))) {
+        clipped.push([label, r.toJSON(), top, bottom]);
+      }
+      points[label] = [x, y];
+    }
+    return { labels, clipped, points, scroll: [pane.scrollTop, pane.scrollHeight - pane.clientHeight] };
+  })()`)
+  assert.deepEqual(state.clipped, [], where)
+  assert.deepEqual(state.scroll, [0, 0], where)
+  assert.match(state.labels[2]!, /^At its limit until /)
+  assert.deepEqual(state.labels, ["Claude Opus 5.5 via claudeAgent", "How hard it thinks", state.labels[2],
+    "low", "medium", "high", "max", "Use anyway"], where)
+  return state.points
+}
+
+async function shortChoice(page: Page, allow: string, width: number, enter: boolean) {
+  const where = `${width}×420 ${enter ? "Enter" : "tap"}`
+  await page.setViewport(phone(740, width))
+  await tap(page, allow)
+  await page.waitFor(still)
+  await tap(page, ".mp-search")
+  await page.waitFor(`document.activeElement === ${search}`)
+  await page.setViewport(phone(420, width))
+  await page.waitFor('innerHeight === 420 && document.querySelector(".mp-sheet").clientHeight <= 420')
+  await page.keys("opus claudeagent")
+  await page.waitFor(`${rows}.length === 1 && ${controls}.every(h => !h)`)
+  const before = await page.eval('[scrollY, document.querySelector(".panel")?.scrollTop]')
+  if (enter) await page.press("Enter")
+  else await tap(page, ".mp-row .mp-name")
+  await page.waitFor(`${controls}.every(h => h > 0) && document.querySelector(".mp-use-btn")?.textContent === "Use anyway"`)
+  const points = await visibleChoice(page, where)
+  await page.waitFor('document.activeElement.matches(".mp-level-btn[aria-checked=true]")')
+  assert.equal(await page.eval(`${search}.value`), "opus claudeagent")
+  assert.deepEqual(await page.eval('[scrollY, document.querySelector(".panel")?.scrollTop]'), before)
+  await page.tap(points.high!)
+  await page.waitFor('document.querySelector(".mp-level-btn[aria-checked=true]")?.dataset.level === "high"')
+  if (enter) {
+    await page.press("ArrowLeft")
+    await page.waitFor(`document.activeElement === ${search} && ${search}.value === "opus claudeagent"`)
+    await page.press("Enter")
+    await page.waitFor('document.activeElement.matches(".mp-level-btn[aria-checked=true][data-level=high]")')
+  }
+  const ready = await visibleChoice(page, where)
+  assert.equal(project().allowed?.god?.length ?? 0, 0)
+  assert.deepEqual(await page.eval("window.allowedWrites"), [])
+  await page.tap(ready["Use anyway"]!)
+  await page.waitFor('!document.querySelector(".mp-panel") && !!document.querySelector(".ms-chip")')
+  const expected = god.replace(":medium", ":high")
+  assert.deepEqual(project().allowed?.god, [expected])
+  assert.deepEqual(await page.eval("window.allowedWrites"), [[expected]])
+  console.log(where, "fully visible, confirmed once", expected)
+}
+
 try {
   await withPage({ viewport: { width: 1440, height: 420 }, theme: "dark" }, async page => {
     await srv.signIn(page, "w/w-forge/chat")
@@ -172,6 +244,26 @@ try {
     await page.waitFor('!document.querySelector(".mp-panel") && !!document.querySelector(".ms-chip")')
     assert.deepEqual(project().allowed?.god, [god])
     console.log("Saved antigravity Sonnet high and confirmed limited claudeAgent Opus medium.")
+    await page.eval(`(() => {
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function(data) {
+        if (typeof data === "string" && data.startsWith("{")) {
+          const msg = JSON.parse(data);
+          if (msg.order === "project" && msg.allowed?.god) window.allowedWrites.push(msg.allowed.god);
+        }
+        return send.call(this, data);
+      };
+      window.allowedWrites = [];
+    })()`)
+    for (const width of [360, 390]) {
+      for (const enter of [false, true]) {
+        await page.setViewport("phone")
+        await tap(page, '.ms-chip-btn[title="Remove"]')
+        await page.waitFor('!document.querySelector(".ms-chip")')
+        await page.eval("window.allowedWrites = []")
+        await shortChoice(page, allow, width, enter)
+      }
+    }
   })
 } finally {
   db.close()

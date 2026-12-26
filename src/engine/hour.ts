@@ -3,11 +3,12 @@ import { nextOrder } from "../campaign.ts"
 import { asksOwner, HOUR, ownerTime, spent as minutesOf, stillWriting } from "../clock.ts"
 import { giveBack as giveTryBack } from "../tries.ts"
 import * as prompts from "../prompts.ts"
+import { olderScope, scopeChange } from "../proof-scope.ts"
 import { all, remove, save } from "../store.ts"
 import type { Project, Quest } from "../types.ts"
 import { reviewDecision } from "../review-only.ts"
 import { type Kept, type KeptTask, clean, tasksOf, fresh, hasBegun } from "./kept.ts"
-import { move, closeWait } from "./record.ts"
+import { writeQuest, move, closeWait } from "./record.ts"
 import { about, stuck } from "./say.ts"
 import { halt, over } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
@@ -114,4 +115,12 @@ export function keepHour(p: Project, q: Kept): boolean {
   }, ...closeWait(q), { what: "step", step: "cut", why })
   if (next) about(next, "late", `Quest ${q.n} was not done in an hour, so it starts again smaller. What is finished stays.`, String(next.clock?.from))
   return true
+}
+
+/** A quest that was cut before scopes were kept gets its own here, before anything of it is tested or goes live. */
+export function governScope(q: Kept): Kept {
+  const now = fresh(q) ?? q
+  if (now.scope || !now.rest?.movedFindings || ["planning", "going", "delivered", "stopped"].includes(now.state)) return now
+  const tasks = tasksOf(now), scope = olderScope(now, tasks)
+  return scope ? writeQuest(now, scopeChange(now, scope, tasks)) : now
 }

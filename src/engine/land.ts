@@ -128,7 +128,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   const nums = group.map(q => q.n)
   const merged = j.newer || group.some(q => q.joinedMain)
   const extra = merged && (j.checks?.length || p.after?.run)
-  const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs).runWants.length)
+  const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length)
   if (j.starts || extra || planned) {
     // That it starts takes seconds, so it waits for no workshop.
     const shop = j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)

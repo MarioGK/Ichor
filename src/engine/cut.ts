@@ -4,6 +4,7 @@ import { deferred, extend, replayedMove, uniqueItems, type Deferred } from "../d
 import { orderShifts, splitChatMessage, type ParsedSplit } from "../campaign.ts"
 import { collect, leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "../leftovers.ts"
 import { setField, speak } from "../leaders.ts"
+import { unchangedScope } from "../proof-scope.ts"
 import { all, get, newId, save } from "../store.ts"
 import type { Project, Quest, Run } from "../types.ts"
 import { type Kept, clean, list, texts, fresh, sameNums } from "./kept.ts"
@@ -142,7 +143,9 @@ export function applyCut(p: Project, q: Kept, cut: Deferred, done: string[]) {
   const { parent, notice, added, newWait } = deferred(now, cut, child, linked)
   if (!notice && !cut.moved.length && (!child || child.after?.includes(now.n))) return child
   if (child) save("quest", extend(child, now.n, existing ? added : undefined, newWait))
-  if (notice) writeQuest(now, parent, { what: "step", step: "cut", why: notice })
-  else writeQuest(now, parent)
+  // What is required stays as it was. An accepted smaller plan puts its own scope over this.
+  const kept = { ...parent, scope: now.scope ?? unchangedScope() }
+  if (notice) writeQuest(now, kept, { what: "step", step: "cut", why: notice })
+  else writeQuest(now, kept)
   return child
 }
