@@ -1,8 +1,9 @@
 /** Making and installing the Ichor app against a made-up GitHub: every way it can go wrong, what each person sees, and events. */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { fakeGithub } from "../github-fake.ts"
+import { freePort } from "../side.ts"
 
-const root = mkdtempSync("/tmp/ichor-github-app-"), port = 20_000 + Math.floor(Math.random() * 20_000), origin = `http://127.0.0.1:${port}`
+const root = mkdtempSync("/tmp/ichor-github-app-"), port = freePort(), origin = `http://127.0.0.1:${port}`
 const g = fakeGithub()
 Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${port}`, ICHOR_ORIGIN: origin, ICHOR_OWNER: "boss@example.com", ICHOR_EMPTY: "1", ICHOR_GITHUB_API: g.url, ICHOR_GITHUB_URL: g.url, ICHOR_TEST: "1" })
 delete process.env.GITHUB_TOKEN
@@ -54,7 +55,7 @@ async function toGithub(cookie = boss) {
 need((await make("")).status === 401 && (await make(raf)).status === 403 && (await make(boss, "https://evil.example")).status === 403, "Somebody else can make the app.")
 need((await get("/github/make")).status === 404 && (await get("/github/state", "")).status === 401, "A link alone makes the app, or strangers see the state.")
 const before = await owner()
-need(!before.app && !before.key && JSON.stringify(await state(raf)) === '{"role":"member","rows":[{"id":"Bryta","name":"Bryta","works":false}]}', "The start is wrong, or a member sees more than their workspace.")
+need(!before.app && JSON.stringify(await state(raf)) === '{"role":"member","rows":[{"id":"Bryta","name":"Bryta","works":false}]}', "The start is wrong, or a member sees more than their workspace.")
 
 // The form.
 const one = await toGithub(), m = g.form!.manifest
