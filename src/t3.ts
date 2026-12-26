@@ -3,6 +3,7 @@ import { rentedName } from "./rent-models.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
+import { LIMIT } from "./models.ts"
 import { pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
@@ -1027,7 +1028,7 @@ export async function send(r: Run, text: string, s = at(r), sound?: SoundSendOpt
   throw new Error(`The server ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number; updatedAt?: string }
+export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; providerLimited?: boolean; runCount?: number; updatedAt?: string }
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
@@ -1050,7 +1051,12 @@ async function reallyLook(r: Run): Promise<Look> {
   if (pendingRequestCount) return { state: "failed", text, link, runCount, updatedAt, why: "The agent waits for an answer to a question. Open the agent to give it." }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, updatedAt, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (status !== "completed" && status !== "idle") {
+    // A shortened JSON object cannot be parsed. Keep only the verdict and a bounded explanation.
+    const error = d.error ? JSON.stringify(d.error) : ""
+    return { state: "failed", text, link, runCount, updatedAt, providerLimited: LIMIT.test(error),
+      why: error ? error.slice(0, 300) : `The agent ended with "${status}".` }
+  }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
   return { state: "done", text, link, runCount, updatedAt }
