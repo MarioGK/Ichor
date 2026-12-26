@@ -302,6 +302,10 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
   need(qpDetails.includes(">Start anyway<"), "quest page (behind details): missing Start anyway button inside Details")
   need(qpDetails.includes("without waiting for the quests it depends on"), "quest page (behind details): missing short line explaining Start anyway")
 
+  const stopped = { ...qBehindBare, behindStopped: [14] }
+  need(!renderQuestPage(stopped).includes(">Start anyway<"), "stopped dependency must not add Start anyway above Details")
+  need(renderQuestPage(stopped, { target: "details" }).includes('data-target="anyway"'), "stopped dependency keeps Start anyway in Details")
+
   // Atlas sheet & Orders: exactly ONE "This one first", NO "Start anyway"
   const sheetHtml = renderSheet(qBehindBare)
   need(countRe(sheetHtml, />This one first</g) === 1, `sheet (behind): expected exactly 1 'This one first', got ${countRe(sheetHtml, />This one first</g)}`)

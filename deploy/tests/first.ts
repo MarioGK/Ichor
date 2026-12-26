@@ -274,6 +274,9 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(firstGroup(line).groupIds.size, 1, "fast lane quests never hold up the priority group")
   eq(decideLine(line, { now: NOW, agentsFit: () => 1 })[0]?.id, priority.id, "priority gets the free place")
 
+  const campaign = { ...mkLine(4), first: { at: NOW, with: [] }, words: ["Depends on quest 1", "Depends on quest 2"], whole: 1, after: [3] }
+  eq(firstGroup([mkLine(1), mkLine(2), mkLine(3), campaign]).movedUpNums.join(), "2,3", "only the part's own words and explicit dependencies move quests up")
+
   const anywayQ = mkLine(5, { buildsOn: [1, 2], after: [3], anyway: true, first: { at: NOW, with: [] } })
   const grpAnyway = firstGroup([mkLine(1), mkLine(2), mkLine(3), anywayQ])
   eq(grpAnyway.movedUpNums.join(","), "", "anyway:true quest depends on nothing")

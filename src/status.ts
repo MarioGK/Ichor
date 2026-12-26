@@ -403,25 +403,52 @@ const genericWait: Record<"posted" | "planning" | "working" | "judging" | "short
   pushing: "Waiting to add the finished work to the project.",
 }
 
-function behindSentence(nums: number[] | undefined, stuckNums?: number[]): string | undefined {
+function behindSentence(nums: number[] | undefined, stuckNums?: number[], stoppedNums?: number[]): string | undefined {
   const unique = [...new Set(nums ?? [])].filter(n => Number.isFinite(n))
   if (!unique.length) return undefined
-  const stuckSet = new Set((stuckNums ?? []).filter(n => unique.includes(n)))
+  const stoppedSet = new Set((stoppedNums ?? []).filter(n => unique.includes(n)))
+  const stuckSet = new Set((stuckNums ?? []).filter(n => unique.includes(n) && !stoppedSet.has(n)))
+  const stopped = unique.filter(n => stoppedSet.has(n))
   const stuck = unique.filter(n => stuckSet.has(n))
   // Keep under 115 chars so line(say) stays under 160 chars together with `next`.
   const budget = 115
   let text: string
   if (unique.length === 1) {
     const n = unique[0]!
-    text = stuck.length ? `Comes after quest ${n}, which is stuck.` : `Comes after quest ${n}.`
+    text = stopped.length
+      ? `Comes after quest ${n}, which was stopped.`
+      : stuck.length
+        ? `Comes after quest ${n}, which is stuck.`
+        : `Comes after quest ${n}.`
   } else {
     const base = `Comes after quests ${joinList(unique.map(String))}`
-    if (!stuck.length) text = `${base}.`
-    else if (stuck.length === unique.length) text = `${base}, which are stuck.`
-    else if (stuck.length === 1) text = `${base} (quest ${stuck[0]} is stuck).`
-    else text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+    if (!stopped.length && !stuck.length) {
+      text = `${base}.`
+    } else if (!stopped.length) {
+      if (stuck.length === unique.length) text = `${base}, which are stuck.`
+      else if (stuck.length === 1) text = `${base} (quest ${stuck[0]} is stuck).`
+      else text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+    } else if (!stuck.length) {
+      if (stopped.length === unique.length) text = `${base}, which were stopped.`
+      else if (stopped.length === 1) text = `${base} (quest ${stopped[0]} was stopped).`
+      else text = `${base} (quests ${joinList(stopped.map(String))} were stopped).`
+    } else {
+      const stoppedPart = stopped.length === 1
+        ? `quest ${stopped[0]} was stopped`
+        : `quests ${joinList(stopped.map(String))} were stopped`
+      const stuckPart = stuck.length === 1
+        ? `quest ${stuck[0]} is stuck`
+        : `quests ${joinList(stuck.map(String))} are stuck`
+      text = `${base} (${stoppedPart}; ${stuckPart}).`
+    }
   }
   if (text.length <= budget) return text
+  if (stopped.length && stuck.length) {
+    return clip(`Comes after ${unique.length} earlier quests (${stopped.length} stopped, ${stuck.length} stuck).`, budget)
+  }
+  if (stopped.length) {
+    return clip(`Comes after ${unique.length} earlier quests (${stopped.length} stopped).`, budget)
+  }
   return stuck.length
     ? clip(`Comes after ${unique.length} earlier quests (${stuck.length} stuck).`, budget)
     : clip(`Comes after ${unique.length} earlier quests.`, budget)
@@ -468,12 +495,12 @@ function firstBehindSentence(nums: number[] | undefined, stuckNums?: number[], m
     : clip(`First in line. Waits for ${qCount}.`, budget)
 }
 
-function movedUpBehindSentence(nums: number[] | undefined, stuckNums: number[] | undefined, forN: number): string | undefined {
+function movedUpBehindSentence(nums: number[] | undefined, stuckNums: number[] | undefined, forN: number, stoppedNums?: number[]): string | undefined {
   const unique = [...new Set(nums ?? [])].filter(n => Number.isFinite(n))
   if (!unique.length) return undefined
   const budget = 115
   const suffix = `; moved up for quest ${forN}.`
-  const base = behindSentence(unique, stuckNums)
+  const base = behindSentence(unique, stuckNums, stoppedNums)
   if (base) {
     const full = `${base.replace(/\.$/, "")}${suffix}`
     if (full.length <= budget) return full
@@ -488,10 +515,43 @@ function movedUpPlaceSentence(forN: number): string {
   return clip(`Moved up for quest ${forN}. Gets the next free place.`, 115)
 }
 
-function behindYou(q: Pick<Quest, "behind" | "behindStuck" | "first" | "may">, opts: SayOpts): string {
+function waitingFor(q: Quest): string | undefined {
+  if (q.first) {
+    if (q.behindStopped?.some(n => q.behind?.includes(n))) {
+      const wait = behindSentence(q.behind, q.behindStuck, q.behindStopped)!.replace(/^Comes after/, "Waits for")
+      const moved = q.first.with.length ? ` ${joinList(q.first.with.map(String))} moved up with it.` : ""
+      const text = `First in line. ${wait}${moved}`
+      if (text.length <= 115) return text
+    }
+    return firstBehindSentence(q.behind, q.behindStuck, q.first.with)
+  }
+  return q.firstFor !== undefined
+    ? movedUpBehindSentence(q.behind, q.behindStuck, q.firstFor, q.behindStopped)
+    : behindSentence(q.behind, q.behindStuck, q.behindStopped)
+}
+
+function behindYou(q: Pick<Quest, "behind" | "behindStuck" | "first" | "may" | "behindStopped">, opts: SayOpts): string {
   const unique = [...new Set(q.behind ?? [])].filter(n => Number.isFinite(n))
-  const stuck = [...new Set(q.behindStuck ?? [])].filter(n => unique.includes(n))
-  if (!stuck.length) return q.first || !can(q, "first") ? "You have nothing to do." : "You have nothing to do, or press This one first."
+  const stopped = [...new Set(q.behindStopped ?? [])].filter(n => unique.includes(n))
+  const stuck = [...new Set(q.behindStuck ?? [])].filter(n => unique.includes(n) && !stopped.includes(n))
+  if (!stopped.length && !stuck.length) return q.first || !can(q, "first") ? "You have nothing to do." : "You have nothing to do, or press This one first."
+  if (stopped.length && !stuck.length) {
+    if (stopped.length === 1) return `Start quest ${stopped[0]} again.`
+    const plain = `Start quests ${joinList(stopped.map(String))} again.`
+    if (plain.length <= MAX_SENTENCE) return plain
+    return clip("Start the stopped quests again.", MAX_SENTENCE)
+  }
+  if (stopped.length && stuck.length) {
+    const stoppedPart = stopped.length === 1
+      ? `Start quest ${stopped[0]} again`
+      : `Start quests ${joinList(stopped.map(String))} again`
+    const stuckPart = stuck.length === 1
+      ? `help quest ${stuck[0]} on`
+      : `help quests ${joinList(stuck.map(String))} on`
+    const full = `${stoppedPart}, ${stuckPart}.`
+    if (full.length <= MAX_SENTENCE) return full
+    return clip("Start the stopped quests again, help the stuck ones on.", MAX_SENTENCE)
+  }
   const suffix = " on."
   if (stuck.length === 1) {
     const n = stuck[0]!
@@ -690,7 +750,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     }
     const now = w.open
       ? (w.cause === "quest"
-          ? (q.first ? firstBehindSentence(q.behind, q.behindStuck, q.first.with) : q.firstFor !== undefined ? movedUpBehindSentence(q.behind, q.behindStuck, q.firstFor) : behindSentence(q.behind, q.behindStuck))
+          ? waitingFor(q)
           : w.cause === "room"
             ? (q.first ? FIRST_PLACE : q.firstFor !== undefined ? movedUpPlaceSentence(q.firstFor) : waitByCause.room.posted)
             : undefined)
@@ -728,17 +788,14 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     if (!q.anyway && q.behind?.length) {
-      const now = q.first
-        ? (firstBehindSentence(q.behind, q.behindStuck, q.first.with) ?? FIRST_PLACE)
-        : q.firstFor !== undefined
-          ? (movedUpBehindSentence(q.behind, q.behindStuck, q.firstFor) ?? movedUpPlaceSentence(q.firstFor))
-          : (behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest before planning.")
+      const hasStopped = (q.behindStopped ?? []).some(n => q.behind!.includes(n))
+      const now = waitingFor(q) ?? "Waiting for another quest before planning."
       return {
         now,
         next: q.small ? SMALL_NEXT : "Then a Leader will plan the work.",
         you: behindYou(q, opts),
-        needs: false,
-        group: "wait",
+        needs: hasStopped,
+        group: hasStopped ? "you" : "wait",
         ...(!q.first && { act: FIRST_ACT }),
       }
     }
@@ -746,7 +803,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     if (w.open) {
       const waitingRoom = w.cause === "room" && !(q.leader && !q.leader.ended)
       const now = (w.cause === "quest"
-          ? (q.first ? firstBehindSentence(q.behind, q.behindStuck, q.first.with) : q.firstFor !== undefined ? movedUpBehindSentence(q.behind, q.behindStuck, q.firstFor) : behindSentence(q.behind, q.behindStuck))
+          ? waitingFor(q)
           : waitingRoom
             ? (q.first ? FIRST_PLACE : q.firstFor !== undefined ? movedUpPlaceSentence(q.firstFor) : undefined)
             : undefined)
@@ -790,17 +847,14 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   working: (q, qTasks, opts) => {
     const next = q.small ? SMALL_NEXT : "Then the Angel tries the whole."
     if (q.behind?.length) {
-      const now = q.first
-        ? (firstBehindSentence(q.behind, q.behindStuck, q.first.with) ?? FIRST_PLACE)
-        : q.firstFor !== undefined
-          ? (movedUpBehindSentence(q.behind, q.behindStuck, q.firstFor) ?? movedUpPlaceSentence(q.firstFor))
-          : (behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest to finish first.")
+      const hasStopped = (q.behindStopped ?? []).some(n => q.behind!.includes(n))
+      const now = waitingFor(q) ?? "Waiting for another quest to finish first."
       return {
         now,
         next: q.small ? SMALL_NEXT : "Then the team starts building.",
         you: behindYou(q, opts),
-        needs: false,
-        group: "wait",
+        needs: hasStopped,
+        group: hasStopped ? "you" : "wait",
         ...(!q.first && { act: FIRST_ACT }),
       }
     }
@@ -818,7 +872,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       if (w.open) {
         const unbegun = done === 0 && !qTasks.some(t => t.tries > 0 || !!t.run)
         const now = (w.cause === "quest"
-            ? (q.first ? firstBehindSentence(q.behind, q.behindStuck, q.first.with) : q.firstFor !== undefined ? movedUpBehindSentence(q.behind, q.behindStuck, q.firstFor) : behindSentence(q.behind, q.behindStuck))
+            ? waitingFor(q)
             : w.cause === "room" && unbegun
               ? (q.first ? FIRST_PLACE : q.firstFor !== undefined ? movedUpPlaceSentence(q.firstFor) : undefined)
               : undefined)

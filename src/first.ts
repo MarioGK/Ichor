@@ -3,6 +3,7 @@
  * finding its transitive open dependencies without touching `behind`, ordering the group,
  * and computing minimal document updates. No store, no git.
  */
+import { ownWords } from "./cut.ts"
 import type { Quest, QuestState } from "./types.ts"
 
 const BUILDS_ON_SP = "[ \\t]+"
@@ -40,8 +41,8 @@ const BUILDS_ON = new RegExp(
 )
 
 /** Earlier quest numbers named in a quest's title, goal or added words. */
-export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">): number[] {
-  const text = [q.title, q.goal, ...(q.words ?? [])].filter(Boolean).join("\n")
+export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words" | "whole">): number[] {
+  const text = [q.title, q.goal, ...ownWords(q)].filter(Boolean).join("\n")
   const out = new Set<number>()
   for (const m of text.matchAll(BUILDS_ON)) {
     const raw = m[3] ? [m[3]] : ((m[1] ?? m[2] ?? "").match(/\d+/g) ?? [])
@@ -65,6 +66,7 @@ export type FirstQuest = {
   title?: string
   goal?: string
   words?: string[]
+  whole?: number
   /** Precomputed buildsOn numbers; when omitted, computed from title/goal/words. */
   buildsOn?: number[]
   /** True when the quest has begun work (hasBegun or `began !== undefined`). */
@@ -149,7 +151,7 @@ export function directDeps<T extends FirstQuest>(q: T, openByN: ReadonlyMap<numb
   const wordsNums = q.buildsOn !== undefined
     ? q.buildsOn
     : (q.title !== undefined || q.goal !== undefined || q.words !== undefined)
-      ? buildsOnNumbers({ n: q.n, title: q.title ?? "", goal: q.goal ?? "", words: q.words })
+      ? buildsOnNumbers({ n: q.n, title: q.title ?? "", goal: q.goal ?? "", words: q.words, whole: q.whole })
       : []
   const out: T[] = []
   const seen = new Set<number>()
