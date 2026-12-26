@@ -253,7 +253,7 @@ export function QuestActiveView({
               }
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
-            {questEta && !isGoLive && <EtaLine eta={questEta} large />}
+            {questEta && (!isGoLive || questEta.known) && <EtaLine eta={questEta} large />}
             <div className="gq-vein" data-tone={effectiveTone} data-way="" role="progressbar" aria-label="Quest progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(glance.progress * 100)}>
               <span className="gq-vein-fill" style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, glance.progress))})` }} />
             </div>

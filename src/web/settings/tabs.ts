@@ -24,11 +24,11 @@ import { you } from "./tabs/you.tsx"
 export const tabs: readonly Tab[] = [
   // Ichor
   you,
+  teach,
   alerts,
+  servers,
   look,
   voice,
-  teach,
-  servers,
   rent,
   github,
   folder,
@@ -36,13 +36,19 @@ export const tabs: readonly Tab[] = [
   archived,
   // A God
   general,
-  people,
-  goLive,
   models,
   teachHere,
+  goLive,
+  people,
   where,
   hire,
   memory,
   routines,
   end,
 ]
+
+/** Controls that commonly affect work or need an easy way back. All tabs stay searchable. */
+export const primarySettings = {
+  ichor: new Set(["you", "teach", "notifications", "servers"]),
+  god: new Set(["general", "models", "teach", "live", "people", "servers"]),
+}

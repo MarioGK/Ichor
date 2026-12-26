@@ -25,8 +25,8 @@ type QuestionViewProps = {
   note: Message
   connected: boolean
   person?: string
-  projects: readonly Project[]
-  quests: readonly Quest[]
+  projects: Project[]
+  quests: Quest[]
   pending?: OutboxItem
   since?: string
   reply: typeof replyToGod

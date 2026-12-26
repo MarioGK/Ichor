@@ -8,7 +8,7 @@ import type { QuestGlance } from "../../src/web/game/types.ts"
 
 const quest: Quest = {
   id: "quest", project: "workspace", n: 42, title: "Improve search",
-  goal: "Make results easier to find", state: "working", at: 1000,
+  goal: "Make results easier to find", state: "working", round: 1, at: 1000,
 }
 const task: Task = {
   id: "task", n: 1, quest: quest.id, state: "done", title: "Find results",

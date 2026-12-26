@@ -6,7 +6,7 @@
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota, Settings.
- * - The owner has Inbox in the fifth phone slot. Teach stays in the menu.
+ * - The owner has Inbox in the fifth phone slot. Model rules are in Settings.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
@@ -24,7 +24,7 @@ import { projectSummary, useRailOrder } from "../order.ts"
 import { scheduleStatus } from "../schedule-status.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
-import { Button, SigilFrame, Tag } from "./kit.tsx"
+import { SigilFrame, Tag } from "./kit.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { ArtIcon, godSigilNumber } from "./world.tsx"
 import "./menu.css"
@@ -401,15 +401,10 @@ function MenuView({
           </button>
         )}
 
-        {owner && (
-          <Button className="mn-teach" feelKind="switch" icon={<ArtIcon name="tune" size={17} tone={tone} />}
-            aria-current={route.at === "settings" && route.id === "teach" ? "page" : undefined}
-            onClick={() => nav("settings/teach")}>Teach models</Button>
-        )}
         <button
           type="button"
           className="mn-foot-btn"
-          aria-current={route.at === "settings" && route.id !== "teach" ? "page" : undefined}
+          aria-current={route.at === "settings" ? "page" : undefined}
           onClick={() => {
             feel("switch")
             nav("settings")

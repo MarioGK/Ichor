@@ -143,3 +143,27 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-machines b { overflow-wrap: anywhere } .st-machines li > :is(p, small) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere }
 .st-key { margin: 0 } .st-keyform { display: grid; gap: var(--space-2) } .st-keyform input { width: 100%; min-height: 44px; font-size: var(--size-4) }
 .st-sample { padding: var(--space-2) var(--space-3); border-left: 2px solid var(--seam-2) }
+
+.st-more { margin: 0 var(--space-2) var(--space-2); border-top: 1px solid var(--seam) }
+.st-more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-2);
+  font-size: var(--size-3);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.st-more > summary::-webkit-details-marker { display: none }
+.st-more[open] > summary > .icon { transform: rotate(180deg) }
+.st-more > ul { padding-inline: 0 }
+.st-side .st-tab small { color: var(--text-2) }
+.st-side-scroll { scrollbar-gutter: stable }
+@media (max-width: 999px) {
+  .st-more { margin-inline: 0; margin-top: var(--space-2) }
+  .st-side { padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom)) }
+  .st-search input { font-size: var(--size-4) }
+}

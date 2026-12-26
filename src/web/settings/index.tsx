@@ -10,7 +10,7 @@ import { find } from "./find.ts"
 import { Space } from "./row.tsx"
 import { useKept } from "./save.ts"
 import { addressOf, roleOf, seesTab, type Place, type Seen, type Tab } from "./tab.ts"
-import { tabs } from "./tabs.ts"
+import { primarySettings, tabs } from "./tabs.ts"
 import { injectStyleOnce } from "../style-once.ts"
 import settingsCss from "./settings.css" with { type: "text" }
 
@@ -25,24 +25,37 @@ type Whose = { place: Place; p?: Project }
 const spaceOf = (w: Whose) => w.p?.id
 const Picture = ({ w, size }: { w: Whose; size: number }) => w.p ? <Tile kind="workspace" id={w.p.id} size={size} /> : <span className="st-all"><ArtIcon name="gear" size={Math.round(size * .62)} /></span>
 const nameOf = (w: Whose) => w.p?.name ?? "You and all Gods"
-const saysWhose = (w: Whose) => w.p ? "Only this God" : "Your devices, servers and money"
+const saysWhose = (w: Whose) => w.p ? "Only this God" : "Account, model rules and servers"
 
 function TabLink({ t, w, seen, open }: { t: Tab; w: Whose; seen: Seen; open: boolean }) {
-  const now = t.now?.({ ...seen, ...w })
+  const summary = t.now?.({ ...seen, ...w }) || t.what
   return <li><a className="st-tab" href={`#${addressOf(w.place, spaceOf(w), t.id)}`} aria-current={open ? "page" : undefined}>
-    <ArtIcon name={t.icon} size={18} /><span><b>{t.name}</b>{now && <small>{now}</small>}</span>
+    <ArtIcon name={t.icon} size={18} /><span><b>{t.name}</b><small>{summary}</small></span>
   </a></li>
 }
 
 /** One owner of settings with its tabs, or only its name when another one is open. */
 function Group({ w, seen, tab, open, wide }: { w: Whose; seen: Seen; tab?: string; open: boolean; wide: boolean }) {
   const s = { ...seen, ...w }, own = tabs.filter(t => t.place === w.place && seesTab(t, s))
+  const primary = own.filter(t => primarySettings[w.place].has(t.id))
+  const more = own.filter(t => !primarySettings[w.place].has(t.id))
+  const advanced = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (open && more.some(t => t.id === tab) && advanced.current) advanced.current.open = true
+  }, [open, tab])
+  const links = (items: Tab[]) => <ul>{items.map(t => <TabLink key={t.id} t={t} w={w} seen={seen} open={t.id === tab} />)}</ul>
   if (!own.length) return null
   return <section className="st-group" data-open={open || undefined}>
     <a className="st-whose" href={`#${addressOf(w.place, spaceOf(w), open || !wide ? undefined : own[0]!.id)}`} aria-expanded={open}>
       <Picture w={w} size={32} /><span><b>{nameOf(w)}</b><small>{saysWhose(w)}</small></span>{!open && <Icon name="down" size={16} />}
     </a>
-    {open && <ul>{own.map(t => <TabLink key={t.id} t={t} w={w} seen={seen} open={t.id === tab} />)}</ul>}
+    {open && <>
+      {links(primary)}
+      {more.length > 0 && <details className="st-more" ref={advanced}>
+        <summary>More settings <Icon name="down" size={16} /></summary>
+        {links(more)}
+      </details>}
+    </>}
   </section>
 }
 

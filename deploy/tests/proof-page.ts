@@ -2,7 +2,7 @@
  * SSR & unit checks for the quest page proof-of-work UI:
  * - ProofList comes before What was built, Tasks, and What was asked in every state from working on
  * - the word "Proven" and the green mark (data-proof="proven") appear ONLY for a run/page verified by Ichor
- * - "Not proven" is visible outside of closed Details (inside visible row summary, never hidden in Details)
+ * - The Proof overview shows the count before opening details, and expansion reveals each check status
  * - a claim of the Angel without proof is NEVER green and shows "Not proven" + "The Angel says:"
  * - picture-only rows show "See the picture", NOT green, and are never duplicated in Shots
  * - output with HTML tags is escaped and shown as plain text only (never HTML or Markdown)
@@ -54,7 +54,7 @@ function countMatches(html: string, re: RegExp): number {
  * Keeps what a user sees on initial render: removes the hidden body of every closed `<details>`
  * while keeping its visible `<summary>...</summary>`.
  */
-function visibleOnPage(html: string): string {
+function visibleOnPage(html: string, expandProofChecks = false): string {
   let out = ""
   let i = 0
   while (i < html.length) {
@@ -84,7 +84,10 @@ function visibleOnPage(html: string): string {
       }
     }
     const block = html.slice(start, pos)
-    if (isOpen) {
+    const label = block.slice(0, block.indexOf("</summary>"))
+    if (!isOpen && expandProofChecks && label.includes(">Proof checks and output<")) {
+      out += visibleOnPage(block.slice(tagEnd - start + 1, -10))
+    } else if (isOpen) {
       out += block
     } else {
       const sumStart = block.indexOf("<summary")
@@ -153,9 +156,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   )
 }
 
-// 1. Delivered quests open on the result with Parts, plan & history folded (and Proof tab always open);
-//    active quests keep ProofList inside Parts and verification (after head, before Parts map & What was asked)
-//    and always open on the Proof tab.
+// 1. The Quest tab keeps its Parts disclosure. The Proof tab starts with an overview and folded checks.
 {
   for (const key of ["proof_all", "proof_partial", "proof_running", "proof_failed", "proof_picture", "proof_legacy", "proof_many", "proof_long", "working_tasks", "judging", "push_ask", "going", "delivered"] as const) {
     const q = byKey[key]!
@@ -178,7 +179,9 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 
     const proofTabHtml = renderPage(q, { target: "proof" })
     const proofTabVis = visibleOnPage(proofTabHtml)
-    need(proofTabVis.includes('data-target="proof"'), `${key}: ProofList must be visible outside closed Details on the Proof tab`)
+    need(proofTabVis.includes('aria-label="Proof overview"'), `${key}: Proof overview must be visible`)
+    need(!proofTabVis.includes('data-target="proof"'), `${key}: ProofList must start folded`)
+    need(visibleOnPage(proofTabHtml, true).includes('data-target="proof"'), `${key}: expanding Proof checks must reveal ProofList`)
   }
 
   // States before working (posted, planning, asking) do not render ProofList on either Quest or Proof tab.
@@ -194,7 +197,9 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 {
   const q = byKey.proof_all!
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
+  const overview = visibleOnPage(html)
+  need(overview.includes("3 of 3 proven") && !overview.includes("bun deploy/tests/export.ts"), "proof_all: only the count belongs on first view")
   need(vis.includes("3 of 3 proven"), "proof_all: missing count 3 of 3 proven")
   need(vis.includes('class="proof-badge" data-proof="proven">Proven<'), "proof_all: missing green Proven badge")
   need(vis.includes("bun deploy/tests/export.ts"), "proof_all: missing command in visible row")
@@ -224,11 +229,11 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 {
   const q = byKey.proof_partial!
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(vis.includes("1 of 3 proven"), "proof_partial: missing count 1 of 3 proven")
   need(vis.includes('class="proof-badge" data-proof="proven">Proven<'), "proof_partial: missing Proven for P1")
   need(vis.includes('class="proof-badge" data-proof="picture">See the picture<'), "proof_partial: missing See the picture for P2")
-  need(vis.includes('class="proof-badge" data-proof="not">Not proven<'), "proof_partial: Not proven must be visible outside closed Details")
+  need(vis.includes('class="proof-badge" data-proof="not">Not proven<'), "proof_partial: Not proven must be visible when proof checks are expanded")
   need(vis.includes("No proof was named for this."), "proof_partial: missing reason for unproven Judge claim")
   need(vis.includes("The Angel says: Clicked export on a big sample and it looked responsive."), "proof_partial: missing quiet Angel quote")
 
@@ -255,11 +260,11 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
     ],
   }
   const html = renderPage(fakeQuest, { tasks: [], target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(!html.includes('data-proof="proven"'), "Judge claim / forged ok / picture only must NEVER be green (data-proof=proven)")
   need(!html.includes(">Proven<"), "Judge claim / forged ok / picture only must NEVER show Proven badge")
   need(vis.includes("0 of 3 proven"), "fakeQuest: expected 0 of 3 proven")
-  need(vis.includes("Not proven"), "fakeQuest: Not proven must be visible outside closed Details")
+  need(vis.includes("Not proven"), "fakeQuest: Not proven must be visible when proof checks are expanded")
   need(vis.includes("The Angel says: I looked at the diff and everything is great!"), "fakeQuest: missing The Angel says:")
   need(vis.includes("See the picture"), "fakeQuest: picture row must say See the picture")
 }
@@ -268,7 +273,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 {
   const q = byKey.proof_picture!
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(!html.includes('data-proof="proven"'), "proof_picture: must never be green")
   need(!html.includes(">Proven<"), "proof_picture: must never show Proven")
   need(vis.includes("0 of 1 proven"), "proof_picture: expected 0 of 1 proven")
@@ -282,8 +287,9 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 {
   const q = byKey.proof_failed!
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(!html.includes('data-proof="proven"'), "proof_failed: failed proofs must never be green")
+  need(visibleOnPage(html).includes("2 failed"), "proof_failed: show failure count before opening details")
   need(vis.includes("0 of 2 proven"), "proof_failed: expected 0 of 2 proven")
   need(vis.includes("Not proven"), "proof_failed: Not proven must be visible")
   need(vis.includes("Exited with 1, expected 0."), "proof_failed: missing wrong-exit reason")
@@ -299,7 +305,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(taskSay(t2, q, qTasks).word === "Being proven", `taskSay must return "Being proven" when task.proofs has state runs, got "${taskSay(t2, q, qTasks).word}"`)
 
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(vis.includes("1 of 3 proven"), "proof_running: expected 1 of 3 proven")
   need(renderPage(q).includes("Being proven"), "proof_running: missing Being proven on task 2")
   need(vis.includes("Ichor is running this proof now."), "proof_running: missing plain running proof line")
@@ -310,7 +316,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 {
   const q = byKey.proof_legacy!
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(vis.includes("0 of 2 proven"), "proof_legacy: expected 0 of 2 proven")
   need(vis.includes("Not proven") && vis.includes("Its plan named no proof."), "proof_legacy: Not proven must be visible for pre-proof tasks")
   // The parts' own notes show once a part is opened.
@@ -333,7 +339,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(proven === 21 && all === 25, `proof_many: expected 21 of 25 proven, got ${proven} of ${all}`)
 
   const html = renderPage(q, { target: "proof" })
-  const vis = visibleOnPage(html)
+  const vis = visibleOnPage(html, true)
   need(vis.includes("21 of 25 proven"), "proof_many: missing count 21 of 25 proven")
   need(countMatches(html, /class="proof-item"/g) === 6, "proof_many: must render only 6 rows initially")
   need(vis.includes("Show 19 more"), "proof_many: missing Show 19 more button")

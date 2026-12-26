@@ -169,14 +169,14 @@ function TeachGod({ p }: ViewProps) {
 export const teach: Tab = {
   id: "teach",
   place: "ichor",
-  name: "Teach",
-  what: "Say which model does which work, with your own examples.",
+  name: "Teach models",
+  what: "Set which models handle different kinds of work.",
   icon: "tune",
   who: "owner",
   items: TEACH_ALL_ITEMS,
   now: ({ live }) => {
     const n = rulesFor(undefined, live.settings.find(s => s.id === "main")).length
-    return `${n} ${n === 1 ? "model" : "models"}`
+    return `${n} ${n === 1 ? "rule" : "rules"}`
   },
   View: TeachAll,
 }
@@ -184,8 +184,8 @@ export const teach: Tab = {
 export const teachHere: Tab = {
   id: "teach",
   place: "god",
-  name: "Teach",
-  what: "Which model does which work for this God.",
+  name: "Teach models",
+  what: "Set which models handle work for this God.",
   icon: "tune",
   who: "owner",
   items: TEACH_GOD_ITEMS,

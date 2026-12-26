@@ -295,11 +295,6 @@
   background: var(--ground);
 }
 
-.mn-foot .mn-teach { justify-content: flex-start; padding-inline: var(--space-2) }
-@media (max-width: 759px) {
-  .app:has(.mn-ptab[aria-label="Teach models"]) .mn-teach { display: none }
-}
-
 .mn-foot-btn {
   width: 100%;
   min-height: 44px;

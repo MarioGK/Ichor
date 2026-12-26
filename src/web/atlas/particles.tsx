@@ -35,7 +35,7 @@ export const AtlasParticles = memo(function AtlasParticles({ world, layout, inac
   }, [burst])
 
   if (inactive || strength === "none") return null
-  const layouts = new Map([["citadel", layout.citadel] as const, ...layout.cities.map(city => [city.id, city] as const)])
+  const layouts = new Map<string, Pick<WorldLayout["citadel"], "box" | "art">>([["citadel", layout.citadel] as const, ...layout.cities.map(city => [city.id, city] as const)])
   const active = places.filter(place => place.running > 0).slice(0, MAX_LANDMARKS).map(place => place.id)
   if (!active.length && !burst) return null
 

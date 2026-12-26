@@ -498,9 +498,16 @@ try {
     await ctx.waitFor(`!window.beforeChangesReload && document.querySelector('.qp-tabs [data-tab="changes"][aria-selected="true"]') && document.querySelector(".chg-file")`, "Changes tab survived reload")
     await ctx.waitFor(styledChanges, "Changes grid and file controls styled after reload")
 
-    // Open Proof tab -> shows Judge evidence and helper check
+    // Open Proof tab -> verdict first, evidence and helper checks on request.
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="proof"]').click()`)
-    await ctx.waitFor(`location.pathname.endsWith("/proof") && document.body.innerText.includes("Verified streak counts") && document.body.innerText.includes("Checked: bun test passed")`, "Proof tab loaded")
+    await ctx.waitFor(`location.pathname.endsWith("/proof") && !!document.querySelector(".qp-proof-overview")`, "Proof tab loaded")
+    need(await ctx.evalPage(`!document.body.innerText.includes("Verified streak counts") && !document.body.innerText.includes("Checked: bun test passed")`), "Technical evidence must start folded")
+    const openProofFold = (label: string) => ctx.evalPage(`[...document.querySelectorAll(".qp-proof-tab > details > summary")].find(el => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+    await openProofFold("Angel review and evidence")
+    await openProofFold("Task commands and checks")
+    await ctx.waitFor(`document.body.innerText.includes("Checked: bun test passed")`, "Helper check after opening commands")
+    await ctx.evalPage(`document.querySelector('.qp-proof-tab .jf-proof-section button[aria-expanded="false"]')?.click()`)
+    await ctx.waitFor(`document.body.innerText.includes("Verified streak counts")`, "Angel evidence after opening review")
     await ctx.waitFor(`!document.querySelector(".chg") && ${styledCount}`, "Line counts stay styled after leaving Changes")
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="changes"]').click()`)
     await ctx.waitFor(styledChanges, "Changes grid and file controls styled on reopening")

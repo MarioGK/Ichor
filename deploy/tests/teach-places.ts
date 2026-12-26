@@ -67,12 +67,11 @@ const seen = (role: Seen["role"], p?: Project): Seen => ({
 
 // --- 1. Tabs, placement, addresses, summaries, and search ---
 
-const voiceIdx = tabs.findIndex(t => t.place === "ichor" && t.id === "voice")
 const teachAllIdx = tabs.findIndex(t => t.place === "ichor" && t.id === "teach")
 const modelsIdx = tabs.findIndex(t => t.place === "god" && t.id === "models")
 const teachGodIdx = tabs.findIndex(t => t.place === "god" && t.id === "teach")
 
-need(voiceIdx >= 0 && teachAllIdx === voiceIdx + 1, "Teach (all Gods) must sit right after Voice.")
+need(teachAllIdx >= 0 && teach.name === "Teach models", "Teach models must be discoverable in Ichor Settings.")
 need(modelsIdx >= 0 && teachGodIdx === modelsIdx + 1, "Teach (one God) must sit right after Models.")
 need(teach.who === "owner" && teachHere.who === "owner", "Both Teach tabs must be owner-only.")
 
@@ -87,7 +86,7 @@ need(rGod.matched && rGod.at === "w" && rGod.id === "harbor" && rGod.view === "s
 
 const defaultRules = rulesFor(undefined, undefined)
 need(defaultRules.length > 0, "rulesFor() must return default model rules.")
-const expectedNow = `${defaultRules.length} ${defaultRules.length === 1 ? "model" : "models"}`
+const expectedNow = `${defaultRules.length} ${defaultRules.length === 1 ? "rule" : "rules"}`
 need(teach.now?.(seen("owner")) === expectedNow, `Unexpected Teach summary: ${teach.now?.(seen("owner"))}`)
 need(teachHere.now?.(seen("owner", baseProject)) === "As for all Gods", `Expected "As for all Gods", got ${teachHere.now?.(seen("owner", baseProject))}`)
 const ownProject: Project = { ...baseProject, teach: defaultRules.slice(0, 1) }
@@ -324,7 +323,12 @@ try {
     const shownWords = await page.eval<string>(`document.querySelector('[data-setting="words"] textarea').value`)
     need(shownWords === OLD_ROUTING, `Old p.routing changed on Teach tab: ${JSON.stringify(shownWords)}`)
 
-    await page.eval(`location.hash = "settings/teach"`)
+    await page.eval(`location.hash = "menu"`)
+    await page.waitFor(`!!document.querySelector(".mn-foot-btn")`, { label: "Main menu" })
+    need(await page.eval(`![...document.querySelectorAll(".mn-foot button")].some(b => b.textContent.includes("Teach models"))`), "Teach models belongs in Settings.")
+    await page.eval(`[...document.querySelectorAll(".mn-foot-btn")].find(b => b.textContent.trim() === "Settings").click()`)
+    await page.waitFor(`!!document.querySelector('.st-tab[href="#settings/teach"]')`, { label: "Teach models in Settings" })
+    await page.eval(`document.querySelector('.st-tab[href="#settings/teach"]').click()`)
     await page.waitFor(`!!document.querySelector('.st-main[data-tab="teach"] [data-setting="cards"]') && !!document.querySelector('.st-main[data-tab="teach"] [data-setting="try"]')`, { label: "Ichor Teach tab" })
     passed++
 
