@@ -53,7 +53,7 @@ function replyTarget(p: Project, m: Message, confirm: boolean) {
     return !confirm && id ? get("quest", id) : undefined
   }
   const ask = get("message", m.re.message)
-  if (!ask || ask.project !== p.id || ask.from !== "god" || !ask.asks || ask.other || ask.to || ask.about
+  if (!ask || ask.project !== p.id || ask.from !== "god" || !ask.asks || ask.notice || ask.other || ask.to || ask.about
     || ask.at < freshAt(p) || ask.at > m.at) return
   if (ask.question && ask.quest) {
     const q = get("quest", ask.quest)

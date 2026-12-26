@@ -386,6 +386,8 @@ export type Message = {
   missed?: number
   state?: "failed"
   quest?: string
+  /** Private automatic update. Its link is not a quest acknowledgement. */
+  notice?: { kind: "message" | "progress" | "warning" | "request"; quest?: string }
   /** The open or answered agent question this message presents. */
   question?: string
   /** How many Gods passed it on, so that they never talk in circles. */
@@ -394,6 +396,7 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** Proactive God notice metadata. Always rendered as an expanded God text row. */
   /** The `started` timestamp of the God turn that produced this reply. */
   turn?: number
   /** Whom it asks, when that is a member. Without it a question is for the owner. */
