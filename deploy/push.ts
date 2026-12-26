@@ -3,7 +3,7 @@
  *  quick answer route and zero secret leaks. */
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { Database } from "bun:sqlite"
+import { fakeTs } from "./fake-ts.ts"
 import { waitForEvent } from "./pace.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { pushUnit, startupWork } from "./startup-work.ts"
@@ -95,7 +95,12 @@ try {
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
 
   const pkg = JSON.parse(readFileSync(`${import.meta.dir}/../package.json`, "utf8")) as { dependencies: Record<string, string> }
-  need(Object.keys(pkg.dependencies).sort().join(",") === "@pierre/diffs,@terrascale/sdk,pdfjs-dist,react,react-dom", "package.json has an unexpected dependency.")
+  const expectedDeps = [
+    "@pierre/diffs", "@terrascale/sdk", "bun-plugin-tailwind", "fast-xml-parser",
+    "fflate", "file-type", "image-size", "libheif-js", "marked", "pdfjs-dist",
+    "react", "react-dom", "tailwindcss", "valibot", "wouter", "zustand",
+  ].sort().join(",")
+  need(Object.keys(pkg.dependencies).sort().join(",") === expectedDeps, "package.json has an unexpected dependency.")
   need(pkg.dependencies["pdfjs-dist"] === "6.4.299", "pdfjs-dist must be pinned to 6.4.299.")
 
   const prompts = await import("../src/prompts.ts")
@@ -104,12 +109,19 @@ try {
 
   const webpush = await import("../src/webpush.ts")
   const auth = await import("../src/auth.ts")
+  const { privateTable } = await import("../src/private-store.ts")
   const store = await import("../src/store.ts")
   const god = await import("../src/god.ts")
   const push = await import("../src/push.ts")
   const status = await import("../src/status.ts")
   const notifyMod = await import("../src/web/notify.tsx")
   const madeUp = await import("./made-up.ts")
+
+  const sessionsTable = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
+  const devicesTable = privateTable<{ id: string; user: string; session: string; endpoint: string; p256dh: string; auth: string; tz: string; prefs: string; at: number; v: number }>("push_devices")
+  const queueTable = privateTable<{ device: string; tag: string; payload: string; kind: string; due: number; tries: number }>("push_queue")
+  const toldTable = privateTable<{ device: string; key: string; told: number; reminded: number; tag: string }>("push_told")
+  const queueKey = (device: string, tag: string) => `${device}\0${tag}`
 
   // Verify src/push.ts has no isAsk, no trailing "?" rule, and no own list of quest states (asking/push?/stuck).
   const pushSrc = readFileSync(`${import.meta.dir}/../src/push.ts`, "utf8")
@@ -250,10 +262,10 @@ try {
   store.save("quest", { id: "q-old", n: 1, project: oldProject.id, title: "Old quest", goal: "old", state: "asking", round: 1, at: clock - 1_000 })
   store.save("message", { id: "m-old", project: oldProject.id, from: "god", text: "Old question?", asks: true, at: clock - 1_000 })
 
-  // Sessions in auth.db
+  // Sessions in private_kv
   const mkSession = (user: string, email: string, via: string) => {
     const hash = auth.sha(`tok-${user}-${Math.random()}`)
-    auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, user, email, via, Date.now() + 86_400_000])
+    sessionsTable.set(hash, { hash, user, email, via, until: Date.now() + 86_400_000 })
     return auth.live(hash)!
   }
   const key = readFileSync(`${unitHome}/key`, "utf8").trim()
@@ -523,14 +535,14 @@ try {
   const pauses: number[] = []
   for (let i = 0; i < 6; i++) {
     await push.flushOnce(t, mockSend)
-    const row = auth.db.query<{ due: number; tries: number }, [string, string]>("SELECT due, tries FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "needs")
+    const row = queueTable.get(queueKey(auth.sha(epOwner1), "needs"))
     need(row && row.tries === i + 1, `Expected tries=${i + 1}, got ${JSON.stringify(row)}`)
     pauses.push(row!.due - t)
     t = row!.due
   }
   need(pauses[0] === 30_000 && pauses[1] === 60_000 && pauses[5] === 960_000, `Retry pauses did not double as expected: ${pauses}`)
   await push.flushOnce(t, mockSend) // 7th attempt (tries === 6) -> dropped
-  need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "needs"), "Notification was not dropped after 6 retries.")
+  need(!queueTable.get(queueKey(auth.sha(epOwner1), "needs")), "Notification was not dropped after 6 retries.")
   sent.length = 0
 
   // 400 drops immediately
@@ -539,7 +551,7 @@ try {
   store.save("message", { id: "m-400", project: oldProject.id, from: "god", text: "Bad req?", asks: true, at: clock })
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
-  need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ? AND tag = ?").get(auth.sha(epOwner1), "needs"), "400 did not drop message.")
+  need(!queueTable.get(queueKey(auth.sha(epOwner1), "needs")), "400 did not drop message.")
   // Next tick does not retry dropped 400 need
   sent.length = 0
   await push.flushOnce(clock + push.WAIT_MS + 60_000, mockSend)
@@ -551,8 +563,8 @@ try {
   store.save("message", { id: "m-410", project: oldProject.id, from: "god", text: "Gone?", asks: true, at: clock })
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
-  need(!auth.db.query("SELECT 1 FROM push_devices WHERE id = ?").get(auth.sha(epOwner2)), "410 did not remove device.")
-  need(!auth.db.query("SELECT 1 FROM push_told WHERE device = ?").get(auth.sha(epOwner2)), "410 did not remove push_told rows.")
+  need(!devicesTable.get(auth.sha(epOwner2)), "410 did not remove device.")
+  need(!toldTable.all().some(r => r.device === auth.sha(epOwner2)), "410 did not remove push_told rows.")
   nextStatus = 201
   sent.length = 0
 
@@ -569,9 +581,9 @@ try {
     clock += 10
     await push.subscribe(meAnnLee, { endpoint: `https://fcm.googleapis.com/fcm/send/dev-${i}`, p256dh: browser.p256dh, auth: browser.authB64 }, clock)
   }
-  const count = auth.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM push_devices WHERE user = ?").get("u-annlee")!.n
+  const count = devicesTable.all().filter(d => d.user === "u-annlee").length
   need(count === 20, `Expected max 20 devices, got ${count}`)
-  need(!auth.db.query("SELECT 1 FROM push_devices WHERE id = ?").get(auth.sha(epAnnLee)), "Oldest device was not evicted.")
+  need(!devicesTable.get(auth.sha(epAnnLee)), "Oldest device was not evicted.")
 
   // 10. Made-up quests check: openNeeds() drives every quest notification; delivered quests use live format.
   store.save("project", madeUp.project)
@@ -610,22 +622,36 @@ try {
 
   let asked = new URLSearchParams()
   work.fakes.add(fakePush)
-  const fakeTs: ReturnType<typeof Bun.serve> = Bun.serve({
+  const ts = fakeTs()
+  work.fakes.add({ stop: async () => ts.close() })
+  const fakeTsServer: ReturnType<typeof Bun.serve> = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(r) {
       const path = new URL(r.url).pathname
       if (path === "/oauth/userinfo") return Response.json({ sub: "owner-ts", email: "owner@example.com", email_verified: true, name: "Owner" })
-      const form = new URLSearchParams(await r.text())
-      if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
-      const claims = { iss: `http://127.0.0.1:${fakeTs.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "owner-ts", nonce: asked.get("nonce") }
-      return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
+      if (path === "/oauth/token") {
+        const form = new URLSearchParams(await r.text())
+        if (createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
+        const claims = { iss: `http://127.0.0.1:${fakeTsServer.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "owner-ts", nonce: asked.get("nonce") }
+        return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
+      }
+      const target = new URL(r.url)
+      const upstream = `${ts.url}${target.pathname}${target.search}`
+      const headers = new Headers(r.headers)
+      headers.delete("host")
+      return fetch(upstream, {
+        method: r.method,
+        headers,
+        body: r.method === "GET" || r.method === "HEAD" ? undefined : await r.arrayBuffer(),
+        signal: r.signal,
+      })
     },
   })
 
   const port = freePort()
   const url = `http://127.0.0.1:${port}`
-  work.fakes.add(fakeTs)
-  const spawnApp = () => work.start(port, `http://127.0.0.1:${fakeTs.port}`, `http://127.0.0.1:${fakePush.port}`)
+  work.fakes.add(fakeTsServer)
+  const spawnApp = () => work.start(port, `http://127.0.0.1:${fakeTsServer.port}`, `http://127.0.0.1:${fakePush.port}`, "src/main.ts", 120_000, { TS_KEY: ts.apiKey, TS_DATABASE: ts.database })
   const waitFor = <T>(what: string, probe: (signal: AbortSignal) => T | undefined | Promise<T | undefined>) =>
     waitForEvent<T>(what, work.exited, probe)
   const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
@@ -676,36 +702,32 @@ try {
   ws.onmessage = e => { if (!helloText) helloText = String(e.data) }
   await waitFor("WS hello did not arrive.", () => helloText || undefined)
   const apiState = await (await fetch(`${url}/api/state`, { headers: { authorization: `Bearer ${subKey}` } })).text()
-  const authDbRead = new Database(`${subHome}/auth.db`, { readonly: true })
-  const privKey = authDbRead.query<{ private: string }, []>("SELECT private FROM push_keys WHERE id = 'vapid'").get()!.private
+  const keyRow = await waitFor("VAPID key was not flushed to private_kv.", () => ts.privateRows<{ private: string }>("push_keys")[0])
+  const privKey = keyRow.private
   const privD = (JSON.parse(privKey) as { d: string }).d
-  authDbRead.close()
   for (const leak of [realEp, browser.p256dh, browser.authB64, privD]) {
     need(!helloText.includes(leak), "Push secret or endpoint leaked in WS hello.")
     need(!apiState.includes(leak), "Push secret or endpoint leaked in /api/state.")
   }
   ws.close()
 
-  // Restart test: stop app, seed a stuck quest whose push_seen is already >2m old (simulating crash before delivery)
+  // Restart test: wait for device flush, stop app, seed a stuck quest whose push_seen is already >2m old (simulating crash before delivery)
   // AND an already-told quest -> restart app -> due need delivers with actions, already-told quest is NOT re-announced!
+  const devId = createHash("sha256").update(realEp).digest("hex")
+  await waitFor("Subscribed device was not flushed to private_kv.", () => ts.privateRows<{ id: string }>("push_devices").find(d => d.id === devId))
   await work.stop()
 
   const nowMs = Date.now()
   const q1At = nowMs - 180_000
   const qOldAt = nowMs - 300_000
-  const ichorDb = new Database(`${subHome}/ichor.db`)
-  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('project', 'p1', ?)", [JSON.stringify({ id: "p1", name: "Forge", url: "https://example.invalid/f.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" } })])
-  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', 'q1', ?)", [JSON.stringify({ id: "q1", n: 12, project: "p1", title: "Restart quest", goal: "g", state: "stuck", round: 1, at: q1At, events: [{ at: q1At, what: "stuck" }] })])
-  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', 'q-old2', ?)", [JSON.stringify({ id: "q-old2", n: 11, project: "p1", title: "Already told", goal: "g", state: "asking", round: 1, at: qOldAt })])
-  ichorDb.close()
-  const authDb = new Database(`${subHome}/auth.db`)
-  const devId = createHash("sha256").update(realEp).digest("hex")
+  ts.seed("project", { id: "p1", name: "Forge", url: "https://example.invalid/f.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" } })
+  ts.seed("quest", { id: "q1", n: 12, project: "p1", title: "Restart quest", goal: "g", state: "stuck", round: 1, at: q1At, events: [{ at: q1At, what: "stuck" }] })
+  ts.seed("quest", { id: "q-old2", n: 11, project: "p1", title: "Already told", goal: "g", state: "asking", round: 1, at: qOldAt })
   const q1Key = `q1:stuck::${q1At}`
   const qOldKey = `q-old2:plan::${qOldAt}`
-  authDb.run("INSERT OR REPLACE INTO push_seen VALUES (?, ?)", [q1Key, nowMs - 125_000])
-  authDb.run("INSERT OR REPLACE INTO push_seen VALUES (?, ?)", [qOldKey, nowMs - 200_000])
-  authDb.run("INSERT OR REPLACE INTO push_told VALUES (?, ?, ?, ?, '')", [devId, qOldKey, nowMs - 60_000, nowMs - 60_000])
-  authDb.close()
+  ts.seedPrivate("push_seen", q1Key, { key: q1Key, at: nowMs - 125_000 })
+  ts.seedPrivate("push_seen", qOldKey, { key: qOldKey, at: nowMs - 200_000 })
+  ts.seedPrivate("push_told", `${devId}\0${qOldKey}`, { device: devId, key: qOldKey, told: nowMs - 60_000, reminded: nowMs - 60_000, tag: "" })
 
   await spawnApp()
 
@@ -762,19 +784,23 @@ try {
   const jmtMsg = JSON.parse(await decryptAes128Gcm(jmtHit.body, browser))
   need(jmtMsg.test === true, "Bad jmt17.google.com test payload.")
   need((await postPush(otherOwnerCookie, "subscribe", { endpoint: "https://jmt17.google.com.evil.com/fcm/send/abc", keys: { p256dh: browser.p256dh, auth: browser.authB64 } })).status === 400, "jmt17 lookalike was not refused.")
-  const authDb2 = new Database(`${subHome}/auth.db`)
-  authDb2.run("INSERT OR REPLACE INTO push_queue VALUES (?, 'live-q1', ?, 'live', ?, 0)", [devId, JSON.stringify({ ref: "live", id: "q1" }), Date.now() + 500])
-  authDb2.run("INSERT OR REPLACE INTO push_closes VALUES (?, '2026-06-01', 1)", [devId])
-  authDb2.close()
+  await waitFor("Re-subscribed devices were not flushed to private_kv.", () => {
+    const devs = ts.privateRows<{ id: string }>("push_devices")
+    return devs.some(d => d.id === devId) && devs.some(d => d.id === jmtDevId) ? devs : undefined
+  })
+  ts.seedPrivate("push_queue", `${devId}\0live-q1`, { device: devId, tag: "live-q1", payload: JSON.stringify({ ref: "live", id: "q1" }), kind: "live", due: Date.now() + 500, tries: 0 })
+  ts.seedPrivate("push_closes", `${devId}\x002026-06-01`, { device: devId, day: "2026-06-01", n: 1 })
+  await Bun.sleep(100)
   const out = await fetch(`${url}/auth/logout`, { method: "POST", headers: { cookie: ownerCookie, origin: url }, redirect: "manual" })
   need(out.status === 303, "Logout failed.")
-  const authDbAfterLogout = new Database(`${subHome}/auth.db`, { readonly: true })
-  need(!authDbAfterLogout.query("SELECT 1 FROM push_devices WHERE id = ?").get(devId), "push_devices row remained after /auth/logout.")
-  need(!authDbAfterLogout.query("SELECT 1 FROM push_queue WHERE device = ?").get(devId), "push_queue row remained after /auth/logout.")
-  need(!authDbAfterLogout.query("SELECT 1 FROM push_told WHERE device = ?").get(devId), "push_told row remained after /auth/logout.")
-  need(!authDbAfterLogout.query("SELECT 1 FROM push_closes WHERE device = ?").get(devId), "push_closes row remained after /auth/logout.")
-  need(!!authDbAfterLogout.query("SELECT 1 FROM push_devices WHERE id = ?").get(jmtDevId), "Other session's push_devices row was wrongly removed on /auth/logout.")
-  authDbAfterLogout.close()
+  await waitFor("Logout did not remove push rows from private_kv.", () => {
+    const devGone = !ts.privateRows<{ id: string }>("push_devices").some(d => d.id === devId)
+    const queueGone = !ts.privateRows<{ device: string }>("push_queue").some(q => q.device === devId)
+    const toldGone = !ts.privateRows<{ device: string }>("push_told").some(t => t.device === devId)
+    const closesGone = !ts.privateRows<{ device: string }>("push_closes").some(c => c.device === devId)
+    return devGone && queueGone && toldGone && closesGone ? true : undefined
+  })
+  need(ts.privateRows<{ id: string }>("push_devices").some(d => d.id === jmtDevId), "Other session's push_devices row was wrongly removed on /auth/logout.")
   await Bun.sleep(1_500)
   need(received.length === 0, "Notification was sent after sign-out.")
   const ownerCookieAfterSignIn = cookieOf(await fetch(`${url}/open/${subKey}`, { redirect: "manual" }), "ichor")

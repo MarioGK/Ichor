@@ -1,0 +1,521 @@
+/**
+ * Pure glance, ETA, chain-grouping, done-splitting, and telemetry logic for the Quest Board.
+ */
+import { pickFirst } from "../../../first.ts"
+import type { ModelNames } from "../../../model-words.ts"
+import {
+  eta,
+  say,
+  steps,
+  type QuestStep,
+  type Status,
+  type StatusGroup,
+  type Usual,
+} from "../../../status.ts"
+import type {
+  Leader,
+  Message,
+  Project,
+  Quest,
+  Routine,
+  Server,
+  Task,
+} from "../../../types.ts"
+import { counts, needsLabel, type AgentEntry } from "../../counts.ts"
+import { over } from "../../ui.tsx"
+import { questGlance, type EtaModel, passedFirstTry } from "../glance.ts"
+import {
+  formatEta,
+  formatMs,
+  type ProgressParts,
+  type QuestGlance,
+  type Tone,
+} from "../kit.tsx"
+import { angelWords } from "./art.tsx"
+
+export type StateFilter = "all" | StatusGroup
+
+export const formatAboutEta = formatEta
+
+function isSameDay(a: number, b: number): boolean {
+  const da = new Date(a)
+  const db = new Date(b)
+  return (
+    da.getFullYear() === db.getFullYear()
+    && da.getMonth() === db.getMonth()
+    && da.getDate() === db.getDate()
+  )
+}
+
+function median(values: number[]): number | undefined {
+  if (!values.length) return undefined
+  const s = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(s.length / 2)
+  return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
+}
+
+function projectServersFor(project: Project | undefined, servers: readonly Server[]): Server[] {
+  const enabled = servers.filter(s => s.on)
+  if (!project || project.rule === "any") return enabled
+  const set = new Set(project.servers ?? [])
+  if (project.rule === "only") return enabled.filter(s => set.has(s.id))
+  return enabled.filter(s => !set.has(s.id))
+}
+
+export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonly QuestStep[]): { value: number; parts: ProgressParts } {
+  if (q.state === "delivered") {
+    return { value: 1, parts: { done: 5, active: 0, repair: 0, total: 5 } }
+  }
+  const doneSteps = qSteps.filter(s => s.state === "done").length
+  const activeSteps = qSteps.filter(s => s.state === "now").length
+  const stuckSteps = qSteps.filter(s => s.state === "stuck").length
+  if (q.state === "working" && qTasks.length > 0) {
+    const doneT = qTasks.filter(t => t.state === "done").length
+    const repairT = qTasks.filter(t => t.role === "repair" && t.state !== "done").length
+    const activeT = qTasks.filter(t => t.state === "running" && t.role !== "repair").length
+    const frac = (1 + (doneT / qTasks.length) * 2) / 5
+    return {
+      value: Math.max(0.15, Math.min(0.85, frac)),
+      parts: { done: doneT, active: activeT, repair: repairT, total: qTasks.length },
+    }
+  }
+  const val = doneSteps / Math.max(1, qSteps.length)
+  return {
+    value: val,
+    parts: { done: doneSteps, active: activeSteps, repair: stuckSteps, total: qSteps.length },
+  }
+}
+
+export function toneFor(q: Quest, status: Status, owner: boolean): Tone {
+  if (owner && status.needs) return "you"
+  if (q.state === "stuck") return !owner ? "bad" : status.group === "run" ? "run" : status.group === "wait" ? "wait" : "bad"
+  if (q.state === "delivered") return "run" // Live is lit red, not green
+  if (q.state === "stopped") return "calm"
+  if (status.group === "run") return "run"
+  if (status.group === "wait") return "wait"
+  return status.group === "you" ? "you" : "calm"
+}
+
+export function questToGlance(
+  q: Quest,
+  qTasks: readonly Task[],
+  opts: {
+    hero?: Leader
+    project?: Project
+    allQuests?: readonly Quest[]
+    leaders?: readonly Leader[]
+    servers?: readonly Server[]
+    model?: EtaModel
+    modelNames?: ModelNames
+    usualMap?: Usual
+    titleOf?: (n: number) => string | undefined
+    owner: boolean
+    locked?: boolean
+    now: number
+  },
+): { glance: QuestGlance; status: Status; qSteps: QuestStep[]; parts: ProgressParts } {
+  const rawStatus = say(q, [...qTasks], {
+    modelNames: opts.modelNames,
+    guest: !opts.owner,
+    ask: opts.project ? opts.project.push === "ask" : undefined,
+    live: !!opts.project?.live,
+    archived: !!opts.locked,
+    title: opts.titleOf,
+    now: opts.now,
+  })
+  const status: Status = {
+    ...rawStatus,
+    now: angelWords(rawStatus.now),
+    next: angelWords(rawStatus.next),
+    you: angelWords(rawStatus.you),
+  }
+  const qSteps = steps(q, [...qTasks], opts.now).map(s =>
+    s.step === "judge" ? { ...s, label: "Angel" } : s,
+  )
+  const { parts } = questProgress(q, qTasks, qSteps)
+  const rawGlance = questGlance(q, {
+    modelNames: opts.modelNames,
+    tasks: qTasks,
+    project: opts.project,
+    quests: opts.allQuests,
+    leaders: opts.leaders ?? (opts.hero ? [opts.hero] : undefined),
+    servers: opts.servers,
+    etaModel: opts.model,
+    now: opts.now,
+    guest: !opts.owner,
+  })
+  const tone = toneFor(q, status, opts.owner)
+  const etaVal = opts.owner && status.group === "run" ? rawGlance.eta : undefined
+  const glance: QuestGlance = {
+    ...rawGlance,
+    gets: angelWords(rawGlance.gets),
+    state: angelWords(rawGlance.state),
+    now: rawGlance.now.map(w => ({ ...w, who: angelWords(w.who), does: angelWords(w.does) })),
+    tone,
+    eta: etaVal,
+  }
+  return { glance, status, qSteps, parts }
+}
+
+export type WaitChainGroup =
+  | {
+      kind: "chain"
+      key: string
+      blockerN: number
+      blockerQuest?: Quest
+      extraBlockers: number[]
+      quests: Quest[]
+    }
+  | {
+      kind: "single"
+      key: string
+      quest: Quest
+    }
+
+export function resolveActiveFirst(allQuests?: readonly Quest[], archived?: ReadonlySet<string>): Quest | undefined {
+  return allQuests?.length ? pickFirst(allQuests, archived ? { archived } : undefined) : undefined
+}
+
+export function isFirstActive(q: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): boolean {
+  if (!owner || !q.first || over(q)) return false
+  if (allQuests?.length && allQuests.some(x => x.id === q.id)) return activeFirst?.id === q.id
+  return true
+}
+
+export function isMovedUpActive(q: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): boolean {
+  if (!owner || q.firstFor === undefined || q.first || over(q)) return false
+  if (activeFirst && allQuests?.some(x => x.id === q.id)) {
+    return activeFirst.project === q.project && activeFirst.n === q.firstFor
+  }
+  return true
+}
+
+export function waitingPriority(q: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): number {
+  if (isFirstActive(q, owner, activeFirst, allQuests)) return 0
+  if (isMovedUpActive(q, owner, activeFirst, allQuests)) return 1
+  return 2
+}
+
+export function compareWaiting(a: Quest, b: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): number {
+  const pa = waitingPriority(a, owner, activeFirst, allQuests)
+  const pb = waitingPriority(b, owner, activeFirst, allQuests)
+  if (pa !== pb) return pa - pb
+  if (pa === 1) return (a.n ?? 0) - (b.n ?? 0)
+  return (b.n ?? 0) - (a.n ?? 0)
+}
+
+export function buildChainGroups(
+  waitingQuests: readonly Quest[],
+  allQuests: readonly Quest[],
+  opts?: { owner?: boolean; archived?: ReadonlySet<string> },
+): WaitChainGroup[] {
+  const owner = opts?.owner ?? true
+  const activeFirst = owner ? resolveActiveFirst(allQuests, opts?.archived) : undefined
+  const byN = new Map<number, Quest>()
+  for (const q of allQuests) {
+    if (q.n !== undefined) byN.set(q.n, q)
+  }
+
+  const chains = new Map<number, { quests: Quest[]; extras: Set<number> }>()
+  const singles: Quest[] = []
+
+  for (const q of waitingQuests) {
+    const behind = !q.anyway && q.behind?.length ? [...new Set(q.behind)].filter(Number.isFinite) : []
+    if (!behind.length) {
+      singles.push(q)
+      continue
+    }
+    const openBlockers = behind.filter(n => {
+      const bq = byN.get(n)
+      return !bq || !over(bq)
+    })
+    const effective = (openBlockers.length ? openBlockers : behind).sort((a, b) => a - b)
+    const primary = effective[0]!
+    let bucket = chains.get(primary)
+    if (!bucket) chains.set(primary, bucket = { quests: [], extras: new Set() })
+    bucket.quests.push(q)
+    for (const other of effective.slice(1)) bucket.extras.add(other)
+  }
+
+  type RankedGroup = { group: WaitChainGroup; rank: number; movedN: number; size: number; keyN: number }
+  const ranked: RankedGroup[] = []
+
+  for (const [blockerN, bucket] of chains.entries()) {
+    if (bucket.quests.length >= 2) {
+      const ordered = [...bucket.quests].sort((a, b) => compareWaiting(a, b, owner, activeFirst, allQuests))
+      const hasFirst = ordered.some(q => isFirstActive(q, owner, activeFirst, allQuests))
+      const movedNums = ordered
+        .filter(q => isMovedUpActive(q, owner, activeFirst, allQuests))
+        .map(q => q.n ?? Number.MAX_SAFE_INTEGER)
+      const rank = hasFirst ? 0 : movedNums.length > 0 ? 1 : 2
+      ranked.push({
+        group: {
+          kind: "chain",
+          key: `chain:${blockerN}`,
+          blockerN,
+          blockerQuest: byN.get(blockerN),
+          extraBlockers: [...bucket.extras].sort((a, b) => a - b),
+          quests: ordered,
+        },
+        rank,
+        movedN: movedNums.length ? Math.min(...movedNums) : Number.MAX_SAFE_INTEGER,
+        size: ordered.length,
+        keyN: blockerN,
+      })
+    } else {
+      singles.push(bucket.quests[0]!)
+    }
+  }
+
+  for (const q of singles) {
+    const prio = waitingPriority(q, owner, activeFirst, allQuests)
+    const rank = prio === 0 ? 0 : prio === 1 ? 1 : 3
+    ranked.push({
+      group: { kind: "single", key: `wait:${q.id}`, quest: q },
+      rank,
+      movedN: q.n ?? Number.MAX_SAFE_INTEGER,
+      size: 1,
+      keyN: q.n ?? 0,
+    })
+  }
+
+  ranked.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank
+    if (a.rank === 1) return a.movedN - b.movedN
+    if (a.rank === 2) return b.size - a.size || a.keyN - b.keyN
+    return b.keyN - a.keyN
+  })
+
+  return ranked.map(r => r.group)
+}
+
+export function splitDoneQuests(doneQuests: readonly Quest[], now: number): { todayWins: Quest[]; olderDone: Quest[] } {
+  const todayWins: Quest[] = []
+  const olderDone: Quest[] = []
+  for (const q of doneQuests) {
+    if (q.state === "delivered" && isSameDay(q.ended ?? q.at, now)) todayWins.push(q)
+    else olderDone.push(q)
+  }
+  return { todayWins, olderDone }
+}
+
+export type TelemetryItem = {
+  key: string
+  text: string
+  title: string
+  tip: string
+  tone?: Tone
+}
+
+export type BoardTelemetry = {
+  items: TelemetryItem[]
+  activeAgents: number
+  todayLiveCount: number
+  firstTryPct?: number
+  medianMs?: number
+  nextLive?: { short: string; middle: number; quest: Quest }
+  issues: {
+    stuck: number
+    failedNotes: number
+    offlineServers: number
+    modelLimits: number
+    total: number
+    summary: string
+  }
+}
+
+/** Computes plain-word developer telemetry ("5 agents on 3 servers", "usually 35 min") + calibrated next-live ETA. */
+export function computeBoardTelemetry({
+  quests,
+  tasksByQuest,
+  servers,
+  project,
+  notes,
+  usualMap,
+  agents,
+  runningQuests,
+  routines,
+  now,
+}: {
+  quests: readonly Quest[]
+  tasksByQuest: ReadonlyMap<string, Task[]>
+  servers: readonly Server[]
+  project?: Project
+  notes: readonly Message[]
+  usualMap?: Usual
+  model?: EtaModel
+  agents?: readonly AgentEntry[]
+  runningQuests?: readonly Quest[]
+  routines?: readonly Routine[]
+  now: number
+}): BoardTelemetry {
+  const fallbackCounts = agents && runningQuests
+    ? undefined
+    : counts({
+        projects: project ? [project] : [],
+        quests,
+        tasks: [...tasksByQuest.values()].flat(),
+        routines,
+        now,
+      })
+  const fallbackScope = fallbackCounts ? (project ? fallbackCounts.forProject(project.id) : fallbackCounts.all) : undefined
+  const activeAgentList = agents ?? fallbackScope!.agents
+  const runningList = runningQuests ?? fallbackScope!.runningQuests
+  const byServer = new Map<string, { count: number; models: Map<string, number> }>()
+  for (const a of activeAgentList) {
+    const srv = a.server || "local"
+    let entry = byServer.get(srv)
+    if (!entry) byServer.set(srv, entry = { count: 0, models: new Map() })
+    entry.count++
+    const m = a.model || "default"
+    entry.models.set(m, (entry.models.get(m) ?? 0) + 1)
+  }
+  const activeAgents = activeAgentList.length
+
+  const serverPairs = [...byServer.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
+  const agentsText = activeAgents === 0
+    ? "0 agents"
+    : serverPairs.length === 1
+      ? `${activeAgents} ${activeAgents === 1 ? "agent" : "agents"} on ${serverPairs[0]![0]}`
+      : `${activeAgents} agents on ${serverPairs.length} servers`
+  const agentsTip = activeAgents === 0
+    ? "No agents working on this board right now."
+    : serverPairs
+        .map(([s, d]) => `${s} (${d.count}): ${[...d.models.entries()].map(([m, c]) => `${m} ×${c}`).join(", ")}`)
+        .join(" · ")
+
+  const relevantServers = projectServersFor(project, servers)
+  const onlineServers = relevantServers.filter(s => (s.load ? s.load.online : true))
+  const offlineServers = relevantServers.filter(s => s.load && !s.load.online)
+  const loadedServers = onlineServers.filter(s => s.load && s.load.cores > 0)
+  let loadPct: number | undefined
+  if (loadedServers.length) {
+    const sumLoad = loadedServers.reduce((acc, s) => acc + (s.load!.load1 ?? 0), 0)
+    const sumCores = loadedServers.reduce((acc, s) => acc + Math.max(1, s.load!.cores), 0)
+    loadPct = Math.round((sumLoad / sumCores) * 100)
+  }
+  const loadText = !relevantServers.length
+    ? "no servers"
+    : offlineServers.length > 0
+      ? `${offlineServers.length} offline`
+      : loadPct !== undefined
+        ? `load ${loadPct}%`
+        : `${onlineServers.length} servers up`
+  const loadTip = !relevantServers.length
+    ? "No servers reported."
+    : relevantServers
+        .map(s => {
+          if (!s.load) return `${s.id}: enabled`
+          if (!s.load.online) return `${s.id}: offline${s.load.error ? ` (${s.load.error})` : ""}`
+          const pct = Math.round((s.load.load1 / Math.max(1, s.load.cores)) * 100)
+          const srvAgents = byServer.get(s.id)?.count ?? 0
+          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${srvAgents > 0 ? `, ${srvAgents} ${srvAgents === 1 ? "agent" : "agents"}` : ""})`
+        })
+        .join(" · ")
+  const loadTone: Tone = offlineServers.length > 0 || (loadPct !== undefined && loadPct >= 85) ? "bad" : "calm"
+
+  const delivered = quests.filter(q => q.state === "delivered")
+  const todayDelivered = delivered.filter(q => isSameDay(q.ended ?? q.at, now))
+  const todayText = `${todayDelivered.length} live today`
+  const todayTip = todayDelivered.length
+    ? `Went live today: ${todayDelivered.slice(0, 6).map(q => `#${q.n} ${q.title}`).join(", ")}${todayDelivered.length > 6 ? ` (+${todayDelivered.length - 6} more)` : ""}`
+    : "No quests have gone live today yet."
+
+  const firstTryCount = delivered.filter(passedFirstTry).length
+  const firstTryPct = delivered.length > 0 ? Math.round((firstTryCount / delivered.length) * 100) : undefined
+  const firstTryText = firstTryPct !== undefined ? `${firstTryPct}% first try` : "no trials yet"
+  const firstTryTip = delivered.length > 0
+    ? `${firstTryCount} of ${delivered.length} delivered quests passed the Angel on the first try.`
+    : "No delivered quests yet."
+
+  const durations = delivered
+    .map(q => (q.ended !== undefined && q.at ? Math.max(0, q.ended - q.at) : undefined))
+    .filter((d): d is number => d !== undefined && d > 0)
+  const medianMs = median(durations)
+  const medianMin = medianMs !== undefined ? Math.max(1, Math.round(medianMs / 60_000)) : undefined
+  const medianText = medianMin !== undefined
+    ? `usually ${medianMin < 60 ? `${medianMin} min` : formatMs(medianMs!)}`
+    : "time unknown"
+  const medianTip = medianMs !== undefined
+    ? `Median time from wish to live across ${durations.length} delivered quests.`
+    : "Not enough delivered quests to measure usual time."
+
+  let nextLive: { short: string; middle: number; quest: Quest } | undefined
+  for (const q of runningList) {
+    const qTasks = tasksByQuest.get(q.id) ?? []
+    const est = eta(q, qTasks, usualMap, { now, live: !!project?.live })
+    if (!est?.known || !est.short) continue
+    if (!nextLive || est.middle < nextLive.middle) {
+      nextLive = { short: est.short, middle: est.middle, quest: q }
+    }
+  }
+
+  const stuck = quests.filter(q => q.state === "stuck").length
+  const modelLimits = quests.filter(q => !over(q) && !!q.wants).length
+  const failedNotes = notes.filter(m => m.state === "failed").length
+  const issueParts: string[] = []
+  if (stuck > 0) issueParts.push(`${stuck} stuck`)
+  if (modelLimits > 0) issueParts.push(`${modelLimits} at model limit`)
+  if (offlineServers.length > 0) issueParts.push(`${offlineServers.length} server offline`)
+  if (failedNotes > 0) issueParts.push(`${failedNotes} note unanswered`)
+
+  const items: TelemetryItem[] = [
+    { key: "agents", text: agentsText, title: "Agents at work", tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },
+    { key: "load", text: loadText, title: "Server load", tip: loadTip, tone: loadTone },
+    { key: "today", text: todayText, title: "Live today", tip: todayTip, tone: "calm" },
+    { key: "first", text: firstTryText, title: "First-try passes", tip: firstTryTip, tone: "calm" },
+    { key: "median", text: medianText, title: "Usual time", tip: medianTip, tone: "calm" },
+  ]
+
+  return {
+    items,
+    activeAgents,
+    todayLiveCount: todayDelivered.length,
+    firstTryPct,
+    medianMs,
+    nextLive,
+    issues: {
+      stuck,
+      failedNotes,
+      offlineServers: offlineServers.length,
+      modelLimits,
+      total: stuck + failedNotes + offlineServers.length + modelLimits,
+      summary: issueParts.join(", "),
+    },
+  }
+}
+
+export function buildSummarySentence({
+  youCount,
+  runCount,
+  waitCount,
+  todayCount,
+  nextLive,
+  guest,
+}: {
+  youCount: number
+  runCount: number
+  waitCount: number
+  chains?: readonly WaitChainGroup[]
+  todayCount: number
+  nextLive?: { short: string; middle: number; quest: Quest }
+  guest?: boolean
+  openSuggestions?: number
+  limitWaits?: number
+}): string {
+  const parts: string[] = []
+  if (youCount > 0) {
+    parts.push(guest ? `${youCount} for the owner` : needsLabel(youCount))
+  }
+  if (runCount > 0) parts.push(`${runCount} running`)
+  if (waitCount > 0) parts.push(`${waitCount} waiting`)
+  if (!guest && nextLive && runCount > 0) {
+    parts.push(`next live in ${nextLive.short}`)
+  } else if (parts.length < 3 && todayCount > 0) {
+    parts.push(`${todayCount} live today`)
+  }
+  if (!parts.length) return "All quiet on this board."
+  if (!guest && !youCount) parts.push("nothing for you to do")
+  const joined = parts.join(", ")
+  return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
+}

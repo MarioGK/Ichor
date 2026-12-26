@@ -1,7 +1,5 @@
 /** Addresses in words, tried in a browser: opened, loaded again, back and forward, an old link, a click, a new name, signing in and a notification.
  *  In Chromium and, where it is there, in WebKit, at 390 and 1440 px. Harbor is shared with Mem, Quarry is the owner's alone. */
-import { createHash } from "node:crypto"
-import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,7 +8,6 @@ import { ChromiumBrowser, findChromium, findWebKit, WebKitBrowser, type PageHand
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
-const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 const now = Date.now(), port = freePort(), url = `http://127.0.0.1:${port}`
 
 // A stand-in for TerraScale that says yes at once and signs the owner in.
@@ -33,11 +30,10 @@ const server = await startIchor({
   docs: [god(HARBOR, "Harbor", { members: ["mem"], was: ["old-room"] }), god(QUARRY, "Quarry"), quest("q-83", 83, HARBOR, "Paint the long pier"), quest("q-84", 84, QUARRY, "Cut the stone"),
     { kind: "user", id: "mem", doc: { id: "mem", name: "Mem", email: "mem@example.com", role: "guest", at: 1 } }],
   env: { ICHOR_PORT: `${port}`, ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", TS_URL: `http://127.0.0.1:${fake.port}`, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
-  beforeStart: home => {
-    const auth = new Database(`${home}/auth.db`, { create: true })
-    auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-    for (const [id, email] of [["boss", "owner@example.com"], ["mem", "mem@example.com"]]) auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(id!), id!, email!, now + 3_600_000])
-    auth.close()
+  beforeStart: (_home, ts) => {
+    for (const [id, email] of [["boss", "owner@example.com"], ["mem", "mem@example.com"]]) {
+      ts.seedSession({ token: id!, user: id!, email: email!, via: "ts", until: now + 3_600_000 })
+    }
   },
 })
 const dir = mkdtempSync(join(tmpdir(), "ichor-address-")), browsers: { close(): Promise<void> }[] = []

@@ -49,14 +49,20 @@ const mine = member({ me: { id: "g1" }, gods: new Set(["p1"]), people: new Set()
 need(mine && !("own" in mine), `A member's quest must never include own: ${JSON.stringify(mine)}`)
 
 // 3. Live server test for `project` (BALANCED default + God model notice collapsing) and `quest.model` order (owner-only, validation, null, finished quest, guest isolation).
+import { fakeTs } from "../fake-ts.ts"
+const ts = fakeTs()
 let asked = new URLSearchParams()
 const fakeOAuth = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(r): Promise<Response> {
-    const p = new URL(r.url).pathname
+    const u = new URL(r.url)
+    const p = u.pathname
     if (p === "/oauth/userinfo") return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Guest" })
+    if (p !== "/oauth/token") {
+      return fetch(`${ts.url}${p}${u.search}`, { method: r.method, headers: r.headers, body: r.method === "GET" || r.method === "HEAD" ? undefined : await r.arrayBuffer() })
+    }
     const form = new URLSearchParams(await r.text())
-    if (p !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
+    if (createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
     const claims = { iss: oauthUrl, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "guest-1", nonce: asked.get("nonce") }
     return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
   },
@@ -80,6 +86,8 @@ const app = Bun.spawn([process.execPath, "src/main.ts"], {
     ICHOR_OWNER: "owner@example.com",
     ICHOR_EMPTY: "1",
     TS_URL: oauthUrl,
+    TS_KEY: ts.apiKey,
+    TS_DATABASE: ts.database,
     TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   },
 })
@@ -172,13 +180,10 @@ try {
   app.kill("SIGTERM")
   await app.exited
 
-  const { Database } = await import("bun:sqlite")
-  const db = new Database(`${appHome}/ichor.db`)
   const qActive = { id: "q-active", n: 1, project: proj.id, title: "Active", goal: "Do work", state: "working", round: 1, at: Date.now() }
   const qDone = { id: "q-done", n: 2, project: proj.id, title: "Done", goal: "Finished", state: "delivered", round: 1, at: Date.now(), ended: Date.now() }
-  db.run("INSERT INTO docs VALUES ('quest', ?, ?)", [qActive.id, JSON.stringify(qActive)])
-  db.run("INSERT INTO docs VALUES ('quest', ?, ?)", [qDone.id, JSON.stringify(qDone)])
-  db.close()
+  ts.seed("quest", qActive)
+  ts.seed("quest", qDone)
 
   const app2 = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: `${import.meta.dir}/../..`,
@@ -194,6 +199,8 @@ try {
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
       TS_URL: oauthUrl,
+      TS_KEY: ts.apiKey,
+      TS_DATABASE: ts.database,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
     },
   })
@@ -252,6 +259,7 @@ try {
   console.error("FAIL deploy/tests/models.ts:", e instanceof Error ? e.message : e)
 } finally {
   fakeOAuth.stop(true)
+  ts.close()
   if (app.exitCode === null) { app.kill("SIGTERM"); await app.exited }
 }
 

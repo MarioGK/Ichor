@@ -1,7 +1,7 @@
 import { Button } from "../../game/kit.tsx"
 import { useEffect, useState } from "react"
 import type { KeysThere } from "../../../about.ts"
-import { useLive } from "../../live.ts"
+import { useLiveSlice } from "../../live.ts"
 import { clock, day } from "../../ui.tsx"
 import { Own, Section, useRole } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
@@ -26,14 +26,19 @@ function Keys() {
   return <ul className="st-list">{names.map(([k, name, without]) => <li key={k}><span className="st-grow"><b>{name}</b>{there && !there[k] && <small>{without}</small>}</span><span>{!there ? "…" : there[k] ? "There" : "Missing"}</span></li>)}</ul>
 }
 function View() {
-  const live = useLive(), s = live.store, role = useRole(), versions = live.settings.find(x => x.id === "main")?.versions ?? []
+  const { store: s, version, rawVersions } = useLiveSlice(st => ({
+    store: st.store,
+    version: st.version,
+    rawVersions: st.settings.find(x => x.id === "main")?.versions,
+  }))
+  const role = useRole(), versions = rawVersions ?? []
   return <>
     <Section><Own s={S.version}>
-      {versions.length ? <ul className="st-list">{versions.map((v, i) => <li key={v.at}><span className="st-grow"><b>{v.news?.[0] ?? "Not known what is new"}</b>{v.news?.slice(1).map(n => <span key={n}>{n}</span>)}<small>{day(v.at)}, {clock(v.at)}{i === 0 && live.version === v.version ? ", runs now" : ""}</small></span></li>)}</ul> : null}
-      <p><small>Version {live.version.slice(0, 9) || "not known"}</small></p>
+      {versions.length ? <ul className="st-list">{versions.map((v, i) => <li key={v.at}><span className="st-grow"><b>{v.news?.[0] ?? "Not known what is new"}</b>{v.news?.slice(1).map(n => <span key={n}>{n}</span>)}<small>{day(v.at)}, {clock(v.at)}{i === 0 && version === v.version ? ", runs now" : ""}</small></span></li>)}</ul> : null}
+      <p><small>Version {version.slice(0, 9) || "not known"}</small></p>
     </Own></Section>
     {role === "owner" && <Section><Own s={S.keys}><Keys /></Own></Section>}
-    <Section><Own s={S.data}><p>{!s ? "Not known yet." : !s.ok ? "The store does not answer. Changes are kept and sent later." : s.kind === "file" ? "In a file on the server." : "At TerraScale."}</p></Own></Section>
+    <Section><Own s={S.data}><p>{!s ? "Not known yet." : !s.ok ? "The store does not answer. Changes are kept and sent later." : s.kind === "terrascale" ? "At TerraScale." : "In memory (no TerraScale key)."}</p></Own></Section>
   </>
 }
 export const about: Tab = { id: "about", place: "ichor", name: "About", what: "What is new, what Ichor can reach, and where your data is.", icon: "info", who: "all", items: S, now: ({ live }) => { if (live.store && !live.store.ok) return "The store does not answer"; const v = live.settings.find(x => x.id === "main")?.versions?.[0]; return v && `New ${day(v.at).toLowerCase()}, ${clock(v.at)}` }, View }

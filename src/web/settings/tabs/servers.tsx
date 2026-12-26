@@ -1,5 +1,5 @@
 import type { Server } from "../../../types.ts"
-import { change, order, useLive } from "../../live.ts"
+import { change, order, useServers } from "../../live.ts"
 import { Button } from "../../game/kit.tsx"
 import { Own, Section, Switch } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
@@ -13,7 +13,7 @@ const S = items({
 const state = (s: Server) => !s.on ? "Switched off" : !s.load ? "Not heard yet" : !s.load.online ? "Does not answer" : `${s.load.cores} processors, ${s.load.freeGb.toFixed(0)} of ${s.load.totalGb.toFixed(0)} GB memory free`
 
 function View() {
-  const own = useLive().server.filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id))
+  const own = useServers().filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   return <>
     <Section title="Your servers" note="Off means: no new work">
       {own.map(s => <Switch key={s.id} s={{ ...S.use, id: `use.${s.id}`, name: s.id, what: state(s) }} value={s.on} usual={true} save={on => change("server", { id: s.id, on })} />)}

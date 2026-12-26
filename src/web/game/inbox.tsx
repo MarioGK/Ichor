@@ -1,12 +1,12 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { asksForSecret } from "../../ask-risk.ts"
 import { plain } from "../../blocks.ts"
 import { questionParts } from "../../needs-words.ts"
 import type { Need } from "../../needs.ts"
 import { looksSecret } from "../../secret.ts"
 import type { Message } from "../../types.ts"
-import { order, useLive } from "../live.ts"
-import { useOpenNeeds } from "../notify.tsx"
+import { order, useAllTasks, useLiveSlice } from "../live.ts"
+import { liveNeeds } from "../notify.tsx"
 import { enqueue } from "../outbox.ts"
 import { questPath } from "../ui.tsx"
 import { Button, Empty, Field, Plate, formatSince, useSlowClock } from "./kit.tsx"
@@ -43,8 +43,21 @@ function Reply({ note, need, connected }: { note: Message; need: Need; connected
 }
 
 export function Inbox() {
-  const live = useLive()
-  const needs = useOpenNeeds(live)
+  const live = useLiveSlice(s => ({
+    state: s.state,
+    wrong: s.wrong,
+    me: s.me,
+    quest: s.quest,
+    message: s.message,
+    project: s.project,
+    user: s.user,
+    settings: s.settings,
+  }))
+  const tasks = useAllTasks()
+  const needs = useMemo(
+    () => liveNeeds({ ...live, task: tasks }),
+    [live.me?.id, live.me?.role, live.quest, tasks, live.message, live.project, live.user, live.settings],
+  )
   const now = useSlowClock()
   const connected = live.state === "open"
   const questions = needs.filter(n => n.kind === "question")

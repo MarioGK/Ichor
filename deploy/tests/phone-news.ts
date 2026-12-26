@@ -4,7 +4,6 @@
  * - In "much", member-ines has at least one new quest across the Gods she belongs to.
  * - In "little", nobody has any new quests.
  */
-import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -20,24 +19,15 @@ function need(ok: unknown, what: string): asserts ok {
 
 function loadDataset(kind: DatasetKind): { users: User[]; projects: Project[]; quests: Quest[] } {
   const dir = mkdtempSync(join(tmpdir(), `ichor-phone-news-${kind}-`))
+  const seeded = seedPhoneDb(dir, kind)
   try {
-    seedPhoneDb(dir, kind)
-    const db = new Database(join(dir, "ichor.db"), { readonly: true })
-    try {
-      const read = <T>(docKind: string): T[] =>
-        db
-          .query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = ?")
-          .all(docKind)
-          .map(row => JSON.parse(row.json) as T)
-      return {
-        users: read<User>("user"),
-        projects: read<Project>("project"),
-        quests: read<Quest>("quest"),
-      }
-    } finally {
-      db.close()
+    return {
+      users: seeded.ts.docs<User>("user"),
+      projects: seeded.ts.docs<Project>("project"),
+      quests: seeded.ts.docs<Quest>("quest"),
     }
   } finally {
+    seeded.ts.close()
     rmSync(dir, { recursive: true, force: true })
   }
 }

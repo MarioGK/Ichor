@@ -10,8 +10,8 @@
  * - old God "?" answers (lowest vs highest bounds) and explicit asks:true;
  * - 400-event cap tracking, CLI --file invocation, and zero message-text leakage.
  */
-import { Database } from "bun:sqlite"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { fakeTs } from "../fake-ts.ts"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { countHistory, formatReport, type CountInput } from "../push-count.ts"
@@ -268,29 +268,23 @@ try {
 
   // Live mode against a throwaway Ichor subprocess with 305 messages (verifies /api/state + /open/KEY + /live hello + "older" paging).
   const liveHome = mkdtempSync(join(tmpdir(), "ichor-push-count-live-"))
-  const db = new Database(join(liveHome, "ichor.db"), { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
-  const putDoc = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
-  db.run("BEGIN")
-  putDoc.run("project", project.id, JSON.stringify(project))
-  putDoc.run("quest", "q1", JSON.stringify(quests[1]!)) // Q2: 1 plan, 1 ready, 1 delivered before; 1 plan, 1 ready now
+  const ts = fakeTs()
+  ts.seed("project", project)
+  ts.seed("quest", quests[1]!) // Q2: 1 plan, 1 ready, 1 delivered before; 1 plan, 1 ready now
   // Oldest message (beyond first 300-message hello page!) is an explicit God question answered 10m later:
-  putDoc.run("message", "000000000000000000000001", JSON.stringify({
+  ts.seed("message", {
     id: "000000000000000000000001", project: project.id, from: "god", text: `${SECRET_TEXT} Older question?`, asks: true, at: d1(10, 0),
-  }))
-  putDoc.run("message", "000000000000000000000002", JSON.stringify({
+  })
+  ts.seed("message", {
     id: "000000000000000000000002", project: project.id, from: "you", by: "owner", text: "Answer", at: d1(10, 10),
-  }))
+  })
   // 303 filler messages after that so hello only brings the newest 300 and push-count MUST page via "older":
   for (let i = 0; i < 303; i++) {
     const id = String(i + 3).padStart(24, "0")
-    putDoc.run("message", id, JSON.stringify({
+    ts.seed("message", {
       id, project: project.id, from: "god", text: `Update ${i}`, asks: false, at: d1(10, 20) + i * 1_000,
-    }))
+    })
   }
-  db.run("COMMIT")
-  db.close()
 
   const port = freePort()
   const baseUrl = `http://127.0.0.1:${port}`
@@ -301,6 +295,7 @@ try {
     env: {
       PATH: process.env.PATH!, HOME: liveHome, ICHOR_HOME: liveHome, ICHOR_EMPTY: "1",
       ICHOR_HOST: "127.0.0.1", ICHOR_PORT: String(port), ICHOR_ORIGIN: baseUrl,
+      ...ts.env,
     },
   })
   try {
@@ -324,6 +319,7 @@ try {
   } finally {
     srv.kill()
     await srv.exited
+    ts.close()
     rmSync(liveHome, { recursive: true, force: true })
   }
 } finally {

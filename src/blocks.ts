@@ -1,5 +1,6 @@
 /** Pure reading of rich chat forms (quest cards, pictures, workspace logo, tables and charts) and plain-text summaries.
  *  Has no page or React imports so both the server and the page share one definition. */
+import { Lexer, type Token, type Tokens } from "marked"
 
 export const FORMS = ["quest", "pictures", "logo", "table", "chart"] as const
 export type FormName = (typeof FORMS)[number]
@@ -44,6 +45,8 @@ const SEP_CELL = /^:?-+:?$/
 const CHART_HEAD = /^(bar|line)\s+(.+)$/
 const CHART_VAL = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:(?:\s+|(?=[%°A-Za-z€£¥$]))([^0-9.,+\-\s][^\n]{0,19}))?$/
 
+const lexBlocks = (src: string) => new Lexer({ gfm: true, breaks: false }).lex(src)
+
 function parseBracket(line: string): BracketBlock | undefined {
   const trimmed = line.trim()
   let m = QUEST_LINE.exec(trimmed)
@@ -79,7 +82,6 @@ function splitTableRow(line: string): string[] | undefined {
   let end = s.length
   if (s[0] === "|") start = 1
   if (end > start && s[end - 1] === "|") {
-    // Only strip a trailing pipe when it is not escaped.
     let slashes = 0
     for (let i = end - 2; i >= start && s[i] === "\\"; i--) slashes++
     if (slashes % 2 === 0) end--
@@ -118,25 +120,23 @@ function parseAligns(cells: string[]): Align[] | undefined {
   return out
 }
 
-function parseTable(lines: string[], start: number, allowBrackets: boolean): { block: TableBlock; next: number } | undefined {
-  if (start + 2 >= lines.length) return
-  const headCells = splitTableRow(lines[start]!)
+function toTableBlock(tok: Tokens.Table): TableBlock | undefined {
+  const raw = tok.raw.replace(/\n+$/, "")
+  const lines = raw.split("\n")
+  if (lines.length < 3) return
+  const headCells = splitTableRow(lines[0]!)
   if (!headCells) return
-  const sepCells = splitTableRow(lines[start + 1]!)
+  const sepCells = splitTableRow(lines[1]!)
   if (!sepCells || sepCells.length !== headCells.length) return
   const aligns = parseAligns(sepCells)
   if (!aligns) return
 
   const rawRows: string[][] = []
-  let i = start + 2
-  for (; i < lines.length; i++) {
-    const l = lines[i]!
-    if (!l.trim() || l.startsWith("```") || (allowBrackets && parseBracket(l))) break
-    const row = splitTableRow(l)
-    if (!row) break
+  for (let i = 2; i < lines.length; i++) {
+    const row = splitTableRow(lines[i]!)
+    if (!row) return
     rawRows.push(row)
   }
-  // An unfinished table (header + separator with no data rows) stays plain text.
   if (!rawRows.length) return
 
   const totalCols = headCells.length
@@ -149,18 +149,17 @@ function parseTable(lines: string[], start: number, allowBrackets: boolean): { b
     while (out.length < cols) out.push("")
     return out
   })
-  return {
-    block: {
-      kind: "table",
-      headers,
-      align,
-      rows,
-      raw: lines.slice(start, i).join("\n"),
-      totalCols,
-      totalRows,
-    },
-    next: i,
-  }
+  return { kind: "table", headers, align, rows, raw, totalCols, totalRows }
+}
+
+function isClosedFence(raw: string): boolean {
+  const lines = raw.replace(/\n+$/, "").split("\n")
+  if (lines.length < 2) return false
+  const open = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0]!)
+  if (!open) return false
+  const ch = open[1]![0]!
+  const close = new RegExp(`^ {0,3}${ch}{${open[1]!.length},}[ \\t]*$`)
+  return close.test(lines.at(-1)!)
 }
 
 function parseChart(code: string, raw: string): ChartBlock | undefined {
@@ -196,62 +195,79 @@ export function isDrawingBlock(b: Block): boolean {
   return b.kind === "quest" || b.kind === "pictures" || b.kind === "logo" || b.kind === "table" || b.kind === "chart"
 }
 
-/** Parses message text into ordered blocks. Set `brackets: true` for God messages so bracket forms are recognized. */
+/** Parses message text into ordered blocks via marked's Lexer. Set `brackets: true` for God messages so bracket forms are recognized. */
 export function parseBlocks(text: string, opts?: { brackets?: boolean }): Block[] {
   const allowBrackets = !!opts?.brackets
-  const lines = text.replace(/\r\n?/g, "\n").split("\n")
+  const normalized = text.replace(/\r\n?/g, "\n")
   const out: Block[] = []
-  let buf: string[] = []
+  let buf = ""
 
   const flush = () => {
-    if (!buf.length) return
-    const joined = buf.join("\n")
-    if (joined.trim()) out.push({ kind: "text", text: joined })
-    buf = []
+    const trimmed = buf.replace(/^\n+|\n+$/g, "")
+    buf = ""
+    if (trimmed.trim()) out.push({ kind: "text", text: trimmed })
   }
 
-  for (let i = 0; i < lines.length;) {
-    const l = lines[i]!
-    if (l.startsWith("```")) {
+  for (const tok of lexBlocks(normalized)) {
+    if (tok.type === "code" && (tok as Tokens.Code).codeBlockStyle !== "indented") {
       flush()
-      const lang = l.slice(3).trim()
-      const start = i
-      const codeLines: string[] = []
-      let closed = false
-      for (i++; i < lines.length; i++) {
-        if (lines[i]!.startsWith("```")) { closed = true; i++; break }
-        codeLines.push(lines[i]!)
-      }
-      const code = codeLines.join("\n")
-      const raw = lines.slice(start, i).join("\n")
-      if (closed && lang === "chart") {
-        const parsed = parseChart(code, raw)
+      const codeTok = tok as Tokens.Code
+      const lang = (codeTok.lang ?? "").trim()
+      const raw = codeTok.raw.replace(/\n+$/, "")
+      if (isClosedFence(raw) && lang === "chart") {
+        const parsed = parseChart(codeTok.text, raw)
         if (parsed) { out.push(parsed); continue }
       }
-      out.push({ kind: "code", lang, code, raw })
+      out.push({ kind: "code", lang, code: codeTok.text, raw })
+      continue
+    }
+
+    if (tok.type === "table") {
+      const tblTok = tok as Tokens.Table
+      const raw = tblTok.raw.replace(/\n+$/, "")
+      if (allowBrackets) {
+        const lines = raw.split("\n")
+        const bIdx = lines.findIndex(l => parseBracket(l) !== undefined)
+        if (bIdx >= 0) {
+          flush()
+          if (bIdx > 0) out.push(...parseBlocks(lines.slice(0, bIdx).join("\n"), { brackets: false }))
+          out.push(parseBracket(lines[bIdx]!)!)
+          if (bIdx + 1 < lines.length) out.push(...parseBlocks(lines.slice(bIdx + 1).join("\n"), { brackets: true }))
+          const trailing = tblTok.raw.slice(raw.length)
+          if (trailing) buf += trailing
+          continue
+        }
+      }
+      const table = toTableBlock(tblTok)
+      if (table) {
+        flush()
+        out.push(table)
+        const trailing = tblTok.raw.slice(raw.length)
+        if (trailing) buf += trailing
+        continue
+      }
+      buf += tblTok.raw
       continue
     }
 
     if (allowBrackets) {
-      const bracket = parseBracket(l)
-      if (bracket) {
-        flush()
-        out.push(bracket)
-        i++
+      const lines = tok.raw.split("\n")
+      if (lines.some(l => parseBracket(l) !== undefined)) {
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]!
+          const bracket = parseBracket(line)
+          if (bracket) {
+            flush()
+            out.push(bracket)
+          } else {
+            buf += i + 1 < lines.length ? `${line}\n` : line
+          }
+        }
         continue
       }
     }
 
-    const table = parseTable(lines, i, allowBrackets)
-    if (table) {
-      flush()
-      out.push(table.block)
-      i = table.next
-      continue
-    }
-
-    buf.push(l)
-    i++
+    buf += tok.raw
   }
   flush()
   return out
@@ -264,13 +280,47 @@ export function formatValue(value: number, unit: string): string {
   return /^[%°]/.test(unit) ? `${num}${unit}` : `${num} ${unit}`
 }
 
+function tokenText(tokens: readonly Token[]): string {
+  let out = ""
+  for (const t of tokens) {
+    if (t.type === "image") {
+      out += (t as Tokens.Image).text
+    } else if ("tokens" in t && Array.isArray(t.tokens)) {
+      out += tokenText(t.tokens)
+    } else if (t.type === "codespan" || t.type === "escape" || t.type === "text") {
+      out += (t as Tokens.Text).text
+    } else if (t.type === "br") {
+      out += " "
+    } else if (t.type === "html") {
+      out += t.raw
+    }
+  }
+  return out
+}
+
 /** Strips lightweight inline Markdown markers for snippets and push notifications. */
 function stripInline(text: string): string {
-  return text
-    .replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)/g, "$1")
-    .replace(/[*`#>]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
+  const parts: string[] = []
+  const walk = (list: readonly Token[]) => {
+    for (const t of list) {
+      if (t.type === "list") {
+        for (const item of (t as Tokens.List).items) walk(item.tokens)
+      } else if (t.type === "blockquote") {
+        walk((t as Tokens.Blockquote).tokens)
+      } else if ("tokens" in t && Array.isArray(t.tokens)) {
+        const s = tokenText(t.tokens).trim()
+        if (s) parts.push(s)
+      } else if (t.type === "code") {
+        const s = (t as Tokens.Code).text.trim()
+        if (s) parts.push(s)
+      } else if (t.type === "text" || t.type === "html") {
+        const s = (t.type === "text" ? (t as Tokens.Text).text : t.raw).trim()
+        if (s) parts.push(s)
+      }
+    }
+  }
+  walk(lexBlocks(text))
+  return parts.join(" ").replace(/\s+/g, " ").trim()
 }
 
 export type PlainOptions = {
@@ -307,7 +357,7 @@ export function plain(text: string, opts?: PlainOptions): string {
         parts.push(b.title)
         break
       case "code": {
-        const cleaned = stripInline(b.code)
+        const cleaned = b.code.replace(/\s+/g, " ").trim()
         if (cleaned) parts.push(cleaned)
         break
       }

@@ -2,6 +2,8 @@
 import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
+import { fileTypeFromBuffer } from "file-type"
+import { imageSize } from "image-size"
 import { git } from "./quests.ts"
 import { all, get, home, listen, save, terrascale } from "./store.ts"
 import type { Change, Logo, LogoFile, Project } from "./types.ts"
@@ -30,94 +32,38 @@ const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest
 
 export type Inspected = { type: string; size: number; w?: number; h?: number }
 
-const hasBytes = (b: Uint8Array, at: number, s: string) => {
-  if (at + s.length > b.length) return false
-  for (let i = 0; i < s.length; i++) if (b[at + i] !== s.charCodeAt(i)) return false
-  return true
+const RASTER_MIME: Record<string, string> = {
+  png: "image/png",
+  apng: "image/png",
+  jpg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  ico: "image/x-icon",
 }
-const u16be = (b: Uint8Array, at: number) => (b[at]! << 8) | b[at + 1]!
-const u16le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8)
-const u32be = (b: Uint8Array, at: number) => ((b[at]! << 24) | (b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!) >>> 0
-const u32le = (b: Uint8Array, at: number) => (b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16) | (b[at + 3]! << 24)) >>> 0
+const TEXT_LEAD = new Set([0x3c, 0x20, 0x09, 0x0a, 0x0d, 0xef])
 const inRange = (w: number, h: number) => Number.isFinite(w) && Number.isFinite(h) && w >= MIN_DIM && w <= MAX_DIM && h >= MIN_DIM && h <= MAX_DIM
 
-function pngDims(b: Uint8Array): { w: number; h: number } | undefined {
-  if (b.length < 24 || !hasBytes(b, 0, "\x89PNG\r\n\x1a\n") || !hasBytes(b, 12, "IHDR")) return
-  const w = u32be(b, 16), h = u32be(b, 20)
-  return inRange(w, h) ? { w, h } : undefined
-}
-
-function jpegDims(b: Uint8Array): { w: number; h: number } | undefined {
-  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return
-  let i = 2
-  while (i + 1 < b.length) {
-    if (b[i] !== 0xff) return
-    while (i < b.length && b[i] === 0xff) i++
-    if (i >= b.length) return
-    const marker = b[i++]!
-    if (marker === 0xd9 || marker === 0xda) return
-    if ((marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) continue
-    if (i + 2 > b.length) return
-    const len = u16be(b, i)
-    if (len < 2 || i + len > b.length) return
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      if (len < 7) return
-      const h = u16be(b, i + 3), w = u16be(b, i + 5)
-      return inRange(w, h) ? { w, h } : undefined
+function rasterInfo(b: Uint8Array): Inspected | undefined {
+  let res
+  try { res = imageSize(b) } catch { return }
+  const type = res.type ? RASTER_MIME[res.type] : undefined
+  if (!type) return
+  // image-size's PNG validator skips byte 0 on its fallback path.
+  if (res.type === "png" && b[0] !== 0x89) return
+  if (res.type === "ico") {
+    const imgs = res.images ?? [res]
+    if (imgs.length < 1 || imgs.length > 64) return
+    let best: { w: number; h: number } | undefined
+    for (const img of imgs) {
+      const w = img.width, h = img.height
+      if (!inRange(w, h)) continue
+      if (!best || Math.min(w, h) > Math.min(best.w, best.h) || (Math.min(w, h) === Math.min(best.w, best.h) && w * h > best.w * best.h)) {
+        best = { w, h }
+      }
     }
-    i += len
+    return best && { type, size: b.byteLength, ...best }
   }
-}
-
-function gifDims(b: Uint8Array): { w: number; h: number } | undefined {
-  if (b.length < 10 || (!hasBytes(b, 0, "GIF87a") && !hasBytes(b, 0, "GIF89a"))) return
-  const w = u16le(b, 6), h = u16le(b, 8)
-  return inRange(w, h) ? { w, h } : undefined
-}
-
-function webpDims(b: Uint8Array): { w: number; h: number } | undefined {
-  if (b.length < 25 || !hasBytes(b, 0, "RIFF") || !hasBytes(b, 8, "WEBP")) return
-  let w = 0, h = 0
-  if (hasBytes(b, 12, "VP8 ")) {
-    if (b.length < 30 || b[23] !== 0x9d || b[24] !== 0x01 || b[25] !== 0x2a) return
-    w = u16le(b, 26) & 0x3fff
-    h = u16le(b, 28) & 0x3fff
-  } else if (hasBytes(b, 12, "VP8L")) {
-    if (b[20] !== 0x2f) return
-    const bits = u32le(b, 21)
-    w = (bits & 0x3fff) + 1
-    h = ((bits >> 14) & 0x3fff) + 1
-  } else if (hasBytes(b, 12, "VP8X")) {
-    if (b.length < 30) return
-    w = 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16))
-    h = 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16))
-  } else return
-  return inRange(w, h) ? { w, h } : undefined
-}
-
-function icoDims(b: Uint8Array): { w: number; h: number } | undefined {
-  if (b.length < 22 || b[0] !== 0 || b[1] !== 0 || b[2] !== 1 || b[3] !== 0) return
-  const count = u16le(b, 4)
-  if (count < 1 || count > 64 || 6 + count * 16 > b.length) return
-  let best: { w: number; h: number } | undefined
-  for (let i = 0; i < count; i++) {
-    const off = 6 + i * 16
-    const size = u32le(b, off + 8), imgOff = u32le(b, off + 12)
-    if (size === 0 || imgOff < 6 + count * 16 || imgOff + size > b.length) return
-    let w = b[off] === 0 ? 256 : b[off]!
-    let h = b[off + 1] === 0 ? 256 : b[off + 1]!
-    const slice = b.subarray(imgOff, imgOff + size)
-    if (hasBytes(slice, 0, "\x89PNG\r\n\x1a\n")) {
-      const p = pngDims(slice)
-      if (!p) continue
-      w = p.w; h = p.h
-    }
-    if (!inRange(w, h)) continue
-    if (!best || Math.min(w, h) > Math.min(best.w, best.h) || (Math.min(w, h) === Math.min(best.w, best.h) && w * h > best.w * best.h)) {
-      best = { w, h }
-    }
-  }
-  return best
+  return inRange(res.width, res.height) ? { type, size: b.byteLength, w: res.width, h: res.height } : undefined
 }
 
 // --- Safe SVG inspection ---
@@ -396,11 +342,19 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
 /** Identifies an allowed logo file purely from its bytes and checks size, dimensions and SVG safety. */
 export function inspect(b: Uint8Array): Inspected | undefined {
   if (!b.byteLength || b.byteLength > MAX_FILE) return
-  if (hasBytes(b, 0, "\x89PNG\r\n\x1a\n")) { const d = pngDims(b); return d && { type: "image/png", size: b.byteLength, ...d } }
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) { const d = jpegDims(b); return d && { type: "image/jpeg", size: b.byteLength, ...d } }
-  if (hasBytes(b, 0, "GIF87a") || hasBytes(b, 0, "GIF89a")) { const d = gifDims(b); return d && { type: "image/gif", size: b.byteLength, ...d } }
-  if (hasBytes(b, 0, "RIFF") && hasBytes(b, 8, "WEBP")) { const d = webpDims(b); return d && { type: "image/webp", size: b.byteLength, ...d } }
-  if (b.length >= 4 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) { const d = icoDims(b); return d && { type: "image/x-icon", size: b.byteLength, ...d } }
+  if (TEXT_LEAD.has(b[0]!)) return inspectSvg(b)
+  return rasterInfo(b) ?? inspectSvg(b)
+}
+
+async function inspectAsync(b: Uint8Array): Promise<Inspected | undefined> {
+  if (!b.byteLength || b.byteLength > MAX_FILE) return
+  const ft = await fileTypeFromBuffer(b)
+  if (ft) {
+    const mime = RASTER_MIME[ft.ext]
+    if (!mime) return
+    const info = rasterInfo(b)
+    return info && info.type === mime ? info : undefined
+  }
   return inspectSvg(b)
 }
 
@@ -1437,7 +1391,7 @@ export async function uploadOwn(r: Request, projectId: string): Promise<LogoFile
   const bytes = new Uint8Array(size)
   let off = 0
   for (const c of chunks) { bytes.set(c, off); off += c.byteLength }
-  const meta = inspect(bytes)
+  const meta = await inspectAsync(bytes)
   if (!meta) throw new Error("A logo must be a PNG, JPEG, WebP, GIF, ICO or safe SVG, up to 1 MB and 16 to 4096 pixels.")
   const id = sha256(bytes)
   await keepLogoBytes(id, bytes, meta.type)
@@ -1593,7 +1547,7 @@ export async function loadCandidates(
   for (const cand of toFetch) {
     const raw = blobs.get(cand.sha)
     if (!raw) continue
-    const meta = inspect(raw)
+    const meta = await inspectAsync(raw)
     if (!meta) continue
     const id = sha256(raw)
     const file: LogoFile = {

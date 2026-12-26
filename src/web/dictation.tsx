@@ -7,7 +7,7 @@ import { hide, looksSecret } from "../secret.ts"
 import type { Project, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
 import { reducedMotion } from "./effects/prefs.ts"
-import { notice, order, useLive } from "./live.ts"
+import { notice, order, useLiveSlice, useLiveStore, useOwner } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
 import { Icon, type Route } from "./ui.tsx"
 import { drop, level, markTextHandled, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
@@ -151,13 +151,13 @@ function evaluateOffer(field: string, edited: string, isOwner: boolean) {
 }
 
 export function VoiceOffer({ field }: { field: string }) {
-  const live = useLive()
+  const owner = useOwner()
   const o = useSyncExternalStore(
     fn => { offerListeners.add(fn); return () => { offerListeners.delete(fn) } },
     () => offersByField.get(field),
     () => undefined,
   )
-  if (!o || !isOwner(live.me)) return null
+  if (!o || !owner) return null
 
   const accept = () => {
     if (order("word", { word: o.word, heard: o.heard })) {
@@ -182,9 +182,9 @@ export function VoiceOffer({ field }: { field: string }) {
 /** The spoken side of "Change something" and "Add something", the same wherever a quest shows them.
  *  A recording that still waits opens its form again. */
 export function useQuestVoice(q: Quest, write: "change" | "add" | null | undefined, open: (mode: "change" | "add") => void, changes: boolean, adds: boolean) {
-  const live = useLive()
+  const meId = useLiveStore(s => s.me?.id)
   const changeField = `quest ${q.id} change`, addField = `quest ${q.id} add`
-  const change = useVoice(changeField, live.me?.id), add = useVoice(addField, live.me?.id)
+  const change = useVoice(changeField, meId), add = useVoice(addField, meId)
   const target = useMemo((): Target => ({ project: q.project }), [q.project])
   useEffect(() => {
     if (write) return
@@ -486,8 +486,14 @@ function spliceText(s: Pick<TextSession, "prefix" | "lead" | "trail" | "suffix">
 }
 
 export function Dictation({ field, target, value, onChange, textarea, onSend, onRecording, primary, hideOffer, around }: DictationProps) {
-  const live = useLive()
-  const voice = useVoice(field, live.me?.id)
+  const { me, speech, seen, hellos, settingsWords } = useLiveSlice(s => ({
+    me: s.me,
+    speech: s.speech,
+    seen: s.seen,
+    hellos: s.hellos,
+    settingsWords: s.settings.find(x => x.id === "main")?.words,
+  }))
+  const voice = useVoice(field, me?.id)
   const minutes = useMinutesLeft(voice?.later)
 
   const valueRef = useRef(value)
@@ -532,8 +538,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     sliding: boolean
   } | null>(null)
 
-  const owner = isOwner(live.me)
-  const person = live.me?.id ?? ""
+  const owner = isOwner(me)
+  const person = me?.id ?? ""
 
   useEffect(() => {
     mountedRef.current = true
@@ -545,16 +551,13 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   }, [])
 
   // Preload vocabulary early and refresh when owner settings words or socket hello change.
-  const settingsWordsKey = useMemo(() => {
-    const w = live.settings.find(s => s.id === "main")?.words
-    return w ? JSON.stringify(w) : ""
-  }, [live.settings])
+  const settingsWordsKey = useMemo(() => (settingsWords ? JSON.stringify(settingsWords) : ""), [settingsWords])
 
   useEffect(() => {
-    if (!live.speech || !live.seen) return
+    if (!speech || !seen) return
     invalidateWords()
     void fetchWords(resolveTarget())
-  }, [live.speech, live.seen, live.hellos, settingsWordsKey, field, resolveTarget])
+  }, [speech, seen, hellos, settingsWordsKey, field, resolveTarget])
 
   // Track cursor position inside the field's textarea so dictated words go where the cursor was.
   useEffect(() => {
@@ -575,7 +578,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       el.removeEventListener("focus", savePos)
       el.removeEventListener("blur", savePos)
     }
-  }, [textarea, field, live.speech])
+  }, [textarea, field, speech])
 
   // Detect manual edits by the user (protects against overwriting & triggers word-list offer).
   useEffect(() => {
@@ -900,7 +903,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   useEffect(() => {
     if (!pending) return
     const s = pending.session
-    if (!live.speech || sessionRef.current !== s || s.uploadFailed || voice?.state === "failed" ||
+    if (!speech || sessionRef.current !== s || s.uploadFailed || voice?.state === "failed" ||
         (!voice && !s.uploadStarted)) {
       setPending(null)
       return
@@ -923,7 +926,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     if (voice.state !== "waits" && !(pending.early && voice.state === "ending")) return
     s.sentEarly = true
     void attachRecording(voice, s)
-  }, [pending, voice, uploaded, tidying, attachRecording, live.speech])
+  }, [pending, voice, uploaded, tidying, attachRecording, speech])
 
   // Actions: start, stop, cancel, undo, retry upload, toggle Raw/Tidied.
   const startRecording = useCallback(() => {
@@ -937,9 +940,9 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     setFieldOffer(field, undefined)
     rightAbortRef.current?.abort()
     void fetchWords(resolveTarget())
-    const most = primary ? (isOwner(live.me) ? 1500 : 300) : (owner ? 600 : 300)
+    const most = primary ? (isOwner(me) ? 1500 : 300) : (owner ? 600 : 300)
     void start({ field, person, target: resolveTarget(), most })
-  }, [field, person, owner, primary, live.me, resolveTarget, pending])
+  }, [field, person, owner, primary, me, resolveTarget, pending])
 
   const stopRecording = useCallback(() => {
     setSlidingCancel(false)
@@ -998,7 +1001,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
   // Register this field for keyboard shortcuts, open-field tracking, send-early, and notifySent.
   useEffect(() => {
-    if (!live.speech) return
+    if (!speech) return
     const id = nextEntryId++
     const entry: FieldEntry = {
       id,
@@ -1056,7 +1059,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       syncShortcutListener()
       emitMounted()
     }
-  }, [live.speech, field, primary, owner, textarea, startRecording, stopRecording, cancelRecording, pending, uploaded, tidying])
+  }, [speech, field, primary, owner, textarea, startRecording, stopRecording, cancelRecording, pending, uploaded, tidying])
 
   // Pointer gestures: tap to start/stop, hold to talk, slide away to cancel; system pointercancel keeps the sound.
   const isRecording = voice?.state === "asking" || voice?.state === "on"
@@ -1128,7 +1131,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     else startRecording()
   }
 
-  if (!live.speech && !around) return null
+  if (!speech && !around) return null
 
   const firmText = voice?.parts.filter(p => p.firm).map(p => p.text).join(" ").trim() ?? ""
   const softText = voice?.parts.filter(p => !p.firm).map(p => p.text).join(" ").trim() ?? ""
@@ -1185,7 +1188,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   </div>
 
   return <div className="dictation" data-state={voice?.state ?? "idle"} data-sliding={slidingCancel || undefined}>
-    {live.speech && <>
+    {speech && <>
       <span className="sr-only" aria-live="polite" aria-atomic="true">{firmSpeak}</span>
 
       {showLiveLine && <p className="voice-live" aria-label="Heard so far">
@@ -1216,16 +1219,20 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
       {!hideOffer && <VoiceOffer field={field} />}
     </>}
-    {around?.(live.speech ? button : null)}
+    {around?.(speech ? button : null)}
   </div>
 }
 
 // --- One small line in app.tsx when a waiting dictation belongs to another field ---
 
 export function WaitingVoiceBanner({ route, project, view }: { route: Route; project?: Project; view: string }) {
-  const live = useLive()
-  const person = live.me?.id ?? ""
-  const waitingList = useWaiting(live.speech && person ? person : "")
+  const { person, speech, quests, projects } = useLiveSlice(s => ({
+    person: s.me?.id ?? "",
+    speech: s.speech,
+    quests: s.quest,
+    projects: s.project,
+  }))
+  const waitingList = useWaiting(speech && person ? person : "")
   // Re-evaluate whenever any Dictation component mounts or unmounts.
   useSyncExternalStore(
     fn => { mountedListeners.add(fn); return () => { mountedListeners.delete(fn) } },
@@ -1241,14 +1248,14 @@ export function WaitingVoiceBanner({ route, project, view }: { route: Route; pro
     return true
   })
   const minutes = useMinutesLeft(other?.later)
-  if (!live.speech || !person || !other) return null
+  if (!speech || !person || !other) return null
 
   let label = "another field"
   let href = "#"
   if (other.field.startsWith("quest ")) {
     const parts = other.field.split(" ")
     const qid = parts[1] ?? ""
-    const q = live.quest.find(x => x.id === qid)
+    const q = quests.find(x => x.id === qid)
     if (q) {
       label = q.n !== undefined ? `Quest ${q.n}: ${q.title}` : q.title
       href = `#w/${q.project}/quest/${q.id}`
@@ -1258,11 +1265,11 @@ export function WaitingVoiceBanner({ route, project, view }: { route: Route; pro
     }
   } else if (other.field.startsWith("tavern ")) {
     const pid = other.field.slice(7)
-    const p = live.project.find(x => x.id === pid)
+    const p = projects.find(x => x.id === pid)
     label = p ? `${p.name} notes` : "notes"
     href = `#w/${pid}/history/notes`
   } else {
-    const p = live.project.find(x => x.id === other.field)
+    const p = projects.find(x => x.id === other.field)
     label = p ? `${p.name} (God)` : "a God"
     href = p ? `#w/${p.id}/chat` : "#"
   }
@@ -1293,8 +1300,10 @@ function parseHeardInput(raw: string): string[] {
 }
 
 export function VoiceWords() {
-  const live = useLive()
-  const owner = isOwner(live.me)
+  const { owner, rawWords } = useLiveSlice(s => ({
+    owner: isOwner(s.me),
+    rawWords: s.settings.find(x => x.id === "main")?.words,
+  }))
   const [newWord, setNewWord] = useState("")
   const [newHeard, setNewHeard] = useState("")
   const [formError, setFormError] = useState("")
@@ -1302,7 +1311,7 @@ export function VoiceWords() {
 
   if (!owner) return null
 
-  const words = live.settings.find(s => s.id === "main")?.words ?? []
+  const words = rawWords ?? []
 
   const addEntry = (e: FormEvent) => {
     e.preventDefault()

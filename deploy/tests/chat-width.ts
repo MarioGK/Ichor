@@ -1,8 +1,7 @@
 /** bun deploy/tests/chat-width.ts — exact widths, including local table and sign overflow. */
-import { Database } from "bun:sqlite"
 import { mkdirSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
-import type { Message } from "../../src/types.ts"
+import type { Message, Quest } from "../../src/types.ts"
 import { withPhoneLifecycle, type PhoneLifecycle } from "../phone-lifecycle.ts"
 import { seedPhoneDb } from "../phone-data.ts"
 import {
@@ -29,16 +28,10 @@ function seed(ichorHome: string) {
     { id: "width-table", project, at: at + 1, from: "god", text: table, quest },
     { id: "width-chart", project, at: at + 2, from: "god", text: chart },
   ]
-  const db = new Database(join(ichorHome, "ichor.db"))
-  try {
-    const updated = db.run("UPDATE docs SET json = json_set(json, '$.title', ?) WHERE kind = 'quest' AND id = ?", [sign, quest])
-    if (updated.changes !== 1) throw new Error("Missing Lantern quest")
-    for (const m of messages) {
-      db.run("INSERT INTO docs VALUES ('message', ?, ?)", [m.id, JSON.stringify(m)])
-    }
-  } finally {
-    db.close()
-  }
+  const existing = seeded.ts.get<Quest>("quest", quest)
+  if (!existing) throw new Error("Missing Lantern quest")
+  seeded.ts.seed("quest", { ...existing, title: sign })
+  for (const m of messages) seeded.ts.seed("message", m)
   return seeded
 }
 

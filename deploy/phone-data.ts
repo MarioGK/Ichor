@@ -3,14 +3,14 @@
  * Kept separate from `deploy/made-up.ts` so existing tests that rely on `made-up.ts` do not change.
  * All names, projects and addresses are invented.
  */
-import { Database } from "bun:sqlite"
 import { createHash, randomBytes } from "node:crypto"
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
 import { NEWS_KEY } from "../src/reply.ts"
 import { WAIT_PLACE } from "../src/status.ts"
 import type { Habit, Leader, Message, Project, Quest, Routine, Schedule, Server, Settings, Task, Tavern, Todo, User } from "../src/types.ts"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { seedServerWork } from "./phone-servers.ts"
 import { makeGoLiveData, writeGoLiveMedia } from "./golive-data.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
@@ -19,6 +19,7 @@ export type DatasetKind = "little" | "much" | "empty"
 
 export type SeededDb = {
   kind: DatasetKind
+  ts: FakeTs
   ownerEmail: string
   ownerToken: string
   guestToken: string
@@ -64,7 +65,6 @@ function seedFolderRepo(ichorHome: string, files: Record<string, string>): strin
   return bareDir
 }
 
-const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 const tok = () => randomBytes(24).toString("base64url")
 
 const SVG_AMBER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><polygon points="32,4 58,28 32,60 6,28" fill="#d97706"/><polygon points="32,14 48,28 32,48 16,28" fill="#fef3c7"/></svg>`
@@ -80,8 +80,8 @@ function writeLogoFile(ichorHome: string, svg: string, path: string) {
   return { id, type: "image/svg+xml", size: bytes.byteLength, w: 64, h: 64, path }
 }
 
-/** Creates throwaway `ichor.db` and `auth.db` inside `ichorHome` before Ichor starts. */
-export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
+/** Seeds a fake TerraScale store with phone-test datasets and writes local media/repo fixtures under `ichorHome`. */
+export function seedPhoneDb(ichorHome: string, kind: DatasetKind, existingTs?: FakeTs): SeededDb {
   mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
 
   const ownerEmail = "owner@example.invalid"
@@ -90,26 +90,15 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const memberToken = tok()
   const noGodToken = tok()
 
-  // Seed auth.db with cookie sessions (via "ts", never using /open).
-  const authPath = join(ichorHome, "auth.db")
-  const auth = new Database(authPath, { create: true })
-  chmodSync(authPath, 0o600)
-  auth.run("PRAGMA journal_mode = WAL")
-  auth.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+  const ts = existingTs ?? fakeTs()
   const until = Date.now() + 7 * 86_400_000
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(ownerToken), "owner", ownerEmail, "ts", until])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(guestToken), "guest-maren", "maren@example.invalid", "ts", until])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(memberToken), "member-ines", "ines@example.invalid", "ts", until])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(noGodToken), "guest-nogod", "nogod@example.invalid", "ts", until])
-  auth.close()
+  ts.seedSession({ token: ownerToken, user: "owner", email: ownerEmail, via: "ts", until })
+  ts.seedSession({ token: guestToken, user: "guest-maren", email: "maren@example.invalid", via: "ts", until })
+  ts.seedSession({ token: memberToken, user: "member-ines", email: "ines@example.invalid", via: "ts", until })
+  ts.seedSession({ token: noGodToken, user: "guest-nogod", email: "nogod@example.invalid", via: "ts", until })
 
-  // Seed ichor.db with documents.
-  const dbPath = join(ichorHome, "ichor.db")
-  const db = new Database(dbPath, { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
   const put = (docKind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [docKind, doc.id, JSON.stringify(doc)])
+    ts.seed(docKind, doc)
 
   const now = Date.now()
   const min = (m: number) => now - m * 60_000
@@ -133,9 +122,9 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   if (kind === "empty") {
     const settings: Settings = { id: "main", rent: { ...rentDefaults } }
     put("settings", settings)
-    db.close()
     return {
       kind,
+      ts,
       ownerEmail,
       ownerToken,
       guestToken,
@@ -273,10 +262,10 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     ]
     for (const td of littleTodos) put("todo", td)
     put("settings", { id: "main", rent: { ...rentDefaults } } satisfies Settings)
-    db.close()
 
     return {
       kind,
+      ts,
       ownerEmail,
       ownerToken,
       guestToken,
@@ -976,10 +965,9 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   ]
   for (const sc of schedules) put("schedule", sc)
 
-  db.close()
-
   return {
     kind,
+    ts,
     ownerEmail,
     ownerToken,
     guestToken,

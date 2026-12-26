@@ -1,0 +1,539 @@
+/**
+ * Compact board row / expandable quest card (QuestCardView) and its live wrapper (QuestCard).
+ * Drop-in replacement for src/web/quest.tsx's QuestCard.
+ */
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { sortsThroughGod } from "../../../additions.ts"
+import { noticeOf } from "../../../notice.ts"
+import type { ModelNames } from "../../../model-words.ts"
+import { can } from "../../../rights.ts"
+import { hide } from "../../../secret.ts"
+import { eta, usual, type StatusGroup, type Usual } from "../../../status.ts"
+import type { Leader, Project, Quest, Server, Task } from "../../../types.ts"
+import { feel } from "../../effects/feel.ts"
+import { reducedMotion } from "../../effects/prefs.ts"
+import {
+  order,
+  useAllTasks,
+  useLeader,
+  useLiveSlice,
+  useProject,
+  useProjectArchived,
+  useRole,
+  useTasks,
+} from "../../live.ts"
+import { useLimitNames } from "../../model-places.tsx"
+import { questPath } from "../../ui.tsx"
+import type { EtaModel } from "../glance.ts"
+import { GoLiveCard } from "../golive.tsx"
+import { Button, FirstMark, Meter, Tag, useSlowClock, type Move, type Tone } from "../kit.tsx"
+import { QuestionCard } from "../question.tsx"
+import { BeingArt, beingStateForQuest, QuestArt } from "./art.tsx"
+import {
+  CardActionRow,
+  CardAge,
+  CardDetails,
+  CardStepLine,
+  Clamp,
+  ClampList,
+  GoLiveAdditions,
+  LiveWorkers,
+  RunningPartySummary,
+} from "./card-parts.tsx"
+import { isFirstActive, isMovedUpActive, questToGlance, resolveActiveFirst } from "./model.ts"
+
+export type QuestCardViewProps = {
+  q: Quest
+  tasks: Task[]
+  hero?: Leader
+  project?: Project
+  allQuests?: readonly Quest[]
+  servers?: readonly Server[]
+  etaModel?: EtaModel
+  modelNames?: ModelNames
+  usualMap?: Usual
+  titleOf?: (n: number) => string | undefined
+  owner: boolean
+  locked?: boolean
+  /** Overrides say().group when counts.ts classifies an archived-room quest as waiting. */
+  groupOverride?: StatusGroup
+  full?: boolean
+  chosen?: boolean
+  selected?: boolean
+  changed?: boolean
+  partDone?: boolean
+  /** When true (on the board), renders as a compact row that unfolds in place on click. */
+  expandable?: boolean
+  defaultExpanded?: boolean
+  hideBuilt?: boolean
+  connected?: boolean
+  wrong?: string
+  tell: (what: string, text?: string) => boolean
+  onAnswer?: (questionId: string, text: string) => boolean
+  now?: number
+  onSelect?: (q: Quest) => void
+}
+
+export const QuestCardView = memo(function QuestCardView({
+  q,
+  tasks,
+  hero,
+  project,
+  allQuests,
+  servers,
+  etaModel: modelProp,
+  modelNames: providedNames,
+  usualMap,
+  titleOf,
+  owner,
+  locked,
+  groupOverride,
+  full,
+  chosen,
+  selected,
+  changed,
+  partDone,
+  expandable = false,
+  defaultExpanded,
+  hideBuilt,
+  connected = true,
+  wrong,
+  tell,
+  onAnswer,
+  now: overrideNow,
+  onSelect,
+}: QuestCardViewProps) {
+  const canAct = owner && !locked
+  const rowRef = useRef<HTMLElement | null>(null)
+  const refNow = useSlowClock(overrideNow ?? q.ended)
+  const visibleQuestions = useMemo(
+    () => (q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped")),
+    [q.questions, q.state],
+  )
+  const openQuestions = useMemo(
+    () => visibleQuestions.filter(x => x.state === "open"),
+    [visibleQuestions],
+  )
+  const orderedQuestions = useMemo(
+    () => [...openQuestions, ...visibleQuestions.filter(x => x.state !== "open")],
+    [openQuestions, visibleQuestions],
+  )
+  const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen || openQuestions.length > 0))
+  const [goLiveChange, setGoLiveChange] = useState(false)
+  const [goLiveDraft, setGoLiveDraft] = useState("")
+  const [goLiveSent, setGoLiveSent] = useState<string[]>([])
+  const showGoLive = useRef(false)
+
+  useEffect(() => {
+    if (chosen) {
+      if (expandable) setExpanded(true)
+      const card = rowRef.current?.querySelector('[data-golive-card="true"]')
+      if (!card) showGoLive.current = true
+      ;(card ?? rowRef.current)?.scrollIntoView({ block: card ? "start" : "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+    }
+  }, [chosen, expandable])
+
+  useEffect(() => {
+    if (!expanded || !showGoLive.current) return
+    showGoLive.current = false
+    rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
+  }, [expanded])
+
+  const liveNames = useLimitNames(q, canAct && !providedNames)
+  const modelNames = providedNames ?? liveNames
+  const activeFirst = useMemo(
+    () => (canAct ? resolveActiveFirst(allQuests) : undefined),
+    [canAct, allQuests],
+  )
+  const isFirst = isFirstActive(q, canAct, activeFirst, allQuests)
+  const isMovedUp = isMovedUpActive(q, canAct, activeFirst, allQuests)
+  const effectiveQ = useMemo(
+    () => ((q.first && !isFirst) || (q.firstFor !== undefined && !isMovedUp) ? { ...q, first: undefined, firstFor: undefined } : q),
+    [q, isFirst, isMovedUp],
+  )
+
+  const { glance, status, qSteps, parts } = useMemo(
+    () =>
+      questToGlance(effectiveQ, tasks, {
+        hero,
+        project,
+        allQuests,
+        servers,
+        model: modelProp,
+        modelNames,
+        usualMap,
+        titleOf,
+        owner,
+        locked,
+        now: refNow,
+      }),
+    [effectiveQ, tasks, hero, project, allQuests, servers, modelProp, modelNames, usualMap, titleOf, owner, locked, refNow],
+  )
+
+  const questEta = useMemo(
+    () => eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }),
+    [q, tasks, usualMap, refNow, owner, project?.live, locked],
+  )
+
+  const href = `#${questPath(q)}`
+  const rowKind: StatusGroup = groupOverride ?? status.group
+  const showNeeds = canAct && status.needs && rowKind === "you"
+  const isPushAsk = canAct && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
+  const isOpen = !expandable || expanded
+  const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
+  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const pushMainLabel = project?.live ? "Go live" : (primaryAct?.label ?? "Add it to the project")
+  const pushMainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+  const goLiveMoves: Move[] = isPushAsk
+    ? [
+        { id: "push", say: pushMainLabel, tip: pushMainTip, main: true },
+        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+      ]
+    : []
+  const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
+
+  const toggleOpen = () => {
+    onSelect?.(q)
+    if (!expandable) return
+    const next = !expanded
+    feel(next ? "open" : "close")
+    showGoLive.current = next && isPushAsk
+    setExpanded(next)
+  }
+
+  const helpView = owner && (
+    (q.state === "stuck" && (q.help?.state === "looking" || q.help?.state === "asked"))
+    || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
+  ) ? q.help!.state : undefined
+
+  const rowSummary = (
+    <>
+      <div className="gb-row-head">
+        {q.n !== undefined && <span className="gb-qnum">#{q.n}</span>}
+        {isFirst && <FirstMark />}
+        <span className="gb-row-title">{q.title}</span>
+      </div>
+
+      {rowKind === "run" && !helpView ? (
+        <RunningPartySummary
+          hero={owner ? hero : undefined}
+          workers={owner ? glance.now : []}
+          statusNow={status.now}
+          etaShort={questEta?.short}
+          owner={owner}
+          now={overrideNow}
+        />
+      ) : (
+        <span className="gb-row-why">{isPushAsk ? noticeOf(q).line : status.now}</span>
+      )}
+    </>
+  )
+
+  return (
+    <article
+      ref={rowRef}
+      className="gb-row"
+      data-quest={q.id}
+      data-state={q.state}
+      data-group={status.group}
+      data-row={rowKind}
+      data-needs={showNeeds || undefined}
+      data-first={isFirst || undefined}
+      data-moved-up={isMovedUp || undefined}
+      data-help={helpView}
+      data-full={full || undefined}
+      data-chosen={chosen || undefined}
+      data-selected={selected || chosen || undefined}
+      data-changed={changed || undefined}
+      data-part-done={partDone || undefined}
+      data-expanded={isOpen || undefined}
+      data-guest={!owner || undefined}
+    >
+      {changed && <span className="gb-row-flash" aria-hidden="true" />}
+
+      <div className="gb-row-top">
+        <div className="gb-row-art">
+          <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
+          {owner && rowKind === "run" && !q.small && (
+            <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
+              <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
+            </span>
+          )}
+          {owner && rowKind !== "run" && !isOpen && !q.small && (
+            <span className="face" aria-hidden="true" />
+          )}
+        </div>
+
+        {expandable && owner ? (
+          <button
+            type="button"
+            className="gb-row-main"
+            aria-expanded={isOpen}
+            onClick={toggleOpen}
+          >
+            {rowSummary}
+          </button>
+        ) : (
+          <div className="gb-row-main" onClick={expandable ? toggleOpen : () => onSelect?.(q)}>
+            {rowSummary}
+          </div>
+        )}
+
+        <div className="gb-row-act">
+          {showPrimaryOnRow ? (
+            <Button
+              kind={showNeeds ? "you" : primaryAct.what === "first" ? "quiet" : "main"}
+              size="sm"
+              data-main-button=""
+              tip={isPushAsk ? pushMainTip : status.next}
+              onClick={() => tell(primaryAct.what, primaryAct.text)}
+            >
+              {isPushAsk ? pushMainLabel : primaryAct.label}
+            </Button>
+          ) : rowKind === "run" ? (
+            <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
+          ) : !isOpen ? (
+            <Tag tone={rowTone} shape={showNeeds ? "bolt" : "dot"}>{glance.state}</Tag>
+          ) : null}
+        </div>
+      </div>
+
+      {rowKind !== "done" && (
+        <div className="gb-row-bar">
+          <Meter value={glance.progress} parts={parts} tone={rowTone} size="sm" />
+        </div>
+      )}
+
+      {isOpen && (
+        <div className="gb-row-detail">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-2)", flexWrap: "wrap" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
+              {owner && !q.small && (
+                <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
+              )}
+              <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
+                {glance.state}
+              </Tag>
+              {owner && !q.small && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
+            </div>
+            {owner && <CardAge q={q} now={overrideNow} />}
+          </div>
+
+          {!isPushAsk && (
+            <div className="gb-status" aria-live="polite" aria-atomic="true">
+              <p className="gb-status-now">{status.now}</p>
+              <p className="gb-status-next">{status.next}</p>
+              <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
+            </div>
+          )}
+
+          {orderedQuestions.length > 0 && (
+            <div className="gb-questions" style={{ display: "grid", gap: "var(--space-2)" }}>
+              {orderedQuestions.map(item => (
+                <QuestionCard
+                  key={item.id}
+                  question={item}
+                  quest={q}
+                  questHref={owner ? href : undefined}
+                  owner={owner}
+                  connected={connected}
+                  archived={!!locked}
+                  error={wrong}
+                  compact
+                  onAnswer={(questionId, text) =>
+                    onAnswer
+                      ? onAnswer(questionId, text)
+                      : order("answer", { quest: q.id, question: questionId, text })
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
+
+          <CardStepLine qSteps={qSteps} questEta={questEta} guest={!owner} />
+
+          {q.state === "asking" && q.plan?.summary && (
+            <Clamp text={q.plan.summary} className="gb-summary" limit={full ? 360 : 180} />
+          )}
+
+          {owner && q.state === "asking" && q.plan && (q.plan.assumed.length > 0 || q.plan.risks.length > 0) && (
+            <div className="gb-decide">
+              <ClampList title="Taken for granted" items={q.plan.assumed} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
+              <ClampList title="What can go wrong" items={q.plan.risks} max={full ? 6 : 2} limitChars={full ? 180 : 120} />
+            </div>
+          )}
+
+          {isPushAsk && (
+            <GoLiveCard
+              quest={q}
+              moves={goLiveMoves}
+              expandedMoveId={goLiveChange ? "change" : undefined}
+              onMove={m => {
+                if (m.id === "change") {
+                  setGoLiveChange(v => !v)
+                  return
+                }
+                if (m.id === "push") tell("push")
+                else if (m.id === "stop") tell("stop")
+              }}
+              composer={goLiveChange ? (
+                <form
+                  className="gb-inline-form"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    const text = goLiveDraft.trim()
+                    if (text && tell("say", text)) {
+                      if (sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
+                      setGoLiveDraft("")
+                      setGoLiveChange(false)
+                    }
+                  }}
+                >
+                  <textarea
+                    name="text"
+                    rows={3}
+                    autoFocus
+                    maxLength={8000}
+                    value={goLiveDraft}
+                    onChange={e => setGoLiveDraft(e.target.value)}
+                    aria-label="What to change"
+                    placeholder="What should be different?"
+                    onKeyDown={e => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        e.currentTarget.form?.requestSubmit()
+                      }
+                      if (e.key === "Escape") {
+                        e.stopPropagation()
+                        setGoLiveChange(false)
+                      }
+                    }}
+                  />
+                  <div className="gb-actions">
+                    <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
+                      Send
+                    </Button>
+                    <Button kind="quiet" size="sm" onClick={() => setGoLiveChange(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : undefined}
+            />
+          )}
+          {isPushAsk && full && <GoLiveAdditions q={q} pending={goLiveSent} />}
+
+          {q.state === "delivered" && !hideBuilt && q.built && (
+            <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
+          )}
+
+          {canAct && !isPushAsk && (
+            <CardActionRow
+              q={effectiveQ}
+              tasks={tasks}
+              status={status}
+              full={full}
+              tell={tell}
+              hidePrimary={showPrimaryOnRow}
+            />
+          )}
+
+          {owner && (
+            <div className="gb-card-foot">
+              <a className="gb-open-link" href={href} aria-current={chosen ? "page" : undefined}>
+                Open the quest
+              </a>
+            </div>
+          )}
+
+          {owner && <CardDetails q={q} tasks={tasks} />}
+        </div>
+      )}
+    </article>
+  )
+})
+
+/** Live drop-in replacement for src/web/quest.tsx's QuestCard. */
+export const QuestCard = memo(function QuestCard({
+  q,
+  full,
+  chosen,
+  selected,
+  changed,
+  partDone,
+  expandable,
+  hideBuilt,
+  project: projectProp,
+  usualMap: usualProp,
+  titleOf: titleProp,
+  onSelect,
+}: {
+  q: Quest
+  full?: boolean
+  chosen?: boolean
+  selected?: boolean
+  changed?: boolean
+  partDone?: boolean
+  expandable?: boolean
+  hideBuilt?: boolean
+  project?: Project
+  usualMap?: Usual
+  titleOf?: (n: number) => string | undefined
+  onSelect?: (q: Quest) => void
+}) {
+  const role = useRole()
+  const owner = role !== "guest"
+  const locked = useProjectArchived(q.project)
+  const tasks = useTasks(q.id)
+  const hero = useLeader(q.hero)
+  const projectFromStore = useProject(q.project)
+  const { allQuests, servers, connected, wrong } = useLiveSlice(s => ({
+    allQuests: s.quest,
+    servers: s.server,
+    connected: s.state === "open",
+    wrong: s.wrong,
+  }))
+  const allTasks = useAllTasks()
+  const project = projectProp ?? projectFromStore
+  const usualMap = useMemo(
+    () => usualProp ?? (owner ? usual(allQuests, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, allQuests, allTasks, q.project, project?.live],
+  )
+  const titleOf = useMemo(() => {
+    if (titleProp) return titleProp
+    const byN = new Map(allQuests.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
+    return (n: number) => byN.get(n)
+  }, [titleProp, allQuests, q.project])
+  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+  const handleAnswer = useCallback((questionId: string, text: string) => order("answer", { quest: q.id, question: questionId, text }), [q.id])
+
+  return (
+    <QuestCardView
+      q={q}
+      tasks={tasks}
+      hero={hero}
+      project={project}
+      allQuests={allQuests}
+      servers={servers}
+      usualMap={usualMap}
+      titleOf={titleOf}
+      owner={owner}
+      locked={locked}
+      full={full}
+      chosen={chosen}
+      selected={selected}
+      changed={changed}
+      partDone={partDone}
+      expandable={expandable}
+      hideBuilt={hideBuilt}
+      connected={connected}
+      wrong={wrong}
+      tell={tell}
+      onAnswer={handleAnswer}
+      onSelect={onSelect}
+    />
+  )
+})

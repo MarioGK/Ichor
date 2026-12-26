@@ -73,7 +73,9 @@ try {
   process.env.GITHUB_TOKEN = "test-gh-token"
 
   const auth = await import("../../src/auth.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
   const store = await import("../../src/store.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
   const servers = await import("../../src/servers.ts")
   const needs = await import("../../src/needs.ts")
   const push = await import("../../src/push.ts")
@@ -101,7 +103,7 @@ try {
   const key = readFileSync(join(tmp, "key"), "utf8").trim()
   const tok = `tok-rent-${Math.random()}`
   const hash = auth.sha(tok)
-  auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, owner.id, owner.email, `key:${auth.sha(key).slice(0, 16)}`, Date.now() + 86_400_000])
+  sessions.set(hash, { hash, user: owner.id, email: owner.email, via: `key:${auth.sha(key).slice(0, 16)}`, until: Date.now() + 86_400_000 })
   const me = auth.live(hash)!
   await push.start(false, () => clock)
   const ep = "https://fcm.googleapis.com/fcm/send/rent-owner"

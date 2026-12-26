@@ -1,5 +1,4 @@
 /** Shared picker with two routes to each Claude model and a limited current God. */
-import { Database } from "bun:sqlite"
 import { strict as assert } from "node:assert"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -96,10 +95,8 @@ async function wholeRows(page: Page, where: string) {
   console.log(where, bounds)
 }
 
-const db = new Database(join(srv.home, "ichor.db"), { readonly: true })
 function project() {
-  const row = db.query("SELECT json FROM docs WHERE kind='project' AND id='w-forge'").get() as { json: string }
-  return JSON.parse(row.json) as { models: { god: string }; allowed?: { god?: string[] } }
+  return srv.ts.get<{ models: { god: string }; allowed?: { god?: string[] } }>("project", "w-forge")!
 }
 
 const all = providers.flatMap(p => p.models.map(m => `${m.name} via ${p.id}`))
@@ -266,6 +263,5 @@ try {
     }
   })
 } finally {
-  db.close()
   await srv.close()
 }

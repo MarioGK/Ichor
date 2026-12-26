@@ -8,7 +8,7 @@ import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
-import { holds, useLive } from "./live.ts"
+import { holds, useLiveStore } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { recordingUploads } from "./voice-upload.ts"
@@ -239,9 +239,9 @@ export function attachMarked(chat: string, target: Target, file: File, opts?: { 
 }
 
 export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; onEdit?: (m: OutboxItem) => void }) {
-  const live = useLive()
+  const meId = useLiveStore(s => s.me?.id)
   const queued = useOutbox()
-  const waiting = queued.filter(m => m.person === live.me?.id && m.chat === chat)
+  const waiting = queued.filter(m => m.person === meId && m.chat === chat)
   const [, tick] = useState(0)
   const clock = Date.now()
   const soon = open ? waiting.filter(m => !m.wrong).map(m => m.at + 1000 - clock).filter(ms => ms > 0) : []
@@ -301,7 +301,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [dragging, setDragging] = useState(false)
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
-  const live = useLive(), { enter } = useDevice()
+  const meId = useLiveStore(s => s.me?.id), { enter } = useDevice()
   speechOn = speech
 
   useEffect(() => {
@@ -319,7 +319,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       }
     })
   }, [chat, b.text])
-  const activeVoice = useVoice(chat, speech ? live.me?.id : undefined)
+  const activeVoice = useVoice(chat, speech ? meId : undefined)
 
   const finishing = speech && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
     activeVoice?.state === "ending" || activeVoice?.state === "waits")
@@ -377,7 +377,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     }
     if (now.files.some(f => !f.ready)) return change(chat, { queued: true })
     const res = enqueue({
-      person: live.me?.id,
+      person: meId,
       chat,
       target,
       text,
@@ -410,7 +410,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       return
     }
     removeQueued(m.id)
-    const files = fromOutboxFiles(m.media, m.files, live.media, makeId)
+    const files = fromOutboxFiles(m.media, m.files, useLiveStore.getState().media, makeId)
     replaceCites(chat, m.cites ?? [])
     change(chat, { text: m.text, files, re: m.re, queued: false, notes: [] })
     field.current?.focus()

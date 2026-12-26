@@ -565,7 +565,7 @@ try {
 
         // 1f. Place changed/taken away: overwrite qMain.goal on server, restart, tap goal cite -> goes to quest page & shows gone/changed banner!
         await ichor.stop()
-        replaceSeedDoc(ichor.homeDir, "quest", { ...qMain, goal: "Completely rewritten goal with none of the earlier words." })
+        replaceSeedDoc(ichor.ts, "quest", { ...qMain, goal: "Completely rewritten goal with none of the earlier words." })
         await ichor.restart()
         await page.reload()
         await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Fix these three quest page items."))`, "s1 chat reloaded after goal rewrite", 20_000)
@@ -743,7 +743,7 @@ try {
 
         // 2e. Finding removed -> goes to quest page & shows gone/changed banner with kept passage!
         await ichor.stop()
-        replaceSeedDoc(ichor.homeDir, "quest", { ...qFight, findings: [] })
+        replaceSeedDoc(ichor.ts, "quest", { ...qFight, findings: [] })
         await ichor.restart()
         await page.reload()
         await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Review all four Angel findings.") && el.querySelectorAll(".cite-card-main").length === 4)`, "s2 reloaded after findings removed", 20_000)
@@ -756,7 +756,7 @@ try {
 
         // 2f. Phone 390px touch on small things left (`later`)
         await ichor.stop()
-        replaceSeedDoc(ichor.homeDir, "quest", qFight)
+        replaceSeedDoc(ichor.ts, "quest", qFight)
         await ichor.restart()
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.goto(`${ichor.url}/#w/lantern/quest/q-fight-1`)
@@ -882,7 +882,7 @@ try {
 
         // 3d. Delete task 3 from server -> tapping task cite lands on quest page (nearest surviving place) & shows gone banner!
         await ichor.stop()
-        deleteSeedDoc(ichor.homeDir, "task", "q-task-3")
+        deleteSeedDoc(ichor.ts, "task", "q-task-3")
         await ichor.restart()
         await page.reload()
         await page.waitFor(`document.querySelector(${JSON.stringify(taskCard)})`, "s3 reloaded after deleting task 3", 20_000)
@@ -892,7 +892,7 @@ try {
 
         // 3e. Phone 390px touch on task summary/reasons (re-seed task 3 first)
         await ichor.stop()
-        replaceSeedDoc(ichor.homeDir, "task", t3)
+        replaceSeedDoc(ichor.ts, "task", t3)
         await ichor.restart()
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.goto(`${ichor.url}/#w/lantern/quest/q-tasks-1/task/q-task-3`)
@@ -1269,7 +1269,7 @@ try {
         await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
         rmSync(join(ichor.homeDir, "transcripts", "tr-ag-1"), { force: true })
         rmSync(join(ichor.homeDir, "transcripts", "tr-god-1"), { force: true })
-        deleteSeedDoc(ichor.homeDir, "quest", qAg.id)
+        deleteSeedDoc(ichor.ts, "quest", qAg.id)
         await ichor.restart()
         await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]')`, "s5 chat after delete")
         await page.eval(`(() => {
@@ -1560,7 +1560,7 @@ try {
         gitSh(work, ["commit", "-m", "Rewrite rate line"])
         const Q2 = gitSh(work, ["rev-parse", "HEAD"])
         gitSh(work, ["push", "-u", "origin", "ichor/q15"])
-        replaceSeedDoc(ichor.homeDir, "quest", { ...qChg, tip: Q2, commit: Q2 })
+        replaceSeedDoc(ichor.ts, "quest", { ...qChg, tip: Q2, commit: Q2 })
         await ichor.restart()
 
         await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]')`, "s6 chat after line rewrite")

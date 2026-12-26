@@ -1,4 +1,4 @@
-import { change, useLive } from "../../live.ts"
+import { change, useServers } from "../../live.ts"
 import { Choice, Section, Several } from "../row.tsx"
 import { items, type Tab, type ViewProps } from "../tab.ts"
 
@@ -7,7 +7,7 @@ const S = items({
   servers: { name: "These servers", what: "The ones that the choice above means.", help: "Without any, no server is left for “Only on these”, and work waits.", words: "machine list" },
 })
 function View({ p }: ViewProps) {
-  const own = useLive().server.filter(s => !s.rented && !s.only).sort((a, b) => a.id.localeCompare(b.id))
+  const own = useServers().filter(s => !s.rented && !s.only).sort((a, b) => a.id.localeCompare(b.id))
   return p ? <Section>
     <Choice s={S.rule} value={p.rule} usual="any" options={[["any", "On any"], ["only", "Only on these"], ["but", "Not on these"]]} save={rule => change("project", { id: p.id, rule })} />
     {p.rule !== "any" && <Several s={S.servers} value={p.servers} options={own.map(s => ({ id: s.id, label: s.id }))} empty="There is no server of your own." save={servers => change("project", { id: p.id, servers })} />}

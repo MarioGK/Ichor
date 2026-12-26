@@ -7,7 +7,7 @@ import { Dictation, notifySent } from "../dictation.tsx"
 import { reducedMotion, subscribePrefs, watchDevice } from "../effects/prefs.ts"
 import { Button, Field } from "../game/kit.tsx"
 import { useKeptText } from "../kept-text.ts"
-import { change, useLive } from "../live.ts"
+import { change, useLiveSlice } from "../live.ts"
 import { useModels } from "../models.tsx"
 import type { Target } from "../outbox.ts"
 import { ruleWords } from "./why.tsx"
@@ -219,15 +219,15 @@ export function TryView({ t, name = label, now, leader, onAgain }: TryViewProps)
 
 /** Interactive "Try it" panel: pick a God (if needed), write or dictate a wish, and inspect the Leader's model picks. */
 export function TeachTry({ p }: { p?: Project }) {
-  const live = useLive()
+  const { projects, liveTry } = useLiveSlice(s => ({ projects: s.project, liveTry: s.settings[0]?.teachTry }))
   const cat = useModels()
   const reduced = useReduced()
   const godSelectId = useId()
   const fieldId = useId()
 
   const activeProjects = useMemo(
-    () => live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name)),
-    [live.project],
+    () => projects.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name)),
+    [projects],
   )
 
   const [pickedId, setPickedId] = useState<string>(() => readStoredGod())
@@ -287,7 +287,6 @@ export function TeachTry({ p }: { p?: Project }) {
     el.style.height = `${Math.min(el.scrollHeight, maxH)}px`
   }, [wish])
 
-  const liveTry = live.settings[0]?.teachTry
   const shownTry = liveTry && projectId && liveTry.project === projectId ? liveTry : undefined
   const isAsking = shownTry?.state === "asking"
   const clockNow = useAskingClock(

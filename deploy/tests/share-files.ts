@@ -11,7 +11,6 @@
 // checks through the real Service Worker in headless Chromium, and writes 390px screenshots
 // to `$HOME/ichor/shots/`.
 import { exerciseReloads, shareDestination } from "../share-reload.ts"
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
@@ -453,21 +452,14 @@ try {
     await page.waitFor(`document.querySelectorAll(".tray li").length === 0`, { timeout: 10_000, label: "composer tray cleared after send" })
     await page.waitFor(`(document.body.innerText || "").includes("Check all five shared files")`, { timeout: 10_000, label: "sent message visible in chat" })
 
-    // Verify in server SQLite store that the message arrived with all 5 media files
-    const db = new Database(join(server.home, "ichor.db"), { readonly: true })
-    try {
-      const msgRows = db.query("SELECT json FROM docs WHERE kind = 'message'").all() as { json: string }[]
-      const mediaRows = db.query("SELECT json FROM docs WHERE kind = 'media'").all() as { json: string }[]
-      const msgs = msgRows.map(r => JSON.parse(r.json) as { text?: string; media?: string[] })
-      const medias = mediaRows.map(r => JSON.parse(r.json) as { id: string; name: string; kind?: string })
-      const sent = msgs.find(m => m.text?.includes("Check all five shared files"))
-      bcheck(!!sent && (sent.media?.length ?? 0) === 5, `Sent message must arrive with 5 media IDs on server, got: ${JSON.stringify(sent)}`)
-      const sentNames = (sent.media ?? []).map(id => medias.find(m => m.id === id)?.name)
-      for (const expectedName of ["brief.docx", "bundle.zip", "file.pdf", "diagram.svg", "photo.png"]) {
-        bcheck(sentNames.includes(expectedName), `Persisted message media missing ${expectedName}, got: ${JSON.stringify(sentNames)}`)
-      }
-    } finally {
-      db.close()
+    // Verify in fake TerraScale store that the message arrived with all 5 media files
+    const msgs = server.ts.docs<{ text?: string; media?: string[] }>("message")
+    const medias = server.ts.docs<{ id: string; name: string; kind?: string }>("media")
+    const sent = msgs.find(m => m.text?.includes("Check all five shared files"))
+    bcheck(!!sent && (sent.media?.length ?? 0) === 5, `Sent message must arrive with 5 media IDs on server, got: ${JSON.stringify(sent)}`)
+    const sentNames = (sent.media ?? []).map(id => medias.find(m => m.id === id)?.name)
+    for (const expectedName of ["brief.docx", "bundle.zip", "file.pdf", "diagram.svg", "photo.png"]) {
+      bcheck(sentNames.includes(expectedName), `Persisted message media missing ${expectedName}, got: ${JSON.stringify(sentNames)}`)
     }
 
     const xssAfterSend = await page.eval<unknown>(`window.__shareXss || document.documentElement.dataset.xss`)

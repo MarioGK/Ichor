@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { Database } from "bun:sqlite"
+import { fakeTs as startFakeTs, type FakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -187,6 +187,7 @@ process.env.ICHOR_ORIGIN = "http://127.0.0.1:4100"
 let code = 0
 let app: ReturnType<typeof Bun.spawn> | undefined
 let fakeTs: ReturnType<typeof Bun.serve> | undefined
+let tsStore: FakeTs | undefined
 
 try {
   const logo = await import("../../src/logo.ts")
@@ -1327,11 +1328,13 @@ try {
   // 5. Live src/main.ts HTTP & WebSocket tests
   // =========================================================================
 
+  tsStore = startFakeTs()
   let asked = new URLSearchParams()
   fakeTs = Bun.serve({
-    hostname: "127.0.0.1", port: 0,
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0,
     async fetch(r): Promise<Response> {
       const path = new URL(r.url).pathname
+      if (path.startsWith("/databases/") || path === "/buckets" || path.startsWith("/buckets/")) return fetch(new URL(path + new URL(r.url).search, tsStore!.url), r)
       if (path === "/oauth/userinfo") return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Guest" })
       const form = new URLSearchParams(await r.text())
       if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
@@ -1353,9 +1356,6 @@ try {
   writeFileSync(`${srvHome}/logos/${pubAltId}`, png192)
   writeFileSync(`${srvHome}/logos/${privSvgId}`, svgV2)
 
-  const sDb = new Database(`${srvHome}/ichor.db`, { create: true })
-  sDb.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  sDb.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
   const pubProj: Project = {
     id: "ws-shared", name: "Shared", url: "https://example.invalid/shared.git", branch: "main",
     rule: "any", servers: [], push: "ask",
@@ -1385,9 +1385,8 @@ try {
       mark: "m2", commit: "b".repeat(40), at: Date.now(),
     },
   }
-  sDb.run("INSERT INTO docs VALUES ('project', ?, ?)", [pubProj.id, JSON.stringify(pubProj)])
-  sDb.run("INSERT INTO docs VALUES ('project', ?, ?)", [privProj.id, JSON.stringify(privProj)])
-  sDb.close()
+  tsStore!.seed("project", pubProj)
+  tsStore!.seed("project", privProj)
 
   app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: join(import.meta.dir, "../.."),
@@ -1403,6 +1402,8 @@ try {
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
       TS_URL: `http://127.0.0.1:${fakeTs.port}`,
+      TS_KEY: tsStore!.apiKey,
+      TS_DATABASE: tsStore!.database,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
     },
   })
@@ -1523,5 +1524,6 @@ try {
 
 if (app) { app.kill(); await app.exited }
 fakeTs?.stop(true)
+tsStore?.close()
 rmSync(tmp, { recursive: true, force: true })
 process.exit(code)

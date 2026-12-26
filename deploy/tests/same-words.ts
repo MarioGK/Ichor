@@ -169,6 +169,8 @@ for (const q of quests) {
   const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
+  const { fakeTs } = await import("../fake-ts.ts")
+  const ts = fakeTs()
   const env = {
     PATH: process.env.PATH!,
     HOME: tmp,
@@ -178,22 +180,26 @@ for (const q of quests) {
     ICHOR_ORIGIN: url,
     ICHOR_OWNER: "owner@example.com",
     ICHOR_EMPTY: "1",
+    ...ts.env,
   }
 
   // Seed all made-up data (shared with a guest so that their notifications are checked on the exact same quests).
-  const seed = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save, savePeople } from "./src/store.ts"
+  ts.seed("project", project)
+  ts.seed("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
+  ts.seed("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
+  const seedProc = Bun.spawn([process.execPath, "-e", `
+    import { openStore, save, savePeople, settled } from "./src/store.ts"
     import { leaders, project, quests, tasks } from "./deploy/made-up.ts"
     await openStore()
-    save("project", project)
-    save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
-    save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
     savePeople(project.id, ["u-guest"], [])
     for (const l of leaders) save("leader", l)
     for (const t of tasks) save("task", t)
     for (const q of quests) save("quest", q)
+    await settled(2_000)
+    process.exit(0)
   `], { cwd, env, stdout: "pipe", stderr: "pipe" })
-  need(seed.exitCode === 0, `Seeding made-up store failed: ${new TextDecoder().decode(seed.stderr)}`)
+  const [seedExit, seedErr] = await Promise.all([seedProc.exited, new Response(seedProc.stderr).text()])
+  need(seedExit === 0, `Seeding made-up store failed: ${seedErr}`)
 
   const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env, stdout: "pipe", stderr: "pipe" })
   try {
@@ -243,7 +249,7 @@ for (const q of quests) {
     need(new TextDecoder().decode(cliHelp.stdout).includes("--details"), "ichor help must mention --details")
 
     // Build Web Push payloads for every made-up quest in a child process reading the exact same seeded DB.
-    const pushScript = Bun.spawnSync([process.execPath, "-e", `
+    const pushProc = Bun.spawn([process.execPath, "-e", `
       import { openStore } from "./src/store.ts"
       import { buildLiveItem, currentNeeds, decide, defaultPrefs, needsFor, tellsOf, WAIT_MS } from "./src/push.ts"
       import { quests } from "./deploy/made-up.ts"
@@ -274,9 +280,11 @@ for (const q of quests) {
         out[q.id] = { need: n, owner: ownerNeed ?? ownerLive, guest: guestRes }
       }
       console.log(JSON.stringify(out))
+      process.exit(0)
     `], { cwd, env, stdout: "pipe", stderr: "pipe" })
-    need(pushScript.exitCode === 0, `Push payload check failed: ${new TextDecoder().decode(pushScript.stderr)}`)
-    const pushById = JSON.parse(new TextDecoder().decode(pushScript.stdout)) as Record<string, {
+    const [pushExit, pushOut, pushErr] = await Promise.all([pushProc.exited, new Response(pushProc.stdout).text(), new Response(pushProc.stderr).text()])
+    need(pushExit === 0, `Push payload check failed: ${pushErr}`)
+    const pushById = JSON.parse(pushOut) as Record<string, {
       need?: { title: string; body: string; kind: string }
       owner?: { title: string; body: string; kind: string }
       guest?: { title: string; body: string }
@@ -324,12 +332,13 @@ for (const q of quests) {
       }
     }
 
-    // Verify `say` is never persisted to ichor.db.
-    const stored = [readFileSync(`${tmp}/ichor.db`, "utf8"), ...["-wal", "-shm"].map(s => existsSync(`${tmp}/ichor.db${s}`) ? readFileSync(`${tmp}/ichor.db${s}`, "utf8") : "")].join("\n")
-    need(!stored.includes('"say":{'), "say must never be stored in ichor.db")
+    // Verify `say` is never persisted to TerraScale.
+    const stored = JSON.stringify(ts.docs("quest"))
+    need(!stored.includes('"say":{'), "say must never be stored in TerraScale")
   } finally {
     app.kill()
     await app.exited
+    ts.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 }

@@ -256,7 +256,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
   const cut = await import(join(treeSrc, "cut.ts")) as typeof import("../src/cut.ts")
 
   if (!store.home.startsWith(root)) throw new Error(`Store home escaped isolation: ${store.home}`)
-  if (store.state.kind !== "file") throw new Error(`Expected local file store, got ${store.state.kind}`)
+  if (store.state.kind !== "memory") throw new Error(`Expected in-memory store, got ${store.state.kind}`)
 
   const homeBareRepo = makeBareRepo(root, "ichor-home", {
     "README.md": "# Local test home\n",

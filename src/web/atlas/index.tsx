@@ -11,7 +11,7 @@ import { liveCounts } from "../counts.ts"
 import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
-import { change, order, useAllTasks, useLive, type State } from "../live.ts"
+import { change, order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
 import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
@@ -159,14 +159,14 @@ function usePageHidden(): boolean {
 /** Pure Blood Atlas overview & head numbers for a God, driven strictly by src/web/counts.ts. */
 export function buildAtlasOverview(
   project: Project,
-  live: State,
+  live: Pick<State, "me" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "server" | "settings">,
   tasks: readonly Task[],
   clockNow: number,
   modelById: Record<string, AtlasPlaceDetail> = {},
   city?: City,
 ): { citadelOverview: CitadelOverview; runningCount: number; waiting: number; today: number; agentsCount: number; needsCount: number } {
-  const scope = liveCounts(live, tasks, clockNow).forProject(project.id)
-  const glance = projectGodGlance(project, live, tasks, clockNow)
+  const scope = liveCounts({ ...live, task: tasks }, tasks, clockNow).forProject(project.id)
+  const glance = projectGodGlance(project, live as State, tasks, clockNow)
   const cityIds = city && new Set(city.quests)
   const questById = new Map<string, Quest>()
   for (const q of live.quest) {
@@ -329,7 +329,21 @@ export function AtlasHead({
 }
 
 export default function Atlas({ project }: { project: Project }) {
-  const live = useLive()
+  const live = useLiveSlice(s => ({
+    me: s.me,
+    project: s.project,
+    quest: s.quest,
+    message: s.message,
+    user: s.user,
+    leader: s.leader,
+    routine: s.routine,
+    server: s.server,
+    settings: s.settings,
+    seen: s.seen,
+    state: s.state,
+    hellos: s.hellos,
+    speech: s.speech,
+  }))
   const tasks = useAllTasks()
   const outbox = useOutbox()
   const wide = useIsWide()
@@ -365,7 +379,7 @@ export default function Atlas({ project }: { project: Project }) {
     [outbox, live.me?.id, project.id],
   )
 
-  const allCounts = liveCounts(live, tasks, clockNow)
+  const allCounts = liveCounts({ ...live, task: tasks }, tasks, clockNow)
   const scope = allCounts.forProject(project.id)
 
   const model = useMemo(

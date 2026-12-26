@@ -1,7 +1,7 @@
 // One Ichor and one Chromium with a looping microphone. Only the two proxies are fake.
-import { Database } from "bun:sqlite"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
+import type { FakeTs } from "../fake-ts.ts"
 import type { Message } from "../../src/types.ts"
 import { encodeWav } from "../../src/web/voice/wav.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
@@ -242,9 +242,8 @@ async function gestures(input: Input) {
 }
 
 // Count committed messages, including duplicates which the optimistic UI might hide.
-async function sends(page: Page, db: Database) {
-  const rows = db.query("SELECT json FROM docs WHERE kind = 'message'")
-  const messages = () => (rows.all() as { json: string }[]).map(r => JSON.parse(r.json) as Message)
+async function sends(page: Page, ts: FakeTs) {
+  const messages = () => ts.docs<Message>("message")
     .filter(m => m.from === "you" && m.project === project.id)
   const seen = new Set<string>()
   function unchanged() {
@@ -263,8 +262,8 @@ async function sends(page: Page, db: Database) {
       for (const part of [text, away ? "" : spoken].filter(Boolean))
         need(m.text.toLowerCase().split(part).length === 2, `Expected "${part}" once in "${m.text}"`)
       need(m.media?.length === 1, "Expected one recording: " + JSON.stringify(m))
-      const row = db.query("SELECT json FROM docs WHERE kind = 'media' AND id = ?").get(m.media[0]!) as { json: string } | null
-      need(row && JSON.parse(row.json).voice, "The attachment is not a voice recording")
+      const row = ts.get<{ voice?: boolean }>("media", m.media[0]!)
+      need(row?.voice, "The attachment is not a voice recording")
     }
     await page.eval(frames)
     unchanged()
@@ -368,17 +367,14 @@ async function run(bin: string) {
       await page.setViewport("phone")
       await page.eval(frames)
       await gestures(new Input(page, true))
-      const db = new Database(join(app.home, "ichor.db"), { readonly: true })
-      try {
-        const unchanged = await sends(page, db)
-        await page.eval('location.hash = "w/proj-atlas"')
-        await page.waitFor('!!document.querySelector(".atlas-workspace .say .voice-btn")')
-        await layout(page, "map")
-        await page.eval('location.hash = "settings/voice"')
-        await page.waitFor('!!document.querySelector(".st-main .voice-words-block")')
-        need(await page.eval('!document.querySelector(".voice-auto")'), "Voice settings still show the old switch")
-        unchanged()
-      } finally { db.close() }
+      const unchanged = await sends(page, app.ts)
+      await page.eval('location.hash = "w/proj-atlas"')
+      await page.waitFor('!!document.querySelector(".atlas-workspace .say .voice-btn")')
+      await layout(page, "map")
+      await page.eval('location.hash = "settings/voice"')
+      await page.waitFor('!!document.querySelector(".st-main .voice-words-block")')
+      need(await page.eval('!document.querySelector(".voice-auto")'), "Voice settings still show the old switch")
+      unchanged()
     })
   } finally { await app.close() }
 }

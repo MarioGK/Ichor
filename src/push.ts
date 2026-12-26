@@ -1,10 +1,11 @@
-/** Web Push devices, v2 preferences, quiet hours, visibility, need scheduling, settled-elsewhere close and quick answers. Everything stays in auth.db. */
+/** Web Push devices, v2 preferences, quiet hours, visibility, need scheduling, settled-elsewhere close and quick answers. Everything stays in private_kv. */
 import { formerly, spoken } from "./address.ts"
-import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
+import { https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
 import { openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
+import { privateTable } from "./private-store.ts"
 import { act } from "./quests.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
@@ -97,100 +98,76 @@ const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const PREF_KEYS = new Set(["needs", "live", "called", "quiet", "from", "to"])
 const SELF_SETTLING = new Set<NeedKind>(["model", "stuck", "owner", "money"])
 
-// --- Tables in auth.db: never in shared documents, the page's documents, /api/state or logs ---
+// --- Tables in private_kv: never in shared documents, the page's documents, /api/state or logs ---
 
-db.run("CREATE TABLE IF NOT EXISTS push_keys (id TEXT PRIMARY KEY, public TEXT NOT NULL, private TEXT NOT NULL, at INTEGER NOT NULL)")
-db.run(`CREATE TABLE IF NOT EXISTS push_devices (
-  id TEXT PRIMARY KEY, user TEXT NOT NULL, session TEXT NOT NULL,
-  endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-  tz TEXT NOT NULL, prefs TEXT NOT NULL, at INTEGER NOT NULL,
-  v INTEGER NOT NULL DEFAULT 1
-)`)
-{
-  const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(push_devices)").all().map(c => c.name))
-  if (!cols.has("v")) db.run("ALTER TABLE push_devices ADD COLUMN v INTEGER NOT NULL DEFAULT 1")
-}
-db.run(`CREATE TABLE IF NOT EXISTS push_queue (
-  device TEXT NOT NULL, tag TEXT NOT NULL, payload TEXT NOT NULL,
-  kind TEXT NOT NULL, due INTEGER NOT NULL, tries INTEGER NOT NULL,
-  PRIMARY KEY (device, tag)
-)`)
-db.run("CREATE TABLE IF NOT EXISTS push_seen (key TEXT PRIMARY KEY, at INTEGER NOT NULL)")
-db.run(`CREATE TABLE IF NOT EXISTS push_told (
-  device TEXT NOT NULL, key TEXT NOT NULL, told INTEGER NOT NULL,
-  reminded INTEGER NOT NULL, tag TEXT NOT NULL,
-  PRIMARY KEY (device, key)
-)`)
-db.run("CREATE INDEX IF NOT EXISTS push_told_key ON push_told (key)")
-db.run(`CREATE TABLE IF NOT EXISTS push_closes (
-  device TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL,
-  PRIMARY KEY (device, day)
-)`)
-
-type KeyRow = { public: string; private: string }
+type KeyRow = { public: string; private: string; at: number }
 type DeviceRow = { id: string; user: string; session: string; endpoint: string; p256dh: string; auth: string; tz: string; prefs: string; at: number; v: number }
 type QueueRow = { device: string; tag: string; payload: string; kind: string; due: number; tries: number }
-type SeenRow = { key: string; at: number; told: number }
+type SeenRow = { key: string; at: number }
+type StoredToldRow = { device: string; key: string; told: number; reminded: number; tag: string }
+type CloseRow = { device: string; day: string; n: number }
 
-const qKey = db.query<KeyRow, []>("SELECT public, private FROM push_keys WHERE id = 'vapid'")
-const qSaveKey = db.query("INSERT OR IGNORE INTO push_keys VALUES ('vapid', ?, ?, ?)")
-const qDevice = db.query<DeviceRow, [string]>("SELECT * FROM push_devices WHERE id = ?")
-const qAllDevices = db.query<DeviceRow, []>("SELECT * FROM push_devices")
-const qUserDevices = db.query<{ id: string }, [string]>("SELECT id FROM push_devices WHERE user = ? ORDER BY at ASC")
-const qSessionDevices = db.query<{ id: string }, [string]>("SELECT id FROM push_devices WHERE session = ?")
-const qSaveDevice = db.query(`INSERT INTO push_devices (id, user, session, endpoint, p256dh, auth, tz, prefs, at, v)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT (id) DO UPDATE SET user = excluded.user, session = excluded.session, endpoint = excluded.endpoint,
-  p256dh = excluded.p256dh, auth = excluded.auth, tz = excluded.tz, prefs = excluded.prefs, at = excluded.at, v = excluded.v`)
-const qTouchSession = db.query("UPDATE push_devices SET session = ? WHERE id = ? AND user = ?")
-const qUpdateV = db.query("UPDATE push_devices SET v = ? WHERE id = ? AND user = ?")
-const qUpdatePrefs = db.query("UPDATE push_devices SET prefs = ? WHERE id = ?")
-const qDelDevice = db.query("DELETE FROM push_devices WHERE id = ?")
-const qDelDeviceQueue = db.query("DELETE FROM push_queue WHERE device = ?")
-const qDelDeviceTold = db.query("DELETE FROM push_told WHERE device = ?")
-const qDelDeviceCloses = db.query("DELETE FROM push_closes WHERE device = ?")
-const qDelLegacyQueue = db.query("DELETE FROM push_queue WHERE device = ? AND kind NOT IN ('needs', 'live', 'called')")
-const qPutQueue = db.query(`INSERT INTO push_queue VALUES (?, ?, ?, ?, ?, ?)
-  ON CONFLICT (device, tag) DO UPDATE SET payload = excluded.payload, kind = excluded.kind, due = excluded.due, tries = excluded.tries`)
-const qGetQueueRow = db.query<QueueRow, [string, string]>("SELECT * FROM push_queue WHERE device = ? AND tag = ?")
-const qDeviceLiveQueue = db.query<QueueRow, [string]>("SELECT * FROM push_queue WHERE device = ? AND kind = 'live' ORDER BY due ASC")
-const qDueCalled = db.query<QueueRow, [number]>("SELECT * FROM push_queue WHERE kind = 'called' AND due <= ? ORDER BY due ASC LIMIT 50")
-const qDelQueueTag = db.query("DELETE FROM push_queue WHERE device = ? AND tag = ?")
-const qDropExact = db.query("DELETE FROM push_queue WHERE device = ? AND tag = ? AND payload = ? AND kind = ? AND due = ? AND tries = ?")
-const qRescheduleExact = db.query("UPDATE push_queue SET due = ?, tries = ? WHERE device = ? AND tag = ? AND payload = ? AND kind = ? AND due = ? AND tries = ?")
-const qUpdateCalledDue = db.query("UPDATE push_queue SET due = ? WHERE device = ? AND kind = 'called' AND tries = 0")
+const pushKeys = privateTable<KeyRow>("push_keys")
+const pushDevices = privateTable<DeviceRow>("push_devices")
+const pushQueue = privateTable<QueueRow>("push_queue")
+const pushSeen = privateTable<SeenRow>("push_seen")
+const pushTold = privateTable<StoredToldRow>("push_told")
+const pushCloses = privateTable<CloseRow>("push_closes")
 
-const qInsertSeen = db.query("INSERT OR IGNORE INTO push_seen (key, at) VALUES (?, ?)")
-const qAllSeen = db.query<SeenRow, []>(`SELECT key, at,
-  EXISTS (SELECT 1 FROM push_told WHERE key = push_seen.key) AS told FROM push_seen`)
-const qOldSeen = db.query<{ key: string }, [number]>("SELECT key FROM push_seen WHERE at <= ?")
-const qDelSeenIfUnused = db.query("DELETE FROM push_seen WHERE key = ? AND NOT EXISTS (SELECT 1 FROM push_told WHERE key = push_seen.key)")
+const queueKey = (device: string, tag: string) => `${device}\0${tag}`
+const toldKey = (device: string, key: string) => `${device}\0${key}`
+const closeKey = (device: string, day: string) => `${device}\0${day}`
 
-const qDeviceTold = db.query<ToldRow, [string]>("SELECT key, told, reminded, tag FROM push_told WHERE device = ?")
-const qPutTold = db.query(`INSERT INTO push_told (device, key, told, reminded, tag) VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT (device, key) DO UPDATE SET told = excluded.told, reminded = excluded.reminded, tag = excluded.tag`)
-const qInsertToldIgnore = db.query("INSERT OR IGNORE INTO push_told (device, key, told, reminded, tag) VALUES (?, ?, ?, ?, ?)")
-const qMarkReminded = db.query("UPDATE push_told SET reminded = ?, tag = ? WHERE device = ? AND key = ?")
-const qClearTag = db.query("UPDATE push_told SET tag = '' WHERE device = ? AND tag = ?")
-const qMoveTold = db.query("INSERT OR IGNORE INTO push_told (device, key, told, reminded, tag) SELECT ?, key, told, reminded, tag FROM push_told WHERE device = ?")
-const qOldTold = db.query<{ device: string; key: string }, [number]>("SELECT device, key FROM push_told WHERE MAX(told, reminded) <= ?")
-const qDelToldKey = db.query("DELETE FROM push_told WHERE device = ? AND key = ?")
-
-const qGetCloseCount = db.query<{ n: number }, [string, string]>("SELECT n FROM push_closes WHERE device = ? AND day = ?")
-const qIncCloseCount = db.query(`INSERT INTO push_closes (device, day, n) VALUES (?, ?, 1)
-  ON CONFLICT (device, day) DO UPDATE SET n = n + 1`)
-const qDelOldCloses = db.query("DELETE FROM push_closes WHERE day < ?")
+const touchSession = (sessionId: string, id: string, user: string) => {
+  const d = pushDevices.get(id)
+  if (d && d.user === user) pushDevices.set(id, { ...d, session: sessionId })
+}
+const updateV = (v: number, id: string, user: string) => {
+  const d = pushDevices.get(id)
+  if (d && d.user === user) pushDevices.set(id, { ...d, v })
+}
+const updatePrefs = (prefs: string, id: string) => {
+  const d = pushDevices.get(id)
+  if (d) pushDevices.set(id, { ...d, prefs })
+}
+const putQueue = (device: string, tag: string, payload: string, kind: string, due: number, tries: number) =>
+  pushQueue.set(queueKey(device, tag), { device, tag, payload, kind, due, tries })
+const delQueueTag = (device: string, tag: string) => pushQueue.del(queueKey(device, tag))
+const insertSeen = (key: string, at: number) => {
+  if (!pushSeen.has(key)) pushSeen.set(key, { key, at })
+}
+const putTold = (device: string, key: string, told: number, reminded: number, tag: string) =>
+  pushTold.set(toldKey(device, key), { device, key, told, reminded, tag })
+const insertToldIgnore = (device: string, key: string, told: number, reminded: number, tag: string) => {
+  const k = toldKey(device, key)
+  if (!pushTold.has(k)) pushTold.set(k, { device, key, told, reminded, tag })
+}
+const markReminded = (reminded: number, tag: string, device: string, key: string) => {
+  const k = toldKey(device, key)
+  const cur = pushTold.get(k)
+  if (cur) pushTold.set(k, { ...cur, reminded, tag })
+}
+const clearTag = (device: string, tag: string) => {
+  for (const [k, r] of pushTold.entries()) {
+    if (r.device === device && r.tag === tag) pushTold.set(k, { ...r, tag: "" })
+  }
+}
+const incCloseCount = (device: string, day: string) => {
+  const k = closeKey(device, day)
+  const cur = pushCloses.get(k)
+  pushCloses.set(k, { device, day, n: (cur?.n ?? 0) + 1 })
+}
 
 let nowFn: () => number = Date.now
 
 let cachedKeys: Promise<VapidKeys> | undefined
 export function loadKeys(): Promise<VapidKeys> {
   return (cachedKeys ??= (async () => {
-    const row = qKey.get()
+    const row = pushKeys.get("vapid")
     if (row) return { publicKey: row.public, privateKey: JSON.parse(row.private) as JsonWebKey }
     const made = await makeVapid()
-    qSaveKey.run(made.publicKey, JSON.stringify(made.privateKey), nowFn())
-    const kept = qKey.get()
+    if (!pushKeys.has("vapid")) pushKeys.set("vapid", { public: made.publicKey, private: JSON.stringify(made.privateKey), at: nowFn() })
+    const kept = pushKeys.get("vapid")
     return kept ? { publicKey: kept.public, privateKey: JSON.parse(kept.private) as JsonWebKey } : made
   })())
 }
@@ -708,9 +685,9 @@ export function isVisible(deviceId: string, now = nowFn()): boolean {
 export function look(me: Me, endpoint: string, visible: boolean, socket?: unknown, now = nowFn()) {
   if (!endpoint || endpoint.length > 2_000) return
   const id = sha(endpoint)
-  const d = qDevice.get(id)
+  const d = pushDevices.get(id)
   if (!d || d.user !== me.id) return
-  if (d.session !== me.session) qTouchSession.run(me.session, id, me.id)
+  if (d.session !== me.session) touchSession(me.session, id, me.id)
   if (socket !== undefined) {
     wsSession.set(socket, me.session)
     if (visible) {
@@ -737,23 +714,23 @@ export function unlook(socket: unknown) {
 // --- Devices ---
 
 function deleteDevice(id: string) {
-  qDelDeviceQueue.run(id)
-  qDelDeviceTold.run(id)
-  qDelDeviceCloses.run(id)
-  qDelDevice.run(id)
+  pushQueue.delWhere(r => r.device === id)
+  pushTold.delWhere(r => r.device === id)
+  pushCloses.delWhere(r => r.device === id)
+  pushDevices.del(id)
   httpSeen.delete(id)
   for (const set of wsSeen.values()) set.delete(id)
 }
 
 /** Deletes all push devices, queued notifications, told rows and close counters bound to a session (explicit sign-out). */
 export function forgetSession(sessionId: string) {
-  for (const d of qSessionDevices.all(sessionId)) deleteDevice(d.id)
+  for (const d of pushDevices.all()) if (d.session === sessionId) deleteDevice(d.id)
 }
 
 function markPresentNeedsTold(me: Me, deviceId: string, now: number) {
   for (const n of needsFor(me)) {
-    qInsertSeen.run(n.key, now)
-    qInsertToldIgnore.run(deviceId, n.key, now, now, "")
+    insertSeen(n.key, now)
+    insertToldIgnore(deviceId, n.key, now, now, "")
   }
 }
 
@@ -766,20 +743,22 @@ export async function subscribe(
   const keys = await validKeys(x.p256dh, x.auth)
   if (!keys) throw new Error("The push keys of this browser could not be read.")
   const id = sha(x.endpoint)
-  const old = qDevice.get(id)
+  const old = pushDevices.get(id)
   let base = old && old.user === me.id ? parsePrefs(old.prefs, me.owner) : defaultPrefs(me.owner)
   let tz = old && old.user === me.id ? old.tz : "UTC"
   let v = old && old.user === me.id ? old.v : 1
   let brandNew = !(old && old.user === me.id)
   if (old && old.user !== me.id) deleteDevice(id)
   if (x.old && x.old !== x.endpoint && x.old.length <= 2_000) {
-    const prevId = sha(x.old), prev = qDevice.get(prevId)
+    const prevId = sha(x.old), prev = pushDevices.get(prevId)
     if (prev && prev.user === me.id) {
       if (brandNew) {
         base = parsePrefs(prev.prefs, me.owner)
         tz = prev.tz
         v = prev.v
-        qMoveTold.run(id, prevId)
+        for (const r of pushTold.all()) {
+          if (r.device === prevId) insertToldIgnore(id, r.key, r.told, r.reminded, r.tag)
+        }
         brandNew = false
       }
       deleteDevice(prevId)
@@ -790,27 +769,30 @@ export async function subscribe(
   const givenV = parseV(x.v)
   if (givenV !== undefined) v = givenV
   // Keep at most 20 devices for each user; drop the oldest.
-  const mine = qUserDevices.all(me.id).filter(d => d.id !== id)
+  const mine = pushDevices.all().filter(d => d.user === me.id && d.id !== id).sort((a, b) => a.at - b.at)
   while (mine.length >= MAX_DEVICES) deleteDevice(mine.shift()!.id)
-  qSaveDevice.run(id, me.id, me.session, x.endpoint, keys.p256dh, keys.auth, tz, savePrefsJson(prefs), now, v)
+  pushDevices.set(id, { id, user: me.id, session: me.session, endpoint: x.endpoint, p256dh: keys.p256dh, auth: keys.auth, tz, prefs: savePrefsJson(prefs), at: now, v })
   if (brandNew) markPresentNeedsTold(me, id, now)
   return prefs
 }
 
 export function unsubscribe(me: Me, endpoint: string) {
   if (!endpoint || endpoint.length > 2_000) return
-  const id = sha(endpoint), d = qDevice.get(id)
+  const id = sha(endpoint), d = pushDevices.get(id)
   if (d && d.user === me.id) deleteDevice(id)
 }
 
 export function setPrefs(me: Me, endpoint: string, patch: Record<string, unknown>, tz?: string, now = nowFn()): PushPrefs {
   if (!endpoint || endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
-  const id = sha(endpoint), d = qDevice.get(id)
+  const id = sha(endpoint), d = pushDevices.get(id)
   if (!d || d.user !== me.id) throw new Error("Notifications are not turned on for this device.")
   const prefs = mergePrefs(parsePrefs(d.prefs, me.owner), patch, me.owner)
   const zone = tz !== undefined ? validZone(tz) : d.tz
-  qSaveDevice.run(d.id, d.user, me.session, d.endpoint, d.p256dh, d.auth, zone, savePrefsJson(prefs), d.at, d.v)
-  qUpdateCalledDue.run(quietUntil(now, zone, prefs) ?? now, d.id)
+  pushDevices.set(d.id, { ...d, session: me.session, tz: zone, prefs: savePrefsJson(prefs) })
+  const due = quietUntil(now, zone, prefs) ?? now
+  for (const [k, r] of pushQueue.entries()) {
+    if (r.device === d.id && r.kind === "called" && r.tries === 0) pushQueue.set(k, { ...r, due })
+  }
   return prefs
 }
 
@@ -825,11 +807,11 @@ function inWords<T extends object>(me: Me, x: T): T {
 
 export async function sendTest(me: Me, endpoint: string, sender: typeof send = send): Promise<{ ok: true } | { ok: false; status: number; wrong: string; gone?: true }> {
   if (!endpoint || endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
-  const id = sha(endpoint), d = qDevice.get(id)
+  const id = sha(endpoint), d = pushDevices.get(id)
   if (!d || d.user !== me.id) throw new Error("Notifications are not turned on for this device.")
   const host = pushHost(d.endpoint)
   if (!host) throw new Error("Ichor does not know the push service of this browser.")
-  if (d.session !== me.session) qTouchSession.run(me.session, id, me.id)
+  if (d.session !== me.session) touchSession(me.session, id, me.id)
   const payload: AlertPayload = {
     title: "Notifications work",
     body: "This is how Ichor tells you when something needs you.",
@@ -884,9 +866,9 @@ export type AnswerResult = { ok: true } | { ok: false; url: string }
  */
 export function answer(me: Me, x: { endpoint: string; key: string; action: string }): AnswerResult {
   if (!x.endpoint || x.endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
-  const id = sha(x.endpoint), d = qDevice.get(id)
+  const id = sha(x.endpoint), d = pushDevices.get(id)
   if (!d || d.user !== me.id) throw new Error("Notifications are not turned on for this device.")
-  if (d.session !== me.session) qTouchSession.run(me.session, id, me.id)
+  if (d.session !== me.session) touchSession(me.session, id, me.id)
   const need = tellsOf(me, needsFor(me)).find(n => n.key === x.key)
   if (!need) return { ok: false, url: fallbackUrl(x.key) }
   const chosen = buttonsFor(need).find((a, i) => actionId(need.key, a, i) === x.action)
@@ -1002,13 +984,13 @@ function onQuest(q: Quest) {
   if (prev === undefined && now - (q.ended ?? q.at) > OLD_MESSAGE_MS) return
   const tag = `live-${q.id}`
   const payload = JSON.stringify({ ref: "live", id: q.id })
-  for (const d of qAllDevices.all()) {
+  for (const d of pushDevices.all()) {
     const me = live(d.session)
     // The owner hears of every quest, a member of what they wished themselves.
     if (!me || me.id !== d.user || (!me.owner && (q.by !== me.id || !view(me, "quest", q)))) continue
     const prefs = parsePrefs(d.prefs, me.owner)
     if (!prefs.live) continue
-    qPutQueue.run(d.id, tag, payload, "live", now, 0)
+    putQueue(d.id, tag, payload, "live", now, 0)
   }
 }
 
@@ -1025,7 +1007,7 @@ function onMessage(m: Message) {
   if (answered) called.add(answered)
   if (!called.size) return
   const data = JSON.stringify({ ref: "called", id: m.id })
-  for (const d of qAllDevices.all()) {
+  for (const d of pushDevices.all()) {
     const me = live(d.session)
     // Only members get these. What needs the owner reaches them as an open need.
     if (!me || me.id !== d.user || me.owner || isOwnMessage(me, m)) continue
@@ -1034,7 +1016,7 @@ function onMessage(m: Message) {
     if (!prefs.called) continue
     if (!view(me, "message", m)) continue
     const due = quietUntil(now, d.tz, prefs) ?? now
-    qPutQueue.run(d.id, `call-${m.project}`, data, "called", due, 0)
+    putQueue(d.id, `call-${m.project}`, data, "called", due, 0)
   }
 }
 
@@ -1047,32 +1029,44 @@ function onChange(c: Change) {
   else if (c.kind === "message") onMessage(c.doc)
   if (["quest", "task", "message", "settings", "project", "user"].includes(c.kind)) {
     // Manual flushes supply their own clock. Still observe settlements between them.
-    reconcileNeeds(qAllDevices.all(), liveLoop ? nowFn() : undefined)
+    reconcileNeeds(pushDevices.all(), liveLoop ? nowFn() : undefined)
   }
 }
 
 // --- Delivery loop ---
 
 const inFlight = new Set<string>()
-const dropExact = (r: QueueRow) => qDropExact.run(r.device, r.tag, r.payload, r.kind, r.due, r.tries)
-const rescheduleExact = (r: QueueRow, due: number, tries: number) => qRescheduleExact.run(due, tries, r.device, r.tag, r.payload, r.kind, r.due, r.tries)
+const dropExact = (r: QueueRow) => {
+  const k = queueKey(r.device, r.tag)
+  const cur = pushQueue.get(k)
+  if (cur && cur.device === r.device && cur.tag === r.tag && cur.payload === r.payload && cur.kind === r.kind && cur.due === r.due && cur.tries === r.tries) {
+    pushQueue.del(k)
+  }
+}
+const rescheduleExact = (r: QueueRow, due: number, tries: number) => {
+  const k = queueKey(r.device, r.tag)
+  const cur = pushQueue.get(k)
+  if (cur && cur.device === r.device && cur.tag === r.tag && cur.payload === r.payload && cur.kind === r.kind && cur.due === r.due && cur.tries === r.tries) {
+    pushQueue.set(k, { ...cur, due, tries })
+  }
+}
 
 function recordTold(deviceId: string, now: number, tag: string, toldKeys: readonly string[], remindedKeys: readonly string[], liveIds: readonly string[], dropLive = true) {
-  for (const k of toldKeys) qPutTold.run(deviceId, k, now, 0, tag)
-  for (const k of remindedKeys) qMarkReminded.run(now, tag, deviceId, k)
+  for (const k of toldKeys) putTold(deviceId, k, now, 0, tag)
+  for (const k of remindedKeys) markReminded(now, tag, deviceId, k)
   for (const id of liveIds) {
-    qPutTold.run(deviceId, `live:${id}`, now, now, "")
-    if (dropLive) qDelQueueTag.run(deviceId, `live-${id}`)
+    putTold(deviceId, `live:${id}`, now, now, "")
+    if (dropLive) delQueueTag(deviceId, `live-${id}`)
   }
 }
 
 function dropFailedNeedSend(deviceId: string, now: number, toldKeys: readonly string[], remindedKeys: readonly string[], liveIds: readonly string[]) {
-  qDelQueueTag.run(deviceId, "needs")
-  for (const k of toldKeys) qPutTold.run(deviceId, k, now, now, "")
-  for (const k of remindedKeys) qMarkReminded.run(now, "", deviceId, k)
+  delQueueTag(deviceId, "needs")
+  for (const k of toldKeys) putTold(deviceId, k, now, now, "")
+  for (const k of remindedKeys) markReminded(now, "", deviceId, k)
   for (const id of liveIds) {
-    qPutTold.run(deviceId, `live:${id}`, now, now, "")
-    qDelQueueTag.run(deviceId, `live-${id}`)
+    putTold(deviceId, `live:${id}`, now, now, "")
+    delQueueTag(deviceId, `live-${id}`)
   }
 }
 
@@ -1090,15 +1084,16 @@ function reconcileNeeds(devices: DeviceRow[], now?: number) {
     for (const n of theirs) openSet.add(n.key)
   }
 
+  const usedByTold = new Set(pushTold.all().map(r => r.key))
   const seen = new Map<string, number>()
-  for (const row of qAllSeen.all()) {
+  for (const row of pushSeen.all()) {
     if (openSet.has(row.key)) seen.set(row.key, row.at)
-    else if (!row.told) qDelSeenIfUnused.run(row.key)
+    else if (!usedByTold.has(row.key)) pushSeen.del(row.key)
   }
   if (now !== undefined) {
     for (const key of openSet) {
       if (seen.has(key)) continue
-      qInsertSeen.run(key, now)
+      insertSeen(key, now)
       seen.set(key, now)
     }
   }
@@ -1108,7 +1103,7 @@ function reconcileNeeds(devices: DeviceRow[], now?: number) {
 /** Evaluates openNeeds(), reminders, quiet hours, live quests, calls, close pushes and 30-day cleanup once at `now`. */
 export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const keys = await loadKeys()
-  const devices = qAllDevices.all()
+  const devices = pushDevices.all()
   const { needs, openSet, forPerson, seen } = reconcileNeeds(devices, now)
   const subject = https ? origin : "mailto:ichor@example.com"
 
@@ -1125,20 +1120,25 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     try {
       const prefs = parsePrefs(d.prefs, me.owner)
       const waiting = me.owner ? needs : forPerson.get(me.id) ?? needsFor(me)
-      const told = qDeviceTold.all(d.id)
+      const told: ToldRow[] = pushTold.all()
+        .filter(r => r.device === d.id)
+        .map(r => ({ key: r.key, told: r.told, reminded: r.reminded, tag: r.tag }))
       const day = localDate(now, d.tz)
-      const closesToday = qGetCloseCount.get(d.id, day)?.n ?? 0
+      const closesToday = pushCloses.get(closeKey(d.id, day))?.n ?? 0
 
       // Gather queued live items for this device, re-reading fresh quest text from the store.
       const toldKeysSet = new Set(told.map(r => r.key))
       const lives: LiveItem[] = []
-      for (const lr of qDeviceLiveQueue.all(d.id)) {
+      const liveRows = pushQueue.all()
+        .filter(r => r.device === d.id && r.kind === "live")
+        .sort((a, b) => a.due - b.due)
+      for (const lr of liveRows) {
         let qid = ""
         try { qid = (JSON.parse(lr.payload) as { id?: string }).id ?? "" } catch {}
         const q = qid ? get("quest", qid) : undefined
         const item = q ? buildLiveItem(q, me) : undefined
         if (!item || !prefs.live || toldKeysSet.has(`live:${item.id}`)) {
-          qDelQueueTag.run(d.id, lr.tag)
+          delQueueTag(d.id, lr.tag)
           continue
         }
         lives.push(item)
@@ -1159,10 +1159,10 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
       let removed = false
 
       if (decision.markVisible) {
-        qDelQueueTag.run(d.id, "needs")
+        delQueueTag(d.id, "needs")
         recordTold(d.id, now, "", decision.markVisible.toldKeys, decision.markVisible.remindedKeys, decision.markVisible.liveIds)
       } else if (decision.send) {
-        const backoff = qGetQueueRow.get(d.id, "needs")
+        const backoff = pushQueue.get(queueKey(d.id, "needs"))
         if (!backoff || backoff.due <= now) {
           const { payload, urgency, toldKeys, remindedKeys, liveIds } = decision.send
           const status = await sender(
@@ -1171,7 +1171,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
             { keys, subject, tag: payload.tag, urgency },
           )
           if (status >= 200 && status < 300) {
-            qDelQueueTag.run(d.id, "needs")
+            delQueueTag(d.id, "needs")
             recordTold(d.id, now, payload.tag, toldKeys, remindedKeys, liveIds)
           } else if (status === 404 || status === 410) {
             console.error("Push:", host, status)
@@ -1181,7 +1181,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
             console.error("Push:", host, status)
             const tries = backoff?.tries ?? 0
             if (tries < MAX_TRIES) {
-              qPutQueue.run(d.id, "needs", JSON.stringify({ keys: payload.keys ?? [] }), "needs", now + 30_000 * 2 ** tries, tries + 1)
+              putQueue(d.id, "needs", JSON.stringify({ keys: payload.keys ?? [] }), "needs", now + 30_000 * 2 ** tries, tries + 1)
             } else {
               dropFailedNeedSend(d.id, now, toldKeys, remindedKeys, liveIds)
             }
@@ -1192,11 +1192,11 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         }
       } else {
         // Nothing due right now -> clear any stale retry backoff row.
-        qDelQueueTag.run(d.id, "needs")
+        delQueueTag(d.id, "needs")
       }
 
       if (!removed) {
-        for (const tag of decision.clearTags) qClearTag.run(d.id, tag)
+        for (const tag of decision.clearTags) clearTag(d.id, tag)
         if (decision.close) {
           const status = await sender(
             { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
@@ -1204,14 +1204,14 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
             { keys, subject, tag: decision.close.tags[0]!, urgency: "normal" },
           )
           if (status >= 200 && status < 300) {
-            for (const tag of decision.close.tags) qClearTag.run(d.id, tag)
-            qIncCloseCount.run(d.id, day)
+            for (const tag of decision.close.tags) clearTag(d.id, tag)
+            incCloseCount(d.id, day)
           } else if (status === 404 || status === 410) {
             console.error("Push:", host, status)
             deleteDevice(d.id)
           } else {
             console.error("Push:", host, status)
-            for (const tag of decision.close.tags) qClearTag.run(d.id, tag)
+            for (const tag of decision.close.tags) clearTag(d.id, tag)
           }
         }
       }
@@ -1223,12 +1223,16 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   }
 
   // 3. Deliver due `called` notifications.
-  for (const row of qDueCalled.all(now)) {
+  const dueCalled = pushQueue.all()
+    .filter(r => r.kind === "called" && r.due <= now)
+    .sort((a, b) => a.due - b.due)
+    .slice(0, 50)
+  for (const row of dueCalled) {
     const flightKey = `call:${row.device}:${row.tag}`
     if (inFlight.has(flightKey)) continue
     inFlight.add(flightKey)
     try {
-      const d = qDevice.get(row.device)
+      const d = pushDevices.get(row.device)
       const host = d ? pushHost(d.endpoint) : undefined
       if (!d || !host) { dropExact(row); continue }
       const me = live(d.session)
@@ -1269,13 +1273,15 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
 
   // 4. Clear settled rows older than 30 days.
   const cutoff = now - CLEANUP_MS
-  for (const row of qOldTold.all(cutoff)) {
-    if (!openSet.has(row.key)) qDelToldKey.run(row.device, row.key)
+  for (const row of pushTold.all()) {
+    if (Math.max(row.told, row.reminded) <= cutoff && !openSet.has(row.key)) pushTold.del(toldKey(row.device, row.key))
   }
-  for (const row of qOldSeen.all(cutoff)) {
-    if (!openSet.has(row.key)) qDelSeenIfUnused.run(row.key)
+  const stillTold = new Set(pushTold.all().map(r => r.key))
+  for (const row of pushSeen.all()) {
+    if (row.at <= cutoff && !openSet.has(row.key) && !stillTold.has(row.key)) pushSeen.del(row.key)
   }
-  qDelOldCloses.run(localDate(cutoff, "UTC"))
+  const oldDay = localDate(cutoff, "UTC")
+  pushCloses.delWhere(r => r.day < oldDay)
 }
 
 // --- Startup & v1 -> v2 migration ---
@@ -1283,15 +1289,15 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
 /** Migrates any saved device row without v:2 to the new defaults while preserving from/to and quiet=true, and marks present needs as told. */
 export function migrateDevices(now = nowFn()) {
   const needs = currentNeeds()
-  for (const n of needs) qInsertSeen.run(n.key, now)
-  for (const d of qAllDevices.all()) {
+  for (const n of needs) insertSeen(n.key, now)
+  for (const d of pushDevices.all()) {
     if (isV2Prefs(d.prefs)) continue
     const owner = live(d.session)?.owner ?? isOwnerUser(d.user)
     const migrated = parsePrefs(d.prefs, owner)
-    qUpdatePrefs.run(savePrefsJson(migrated), d.id)
-    qDelLegacyQueue.run(d.id)
+    updatePrefs(savePrefsJson(migrated), d.id)
+    pushQueue.delWhere(r => r.device === d.id && r.kind !== "needs" && r.kind !== "live" && r.kind !== "called")
     if (owner) {
-      for (const n of needs) qInsertToldIgnore.run(d.id, n.key, now, now, "")
+      for (const n of needs) insertToldIgnore(d.id, n.key, now, now, "")
     }
   }
 }
@@ -1360,12 +1366,12 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
   if (action === "status") {
     const key = (await loadKeys()).publicKey
     const defaults = defaultPrefs(me.owner)
-    const d = endpoint ? qDevice.get(sha(endpoint)) : undefined
+    const d = endpoint ? pushDevices.get(sha(endpoint)) : undefined
     if (d && d.user === me.id) {
-      if (d.session !== me.session) qTouchSession.run(me.session, d.id, me.id)
+      if (d.session !== me.session) touchSession(me.session, d.id, me.id)
       const givenV = parseV(x.v)
       const v = givenV !== undefined ? givenV : d.v
-      if (givenV !== undefined && givenV !== d.v) qUpdateV.run(givenV, d.id, me.id)
+      if (givenV !== undefined && givenV !== d.v) updateV(givenV, d.id, me.id)
       return Response.json({ key, subscribed: true, prefs: parsePrefs(d.prefs, me.owner), tz: d.tz, defaults, v })
     }
     return Response.json({ key, subscribed: false, prefs: defaults, defaults })
@@ -1417,7 +1423,7 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     const key = asString(x.key, 300)
     const actStr = asString(x.action, 20)
     if (!endpoint || !key || !actStr) return wrong(400, "Missing endpoint, key or action.")
-    const d = qDevice.get(sha(endpoint))
+    const d = pushDevices.get(sha(endpoint))
     if (!d || d.user !== me.id) return wrong(403, "Notifications are not turned on for this device.")
     return Response.json(inWords(me, answer(me, { endpoint, key, action: actStr })))
   }

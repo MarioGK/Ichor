@@ -1,6 +1,6 @@
 /**
  * Reproducible real-browser verification and screenshot generator for agent questions (Quest 14 Task 15).
- * Seeds a temporary ICHOR_HOME/ichor.db (table docs: kind, id, json) from deploy/made-up.ts,
+ * Seeds a fake TerraScale store (`deploy/fake-ts.ts`) from deploy/made-up.ts,
  * starts Ichor via process.execPath with ICHOR_EMPTY=1, verifies conversation, quest card and quest page
  * (open and answered) at 360, 390 and 1440 px in dark and light OS color schemes (checking zero horizontal
  * overflow, >= 44 px targets, >= 16 px text inputs and dark-only styling), and writes composite PNGs
@@ -8,11 +8,11 @@
  *
  * Usage: bun deploy/question-shots.ts [--out <folder>] [--no-shots]
  */
-import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { fakeTs } from "./fake-ts.ts"
 import { findChromium } from "./logo-shots.ts"
 import { byKey, leaders, project, tasks } from "./made-up.ts"
 import { freePort } from "./side.ts"
@@ -80,13 +80,12 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
 
   let serverProc: ReturnType<typeof Bun.spawn> | undefined
   let chromeProc: ReturnType<typeof Bun.spawn> | undefined
+  const ts = fakeTs()
 
   try {
     const now = Date.now()
     const shift = now - byKey.question_choices!.at - 20 * 60_000
-    const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-    db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-    const putDoc = db.query("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)")
+    const putDoc = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
     putDoc.run("user", "owner", JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now - 86_400_000 }))
     putDoc.run("project", project.id, JSON.stringify(project))
@@ -179,8 +178,6 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
         answers: i === 0 ? ["Plain text", "Markdown"] : ["One sentence", "One paragraph"],
       }))
     }
-    db.close()
-
     const port = freePort()
     const baseUrl = `http://127.0.0.1:${port}`
     serverProc = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -192,6 +189,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
         ICHOR_EMPTY: "1",
         ICHOR_PORT: String(port),
         ICHOR_HOST: "127.0.0.1",
+        ...ts.env,
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -568,6 +566,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
   } finally {
     chromeProc?.kill()
     serverProc?.kill()
+    ts.close()
     await Bun.sleep(100)
     rmSync(tmp, { recursive: true, force: true })
   }

@@ -1,5 +1,7 @@
 /** Where the page is. Inside it is always an address by ids ("w/ID/quest/ID", see `routes.ts`), in the browser it stands in words
  *  (`../address.ts`). Links in the page keep their "#w/ID/...", and so do links from before: they turn into words here. */
+import { createElement, useSyncExternalStore } from "react"
+import { Router, type BaseLocationHook, type RouterProps } from "wouter"
 import { inner, isPage, words } from "../address.ts"
 import { liveSnapshot, onLive } from "./live.ts"
 
@@ -53,6 +55,81 @@ export function go(to: string, instead = false) {
 
 /** Hears of every change of the place. */
 export const onWhere = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
+
+const INNER_PAGES = new Set(["menu", "servers", "inbox", "quota", "skills", "folder", "schedules", "settings"])
+
+const currentPath = (): string => {
+  const raw = where()
+  const q = raw.indexOf("?")
+  const path = q >= 0 ? raw.slice(0, q) : raw
+  return path ? (path.startsWith("/") ? path : `/${path}`) : "/"
+}
+
+const currentSearch = (): string => {
+  const raw = where()
+  const q = raw.indexOf("?")
+  return q >= 0 ? raw.slice(q) : ""
+}
+
+const subscribeTo = (read: () => string) => (cb: () => void) => {
+  if (!browser) return () => {}
+  let last = read()
+  const check = () => {
+    const next = read()
+    if (next !== last) {
+      last = next
+      cb()
+    }
+  }
+  const offWhere = onWhere(check)
+  const offLive = onLive(check)
+  return () => { offWhere(); offLive() }
+}
+
+const subscribePath = subscribeTo(currentPath)
+const subscribeSearch = subscribeTo(currentSearch)
+
+const navigate = (to: string, opts?: { replace?: boolean; state?: unknown; transition?: boolean }) => {
+  const target = to.startsWith("#") ? to.slice(1) : to
+  if (!target || target === "/") {
+    go("", !!opts?.replace)
+    return
+  }
+  const q = target.indexOf("?")
+  const pathOnly = q >= 0 ? target.slice(0, q) : target
+  const queryOnly = q >= 0 ? target.slice(q) : ""
+  const clean = pathOnly.replace(/^\/+/, "")
+  const first = clean.split("/")[0] ?? ""
+  const resolved = first === "w" || first === "r" || INNER_PAGES.has(first) || !pathOnly.startsWith("/")
+    ? clean + queryOnly
+    : innerOf(pathOnly) + queryOnly
+  go(resolved, !!opts?.replace)
+}
+
+/** Wouter-compatible search hook backed by Ichor's inner address query string. */
+export const useIchorSearch = ({ ssrSearch = "" }: { ssrSearch?: string } = {}): string =>
+  useSyncExternalStore(subscribeSearch, currentSearch, () => ssrSearch)
+
+/** Wouter-compatible custom location hook syncing inner ID routes ("/w/ID/...") with human-readable browser URLs. */
+export const useIchorLocation: BaseLocationHook = Object.assign(
+  ({ ssrPath = "/" }: { ssrPath?: string } = {}): [string, typeof navigate] => [
+    useSyncExternalStore(subscribePath, currentPath, () => ssrPath),
+    navigate,
+  ],
+  {
+    searchHook: useIchorSearch,
+    hrefs: (href: string): string => {
+      if (!href || href === "/" || href === "#") return "/"
+      const innerPath = href.startsWith("#") ? href.slice(1) : href.replace(/^\/+/, "")
+      return inWords(innerPath) ?? `/#${innerPath}`
+    },
+  },
+)
+
+/** Router wrapper configured with `useIchorLocation` so child components can use wouter's `useLocation`, `useRoute`, `<Route>`, `<Switch>`, and `<Link>`. */
+export function IchorRouter({ children, ...props }: Omit<RouterProps, "hook"> & { hook?: BaseLocationHook }) {
+  return createElement(Router, { hook: useIchorLocation, ...props, children })
+}
 
 if (browser) {
   addEventListener("hashchange", () => { tidy(); told = location.href }, true)

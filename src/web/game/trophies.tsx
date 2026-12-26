@@ -8,7 +8,7 @@
 import { memo, useMemo, useState } from "react"
 import type { Leader, Project, Quest } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
-import { useLive } from "../live.ts"
+import { useLiveSlice } from "../live.ts"
 import { useTheme } from "../plate.ts"
 import { go, safeLink } from "../ui.tsx"
 import { questGlance, passedFirstTry } from "./glance.ts"
@@ -689,14 +689,14 @@ export const TrophyHallView = memo(function TrophyHallView({
 
 /** Live-connected Trophy Hall page drop-in. */
 export function TrophyHall({ project, onBack }: { project: Project; onBack?: () => void }) {
-  const live = useLive()
+  const { quest, leader, guest } = useLiveSlice(s => ({ quest: s.quest, leader: s.leader, guest: s.me?.role === "guest" }))
   return (
     <TrophyHallView
       project={project}
      
-      quests={live.quest}
-      leaders={live.leader}
-      guest={live.me?.role === "guest"}
+      quests={quest}
+      leaders={leader}
+      guest={guest}
       onBack={onBack}
     />
   )

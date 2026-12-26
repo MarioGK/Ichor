@@ -1,9 +1,9 @@
 /** A throwaway Ichor that hears a made-up T3 Code, with an owner and a member who share a God. Nothing of the real ones is touched. */
 import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
+import { fakeTs } from "./fake-ts.ts"
 import { freePort } from "./side.ts"
 
 const P = "orchestration_v2_projection_"
@@ -42,19 +42,14 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
     message: [{ id: "m1", project: "harbor", from: "you", by: "mem", text: "How is the pier?", at: now - 1_000, note: "open" }],
     server: [{ id: "here", ssh: null, on: true }], ...extra,
   }
-  const auth = new Database(join(home, "auth.db"), { create: true })
-  auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  for (const u of docs.user as { id: string; email: string }[]) auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [createHash("sha256").update(u.id).digest("hex"), u.id, u.email, now + 3_600_000])
-  auth.close()
-  const db = new Database(join(home, "ichor.db"), { create: true })
-  db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.transaction(() => { for (const [k, l] of Object.entries(docs)) for (const d of l as { id: string }[]) db.run("INSERT INTO docs VALUES (?, ?, ?)", [k, d.id, JSON.stringify(d)]) })()
-  db.close()
+  const ts = fakeTs()
+  for (const u of docs.user as { id: string; email: string }[]) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
+  for (const [k, l] of Object.entries(docs)) for (const d of l as { id: string }[]) ts.seed(k, d)
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "inherit",
-    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...env },
+    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...ts.env, ...env },
   })
-  const close = async () => { app.kill(); await app.exited; t.close(); rmSync(dir, { recursive: true, force: true }) }
+  const close = async () => { app.kill(); await app.exited; t.close(); ts.close(); rmSync(dir, { recursive: true, force: true }) }
   for (const end = Date.now() + 40_000; ; await Bun.sleep(50)) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
     if (Date.now() > end || app.exitCode !== null) { await close(); throw new Error("Ichor did not start.") }

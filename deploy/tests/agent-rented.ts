@@ -10,7 +10,6 @@
  *   failed agent install falls back to exec with a plain note, stopAll cuts rented machines, and owner/guest WS checks
  *   for all 6 skills.* orders, skillsWaiting, skillsRev, home.save -> ownerSaved, and socket payload cap.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import {
   existsSync,
@@ -24,6 +23,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 const ROOT = join(import.meta.dir, "../..")
@@ -397,21 +397,15 @@ const ichorPort = freePort()
 const ichorOrigin = `http://127.0.0.1:${ichorPort}`
 const mockOrigin = `http://127.0.0.1:${away.port}`
 
+const ts = fakeTs()
 {
   const now = Date.now()
-  const auth = new Database(`${ichorHome}/auth.db`, { create: true })
-  auth.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, 'owner', 'owner@example.invalid', 'ts', ?)", [sha("owner-tok"), now + 3_600_000])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, 'guest', 'guest@example.invalid', 'ts', ?)", [sha("guest-tok"), now + 3_600_000])
-  auth.close()
-
-  const db = new Database(`${ichorHome}/ichor.db`, { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.run("INSERT OR REPLACE INTO docs VALUES ('user', 'owner', ?)", [JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 })])
-  db.run("INSERT OR REPLACE INTO docs VALUES ('user', 'guest', ?)", [JSON.stringify({ id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 })])
+  ts.seedSession({ token: "owner-tok", user: "owner", email: "owner@example.invalid", via: "ts", until: now + 3_600_000 })
+  ts.seedSession({ token: "guest-tok", user: "guest", email: "guest@example.invalid", via: "ts", until: now + 3_600_000 })
+  ts.seed("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 })
+  ts.seed("user", { id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 })
   const models = { god: "claudeAgent/a:b", leader: "claudeAgent/a:b", party: "claudeAgent/a:b", judge: "claudeAgent/a:b", helper: "claudeAgent/a:b" }
-  db.run("INSERT OR REPLACE INTO docs VALUES ('project', 'p1', ?)", [JSON.stringify({ id: "p1", name: "Hall", url: "https://github.com/owner/p1", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"] })])
-  db.close()
+  ts.seed("project", { id: "p1", name: "Hall", url: "https://github.com/owner/p1", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"] })
 }
 
 for (const k of Object.keys(process.env)) {
@@ -434,6 +428,7 @@ Object.assign(process.env, {
   MODEL_KEY: "test-model-key",
   GITHUB_TOKEN: "test-gh-token",
   ICHOR_GITHUB_URL: mockOrigin,
+  ...ts.env,
 })
 
 const store = await import("../../src/store.ts")
@@ -882,5 +877,6 @@ try {
   agents.stop()
   away.stop(true)
   killTracked()
+  ts.close()
   process.exit(code)
 }

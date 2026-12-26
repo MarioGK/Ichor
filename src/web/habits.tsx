@@ -4,7 +4,7 @@ import { useMemo, useState, type FormEvent } from "react"
 import type { Habit, Message, Project, Quest, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
 import { Icon } from "./icons.tsx"
-import { order, useLive } from "./live.ts"
+import { order, useLiveSlice } from "./live.ts"
 import { questPath, Sure } from "./ui.tsx"
 
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
@@ -468,20 +468,19 @@ export function HabitForm({
 
 /** Standalone single-workspace routines section kept exported for compatibility. */
 export function Habits({ project }: { project: Project }) {
-  const live = useLive()
-  const list = live.habit.filter(h => h.project === project.id).sort((a, b) => a.at - b.at)
+  const { habit, connected, message, quest } = useLiveSlice(s => ({ habit: s.habit, connected: s.state === "open", message: s.message, quest: s.quest }))
+  const list = habit.filter(h => h.project === project.id).sort((a, b) => a.at - b.at)
   const [editing, setEditing] = useState<string | null>(null)
   const zones = useMemo(allZones, [])
-  const connected = live.state === "open"
   const lastMsgByHabit = useMemo(() => {
     const map = new Map<string, Message>()
-    for (const m of live.message) {
+    for (const m of message) {
       if (!m.habit) continue
       const prev = map.get(m.habit)
       if (!prev || m.at > prev.at) map.set(m.habit, m)
     }
     return map
-  }, [live.message])
+  }, [message])
 
   return (
     <section>
@@ -492,7 +491,7 @@ export function Habits({ project }: { project: Project }) {
         <ul className="habits">
           {list.map(h => editing === h.id
             ? <li key={h.id} className="habit"><HabitForm project={project.id} initial={h} onDone={() => setEditing(null)} connected={connected} /></li>
-            : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} lastMessage={lastMsgByHabit.get(h.id)} quests={live.quest} projectArchived={!!project.archived} connected={connected} />)}
+            : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} lastMessage={lastMsgByHabit.get(h.id)} quests={quest} projectArchived={!!project.archived} connected={connected} />)}
         </ul>
       )}
       {list.length < MAX_HABITS

@@ -637,7 +637,7 @@ async function runWorker(caseKind: CaseKind, runNum: number, modelSpec: string, 
   const quests = await import("../src/quests.ts")
 
   if (!store.home.startsWith(root)) throw new Error(`Store home escaped isolation: ${store.home}`)
-  if (store.state.kind !== "file") throw new Error(`Expected local file store (TS_KEY unset), got ${store.state.kind}`)
+  if (store.state.kind !== "memory") throw new Error(`Expected in-memory store (TS_KEY unset), got ${store.state.kind}`)
 
   store.save("settings", {
     id: "main",

@@ -107,7 +107,7 @@ const store = await import("../../src/store.ts")
 const { takeBack, bringBack } = await import("../../src/takeback.ts")
 
 need(store.home.startsWith(root), `Store home escaped temp folder: ${store.home}`)
-need(store.state.kind === "file", `Expected file store, got ${store.state.kind}`)
+need(store.state.kind === "memory", `Expected in-memory store, got ${store.state.kind}`)
 
 const freshLoad = () => ({
   at: Date.now(),

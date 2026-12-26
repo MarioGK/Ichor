@@ -9,12 +9,12 @@
  *
  * Usage: bun deploy/voice-message-page.ts [--shots <dir>] [--hearing-follow-up]
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { computePeaks, decodeWav, encodeWav, SAMPLE_RATE } from "../src/web/voice/wav.ts"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { webKitRecovery } from "./voice-message-webkit.ts"
 
 const hearingFollowUp = process.argv.includes("--hearing-follow-up")
@@ -293,7 +293,7 @@ async function launchChrome(chromeBin: string, wavPath: string, userDataDir: str
 
 // --- Seed database, media files, model catalog ---
 
-function seedAll(homeDir: string) {
+function seedAll(homeDir: string, ts: FakeTs) {
   mkdirSync(join(homeDir, "media"), { recursive: true, mode: 0o700 })
   const now = Date.now()
 
@@ -333,10 +333,7 @@ function seedAll(homeDir: string) {
   const longFileName = `${"quarterly_voice_summary_".repeat(8)}end.wav`
   need(longFileName.length === 199 || longFileName.length >= 190, `unexpected long name len: ${longFileName.length}`)
 
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
+  const put = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
   const project = {
     id: "proj-atlas",
@@ -504,16 +501,13 @@ function seedAll(homeDir: string) {
     },
   )
 
-  db.transaction(() => {
-    put.run("user", "owner", JSON.stringify({ id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 600_000 }))
-    put.run("server", "gamma", JSON.stringify({ id: "gamma", ssh: null, on: true, load: { at: now, online: true, cores: 8, load1: 0.4, freeGb: 16, totalGb: 32 } }))
-    put.run("project", project.id, JSON.stringify(project))
-    put.run("quest", quest.id, JSON.stringify(quest))
-    put.run("task", task1.id, JSON.stringify(task1))
-    for (const m of mediaDocs) put.run("media", m.id, JSON.stringify(m))
-    for (const msg of messages) put.run("message", String(msg.id), JSON.stringify(msg))
-  })()
-  db.close()
+  put.run("user", "owner", JSON.stringify({ id: "owner", name: "Mario", email: "owner@example.com", role: "owner", at: now - 600_000 }))
+  put.run("server", "gamma", JSON.stringify({ id: "gamma", ssh: null, on: true, load: { at: now, online: true, cores: 8, load1: 0.4, freeGb: 16, totalGb: 32 } }))
+  put.run("project", project.id, JSON.stringify(project))
+  put.run("quest", quest.id, JSON.stringify(quest))
+  put.run("task", task1.id, JSON.stringify(task1))
+  for (const m of mediaDocs) put.run("media", m.id, JSON.stringify(m))
+  for (const msg of messages) put.run("message", String(msg.id), JSON.stringify(msg))
 
   // Keep the real picker free of cached hearing results.
   writeFileSync(join(homeDir, "models.json"), JSON.stringify({
@@ -606,7 +600,8 @@ async function main() {
 
   const tmp = mkdtempSync(join(tmpdir(), "ichor-vm-page-"))
   const homeDir = join(tmp, "ichor-home")
-  seedAll(homeDir)
+  const ts = fakeTs()
+  seedAll(homeDir, ts)
 
   // Continuous fake microphone WAV (speech bursts separated by short pauses)
   const mic48 = concatF32(
@@ -675,6 +670,7 @@ async function main() {
       ICHOR_ORIGIN: ichorUrl,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ...ts.env,
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${sttServer.port}/v1` }),
       MODEL_URL: `http://127.0.0.1:${modelServer.port}/v1/chat/completions`,
       MODEL_KEY: "test-key",
@@ -1104,6 +1100,7 @@ async function main() {
     }
     sttServer.stop(true)
     modelServer.stop(true)
+    ts.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 }

@@ -36,7 +36,7 @@ import {
   type CiteSource,
   type CiteTarget,
 } from "./cite.tsx"
-import { order, useLive } from "./live.ts"
+import { order, useLiveStore } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { HIDDEN_NOTICE, makeId } from "./outbox.ts"
 import {
@@ -1525,7 +1525,7 @@ export function AgentPage({
   now,
   className,
 }: AgentPageProps) {
-  const liveState = useLive()
+  const wrong = useLiveStore(s => s.wrong)
   const url = targetUrl(target)
   const loader = useMemo<AgentLoader>(() => ({
     page: load?.page ?? defaultLoader.page,
@@ -1754,11 +1754,11 @@ export function AgentPage({
 
   // Track socket refusal (`live.wrong`) shortly after sending via default `agent.say`.
   useEffect(() => {
-    if (!liveState.wrong) return
+    if (!wrong) return
     if (Date.now() - sentAtRef.current < 10_000) {
-      setSayError(liveState.wrong)
+      setSayError(wrong)
     }
-  }, [liveState.wrong])
+  }, [wrong])
 
   // Reset state when switching to a different agent target.
   useEffect(() => {

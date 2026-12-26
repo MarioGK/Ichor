@@ -40,10 +40,10 @@ Checked by `deploy/tests/design.ts`:
 
 Put your line into a shared list where it belongs by its meaning, not at the end: at the end everybody meets.
 
-## How large
+## Modularity for parallel work
 
-- A file: about 300 lines, at most 600. The larger ones of before are named in `deploy/tests/design.ts`; that list only gets shorter.
-- A function: about 60 lines. Most clashes are in long functions where two quests change the same line. When yours gets longer, give a part of it a name and a file.
+- Split by responsibility so concurrent quests and subagents own disjoint files instead of colliding in one giant file; there is no arbitrary line-count cap—let a cohesive file be as large as it needs to be.
+- Keep functions focused so two quests rarely edit the same lines.
 - One line, one thing. A list of many fields or names in one line is changed by everybody.
 
 ## Moving code

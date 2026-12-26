@@ -14,9 +14,9 @@
  *   member/guest scoping (only their Gods, no server names or raw errors, owner-only model.hear)
  * - Every MCP token revoked and absent from curl argv, hearing.json, and logs.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 import { started } from "../pace.ts"
 
@@ -874,16 +874,12 @@ try {
   const srvHome = mkdtempSync("/tmp/ichor-sound-srv-")
   const port = freePort()
   const baseUrl = `http://127.0.0.1:${port}`
+  const ts = fakeTs()
   const now = Date.now()
   {
-    const auth = new Database(`${srvHome}/auth.db`, { create: true })
-    auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
     for (const [id, email] of [["owner", "owner@example.invalid"], ["mem", "mem@example.invalid"], ["other", "other@example.invalid"]] as const) {
-      auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha256(id), id, email, now + 3_600_000])
+      ts.seedSession({ token: id, user: id, email, via: "ts", until: now + 3_600_000 })
     }
-    auth.close()
-    const db = new Database(`${srvHome}/ichor.db`, { create: true })
-    db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
     const seedDocs: Record<string, Record<string, unknown>[]> = {
       user: [
         { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 },
@@ -913,9 +909,8 @@ try {
       ],
     }
     for (const [k, list] of Object.entries(seedDocs)) {
-      for (const d of list) db.run("INSERT INTO docs VALUES (?, ?, ?)", [k, String(d.id), JSON.stringify(d)])
+      for (const d of list) ts.seed(k, d as { id: string } & Record<string, unknown>)
     }
-    db.close()
     mkdirSync(`${srvHome}/media`, { recursive: true })
   }
 
@@ -934,6 +929,7 @@ try {
       ICHOR_OWNER: "owner@example.invalid",
       ICHOR_EMPTY: "1",
       SPEECH: process.env.SPEECH!,
+      ...ts.env,
     },
   })
 
@@ -1030,6 +1026,7 @@ try {
   } finally {
     app.kill()
     await app.exited
+    ts.close()
     rmSync(srvHome, { recursive: true, force: true })
   }
 

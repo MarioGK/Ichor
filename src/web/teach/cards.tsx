@@ -3,11 +3,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { label, splitModel } from "../../model-words.ts"
 import { rulesFor, stateOf } from "../../teach.ts"
 import type { Project, TeachRule } from "../../types.ts"
-import { isOwner } from "../../rights.ts"
 import { Dictation } from "../dictation.tsx"
 import { Button } from "../game/kit.tsx"
 import { ArtIcon } from "../game/world.tsx"
-import { change, useLive } from "../live.ts"
+import { change, useLiveSlice, useOwner } from "../live.ts"
 import { ModelPick, unavailableWhy, useModels, type ModelsHook } from "../models.tsx"
 import { useKeeper } from "../settings/save.ts"
 import { DeepSeek } from "./deepseek.tsx"
@@ -24,14 +23,13 @@ const trimmed = (rules: TeachRule[]) => rules.map(r => ({ ...r, examples: r.exam
 const allowedIn = (g: Project) => [g.models.party, ...(g.allowed?.party ?? [])]
 
 export function TeachCards({ p }: { p?: Project }) {
-  const owner = isOwner(useLive().me)
+  const owner = useOwner()
   return owner ? <Cards key={p?.id ?? "all"} p={p} /> : null
 }
 
 function Cards({ p }: { p?: Project }) {
-  const live = useLive(), cat = useModels(), phone = usePhone()
-  const settings = live.settings.find(s => s.id === "main")
-  const gods = live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const { settings, projects } = useLiveSlice(s => ({ settings: s.settings.find(x => x.id === "main"), projects: s.project })), cat = useModels(), phone = usePhone()
+  const gods = projects.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name))
   const theirs = rulesFor(p, settings)
   const own = !p || !!p.teach
   const project = p ? { project: p.id } : {}

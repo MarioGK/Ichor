@@ -14,7 +14,7 @@ import { DiffView } from "./folder.tsx"
 import { Button, Tabs } from "./game/kit.tsx"
 import { ArtIcon } from "./game/world.tsx"
 import { Icon } from "./icons.tsx"
-import { onSkills, order, useLive, type SkillText, type State } from "./live.ts"
+import { onSkills, order, useLiveSlice, type SkillText, type State } from "./live.ts"
 import skillsCss from "./skills.css" with { type: "text" }
 import { clock, day, go, short } from "./ui.tsx"
 
@@ -854,7 +854,7 @@ export function SkillsContent({
 // --- Live stateful SkillsPage ---
 
 export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: () => void } = {}) {
-  const liveStore = useLive()
+  const liveStore = useLiveSlice(s => ({ me: s.me, state: s.state, hellos: s.hellos, wrong: s.wrong }))
   const live = propLive ?? liveStore
   const owner = isOwner(live.me)
 

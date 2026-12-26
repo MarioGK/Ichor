@@ -17,7 +17,6 @@
  *      and hanging speech service bounded wait (early Send waits then sends with stills + missing note).
  *   5. Optional `--shots` flag writes phone/desktop dark/light screenshots into `$HOME/ichor/shots/`.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -112,14 +111,9 @@ function jpegInfo(bytes: Uint8Array): { width: number; height: number; orientati
   return { width, height, orientation }
 }
 
-/** Reads docs directly from the running server's SQLite DB (read-only snapshot). */
-function readDbDocs<T>(ichorHome: string, kind: string): T[] {
-  const db = new Database(join(ichorHome, "ichor.db"), { readonly: true })
-  try {
-    return db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = ?").all(kind).map(r => JSON.parse(r.json) as T)
-  } finally {
-    db.close()
-  }
+/** Reads docs directly from the running server's fake TerraScale store. */
+function readDbDocs<T>(server: IchorServer, kind: string): T[] {
+  return server.ts.docs<T>(kind)
 }
 
 async function checkNoHorizontalScroll(page: Page, label: string) {
@@ -308,8 +302,8 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
   const words = `Keep these notes for ${quest.title}.`
   const expected = `About quest ${quest.n}, "${quest.title}": \n${words}`
   const shot = quest.shots![0]!
-  const media = () => readDbDocs<Media>(server.home, "media")
-  const messages = () => readDbDocs<Message>(server.home, "message").filter(m => m.from === "you")
+  const media = () => readDbDocs<Media>(server, "media")
+  const messages = () => readDbDocs<Message>(server, "message").filter(m => m.from === "you")
   const before = new Set(media().map(m => m.id))
   const sent = messages().length
   if (await page.eval<string>("location.pathname") !== chat) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
@@ -525,15 +519,8 @@ async function main() {
       ICHOR_SPEECH_TIMEOUT_MS: "2000",
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${speechServer.port}`, token: "test-token", model: "whisper-1" }),
     },
-    beforeStart(ichorHome) {
-      // Seed guest session in auth.db so the guest can sign in via cookie.
-      const adb = new Database(join(ichorHome, "auth.db"), { create: true })
-      adb.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-      adb.run(
-        "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
-        [sha256Hex(guestToken), guestUser.id, guestUser.email, "ts", Date.now() + 86_400_000],
-      )
-      adb.close()
+    beforeStart(_ichorHome, ts) {
+      ts.seedSession({ token: guestToken, user: guestUser.id, email: guestUser.email, via: "ts", until: Date.now() + 86_400_000 })
     },
   })
 
@@ -748,7 +735,7 @@ async function main() {
     need(chatStills === 0, `Found ${chatStills} still images in chat`)
 
     // --- 5. Verify stored files in DB & on disk (type, size, no place, upright, stills, words) ---
-    const allMedia = readDbDocs<Media>(server.home, "media")
+    const allMedia = readDbDocs<Media>(server, "media")
     const findStored = (pred: (m: Media) => boolean, label: string) => {
       const m = allMedia.find(pred)
       need(m, `Missing stored media: ${label}`)
@@ -914,7 +901,7 @@ async function main() {
       return items.length === 3 && items.every(li => !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong"));
     })()`, { timeout: 30_000, label: "5 MB upload resumed and finished" })
 
-    const st5mb = readDbDocs<Media>(server.home, "media").find(m => m.name === "notes-5mb.txt")
+    const st5mb = readDbDocs<Media>(server, "media").find(m => m.name === "notes-5mb.txt")
     need(st5mb, "notes-5mb.txt not stored after offline resume")
     need(sha256Hex(readFileSync(join(server.home, "media", st5mb.id))) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
 
@@ -1022,7 +1009,7 @@ async function main() {
     const hangElapsed = Date.now() - tHang0
     speechHang = false
 
-    const hungVideos = readDbDocs<Media>(server.home, "media").filter(m => m.name === "talk.mp4" && m.project === "proj-1")
+    const hungVideos = readDbDocs<Media>(server, "media").filter(m => m.name === "talk.mp4" && m.project === "proj-1")
     const hungVid = hungVideos.sort((a, b) => b.at - a.at)[0]
     need(hungVid?.film && hungVid.film.stills.length >= 2 && hungVid.film.missing?.some(m => /took too long/i.test(m)),
       `Hanging speech video missing stills or timeout note: ${JSON.stringify(hungVid?.film)}`)
@@ -1077,7 +1064,7 @@ async function main() {
     need(proofDraft.includes("Please also tighten the header spacing."), `Existing draft words were lost: "${proofDraft}"`)
 
     // Confirm nothing was sent by itself.
-    const ownerMsgs = readDbDocs<Message>(server.home, "message").filter(m => m.project === "proj-1")
+    const ownerMsgs = readDbDocs<Message>(server, "message").filter(m => m.project === "proj-1")
     need(!ownerMsgs.some(m => m.text.includes("About quest 12")), "Proof mark sent itself instead of staying in draft")
 
     await clearDraft(page)
@@ -1114,7 +1101,7 @@ async function main() {
     await clickCenter(guestPage, ".say .send", { touch: true })
     await guestPage.waitFor(`document.querySelectorAll(".tray li").length === 0`, { timeout: 10_000, label: "Member sent marked copy in shared workspace" })
 
-    const guestMarked = readDbDocs<Media>(server.home, "media").find(m => m.by === "guest-1" && m.project === "proj-2" && m.name.includes("marked"))
+    const guestMarked = readDbDocs<Media>(server, "media").find(m => m.by === "guest-1" && m.project === "proj-2" && m.name.includes("marked"))
     need(guestMarked && guestMarked.project === "proj-2", `Member marked copy missing or wrong project: ${JSON.stringify(guestMarked)}`)
 
     // Guest isolation: guest can read room files, gets 404 on owner workspace files (photos, stills, proof).

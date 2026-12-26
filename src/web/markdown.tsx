@@ -1,7 +1,8 @@
 /** The text of agents and people: paragraphs, lists, bold, code, diff blocks, safe links, tables, charts and optional chat blocks.
- *  It becomes elements, never HTML. */
+ *  Uses marked's Lexer to build React elements only — never HTML. */
+import { Lexer, type Token, type Tokens } from "marked"
 import { Button } from "./game/kit.tsx"
-import { Component, memo, useEffect, useRef, useState, type ReactNode } from "react"
+import { Component, Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react"
 import { formatValue, parseBlocks, type Align, type BracketBlock, type ChartBlock, type TableBlock } from "../blocks.ts"
 import { DiffBlock } from "./diff-lazy.tsx"
 import { isT3Link, type PlaceFn } from "./places.ts"
@@ -10,10 +11,12 @@ export type { PlaceFn }
 
 const DIFF_FOLD_LINES = 2_000
 
-const INLINE =
-  /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|\*\*([^\n]+?)\*\*|\[([^\]\n]{1,300})\]\(([^\s)\n]{1,2000})\)|((?:https?|file):\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*]|(?<![\w.-])(?:t3code|t3):(?:\/\/)?[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])|((?<![\w/.-])\/(?:home|Users|tmp|var|srv|opt|root|workspace|workspaces)\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g
+const BARE_TARGET =
+  /(file:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*]|(?<![\w.-])(?:t3code|t3):(?:\/\/)?[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])|((?<![\w/.-])\/(?:home|Users|tmp|var|srv|opt|root|workspace|workspaces)\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])/g
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const newLexer = () => new Lexer({ gfm: true, breaks: false })
 
 function safeHref(href?: string): { href: string; internal: boolean } | undefined {
   if (!href) return undefined
@@ -23,7 +26,7 @@ function safeHref(href?: string): { href: string; internal: boolean } | undefine
   return undefined
 }
 
-function renderLink(href: string, text: ReactNode, key: number, internal = false) {
+function renderLink(href: string, text: ReactNode, key: string, internal = false) {
   return internal
     ? <a key={key} href={href}>{text}</a>
     : <a key={key} href={href} target="_blank" rel="noopener noreferrer">{text}</a>
@@ -38,8 +41,9 @@ function plainText(text: string, names: string[], key: string): ReactNode {
 function resolveLinkToken(
   target: string,
   label: string | undefined,
+  labelNode: ReactNode | undefined,
   place: PlaceFn | undefined,
-  key: number,
+  key: string,
 ): ReactNode {
   if (place) {
     const resolved = place(target, label)
@@ -51,51 +55,86 @@ function resolveLinkToken(
   }
   const safe = safeHref(target)
   if (safe) {
-    const text = label ?? target.replace(/^https?:\/\//i, "")
+    const text = labelNode ?? label ?? target.replace(/^https?:\/\//i, "")
     return renderLink(safe.href, text, key, safe.internal)
   }
+  if (labelNode !== undefined) return labelNode
   if (label !== undefined) return label
   if (isT3Link(target)) return "agent"
   return target
 }
 
-function inline(text: string, names: string[], place?: PlaceFn, depth = 0): ReactNode[] {
+function renderPlain(text: string, names: string[], place: PlaceFn | undefined, keyPrefix: string): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0, k = 0
-  for (const m of text.matchAll(INLINE)) {
-    out.push(plainText(text.slice(last, m.index), names, `${k}`))
-    const [all, _ticks, code, bold, label, target, bareUrl, barePath, soft] = m
-    k++
-    const codeText = code !== undefined && code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code)
-      ? code.slice(1, -1)
-      : code
-    if (codeText !== undefined) {
-      out.push(<code key={k}>{codeText}</code>)
-    } else if (bold !== undefined) {
-      out.push(<strong key={k}>{depth < 2 ? inline(bold, names, place, depth + 1) : bold}</strong>)
-    } else if (target !== undefined) {
-      out.push(resolveLinkToken(target, label, place, k))
-    } else if (bareUrl !== undefined) {
-      out.push(resolveLinkToken(bareUrl, undefined, place, k))
+  for (const m of text.matchAll(BARE_TARGET)) {
+    const idx = m.index ?? 0
+    if (idx > last) out.push(<Fragment key={`${keyPrefix}-p${k}`}>{plainText(text.slice(last, idx), names, `${keyPrefix}-m${k}`)}</Fragment>)
+    const [all, bareUrl, barePath] = m
+    const key = `${keyPrefix}-b${k++}`
+    if (bareUrl !== undefined) {
+      out.push(<Fragment key={key}>{resolveLinkToken(bareUrl, undefined, undefined, place, key)}</Fragment>)
     } else if (barePath !== undefined) {
       if (place) {
         const resolved = place(barePath)
         if (resolved) {
           const safe = safeHref(resolved.href)
-          out.push(safe ? renderLink(safe.href, resolved.text, k, safe.internal) : resolved.text)
+          out.push(<Fragment key={key}>{safe ? renderLink(safe.href, resolved.text, key, safe.internal) : resolved.text}</Fragment>)
         } else {
           out.push(barePath)
         }
       } else {
         out.push(barePath)
       }
-    } else {
-      out.push(<em key={k}>{soft}</em>)
     }
-    last = m.index + all.length
+    last = idx + all.length
   }
-  out.push(plainText(text.slice(last), names, "end"))
+  if (last < text.length) out.push(<Fragment key={`${keyPrefix}-end`}>{plainText(text.slice(last), names, `${keyPrefix}-me`)}</Fragment>)
   return out
+}
+
+function renderInlineTokens(tokens: readonly Token[], names: string[], place: PlaceFn | undefined, keyPrefix: string): ReactNode[] {
+  return tokens.map((tok, i) => {
+    const k = `${keyPrefix}-${i}`
+    switch (tok.type) {
+      case "codespan":
+        return <code key={k}>{(tok as Tokens.Codespan).text}</code>
+      case "strong":
+        return <strong key={k}>{renderInlineTokens((tok as Tokens.Strong).tokens, names, place, k)}</strong>
+      case "em":
+        return <em key={k}>{renderInlineTokens((tok as Tokens.Em).tokens, names, place, k)}</em>
+      case "del":
+        return <del key={k}>{renderInlineTokens((tok as Tokens.Del).tokens, names, place, k)}</del>
+      case "link": {
+        const l = tok as Tokens.Link
+        if (l.autolink && /^mailto:/i.test(l.href)) return <Fragment key={k}>{l.raw}</Fragment>
+        if (l.autolink) return <Fragment key={k}>{resolveLinkToken(l.href, undefined, undefined, place, k)}</Fragment>
+        const labelNode = l.tokens?.length ? renderInlineTokens(l.tokens, names, place, k) : l.text
+        return <Fragment key={k}>{resolveLinkToken(l.href, l.text, labelNode, place, k)}</Fragment>
+      }
+      case "image":
+        return <Fragment key={k}>{(tok as Tokens.Image).text || tok.raw}</Fragment>
+      case "br":
+        return <br key={k} />
+      case "escape":
+        return <Fragment key={k}>{(tok as Tokens.Escape).text}</Fragment>
+      case "html":
+        return <Fragment key={k}>{tok.raw}</Fragment>
+      case "checkbox":
+        return <Fragment key={k}>{(tok as Tokens.Checkbox).checked ? "[x] " : "[ ] "}</Fragment>
+      case "text": {
+        const t = tok as Tokens.Text
+        if (t.tokens?.length) return <Fragment key={k}>{renderInlineTokens(t.tokens, names, place, k)}</Fragment>
+        return <Fragment key={k}>{renderPlain(t.text, names, place, k)}</Fragment>
+      }
+      default:
+        return <Fragment key={k}>{renderPlain(tok.raw, names, place, k)}</Fragment>
+    }
+  })
+}
+
+function inline(text: string, names: string[], place?: PlaceFn, keyPrefix = "i"): ReactNode[] {
+  return renderInlineTokens(newLexer().inlineTokens(text), names, place, keyPrefix)
 }
 
 class DiffFenceBoundary extends Component<{ code: string; children: ReactNode }, { failed: boolean }> {
@@ -180,31 +219,74 @@ function LazyDiffFence({ code, lang }: { code: string; lang?: string }) {
   )
 }
 
-const ITEM = /^\s*(?:[-*•]|(\d{1,3})[.)])\s+(.*)$/
+function renderCodeBlock(rawLang: string, code: string, key: string): ReactNode {
+  const parts = rawLang.trim().split(/\s+/)
+  const lang = (parts[0] ?? "").toLowerCase()
+  if (lang === "diff" || lang === "patch") {
+    return <LazyDiffFence key={key} code={code} lang={parts[1] || undefined} />
+  }
+  return <pre key={key} tabIndex={0}><code>{code}</code></pre>
+}
 
-function renderTextSegment(text: string, names: string[], keyPrefix: string, place?: PlaceFn): ReactNode[] {
+function renderBlockTokens(tokens: readonly Token[], names: string[], place: PlaceFn | undefined, keyPrefix: string, inlineText = false): ReactNode[] {
   const out: ReactNode[] = []
-  const lines = text.split("\n")
-  for (let i = 0; i < lines.length;) {
-    const l = lines[i]!
-    if (!l.trim()) { i++; continue }
-    if (ITEM.test(l)) {
-      const items: string[] = [], first = ITEM.exec(l)![1], ordered = first !== undefined
-      for (; i < lines.length; i++) {
-        const m = ITEM.exec(lines[i]!)
-        if (m && (m[1] !== undefined) === ordered) items.push(m[2]!)
-        else if (!m && /^\s{2,}\S/.test(lines[i]!)) items[items.length - 1] += `\n${lines[i]!.trim()}`
-        else break
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!
+    const k = `${keyPrefix}-${i}`
+    switch (tok.type) {
+      case "space":
+      case "def":
+        break
+      case "heading": {
+        const h = tok as Tokens.Heading
+        out.push(<p key={k}><strong>{renderInlineTokens(h.tokens, names, place, k)}</strong></p>)
+        break
       }
-      const list = items.map((x, n) => <li key={n}>{inline(x, names, place)}</li>)
-      out.push(ordered ? <ol key={`${keyPrefix}-${out.length}`} start={Number(first)}>{list}</ol> : <ul key={`${keyPrefix}-${out.length}`}>{list}</ul>)
-    } else if (/^#{1,6}\s/.test(l)) {
-      out.push(<p key={`${keyPrefix}-${out.length}`}><strong>{inline(l.replace(/^#+\s+/, ""), names, place)}</strong></p>)
-      i++
-    } else {
-      const para: string[] = []
-      for (; i < lines.length && lines[i]!.trim() && !ITEM.test(lines[i]!) && !/^#{1,6}\s/.test(lines[i]!); i++) para.push(lines[i]!)
-      out.push(<p key={`${keyPrefix}-${out.length}`}>{inline(para.join("\n"), names, place)}</p>)
+      case "paragraph": {
+        const p = tok as Tokens.Paragraph
+        out.push(<p key={k}>{renderInlineTokens(p.tokens, names, place, k)}</p>)
+        break
+      }
+      case "text": {
+        const t = tok as Tokens.Text
+        const inner = t.tokens?.length ? renderInlineTokens(t.tokens, names, place, k) : renderPlain(t.text, names, place, k)
+        out.push(inlineText ? <Fragment key={k}>{inner}</Fragment> : <p key={k}>{inner}</p>)
+        break
+      }
+      case "list": {
+        const list = tok as Tokens.List
+        const items = list.items.map((item, idx) => (
+          <li key={`${k}-li-${idx}`}>
+            {renderBlockTokens(item.tokens, names, place, `${k}-li-${idx}`, !item.loose)}
+          </li>
+        ))
+        out.push(list.ordered
+          ? <ol key={k} start={list.start === "" ? 1 : list.start}>{items}</ol>
+          : <ul key={k}>{items}</ul>)
+        break
+      }
+      case "checkbox":
+        out.push(<Fragment key={k}>{(tok as Tokens.Checkbox).checked ? "[x] " : "[ ] "}</Fragment>)
+        break
+      case "code": {
+        const c = tok as Tokens.Code
+        out.push(renderCodeBlock(c.lang ?? "", c.text, k))
+        break
+      }
+      case "blockquote": {
+        const bq = tok as Tokens.Blockquote
+        out.push(<blockquote key={k}>{renderBlockTokens(bq.tokens, names, place, k)}</blockquote>)
+        break
+      }
+      case "hr":
+        out.push(<hr key={k} />)
+        break
+      case "html":
+        out.push(<p key={k}>{tok.raw}</p>)
+        break
+      default:
+        if (tok.raw.trim()) out.push(<p key={k}>{renderPlain(tok.raw, names, place, k)}</p>)
+        break
     }
   }
   return out
@@ -213,7 +295,7 @@ function renderTextSegment(text: string, names: string[], keyPrefix: string, pla
 const alignAttr = (a: Align | undefined) => a && a !== "left" ? a : undefined
 
 export function MarkdownTable({ block, names = [], place }: { block: TableBlock; names?: string[]; place?: PlaceFn }) {
-  const headings = block.headers.map(h => inline(h, names, place))
+  const headings = block.headers.map((h, i) => inline(h, names, place, `th-${i}`))
   return <div className="md-table-wrap" tabIndex={0} role="region" aria-label="Table">
     <table className="md-table">
       <thead>
@@ -224,7 +306,7 @@ export function MarkdownTable({ block, names = [], place }: { block: TableBlock;
       <tbody>
         {block.rows.map((row, ri) => <tr key={ri}>
           {row.map((cell, ci) => {
-            const value = inline(cell, names, place)
+            const value = inline(cell, names, place, `td-${ri}-${ci}`)
             const heading = headings.length > 4 ? headings[ci] : undefined
             return <td key={ci} data-align={alignAttr(block.align[ci])}>
               {heading ? <>
@@ -407,15 +489,9 @@ export const Markdown = memo(function Markdown({ text, names = [], place, render
     const b = blocks[i]!
     const key = `b-${i}`
     if (b.kind === "text") {
-      out.push(...renderTextSegment(b.text, names, key, place))
+      out.push(...renderBlockTokens(newLexer().lex(b.text), names, place, key))
     } else if (b.kind === "code") {
-      const parts = b.lang.trim().split(/\s+/)
-      const lang = (parts[0] ?? "").toLowerCase()
-      if (lang === "diff" || lang === "patch") {
-        out.push(<LazyDiffFence key={key} code={b.code} lang={parts[1] || undefined} />)
-      } else {
-        out.push(<pre key={key} tabIndex={0}><code>{b.code}</code></pre>)
-      }
+      out.push(renderCodeBlock(b.lang, b.code, key))
     } else if (b.kind === "table") {
       out.push(<MarkdownTable key={key} block={b} names={names} place={place} />)
     } else if (b.kind === "chart") {

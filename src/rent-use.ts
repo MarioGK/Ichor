@@ -2,23 +2,14 @@
  * How well each rented machine was used while it was awake, day by day: how full its cores were, the tests that ran there,
  * and what that cost. It is kept after a machine is ended, so that one can see whether renting was worth its money.
  */
-import { Database } from "bun:sqlite"
-import { chmodSync } from "node:fs"
-import { home } from "./store.ts"
+import { privateTable } from "./private-store.ts"
 
-const path = `${home}/rent-use.db`
-const db = new Database(path, { create: true })
-chmodSync(path, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-// Enough with a WAL, and a slow disk does not hold up everything else.
-db.run(`PRAGMA synchronous = ${process.env.ICHOR_TEST ? "OFF" : "NORMAL"}`)
-db.run("CREATE TABLE IF NOT EXISTS used (server TEXT, day TEXT, project TEXT, kind TEXT, made INTEGER, last INTEGER, awake_ms INTEGER DEFAULT 0, work_ms REAL DEFAULT 0, tests INTEGER DEFAULT 0, test_ms INTEGER DEFAULT 0, usd REAL DEFAULT 0, PRIMARY KEY (server, day))")
 /** The days of Agent 37, which counts by UTC. */
 const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10)
 
 export type Used = { server: string; day: string; project: string; kind: string; made: number; last: number; awake_ms: number; work_ms: number; tests: number; test_ms: number; usd: number }
-const one = db.query<Used, [string, string]>("SELECT * FROM used WHERE server = ? AND day = ?")
-const every = db.query<Used, [number]>("SELECT * FROM used WHERE last > ? ORDER BY made")
+const used = privateTable<Used>("rent_use")
+const keyOf = (server: string, day: string) => `${server}\0${day}`
 
 /** The last minutes of each machine, to see whether it is hardly used right now. */
 const lately = new Map<string, { at: number; part: number }[]>()
@@ -30,9 +21,29 @@ const waiting = new Map<string, Look>()
 let written = 0
 function flush(now: number) {
   written = now
+  const day = dayOf(now)
   for (const x of waiting.values()) {
-    db.run("INSERT OR IGNORE INTO used (server, day, project, kind, made, last) VALUES (?, ?, ?, ?, ?, ?)", [x.server, dayOf(now), x.project, x.kind, x.made, now])
-    db.run("UPDATE used SET last = ?, awake_ms = awake_ms + ?, work_ms = work_ms + ?, usd = usd + ? WHERE server = ? AND day = ?", [now, Math.round(x.ms), x.ms * x.part, x.usd, x.server, dayOf(now)])
+    const id = keyOf(x.server, day)
+    const cur = used.get(id) ?? {
+      server: x.server,
+      day,
+      project: x.project,
+      kind: x.kind,
+      made: x.made,
+      last: now,
+      awake_ms: 0,
+      work_ms: 0,
+      tests: 0,
+      test_ms: 0,
+      usd: 0,
+    }
+    used.set(id, {
+      ...cur,
+      last: now,
+      awake_ms: cur.awake_ms + Math.round(x.ms),
+      work_ms: cur.work_ms + x.ms * x.part,
+      usd: cur.usd + x.usd,
+    })
   }
   waiting.clear()
 }
@@ -49,7 +60,10 @@ export function count(looks: Look[], now = Date.now()) {
 /** A test ran there for so long. */
 export function tested(server: string, ms: number, now = Date.now()) {
   flush(now)
-  db.run("UPDATE used SET tests = tests + 1, test_ms = test_ms + ? WHERE server = ? AND day = ?", [Math.round(ms), server, dayOf(now)])
+  const id = keyOf(server, dayOf(now))
+  const cur = used.get(id)
+  if (!cur) return
+  used.set(id, { ...cur, tests: cur.tests + 1, test_ms: cur.test_ms + Math.round(ms) })
 }
 
 /** How full its cores were in the last minutes, or nothing while that is not known for `long` enough. */
@@ -62,5 +76,5 @@ export function full(server: string, now = Date.now(), long = timing.latelyMs * 
 export const forget = (server: string) => void lately.delete(server)
 
 /** What this machine did today. */
-export const usedOf = (server: string, now = Date.now()) => one.get(server, dayOf(now)) ?? undefined
-export const usedSince = (at: number) => every.all(at)
+export const usedOf = (server: string, now = Date.now()) => used.get(keyOf(server, dayOf(now)))
+export const usedSince = (at: number) => used.all().filter(r => r.last > at).sort((a, b) => a.made - b.made)

@@ -13,12 +13,12 @@
  *     the same for a member
  * - `god.ts` (`formatNotes`, `apply`) for quoted blocks, quest steer fallback, answer quest link, and quest words/media
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { exact, lookKey, snippet } from "../../src/reply.ts"
 import { isStateLine } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -72,12 +72,14 @@ need(lookKey("p1") === "w:p1", "lookKey mismatch")
 
 const home = mkdtempSync("/tmp/ichor-reply-"), port = freePort(), url = `http://127.0.0.1:${port}`
 
+const ts = fakeTs()
 let oauthUser = { sub: "guest-1", email: "guest1@example.com", name: "Guest One" }
 let asked = new URLSearchParams()
 const fakeOAuth = Bun.serve({
-  hostname: "127.0.0.1", port: 0,
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   async fetch(r): Promise<Response> {
     const path = new URL(r.url).pathname
+    if (path.startsWith("/databases/") || path === "/buckets" || path.startsWith("/buckets/")) return fetch(new URL(path + new URL(r.url).search, ts.url), r)
     if (path === "/oauth/userinfo") return Response.json({ ...oauthUser, email_verified: true })
     const form = new URLSearchParams(await r.text())
     if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
@@ -92,7 +94,8 @@ const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   env: {
     PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1",
     ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1",
-    TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+    TS_URL: terrascale, TS_KEY: ts.apiKey, TS_DATABASE: ts.database,
+    TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   },
 })
 let app = spawnApp()
@@ -216,10 +219,8 @@ try {
   app.kill()
   await app.exited
 
-  const db = new Database(`${home}/ichor.db`)
   const now = Date.now()
-  const putDoc = (kind: string, doc: { id: string }) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  const putDoc = (kind: string, doc: Record<string, unknown>) => ts.seed(kind, doc)
 
   const qAlphaOwner: Quest = { id: "q-alpha-owner", n: 1, project: alpha.id, title: "Owner private quest", goal: "Private goal", state: "working", round: 1, at: now - 5000 }
   const qHall: Quest = { id: "q-hall", n: 2, project: hall.id, title: "Hall quest", goal: "Hall goal", state: "working", round: 1, at: now - 4000 }
@@ -236,11 +237,9 @@ try {
   putDoc("message", fromBeta)
 
   // Also seed stale looked key on owner to test cleanup on write.
-  const ownerRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'user' AND id = ?").get("owner")!
-  const ownerUser = JSON.parse(ownerRow.json)
+  const ownerUser = ts.get("user", "owner")!
   ownerUser.looked = { "w:deleted-workspace": now - 10_000, "r:deleted-room": now - 9_000 }
   putDoc("user", ownerUser)
-  db.close()
 
   app = spawnApp()
   await waitReady()
@@ -378,23 +377,17 @@ try {
   app.kill()
   await app.exited
 
-  const db2 = new Database(`${home}/ichor.db`)
-  db2.run("DELETE FROM docs WHERE kind = 'user' AND id = 'owner'")
+  ts.remove("user", "owner")
   // Seed 5,400 workspace messages in Beta and 5 in Hall to test `older` with `since`!
   const baseAt = now - 60_000_000
-  const ins = db2.query("INSERT OR REPLACE INTO docs VALUES ('message', ?, ?)")
-  const tx = db2.transaction(() => {
-    for (let i = 0; i < 5_400; i++) {
-      const m: Message = { id: `ms-${String(i).padStart(4, "0")}`, project: beta.id, from: "you", by: "owner", text: `Msg ${i}`, at: baseAt + i * 1000 }
-      ins.run(m.id, JSON.stringify(m))
-    }
-    for (let i = 0; i < 5; i++) {
-      const m: Message = { id: `mr-${i}`, project: hall.id, from: "you", by: "guest-1", text: `Hall msg ${i}`, at: baseAt + (100 + i) * 1000 }
-      ins.run(m.id, JSON.stringify(m))
-    }
-  })
-  tx()
-  db2.close()
+  for (let i = 0; i < 5_400; i++) {
+    const m: Message = { id: `ms-${String(i).padStart(4, "0")}`, project: beta.id, from: "you", by: "owner", text: `Msg ${i}`, at: baseAt + i * 1000 }
+    ts.seed("message", m)
+  }
+  for (let i = 0; i < 5; i++) {
+    const m: Message = { id: `mr-${i}`, project: hall.id, from: "you", by: "guest-1", text: `Hall msg ${i}`, at: baseAt + (100 + i) * 1000 }
+    ts.seed("message", m)
+  }
 
   app = spawnApp()
   await waitReady()
@@ -529,6 +522,7 @@ try {
 } finally {
   try { app.kill() } catch {}
   fakeOAuth.stop(true)
+  ts.close()
   rmSync(home, { recursive: true, force: true })
 }
 process.exit(code)

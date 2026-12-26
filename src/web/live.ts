@@ -1,5 +1,6 @@
 /** The documents of the server, live. */
-import { useCallback, useSyncExternalStore } from "react"
+import { create } from "zustand"
+import { useShallow } from "zustand/react/shallow"
 import { historyStart, REACH_MAX } from "../chat-history.ts"
 import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
@@ -15,6 +16,8 @@ import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
 import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
+
+export { useShallow }
 
 type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
@@ -41,6 +44,18 @@ export type State = All & {
   version: string
   /** Increments on each socket `hello`. */
   hellos: number
+}
+export type LiveStore = State & {
+  /** Stable `State` snapshot excluding task-only, unread-mark, and `ownUse` updates. */
+  snap: State
+  tasksByQuest: Map<string, Task[]>
+  allTasks: Task[]
+  leaderById: Map<string, Leader>
+  projectById: Map<string, Project>
+  /** Unread marks live apart from `user`/`me` so `look` never re-renders message lists. */
+  marks: Map<string, number>
+  /** Ichor's own container usage, kept apart so 2-second updates only re-render its card. */
+  ownUse?: OwnUse
 }
 export type LiveHello = {
   reconnect: boolean
@@ -73,10 +88,7 @@ export type SkillsReply = {
   skillsWaiting?: number
 }
 export type AgentCode = { server: string; line: string; until: number }
-export type AgentReply = {
-  agentCode?: AgentCode
-  agents?: AgentJoinEntry[]
-}
+export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 /** Only the fields that changed. */
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
@@ -89,77 +101,58 @@ const maps = Object.fromEntries(names.map(k => [k, new Map()])) as unknown as { 
 const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]])) as unknown as All
 
 const EMPTY_TASKS: Task[] = []
-let tasksByQuest = new Map<string, Task[]>()
-let allTasks: Task[] = []
-let leaderById = new Map<string, Leader>()
-let projectById = new Map<string, Project>()
 const dirtyTaskQuests = new Set<string>()
 let rebuildAllTaskQuests = false
 let leaderMapDirty = false
 let projectMapDirty = false
 
-let now: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
-const listeners = new Set<() => void>()
-const questTaskListeners = new Map<string, Set<() => void>>()
-const allTaskListeners = new Set<() => void>()
-const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
-const subscribeAllTasks = (f: () => void) => (allTaskListeners.add(f), () => void allTaskListeners.delete(f))
-const subscribeQuestTasks = (questId: string) => (f: () => void) => {
-  let set = questTaskListeners.get(questId)
-  if (!set) questTaskListeners.set(questId, set = new Set())
-  set.add(f)
-  return () => {
-    set!.delete(f)
-    if (!set!.size) questTaskListeners.delete(questId)
+const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
+export const useLiveStore = create<LiveStore>((_set, get, api) => {
+  // Ichor is client-rendered only; let static-markup tests read the live store state.
+  api.getInitialState = get
+  return {
+    ...initialState,
+    snap: initialState,
+    tasksByQuest: new Map<string, Task[]>(),
+    allTasks: [],
+    leaderById: new Map<string, Leader>(),
+    projectById: new Map<string, Project>(),
+    marks: new Map<string, number>(),
   }
-}
-const snapshot = () => now
-export const liveSnapshot = snapshot
+})
+
+export const liveSnapshot = () => useLiveStore.getState().snap
 /** The quests as last heard, also when the page has not drawn them yet. */
 export const questsHeard = () => maps.quest.values()
-export const onLive = subscribe
-export const useLive = () => useSyncExternalStore(subscribe, snapshot, snapshot)
-export const useAllTasks = () => useSyncExternalStore(subscribeAllTasks, () => allTasks, () => allTasks)
-export function useTasks(questId: string) {
-  const sub = useCallback((f: () => void) => subscribeQuestTasks(questId)(f), [questId])
-  const get = () => tasksByQuest.get(questId) ?? EMPTY_TASKS
-  return useSyncExternalStore(sub, get, get)
-}
-export const useLeader = (id?: string) => useSyncExternalStore(subscribe, () => (id ? leaderById.get(id) : undefined), () => (id ? leaderById.get(id) : undefined))
-export const useProjectArchived = (id?: string) => useSyncExternalStore(subscribe, () => !!(id && projectById.get(id)?.archived), () => !!(id && projectById.get(id)?.archived))
-export const useProjectLogoId = (id?: string) => useSyncExternalStore(subscribe, () => (id ? projectById.get(id)?.logo?.show?.id : undefined), () => (id ? projectById.get(id)?.logo?.show?.id : undefined))
+export const onLive = (f: () => void) => useLiveStore.subscribe((s, prev) => { if (s.snap !== prev.snap) f() })
+export const useLive = () => useLiveStore(s => s.snap)
+export const useLiveSlice = <T>(selector: (s: State) => T): T => useLiveStore(useShallow(selector))
+export const useProjects = () => useLiveStore(s => s.project)
+export const useProject = (id?: string) => useLiveStore(s => (id ? s.projectById.get(id) : undefined))
+export const useQuests = () => useLiveStore(s => s.quest)
+export const useQuest = (id?: string) => useLiveStore(s => (id ? s.quest.find(q => q.id === id) : undefined))
+export const useMessages = () => useLiveStore(s => s.message)
+export const useServers = () => useLiveStore(s => s.server)
+export const useUsers = () => useLiveStore(s => s.user)
+export const useMe = () => useLiveStore(s => s.me)
+export const useConnectionState = () => useLiveStore(s => s.state)
+export const useHere = (projectId: string) => useLiveStore(s => s.here[projectId])
+export const useAllTasks = () => useLiveStore(s => s.allTasks)
+export const useTasks = (questId: string) => useLiveStore(s => s.tasksByQuest.get(questId) ?? EMPTY_TASKS)
+export const useLeader = (id?: string) => useLiveStore(s => (id ? s.leaderById.get(id) : undefined))
+export const useProjectArchived = (id?: string) => useLiveStore(s => !!(id && s.projectById.get(id)?.archived))
+export const useProjectLogoId = (id?: string) => useLiveStore(s => (id ? s.projectById.get(id)?.logo?.show?.id : undefined))
 /** Whether the owner looks. What only the owner may do is not shown to others. */
-export const useOwner = () => useSyncExternalStore(subscribe, () => isOwner(now.me), () => isOwner(now.me))
-export const useRole = () => useSyncExternalStore(subscribe, () => now.me?.role, () => now.me?.role)
-
-// Unread marks live apart from `now.user` / `now.me` so `look` never re-renders message lists.
-const marks = new Map<string, number>()
-const markListeners = new Map<string, Set<() => void>>()
-const markValueListeners = new Map<string, Set<(mark: number | undefined) => void>>()
-function subscribeMark(chatKey: string, f: () => void) {
-  let set = markListeners.get(chatKey)
-  if (!set) markListeners.set(chatKey, set = new Set())
-  set.add(f)
-  return () => {
-    set!.delete(f)
-    if (!set!.size) markListeners.delete(chatKey)
-  }
-}
-export const currentMark = (chatKey: string): number | undefined => marks.get(chatKey)
-export function onMark(chatKey: string, f: (mark: number | undefined) => void) {
-  let set = markValueListeners.get(chatKey)
-  if (!set) markValueListeners.set(chatKey, set = new Set())
-  set.add(f)
-  return () => {
-    set!.delete(f)
-    if (!set!.size) markValueListeners.delete(chatKey)
-  }
-}
-export function useMark(chatKey: string): number | undefined {
-  const sub = useCallback((f: () => void) => subscribeMark(chatKey, f), [chatKey])
-  const get = () => marks.get(chatKey)
-  return useSyncExternalStore(sub, get, get)
-}
+export const useOwner = () => useLiveStore(s => isOwner(s.me))
+export const useRole = () => useLiveStore(s => s.me?.role)
+export const currentMark = (chatKey: string): number | undefined => useLiveStore.getState().marks.get(chatKey)
+export const onMark = (chatKey: string, f: (mark: number | undefined) => void) =>
+  useLiveStore.subscribe((s, prev) => {
+    const next = s.marks.get(chatKey)
+    if (next !== prev.marks.get(chatKey)) f(next)
+  })
+export const useMark = (chatKey: string): number | undefined => useLiveStore(s => s.marks.get(chatKey))
+export const useOwn = () => useLiveStore(s => s.ownUse)
 
 // Many changes in one moment render once.
 const dirty = new Set<Kind>()
@@ -170,10 +163,11 @@ let silent: string[] = []
 function flush() {
   due = undefined
   if (silent.length) { const keys = silent; silent = []; queueMicrotask(() => endSaying(keys)) }
+  const cur = useLiveStore.getState()
   const hasPending = Object.keys(pending).length > 0
   const taskOnly = !hasPending && dirty.size === 1 && dirty.has("task") && !rebuildAllTaskQuests
-  let notifiedQuests: string[] | undefined
-  let tasksChanged = false
+  let { tasksByQuest, allTasks, leaderById, projectById } = cur
+  let tasksChanged = false, leaderChanged = false, projectChanged = false
 
   if (rebuildAllTaskQuests) {
     rebuildAllTaskQuests = false
@@ -190,16 +184,11 @@ function flush() {
     tasksChanged = true
   } else if (dirtyTaskQuests.size) {
     const grouped = new Map(tasksByQuest)
-    notifiedQuests = [...dirtyTaskQuests]
-    for (const qid of notifiedQuests) {
+    for (const qid of dirtyTaskQuests) {
       const arr: Task[] = []
       for (const t of maps.task.values()) if (t.quest === qid) arr.push(t)
-      if (arr.length) {
-        arr.sort((a, b) => a.n - b.n)
-        grouped.set(qid, arr)
-      } else {
-        grouped.delete(qid)
-      }
+      if (arr.length) { arr.sort((a, b) => a.n - b.n); grouped.set(qid, arr) }
+      else grouped.delete(qid)
     }
     dirtyTaskQuests.clear()
     tasksByQuest = grouped
@@ -209,105 +198,45 @@ function flush() {
 
   if (taskOnly) {
     dirty.clear()
-    now.task = allTasks
-    if (notifiedQuests) {
-      for (const qid of notifiedQuests) {
-        const ls = questTaskListeners.get(qid)
-        if (ls) for (const f of ls) f()
-      }
-    }
-    for (const f of allTaskListeners) f()
+    cur.snap.task = allTasks
+    useLiveStore.setState({ task: allTasks, tasksByQuest, allTasks })
     return
   }
 
-  const next = { ...now, ...pending }
-  for (const k of dirty) (next as any)[k] = k === "task" ? allTasks : [...maps[k].values()]
-  if (leaderMapDirty) {
-    leaderMapDirty = false
-    leaderById = new Map(maps.leader)
-  }
-  if (projectMapDirty) {
-    projectMapDirty = false
-    projectById = new Map(maps.project)
-  }
-  dirty.clear(); pending = {}; now = next
-  for (const f of listeners) f()
-  if (tasksChanged) {
-    if (notifiedQuests) {
-      for (const qid of notifiedQuests) {
-        const ls = questTaskListeners.get(qid)
-        if (ls) for (const f of ls) f()
-      }
-    } else {
-      for (const ls of questTaskListeners.values()) for (const f of ls) f()
-    }
-    for (const f of allTaskListeners) f()
-  }
+  const patch: Partial<State> = { ...pending }
+  for (const k of dirty) (patch as Record<string, unknown>)[k] = k === "task" ? allTasks : [...maps[k].values()]
+  if (leaderMapDirty) { leaderMapDirty = false; leaderById = new Map(maps.leader); leaderChanged = true }
+  if (projectMapDirty) { projectMapDirty = false; projectById = new Map(maps.project); projectChanged = true }
+  dirty.clear(); pending = {}
+  const next: State = { ...cur.snap, ...patch }
+  useLiveStore.setState({
+    ...patch,
+    snap: next,
+    ...(tasksChanged ? { tasksByQuest, allTasks } : {}),
+    ...(leaderChanged ? { leaderById } : {}),
+    ...(projectChanged ? { projectById } : {}),
+  })
 }
 
 // --- Moment and unseen-delivery hooks ---
 
 let greeted = false
 let liveMe: User | undefined
-const momentListeners = new Set<(m: MomentDetail) => void>()
-const helloListeners = new Set<(h: LiveHello) => void>()
-const feastListeners = new Set<(feast: number) => void>()
-const foundListeners = new Set<(f: Found) => void>()
-const folderListeners = new Set<(r: FolderReply) => void>()
-const skillsListeners = new Set<(r: SkillsReply) => void>()
-const agentListeners = new Set<(r: AgentReply) => void>()
-const olderListeners = new Set<(r: OlderReply) => void>()
-
-export const onMoment = (f: (m: MomentDetail) => void) => {
-  momentListeners.add(f)
-  return () => { momentListeners.delete(f) }
+function channel<T>() {
+  const ls = new Set<(v: T) => void>()
+  return [(f: (v: T) => void) => (ls.add(f), () => { ls.delete(f) }), (v: T) => { for (const f of ls) f(v) }] as const
 }
-export const onHello = (f: (h: LiveHello) => void) => {
-  helloListeners.add(f)
-  return () => { helloListeners.delete(f) }
-}
-export const onFeastUpdate = (f: (feast: number) => void) => {
-  feastListeners.add(f)
-  return () => { feastListeners.delete(f) }
-}
-export const onFound = (f: (found: Found) => void) => {
-  foundListeners.add(f)
-  return () => { foundListeners.delete(f) }
-}
-export const onFolder = (f: (reply: FolderReply) => void) => {
-  folderListeners.add(f)
-  return () => { folderListeners.delete(f) }
-}
-export const onSkills = (f: (reply: SkillsReply) => void) => {
-  skillsListeners.add(f)
-  return () => { skillsListeners.delete(f) }
-}
-export const onAgent = (f: (reply: AgentReply) => void) => {
-  agentListeners.add(f)
-  return () => { agentListeners.delete(f) }
-}
-export const onOlder = (f: (reply: OlderReply) => void) => {
-  olderListeners.add(f)
-  return () => { olderListeners.delete(f) }
-}
-
-const quotaListeners = new Set<(q: { quota: OwnerLine } | { left: MemberQuota }) => void>()
+const [onMoment, emitMoment] = channel<MomentDetail>()
+const [onHello, emitHello] = channel<LiveHello>()
+const [onFeastUpdate, emitFeast] = channel<number>()
+const [onFound, emitFound] = channel<Found>()
+const [onFolder, emitFolder] = channel<FolderReply>()
+const [onSkills, emitSkills] = channel<SkillsReply>()
+const [onAgent, emitAgent] = channel<AgentReply>()
+const [onOlder, emitOlder] = channel<OlderReply>()
 /** The quota, each time it is read anew. The first numbers come from `GET /quota`. */
-export const onQuota = (f: (q: { quota: OwnerLine } | { left: MemberQuota }) => void) => {
-  quotaListeners.add(f)
-  return () => { quotaListeners.delete(f) }
-}
-
-let ownUse: OwnUse | undefined
-const ownListeners = new Set<() => void>()
-const subscribeOwn = (f: () => void) => (ownListeners.add(f), () => void ownListeners.delete(f))
-const ownSnapshot = () => ownUse
-/** Ichor's own container usage, kept apart so 2-second updates only re-render its card. */
-export const useOwn = () => useSyncExternalStore(subscribeOwn, ownSnapshot, ownSnapshot)
-
-function emitOlder(reply: OlderReply) {
-  for (const f of olderListeners) f(reply)
-}
+const [onQuota, emitQuota] = channel<{ quota: OwnerLine } | { left: MemberQuota }>()
+export { onMoment, onHello, onFeastUpdate, onFound, onFolder, onSkills, onAgent, onOlder, onQuota }
 
 function onlyLookedOrSeenChanged(old: User | undefined, next: User): boolean {
   if (!old) return false
@@ -321,24 +250,20 @@ function onlyLookedOrSeenChanged(old: User | undefined, next: User): boolean {
 
 function refreshMarks() {
   const users = [...maps.user.values()]
-  const keys = new Set<string>(marks.keys())
-  for (const k of markListeners.keys()) keys.add(k)
-  for (const k of markValueListeners.keys()) keys.add(k)
+  const prevMarks = useLiveStore.getState().marks
+  const keys = new Set<string>(prevMarks.keys())
   if (liveMe?.looked) for (const k of Object.keys(liveMe.looked)) keys.add(k)
-  for (const u of users) {
-    if (u.looked) for (const k of Object.keys(u.looked)) keys.add(k)
-  }
+  for (const u of users) if (u.looked) for (const k of Object.keys(u.looked)) keys.add(k)
+  let nextMarks: Map<string, number> | undefined
   for (const k of keys) {
-    const prev = marks.get(k)
+    const prev = prevMarks.get(k)
     const next = chatMark(liveMe, users, k)
     if (prev === next) continue
-    if (next === undefined) marks.delete(k)
-    else marks.set(k, next)
-    const ls = markListeners.get(k)
-    if (ls) for (const f of ls) f()
-    const vls = markValueListeners.get(k)
-    if (vls) for (const f of vls) f(next)
+    nextMarks ??= new Map(prevMarks)
+    if (next === undefined) nextMarks.delete(k)
+    else nextMarks.set(k, next)
   }
+  if (nextMarks) useLiveStore.setState({ marks: nextMarks })
 }
 
 /** Reads the current user's feast watermark from the live user document first, then hello.me. */
@@ -346,10 +271,6 @@ export function currentFeast(): number | undefined {
   if (!liveMe) return undefined
   const docFeast = maps.user.get(liveMe.id)?.feast
   return docFeast !== undefined ? docFeast : liveMe.feast
-}
-
-function emitMoment(m: MomentDetail) {
-  for (const f of momentListeners) f(m)
 }
 
 /** What else must not be cut off by loading a new version, such as a file on its way up. */
@@ -371,7 +292,6 @@ function update() {
 /** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
-// Which workspaces were asked for older messages, in the order of the answers.
 type AskedOlder = { key: string; before?: number; to?: string; since?: number }
 let asked: AskedOlder[] = []
 function dropAsked() {
@@ -410,13 +330,13 @@ attach(payload => {
 }, notice)
 
 function take(m: Incoming) {
+  const cur = useLiveStore.getState()
   if ("saying" in m) {
     if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
-  } else if ("quota" in m || "left" in m) { for (const f of quotaListeners) f(m) }
-  else if ("own" in m) { ownUse = m.own; for (const f of ownListeners) f() }
+  } else if ("quota" in m || "left" in m) emitQuota(m)
+  else if ("own" in m) useLiveStore.setState({ ownUse: m.own })
   else if ("hello" in m) {
     silent = []; forgetSaying()
-    // A new version is live: take it.
     if (version && version !== m.hello) {
       update()
       if (!writing()) return
@@ -432,7 +352,7 @@ function take(m: Incoming) {
       const next = new Map<string, { id: string }>(m.more ? maps[k] as Map<string, { id: string }> : [])
       for (const d of (m.docs[k] ?? []) as { id: string }[]) next.set(d.id, d)
       if (m.more) for (const g of m.gone ?? []) if (g.kind === k) next.delete(g.id)
-      ;(maps as any)[k] = next
+      ;(maps as Record<Kind, Map<string, { id: string }>>)[k] = next
       dirty.add(k)
     }
     rebuildAllTaskQuests = true
@@ -449,11 +369,11 @@ function take(m: Incoming) {
 
     const skillsWaiting = typeof m.skillsWaiting === "number"
       ? m.skillsWaiting
-      : m.more ? (pending.skillsWaiting ?? now.skillsWaiting) : undefined
+      : m.more ? (pending.skillsWaiting ?? cur.skillsWaiting) : undefined
     set({
       state: "open", seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
       ...(!m.more && { first: {}, historyStart: historyStart(maps.message.values()) }),
-      here: {}, hellos: (pending.hellos ?? now.hellos) + 1,
+      here: {}, hellos: (pending.hellos ?? cur.hellos) + 1,
     })
     onOutboxHello(liveMe?.id)
 
@@ -464,8 +384,7 @@ function take(m: Incoming) {
           return prev !== undefined && prev.state !== "delivered"
         })
       : []
-    const helloInfo: LiveHello = { reconnect, feast: currentFeast(), delivered, newlyDelivered }
-    for (const f of helloListeners) f(helloInfo)
+    emitHello({ reconnect, feast: currentFeast(), delivered, newlyDelivered })
   } else if ("ack" in m) {
     const { ack, wrong, again } = m
     // The change itself came just before, and shows after 4 ms. Its answer comes after that.
@@ -474,44 +393,33 @@ function take(m: Incoming) {
     // The message itself came just before. It is drawn first, so that nothing blinks.
     if (due) { clearTimeout(due); flush() }
     onGot(m.got)
-  }
-  else if ("wrong" in m) {
+  } else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
     else wrong(m.wrong)
-  }
-  else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
+  } else if ("here" in m) set({ here: { ...(pending.here ?? cur.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
   else if ("store" in m) set({ store: m.store })
   else if ("role" in m) {
     if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } })
-    if (m.role === "guest" && ownUse !== undefined) { ownUse = undefined; for (const f of ownListeners) f() }
-  }
-  else if ("found" in m) { for (const f of foundListeners) f(m.found) }
+    if (m.role === "guest" && cur.ownUse !== undefined) useLiveStore.setState({ ownUse: undefined })
+  } else if ("found" in m) emitFound(m.found)
   else if ("home" in m || "homeFiles" in m || "homeFile" in m || "homeSaved" in m || "homeHistory" in m || "homeTakeBack" in m) {
     const reply = m as FolderReply
     if (reply.home) set({ home: reply.home })
-    for (const f of folderListeners) f(reply)
-  }
-  else if ("skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
+    emitFolder(reply)
+  } else if ("skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
     const reply = m as SkillsReply
-    if (typeof reply.skillsWaiting === "number") {
-      set({ skillsWaiting: reply.skillsWaiting })
-    } else if (reply.skills) {
-      set({ skillsWaiting: reply.skills.state === "off" ? 0 : reply.skills.skills.filter(s => !!s.waiting).length })
-    }
-    for (const f of skillsListeners) f(reply)
-  }
-  else if ("agentCode" in m || "agents" in m) {
-    const reply = m as AgentReply
-    for (const f of agentListeners) f(reply)
-  }
+    if (typeof reply.skillsWaiting === "number") set({ skillsWaiting: reply.skillsWaiting })
+    else if (reply.skills) set({ skillsWaiting: reply.skills.state === "off" ? 0 : reply.skills.skills.filter(s => !!s.waiting).length })
+    emitSkills(reply)
+  } else if ("agentCode" in m || "agents" in m) emitAgent(m as AgentReply)
   else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
     const req = asked.shift()
     if (req && req.to === undefined && req.since === undefined && !m.older.length) {
-      set({ first: { ...(pending.first ?? now.first), [req.key]: true } })
+      set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
     } else if (req && m.older.length) {
-      const starts = pending.historyStart ?? now.historyStart ?? {}
+      const starts = pending.historyStart ?? cur.historyStart ?? {}
       const start = starts[req.key] ?? Infinity
       // Targeted replies start near the hit. A capped reply can stop short of the loaded page.
       const gap = (req.before !== undefined && req.before < start && Number.isFinite(start))
@@ -556,18 +464,13 @@ function take(m: Incoming) {
       if (m.kind === "task") {
         dirtyTaskQuests.add(m.doc.quest)
         if (old && (old as Task).quest !== m.doc.quest) dirtyTaskQuests.add((old as Task).quest)
-      } else if (m.kind === "leader") {
-        leaderMapDirty = true
-      } else if (m.kind === "project") {
-        projectMapDirty = true
-      }
+      } else if (m.kind === "leader") leaderMapDirty = true
+      else if (m.kind === "project") projectMapDirty = true
       if (m.kind === "user") {
         if (liveMe && m.doc.id === liveMe.id) {
           liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
           set({ me: liveMe })
-          if (typeof m.doc.feast === "number" && m.doc.feast !== (old as User | undefined)?.feast) {
-            for (const f of feastListeners) f(m.doc.feast)
-          }
+          if (typeof m.doc.feast === "number" && m.doc.feast !== (old as User | undefined)?.feast) emitFeast(m.doc.feast)
         }
         refreshMarks()
       }
@@ -609,7 +512,6 @@ function open() {
   const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live?since=${encodeURIComponent(mark)}`)
   socket.onopen = () => { tries = 0; clearTimeout(slow) }
   heard = begun = Date.now()
-  // A try from while there was no network can hang for minutes.
   const slow = setTimeout(() => { if (ws === socket && socket.readyState === 0) lost() }, 15_000)
   socket.onmessage = e => { heard = Date.now(); try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
   const lost = () => {
@@ -619,7 +521,6 @@ function open() {
     unanswered()
     dropAsked()
     set({ state: "closed" })
-    // A socket does not say why it was refused; a plain request does.
     void fetch("/live").then(r => {
       if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "nogod" })
     }).catch(() => {})
@@ -628,21 +529,18 @@ function open() {
   }
   socket.onclose = lost
 }
-// Somebody who comes back to the page does not wait for the next try. After a long silence the connection is most likely dead,
-// and a new one brings only what was missed.
 const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } else if (Date.now() - begun > 1_000) anew() }
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)
   addEventListener("pageshow", nudge)
-  // While it is looked at. The answer also says up to where this page has heard everything.
   const asks: unknown = setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
-  // Outside of a browser, in a test, it must not keep the process alive.
   if (typeof asks === "object") (asks as { unref?(): void } | null)?.unref?.()
   open()
 }
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
+const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "agent.list"])
 
 /** Takes keys out of what goes to a God or a leader, and says so. */
 function clean(name: string, x: object) {
@@ -656,9 +554,7 @@ function clean(name: string, x: object) {
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search"
-    || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
-    || name === "skills.list" || name === "skills.text" || name === "agent.list"
+  const quiet = QUIET_ORDERS.has(name)
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   const body = clean(name, x)

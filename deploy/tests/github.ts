@@ -1,11 +1,13 @@
 /** Tokens of the GitHub App, against a made-up GitHub, and real Git of a rented machine through the relay with them. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
 import { fakeGithub } from "../github-fake.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 const root = mkdtempSync("/tmp/ichor-github-"), port = freePort(), origin = `http://127.0.0.1:${port}`
 const g = fakeGithub(`${root}/github`)
-Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${port}`, ICHOR_ORIGIN: origin, ICHOR_EMPTY: "1", ICHOR_GITHUB_API: g.url, ICHOR_GITHUB_URL: g.url })
+const ts = fakeTs()
+Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${port}`, ICHOR_ORIGIN: origin, ICHOR_EMPTY: "1", ICHOR_GITHUB_API: g.url, ICHOR_GITHUB_URL: g.url, ...ts.env })
 delete process.env.GITHUB_TOKEN
 
 const logged: string[] = []
@@ -124,11 +126,14 @@ need(!gh.workspacesOf("bryta-tech/two").length, "A workspace that is gone still 
 
 const secrets = [g.hook, g.pem.split("\n")[1]!, ...g.minted.map(m => m.token)]
 need(!secrets.some(s => logged.join("\n").includes(s)), "A key or a token is in the log.")
-// The database of the documents, which goes to TerraScale, knows nothing of the app.
-for (const f of ["ichor.db", "ichor.db-wal"]) { const text = readFileSync(`${root}/home/${f}`).toString("latin1"); need(!secrets.some(s => text.includes(s)), `A key or a token is in ${f}.`) }
+// The store at TerraScale knows nothing of the app, and no legacy .db files leak secrets on disk.
+need(!readdirSync(`${root}/home`).some(f => /\.db(-wal|-shm)?$/.test(f)), "Unexpected legacy .db file on disk.")
+const storeDump = JSON.stringify([ts.docs("project"), ts.docs("settings"), ts.docs("server"), [...ts.rawCollection("private_kv").values()]])
+need(!secrets.some(s => storeDump.includes(s)), "A key or a token is in TerraScale storage.")
 gh.dropApp()
 need(!gh.known(), "The app is still there.")
 console.log(`Tokens of the GitHub App: ${passed} checks.`)
+ts.close()
 g.stop()
 rmSync(root, { recursive: true, force: true })
 process.exit(0)

@@ -1,0 +1,330 @@
+/**
+ * Top bar and controls toolbar for ChangesView: view picker, uncommitted badge, layout/wrap/fold
+ * toggles, and in-diff word search.
+ */
+import { Button } from "../game/kit.tsx"
+import { ChangeCount } from "../diff-lazy.tsx"
+import { formatCommitDate, formatViewOptionLabel } from "./helpers.ts"
+import { SmallIcon } from "./parts.tsx"
+import type {
+  ChangeCommit,
+  ChangeFile,
+  ChangesPrefs,
+  ChangesSummary,
+  SearchHit,
+} from "./types.ts"
+
+export type ChangesHeaderProps = {
+  pickerId: string
+  wordFindId: string
+  view: string
+  onPlace: (view: string, path?: string) => void
+  openViews: readonly { id: string; title: string }[]
+  taskViews: readonly { id: string; title: string }[]
+  commitViews: readonly ChangeCommit[]
+  activeCommit?: ChangeCommit
+  activeShortSha?: string
+  viewKnownInPicker: boolean
+  isOpenView: boolean
+  summary: ChangesSummary | null
+  summaryError: string | null
+  openEndedNote: string | null
+  refNow: number
+  effectiveStyle: "unified" | "split"
+  canSplit: boolean
+  prefs: ChangesPrefs
+  onUpdatePrefs: (patch: Partial<ChangesPrefs>) => void
+  generatedCount: number
+  visibleFilesCount: number
+  onFoldAll: (shut: boolean) => void
+  wordQuery: string
+  onWordQueryChange: (value: string) => void
+  isSearching?: boolean
+  searchHits: readonly SearchHit[]
+  hitIndex: number
+  onJumpToHit: (index: number) => void
+  unloadedSearchFiles: readonly ChangeFile[]
+  partialLoadedCount: number
+  loadingRemaining: boolean
+  onLoadUnloadedForSearch: () => void
+}
+
+export function ChangesHeader({
+  pickerId,
+  wordFindId,
+  view,
+  onPlace,
+  openViews,
+  taskViews,
+  commitViews,
+  activeCommit,
+  activeShortSha,
+  viewKnownInPicker,
+  isOpenView,
+  summary,
+  summaryError,
+  openEndedNote,
+  refNow,
+  effectiveStyle,
+  canSplit,
+  prefs,
+  onUpdatePrefs,
+  generatedCount,
+  visibleFilesCount,
+  onFoldAll,
+  wordQuery,
+  onWordQueryChange,
+  isSearching,
+  searchHits,
+  hitIndex,
+  onJumpToHit,
+  unloadedSearchFiles,
+  partialLoadedCount,
+  loadingRemaining,
+  onLoadUnloadedForSearch,
+}: ChangesHeaderProps) {
+  return (
+    <header className="chg-head">
+      <div className="chg-pick-row">
+        <label htmlFor={pickerId} className="chg-pick-label">Show</label>
+        <div className="chg-pick-wrap">
+          <select
+            id={pickerId}
+            className="chg-pick"
+            value={view}
+            aria-label="Choose which changes to show"
+            onChange={e => onPlace(e.target.value)}
+          >
+            <option value="quest">The whole quest</option>
+            {openViews.length > 0 && (
+              <optgroup label="Not saved yet">
+                {openViews.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {formatViewOptionLabel(v.id, v.title)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {taskViews.length > 0 && (
+              <optgroup label="Tasks">
+                {taskViews.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {formatViewOptionLabel(v.id, v.title)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {commitViews.length > 0 && (
+              <optgroup label="Saved steps">
+                {commitViews.map(c => {
+                  const short = c.sha.slice(0, 7)
+                  const when = formatCommitDate(c.at, refNow)
+                  const label = c.title
+                    ? `${c.title} (${short}${when ? `, ${when}` : ""})`
+                    : `Saved step (${short})`
+                  return (
+                    <option key={c.sha} value={`commit-${c.sha}`}>
+                      {label}
+                    </option>
+                  )
+                })}
+              </optgroup>
+            )}
+            {!viewKnownInPicker && (
+              <option value={view}>
+                {view.startsWith("commit-")
+                  ? `Saved step (${view.slice(7, 14)})`
+                  : view.startsWith("open-")
+                    ? "Not saved yet"
+                    : summary?.title || view}
+              </option>
+            )}
+          </select>
+          {activeShortSha && (
+            <code className="chg-sha" title={activeCommit?.sha ?? view.slice(7)}>
+              {activeShortSha}
+            </code>
+          )}
+          {isOpenView && (
+            <span className="chg-open-pill">
+              <SmallIcon kind="diamond" />
+              <span>Not saved yet</span>
+            </span>
+          )}
+        </div>
+        {summary && summary.files.length > 0 && (
+          <div className="chg-totals">
+            <span className="chg-total-files">
+              {summary.total.toLocaleString()} {summary.total === 1 ? "file" : "files"}
+            </span>
+            <ChangeCount added={summary.added} removed={summary.removed} />
+          </div>
+        )}
+      </div>
+
+      {/* Uncommitted banner */}
+      {isOpenView && !summaryError && (
+        <div className="chg-open-banner" role="status">
+          <SmallIcon kind="diamond" />
+          <span>
+            <strong>Not saved yet.</strong> The builder is still working, so these changes can still change. Updates every 5 seconds while you look.
+          </span>
+        </div>
+      )}
+
+      {openEndedNote && (
+        <div className="chg-notice" role="status">
+          <span>{openEndedNote}</span>
+          <Button feelKind={false} type="button" onClick={() => onPlace("quest")}>Show the whole quest</Button>
+        </div>
+      )}
+
+      {/* Controls toolbar: layout, wrap, generated, fold/unfold, search words */}
+      {summary && summary.files.length > 0 && (
+        <div className="chg-toolbar">
+          <div className="chg-controls">
+            <div className="chg-seg" role="group" aria-label="Diff layout">
+              <button
+                type="button"
+                aria-pressed={effectiveStyle === "unified"}
+                onClick={() => onUpdatePrefs({ layout: "unified" })}
+              >
+                Unified
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveStyle === "split"}
+                disabled={!canSplit}
+                title={!canSplit ? "Needs a wider screen for side by side" : undefined}
+                onClick={() => onUpdatePrefs({ layout: "split" })}
+              >
+                Side by side
+              </button>
+            </div>
+            <button
+              type="button"
+              className="chg-toggle"
+              aria-pressed={prefs.wrap}
+              onClick={() => onUpdatePrefs({ wrap: !prefs.wrap })}
+            >
+              Wrap lines
+            </button>
+            {generatedCount > 0 && (
+              <button
+                type="button"
+                className="chg-toggle"
+                aria-pressed={prefs.hideGenerated}
+                onClick={() => onUpdatePrefs({ hideGenerated: !prefs.hideGenerated })}
+              >
+                Hide generated ({generatedCount})
+              </button>
+            )}
+            {visibleFilesCount > 1 && (
+              <div className="chg-fold-group">
+                <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => onFoldAll(false)}>
+                  Unfold all
+                </Button>
+                <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => onFoldAll(true)}>
+                  Fold all
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="chg-search" role="search" aria-busy={isSearching || undefined}>
+            <label htmlFor={wordFindId} className="sr-only">Find words in changes</label>
+            <input
+              id={wordFindId}
+              type="search"
+              value={wordQuery}
+              placeholder="Find in changes"
+              aria-label="Find in changes"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={e => onWordQueryChange(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter" && searchHits.length > 0) {
+                  e.preventDefault()
+                  if (e.shiftKey) {
+                    onJumpToHit(hitIndex <= 0 ? searchHits.length - 1 : hitIndex - 1)
+                  } else {
+                    onJumpToHit(hitIndex < 0 ? 0 : hitIndex + 1)
+                  }
+                } else if (e.key === "Escape" && wordQuery) {
+                  onWordQueryChange("")
+                }
+              }}
+            />
+            {wordQuery.trim() && (
+              <span className="chg-hits" role="status">
+                {isSearching
+                  ? "Searching…"
+                  : searchHits.length === 0
+                    ? "0 hits"
+                    : hitIndex >= 0
+                      ? `${hitIndex + 1} of ${searchHits.length}`
+                      : `${searchHits.length} ${searchHits.length === 1 ? "hit" : "hits"}`}
+              </span>
+            )}
+            <button
+              type="button"
+              className="chg-step-btn"
+              aria-label="Previous match"
+              disabled={searchHits.length === 0}
+              onClick={() => onJumpToHit(hitIndex <= 0 ? searchHits.length - 1 : hitIndex - 1)}
+            >
+              <SmallIcon kind="up" />
+            </button>
+            <button
+              type="button"
+              className="chg-step-btn"
+              aria-label="Next match"
+              disabled={searchHits.length === 0}
+              onClick={() => onJumpToHit(hitIndex < 0 ? 0 : hitIndex + 1)}
+            >
+              <SmallIcon kind="down" />
+            </button>
+            {wordQuery && (
+              <Button
+                feelKind={false}
+                type="button"
+                className="quiet chg-step-btn"
+                aria-label="Clear search"
+                onClick={() => onWordQueryChange("")}
+              >
+                <SmallIcon kind="close" />
+              </Button>
+            )}
+          </div>
+
+          {wordQuery.trim() && (unloadedSearchFiles.length > 0 || partialLoadedCount > 0) && (
+            <div className="chg-search-note" role="status">
+              {unloadedSearchFiles.length > 0 && (
+                <>
+                  <span>
+                    {unloadedSearchFiles.length}{" "}
+                    {unloadedSearchFiles.length === 1 ? "file is" : "files are"} not loaded yet, so search only checked loaded files.
+                  </span>
+                  <Button
+                    feelKind={false}
+                    type="button"
+                    disabled={loadingRemaining}
+                    onClick={onLoadUnloadedForSearch}
+                  >
+                    {loadingRemaining ? "Loading files…" : "Load them"}
+                  </Button>
+                </>
+              )}
+              {partialLoadedCount > 0 && (
+                <span>
+                  {partialLoadedCount}{" "}
+                  {partialLoadedCount === 1 ? "large file has" : "large files have"} more parts not loaded yet.
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </header>
+  )
+}

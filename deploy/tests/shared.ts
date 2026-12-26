@@ -1,16 +1,14 @@
 /** One chat for all who share a God, tried on a running Ichor: Harbor is shared by the owner and Mem, Quarry is the owner's alone.
  *  First the rooms of before become a part of their Gods, also when Ichor is ended in the middle and when it starts again. */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { oldLink } from "../../src/web/routes.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { started } from "../pace.ts"
 import { freePort } from "../side.ts"
 
 const home = mkdtempSync("/tmp/ichor-shared-"), port = freePort(), url = `http://127.0.0.1:${port}`
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 const same = (a: unknown, b: unknown, what: string) => need(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`)
-const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 const now = Date.now(), M = 60_000
 
 const models = { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" }
@@ -39,33 +37,55 @@ const docs: Record<string, any[]> = {
   media: [{ id: "froom", name: "room.txt", type: "text/plain", size: 4, by: "mem", at: 1, room: "room-h" }],
   settings: [{ id: "main", rent: { on: false, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 } }],
 }
+const ts = fakeTs()
 {
-  const auth = new Database(`${home}/auth.db`, { create: true })
-  auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  for (const u of docs.user!) auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(u.id), u.id, u.email, now + 3_600_000])
-  auth.close()
-  const db = new Database(`${home}/ichor.db`, { create: true })
-  db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  for (const [k, l] of Object.entries(docs)) for (const d of l) db.run("INSERT INTO docs VALUES (?, ?, ?)", [k, d.id, JSON.stringify(d)])
-  db.close()
+  for (const u of docs.user!) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
+  for (const [k, l] of Object.entries(docs)) for (const d of l) ts.seed(k, d)
   mkdirSync(`${home}/media`, { recursive: true }); writeFileSync(`${home}/media/froom`, "room")
 }
-const env = { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", ICHOR_DEV: "1", ICHOR_TEST: "1" }
+const env = { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", ICHOR_DEV: "1", ICHOR_TEST: "1", ...ts.env }
 const root = `${import.meta.dir}/../..`
-const stored = () => { const db = new Database(`${home}/ichor.db`, { readonly: true }); const out: Record<string, any[]> = {}; for (const r of db.query<{ kind: string; json: string }, []>("SELECT kind, json FROM docs ORDER BY kind, id").all()) (out[r.kind] ??= []).push(JSON.parse(r.json)); db.close(); return out }
+const stored = () => {
+  const out: Record<string, any[]> = {}
+  for (const k of ["user", "project", "room", "message", "quest", "media", "settings"]) {
+    const list = ts.docs<any>(k).sort((a, b) => String(a.id).localeCompare(String(b.id)))
+    if (list.length) out[k] = list
+  }
+  return out
+}
 
 // The move, ended after every single write in turn: whatever is there then, the next start brings it to the same end.
 {
-  const move = (stopAfter: number) => Bun.spawnSync([process.execPath, "-e", `
-    let left = ${stopAfter}
+  const move = async () => {
+    const p = Bun.spawn([process.execPath, "-e", `
+    const realFetch = globalThis.fetch
+    let cut = false
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+      if (!cut && method === "POST" && url.includes("/transactions") && typeof init?.body === "string") {
+        cut = true
+        await realFetch(input, init)
+        process.exit(9)
+      }
+      if (!cut && method === "DELETE" && url.includes("/documents/")) {
+        cut = true
+        await realFetch(input, init)
+        process.exit(9)
+      }
+      return realFetch(input, init)
+    }
     const store = await import("./src/store.ts")
-    store.listen(() => { if (--left === 0) process.exit(9) })
+    await store.openStore()
     const { moveRooms } = await import("./src/move.ts")
-    moveRooms(); process.exit(0)`], { cwd: root, env, stderr: "pipe", stdout: "ignore" })
+    moveRooms(); await store.settled(2_000); process.exit(0)`], { cwd: root, env, stderr: "pipe", stdout: "ignore" })
+    const [exitCode, stderr] = await Promise.all([p.exited, new Response(p.stderr).text()])
+    return { exitCode, stderr }
+  }
   let cuts = 0
-  // Each process does one write more and then dies, so every place in the middle is tried on the way.
-  for (; cuts < 60; cuts++) { const r = move(1); if (r.exitCode === 0) break; need(r.exitCode === 9, `The move failed: ${r.stderr.toString().slice(-600)}`) }
-  need(cuts > 8 && cuts < 60, `The move was cut ${cuts} times`)
+  // Each process commits one TerraScale request (atomic transaction or delete) and then dies.
+  for (; cuts < 60; cuts++) { const r = await move(); if (r.exitCode === 0) break; need(r.exitCode === 9, `The move failed: ${r.stderr.slice(-600)}`) }
+  need(cuts >= 2 && cuts < 60, `The move was cut ${cuts} times`)
   const d = stored(), h = d.project!.find(p => p.id === "harbor"), q = d.project!.find(p => p.id === "quarry")
   same(d.room ?? [], [], "Rooms are left")
   same(d.message!.length, docs.message!.length, "Messages were lost")
@@ -77,7 +97,7 @@ const stored = () => { const db = new Database(`${home}/ichor.db`, { readonly: t
   need(!h.halls && !h.turns && !h.reading && h.leaving.length === 1 && h.leaving[0].thread === "thread-hall", `The thread of the room is not put away: ${JSON.stringify(h)}`)
   same(d.user!.find(u => u.id === "mem").looked, { "w:harbor": 7 }, "Marks of rooms stay")
   same(d.media![0].project, "harbor", "A file of the room belongs to nobody")
-  const before = JSON.stringify(d); need(move(1).exitCode === 0 && JSON.stringify(stored()) === before, "A second move changes something")
+  const before = JSON.stringify(d); need((await move()).exitCode === 0 && JSON.stringify(stored()) === before, "A second move changes something")
 }
 same(oldLink("#r/room-h", [{ id: "harbor", was: ["room-h"] }]), "w/harbor/chat", "An old link to a room")
 same(oldLink("#r/room-h/quest/qh", [{ id: "harbor", was: ["room-h"] }]), "w/harbor/quest/qh", "An old link to a quest")
@@ -178,5 +198,6 @@ try {
   console.log("One chat for all who share a God: all good.")
 } catch (e) { console.error(e); code = 1 }
 app.kill(9); await app.exited
+ts.close()
 rmSync(home, { recursive: true, force: true })
 process.exit(code)

@@ -1,12 +1,11 @@
 /** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
-import { isOwner } from "../rights.ts"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Look, NewReply, Repo, ReposReply } from "../add.ts"
 import { hide } from "../secret.ts"
 import type { Project } from "../types.ts"
 import { useAddBranch } from "./add-branch.ts"
 import { Button, Sheet, Tip } from "./game/kit.tsx"
-import { holds, notice, order, useLive } from "./live.ts"
+import { holds, notice, order, useOwner, useProjects, useServers } from "./live.ts"
 import { enqueue, useOutbox, type Target } from "./outbox.ts"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind } from "./plate.ts"
 import { go, Icon, short, Sigil, Tile, workspaceSigil } from "./ui.tsx"
@@ -296,8 +295,9 @@ type LookState =
   | { kind: "fault"; query: string; text: string; look?: Look }
 
 export function AddWorkspace() {
-  const live = useLive()
-  const owner = isOwner(live.me)
+  const owner = useOwner()
+  const projects = useProjects()
+  const servers = useServers()
   const open = useSyncExternalStore(subscribeOpen, () => isOpen)
   const d = useSyncExternalStore(subscribeDraft, () => draft)
 
@@ -454,13 +454,13 @@ export function AddWorkspace() {
   // Map existing workspaces by normalized URL for live "Already here" labels.
   const projectByRepoKey = useMemo(() => {
     const m = new Map<string, Project>()
-    for (const p of live.project) {
+    for (const p of projects) {
       if (!p.url) continue
       const k = normRepoKey(p.url)
       if (k && (!m.has(k) || !p.archived)) m.set(k, p)
     }
     return m
-  }, [live.project])
+  }, [projects])
 
   // Filtered repository list (latest first, capped at MAX_REPO_ROWS).
   const { visibleRepos, extraCount } = useMemo(() => {
@@ -491,12 +491,12 @@ export function AddWorkspace() {
   }, [open, activeOptionId])
 
   const ownServers = useMemo(
-    () => live.server.filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id)),
-    [live.server],
+    () => servers.filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id)),
+    [servers],
   )
   const existingWorkspaces = useMemo(
-    () => [...live.project].sort((a, b) => Number(!!a.archived) - Number(!!b.archived) || a.name.localeCompare(b.name)),
-    [live.project],
+    () => [...projects].sort((a, b) => Number(!!a.archived) - Number(!!b.archived) || a.name.localeCompare(b.name)),
+    [projects],
   )
 
   const handleTextChange = (next: string) => {
@@ -563,7 +563,7 @@ export function AddWorkspace() {
   const existingHit = useMemo(() => {
     const id = foundLook?.there?.id
     if (id) {
-      const liveProj = live.project.find(p => p.id === id)
+      const liveProj = projects.find(p => p.id === id)
       return liveProj ? { id: liveProj.id, name: liveProj.name, archived: !!liveProj.archived } : foundLook.there
     }
     if (foundLook?.url) {
@@ -571,7 +571,7 @@ export function AddWorkspace() {
       if (hit) return { id: hit.id, name: hit.name, archived: !!hit.archived }
     }
     return undefined
-  }, [foundLook, live.project, projectByRepoKey])
+  }, [foundLook, projects, projectByRepoKey])
 
   const effectiveName = d.nameTouched ? d.name : (foundLook?.name ?? d.name)
   const detectedBranch = foundLook?.branch ?? "main"

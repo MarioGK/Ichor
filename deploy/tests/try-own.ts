@@ -1,29 +1,32 @@
 /** Ichor looks at its own page after going live: today's page is well in its eyes, and the session for it can only look and ends after it. */
-import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 const home = mkdtempSync("/tmp/ichor-try-own-"), port = freePort(), url = `http://127.0.0.1:${port}`, now = Date.now()
 process.env.ICHOR_HOME = home; process.env.HOME = home
-delete process.env.ICHOR_ORIGIN; delete process.env.TS_KEY; delete process.env.TS_KEY_FILE
-const db = new Database(`${home}/ichor.db`, { create: true })
-db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-const put = (kind: string, doc: { id: string }) => db.run("INSERT INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+delete process.env.ICHOR_ORIGIN
+const ts = fakeTs()
+Object.assign(process.env, ts.env)
+const put = (kind: string, doc: { id: string }) => ts.seed(kind, doc)
 const m = "claudeAgent/a:low"
 put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 } as never)
 put("project", { id: "harbor", name: "Harbor", url: "https://example.invalid/h.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: m, leader: m, party: m, judge: m, helper: m } } as never)
 put("project", { id: "quarry", name: "Quarry", url: "https://example.invalid/q.git", branch: "main", rule: "any", servers: [], push: "ask", models: { god: m, leader: m, party: m, judge: m, helper: m } } as never)
 put("quest", { id: "q1", n: 1, project: "harbor", title: "Paint the pier", goal: "Blue", state: "working", round: 1, at: now } as never)
-db.close()
-const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${import.meta.dir}/../..`, stdout: "ignore", stderr: "inherit", env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1" } })
+const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${import.meta.dir}/../..`, stdout: "ignore", stderr: "inherit", env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", ...ts.env } })
 let code = 0
 try {
   for (const end = Date.now() + 40_000; Date.now() < end; await Bun.sleep(50)) if (app.exitCode !== null || await fetch(`${url}/health`).then(r => r.ok, () => false)) break
   need(app.exitCode === null, "Ichor does not start.")
+  const { openStore } = await import("../../src/store.ts")
+  await openStore()
   const { endTry, openTry } = await import("../../src/auth.ts"), { runBrowserLocally } = await import("../../src/tryout.ts"), { clear, judge } = await import("../../src/live-try.ts")
   const { cookie } = openTry(), as = (path: string, init: RequestInit = {}) => fetch(url + path, { ...init, headers: { cookie, origin: url } })
+  const { settledPrivate } = await import("../../src/private-store.ts")
+  await settledPrivate(2_000)
 
   // It can look, and nothing else.
   need((await as("/quota/refresh", { method: "POST" })).status === 403 && (await as("/media?project=harbor&name=x.txt", { method: "POST", body: "x" })).status === 403, "The session can send something.")
@@ -48,5 +51,5 @@ try {
   } else console.log("No browser here, so only the session was tried.")
   console.log("Ichor sees its own page as well when it is, and its session can only look.")
 } catch (e) { console.error(e); code = 1 }
-app.kill(9); await app.exited; rmSync(home, { recursive: true, force: true })
+app.kill(9); await app.exited; ts.close(); rmSync(home, { recursive: true, force: true })
 process.exit(code)

@@ -20,7 +20,6 @@
  *   7. At 1440px (dark and light), nothing scrolls the page sideways.
  *   8. With touch at 360px and 390px, the `Attach a folder` button and `webkitdirectory` input are absent.
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -290,27 +289,12 @@ try {
     ],
   })
 
-  const queryMessages = (projectId: string) => {
-    const db = new Database(join(ichor!.home, "ichor.db"), { readonly: true })
-    try {
-      const rows = db.query("SELECT json FROM docs WHERE kind = 'message'").all() as { json: string }[]
-      return rows
-        .map(r => JSON.parse(r.json) as { id: string; project?: string; text?: string; media?: string[] })
-        .filter(m => m.project === projectId)
-    } finally {
-      db.close()
-    }
-  }
+  const queryMessages = (projectId: string) =>
+    ichor!.ts.docs<{ id: string; project?: string; text?: string; media?: string[] }>("message")
+      .filter(m => m.project === projectId)
 
-  const queryMediaById = (id: string) => {
-    const db = new Database(join(ichor!.home, "ichor.db"), { readonly: true })
-    try {
-      const row = db.query("SELECT json FROM docs WHERE kind = 'media' AND id = ?").get(id) as { json: string } | null
-      return row ? JSON.parse(row.json) as { id: string; name: string; type: string; size: number; kind?: string } : undefined
-    } finally {
-      db.close()
-    }
-  }
+  const queryMediaById = (id: string) =>
+    ichor!.ts.get<{ id: string; name: string; type: string; size: number; kind?: string }>("media", id)
 
   try {
     page = await launchPage({ chromeBin, viewport: { width: 1440, height: 900, scale: 1, mobile: false, touch: false }, theme: "dark" })

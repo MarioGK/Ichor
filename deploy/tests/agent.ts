@@ -4,11 +4,11 @@
  * never-twice execution, revocation, 5 MB chunked I/O, self-update, rollback, wrong hash,
  * root/TLS/guest guards, and zero secret leaks.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { checkNotRoot, checkOrigin } from "../../src/agent.ts"
+import { fakeTs, type FakeTs } from "../fake-ts.ts"
 import { started } from "../pace.ts"
 import { freePort, spawnGroup, type Spawned } from "../side.ts"
 
@@ -81,21 +81,15 @@ class Cleanup {
   }
 }
 
-function seedAuth(ichorHome: string) {
+function seedAuth(ichorHome: string, ts: FakeTs) {
   mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
   const now = Date.now()
-  const auth = new Database(`${ichorHome}/auth.db`, { create: true })
-  auth.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, 'owner', 'owner@example.invalid', 'ts', ?)", [sha("owner-tok"), now + 3_600_000])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, 'guest', 'guest@example.invalid', 'ts', ?)", [sha("guest-tok"), now + 3_600_000])
-  auth.close()
-  const db = new Database(`${ichorHome}/ichor.db`, { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.run("INSERT OR REPLACE INTO docs VALUES ('user', 'owner', ?)", [JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 })])
-  db.run("INSERT OR REPLACE INTO docs VALUES ('user', 'guest', ?)", [JSON.stringify({ id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 })])
+  ts.seedSession({ token: "owner-tok", user: "owner", email: "owner@example.invalid", via: "ts", until: now + 3_600_000 })
+  ts.seedSession({ token: "guest-tok", user: "guest", email: "guest@example.invalid", via: "ts", until: now + 3_600_000 })
+  ts.seed("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 })
+  ts.seed("user", { id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 })
   const models = { god: "claudeAgent/a:b", leader: "claudeAgent/a:b", party: "claudeAgent/a:b", judge: "claudeAgent/a:b", helper: "claudeAgent/a:b" }
-  db.run("INSERT OR REPLACE INTO docs VALUES ('project', 'p1', ?)", [JSON.stringify({ id: "p1", name: "Hall", url: "https://example.invalid/hall.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"] })])
-  db.close()
+  ts.seed("project", { id: "p1", name: "Hall", url: "https://example.invalid/hall.git", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"] })
 }
 
 function openLive(port: number, tok: string) {
@@ -169,7 +163,9 @@ async function suiteA() {
       writeFileSync(p, `#!/bin/sh\necho called > "${serviceTouched}"\nexit 1\n`, { mode: 0o755 })
     }
 
-    seedAuth(ichorHome)
+    const ts = fakeTs()
+    c.addCloser(() => ts.close())
+    seedAuth(ichorHome, ts)
     const port = freePort()
     const origin = `http://127.0.0.1:${port}`
     const app = c.spawn([process.execPath, "src/main.ts"], {
@@ -184,6 +180,7 @@ async function suiteA() {
       ICHOR_DEV: "1",
       ICHOR_TEST: "1",
       ICHOR_AGENT_RETRY_MS: "150",
+      ...ts.env,
     })
     await started(`${origin}/health`, app.exited)
 
@@ -278,9 +275,10 @@ async function suiteA() {
     owner.order("agent.code", { server: "box-exp" })
     const expCodeMsg = await owner.until("No second agentCode", m => m.agentCode)
     const expCode = expCodeMsg.line.match(/ICHOR_CODE=([A-Za-z0-9_-]+)/)![1]!
-    const adb = new Database(`${ichorHome}/agents.db`)
-    adb.run("UPDATE codes SET until = ? WHERE hash = ?", [Date.now() - 1_000, sha(expCode)])
-    adb.close()
+    const expHash = sha(expCode)
+    const expRow = await until("agent_codes row flushed", () => ts.privateRows<{ hash: string; server: string; via: string; made: number; until: number }>("agent_codes").find(r => r.hash === expHash))
+    ts.seedPrivate("agent_codes", expHash, { ...expRow, until: Date.now() - 1_000 })
+    await Bun.sleep(100)
     const expRes = await fetch(`${origin}/agent/join`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -299,10 +297,12 @@ async function suiteA() {
     })
     need(badWsClosed, "Wrong key opened /agent/live WebSocket")
 
-    // 8. Secret audit: key & code in NO log, NO /proc/*/cmdline, and NO file except ~/.ichor/agent/key; permissions 0700/0600.
+    // 8. Secret audit: key & code in NO log, NO /proc/*/cmdline, NO .db files leaking secrets, and NO file except ~/.ichor/agent/key; permissions 0700/0600.
     need((statSync(agentDir).mode & 0o777) === 0o700, `agent dir mode is ${(statSync(agentDir).mode & 0o777).toString(8)}, expected 700`)
     need((statSync(keyFile).mode & 0o777) === 0o600, `key file mode is ${(statSync(keyFile).mode & 0o777).toString(8)}, expected 600`)
-    need((statSync(`${ichorHome}/agents.db`).mode & 0o777) === 0o600, `agents.db mode is ${(statSync(`${ichorHome}/agents.db`).mode & 0o777).toString(8)}, expected 600`)
+    need(!walkFiles(ichorHome).some(f => /\.db(-wal|-shm)?$/.test(f)), "Unexpected legacy .db file created on disk")
+    const privateDump = JSON.stringify([ts.privateRows("agent_codes"), ts.privateRows("agent_keys"), ts.privateRows("agent_joins")])
+    need(!privateDump.includes(agentKey) && !privateDump.includes(joinCode) && !privateDump.includes(expCode), "Raw key or code leaked into private_kv store")
 
     const instOut = inst.stdout + inst.stderr + inst2.stdout + inst2.stderr
     need(!instOut.includes(agentKey) && !instOut.includes(joinCode), "Install output leaked key or code")
@@ -369,7 +369,9 @@ async function suiteB() {
     const ichorHome = c.dir("ichor-b-srv")
     const agentHome = c.dir("ichor-b-ag")
     const progDir = c.dir("ichor-b-prog")
-    seedAuth(ichorHome)
+    const ts = fakeTs()
+    c.addCloser(() => ts.close())
+    seedAuth(ichorHome, ts)
 
     const baseSrc = readFileSync(AGENT_SRC, "utf8")
     const v1Src = baseSrc
@@ -396,6 +398,7 @@ async function suiteB() {
       ICHOR_DEV: "1",
       ICHOR_TEST: "1",
       ICHOR_AGENT_PROGRAM: servedPath,
+      ...ts.env,
     })
 
     let app = spawnIchor()

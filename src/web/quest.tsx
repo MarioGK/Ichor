@@ -9,7 +9,7 @@ import { Button, FirstMark } from "./game/kit.tsx"
 import { questCiteAttr } from "./cite.tsx"
 import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { useKeptText } from "./kept-text.ts"
-import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
+import { order, useLeader, useLiveStore, useProject, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
@@ -277,6 +277,9 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
   </details>
 }
 
+const EMPTY_QUESTS: Quest[] = []
+const EMPTY_TASKS: Task[] = []
+
 /** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
 export const QuestCard = memo(function QuestCard({
   q,
@@ -306,18 +309,21 @@ export const QuestCard = memo(function QuestCard({
   const locked = useProjectArchived(q.project)
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)
-  const live = useLive()
-  const allTasks = useAllTasks()
-  const project = projectProp ?? live.project.find(p => p.id === q.project)
+  const storeProject = useProject(projectProp ? undefined : q.project)
+  const storeQuests = useLiveStore(s => (quests !== undefined && usualProp !== undefined && titleProp !== undefined ? undefined : s.quest))
+  const storeMessages = useLiveStore(s => (messages !== undefined ? undefined : s.message))
+  const allTasks = useLiveStore(s => (usualProp || !owner ? undefined : s.allTasks))
+  const project = projectProp ?? storeProject
+  const liveQuests = storeQuests ?? EMPTY_QUESTS
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
+    () => usualProp ?? (owner ? usual(liveQuests, allTasks ?? EMPTY_TASKS, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, liveQuests, allTasks, q.project, project?.live],
   )
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
-    const byN = new Map(live.quest.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
+    const byN = new Map(liveQuests.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
     return (n: number) => byN.get(n)
-  }, [titleProp, live.quest, q.project])
+  }, [titleProp, liveQuests, q.project])
   const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
 
   return <QuestCardView
@@ -331,8 +337,8 @@ export const QuestCard = memo(function QuestCard({
     locked={locked}
     full={full}
     chosen={chosen}
-    messages={messages ?? live.message}
-    quests={quests ?? live.quest}
+    messages={messages ?? storeMessages}
+    quests={quests ?? storeQuests}
     hideBuilt={hideBuilt}
     tell={tell}
   />
@@ -382,7 +388,8 @@ export function Orders({
   messages?: readonly Message[]
   quests?: readonly Quest[]
 }) {
-  const live = useLive()
+  const storeMessages = useLiveStore(s => (messagesProp !== undefined ? undefined : s.message))
+  const storeQuests = useLiveStore(s => (questsProp !== undefined ? undefined : s.quest))
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useKeptText(`quest ${q.id}`)
   const [pending, setPending] = useState<string[]>([])
@@ -396,8 +403,8 @@ export function Orders({
   const addVoice = useVoice(addField)
   const target = useMemo(() => ({ project: q.project }), [q.project])
 
-  const messages = messagesProp ?? live.message
-  const quests = questsProp ?? live.quest
+  const messages = messagesProp ?? storeMessages
+  const quests = questsProp ?? storeQuests
   const additions = useMemo(
     () => questAdditions(q, messages, quests, pending),
     [q, messages, quests, pending],

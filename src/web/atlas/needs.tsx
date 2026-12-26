@@ -5,7 +5,7 @@ import { say, type Status, type StatusAction } from "../../status.ts"
 import type { Message, Project, Quest, Settings, Task, User } from "../../types.ts"
 import { counts, type ScopeCounts } from "../counts.ts"
 import { Button, Glyph } from "../game/kit.tsx"
-import { order, useAllTasks, useLive } from "../live.ts"
+import { order, useAllTasks, useLiveSlice } from "../live.ts"
 import { go } from "../ui.tsx"
 import { angelCopy } from "./model.ts"
 
@@ -211,17 +211,17 @@ export function NeedsStrip({
   onMore?: () => void
   moreOpen?: boolean
 }) {
-  const live = useLive()
+  const { quest, message, user, setting } = useLiveSlice(s => ({ quest: s.quest, message: s.message, user: s.user, setting: s.settings[0] }))
   const tasks = useAllTasks()
   const computed = useMemo(
     () => (entriesProp
       ? entriesProp
-      : needsEntries(project, live.quest, tasks, undefined, {
-          messages: live.message,
-          users: live.user,
-          settings: live.settings[0],
+      : needsEntries(project, quest, tasks, undefined, {
+          messages: message,
+          users: user,
+          settings: setting,
         })),
-    [entriesProp, project, live.quest, live.message, live.user, live.settings, tasks],
+    [entriesProp, project, quest, message, user, setting, tasks],
   )
   const onAct = (id: string, act: StatusAction) => {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })

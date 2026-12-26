@@ -9,11 +9,11 @@
  *
  * Never prints, saves or commits a key, cookie, full push endpoint, or message text.
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createConnection, type Socket } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { freePort } from "./side.ts"
 
 const REPO = resolve(import.meta.dir, "..")
@@ -435,11 +435,8 @@ class FirefoxDriver implements BrowserDriver {
 
 // --- Seed & run all 6 scenarios against one real browser ---
 
-function seedDb(ichorHome: string, now: number) {
-  const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
-  const put = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
+function seedDb(ts: FakeTs, now: number) {
+  const put = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
   const models = {
     god: "claude/opus:high",
     leader: "claude/opus:high",
@@ -447,8 +444,6 @@ function seedDb(ichorHome: string, now: number) {
     judge: "claude/opus:high",
     helper: "claude/haiku:low",
   }
-
-  db.run("BEGIN")
   // Active workspace so the app opens normally.
   put.run("project", "p-main", JSON.stringify({
     id: "p-main", name: "Ichor", url: "https://example.invalid/ichor.git", branch: "main",
@@ -528,8 +523,6 @@ function seedDb(ichorHome: string, now: number) {
     state: "asking", round: 1, at: now - 2_000,
     events: [{ at: now - 2_000, what: "planned" }],
   }))
-  db.run("COMMIT")
-  db.close()
 }
 
 type BrowserReport = {
@@ -556,7 +549,8 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
   mkdirSync(ichorHome, { recursive: true })
   const port = freePort()
   const baseUrl = `http://127.0.0.1:${port}`
-  seedDb(ichorHome, Date.now())
+  const ts = fakeTs()
+  seedDb(ts, Date.now())
 
   let srv: ReturnType<typeof Bun.spawn> | undefined
   let drv: BrowserDriver | undefined
@@ -579,6 +573,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
         ICHOR_HOST: "127.0.0.1",
         ICHOR_PORT: String(port),
         ICHOR_ORIGIN: baseUrl,
+        ...ts.env,
       },
     })
 
@@ -806,9 +801,11 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
       body: JSON.stringify({ what: "go" }),
     })
     await waitGone(settleTag, "settled-elsewhere close push")
-    const authDb = new Database(join(ichorHome, "auth.db"), { readonly: true })
-    const closeRow = authDb.query<{ n: number }, []>("SELECT SUM(n) AS n FROM push_closes").get()
-    authDb.close()
+    let closeTotal = 0
+    for (const end = Date.now() + 2_000; Date.now() < end; await Bun.sleep(50)) {
+      closeTotal = ts.privateRows<{ n: number }>("push_closes").reduce((s, r) => s + (r.n ?? 0), 0)
+      if (closeTotal >= 1) break
+    }
     const stateNow = await (await fetch(`${baseUrl}/api/state`, { headers: { authorization: `Bearer ${key}` } })).json() as {
       projects: { id: string; archived?: number }[]
       quests: { project: string; state: string; wants?: unknown }[]
@@ -817,8 +814,8 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     const openCount = stateNow.quests.filter(q =>
       !archivedIds.has(q.project) && (q.state === "asking" || q.state === "push?" || q.state === "stuck" || !!q.wants),
     ).length
-    need((closeRow?.n ?? 0) >= 1 && openCount === 0, `Expected close push recorded and 0 open needs, got closes=${closeRow?.n}, open=${openCount}`)
-    checks.push(`settled elsewhere: tag ${settleTag} disappeared via real close push (closes=${closeRow?.n}, open needs/badge=${openCount})`)
+    need(closeTotal >= 1 && openCount === 0, `Expected close push recorded and 0 open needs, got closes=${closeTotal}, open=${openCount}`)
+    checks.push(`settled elsewhere: tag ${settleTag} disappeared via real close push (closes=${closeTotal}, open needs/badge=${openCount})`)
 
     // 7. Visible page: navigate back to Ichor so page is visible -> unarchive p-vis -> server sends nothing!
     await drv.navigate(`${baseUrl}/#w/p-main`)
@@ -849,13 +846,10 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     const visDeadline = Date.now() + SHORT_WAIT_MS + 10_000
     while (Date.now() < visDeadline) {
       await Bun.sleep(500)
-      const authDb2 = new Database(join(ichorHome, "auth.db"), { readonly: true })
-      devCount = authDb2.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM push_devices").get()?.n ?? 0
-      seenVisCount = authDb2.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM push_seen WHERE key LIKE 'q-vis:%'").get()?.n ?? 0
-      toldVis = authDb2.query<{ tag: string; told: number }, []>(
-        "SELECT tag, told FROM push_told WHERE key LIKE 'q-vis:%'",
-      ).get()
-      authDb2.close()
+      devCount = ts.privateRows("push_devices").length
+      seenVisCount = ts.privateRows<{ key: string }>("push_seen").filter(r => r.key.startsWith("q-vis:")).length
+      const row = ts.privateRows<{ key: string; tag: string; told: number }>("push_told").find(r => r.key.startsWith("q-vis:"))
+      toldVis = row ? { tag: row.tag, told: row.told } : null
       if (toldVis) break
     }
     await Bun.sleep(1_500)
@@ -881,6 +875,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     try { adminWs?.close() } catch {}
     if (drv) await drv.close().catch(() => {})
     if (srv) { srv.kill(); await srv.exited }
+    ts.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 }

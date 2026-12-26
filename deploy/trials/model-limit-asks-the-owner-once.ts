@@ -18,7 +18,8 @@ await scenario("model limit asks the owner once", async c => {
   const key = readFileSync(`${ichorHome}/key`, "utf8").trim()
   const byKey = `key:${auth.sha(key).slice(0, 16)}`
   const tokHash = auth.sha(`trial-owner-${Math.random()}`)
-  auth.db.run("INSERT INTO sessions VALUES (?, 'owner', '', ?, ?)", [tokHash, byKey, Date.now() + 86_400_000])
+  const { privateTable } = await import("../../src/private-store.ts")
+  privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions").set(tokHash, { hash: tokHash, user: "owner", email: "", via: byKey, until: Date.now() + 86_400_000 })
   const meOwner = auth.live(tokHash)!
   need(meOwner?.owner, "Trial owner session failed.")
 

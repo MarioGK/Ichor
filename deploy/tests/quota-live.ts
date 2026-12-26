@@ -7,7 +7,8 @@ writeFileSync(`${dir}/quota-login.json`, JSON.stringify({ user: FAKE_QUOTA_USER,
 process.env.ICHOR_OWNER = "owner@example.invalid"
 process.env.ICHOR_ORIGIN = "http://localhost"
 const { hearQuota, quotas } = await import("../../src/quota-live.ts")
-const { db, sha } = await import("../../src/auth.ts")
+const { sha } = await import("../../src/auth.ts")
+const { privateTable } = await import("../../src/private-store.ts")
 const { forMember, forOwner, quotaNow, readQuota, route } = await import("../../src/quota.ts")
 const { save } = await import("../../src/store.ts")
 const { spent } = await import("../../src/models.ts")
@@ -27,9 +28,11 @@ const reads = fake.counts.authFiles - before, most = Math.ceil((Date.now() - beg
 ok("22 open pages cause no more readings than one", reads >= 1 && reads <= most, `${reads} in 5 s, at most ${most}`)
 ok("a member gets how much is left", member.got.some(t => JSON.parse(t).left?.models?.length > 0))
 // The same sessions ask over HTTP while their pages listen for changes.
+const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
 for (const id of ["o", "in", "out"]) {
   const email = id === "o" ? process.env.ICHOR_OWNER! : id + "@example.invalid"
-  db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(id), id, email, Date.now() + 60_000])
+  const hash = sha(id)
+  sessions.set(hash, { hash, user: id, email, via: "ts", until: Date.now() + 60_000 })
 }
 const ask = (id: string, action = "") => route(new Request("http://localhost/quota" + (action && "/" + action), {
   headers: { cookie: "ichor=" + id },

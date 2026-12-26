@@ -20,7 +20,6 @@
  *
  * Usage: bun deploy/tests/quest-joined.ts [--shots [dir]]
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir } from "node:os"
@@ -28,6 +27,7 @@ import { basename, join, resolve } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { parsePlace, proofHref } from "../../src/web/places.ts"
 import { parseRoute, safeLink } from "../../src/web/ui.tsx"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { byKey, leaders, NOW, project, tasks } from "../made-up.ts"
 
@@ -126,11 +126,13 @@ if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
 const tmp = mkdtempSync("/tmp/ichor-quest-joined-")
 const procs: Bun.Subprocess[] = []
+let ts: ReturnType<typeof fakeTs> | undefined
 
 async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(200)
   for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  ts?.close()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 
@@ -203,12 +205,9 @@ try {
     ],
   })
 
-  // Seed ichor.db
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  // Seed fake TerraScale
+  ts = fakeTs()
+  const put = (kind: string, doc: { id: string } & Record<string, unknown>) => ts!.seed(kind, doc)
 
   const t = (minAgo: number) => Date.now() - minAgo * 60_000
   const runningGodStart = Date.now() - 25_000
@@ -246,9 +245,11 @@ try {
   put("message", { id: "0000000000000000000000b1", project: "lantern", from: "you", by: "u-guest", text: "Hello from a member.", at: t(10) })
   put("server", { id: "local", ssh: null, on: true, load: { at: t(0), online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 50 } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
-  db.close()
 
-  // Insert a guest session directly into ichor.db (same pattern as deploy/smoke.ts / blocks.ts).
+  // Seed guest session cookie token in fake TerraScale
+  const guestToken = "guest-session-token-quest15-joined"
+  ts.seedSession({ token: guestToken, user: "u-guest", email: "guest@example.com", via: "ts", until: Date.now() + 86_400_000 })
+
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -264,6 +265,7 @@ try {
       ICHOR_ORIGIN: url,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ...ts.env,
     },
   })
   procs.push(app)
@@ -273,14 +275,6 @@ try {
     await Bun.sleep(25)
   }
   const ownerKey = readFileSync(join(homeDir, "key"), "utf8").trim()
-
-  // Seed guest session cookie token in auth.db
-  const guestToken = "guest-session-token-quest15-joined"
-  const guestHash = new Bun.CryptoHasher("sha256").update(guestToken).digest("hex")
-  const sdb = new Database(join(homeDir, "auth.db"))
-  sdb.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  sdb.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [guestHash, "u-guest", "guest@example.com", "ts", Date.now() + 86_400_000])
-  sdb.close()
 
   // Verify direct HTTP endpoints: guest gets 404 on /changes/* and /agents/*; unauthenticated gets 401.
   {
@@ -590,6 +584,7 @@ try {
     const devUrl = `http://127.0.0.1:${devPort}`
     const devHome = join(tmp, "dev-home")
     mkdirSync(devHome, { recursive: true, mode: 0o700 })
+    const devTs = fakeTs()
     const devApp = Bun.spawn([process.execPath, "src/main.ts"], {
       cwd: REPO,
       stdout: "pipe",
@@ -604,6 +599,7 @@ try {
         ICHOR_ORIGIN: devUrl,
         ICHOR_OWNER: "owner@example.com",
         ICHOR_EMPTY: "1",
+        ...devTs.env,
       },
     })
     procs.push(devApp)
@@ -618,6 +614,7 @@ try {
     need(devIndex.ok && (await devIndex.text()).includes("id=\"app\""), `Dev / failed: ${devIndex.status}`)
     const devWorker = await fetch(`${devUrl}/diff-worker/worker.js`)
     need(devWorker.ok && (await devWorker.text()).length > 100, `Dev /diff-worker/worker.js failed: ${devWorker.status}`)
+    devTs.close()
   }
 
   console.log("All quest-joined checks passed (tabs, addresses, reloads, Back/Escape, gone states, Changes/Agents/Proof/God turn, 360/390/1280 dark+light, guest isolation, dev worker).")

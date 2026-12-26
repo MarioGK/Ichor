@@ -3,9 +3,9 @@ import { FLASH_ANGEL } from "../model-sets.ts"
 import { Button } from "./game/kit.tsx"
 import { useMemo } from "react"
 import { label, modelName, splitModel } from "../model-words.ts"
-import { can, isOwner } from "../rights.ts"
+import { can } from "../rights.ts"
 import type { Project, Quest, Tier } from "../types.ts"
-import { order, useLive } from "./live.ts"
+import { order, useLiveStore, useOwner, useRole } from "./live.ts"
 import { ModelPick, useModelNames, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
 import { Icon, over } from "./ui.tsx"
 
@@ -22,8 +22,7 @@ export type ChatModelsProps = {
 
 /** Model selector of the God in the head of its chat. Somebody without a God renders nothing and never fetches /models. */
 export function ChatModels({ project, gods, owner, ...rest }: ChatModelsProps) {
-  const live = useLive()
-  const sees = owner !== undefined ? owner : (live.seen && !!live.me && live.me.role !== "guest")
+  const sees = useLiveStore(s => (owner !== undefined ? owner : (s.seen && !!s.me && s.me.role !== "guest")))
   if (!sees) return null
   if (gods && gods.length > 1) {
     return <div className="mp-head-models" data-multiple>
@@ -113,8 +112,7 @@ export function QuestModels({
   onSetModel,
   defaultOpen,
 }: QuestModelsProps) {
-  const live = useLive()
-  const isOwner = owner !== undefined ? owner : (!live.me || live.me.role === "owner")
+  const isOwner = useLiveStore(s => (owner !== undefined ? owner : (!s.me || s.me.role === "owner")))
   if (!isOwner || locked || over(q)) return null
   return <QuestModelsInner
     q={q}
@@ -230,9 +228,9 @@ export function LimitModels({
   now,
   defaultOpen,
 }: LimitModelsProps) {
-  const live = useLive()
-  const owner = isOwner(live.me)
-  if (live.me?.role === "guest" || !q.wants || over(q) || (!owner && !can(q, "model"))) return null
+  const owner = useOwner()
+  const role = useRole()
+  if (role === "guest" || !q.wants || over(q) || (!owner && !can(q, "model"))) return null
   return <LimitModelsInner
     q={q}
     owner={owner}

@@ -3,7 +3,7 @@ import { useRef, useState, type FormEvent } from "react"
 import { fits, hourly, SHAPES, type RentType, type Size } from "../../rent-sizes.ts"
 import { running } from "../runs.ts"
 import type { Project, RentImage, Server, Settings } from "../../types.ts"
-import { change, useAllTasks, useLive, type Answer } from "../live.ts"
+import { change, useAllTasks, useLiveSlice, useLiveStore, useShallow, type Answer } from "../live.ts"
 import { Button } from "../game/kit.tsx"
 import { Icon, money, span, useNow } from "../ui.tsx"
 import { Choice, Num, Own } from "./row.tsx"
@@ -79,7 +79,7 @@ export function Usage({ r }: { r: NonNullable<Server["rented"]> }) {
 const STATE = { making: "Being made ready", awake: "Awake", asleep: "Asleep", leaving: "Being ended" } as const
 /** The machines that are there now, what they do and what they cost. */
 export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
-  const live = useLive(), tasks = useAllTasks(), now = useNow() || Date.now()
+  const live = useLiveSlice(s => ({ project: s.project, quest: s.quest })), tasks = useAllTasks(), now = useNow() || Date.now()
   if (!list.length) return <p className="dim">No machine is there now. That is normal: one comes when there is work for it.</p>
   return <ul className="st-machines">{list.map(s => {
     const r = s.rented!, size = r.size, asleep = r.state === "asleep", n = running(live, tasks, s.id)
@@ -99,9 +99,9 @@ export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
 
 /** The key of one God. Its value goes out once and is never shown, kept in the page or written anywhere. */
 export function OwnKey({ p, s }: { p: Project; s: Named }) {
-  const live = useLive(), k = live.settings.find(x => x.id === "main")?.rents?.[p.id]?.key, own = !!k?.own
+  const k = useLiveStore(s => s.settings.find(x => x.id === "main")?.rents?.[p.id]?.key), own = !!k?.own
   /** Machines that Ichor cannot end itself, because their key is refused. */
-  const stuck = k?.why?.includes("cannot end") ? live.server.filter(m => m.rented?.project === p.id && k.why!.includes(m.rented.instance || m.id)) : []
+  const stuck = useLiveStore(useShallow(s => k?.why?.includes("cannot end") ? s.server.filter(m => m.rented?.project === p.id && k.why!.includes(m.rented.instance || m.id)) : []))
   const [open, setOpen] = useState(false), [text, setText] = useState(""), [state, setState] = useState<{ busy?: string; bad?: string; good?: string }>({})
   const old = k?.old ? `${k.old === 1 ? "One machine still runs" : `${k.old} machines still run`} with an older key. It is erased when ${k.old === 1 ? "that one has" : "those have"} ended.` : undefined
   const send = async (order: string, x: object, busy: string, good: string) => {

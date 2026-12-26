@@ -17,8 +17,6 @@
  *     no horizontal page scroll, every tappable button >= 44px, 200-char name and 10 chips fit cleanly.
  *   - With `ICHOR_SHOTS=1`, saves dark & light screenshots at 390px and 1440px into `$HOME/ichor/shots/`.
  */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -289,14 +287,8 @@ const tStart = Date.now()
 try {
   ichor = await startIchor({
     env: { ICHOR_OWNER: "owner@example.com" },
-    beforeStart(ichorHome) {
-      const adb = new Database(join(ichorHome, "auth.db"), { create: true })
-      adb.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-      adb.run(
-        "INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)",
-        [createHash("sha256").update(GUEST_TOKEN).digest("hex"), "guest-1", "guest@example.com", "ts", Date.now() + 86_400_000],
-      )
-      adb.close()
+    beforeStart(_ichorHome, ts) {
+      ts.seedSession({ token: GUEST_TOKEN, user: "guest-1", email: "guest@example.com", via: "ts", until: Date.now() + 86_400_000 })
     },
     docs: [
       {
@@ -333,15 +325,8 @@ try {
     ],
   })
 
-  const countMediaByName = (name: string): number => {
-    const db = new Database(join(ichor!.home, "ichor.db"), { readonly: true })
-    try {
-      const rows = db.query("SELECT json FROM docs WHERE kind = 'media'").all() as { json: string }[]
-      return rows.map(r => JSON.parse(r.json) as { name?: string }).filter(m => m.name === name).length
-    } finally {
-      db.close()
-    }
-  }
+  const countMediaByName = (name: string): number =>
+    ichor!.ts.docs<{ name?: string }>("media").filter(m => m.name === name).length
 
   try {
     page = await launchPage({ chromeBin, viewport: { width: 1440, height: 900, scale: 1 }, theme: "dark" })

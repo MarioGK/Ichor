@@ -9,7 +9,7 @@
  * - The fifth phone slot goes to Inbox when wired, otherwise Teach for the owner.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
 import { godAt } from "../device.ts"
 import { plain } from "../../blocks.ts"
 import { spaceLine } from "../../status.ts"
@@ -19,7 +19,7 @@ import { openAdd } from "../add.tsx"
 import dark from "../brand/wordmark.svg"
 import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { useAllTasks, useLive, type State } from "../live.ts"
+import { useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
 import { scheduleStatus } from "../schedule-status.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
@@ -83,26 +83,47 @@ export type MenuProps = {
   onGo?: (to: string) => void
 }
 
-export function Menu({
+type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "schedule" | "skillsWaiting" | "home">
+type BarLiveState = Pick<State, "me" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings">
+
+export function Menu(props: MenuProps) {
+  if (props.live && props.tasks) return <MenuView {...props} live={props.live} tasks={props.tasks} />
+  if (props.live) return <MenuWithTasks {...props} live={props.live} />
+  return <MenuConnected {...props} />
+}
+
+function MenuWithTasks(props: MenuProps & { live: State }) {
+  return <MenuView {...props} live={props.live} tasks={useAllTasks()} />
+}
+
+function MenuConnected(props: MenuProps) {
+  const live = useLiveSlice(s => ({
+    me: s.me, state: s.state, project: s.project, quest: s.quest, message: s.message,
+    user: s.user, leader: s.leader, routine: s.routine, settings: s.settings,
+    server: s.server, schedule: s.schedule, skillsWaiting: s.skillsWaiting, home: s.home,
+  }))
+  const tasksStore = useAllTasks()
+  return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} />
+}
+
+function MenuView({
   route,
   current,
-  live: propLive,
-  tasks: propTasks,
+  live,
+  tasks,
   now: propNow,
   onGo,
-}: MenuProps) {
-  const liveStore = useLive()
-  const tasksStore = useAllTasks()
-  const live = propLive ?? liveStore
-  const tasks = propTasks ?? tasksStore
+}: Omit<MenuProps, "live" | "tasks"> & { live: MenuLiveState; tasks: Task[] }) {
   const now = useHalfMinute(propNow)
   const tone = useArtTone()
-  const nav = onGo ?? go
+  const [, startTransition] = useTransition()
+  const rawNav = onGo ?? go
+  const nav = useCallback((to: string) => startTransition(() => rawNav(to)), [rawNav, startTransition])
   const guest = live.me?.role === "guest", owner = isOwner(live.me)
 
-  const { projects: orderedProjects, listProps } = useRailOrder(live, route)
+  const { projects: orderedProjects, listProps } = useRailOrder(live as State, route)
 
-  const allCounts = liveCounts(live, tasks, now)
+  const allCounts = liveCounts(live as State, tasks, now)
   const totalAsks = allCounts.all.needsYou
   const totalRunning = allCounts.all.running
   const hasMoney = allCounts.hasMoney
@@ -186,7 +207,7 @@ export function Menu({
             </div>
             <ul className="mn-list" data-list="gods">
               {orderedProjects.map((p, i) => {
-                const s = projectSummary(p, live)
+                const s = projectSummary(p, live as State)
                 const pc = allCounts.forProject(p.id)
                 const sl = spaceLine({
                   quests: s.quests,
@@ -419,27 +440,44 @@ export type PhoneBarProps = {
   onGo?: (to: string) => void
 }
 
-export function PhoneBar({
+export function PhoneBar(props: PhoneBarProps) {
+  if (props.live && props.tasks) return <PhoneBarView {...props} live={props.live} tasks={props.tasks} />
+  if (props.live) return <PhoneBarWithTasks {...props} live={props.live} />
+  return <PhoneBarConnected {...props} />
+}
+
+function PhoneBarWithTasks(props: PhoneBarProps & { live: State }) {
+  return <PhoneBarView {...props} live={props.live} tasks={useAllTasks()} />
+}
+
+function PhoneBarConnected(props: PhoneBarProps) {
+  const live = useLiveSlice(s => ({
+    me: s.me, project: s.project, quest: s.quest, message: s.message,
+    user: s.user, leader: s.leader, routine: s.routine, settings: s.settings,
+  }))
+  const tasksStore = useAllTasks()
+  return <PhoneBarView {...props} live={live} tasks={props.tasks ?? tasksStore} />
+}
+
+function PhoneBarView({
   route,
   view,
   project,
-  live: propLive,
-  tasks: propTasks,
+  live,
+  tasks,
   onOpenInbox,
   inboxCount = 0,
   inboxActive,
   onGo,
-}: PhoneBarProps) {
-  const liveStore = useLive()
-  const tasksStore = useAllTasks()
-  const live = propLive ?? liveStore
-  const tasks = propTasks ?? tasksStore
+}: Omit<PhoneBarProps, "live" | "tasks"> & { live: BarLiveState; tasks: Task[] }) {
   const tone = useArtTone()
-  const nav = onGo ?? go
+  const [, startTransition] = useTransition()
+  const rawNav = onGo ?? go
+  const nav = useCallback((to: string) => startTransition(() => rawNav(to)), [rawNav, startTransition])
   const guest = live.me?.role === "guest"
 
   const id = project?.id
-  const allCounts = liveCounts(live, tasks)
+  const allCounts = liveCounts(live as State, tasks)
   const totalAsks = allCounts.all.needsYou
   const hereScope = project ? allCounts.forProject(project.id) : undefined
   const hereAsks = guest ? 0 : (hereScope?.needsYou ?? 0)
@@ -530,7 +568,7 @@ export function PhoneBar({
           type="button"
           className="mn-ptab"
           aria-current={inboxActive ? "page" : undefined}
-          onClick={() => { feel("switch"); onOpenInbox() }}
+          onClick={() => { feel("switch"); startTransition(() => onOpenInbox()) }}
         >
           <ArtIcon name="inbox" size={18} tone={tone} />
           <span className="mn-ptab-label">Inbox</span>

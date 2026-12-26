@@ -52,7 +52,7 @@ export function startupWork(kind: "smoke" | "push") {
   process.on("SIGTERM", () => void finish(143))
   process.on("SIGHUP", () => void finish(129))
 
-  async function start(port: number, oauth: string, push?: string, entry = "src/main.ts", maxMs = 120_000) {
+  async function start(port: number, oauth: string, push?: string, entry = "src/main.ts", maxMs = 120_000, extraEnv: Record<string, string> = {}) {
     if (closing || app) throw new Error("Previous server has not stopped.")
     const url = `http://127.0.0.1:${port}`
     app = Bun.spawn([process.execPath, entry], {
@@ -62,6 +62,7 @@ export function startupWork(kind: "smoke" | "push") {
         ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1",
         ...(kind === "smoke" ? { ICHOR_TEST: "1" } : { ICHOR_PUSH_URL: push }),
         TS_URL: oauth, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+        ...extraEnv,
       },
     })
     await started(`${url}/health`, app.exited, { maxMs })

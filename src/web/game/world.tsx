@@ -12,7 +12,7 @@ import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
 import { agentsLabel, liveCounts, needsLabel, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLive, type State } from "../live.ts"
+import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { go, questPath } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone, Welcome } from "./gate.tsx"
@@ -234,9 +234,9 @@ export function World({
   onOpenServers,
   onAddWorkspace,
 }: WorldProps) {
-  const liveStore = useLive()
+  const liveStore = useLiveSlice(s => ({ me: s.me, project: s.project, quest: s.quest, message: s.message, user: s.user, leader: s.leader, server: s.server, routine: s.routine, settings: s.settings }))
   const tasksStore = useAllTasks()
-  const live = propLive ?? liveStore
+  const live = propLive ?? (liveStore as State)
   const tasks = propTasks ?? tasksStore
   const now = useClock(propNow)
   const tone = useArtTone()

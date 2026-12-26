@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Project } from "../../types.ts"
 import { ArtIcon } from "../game/world.tsx"
-import { useLive } from "../live.ts"
+import { useLiveSlice, type State } from "../live.ts"
 import { usePush } from "../notify.tsx"
 import { go, Icon, Tile } from "../ui.tsx"
 import { find } from "./find.ts"
@@ -80,10 +80,10 @@ function useTarget(box: { current: HTMLElement | null }, key: string, target?: s
 }
 
 export function Settings({ place, p, tab, target }: Whose & { tab?: string; target?: string }) {
-  const live = useLive(), wide = useWide(), role = roleOf(live)
+  const live = useLiveSlice(s => ({ me: s.me, project: s.project, settings: s.settings, server: s.server, store: s.store, home: s.home, habit: s.habit, speech: s.speech })), wide = useWide(), role = roleOf(live)
   useKept(); usePush()
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
-  const seen: Seen = { live, role, p }, here: Whose = { place, p }
+  const seen: Seen = { live: live as State, role, p }, here: Whose = { place, p }
   const own = tabs.filter(t => t.place === place && seesTab(t, seen))
   const chosen = own.find(t => t.id === tab) ?? (wide ? own[0] : undefined)
   const all: Whose[] = [{ place: "ichor" },

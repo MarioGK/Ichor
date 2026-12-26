@@ -2,11 +2,10 @@
  * Shared headless Chromium + throwaway Ichor helper for browser tests and screenshot scripts.
  * Lives outside deploy/tests/ because every file inside deploy/tests/ is executed by `bun run check`.
  */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { basename, dirname, join, resolve } from "node:path"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { findChromium } from "./logo-shots.ts"
 
 export { findChromium }
@@ -31,6 +30,7 @@ export type IchorApp = {
   key: string
   homeDir: string
   tmp: string
+  ts: FakeTs
   seed: (docs: SeedDoc[]) => void
   stop: () => Promise<void>
   restart: () => Promise<void>
@@ -95,39 +95,23 @@ async function killProc(p: Bun.Subprocess | undefined) {
   }
 }
 
-function writeDocs(homeDir: string, docs: SeedDoc[]) {
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const stmt = db.query("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)")
-  const tx = db.transaction(() => {
-    for (const d of docs) stmt.run(d.kind, d.doc.id, JSON.stringify(d.doc))
-  })
-  tx()
-  db.close()
+function writeDocs(ts: FakeTs, docs: SeedDoc[]) {
+  for (const d of docs) ts.seed(d.kind, d.doc)
 }
 
-function writeSessions(homeDir: string, sessions: SeedSession[]) {
-  if (!sessions.length) return
-  const db = new Database(join(homeDir, "auth.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  const untilDefault = Date.now() + 3_600_000
-  for (const s of sessions) {
-    const hash = createHash("sha256").update(s.token).digest("hex")
-    db.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, s.user, s.email, s.via ?? "ts", s.until ?? untilDefault])
-  }
-  db.close()
+function writeSessions(ts: FakeTs, sessions: SeedSession[]) {
+  for (const s of sessions) ts.seedSession(s)
 }
 
-/** Starts a real Ichor instance backed by a throwaway ICHOR_HOME seeded with the given docs/sessions/media. */
+/** Starts a real Ichor instance backed by a throwaway ICHOR_HOME and fake TerraScale server. */
 export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp> {
   const tmp = mkdtempSync("/tmp/ichor-page-")
   const homeDir = join(tmp, "ichor")
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
 
-  if (opts.docs?.length) writeDocs(homeDir, opts.docs)
-  if (opts.sessions?.length) writeSessions(homeDir, opts.sessions)
+  const ts = fakeTs()
+  if (opts.docs?.length) writeDocs(ts, opts.docs)
+  if (opts.sessions?.length) writeSessions(ts, opts.sessions)
   if (opts.media?.length) {
     const mediaDir = join(homeDir, "media")
     mkdirSync(mediaDir, { recursive: true, mode: 0o700 })
@@ -153,6 +137,7 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
         ICHOR_ORIGIN: url,
         ICHOR_OWNER: ownerEmail,
         ICHOR_EMPTY: "1",
+        ...ts.env,
         ...opts.env,
       },
     })
@@ -168,7 +153,13 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
     throw new Error("Timed out waiting for Ichor /health.")
   }
 
-  await spawn()
+  try {
+    await spawn()
+  } catch (e) {
+    ts.close()
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    throw e
+  }
   const key = readFileSync(join(homeDir, "key"), "utf8").trim()
 
   return {
@@ -177,7 +168,8 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
     key,
     homeDir,
     tmp,
-    seed: docs => writeDocs(homeDir, docs),
+    ts,
+    seed: docs => writeDocs(ts, docs),
     stop: async () => {
       await killProc(proc)
       proc = undefined
@@ -190,6 +182,7 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
     close: async () => {
       await killProc(proc)
       proc = undefined
+      ts.close()
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     },
   }
