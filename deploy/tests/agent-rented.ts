@@ -163,6 +163,10 @@ gitCmd(["init", "-q", "--bare", "-b", "main", bareRepo])
     gitCmd(["clone", "-q", bareRepo, seed])
     mkdirSync(join(seed, "god"), { recursive: true })
     writeFileSync(join(seed, "god/INSTRUCTIONS.md"), "Be brief.\n")
+    // Otherwise the first skillsLoop tick seeds another waiting skill after refresh().
+    const { CUT_PATH, CUT_SKILL } = await import("../../src/cut.ts")
+    mkdirSync(dirname(join(seed, CUT_PATH)), { recursive: true })
+    writeFileSync(join(seed, CUT_PATH), CUT_SKILL)
     mkdirSync(join(seed, "skills/rented-ok"), { recursive: true })
     writeFileSync(join(seed, "skills/rented-ok/SKILL.md"), makeSkillMd("rented-ok", "Allowed on rented machines.", "Rented body.\n"))
     mkdirSync(join(seed, "skills/own-only"), { recursive: true })
@@ -501,7 +505,8 @@ try {
   homeFolder.onAddressChange()
   await homeFolder.refresh()
 
-  // Accept rented-ok (rented), own-only (own), huge-skill (own); leave waiting-skill unaccepted.
+  // Only rented-ok may travel. Leave waiting-skill for the owner's decision over WebSocket.
+  need(skills.accept("cut-a-wish", skills.text("cut-a-wish")!.hash, "own").ok, "Accept cut-a-wish failed")
   need(skills.accept("rented-ok", skills.text("rented-ok")!.hash, "rented").ok, "Accept rented-ok failed")
   need(skills.accept("own-only", skills.text("own-only")!.hash, "own").ok, "Accept own-only failed")
   need(skills.accept("huge-skill", skills.text("huge-skill")!.hash, "own").ok, "Accept huge-skill failed")
@@ -566,6 +571,7 @@ try {
   need(readlinkSync(join(inst1.home, ".claude/skills/rented-ok")) === "../../.agents/skills/rented-ok", "Missing .claude symlink on rented machine")
   need(readlinkSync(join(inst1.home, ".gemini/config/skills/rented-ok")) === "../../../.agents/skills/rented-ok", "Missing .gemini/config symlink on rented machine")
   need(!existsSync(join(inst1.home, ".agents/skills/own-only")), "own-only skill must NEVER arrive on rented machine")
+  need(!existsSync(join(inst1.home, ".agents/skills/cut-a-wish")), "cut-a-wish arrived on rented machine")
   need(!existsSync(join(inst1.home, ".agents/skills/waiting-skill")), "Unaccepted skill must NEVER arrive on rented machine")
   need(!existsSync(join(inst1.home, ".agents/skills/huge-skill")), "own-only huge-skill must NEVER arrive on rented machine")
 
@@ -719,6 +725,7 @@ try {
   need(typeof srv2.agent?.why === "string" && /exec|agent/i.test(srv2.agent.why), `Expected plain fallback note in Server.agent.why, got ${JSON.stringify(srv2.agent)}`)
   need(existsSync(join(inst2.home, ".agents/skills/rented-ok/SKILL.md")), "Rented skills did not arrive via exec fallback")
   need(!existsSync(join(inst2.home, ".agents/skills/own-only")), "own-only skill arrived on fallback rented machine")
+  need(!existsSync(join(inst2.home, ".agents/skills/cut-a-wish")), "cut-a-wish arrived on fallback rented machine")
 
   const execBeforeFallback = execLog.filter(e => e.inst === inst2Id).length
   const fbCmd = await servers.run(srv2, "echo fallback-exec-ok")
