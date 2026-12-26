@@ -695,6 +695,7 @@ type MapLine = { key: string; d: string; flow: "done" | "running" | "stuck" | un
 
 const PartsMap = memo(function PartsMap({
   q,
+  project,
   tasks,
   citeDisabled,
   guest,
@@ -711,6 +712,7 @@ const PartsMap = memo(function PartsMap({
 }: {
   onMark?: (file: File) => true | string | Promise<true | string>
   q: Quest
+  project?: Project
   tasks: Task[]
   citeDisabled?: boolean
   guest?: boolean
@@ -1046,7 +1048,7 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {!guest && <TaskRule t={selectedTask} />}
+            {!guest && <TaskRule t={selectedTask} project={project} />}
             {ts.result && <p className="gq-part-result">{ts.result}</p>}
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}
@@ -3199,6 +3201,7 @@ export function QuestPageView({
                     <PartsMap
                       onMark={markProof}
                       q={q}
+                      project={project}
                       tasks={tasks}
                       citeDisabled={citeDisabled}
                       guest={guest}
@@ -3562,6 +3565,7 @@ export function QuestPageView({
                   <PartsMap
                     onMark={markProof}
                     q={q}
+                    project={project}
                     tasks={tasks}
                     citeDisabled={citeDisabled}
                     guest={guest}
