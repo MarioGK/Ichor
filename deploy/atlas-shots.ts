@@ -2,7 +2,7 @@
  * Manual browser tool for the Blood Atlas world of cities (dark-only, headless Chromium).
  * Seeds made-up.ts plus madeUpWorld({ cities, quests }) for 0, 1, 8 and 20 cities with 3 and 150 quests,
  * audits 360x640, 390x844 and 1440x900 (overlaps, controls clearance, full city names, no sideways scroll,
- * >= 44 px targets, city sheet rows, zoom controls, reduced motion, chat/draft/Back, open keyboard,
+ * >= 44 px targets, city pages, zoom controls, reduced motion, chat/draft/Back, open keyboard,
  * blocked Atlas script) and writes PNG pictures outside the repository ($HOME/ichor/shots/atlas).
  *
  * Usage: bun deploy/atlas-shots.ts [--out FOLDER]
@@ -239,6 +239,126 @@ function clickControlExpr(label: string): string {
   })()`
 }
 
+const cityCard = ".atlas-city-card[data-place]"
+const cityScroll = 'document.querySelector(".atlas-city-scroll")'
+const camera = 'getComputedStyle(document.querySelector(".atlas-world")).transform'
+
+async function checkCity(page: BrowserPage, label: string) {
+  await page.waitFor('document.querySelector(".atlas-city-view .atlas-city-back") && !document.querySelector(".atlas-world")', label)
+  await settle(page)
+  const errors = await page.eval<string[]>(`(() => {
+    const issues = [];
+    const view = document.querySelector(".atlas-city-view");
+    for (const el of [document.documentElement, document.querySelector(".atlas-stage-col"), view, ${cityScroll}]) {
+      if (!el || el.scrollWidth > el.clientWidth + 1) issues.push((el?.className || "page") + " horizontal overflow or missing");
+    }
+    for (const el of view.querySelectorAll("button, a[href], summary, [role=button]")) {
+      const r = el.getBoundingClientRect();
+      if (!r.height) continue;
+      if (r.height < 43.5 || r.left < -1 || r.right > innerWidth + 1) issues.push(el.className + " " + r.height + "px or clipped");
+    }
+    if (view.getAnimations({subtree:true}).some(a => a.playState === "running")) issues.push("motion with reduced motion enabled");
+    return issues;
+  })()`)
+  if (errors.length) throw new Error(`${label}: ${errors.join(", ")}`)
+}
+
+// The single-city fixture has enough deliveries to require scrolling on desktop too.
+async function checkCityReturn(page: BrowserPage, ds: WorldDataset, width: number, saved: string[]) {
+  const shot = async (name: string) => {
+    const file = join(outDir, `${name}-${ds.name}-${width}.png`)
+    await page.screenshot(file)
+    saved.push(file)
+  }
+  const base = `#w/${ds.project.id}`
+  const draft = `Keep this draft at ${width}`
+  const field = 'document.querySelector(".atlas .write textarea")'
+  const draftIntact = `${field}?.value === ${JSON.stringify(draft)}`
+  await page.eval(`${field}.focus()`)
+  await page.type(draft)
+  await page.eval(`${field}.blur()`)
+  await settle(page)
+  const fit = await page.eval<number>(WORLD_SCALE_EXPR)
+  await page.eval(clickControlExpr("Zoom in"))
+  await settle(page)
+  await page.eval('document.querySelector("button.atlas-city").focus({preventScroll:true})')
+  const zoom = await page.eval<string>(camera)
+  await page.key("ArrowRight")
+  await settle(page)
+  const before = await page.eval<string>(camera)
+  if (before === zoom || await page.eval<number>(WORLD_SCALE_EXPR) <= fit) throw new Error("World did not pan and zoom")
+  await shot("panned")
+  await page.key("Enter")
+  await checkCity(page, "keyboard city activation")
+  const hash = await page.eval<string>("location.hash")
+  if (hash !== base + "/city/interface") throw new Error("Wrong city address " + hash)
+  await page.waitFor(`${draftIntact} && document.activeElement.closest(".atlas-city-view")`, "city focus and draft")
+
+  await page.eval('document.querySelector(".atlas-need-open").click()')
+  await page.waitFor('document.querySelector(\'.atlas-sheet[data-kind="quest"]\')', "transient quest details")
+  await page.key("Escape")
+  await settle(page)
+  await page.waitFor(`location.hash === "${hash}" && !document.querySelector('.atlas-sheet[data-kind="quest"]')`, "sheet dismissed first")
+
+  const count = `document.querySelectorAll("${cityCard}").length`
+  const folded = await page.eval<number>(count)
+  await page.eval(`document.querySelector(".atlas-city-delivered summary, button.atlas-city-delivered, .atlas-city-delivered button, summary.atlas-city-delivered").click()`)
+  await page.waitFor(`${count} > ${folded}`, "expanded deliveries")
+  const expanded = await page.eval<number>(count)
+  await page.eval(`${cityScroll}.scrollTop = ${cityScroll}.scrollHeight`)
+  await checkCity(page, "expanded city")
+  const top = await page.eval<number>(`${cityScroll}.scrollTop`)
+  if (top <= 0) throw new Error("Expected a scrolled city")
+  const card = `document.querySelectorAll("${cityCard}")[${expanded - 1}]`
+  const point = await page.eval<{ x: number; y: number; id: string }>(`(() => {
+    const el = ${card}, r = el.getBoundingClientRect();
+    return {x:r.left+r.width/2, y:r.top+r.height/2, id:el.dataset.place};
+  })()`)
+  await shot("scrolled")
+  if (width < 1180) await page.touchTap(point.x, point.y)
+  else await page.mouseClick(point.x, point.y)
+  const back = 'document.querySelector(".gq-live-nav > button, .gq-head-bar > button")'
+  await page.waitFor(`location.hash === "${base}/quest/${point.id}" && ${back}`, "delivered quest")
+  await settle(page)
+  await shot("quest")
+  await page.eval(`${back}.click()`)
+  await checkCity(page, "quest Back")
+  await page.waitFor(`location.hash === "${hash}" && ${count} === ${expanded} && Math.abs(${cityScroll}.scrollTop - ${top}) <= 1 && ${draftIntact}`, "restored city, scroll, deliveries and draft")
+  await shot("returned-city")
+  await page.key("Escape")
+  await page.waitFor(`location.hash === "${base}" && document.activeElement.matches("button.atlas-city") && ${draftIntact}`, "world focus and draft")
+  await settle(page)
+  const after = await page.eval<string>(camera)
+  if (before !== after) throw new Error(`World camera changed from ${before} to ${after}`)
+  await shot("returned-world")
+
+  // A browser Back after following the city link also restores the same camera.
+  await page.key("Enter")
+  await checkCity(page, "reopen city")
+  await page.eval("history.back()")
+  await page.waitFor(`location.hash === "${base}" && document.querySelector(".atlas-world")`, "browser Back")
+  await settle(page)
+  if (await page.eval<string>(camera) !== before) throw new Error("Browser Back moved the camera")
+
+  await page.eval(`location.hash = "${hash}/${point.id}"`)
+  await page.reload()
+  await checkCity(page, "direct marked link")
+  await page.waitFor(`(() => {
+    const el = document.querySelector('${cityCard}[data-place="${point.id}"]');
+    if (!el) return false;
+    const r = el.getBoundingClientRect(), box = ${cityScroll}.getBoundingClientRect();
+    return r.top < box.bottom && r.bottom > box.top && (el.hasAttribute("aria-current") || el.hasAttribute("data-marked") || el.matches(":focus"));
+  })()`, "marked delivery in view")
+  await shot("marked")
+  await page.eval('document.querySelector(".atlas-city-back").click()')
+  await page.waitFor(`location.hash === "${base}" && document.querySelector(".atlas-world") && ${draftIntact}`, "world Back")
+  await page.eval(`(() => {
+    const ta = ${field};
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`)
+}
+
 type WorldAudit = {
   overflows: string[]
   touchErrors: string[]
@@ -255,13 +375,11 @@ const WORLD_AUDIT_EXPR = (opts: {
   wide: boolean
   expectedFields: string[]
   checkWorldFit: boolean
-  expectCitySheet: boolean
 }) => `(() => {
   const touch = ${JSON.stringify(opts.touch)};
   const wide = ${JSON.stringify(opts.wide)};
   const expectedFields = ${JSON.stringify(opts.expectedFields)};
   const checkWorldFit = ${JSON.stringify(opts.checkWorldFit)};
-  const expectCitySheet = ${JSON.stringify(opts.expectCitySheet)};
   const W = window.innerWidth;
   const H = window.innerHeight;
 
@@ -389,22 +507,9 @@ const WORLD_AUDIT_EXPR = (opts: {
     }
   }
 
-  // 4. City sheet rows when expected open & visible touch targets >= 44 px
+  // 4. Visible touch targets >= 44 px and within viewport
   const touchErrors = [];
   const boundsErrors = [];
-  if (expectCitySheet) {
-    const citySheet = document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"]');
-    if (!citySheet) {
-      boundsErrors.push("expected open .atlas-sheet[data-kind='city']");
-    } else if (touch) {
-      for (const row of citySheet.querySelectorAll(".atlas-fold-row")) {
-        const rr = row.getBoundingClientRect();
-        if (rr.height > 0 && rr.height < 43.5) touchErrors.push("city row height=" + rr.height.toFixed(1) + "px");
-      }
-    }
-  }
-
-  // 5. Visible touch targets >= 44 px and within viewport
   const stageCol = document.querySelector(".atlas-stage-col");
   const worldEl = document.querySelector(".atlas-world");
 
@@ -533,7 +638,6 @@ async function run(): Promise<number> {
               wide: vp.wide,
               expectedFields: ds.expectedFields,
               checkWorldFit: true,
-              expectCitySheet: false,
             }))
             pushIssues(`${tag}/world`, rep)
 
@@ -543,37 +647,25 @@ async function run(): Promise<number> {
               savedPictures.push(file)
             }
 
-            // Open city list & zoomed world pictures + checks
+            if (ds.name === "1c-150q") {
+              await checkCityReturn(page, ds, vp.width, savedPictures)
+              audited++
+            }
             if (ds.shotDetail && ds.expectedFields.length > 0) {
-              const clicked = await page.eval<boolean>(`(() => {
-                const btn = document.querySelector('button.atlas-city[data-place^="city:"]');
-                if (!btn) return false;
-                btn.click();
-                return true;
+              const point = await page.eval<{ x: number; y: number }>(`(() => {
+                const r = document.querySelector("button.atlas-city").getBoundingClientRect();
+                return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
               })()`)
-              if (!clicked) {
-                failures.push(`${tag}/city: could not click city`)
-              } else {
-                await page.waitFor(`document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"]')`, `${tag} city sheet`)
-                await settle(page)
-                const sheetRep = await page.eval<WorldAudit>(WORLD_AUDIT_EXPR({
-                  touch: vp.touch,
-                  wide: vp.wide,
-                  expectedFields: ds.expectedFields,
-                  checkWorldFit: false,
-                  expectCitySheet: true,
-                }))
-                pushIssues(`${tag}/city`, sheetRep)
-                const cityFile = join(outDir, `city-${ds.name}-${vp.width}.png`)
-                await page.screenshot(cityFile)
-                savedPictures.push(cityFile)
-
-                if (!vp.wide) {
-                  await page.eval(`document.querySelector(".atlas-sheet-close")?.click()`)
-                  await page.waitFor(`!document.querySelector('.atlas-sheet[data-open="true"]')`, `${tag} close city sheet`)
-                  await settle(page)
-                }
-              }
+              if (vp.touch) await page.touchTap(point.x, point.y)
+              else await page.mouseClick(point.x, point.y)
+              await checkCity(page, tag)
+              audited++
+              const cityFile = join(outDir, `city-${ds.name}-${vp.width}.png`)
+              await page.screenshot(cityFile)
+              savedPictures.push(cityFile)
+              await page.eval('document.querySelector(".atlas-city-back").click()')
+              await page.waitFor('document.querySelector(".atlas-world")', "Back to world")
+              await settle(page)
 
               // Zoom in twice -> picture -> Zoom out -> Whole world
               const beforeScale = await page.eval<number>(WORLD_SCALE_EXPR)
@@ -597,7 +689,6 @@ async function run(): Promise<number> {
                 wide: vp.wide,
                 expectedFields: ds.expectedFields,
                 checkWorldFit: true,
-                expectCitySheet: false,
               }))
               pushIssues(`${tag}/reset`, resetRep)
             }
@@ -652,7 +743,7 @@ async function run(): Promise<number> {
       }
     }
 
-    // 3. Chat, draft persistence across map -> chat -> reload -> map, and Back from quest opened via city list
+    // 3. Chat, draft persistence across map -> chat -> reload -> map
     {
       const page = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark" })
       try {
@@ -698,21 +789,12 @@ async function run(): Promise<number> {
           ta.dispatchEvent(new Event("input", { bubbles: true }));
         })()`)
 
-        // Open a city -> open a quest row -> Back returns to map
-        await page.eval(`document.querySelector('button.atlas-city[data-place^="city:"]')?.click()`)
-        await page.waitFor(`document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"] .atlas-fold-row')`, "city quest row")
-        await page.eval(`document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"] .atlas-fold-row')?.click()`)
-        await page.waitFor(`document.querySelector("main.questpage .qp-back")`, "quest page opened")
-        await settle(page)
-        await page.eval(`document.querySelector("main.questpage .qp-back").click()`)
-        await page.waitFor(`location.hash === "#w/${pid}" && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
-
         const ok = inChat === draft && afterReload === draft && backOnMap === draft
         record(
           3,
           ok,
           ok
-            ? "Chat, draft (map -> chat -> reload -> map), city quest open and Back to map all passed"
+            ? "Chat, draft (map -> chat -> reload -> map) passed"
             : `Draft mismatch: inChat=${JSON.stringify(inChat)} reload=${JSON.stringify(afterReload)} map=${JSON.stringify(backOnMap)}`,
         )
       } finally {
