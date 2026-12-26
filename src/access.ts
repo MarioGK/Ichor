@@ -7,10 +7,16 @@ const MOST = 100
 /** The same words for "not yours" and "not there", so that nobody can look for Gods. */
 export const NOT_HERE = "There is no such workspace."
 
+export function projectRole(me: Pick<Me, "id" | "owner">, project: string): "owner" | "member" | undefined {
+  const p = get("project", project)
+  if (!p) return
+  if (me.owner) return "owner"
+  if (p.members?.includes(me.id)) return p.owners?.includes(me.id) ? "owner" : "member"
+}
+
 /** Whether somebody belongs to a God. False for one that is not there. */
 export function belongs(me: Pick<Me, "id" | "owner">, project: string | undefined): boolean {
-  const p = project ? get("project", project) : undefined
-  return !!p && (me.owner || !!p.members?.includes(me.id))
+  return !!project && projectRole(me, project) !== undefined
 }
 /** The Gods that somebody belongs to, also archived ones. */
 export const godsOf = (me: Pick<Me, "id" | "owner">): Project[] => all("project").filter(p => me.owner || p.members?.includes(me.id))
@@ -26,25 +32,49 @@ const there = (project: string) => get("project", project) ?? (() => { throw new
 const without = (list: string[] | undefined, x: string) => list?.filter(e => e !== x) ?? []
 const many = (p: Project) => (p.members?.length ?? 0) + (p.expected?.length ?? 0)
 
+function globalOwner(user: string) {
+  const account = get("user", user)
+  return user === "owner" || account?.role === "owner" || isOwnerEmail(account?.email ?? "")
+}
+
+// Only uninterrupted membership carries a grant through a change of people.
+function changePeople(p: Project, members: string[], expected: string[]) {
+  const owners = (p.owners ?? []).filter(id => p.members?.includes(id) && members.includes(id))
+  savePeople(p.id, members, expected, owners, p.peopleRev ?? 0)
+}
+
+export function setProjectRole(me: Me, project: string, user: string, role: "owner" | "member", peopleRev: number): void {
+  if (!me.owner || me.trying) throw new Error("Only the global owner can change project roles.")
+  const p = there(project)
+  if (role !== "owner" && role !== "member") throw new Error("Choose Owner or Member.")
+  if (!Number.isSafeInteger(peopleRev) || peopleRev < 0 || peopleRev !== (p.peopleRev ?? 0)) throw new Error("People have changed. Refresh and try again.")
+  if (globalOwner(user)) throw new Error("The owner is always in.")
+  if (!get("user", user) || !p.members?.includes(user)) throw new Error("Choose a current member.")
+  if (!!p.owners?.includes(user) === (role === "owner")) return
+  const owners = role === "owner" ? [...(p.owners ?? []), user] : without(p.owners, user)
+  savePeople(p.id, p.members, p.expected ?? [], owners, peopleRev)
+}
+
 /** Lets one person in by address: at once when they are signed in here, else as soon as they sign in with it. */
 export function invitePerson(project: string, email: string) {
   const p = there(project)
   const known = signedInAs(email)
-  if (isOwnerEmail(email) || (known && get("user", known)?.role === "owner")) throw new Error("The owner is always in.")
+  if (isOwnerEmail(email) || (known && globalOwner(known))) throw new Error("The owner is always in.")
   if (known ? p.members?.includes(known) : p.expected?.includes(email)) return
   if (many(p) >= MOST) throw new Error("This God has too many people already.")
-  if (known) savePeople(p.id, [...(p.members ?? []), known], without(p.expected, email))
-  else savePeople(p.id, p.members ?? [], [...(p.expected ?? []), email])
+  if (known) changePeople(p, [...(p.members ?? []), known], without(p.expected, email))
+  else changePeople(p, p.members ?? [], [...(p.expected ?? []), email])
 }
 /** Takes back an invitation that nobody has used yet. */
 export function uninvitePerson(project: string, email: string) {
   const p = there(project)
-  if (p.expected?.includes(email)) savePeople(p.id, p.members ?? [], without(p.expected, email))
+  if (p.expected?.includes(email)) changePeople(p, p.members ?? [], without(p.expected, email))
 }
 /** Takes somebody out. An invitation of their address would let them in again, so it ends too. */
 export function removePerson(project: string, user: string) {
   const p = there(project), email = get("user", user)?.email ?? ""
-  if (p.members?.includes(user) || (email && p.expected?.includes(email))) savePeople(p.id, without(p.members, user), without(p.expected, email))
+  if (globalOwner(user)) throw new Error("The owner is always in.")
+  if (p.members?.includes(user) || (email && p.expected?.includes(email))) changePeople(p, without(p.members, user), without(p.expected, email))
 }
 
 /** Gods that wait for this address. It has to be one that TerraScale has checked: whoever has it gets in. */
@@ -52,8 +82,8 @@ const waitFor = (email: string) => email ? all("project").filter(p => p.expected
 export const admits = (user: string, email = "") => godsOf({ id: user, owner: false }).length > 0 || waitFor(email).length > 0
 /** Somebody whom the owner let in by address has signed in. */
 export function arrive(user: string, email: string) {
-  const owner = isOwnerEmail(email)
-  for (const p of waitFor(email)) savePeople(p.id, owner || p.members?.includes(user) ? p.members ?? [] : [...(p.members ?? []), user], without(p.expected, email))
+  const owner = isOwnerEmail(email) || globalOwner(user)
+  for (const p of waitFor(email)) changePeople(p, owner || p.members?.includes(user) ? p.members ?? [] : [...(p.members ?? []), user], without(p.expected, email))
 }
 
 // --- From rooms to Gods ---
@@ -65,9 +95,9 @@ export function movePeople() {
     if (room.moved || room.archived || room.gods.length !== 1) continue
     const p = get("project", room.gods[0]!)
     if (!p || p.name.trim().toLowerCase() !== room.name.trim().toLowerCase()) continue
-    const people = room.members.filter(m => m !== "owner" && get("user", m)?.role === "guest")
+    const people = room.members.filter(m => get("user", m)?.role === "guest" && !globalOwner(m))
     const members = [...new Set([...(p.members ?? []), ...people])], expected = [...new Set([...(p.expected ?? []), ...(room.expected ?? [])])]
-    if (members.length + expected.length !== many(p)) savePeople(p.id, members, expected)
+    if (members.length + expected.length !== many(p)) changePeople(p, members, expected)
     save("room", { ...room, moved: Date.now() })
     console.log(`The people of the room ${room.id} belong to its God now: ${members.length}, and ${expected.length} invited.`)
   }
