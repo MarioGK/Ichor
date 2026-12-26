@@ -430,17 +430,29 @@ try {
         from: min(2000),
         last: min(90),
         next: now + 3 * 3_600_000,
-        said: "Settled 4 finished quest threads and removed 2 safe folders.",
+        said: "Failed: T3 Code database cannot be read.",
         own: {
           gamma: { at: min(90), quiet: 41, days: 7 },
-          delta: { at: min(90), quiet: 0, days: 7, why: "Could not reach delta over SSH." },
+          delta: { at: min(90), quiet: 0, days: 7, why: "T3 Code database was not found." },
         },
       },
     ]
     for (const sc of schedules) put("schedule", sc)
 
     // Folded routines: done with undo, undone, failed, and threads with threads[]
+    const settled = [{ server: "gamma", thread: "th-2", title: "Quest 5" }]
     const routines: Routine[] = [
+      {
+        id: "rt-partial", project: "", kind: "threads", state: "failed", at: min(30), ended: min(29),
+        threads: settled, why: "T3 Code database cannot be read.",
+        changes: ["Left one on delta: Unexpected project list from T3 Code database."],
+      },
+      {
+        id: "rt-empty", project: "", kind: "threads", state: "failed", at: min(40), ended: min(39),
+        threads: [], why: "Neither python3, sqlite3 nor node could read the T3 Code database.",
+      },
+      { id: "rt-running", project: "", kind: "threads", state: "running", at: min(1), threads: settled },
+      { id: "rt-undone", project: "", kind: "threads", state: "undone", at: min(60), ended: min(59), threads: settled },
       {
         id: "rt-mem-1",
         project: "ichor",
@@ -620,7 +632,7 @@ try {
     // Own servers quiet threads text & error reason (rented server excluded)
     need(pageText.includes("41 of your own threads are older than 7 days and quiet"), "Expected own server quiet thread count")
     need(pageText.includes("They are only put out of the way, never deleted, and their folders are not touched."), "Expected own threads safety line")
-    need(pageText.includes("Could not reach delta over SSH."), "Expected own server count error reason")
+    need(pageText.includes("Could not find the project list."), "Expected plain own server count error reason")
     const hasRentedOwn = await browser.evalPage<boolean>(`Boolean(document.querySelector('.sched-own-row[data-server="rent-1"]'))`)
     need(!hasRentedOwn, "Rented server must not appear in Your own threads")
 
@@ -642,6 +654,50 @@ try {
     await Bun.sleep(50)
     const armedLabel = await browser.evalPage<string>(`document.querySelector('[data-routine="rt-mem-1"] button[data-armed]')?.textContent?.trim() ?? ""`)
     need(armedLabel === "Take this back?", `Expected Sure armed confirmation on Take back, got "${armedLabel}"`)
+
+    async function checkThreadHistory() {
+      const result = await browser.evalPage<string>(`(async () => {
+        const card = document.querySelector('[data-schedule="threads"]');
+        card.querySelector(".sched-fold").open = true;
+        const row = id => card.querySelector('[data-routine="' + id + '"]');
+        const partial = row("rt-partial");
+        if (/T3 Code|sqlite3/i.test(card.innerText)) return "Technical project error in history";
+        for (const id of ["rt-partial", "rt-empty"]) {
+          if (row(id).querySelector(".why")?.textContent !== "Could not read the project list.") return "Wrong saved reason for " + id;
+        }
+        if (!card.querySelector(".sched-run-line").innerText.includes("Failed: Could not read the project list.")) return "Missing last failure";
+        if (!card.querySelector('[data-server="delta"] .why').innerText.includes("Could not find the project list.")) return "Missing server reason";
+        if (!partial.innerText.includes("Could not read the project list.") ||
+            !partial.innerText.includes("Left one on delta: The project list has an unexpected format.")) return "Missing run details";
+        for (const id of ["rt-empty", "rt-running", "rt-undone"]) {
+          if (!row(id) || row(id).querySelector("button, .sched-undo-note")) return "Wrong eligibility for " + id;
+        }
+        if (!row("rt-threads-1").querySelector("button")) return "Missing completed action";
+        if (!partial.querySelector(".sched-undo-note")?.innerText.includes("removed folders do not")) return "Missing folder warning";
+        const button = partial.querySelector("button");
+        if (button?.textContent.trim() !== "Take back") return "Missing partial action";
+        const sent = [];
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+          if (typeof data !== "string" || !data.startsWith("{")) return send.call(this, data);
+          const msg = JSON.parse(data);
+          if (msg.order === "routine.undo") sent.push(msg.id);
+          else send.call(this, data);
+        };
+        try {
+          button.click();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          if (sent.length || button.textContent.trim() !== "Bring threads back?") return "First tap must ask";
+          button.click();
+          if (sent.length !== 1 || sent[0] !== "rt-partial") return "Second tap must undo only this run";
+          return "ok";
+        } finally {
+          WebSocket.prototype.send = send;
+        }
+      })()`)
+      need(result === "ok", result)
+    }
+    await checkThreadHistory()
 
     // Dismiss the open rule suggestion with "Keep my words" -> disappears from open suggestions
     await browser.evalPage(`[...document.querySelectorAll('.suggest-card[data-kind="rule"] button')].find(b => b.textContent?.trim() === "Keep my words")?.click()`)
@@ -807,6 +863,7 @@ try {
       await browser.navigate(`${url}/#schedules`)
       await browser.waitFor(`document.querySelector(".sched-page .sched-card")`, `${label} loaded`)
       await Bun.sleep(100)
+      if (url === srvA.url && theme === "dark") await checkThreadHistory()
       const res = await browser.evalPage<{
         overflow: boolean
         scrollW: number
