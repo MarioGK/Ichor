@@ -14,6 +14,13 @@ export type Shop = { server: Server; leave: () => void }
 
 const jobs = new Map<string, Job[]>()
 const at = (id: string) => jobs.get(id) ?? []
+/** Jobs that hold a place but wait for something elsewhere, for each server. Their place is free for others meanwhile. */
+const away = new Map<string, number>()
+/** While `f` waits for something on another server, a job here takes nobody's place. */
+export async function elsewhere<T>(server: string, f: () => Promise<T>): Promise<T> {
+  away.set(server, (away.get(server) ?? 0) + 1)
+  try { return await f() } finally { away.set(server, (away.get(server) ?? 1) - 1) }
+}
 /** A server above this part of its cores is busy: then a rented machine goes first. */
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
@@ -25,7 +32,7 @@ const open = (s: Server) => {
   if (!s.rented) return !here.length
   if (s.rented.drain) return false
   const cores = s.load?.cores ?? 1, fresh = here.filter(j => Date.now() - j.since < NEW_MS).length
-  return here.length < Math.max(1, Math.floor(cores / 2)) && (s.load?.load1 ?? 0) + fresh * NEW_CORES < cores * BUSY
+  return here.length - (away.get(s.id) ?? 0) < Math.max(1, Math.floor(cores / 2)) && (s.load?.load1 ?? 0) + fresh * NEW_CORES < cores * BUSY
 }
 /** What waits in each workspace, by its name: since when, and when it asked last. */
 const asked = new Map<string, Map<string, { since: number; last: number }>>()

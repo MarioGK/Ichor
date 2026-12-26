@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { elsewhere, shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
@@ -538,6 +538,8 @@ async function executeRun(
   },
   job: string,
   alone = false,
+  /** What was found out before does not count. */
+  anew = alone,
 ): Promise<RunResult> {
   return withServerSlot(server.id, async () => {
     const env: Record<string, string> = {
@@ -551,7 +553,7 @@ async function executeRun(
       JOB: server.rented ? "light" : job,
       // Its cores are all for tests, so the whole check may use every one of them.
       ...(server.rented && { ICHOR_RENTED: "1" }),
-      ...(alone ? { AGAIN: "1" } : {}),
+      ...(anew ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
@@ -883,13 +885,27 @@ export async function prove(
     if (waited) return waited
 
     results.forEach((r, k) => { proofs[part[k]!] = (r as { proof: Proof }).proof })
-    const retries = results
+    let retries = results
       .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
       .filter((r): r is RetrySpec => !!r)
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
-    // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
-    const again = retries.length && server.rented && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
+    // again there at once. What fails twice counts only when an own server says the same.
+    if (server.rented && retries.length) {
+      const tried = await Promise.all(retries.map(async r => ({ r, x: await executeRun(server, p, r.spec, job, false, true) })))
+      for (const { r, x: res } of tried) {
+        if (!("run" in res) || nowFailed(r.what, res.run)) continue
+        const v = verdict(r.what, res.run, r.before)
+        proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
+        publish(r.index, proofs[r.index]!)
+      }
+      retries = tried.filter(({ r, x: res }) => !("run" in res) || nowFailed(r.what, res.run)).map(({ r }) => r)
+    }
+    const judged = retries.length > 0 && !!server.rented && all("server").some(s => s.on && !s.rented && takes(p, s))
+    // An own server may be busy for long. Until it has an answer the place here is free for other tests.
+    const finish = async (): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
+    const again = judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {
@@ -927,6 +943,9 @@ export async function prove(
       publish(r.index, proof)
     }
     } finally { again?.leave() }
+    }
+    const held = judged ? await elsewhere(server.id, finish) : await finish()
+    if (held) return held
     if (part.some(i => proofs[i]!.state === "bad")) break
     }
 

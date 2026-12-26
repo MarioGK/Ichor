@@ -48,10 +48,10 @@ try {
   const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else", true)!
   need(paid.server.id === "far" && busy.server.id === "own", `The rented machine is not the first one: ${paid.server.id}, ${busy.server.id}`)
   paid.leave()
-  const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }] })
+  const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }, { run: `f="${root}/once-\${RENTED:-own}"; [ -e "$f" ] && echo steady || { touch "$f"; exit 1; }` }] })
   // The preparing, and each of the three commands.
-  for (const end = Date.now() + 40_000; ran.length < 4 && Date.now() < end;) await Bun.sleep(50)
-  need(ran.length >= 4, `Not everything ran on the rented machine: ${ran.length}`)
+  for (const end = Date.now() + 40_000; ran.length < 8 && Date.now() < end;) await Bun.sleep(50)
+  need(ran.length >= 8, `Not everything ran on the rented machine: ${ran.length}`)
   await Bun.sleep(800)
   let done = false
   void all.then(() => { done = true })
@@ -59,7 +59,8 @@ try {
   busy.leave()
   const res = await all
   if ("wait" in res) throw new Error(`It waits: ${res.wait}`)
-  const [fine, differs, wrong] = res.proofs
+  const [fine, differs, wrong, once] = res.proofs
+  need(once!.state === "ok" && once!.now!.server === "far", `What only failed once needs an own server: ${JSON.stringify(once)}`)
   need(fine!.state === "ok" && fine!.now!.server === "far", `What passes there does not count: ${JSON.stringify(fine)}`)
   need(differs!.state === "ok" && differs!.now!.server === "own" && differs!.now!.last === "here", `Something that only fails on the rented machine is a fault: ${JSON.stringify(differs)}`)
   need(wrong!.state === "bad" && wrong!.now!.server === "own" && wrong!.now!.code === 3, `A real fault is not one: ${JSON.stringify(wrong)}`)
