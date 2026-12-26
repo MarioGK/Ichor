@@ -980,7 +980,9 @@ async function immediateDistribution() {
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   let hold = false
-  byAgent.run = async (server, _script, _env, input) => {
+  byAgent.run = async (server, _script, env, input) => {
+    // homeGit uses the same transport to save pending revisions on an own server.
+    if (env.URL === bareRepo) return undefined
     const install = input.endsWith("END\n")
     calls.push({ id: server.id, at: performance.now(), install })
     if (hold && server.id === "own-a" && install) await gate
