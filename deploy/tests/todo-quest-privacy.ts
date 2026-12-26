@@ -1613,20 +1613,29 @@ try {
       ...(became === "steer" && { steer: [{ quest: parent.n, do: "add", text: instruction }] }),
     }, mkRun(at + 2), at + 2)
     const child = store.all("quest").find(q => q.notes?.includes(wake.id))
+    if (became === "same") {
+      need(!child, "stopped-parent same fallback must not post a quest for a todo wake")
+      const savedWake = store.get("message", wake.id)
+      need(savedWake?.note === "done" && savedWake.became?.kind === "dropped", "todo wake closed safely")
+      const savedTodo = wake.todo ? store.get("todo", wake.todo.id) : undefined
+      need(savedTodo?.state === "dropped", "todo dropped without rearming")
+      return undefined
+    }
     need(child && child.id !== parent.id && child.goal.includes(String(parent.n)), "new quest names the stopped parent")
     need(!child.title.includes("TulipRepeat") && !child.goal.includes("TulipRepeat"), "no inherited private title is stored")
     const view = await checkUpgrade(child, [...repeatMarkers, "OrchidAgain", "TulipAgain"], repeats, became)
-    if (became === "steer") need(view.goal.includes(instruction), "new explicit instruction stays public")
+    need(view.goal.includes(instruction), "new explicit instruction stays public")
     return child
   }
+  const steerChild = (await wakeAgain(repeatEdit, "steer"))!
+  quests.act(steerChild, "stop")
+  await wakeAgain(steerChild, "steer")
+  await wakeAgain(repeatEdit, "same")
   for (const kind of ["steer", "same"] as const) {
-    const child = await wakeAgain(repeatEdit, kind)
-    quests.act(child, "stop")
-    await wakeAgain(child, kind)
     // A previous version already saved the raw parent title in both generations.
     let parent = repeatEdit
     for (let generation = 1; generation <= 2; generation++) {
-      const saved = store.save("quest", { ...child, id: `stored-${kind}-${generation}`, n: nextN(),
+      const saved = store.save("quest", { ...steerChild, id: `stored-${kind}-${generation}`, n: nextN(),
         title: kind === "same" ? `Follow-up to quest ${parent.n}: ${parent.title}`.slice(0, 120) : parent.title,
         goal: kind === "same" ? `Quest ${parent.n} ("${parent.title}") was stopped.`
           : `Builds on quest ${parent.n} ("${parent.title}"), which was stopped. What is wanted now:\nInclude labels.`,

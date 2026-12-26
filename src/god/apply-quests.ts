@@ -15,6 +15,7 @@ import {
   guest,
   noteMedia,
   ofMembers,
+  otherGodNote,
   OWNER_ONLY_FIRST,
   type Note,
 } from "./shared.ts"
@@ -495,6 +496,16 @@ export function applyQuestsAndSteers(x: {
     } else if (askable) {
       ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
     } else if (!closed.has(s.m.id)) {
+      if (s.m.todo || s.m.habit || otherGodNote(s.m)) {
+        const why = q
+          ? `Quest ${q.n} was stopped, so no new quest was posted.`
+          : Number.isInteger(s.quest) && s.quest > 0
+            ? `There is no quest ${s.quest}, so no new quest was posted.`
+            : "No open quest matched, so no new quest was posted."
+        doneNote(s.m, "dropped", q, why)
+        instead ??= why
+        continue
+      }
       const reference = q && (canCopyQuest(q) ? `Quest ${q.n} ("${q.title}")` : `Quest ${q.n}`)
       const title = s.m.text.replace(/\s+/g, " ").slice(0, 80)
       const goal = `${s.m.text}${reference ? `\n\n${reference} wanted this and was stopped.` : ""}`
