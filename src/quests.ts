@@ -1938,10 +1938,10 @@ function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
         behindStopped: undefined,
         why: undefined,
       }, ...closeWait(q))
-    } else if (d.action === "named" || d.action === "files") {
+    } else if (d.action === "named") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
-      const why = d.action === "files" ? `Waits for ${questNumsText(d.blockers)} to finish work on the same files.` : buildsOnWhy(blockers)
-      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: d.action === "named", ...(q.ready === undefined && { ready: now }) })
+      const why = buildsOnWhy(blockers)
+      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: true, ...(q.ready === undefined && { ready: now }) })
     } else {
       holdRoom(q, now)
     }
