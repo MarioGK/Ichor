@@ -14,6 +14,7 @@ import { clearQuestHelp } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import { halves, type Joined } from "../together.ts"
 import { readTouched } from "../touched.ts"
+import { trainsOf } from "../undo-train.ts"
 import type { Project, Proof, Quest, Run } from "../types.ts"
 import { reviewDecision, reviewProblem, scoutsOnly } from "../review-only.ts"
 import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, testFailed, suspectsOf } from "./together.ts"
@@ -64,11 +65,13 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
 export function landed(p: Project, group: Kept[], commit?: string, base?: string, joined?: Joined) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
+  // Read before the loop, which clears who led and who rode, one by one.
+  const trains = trainsOf(group.map(q => fresh(q) ?? q))
   for (const q of group) {
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -247,7 +250,7 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   writeQuest(q, {
     ...(q.proofs && { proofs: quiet(q.proofs) }),
     state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
-    before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined, train: undefined,
     ...(clean(gets, 600) && { built: clean(gets, 600) }),
   }, ...closeWait(q), { what: "pushing" })
 }

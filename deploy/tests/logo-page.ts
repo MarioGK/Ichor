@@ -209,13 +209,7 @@ function walkFiles(dir: string): string[] {
     need(!src.includes("dangerouslySetInnerHTML"), `${rel}: must not use dangerouslySetInnerHTML`)
     need(!/\.\s*(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(src), `${rel}: must not write raw HTML into DOM`)
     need(!/\bDOMParser\b/.test(src), `${rel}: must not parse SVG/HTML with DOMParser`)
-    // The owner's quota page embeds only the sandboxed /quota response. No logo may be framed.
-    const embeds = [...src.matchAll(/<(?:object|embed|iframe)\b/gi)]
-    if (rel === "game/quota.tsx") {
-      need(embeds.length === 1 && /<iframe key=\{round\} src=\{quota\.url\} title="Quota" referrerPolicy="no-referrer" data-here=\{state === "here" \|\| undefined\}\s+sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" onLoad=\{\(\) => setState\("here"\)\} \/>/.test(src)
-        && !/logo/i.test(src), "Quota must frame only the sandboxed quota URL")
-    } else need(!embeds.length, `${rel}: must not render <object>, <embed>, or <iframe>`)
-
+    need(!/<(?:object|embed|iframe)\b/i.test(src), `${rel}: must not render <object>, <embed>, or <iframe>`)
 
     // Any fetch of /logo/ must strictly be a POST upload, never fetching logo bytes to inspect or inline.
     for (const m of src.matchAll(/fetch\s*\(/g)) {

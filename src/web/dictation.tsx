@@ -13,7 +13,7 @@ import { reducedMotion } from "./effects/prefs.ts"
 import { notice, order, useLive } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
 import { Icon, type Route } from "./ui.tsx"
-import { drop, level, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
+import { drop, level, markTextHandled, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
 
 export type RecordingMeta = { takeId: string; seconds?: number; peaks?: number[] }
 export type RecordingResult = { ok: boolean; text?: string; aborted?: boolean } | void
@@ -947,6 +947,9 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         const newlyFirm = voice.parts.slice(s.appliedFirmCount).map(p => p.text).join(" ").trim()
         if (newlyFirm) setFirmSpeak(cleanDictated(newlyFirm))
         applyPostStopRepair(voice, s, rawParts, t)
+        // Teach keeps edits independently of Send. Replaying a handled take would
+        // duplicate saved words or retry an insertion that exceeded the field limit.
+        if (field.startsWith("teach ") || field === "teach.try" || field.startsWith("teach.try ")) markTextHandled(voice.id)
       } else if (!hasWords && voice.recording && voice.recording.size > 0 && onRecordingRef.current) {
         setNote("The recording is attached. No speech was heard.")
       }
@@ -1212,6 +1215,13 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         <button
           type="button"
           className="voice-btn voice-stop"
+          ref={button => {
+            if (!button) return
+            // Pointerup replaces Stop with the switch. Cancel the synthetic click before it can land there.
+            const preventClick = (e: TouchEvent) => e.preventDefault()
+            button.addEventListener("touchstart", preventClick, { passive: false })
+            return () => button.removeEventListener("touchstart", preventClick)
+          }}
           aria-label={slidingCancel ? "Release to cancel recording" : "Stop dictation"}
           title={`Stop (${SHORTCUT_TEXT})`}
           onPointerDown={onPointerDown}
