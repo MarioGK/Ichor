@@ -274,7 +274,7 @@
 .atlas-journey[data-held],
 .atlas-journeys[data-strength="none"] .atlas-journey,
 .atlas[data-hidden] .atlas-journey,
-:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-journey {
+:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-journey {
   transition: none;
 }
 .atlas-residents, .atlas-residents > div {
@@ -294,7 +294,7 @@
 .atlas-residents > div:nth-child(3n) i { animation-delay: calc(var(--map-journey) / -7); }
 .atlas-journeys[data-strength="none"] .atlas-traveler i,
 .atlas[data-hidden] .atlas-traveler i,
-:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i {
+:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
