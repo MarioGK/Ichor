@@ -89,3 +89,10 @@
 .ib-dtitle { font: 700 var(--size-4)/1.25 var(--font-head); margin: 0; color: var(--text); min-width: 0; }
 .ib-dbody { margin: 0; color: var(--text-2); line-height: 1.45; white-space: pre-wrap; }
 .ib-dactions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+
+/* During a disconnection the active card announces it below the editor.
+   Repeating it above the list and on earlier cards would move the field. */
+.ib-body:has([data-answering] [data-answer-offline]) > p[role="status"]:first-of-type,
+.ib-body:has([data-answering]) :is(.gask, .help-answer):not([data-answering]) [data-answer-offline] {
+  display: none;
+}

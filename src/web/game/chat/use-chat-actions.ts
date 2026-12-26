@@ -7,6 +7,7 @@ import { snippet as replySnippet } from "../../../reply.ts"
 import { line, say } from "../../../status.ts"
 import type { Media, Project, Task, Todo, User } from "../../../types.ts"
 import { citeLabel } from "../../cite-label.ts"
+import { activeAnswer } from "../../answer-session.ts"
 import { citeAllowedInChat, citeCurrentSelection, citeWholeItem, readValidSelection, useCiteSelection } from "../../cite.tsx"
 import { focusComposer as focusChatComposer, setReply } from "../../composer.tsx"
 import {
@@ -287,6 +288,8 @@ export function useChatActions(opts: {
     if (!touchCiteSel) return
     const raf = requestAnimationFrame(() => {
       const scroller = scrollRef.current
+      const session = activeAnswer()
+      if (session && scroller && (scroller.contains(session.root) || session.key.startsWith(`reply:${chat}:`))) return
       const bar = scroller?.parentElement?.querySelector<HTMLElement>(".hold-bar")
       if (!scroller || !bar) return
       const barRect = bar.getBoundingClientRect()
@@ -295,7 +298,7 @@ export function useChatActions(opts: {
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [touchCiteSel?.sourceEl, touchCiteSel?.rect.bottom, scrollRef])
+  }, [touchCiteSel?.sourceEl, touchCiteSel?.rect.bottom, scrollRef, chat])
 
   return {
     heldKey,
