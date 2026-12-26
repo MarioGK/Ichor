@@ -117,6 +117,23 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   } }
 }
 
+/** Reserves a free eligible own workshop, skipping server ids already ruled out by the caller. */
+export function takeOwnShop(p: Project, what: string, skip?: ReadonlySet<string>): Shop | undefined {
+  const server = shopServers(p).find(s => !s.rented && !skip?.has(s.id) && open(s))
+  if (!server) {
+    const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !skip?.has(j.server) && !get("server", j.server)?.rented)
+    if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
+    return
+  }
+  asked.get(p.id)?.delete(what)
+  const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
+  jobs.set(server.id, [...at(server.id), job])
+  return { server, leave: () => {
+    if (!at(server.id).includes(job)) return
+    jobs.set(server.id, at(server.id).filter(j => j !== job))
+  } }
+}
+
 /** So many commands that failed on a rented machine are tried once more on one own server at the same time, beside its job. */
 const AGAIN_MOST = 2
 const agains = new Map<string, number>()
