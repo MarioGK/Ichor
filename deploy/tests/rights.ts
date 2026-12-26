@@ -80,8 +80,8 @@ try {
   await started(`${url}/health`, app.exited)
   const ONLY = "Only the owner can do that."
   const owner = live("owner"), mem = live("mem")
-  const initial = await owner.until("The owner gets nothing", m => m.docs)
-  const hidden = initial.quest.find((q: any) => q.id === "q1")
+  const ownerSnapshot = await owner.until("The owner gets nothing", m => m.docs)
+  const hidden = ownerSnapshot.quest.find((q: any) => q.id === "q1")
   need(hidden?.project === "quarry" && hidden.n === 1 && hidden.state === "asking", "Missing Quarry Q1")
   const hello = await mem.until("A member gets nothing", m => m.docs && m)
 
