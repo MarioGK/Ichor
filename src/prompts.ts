@@ -20,9 +20,7 @@ const oneLine = (text: string, max: number) => {
 export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240
 export const ABILITIES_LIMIT = 860 + TODO_ABILITY_LIMIT
-export const FIX_LIMIT = 500
-export const FOLDER_LIMIT = 1_500
-export const READ_LIMIT = 20_000
+export const FIX_LIMIT = 500, FOLDER_LIMIT = 1_500, READ_LIMIT = 20_000
 export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
