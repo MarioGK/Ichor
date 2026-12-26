@@ -998,6 +998,7 @@ export async function prove(
         publish(r.index, proof)
         continue
       }
+      if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; continue }
       // On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026).
       if (main && mainTree && !r.what.before && nowFailed(r.what, retryRes.run)) {
         const there = await executeRun(second, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, mainTree, r.spec.cmd, r.spec.limitSec])), checkout: main, tree: mainTree, newCommit: main, files: [] }, job, true, false, !!again)

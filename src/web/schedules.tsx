@@ -62,7 +62,20 @@ function lowerLead(why: string): string {
   return s
 }
 
+// Schedules keep the original errors. The owner view already rewrites routine reasons.
+function threadText(text: string): string {
+  const unreadable = "Could not read the project list."
+  return text
+    .replace(/(?:T3 Code|the server) database was not found\./g, "Could not find the project list.")
+    .replace(/Unexpected project list (?:from T3 Code|on the server) database\./g, "The project list has an unexpected format.")
+    .replace(/Neither python3, sqlite3 nor node could read the (?:T3 Code|the server) database\./g, unreadable)
+    .replace(/Could not read project list (?:from T3 Code|on the server) database\./g, unreadable)
+    .replace(/Could not read (?:T3 Code|the server) database\./g, unreadable)
+    .replace(/(?:T3 Code|the server) database cannot be read\./g, unreadable)
+}
+
 function canTakeBack(r: Routine): boolean {
+  if (r.kind === "threads") return (r.state === "done" || r.state === "failed") && Boolean(r.threads?.length)
   return r.state === "done" && Boolean(r.undo?.length || r.folder?.save || r.threads?.length)
 }
 
@@ -319,7 +332,7 @@ function ScheduleCard({
 
   const hasWaits = placeEntries.some(e => !!e.waits)
   const lastAt = schedule.last ?? latestDone?.ended ?? latestDone?.at
-  const lastSaid = schedule.said
+  const summary = schedule.said
     ?? (latestDone
       ? latestDone.state === "failed"
         ? (latestDone.why ? `Failed: ${latestDone.why}` : "Failed.")
@@ -330,6 +343,7 @@ function ScheduleCard({
             : latestDone.why || "Nothing had to change."
       : undefined)
 
+  const lastSaid = meta.id === "threads" && summary ? threadText(summary) : summary
   const needsWorkspace = meta.id === "memory" || meta.id === "learn"
   const careOff = needsWorkspace ? activeProjects.filter(p => p.care === false).map(p => p.name) : []
   const canRunNow = connected && !running && (!needsWorkspace || activeProjects.length > 0)
@@ -555,14 +569,14 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
 
       {r.changes?.length ? (
         <ul className="sched-run-changes">
-          {r.changes.map((c, i) => <li key={i}>{c}</li>)}
+          {r.changes.map((c, i) => <li key={i}>{r.kind === "threads" ? threadText(c) : c}</li>)}
         </ul>
       ) : r.state === "done" && !r.why ? (
         <small>Nothing had to change.</small>
       ) : null}
 
       {r.state === "undone" && <small>Taken back.</small>}
-      {r.why && <p className={r.state === "failed" ? "why" : "dim"}>{r.why}</p>}
+      {r.why && <p className={r.state === "failed" ? "why" : "dim"}>{r.kind === "threads" ? threadText(r.why) : r.why}</p>}
     </li>
   )
 }
@@ -650,7 +664,7 @@ function OwnServerRow({
       <div className="sched-own-top">
         <span className="sched-own-name">{server.id}</span>
         {own?.why ? (
-          <p className="why" style={{ fontSize: 13 }}>{own.why}</p>
+          <p className="why" style={{ fontSize: 13 }}>{threadText(own.why)}</p>
         ) : (
           <span className="sched-own-count">{countText}</span>
         )}

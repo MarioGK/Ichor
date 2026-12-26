@@ -92,7 +92,7 @@ export function isGuestRoom(roomId?: string): boolean {
   if (!room) return true
   if (room.expected?.length) return true
   const ownerIds = new Set(all("user").filter(u => u.role === "owner").map(u => u.id))
-  return room.members.some(id => id !== room.owner && id !== "owner" && !ownerIds.has(id))
+  return room.members.some(id => id !== "owner" && !ownerIds.has(id))
 }
 
 /** True when a user id belongs to a guest. */

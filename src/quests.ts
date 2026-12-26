@@ -7,7 +7,7 @@ import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
-import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf } from "./clock.ts"
+import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf, writeTime } from "./clock.ts"
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
 import { git, type Git } from "./git.ts"
@@ -46,7 +46,7 @@ import { joinAllWhy, pickRiders, rideWhy, riderFaults, type Car } from "./train.
 import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
 import { readTouched, unsureNotice } from "./touched.ts"
-import { lookUndo, type UndoLater } from "./undo.ts"
+import { lookUndo, rememberRange, type UndoLater, type UndoRange } from "./undo.ts"
 import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, Shot, StepKind, StuckCause, Task, Tier, Undo, UndoFound } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
@@ -88,6 +88,8 @@ export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  /** Work taken back before this quest was repaired. */
+  earlier?: UndoRange[]
   /** The notes that it was made from. */
   notes?: string[]
   learned?: { memory: string[]; skills: { name: string; text: string }[] }
@@ -2689,7 +2691,7 @@ async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
   if (s?.load?.online && (!s.rented || s.rented.state === "awake")) await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
   const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
   if (now?.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || nq?.state !== "working") return
-  const overMs = Date.now() - runSince(r) - HOUR.write
+  const overMs = Date.now() - runSince(r) - writeTime(now.merge ? nq.turn?.with?.length : 0)
   if (now.role === "scout" || now.slow || overMs <= 0 || !clockMayReplace(nq, now.role === "repair" ? "repair" : "build", r, overMs)) return
   void halt(r)
   taskWaits.delete(t.id)
@@ -2788,7 +2790,7 @@ async function taskStep(questId: string, id: string) {
   if (!now) return
   if (l.state === "busy") {
     if (l.link && l.link !== r.link) save("task", { ...now, run: { ...now.run!, link: l.link } })
-    const nq = fresh(q), overMs = Date.now() - runSince(r) - HOUR.write
+    const nq = fresh(q), overMs = Date.now() - runSince(r) - writeTime(now.merge ? nq?.turn?.with?.length : 0)
     if (nq?.state === "working" && now.role !== "scout" && !now.slow && overMs > 0 && clockMayReplace(nq, now.role === "repair" ? "repair" : "build", r, overMs)) await tooSlow(nq, now, r)
     return
   }
@@ -3971,7 +3973,7 @@ async function giveBack(p: Project, group: Kept[], saw: string[]): Promise<void>
     const now = fresh(q)
     if (now?.state !== "going") continue
     goingState.delete(q.id)
-    const clean_: Partial<Kept> = { pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined }
+    const clean_: Partial<Kept> = { earlier: rememberRange(now), pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined }
     const ev: Event = { what: "back", n: now.round, cause: "fault", why: saw.join(" ") }
     if ("why" in b) stuck(now, `It broke the live page and is taken back: ${saw.join(" ")} Its work could not be put on its own branch again${b.err ? ` (${b.err.slice(0, 300)})` : ""}.`, "live", clean_, ev)
     // One of several: which one it was shows when each goes live alone.
@@ -4023,7 +4025,7 @@ function laterThan(q: Kept): UndoLater[] {
       ? (o.pushed ?? 0) >= since
       : o.state !== "stopped" && builds(o) && hasBegun(o)))
     .sort((a, b) => a.n - b.n)
-    .map(o => o.state === "stopped" ? { ...undoQuest(o), taken: true } : { ...undoQuest(o), ...(builds(o) && { builds: true }) })
+    .map(o => ({ ...undoQuest(o), earlier: o.earlier, ...(o.state === "stopped" ? { taken: true } : builds(o) && { builds: true }) }))
 }
 
 /** Whether there is more to lose now than what the owner saw when they said yes. */
@@ -4102,7 +4104,7 @@ async function bringIn(q: Kept) {
   clearQuestHelp(x.q.id)
   goingState.delete(x.q.id)
   const open = writeQuest(x.q, {
-    commit: b.head, pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined,
+    earlier: rememberRange(x.q), commit: b.head, pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined,
     judge: undefined, short: undefined, moved: undefined, passed: undefined, ended: undefined, cleanup: undefined, closed: false, cleaned: false,
     state: "working", undo: undefined, clock: { from: Date.now() }, round: 1, tries: 0, merges: 0, found: [], why: undefined,
     words: [...(x.q.words ?? []), words].slice(-30),
