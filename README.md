@@ -2,13 +2,15 @@
 
 # Ichor
 
+[Product handbook](docs/product/README.md) — how features work, what to preserve and how to update the guides across threads.
+
 One God for each of your projects. You write what you want; it makes quests of it. A Leader plans, a party builds side by side on all your servers, an Angel tests, and the result goes to the main branch.
 
 Ichor is a companion of [T3 Code](https://github.com/pingdotgg/t3code): agents run on your servers there, and everything — agent conversations, diffs, checks and proof — is shown inside Ichor itself. TypeScript on [Bun](https://bun.sh), one process, no build step. The data is at [TerraScale](https://terrascale.tech), and live in every open page.
 
 ```sh
 bun install
-bun run dev                     # http://127.0.0.1:4100, reloads while you write; without TS_KEY the data stays in a local file
+bun run dev                     # http://127.0.0.1:4100, reloads while you write; without TS_KEY documents stay in memory
 bun run starts                  # what every version must pass before it goes live: it starts and serves its page, in seconds
 bun run check                   # types and all tests; runs after going live and holds up nobody
 bun run phone                   # phone audit across Chromium + WebKit (on gamma); writes $HOME/ichor/shots/phone-sheet.png (`--update-budget` updates deploy/phone-budget.json)

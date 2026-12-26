@@ -1,0 +1,27 @@
+# Decisions and recovery
+
+[Handbook](README.md) · [Detailed wait conditions](../waits.md)
+
+## Work needs a person
+
+The owner’s **Inbox** collects open questions and decisions across workspaces, including pre-release approvals. The phone bar and desktop menu share a count. Open a notification to reach the relevant decision. A question can also appear in chat, on the card and on the quest. These are views of one request.
+
+1. Read all parts and the choices. Answer the question where it appears. Put credentials in Settings. If the agent’s question could not be read, use **Try again** to recover it.
+2. Check that the answer reached the waiting agent. Its clock pauses while waiting for the owner. Independent work continues. A restart uses the saved request identity to avoid posting the same question twice.
+3. For **Go live**, inspect the proposed release before approving. A response in chat to an unrelated question does not resolve that decision.
+
+A God can ask a member directly. Owner approvals stay with the owner. In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. Member alerts are scoped to their wishes, questions, mentions and replies. Unread chat and pending decisions have separate meanings.
+
+## Work appears stationary
+
+| Observation | Check first |
+| --- | --- |
+| Waiting for another quest | Read the named dependency and check whether it has delivered or stopped. |
+| Waiting for a server or model | Check [placement](fleet.md), free resources, [provider access and limits](models.md). A transient wait can clear on its own. |
+| Waiting for access or spending approval | Read the owner action. Repeated agent attempts cannot grant permission. |
+| Already pushed | Compare the live version with the target commit before attempting another release. |
+| Stuck | Inspect the last task, findings, diff and prior answers. Check whether the God is already repairing or replanning it. |
+
+Owner waits are reported immediately. Ordinary uninterrupted waits generally reach chat after ten minutes and related waits can be grouped. A dropped connection gets one automatic retry after 15 seconds. The quest clock targets an hour excluding owner waits. A replacement can continue from the first agent’s work. Preserve the saved branch and evidence before restarting. Optional Angel findings remain available through **Make a quest of it**.
+
+See [question delivery](../questions.md), [push counts](../push-count.md), [stuck handling](../../src/stuck.ts), [answer race tests](../../deploy/tests/answer-delivery-races.ts) and [Inbox approvals](../../deploy/tests/inbox-golive.ts).

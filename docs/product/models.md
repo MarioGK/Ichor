@@ -1,0 +1,20 @@
+# Models and quota
+
+[Handbook](README.md) · [Server eligibility](fleet.md)
+
+## Choose a model
+
+Open the workspace’s **Models** settings. The God handles conversation, a Leader plans, the party executes tasks, helpers assist with checks and an Angel reviews. Start with a preset or pick individual role models. The [preset definitions](../../src/model-sets.ts) contain the current provider routes and thinking levels. A provider route matters even when two accounts offer the same model name.
+
+Search across providers or use favorites. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
+
+The owner can use **Teach models** globally or per workspace to express which work should use which models, try the rules and control allowed choices. The workspace selection, allowed alternatives, quest-specific choices and actual provider availability all matter. Check the model recorded on the task when diagnosing an unexpected choice.
+
+## Why work waits
+
+1. Check which server can perform the role. A successful worker probe does not prove that the dedicated review environment can use the same provider.
+2. Check access to the provider for that project. Disabled access, an unprepared project and temporary capacity are distinct from a usage limit. Fix access or wait for capacity before changing quota settings.
+3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A real usage limit can allow a permitted fallback when enabled. If no allowed choice remains, wait for reset or change the selection. The server rule still applies.
+4. For a model that appears unavailable, the owner can run a hearing check. Probes are worker jobs. Verify the actual role’s next attempt as well.
+
+See [selection and limits](../../src/models.ts), [quota privacy](../quota.md), [fallback tests](../../deploy/tests/model-fallback.ts) and [Angel provider tests](../../deploy/tests/angel-project-dispatch.ts).

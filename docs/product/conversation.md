@@ -1,0 +1,25 @@
+# Conversations and wishes
+
+[Handbook](README.md) · [Voice and attachments](media.md)
+
+## What happens after Send
+
+The workspace God receives the speaker’s identity, the conversation and relevant quests. A reply can answer directly, request clarification, update existing work or open a quest. The visible reply streams as it is written. Private reasoning and structured commands stay out of the text stream. In a private workspace try `status Q14` or `what needs me` for a direct lookup from current records.
+
+In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. The first unseen entry is marked for each reader across devices. Use **To the end** to skip a long backlog. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
+
+## One wish, one place to follow it
+
+| Say this after asking for a larger search button | Expected result |
+| --- | --- |
+| “Make the search button bigger” again | Point back to the matching quest. |
+| “Also make its tap area taller” while work is open | Improve the existing wish and preserve the previous wording and author. |
+| Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. |
+
+The God sees nearby matches. A suspected duplicate is held once for reconsideration. The owner can join duplicate quests and use **Take apart** to separate them. Independent outcomes can become a [campaign](quests.md).
+
+## Continuity
+
+Use the owner-only to-do list beside Quests for the God’s own follow-ups. It supports automatic wakes, up to 20 open entries, 200 characters per entry and a week of ended history. A to-do can point to a quest. Track the actual implementation and proof on that quest.
+
+Starting fresh replaces the working conversation context. Treat [saved instructions and memory](automation.md) separately. Updated God rules reach an existing thread on its next turn. Check [prompt assembly](../god-prompt.md), [matching](../../src/same.ts), [shared chat](../../src/shared.ts) and [to-dos](../../src/todos.ts). Exercise [joining](../../deploy/tests/quest-joined.ts), [fresh chat](../../deploy/tests/fresh-chat.ts) and [private follow-ups](../../deploy/tests/todo-quest-privacy.ts).
