@@ -582,14 +582,16 @@ export async function controlRental(id: string, action: "wake" | "sleep") {
     return
   }
   const l = lane(project)
+  // An older disk with unsaved work can still be backed up at its own price.
+  const recovery = !!s.rented.why && otherSize(s)
   const eligible = () => {
     if (l.busy) throw new Error("Another machine is changing. Try again in a moment.")
     if (!s.rented.size) throw new Error("The hourly price is unknown.")
     const p = get("project", project)
-    if (!p || p.archived || !takes(p, s) || otherSize(s)) throw new Error("This machine no longer matches the workspace settings.")
+    if (!p || p.archived || !takes(p, s) || (!recovery && otherSize(s))) throw new Error("This machine no longer matches the workspace settings.")
     if (halted || settings().rent_state?.halted || !rentOf(project).on) throw new Error("Renting is off for this workspace.")
     const current = get("server", id)?.rented
-    if (current?.state !== "asleep" || current.instance !== s.rented.instance || current.key !== s.rented.key || current.project !== project || JSON.stringify(current.size) !== JSON.stringify(s.rented.size)) {
+    if (current?.state !== "asleep" || current.instance !== s.rented.instance || current.why !== s.rented.why || current.key !== s.rented.key || current.project !== project || JSON.stringify(current.size) !== JSON.stringify(s.rented.size)) {
       throw new Error("This machine changed. Check its status and price again.")
     }
   }
@@ -602,7 +604,7 @@ export async function controlRental(id: string, action: "wake" | "sleep") {
   account(s.rented.key).wallet = wallet
   const no = checkBarred(project, s.rented.key, s, wallet)
   if (no) throw new Error(no.why)
-  step(l, () => startSleeping(l, s, {}))
+  step(l, () => startSleeping(l, s, {}, recovery))
 }
 
 async function wake(l: Lane, s: Machine, opts: Timing) {
@@ -616,7 +618,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   return startSleeping(l, s, opts)
 }
 
-async function startSleeping(l: Lane, s: Machine, opts: Timing) {
+async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery = false) {
   const id = s.rented.instance, k = s.rented.key
   l.refused = undefined
   a37.wanted.delete(id)
@@ -628,6 +630,11 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing) {
     await a37.start(k, id)
     await started(k, id)
     time.part("start")
+    if (recovery) {
+      // Only the short-lived backup pass. No setup, model access or new work on the old image.
+      change(s.id, { on: false }, { state: "awake", recovered: true })
+      return rest(s.id, "force")
+    }
     void net.join(s.id)
     if (!halted) await setup(id)
     void answers.ask(s.id).catch(() => {})
@@ -812,7 +819,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   const grows = p && key.key && !account(key.id).bad && r.on && reach(p)?.ok && takes(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id, key: key.id } }) ? p : undefined
   l.waitsSince = grows || list.some(s => fits(s) && !oldImage(s)) ? l.waitsSince || now : 0
   // One from before the newest image is not woken for new work: a new one with all tools is there in half a minute.
-  const sleeper = list.find(s => s.rented.state === "asleep" && fits(s) && !oldImage(s))
+  const sleeper = list.find(s => s.rented.state === "asleep" && fits(s) && !otherSize(s) && !s.rented.why)
   l.limit = !p || !r.on ? undefined
     : key.own && account(key.id).bad ? "key"
     : spent?.limit ?? l.refused?.spent.limit 
@@ -849,7 +856,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
   const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id)
-    && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || otherSize(s)) && !running(s.id).length))))
+    && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || (otherSize(s) && !s.rented.recovered)) && !running(s.id).length))))
   if (old && ready) return step(l, () => leave(old))
 
   if (!r.on || halted || spent || !ready) return

@@ -13,6 +13,7 @@ const instances: Made[] = []
 const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 36 }
 const did: string[] = [], bodies: Record<string, any>[] = []
 const LONG = Buffer.from("äöü€ long output\n".repeat(60_000))
+let blockBackup = false
 let gate: Promise<void> | undefined, githubTries = 0, keyDead = true
 
 const away = Bun.serve({
@@ -31,6 +32,7 @@ const away = Bun.serve({
       if (b.user === "root") did.push("root")
       // One that says more than Agent 37 lets through at once: it is fetched in parts.
       const inner = Buffer.from(b.command.match(/printf %s '([^']+)' \| base64 -d > \$d\/s/)?.[1] ?? "", "base64").toString(), mark = b.command.match(/@long-[0-9a-f-]+/)?.[0]
+      if (blockBackup && inner.includes("PARK_TOKEN")) return Response.json({ exit_code: 0, stdout: "@no task: check failed\n@done\n", stderr: "" })
       if (inner.includes("LONG")) return Response.json({ exit_code: 0, stdout: `${mark} ${LONG.length} /tmp/ichor-1234567890/o\n`, stderr: "" })
       const part = b.command.match(/^tail -c \+(\d+) \/tmp\/ichor-1234567890\/o \| head -c (\d+)/)
       if (part) return Response.json({ exit_code: 0, stdout: LONG.subarray(+part[1]! - 1, +part[1]! - 1 + +part[2]!).toString("base64"), stderr: "" })
@@ -192,6 +194,24 @@ try {
   await elastic.controlRental(one().id, "sleep")
   await until("Manual sleep ignored.", () => one().rented!.state === "asleep")
   console.log("Sleep waited for active work. Wake obeyed off and past due. One manual start.")
+  // A protected disk can predate the current size or image. Retry its save without offering it work.
+  await until("The provider did not sleep before recovery.", () => instances[0]?.status === "sleeping")
+  await Bun.sleep(100)
+  const protectedDisk = one()
+  store.save("server", { ...protectedDisk, rented: { ...protectedDisk.rented!, why: "It is kept: possible key" } })
+  rent({ cpu: 4, memory_gb: 16 })
+  const recoveryStart = starts()
+  blockBackup = true
+  await elastic.controlRental(protectedDisk.id, "wake")
+  await until("Failed backup lost the warning.", () => starts() > recoveryStart && one().rented!.state === "asleep" && one().rented!.why?.includes("check failed"))
+  await Bun.sleep(100)
+  blockBackup = false
+  await elastic.controlRental(protectedDisk.id, "wake")
+  await until("Recovery did not save and sleep.", () => starts() > recoveryStart && one().rented!.state === "asleep" && !one().rented!.why)
+  await Bun.sleep(150)
+  need(one().rented!.recovered && !one().on && instances[0]?.status === "sleeping", "Recovery offered work or removed the disk.")
+  console.log("Protected outdated disk saved and asleep. No replacement or deletion.")
+  store.save("server", protectedDisk)
   // Another size: the one that sleeps is ended, so that the next one has it.
   rent({ idle_min: 5, cpu: 4, memory_gb: 16 })
   await until("A sleeping machine of another size stays.", () => !rented().length && !instances.length)
