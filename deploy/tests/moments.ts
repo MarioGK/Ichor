@@ -140,12 +140,10 @@ try {
     // The one offer of sound: after the first that went live, kept as offered at once, with the way to the switch.
     await page.waitFor(`document.querySelector(".effect-offer")?.innerText.includes("Look and sound")`, { label: "the offer of sound", timeout: 5000 })
     need(await page.eval(`JSON.parse(localStorage.getItem("effects")).offered === true && JSON.parse(localStorage.getItem("effects")).sound === false`), "The offer would come again, or sound is on without a yes.")
-    await page.eval(`[...document.querySelectorAll(".effect-offer button")].find(b => b.textContent === "Not now").click()`)
-    await page.waitFor(`!document.querySelector(".effect-offer")`, { label: "the offer to go", timeout: 3000 })
-
     // --- On the page of a quest each plays once. The page itself comes from the right. ---
     await page.eval(`window.__moves.length = 0; location.hash = "w/Lantern/quest/q4"`)
     await page.waitFor(`window.__moves.some(m => m[1].includes("translate"))`, { label: "the page to glide in", timeout: 5000 })
+    await page.waitFor(`!document.querySelector(".effect-offer")`, { label: "the offer to go with its page", timeout: 3000 })
     await page.waitFor(`!!document.querySelector('.gq-page[data-quest="q4"]')`, { label: "the page of the quest" })
     const n = (await played(page)).length
     live.change("quest", "q4", { state: "judging" })

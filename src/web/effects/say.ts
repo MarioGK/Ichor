@@ -47,6 +47,10 @@ export function offerSound() {
   offerVisible = true
   savePrefs({ offered: true })
   notifyUi()
+  // It does not stay in the way: it goes with the page it came on, or after a while. The switch stays in the settings.
+  const gone = () => { clearTimeout(timer); removeEventListener("hashchange", gone); if (offerVisible) dismissOffer(false) }
+  const timer = setTimeout(gone, 15_000)
+  addEventListener("hashchange", gone)
 }
 
 export function dismissOffer(turnOn: boolean) {
