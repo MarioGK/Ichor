@@ -1408,6 +1408,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
+    case "skills":
+      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
     case "folder":
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
@@ -1726,6 +1728,49 @@ async function runRoutedMatrix(opts: {
       checkKeyboard,
     })
     faults.push(...res)
+  }
+
+  // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
+  if (role === "owner" && server.seeded.goLiveQuests?.length) {
+    const ws = server.seeded.placeholders.workspace
+    for (const item of server.seeded.goLiveQuests) {
+      const hash = `#w/${ws}/quest/${item.id}`
+      const pageName = `golive-${item.key}`
+      const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
+      await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+      try {
+        await page.waitFor(
+          `document.querySelector(".gq-page")?.getAttribute("data-quest") === ${JSON.stringify(item.id)} && Boolean(document.querySelector('[data-golive-card="true"]'))`,
+          `${pageName} (${ctx})`,
+          20_000,
+        )
+      } catch (e) {
+        faults.push({
+          engine: page.engine,
+          page: pageName,
+          context: ctx,
+          kind: "route",
+          detail: e instanceof Error ? e.message : String(e),
+        })
+        continue
+      }
+      await Bun.sleep(20)
+      checked++
+      if (capturePanels && page.screenshot && (item.key === "harmless" || item.key === "payments" || item.key === "data")) {
+        await page.eval(`(() => { for (const s of document.querySelectorAll(".gq-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+        capturePanels.push({ label: `${role}: ${pageName} (${theme})`, png: await page.screenshot() })
+      }
+      faults.push(...await auditPage(page, {
+        pageName,
+        context: ctx,
+        width,
+        height,
+        theme,
+        safeArea,
+        openDetails,
+        checkKeyboard: false,
+      }))
+    }
   }
 
   // A member cannot open the pages that are only the owner's.

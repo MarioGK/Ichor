@@ -882,3 +882,9 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 @media (max-width: 759px), (pointer: coarse) {
   .care-history a { display: inline-flex; align-items: center; min-height: 44px }
 }
+
+.quest-additions { display: grid; gap: 4px; min-width: 0 }
+.quest-addition { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; min-width: 0 }
+.quest-addition-words { color: var(--text) }
+.quest-addition a { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; max-width: 100% }
+.quest-addition a:hover { color: var(--bright) }

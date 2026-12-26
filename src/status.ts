@@ -3,6 +3,7 @@
  * Runs on the server, in the browser and in deploy/ichor.ts; imports only types, src/history.ts,
  * src/needs.ts, src/turn.ts and src/eta.ts.
  */
+import { RIDE_WAIT } from "./train.ts"
 import { asOf, buildForecast, estimateOwn, estimateWithBehind, workingMs, type Forecast } from "./eta.ts"
 import { TURN_WAIT } from "./turn.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
@@ -104,7 +105,7 @@ export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 /** Our own fixed sentences about a place, which may be shown as they are. */
-const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || !!why?.startsWith(TURN_WAIT) || isRentWait(why)
+const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || !!why?.startsWith(TURN_WAIT) || !!why?.startsWith(RIDE_WAIT) || isRentWait(why)
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
@@ -787,7 +788,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         group: "wait",
       }
     }
-    if (q.help?.state === "asked") {
+    if (!q.may && q.help?.state === "asked") {
       return {
         now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
         next: "It waits for your answer before going on.",
@@ -958,8 +959,8 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
     return {
       now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
       next: hCase.what === "twice"
-        ? "It waits for your answer before going on."
-        : "Work goes on while it waits for your answer.",
+        ? (q.may ? "It waits for the owner's answer before going on." : "It waits for your answer before going on.")
+        : (q.may ? "Work goes on while it waits for the owner's answer." : "Work goes on while it waits for your answer."),
       you: "Answer in chat.",
       needs: true,
       group: "you",
@@ -1209,7 +1210,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "undo">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may" | "undo">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1221,7 +1222,7 @@ export function badge(
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
   if (!opts?.guest && activeCase(q)) {
     if (q.help!.state === "looking") return "Looking"
-    if (q.help!.state === "asked") return "Needs you"
+    if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
   if (q.state === "stopped" && q.undo) return "Taken back"
   return stateBadges[q.state]

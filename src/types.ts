@@ -18,6 +18,8 @@ export type Server = {
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean }
+  /** The small Ichor agent running on this machine. */
+  agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; why?: string }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -145,7 +147,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number }
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -208,7 +210,7 @@ export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok
 export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -320,7 +322,7 @@ export type Message = {
   wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
-  /** Open note id that a God wait message is about; settled once that note is no longer open. */
+  /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
@@ -348,7 +350,25 @@ export type Finding = {
   /** Wish numbers from `asked` that were missing with this finding. */
   wishes?: number[]
 }
-export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
+export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number; pair?: "before" | "after" }
+export type TouchArea = "payments" | "taxes" | "signin" | "data"
+export type TouchAnswer = "yes" | "unsure" | "no"
+export type TouchCheck = {
+  state: TouchAnswer
+  reason: string
+  /** Up to 5 changed paths that triggered this answer. */
+  files?: string[]
+}
+export type TakeBackAnswer = "yes" | "partly" | "no" | "unsure"
+export type QuestNotice = {
+  /** Quest commit this notice was read at. */
+  commit: string
+  at: number
+  areas: Record<TouchArea, TouchCheck>
+  takeBack: { state: TakeBackAnswer; reason: string }
+  /** Why the reading is not complete, if so. */
+  incomplete?: string
+}
 /** How a task is proven, named before the work begins. Exactly one of run, picture, page is set. */
 export type Prove = {
   run?: string
@@ -572,6 +592,10 @@ export type Quest = {
   behindStuck?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
+  /** Set on every quest that came from a Leader's cut: id of the cut quest, the whole wish's goal before the cut, and how many leading `words` belong to the whole wish. */
+  part?: { from: string; goal: string; words: number }
+  /** True once the current Leader thread was already asked once to cut a big plan. */
+  cutAsked?: boolean
   anyway?: boolean
   pushed?: number
   /** What was tried before the new plan. */
@@ -582,6 +606,8 @@ export type Quest = {
   help?: QuestHelp
   /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
   looked?: string[]
+  /** Keys of slow steps (`${kind}:${thread}`) that the God or the owner let go on, so the clock does not replace them (newest 50). */
+  goOn?: string[]
   /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
   twiceReset?: Record<string, number>
   /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
@@ -596,6 +622,10 @@ export type Quest = {
   plan?: { summary: string; gets?: string; sigil?: { subject: SubjectId; act: ActId; ground: GroundId }; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
+  /** What customers will notice, in one plain sentence from the Angel. */
+  customers?: string
+  /** What the real changes touch, read from Git at `commit` before "Go live". */
+  notice?: QuestNotice
   /** Where the person sees the result, from the judge. */
   look?: string
   leader?: Run
