@@ -3,7 +3,8 @@
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { belongs, myGod } from "./access.ts"
 import { agentsOfQuest, turnsOfProject } from "./agents.ts"
-import type { Me } from "./auth.ts"
+import { requireChatQuest } from "./god/quest-chat.ts"
+import { live, type Me } from "./auth.ts"
 import { isSecretPath } from "./changes.ts"
 import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { CHAT_PAGE as PAGE, REACH_MAX } from "./chat-history.ts"
@@ -582,16 +583,26 @@ export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefi
   return fitCites(out, MAX_CITES_TOTAL, MAX_CITE_CHARS)
 }
 
+/** Check before consuming deferred voice words and again after resolving citations. */
+export function checkQuestChat(me: Me, project: string, questChat?: string) {
+  if (questChat === undefined) return
+  const current = me.session ? live(me.session) : me
+  if (!me.owner || !current?.owner || current.trying || current.id !== me.id) throw new Error("This quest chat is unavailable.")
+  requireChatQuest(project, questChat, me.id)
+}
+
 /** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
-export async function say(me: Me, x: { id?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
+export async function say(me: Me, x: { id?: string; questChat?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
   const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
+  checkQuestChat(me, p.id, x.questChat)
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const re = resolveReply(me, x.re, p.id)
   const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id) : undefined
+  checkQuestChat(me, p.id, x.questChat)
   if (x.id && get("message", x.id)) return
-  wish(p, { id: x.id, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  wish(p, { id: x.id, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }
