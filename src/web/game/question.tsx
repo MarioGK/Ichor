@@ -316,7 +316,8 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
 
   // Unlock buttons whenever the quest changes (state/answer/ended), connection changes, or a server error arrives.
   useEffect(() => {
-    if (godState && submitted.current && !error && connected) return
+    // Sending a retry clears the previous error. That is not a reply to the retry.
+    if (submitted.current && (godState || editor.active) && !error && connected) return
     const pendingTag = pendingTagRef.current
     pendingTagRef.current = null
     setBusyTag(null)
