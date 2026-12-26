@@ -88,7 +88,7 @@ function publicV6(ip: string): boolean {
   return true
 }
 
-function publicIp(ip: string): boolean {
+export function publicIp(ip: string): boolean {
   const kind = isIP(ip)
   if (kind === 4) return publicV4(ip)
   if (kind === 6) return publicV6(ip)
@@ -122,7 +122,7 @@ export function goodAddress(text: string): string {
   return u.href
 }
 
-async function resolvePublic(host: string, deadline: number): Promise<Addr[] | { why: string }> {
+export async function resolvePublic(host: string, deadline: number): Promise<Addr[] | { why: string }> {
   const raw = stripBrackets(host)
   const kind = isIP(raw)
   if (kind === 4 || kind === 6) {
@@ -170,13 +170,21 @@ function parseCommit(body: string): Going {
   return { why: seen ? `That is not a commit: "${seen.slice(0, 60)}".` : "No commit was found in the JSON answer." }
 }
 
-type Hop = { status: number; location?: string; body?: string } | { why: string }
+type Hop = { status: number; location?: string; type?: string; body?: string } | { why: string }
 
-function fetchOnce(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
+export type Guarded = { status: number; type: string; body: string; url: string } | { why: string }
+export type GuardedOpts = { maxBytes?: number; timeoutMs?: number; accept?: string }
+
+function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: number; accept: string }): Promise<Hop> {
   const rem = deadline - Date.now()
   if (rem <= 0) return Promise.resolve({ why: "It took too long." })
   const rawHost = stripBrackets(u.hostname)
   const servername = isIP(rawHost) ? undefined : rawHost
+  const tooBig = () => opts.maxBytes === MAX_BYTES
+    ? "The answer is larger than 64 KB."
+    : opts.maxBytes >= 1024 * 1024
+      ? `The answer is larger than ${Math.round(opts.maxBytes / (1024 * 1024))} MB.`
+      : `The answer is larger than ${Math.round(opts.maxBytes / 1024)} KB.`
   return new Promise<Hop>(resolve => {
     let settled = false
     const finish = (out: Hop) => {
@@ -185,9 +193,9 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
       clearTimeout(timer)
       resolve(out)
     }
-    const lookup: NonNullable<https.RequestOptions["lookup"]> = (_host, opts, cb) => {
-      const fn = (typeof opts === "function" ? opts : cb) as (...a: any[]) => void
-      const o = typeof opts === "object" && opts ? opts : {}
+    const lookup: NonNullable<https.RequestOptions["lookup"]> = (_host, reqOpts, cb) => {
+      const fn = (typeof reqOpts === "function" ? reqOpts : cb) as (...a: any[]) => void
+      const o = typeof reqOpts === "object" && reqOpts ? reqOpts : {}
       const list = o.family === 4 || o.family === 6 ? addrs.filter(a => a.family === o.family) : addrs
       const use = list.length ? list : addrs
       if (o.all) fn(null, use.map(a => ({ address: a.address, family: a.family })))
@@ -199,7 +207,7 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
       servername,
       rejectUnauthorized: true,
       lookup,
-      headers: { accept: "application/json, text/plain;q=0.9", "accept-encoding": "identity", "user-agent": "ichor" },
+      headers: { accept: opts.accept, "accept-encoding": "identity", "user-agent": "ichor" },
     }, res => {
       const status = res.statusCode ?? 0
       if (status >= 300 && status < 400) {
@@ -215,9 +223,10 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
         res.destroy()
         return
       }
+      const type = typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : ""
       const len = Number(res.headers["content-length"] ?? 0)
-      if (len > MAX_BYTES) {
-        finish({ why: "The answer is larger than 64 KB." })
+      if (len > opts.maxBytes) {
+        finish({ why: tooBig() })
         req.destroy()
         res.destroy()
         return
@@ -228,15 +237,15 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
         if (settled) return
         const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
         total += buf.length
-        if (total > MAX_BYTES) {
-          finish({ why: "The answer is larger than 64 KB." })
+        if (total > opts.maxBytes) {
+          finish({ why: tooBig() })
           req.destroy()
           res.destroy()
           return
         }
         chunks.push(buf)
       })
-      res.on("end", () => finish({ status, body: Buffer.concat(chunks, total).toString("utf8") }))
+      res.on("end", () => finish({ status, type, body: Buffer.concat(chunks, total).toString("utf8") }))
       res.on("aborted", () => finish({ why: "The connection ended before the answer was complete." }))
       res.on("error", e => finish({ why: whyOf(e) }))
     })
@@ -249,17 +258,20 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
   })
 }
 
-/** Asks the address which commit runs there. Never throws. */
-export async function running(url: string): Promise<Going> {
+/** Fetches one public https address with DNS pinning, redirect checks and a byte limit. Never throws. */
+export async function guardedGet(url: string, opts: GuardedOpts = {}): Promise<Guarded> {
   let clean: string
   try { clean = goodAddress(url) } catch (e) { return { why: whyOf(e) } }
-  const deadline = Date.now() + TIMEOUT_MS
+  const maxBytes = opts.maxBytes ?? MAX_BYTES
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS
+  const accept = opts.accept ?? "application/json, text/plain;q=0.9"
+  const deadline = Date.now() + timeoutMs
   let current = new URL(clean)
   const origin = current.origin
   const addrs = await resolvePublic(current.hostname, deadline)
   if ("why" in addrs) return addrs
   for (let hops = 0; ; hops++) {
-    const r = await fetchOnce(current, addrs, deadline)
+    const r = await fetchOnce(current, addrs, deadline, { maxBytes, accept })
     if ("why" in r) return r
     if (r.status >= 300 && r.status < 400) {
       if (hops >= MAX_REDIRECTS) return { why: "Too many redirects." }
@@ -271,8 +283,14 @@ export async function running(url: string): Promise<Going> {
       current = next
       continue
     }
-    return parseCommit(r.body ?? "")
+    return { status: r.status, type: r.type ?? "", body: r.body ?? "", url: current.href }
   }
+}
+
+/** Asks the address which commit runs there. Never throws. */
+export async function running(url: string): Promise<Going> {
+  const r = await guardedGet(url)
+  return "why" in r ? r : parseCommit(r.body)
 }
 
 function fetchStatus(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {

@@ -19,7 +19,7 @@ export const made: Record<string, { id: string }[]> = {
   server: [{ id: "delta", ssh: "me@delta", on: true, load: load(40) }, { id: "gamma", ssh: "me@gamma", on: true, load: load(22) }] as never,
   habit: [{ id: "h1", project: "harbor", text: "Tell me what is open", by: "owner", on: true, tz: "America/Sao_Paulo", when: { days: [1, 2, 3, 4, 5], at: "08:00" }, at: now, next: now + 9 * H }] as never,
   routine: [{ id: "r1", project: "harbor", kind: "tidy", state: "done", at: now - 9 * H, ended: now - 9 * H + 60_000, changes: ["Two notes said the same and are one now."], undo: [{ kind: "project", doc: {} }] }] as never,
-  settings: [{ id: "main", versions: [{ version: "a1b2c3", at: now - H, what: "Ichor learned to fly" }, { version: "a1b2c2", at: now - 9 * H }], home: "git@github.com:made-up/home.git", rent: { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }, rent_state: { at: now, balance_usd: 29.68, day_usd: 0.03, month_usd: 0.03 } }] as never,
+  settings: [{ id: "main", versions: [{ version: "a1b2c3", at: now - H, news: ["Ichor learned to fly", "And to land"] }, { version: "a1b2c2", at: now - 9 * H }], home: "git@github.com:made-up/home.git", rent: { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }, rent_state: { at: now, balance_usd: 29.68, day_usd: 0.03, month_usd: 0.03 } }] as never,
 }
 /** A session for the member and one for the owner, without a sign-in. */
 export const start = (env: Record<string, string> = {}) => startIchor({

@@ -431,7 +431,7 @@ const noopTell = () => true
   need(citSheetHtml.includes("12 quests delivered"), "Citadel sheet missing delivered count")
   need(citSheetHtml.includes("Next to go live") && citSheetHtml.includes("~9 min"), "Citadel overview missing Next to go live ETA")
   need(citSheetHtml.includes("Live today") && citSheetHtml.includes("Print-ready notes"), "Citadel overview missing Live today")
-  need(citSheetHtml.includes("Servers") && citSheetHtml.includes("2 active"), "Citadel overview missing Servers")
+  need(citSheetHtml.includes("Servers") && citSheetHtml.includes("2 agents"), "Citadel overview missing Servers")
   need(!citSheetHtml.includes("data-quest"), "Citadel overview must never output data-quest")
   need(hasText(citSheetHtml, stuckQ.title), "Citadel sheet missing stuck quest title")
   if (stuckStatus.act) {

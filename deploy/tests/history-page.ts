@@ -209,13 +209,46 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   need(html.includes("<caption>") && html.includes("</caption>"), "Missing <caption> inside <table>.")
   need(html.includes('role="columnheader"') && html.includes('role="rowheader"') && html.includes('role="cell"'), "Missing restored ARIA table roles.")
 
-  // Still-running quest comes first and is marked as such
+  // Still-running quest comes first and is marked with its real group ("Running"), filter tab says "Not finished"
   const table = html.slice(html.indexOf("<table"))
   const runIdx = table.indexOf("Currently running quest")
   const fullIdx = table.indexOf("Full quest with all five retry causes")
-  need(runIdx > 0 && fullIdx > runIdx, "Still-running quest must appear before finished quests.")
-  need(html.includes("Still running"), "Still-running quest must be marked as still running.")
+  need(runIdx > 0 && fullIdx > runIdx, "Not-finished quest must appear before finished quests.")
+  need(html.includes('data-kind="run">Running<'), "Running quest must show the Running group badge.")
+  need(html.includes(">Not finished<"), "History filter tab must be labeled 'Not finished'.")
+  need(!html.includes("Still running"), "History badge must not say 'Still running'.")
   need(html.includes("Stopped"), "Stopped quest must be marked as stopped.")
+
+  // HistoryPage classifies unfinished quests into Running, Waiting, and Needs you from counts.ts
+  const qWait = mkQuest({
+    id: "q-wait-hist",
+    n: 22,
+    title: "Waiting behind another quest",
+    state: "working",
+    behind: [21],
+    at: min(20_005),
+    ended: undefined,
+    events: [{ at: min(20_005), what: "posted" }, { at: min(20_006), what: "waits", cause: "quest" }],
+  })
+  const qAsk = mkQuest({
+    id: "q-ask-hist",
+    n: 23,
+    title: "Plan ready for approval",
+    state: "asking",
+    at: min(20_008),
+    ended: undefined,
+    events: [{ at: min(20_008), what: "posted" }, { at: min(20_009), what: "planned" }],
+  })
+  const pageWithGroups = renderToStaticMarkup(createElement(HistoryPage, {
+    project: { id: "p1", name: "Lantern", url: "", branch: "main", rule: "any", servers: [], push: "alone", models: { god: "", leader: "", party: "", judge: "", helper: "" } },
+    quests: [...quests, qWait, qAsk],
+    tasks,
+    now,
+  }))
+  need(pageWithGroups.includes('data-kind="run">Running<'), "HistoryPage missing Running badge")
+  need(pageWithGroups.includes('data-kind="wait">Waiting<'), "HistoryPage missing Waiting badge for behind quest")
+  need(pageWithGroups.includes('data-kind="you">Needs you<'), "HistoryPage missing Needs you badge for asking quest")
+  need(pageWithGroups.includes("Not finished"), "HistoryPage missing Not finished filter tab")
 
   // Every bar has its minutes text and parts add up to the whole
   checkAllBarsAddUp(html, 6, "rich dataset")
