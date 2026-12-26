@@ -7,6 +7,8 @@
  *
  * Run by hand (never part of `bun run check`):
  *   bun deploy/god-cut.ts --wishes FILE [--runs N] [--only 4,9] [--src FOLDER] [--concurrency N]
+ *   bun deploy/god-cut.ts --self-test     # no model: checks parsing, evaluation, 7 caught faults, table, pool
+ *   bun deploy/god-cut.ts --check-docs    # no model: checks docs/cut-a-wish.md 10-wish table and live limits
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -156,6 +158,8 @@ function parseArgs(argv: string[]) {
     workerWishFile: get("--worker-wish-file"),
     workerN: get("--worker-n") ? Number(get("--worker-n")) : undefined,
     workerRun: get("--worker-run") ? Number(get("--worker-run")) : undefined,
+    selfTest: has("--self-test"),
+    checkDocs: has("--check-docs"),
     help: has("--help") || has("-h"),
   }
 }
@@ -171,6 +175,8 @@ function printHelp() {
   --leader-model <spec> Override Leader estimate model (default: Ichor API or ${DEFAULT_LEADER_MODEL})
   --raw <folder>        Directory outside the repo for raw answers
   --json <file>         Write full JSON summary to <file> (outside the repo)
+  --self-test           No model: verify parsing, evaluation, fault detection, table, and pool
+  --check-docs          No model: verify docs/cut-a-wish.md 10-wish table and live skill/prompt limits
   -h, --help            Show this help without calling any model`)
 }
 
@@ -794,6 +800,217 @@ function printTotals(records: WishRunRecord[]) {
   console.log(`Two-line reply:                   ${reply2}/${nRuns}`)
 }
 
+// --- Self-test and docs-check modes (no model, no private wishes file) ---
+
+const TEN_WISHES = [4, 9, 10, 11, 15, 17, 18, 20, 35, 43] as const
+
+async function runSelfTest(): Promise<number> {
+  const failures: string[] = []
+  let total = 0
+  const check = (label: string, ok: boolean, detail?: string) => {
+    total++
+    if (ok) {
+      console.log(`PASS ${label}`)
+    } else {
+      failures.push(detail ? `${label}: ${detail}` : label)
+      console.error(`FAIL ${label}${detail ? ` — ${detail}` : ""}`)
+    }
+  }
+
+  // 1. parseJsonAnswer
+  {
+    const fenced = parseJsonAnswer<{ a: number }>('Notes before.\n```json\n{"a": 42}\n```\n')
+    const bare = parseJsonAnswer<{ ok: boolean }>('{"ok":true}')
+    const arr = parseJsonAnswer<Record<string, unknown>>("[1, 2, 3]")
+    const bad = parseJsonAnswer<Record<string, unknown>>("not json at all")
+    check(
+      "parseJsonAnswer handles fenced, bare, array, and non-JSON",
+      fenced?.a === 42 && bare?.ok === true && arr === undefined && bad === undefined,
+      `fenced=${JSON.stringify(fenced)} bare=${JSON.stringify(bare)} arr=${JSON.stringify(arr)} bad=${JSON.stringify(bad)}`,
+    )
+  }
+
+  const baseCut: CutWorkerResult = {
+    n: 4,
+    run: 1,
+    durationMs: 1200,
+    skillRead: true,
+    skillReadFirst: true,
+    noteClosed: true,
+    replyText: "First: build the shared foundation.\nThen: add the two views side by side.",
+    replyLines: 2,
+    campaignId: "camp-1",
+    campaignName: "Small | Campaign",
+    quests: [
+      { n: 101, id: "q1", title: "Foundation", goal: "Build base", state: "posted", campaign: { id: "camp-1", name: "Small | Campaign", order: 1 }, whole: 1 },
+      { n: 102, id: "q2", title: "View A", goal: "Build A", state: "posted", campaign: { id: "camp-1", name: "Small | Campaign", order: 2 }, after: [101], whole: 1 },
+      { n: 103, id: "q3", title: "View B", goal: "Build B", state: "posted", campaign: { id: "camp-1", name: "Small | Campaign", order: 3 }, after: [101], whole: 1 },
+    ],
+    calls: [],
+  }
+  const baseEst: LeaderEstimate = {
+    durationMs: 800,
+    model: DEFAULT_LEADER_MODEL,
+    quests: [
+      { order: 1, parts: 1, files: ["src/a.ts", "src/b.ts", "deploy/tests/a.ts"], afterCheck: [] },
+      { order: 2, parts: 2, files: ["src/c.ts", "src/d.ts", "deploy/tests/c.ts"], afterCheck: [{ afterOrder: 1, needed: true, why: "Uses base store" }] },
+      { order: 3, parts: 2, files: ["src/e.ts", "src/f.ts", "deploy/tests/e.ts"], afterCheck: [{ afterOrder: 1, needed: true, why: "Uses base store" }] },
+    ],
+    missingDemands: [],
+    duplicateDemands: [],
+  }
+
+  // 2. evaluateRun positive case
+  {
+    const ev = evaluateRun(baseCut, baseEst)
+    check(
+      "evaluateRun passes valid 3-quest campaign",
+      ev.allTargetsMet && ev.isCampaign && ev.skillReadFirst && ev.partsOk && ev.filesMaxOk
+        && ev.questsLe10Files === 3 && ev.totalQuests === 3 && ev.noMissing && ev.afterAllNeeded && ev.replyTwoLines,
+      JSON.stringify(ev),
+    )
+  }
+
+  // 3. evaluateRun catches 7 distinct faults
+  {
+    const single = evaluateRun({ ...baseCut, quests: [baseCut.quests[0]!] }, baseEst)
+    check("evaluateRun catches non-campaign (1 quest)", !single.isCampaign && !single.allTargetsMet)
+
+    const noSkill = evaluateRun({ ...baseCut, skillReadFirst: false }, baseEst)
+    check("evaluateRun catches skill not read first", !noSkill.skillReadFirst && !noSkill.allTargetsMet)
+
+    const tooManyParts = evaluateRun(baseCut, {
+      ...baseEst,
+      quests: [baseEst.quests[0]!, { ...baseEst.quests[1]!, parts: 4 }, baseEst.quests[2]!],
+    })
+    check("evaluateRun catches >3 parts", !tooManyParts.partsOk && tooManyParts.maxParts === 4 && !tooManyParts.allTargetsMet)
+
+    const tooManyFiles = evaluateRun(baseCut, {
+      ...baseEst,
+      quests: [
+        baseEst.quests[0]!,
+        { ...baseEst.quests[1]!, files: Array.from({ length: 16 }, (_, i) => `src/f${i}.ts`) },
+        baseEst.quests[2]!,
+      ],
+    })
+    check("evaluateRun catches >15 files", !tooManyFiles.filesMaxOk && tooManyFiles.maxFiles === 16 && !tooManyFiles.allTargetsMet)
+
+    const missing = evaluateRun(baseCut, { ...baseEst, missingDemands: ["Keep undo working"] })
+    check("evaluateRun catches missing demand", !missing.noMissing && missing.missingCount === 1 && !missing.allTargetsMet)
+
+    const badAfter = evaluateRun(baseCut, {
+      ...baseEst,
+      quests: [
+        baseEst.quests[0]!,
+        { ...baseEst.quests[1]!, afterCheck: [{ afterOrder: 1, needed: false, why: "Can run side by side" }] },
+        baseEst.quests[2]!,
+      ],
+    })
+    check("evaluateRun catches unneeded after edge", !badAfter.afterAllNeeded && badAfter.unneededAfter.length === 1 && !badAfter.allTargetsMet)
+
+    const longReply = evaluateRun({ ...baseCut, replyLines: 3 }, baseEst)
+    check("evaluateRun catches non-2-line reply", !longReply.replyTwoLines && longReply.replyLines === 3 && !longReply.allTargetsMet)
+  }
+
+  // 4. formatSummaryTable formats row and escapes pipes
+  {
+    const ev = evaluateRun(baseCut, baseEst)
+    const table = formatSummaryTable([{ n: 4, run: 1, cut: baseCut, estimate: baseEst, eval: ev, rawFile: "/tmp/out.json" }])
+    check(
+      "formatSummaryTable formats row and escapes pipes",
+      table.includes("| Q4 | r1 | yes | Small \\| Campaign | 3 | 2 | 3 | 3/3 | 0 | 0 | yes | yes | 2.0s |"),
+      table,
+    )
+  }
+
+  // 5. PriorityPool respects concurrency limit and priority ordering
+  {
+    const pool = new PriorityPool(1)
+    const order: string[] = []
+    let active = 0
+    let maxActive = 0
+    const work = (label: string, ms: number) => async () => {
+      active++
+      if (active > maxActive) maxActive = active
+      order.push(label)
+      await Bun.sleep(ms)
+      active--
+    }
+    const p1 = pool.run(1, work("first", 30))
+    const p2 = pool.run(1, work("low", 5))
+    const p3 = pool.run(2, work("high", 5))
+    await Promise.all([p1, p2, p3])
+    check(
+      "PriorityPool enforces concurrency and runs higher priority first",
+      maxActive === 1 && order.join(",") === "first,high,low",
+      `maxActive=${maxActive} order=${order.join(",")}`,
+    )
+  }
+
+  console.log(`\nSelf-test: ${total - failures.length}/${total} checks passed (no model).`)
+  return failures.length === 0 ? 0 : 1
+}
+
+async function checkDocs(srcDir: string, docPath = join(dirname(srcDir), "docs", "cut-a-wish.md")): Promise<string[]> {
+  const errors: string[] = []
+  if (!existsSync(docPath)) return [`docs file not found: ${docPath}`]
+  const content = readFileSync(docPath, "utf8")
+
+  if (!/deploy\/god-cut\.ts/.test(content)) errors.push("missing tool reference deploy/god-cut.ts")
+  if (!/\*\*God model:\*\*\s*`?\S+\/\S+`?/i.test(content)) errors.push("missing God model metadata")
+  if (!/\*\*Leader estimate model[^:]*:\*\*\s*`?\S+\/\S+`?/i.test(content)) errors.push("missing Leader estimate model metadata")
+  if (!/(?:~\/|\/)\S*ichor-notes\//.test(content)) errors.push("missing raw answers path outside repository")
+  if (!/First \(10 runs/.test(content) || !/Final \(20 runs/.test(content)) errors.push("missing First vs Final target summary columns")
+
+  const summaryHead = /^###\s+Per-wish summary\b.*$/m.exec(content)
+  const cutsHead = /^##\s+The ten real wishes and their cuts\b.*$/m.exec(content)
+  if (!summaryHead) errors.push('missing section "### Per-wish summary"')
+  if (!cutsHead) errors.push('missing section "## The ten real wishes and their cuts"')
+
+  if (summaryHead && cutsHead && summaryHead.index < cutsHead.index) {
+    const summarySection = content.slice(summaryHead.index, cutsHead.index)
+    const afterCuts = content.slice(cutsHead.index + cutsHead[0].length)
+    const nextH2 = /^##\s+/m.exec(afterCuts)
+    const cutsSection = nextH2 ? afterCuts.slice(0, nextH2.index) : afterCuts
+
+    for (const n of TEN_WISHES) {
+      const rowRe = new RegExp(`^\\|\\s*Q${n}\\s*\\|(.+)\\|$`, "m")
+      const sumRow = rowRe.exec(summarySection)
+      if (!sumRow || sumRow[1]!.split("|").length < 3) {
+        errors.push(`Per-wish summary missing row for Q${n}`)
+      }
+      const cutRow = rowRe.exec(cutsSection)
+      if (!cutRow) {
+        errors.push(`Ten-wish cuts table missing row for Q${n}`)
+      } else {
+        const cells = cutRow[1]!.split("|").map(s => s.trim())
+        const cutCol = cells.slice(2).join("|")
+        if (!cutCol.includes("#1") || !cutCol.includes("#2") || !cutCol.includes("after") || !/\b\d+p,\s*\d+f\)/.test(cutCol)) {
+          errors.push(`Ten-wish cuts row for Q${n} is missing multi-quest parts/files/after details`)
+        }
+      }
+    }
+  }
+
+  const cutMod = await import(join(srcDir, "cut.ts")) as typeof import("../src/cut.ts")
+  const prompts = await import(join(srcDir, "prompts.ts")) as typeof import("../src/prompts.ts")
+  if (cutMod.CUT_PATH !== "skills/cut-a-wish/SKILL.md") errors.push(`unexpected CUT_PATH: ${cutMod.CUT_PATH}`)
+  if (!cutMod.CUT_SKILL.length || cutMod.CUT_SKILL.length > cutMod.CUT_LIMIT) {
+    errors.push(`CUT_SKILL length ${cutMod.CUT_SKILL.length} out of range 1..${cutMod.CUT_LIMIT}`)
+  }
+  if (prompts.GOD.length > prompts.GOD_LIMIT) {
+    errors.push(`prompts.GOD length ${prompts.GOD.length} exceeds ${prompts.GOD_LIMIT}`)
+  }
+  if (!prompts.CUT_FORM.includes('"campaign"') || !prompts.CUT_FORM.includes('"after"')) {
+    errors.push("prompts.CUT_FORM missing campaign/after instructions")
+  }
+  if (!prompts.ABILITIES.cut.includes(cutMod.CUT_PATH)) {
+    errors.push(`prompts.ABILITIES.cut does not reference ${cutMod.CUT_PATH}`)
+  }
+
+  return errors
+}
+
 // --- Entrypoint ---
 
 async function main() {
@@ -811,6 +1028,25 @@ async function main() {
     const res = await runCutWorker(srcDir, opts.model ?? DEFAULT_MODEL, opts.leaderModel ?? DEFAULT_LEADER_MODEL, wish, opts.workerRun)
     writeFileSync(process.env.ICHOR_CUT_RESULT!, JSON.stringify(res))
     process.exit(0)
+  }
+
+  if (opts.selfTest || opts.checkDocs) {
+    ensureDeps()
+    let code = 0
+    if (opts.selfTest) {
+      const rc = await runSelfTest()
+      if (rc !== 0) code = rc
+    }
+    if (opts.checkDocs) {
+      const errors = await checkDocs(srcDir)
+      if (errors.length) {
+        for (const e of errors) console.error(`FAIL --check-docs: ${e}`)
+        code = 1
+      } else {
+        console.log(`PASS --check-docs: docs/cut-a-wish.md matches all ${TEN_WISHES.length} wishes and live cut-a-wish limits.`)
+      }
+    }
+    process.exit(code)
   }
 
   if (!opts.wishes) {
