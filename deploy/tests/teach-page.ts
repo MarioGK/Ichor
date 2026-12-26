@@ -5,7 +5,7 @@
  */
 import { mkdirSync } from "node:fs"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
-import { enter, start, stored } from "../settings-kit.ts"
+import { enter, made, start, stored } from "../settings-kit.ts"
 import { AUDIT, size } from "../settings-shots.ts"
 
 let passed = 0
@@ -214,8 +214,141 @@ async function rest() {
   } finally { await ichor.close() }
 }
 
+/** Example catalogs only. The real Teach orders still go to a throwaway store. */
+async function deepseek() {
+  const at = Date.now(), later = at + 3_600_000
+  const key = "one/deepseek/" + "flash-long-name-".repeat(4) + "v4"
+  const other = key.replace("one/", "two/")
+  const limited = "one/deepseek-pro", old = "one/deepseek-retired"
+  const ids = ["delta", "gamma", "stale", "failed", "unknown", "partial", "empty", "off", "away", "reserved", "unread"]
+  const load = { at, online: true, cores: 8, load1: 1, freeGb: 10, totalGb: 20, diskGb: 100 }
+  const model = (key: string, servers: object[]) => ({
+    key, name: "DeepSeek Flash", maker: "DeepSeek", levels: ["low", "high"], level: "low", star: false, servers,
+  })
+  const list = {
+    at,
+    servers: ids.filter(id => id !== "unread").map(id => ({
+      id, at, ok: id !== "failed", more: id === "partial" ? 4 : 0,
+      goodAt: id === "unknown" ? undefined : id === "stale" ? at - 3_600_000 : at,
+    })),
+    models: [
+      model(key, ids.filter(id => !["partial", "unread"].includes(id)).map(id => ({
+        id, can: true, listed: id !== "empty", until: id === "gamma" ? at + 45_000 : at - 100,
+      }))),
+      model(other, [{ id: "delta", can: true }, { id: "gamma", can: true }]),
+      model(limited, [{ id: "delta", can: true }]),
+      model("one/deepseek-locked", [{ id: "delta", can: false, why: "Not signed in" }]),
+    ],
+    deepseekWork: [
+      { server: "delta", model: key + ":high", ended: at - 120_000, elapsedMs: 12340, tries: 2, result: "done" },
+      { server: "empty", model: old, ended: at - 360_000, elapsedMs: 700, tries: 1, result: "done" },
+    ],
+  }
+  const original = { server: made.server!, settings: made.settings! }
+  made.server = ids.map(id => ({
+    id, on: id !== "off", only: id === "reserved" ? "gods" : undefined, ssh: null, load: { ...load, online: id !== "away" },
+  }))
+  made.settings = made.settings!.map(s => ({ ...s, limits: [{ model: limited + ":high", until: later }, { model: other, until: at - 100 }] }))
+  const ichor = await start().finally(() => Object.assign(made, original))
+  try {
+    await withPage({}, async page => {
+      await size(page, 390)
+      await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `{
+        const real = window.fetch.bind(window)
+        Date.now = () => ${at}
+        window.fetch = (u, o) => String(u) === "/models" ? Promise.resolve(Response.json(${q(list)}))
+          : String(u) === "/models/refresh" ? Promise.resolve(new Response("", {status: 400})) : real(u, o)
+      }` })
+      const server = (id: string) => `.tc-deep [data-server="${id}"]`
+      const offer = (id: string, model: string) => `${server(id)} [data-offer="${model}"]`
+      const text = (selector: string) => page.eval<string>(`document.querySelector(${q(selector)})?.innerText ?? ""`)
+      const open = async () => {
+        await shown(page)
+        await touch.press(page, 'document.querySelector(".tc-deep button")')
+        await page.waitFor(`!!document.querySelector(${q(offer("delta", key))})`, { label: "DeepSeek catalog" })
+      }
+      const permissions = () => [...GODS, "rest"].map(id => {
+        const { models, allowed } = stored(ichor.home, "project", id)
+        return { models, allowed: allowed ?? {} }
+      })
+      const before = permissions()
+      await enter(page, ichor.url, "owner", "w/long/setup/teach")
+      await open()
+      need(await page.eval('!document.querySelector(".tc-deep select")'), "inherited rules cannot be overwritten here")
+      need((await text(server("gamma"))).includes("Outside workspace rules"), "long only uses delta")
+      await touch.press(page, button("Let this God differ", ".tc"))
+      await page.waitFor('!!document.querySelector(".tc-add")', { label: "local rules" })
+      const originalRules = rulesOf(ichor, "long")!
+      for (const local of [true, false]) {
+        const god = local ? "long" : undefined
+        if (!local) {
+          await page.eval('location.hash = "settings/teach"')
+          await page.waitFor('!!document.querySelector(".tc") && !document.querySelector(".tc-whose")', { label: "global rules" })
+          await open()
+        }
+        const delta = offer("delta", key)
+        const proof = await text(delta)
+        need(proof.includes(key + ":high") && proof.includes("12.34 s") && proof.includes("2 tries"), proof)
+        need(await page.eval(`document.querySelector(${q(delta + " time")}).dateTime === ${q(new Date(at - 120_000).toISOString())}`), "completion date")
+        need((await text(offer("delta", other))).includes("No recorded completion"), "provider attribution")
+        need((await text(offer("gamma", key))).includes("No recorded completion"), "server attribution")
+        need((await text(offer("delta", limited))).includes("Limited until"), "global model limit")
+        need((await text(offer("delta", other))).includes("Available"), "expired global limit")
+        need((await text(delta)).includes("Available"), "expired server limit")
+        if (!local) need((await text(offer("gamma", key))).includes("Limited until"), "only gamma is limited")
+        need((await text(server("empty"))).includes(old) && !(await text(server("empty"))).includes(key), "past work survives, listed:false is absent")
+        for (const [id, word] of Object.entries({ stale: "Stale catalog", failed: "Refresh failed", unknown: "read unknown",
+          partial: "Incomplete", empty: "No DeepSeek offers", off: "Disabled", away: "Offline", reserved: "Gods only", unread: "Catalog unread" })) {
+          need((await text(server(id))).includes(word), id + " needs " + word)
+          need(!await page.eval(`!!document.querySelector(${q(server(id) + " button")})`), id + " cannot be chosen")
+        }
+        need((await text(server("delta"))).includes("Not signed in"), "provider constraints")
+        need((await text(".ds-tools")).includes(local ? "this workspace only" : "all active workspaces"), "permission scope")
+        for (const width of [1440, 360, 390]) {
+          await size(page, width)
+          await page.eval('document.querySelector(".ds-tools").scrollIntoView({block:"start"})')
+          await Bun.sleep(200)
+          const bad = await page.eval<string[]>(AUDIT)
+          need(!bad.length, `DeepSeek ${god ?? "all"} at ${width}: ${bad.join("; ")}`)
+          if (out) {
+            mkdirSync(out, { recursive: true })
+            await page.shot(`${out}/teach-deepseek-example-${god ?? "all"}-${width}.png`)
+            await page.eval(`document.querySelector(${q(server("stale"))}).scrollIntoView({block:"center"})`)
+            await page.shot(`${out}/teach-deepseek-unavailable-example-${god ?? "all"}-${width}.png`)
+          }
+        }
+        if (!local) {
+          await page.eval(`{ const level = document.querySelector(${q(offer("delta", other) + " select")})
+            level.value = "high"; level.dispatchEvent(new Event("change", { bubbles: true })) }`)
+        }
+        const expected = local ? key + ":high" : other + ":high"
+        const prior = permissions()
+        await touch.press(page, button("Use in rule 5", offer("delta", local ? key : other)))
+        await until("exact DeepSeek choice", () => rulesOf(ichor, god)?.find(r => r.id === "everyday")?.model === expected)
+        await page.waitFor(`document.querySelector('${card("everyday")} .tc-spec')?.textContent === ${q(expected)}`, { label: "exact choice in the open editor" })
+        const content = (rows: any[]) => rows.map(({ id, examples, for: purpose }) => [id, examples, purpose])
+        need(q(content(rulesOf(ichor, god)!)) === q(content(originalRules)), "rule order, purposes and examples")
+        need(q(permissions()) === q(prior), "choosing changed permissions")
+        need(local ? !rulesOf(ichor) : rulesOf(ichor, "long")?.[4]?.model === key + ":high", "other scope kept its rules")
+        await touch.press(page, button("Allow it", card("everyday")))
+        const after = prior.map((g, i) => (local ? GODS[i] === "long" : !!GODS[i])
+          ? { models: g.models, allowed: { ...g.allowed, party: [...(g.allowed.party ?? []), expected] } } : g)
+        await until("Party permission only in intended workspaces", () => q(permissions()) === q(after))
+      }
+      need(q(before[3]) === q(permissions()[3]), "archived workspace unchanged")
+      await page.eval(`Date.now = () => ${at + 46_000}; void 0`)
+      await page.waitFor(`!!document.querySelector(${q(offer("gamma", key) + " button")})`, { label: "server limit expired while open" })
+      await touch.press(page, button("Refresh", ".tc-deep"))
+      await page.waitFor('document.querySelector(".ds-tools").innerText.includes("Refresh failed") && !document.querySelector("[data-offer] button")', { label: "failed refresh disables cached choices" })
+      await page.eval(`Date.now = () => ${at + 1_800_001}; void 0`)
+      await page.waitFor(`document.querySelector(${q(server("delta"))}).innerText.includes("Stale catalog")`, { label: "catalog aged while open" })
+    })
+  } finally { await ichor.close() }
+}
+
 const failed: string[] = []
 await Promise.all(Object.entries({ touch: () => change(touch, 390, "touch"), keyboard: () => change(keyboard, 1440, "keyboard"), rest }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) })))
+await deepseek().catch(e => failed.push("DeepSeek: " + e))
 if (failed.length) { console.error(failed.join("\n")); process.exit(1) }
 console.log(`Teach in the browser: ${passed} checks.`)
 process.exit(0)
