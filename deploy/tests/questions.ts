@@ -400,6 +400,16 @@ need(ordinary.includes("<textarea") && ordinary.includes(">" + warning + "<"), "
 const pinSidebar = drawCard(mkQ({ parts: [{ text: "Should I pin the sidebar?", choices: ["Yes", "No"] }] }))
 need(pinSidebar.includes("<textarea") && hasText(pinSidebar, "Yes") && hasText(pinSidebar, "No") && !hasText(pinSidebar, SECRET_NOTICE),
   "Pinning an item needs ordinary choices and text field, not Settings controls")
+const resetExpiryCard = drawCard(mkQ({
+  parts: [{ text: "Should the password reset link expire after 15 minutes or one hour?", choices: ["15 minutes", "One hour"] }],
+}))
+need(resetExpiryCard.includes("<textarea") && hasText(resetExpiryCard, "15 minutes") && hasText(resetExpiryCard, "One hour") && !hasText(resetExpiryCard, SECRET_NOTICE),
+  "Password reset expiry policy needs its supplied choices and text field, not Settings controls")
+const requireApiKeyCard = drawCard(mkQ({
+  parts: [{ text: "Should we require an API key for this endpoint?", choices: ["Yes", "No"] }],
+}))
+need(requireApiKeyCard.includes("<textarea") && hasText(requireApiKeyCard, "Yes") && hasText(requireApiKeyCard, "No") && !hasText(requireApiKeyCard, SECRET_NOTICE),
+  "API key requirement policy needs its supplied choices and text field, not Settings controls")
 const mixed = drawCard(mkQ({ parts: [
   { text: "Which format?", choices: ["CSV", "JSON"] },
   { text: "Which title?", choices: [] },
@@ -724,13 +734,57 @@ const pinQuest: Quest = {
     },
   ],
 }
+const policyQuest: Quest = {
+  ...qApi,
+  id: "q-policy",
+  n: 8,
+  title: "Auth policy decisions",
+  questions: [
+    {
+      id: "policy-q1",
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: "thr-policy-1",
+      server: "alpha",
+      at: now - 11_000,
+      parts: [{ text: "Should the password reset link expire after 15 minutes or one hour?", choices: ["15 minutes", "One hour"] }],
+      about: "other",
+      kind: "asked",
+      state: "open",
+    },
+    {
+      id: "policy-q2",
+      n: 2,
+      who: "task",
+      task: 2,
+      thread: "thr-policy-2",
+      server: "alpha",
+      at: now - 10_500,
+      parts: [{ text: "Should we require an API key for this endpoint?", choices: ["Yes", "No"] }],
+      about: "other",
+      kind: "asked",
+      state: "open",
+    },
+  ],
+}
+putDoc.run("message", "ask-policy-q1", JSON.stringify({
+  id: "ask-policy-q1",
+  project: pDoc.id,
+  from: "god",
+  text: "Should the password reset link expire after 15 minutes or one hour?",
+  quest: policyQuest.id,
+  question: "policy-q1",
+  asks: true,
+  at: now - 11_000,
+}))
 for (const question of protectedQuestions) {
   const id = "ask-" + question.id
   putDoc.run("message", id, JSON.stringify({
     id, project: pDoc.id, from: "god", text: "Use Settings", quest: protectedQuest.id, question: question.id, asks: true, at: now,
   }))
 }
-for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest, pinQuest, primaryQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
+for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest, pinQuest, primaryQuest, policyQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
 db.close()
 
 let oauthAsked = new URLSearchParams()
@@ -926,6 +980,26 @@ try {
     eq(note.text, "(hidden)", "Conversation must hide even ordinary-looking credential replies")
     replies.push(note.id)
   }
+  const policyUrl = baseUrl + "/api/quest/" + policyQuest.id
+  const policySecretRefused = await fetch(policyUrl, {
+    method: "POST", headers, body: JSON.stringify({ what: "answer", question: "policy-q1", text: "sk_live_1234567890abcdef123456" }),
+  })
+  eq(policySecretRefused.status, 400, "Secret-looking reply to ordinary policy question must still be 400")
+  need((await policySecretRefused.text()).includes(SECRET_NOTICE), "Secret-looking reply refusal must point to Settings")
+  const policyRes1 = await fetch(policyUrl, {
+    method: "POST", headers, body: JSON.stringify({ what: "answer", question: "policy-q1", text: "15 minutes" }),
+  })
+  eq(policyRes1.status, 200, "Password reset expiry policy must accept 15 minutes with HTTP 200")
+  const policyRes2 = await fetch(policyUrl, {
+    method: "POST", headers, body: JSON.stringify({ what: "answer", question: "policy-q2", text: "Yes" }),
+  })
+  eq(policyRes2.status, 200, "API key requirement policy must accept Yes with HTTP 200")
+  const policyChat = await fetch(baseUrl + "/api/say", {
+    method: "POST", headers, body: JSON.stringify({ project: pDoc.id, text: "15 minutes", re: { message: "ask-policy-q1" } }),
+  })
+  const policyChatNote = await policyChat.json() as MessageDoc
+  eq(policyChatNote.text, "15 minutes", "Conversation reply to ordinary password policy question must not be hidden")
+
   async function checkRefusals() {
     const state = await (await fetch(url, { headers })).json() as Quest
     eq(state.questions?.length, protectedQuestions.length, "Missing protected question")
@@ -936,6 +1010,11 @@ try {
       const note = await stored.json() as MessageDoc
       need(stored.ok && note.text === "(hidden)" && !JSON.stringify(note).includes(value), "Stored conversation leaked a reply")
     }
+    const policyState = await (await fetch(policyUrl, { headers })).json() as Quest
+    eq(policyState.questions?.[0]?.answer, "15 minutes", "Password reset expiry answer must survive restart")
+    eq(policyState.questions?.[1]?.answer, "Yes", "API key requirement answer must survive restart")
+    const policyStored = await fetch(baseUrl + "/api/message/" + policyChatNote.id, { headers })
+    eq((await policyStored.json() as MessageDoc).text, "15 minutes", "Ordinary policy conversation reply must survive restart")
   }
   await checkRefusals()
   app.kill()
