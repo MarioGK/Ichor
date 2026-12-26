@@ -534,10 +534,10 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       need(question.parts[0]!.text.includes("2 questions that Ichor cannot read"),
         `Unread two-question message must state 2 questions cannot be read: ${question.parts[0]!.text}`)
       need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
-      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && (!!x.cleaned || (x.cleanup?.tries ?? 0) >= 1), 120_000)
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && !!x.cleanup, 120_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
-      need(done.cleaned || (leftoverThreads.length === 1 && leftoverThreads[0] === firstThread),
-        `Only the unsettled multi-question thread may remain after cleanup, got ${JSON.stringify(done.cleanup)}`)
+      need(leftoverThreads.length === 1 && leftoverThreads[0] === firstThread,
+        `Cleanup must record only the unsettled two-question thread ${firstThread}: ${JSON.stringify(done.cleanup)}`)
       need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-c.txt") === "two-q\n", "Two-question Try again must deliver with tries=1.")
     }
 
@@ -594,12 +594,12 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       need(question.parts[4]!.text === "Extra note?", "5th question must be preserved")
       const ownerReply = "1. G\n2. Otter, Falcon\n3. 8080\n4. Yes\n5. Keep short"
       need(askMod.answerQuestion(q.id, question.id, ownerReply, "owner").ok, "Owner answer to recovered multi-question failed.")
-      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && (!!x.cleaned || (x.cleanup?.tries ?? 0) >= 1), 120_000)
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && !!x.cleanup, 120_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
-      need(done.cleaned || (leftoverThreads.length === 1 && leftoverThreads[0] === firstThread),
-        `Only the unsettled multi-question thread may remain after cleanup, got ${JSON.stringify(done.cleanup)}`)
+      need(leftoverThreads.length === 1 && leftoverThreads[0] === firstThread,
+        `Cleanup must record only the unsettled multi-question thread ${firstThread}: ${JSON.stringify(done.cleanup)}`)
       need(secondPrompt.includes("Questions already answered:") && secondPrompt.includes("Extra note?") && secondPrompt.includes("1. G"),
-        `Restarted builder must receive all answered questions in prompt:\n${secondPrompt.slice(0, 600)}`)
+      `Restarted builder must receive all answered questions in prompt:\n${secondPrompt.slice(0, 600)}`)
       need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-d.txt") === "recovered-5\n",
         `Recovered multi-question tool must deliver on tries=1, got tries=${c.tasks(done.id)[0]!.tries}`)
     }
@@ -642,12 +642,12 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       need(question.parts[0]!.text.includes("2 questions that Ichor cannot read"),
         `Incomplete multi-question unread text must mention 2 unreadable questions: ${question.parts[0]!.text}`)
       need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
-      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && (!!x.cleaned || (x.cleanup?.tries ?? 0) >= 1), 120_000)
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && !!x.cleanup, 120_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
-      need(done.cleaned || (leftoverThreads.length === 1 && leftoverThreads[0] === firstThread),
-        `Only the unsettled incomplete-question thread may remain after cleanup, got ${JSON.stringify(done.cleanup)}`)
+      need(leftoverThreads.length === 1 && leftoverThreads[0] === firstThread,
+        `Cleanup must record only the unsettled incomplete-question thread ${firstThread}: ${JSON.stringify(done.cleanup)}`)
       need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-e.txt") === "unread-fallback\n",
-        "Incomplete multi-question Try again must deliver with tries=1.")
+      "Incomplete multi-question Try again must deliver with tries=1.")
     }
   })
 }
