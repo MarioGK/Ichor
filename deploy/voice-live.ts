@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
+import { liveCandidates, selectLiveModel } from "./voice/live-models.ts"
 import { hide } from "../src/secret.ts"
 import type { Server } from "../src/types.ts"
 
@@ -178,21 +179,10 @@ try {
   if (!hasT3Runtime(effectiveT3Home)) {
     throw new Error(`Sound and words not proven. No running T3 Code server found at ${effectiveT3Home}; deploy/voice-live.ts requires a running T3 Code server.`)
   }
-  const cacheRead = await readServerHearing(server)
-  let soundModel = args.soundModel
-  let wordsModel = args.wordsModel
-  if (!args.soundModelExplicit && cacheRead.flags.size && !cacheRead.flags.has(soundModel)) {
-    const keys = [...cacheRead.flags.keys()]
-    const pick = keys.find(k => cacheRead.flags.get(k) === true && k.startsWith("antigravity/gemini"))
-      ?? keys.find(k => cacheRead.flags.get(k) === true && makerHearing(k)?.yes === true)
-    if (pick) soundModel = pick
-  }
-  if (!args.wordsModelExplicit && cacheRead.flags.size && !cacheRead.flags.has(wordsModel)) {
-    const keys = [...cacheRead.flags.keys()]
-    const pick = keys.find(k => k.startsWith("claudeAgent/") && makerHearing(k)?.yes === false)
-      ?? keys.find(k => makerHearing(k)?.yes === false)
-    if (pick) wordsModel = pick
-  }
+  const { refreshModels } = await import("../src/catalog.ts")
+  const [cache, catalog] = await Promise.all([readServerHearing(server), refreshModels()])
+  const candidates = (preferred: string, explicit: boolean, sound: boolean) =>
+    liveCandidates(preferred, explicit, sound, !!process.env.ICHOR_RENTED, catalog, cache.flags, key => makerHearing(key)?.yes)
 
   async function probe(model: string) {
     let result = await probeModel(server!, model, { force: true })
@@ -205,22 +195,19 @@ try {
     return result
   }
 
-  const soundProbe = await probe(soundModel)
-  const wordsProbe = await probe(wordsModel)
+  const soundModel = await selectLiveModel(candidates(args.soundModel, args.soundModelExplicit, true), "heard", probe)
+  const wordsModel = await selectLiveModel(candidates(args.wordsModel, args.wordsModelExplicit, false), "not", probe)
   const fixtures = CASES.map(c => ({ ...c, bytes: readFileSync(join(import.meta.dir, "voice", c.id + ".wav")) }))
 
   async function deliver(c: typeof fixtures[number], way: "sound" | "words", round: number) {
     const sound = way === "sound"
     const model = sound ? soundModel : wordsModel
-    const result = sound ? soundProbe : wordsProbe
     let wordsMs = "-"
     let answerMs = "-"
     let answer = ""
     let correct = false
     try {
-      if (result.real !== (sound ? "heard" : "not")) {
-        throw new Error(`Hearing probe: ${result.real} (${result.why ?? model})`)
-      }
+      if (!model) throw new Error(`No available model passed the ${way} route probe on this server`)
       // Separate media IDs prevent the direct turn from seeing a proxy transcript.
       const doc = await keep(c.bytes, { name: c.id + ".wav", by: "owner", project: proj.id, type: "audio/wav" })
       if (!sound) {
@@ -268,7 +255,7 @@ try {
       answer = e instanceof Error ? e.message : "Delivery failed"
     }
     const detail = hide(answer).replace(/\s+/g, " ").replace(/\|/g, "\\|").slice(0, 300)
-    console.log(`| ${round} | ${c.lang} | ${model} | ${way} | ${wordsMs} | ${answerMs} | ${correct ? "correct" : "not proven"} | ${detail} |`)
+    console.log(`| ${round} | ${c.lang} | ${model ?? "-"} | ${way} | ${wordsMs} | ${answerMs} | ${correct ? "correct" : "not proven"} | ${detail} |`)
     return correct
   }
 
