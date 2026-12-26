@@ -514,7 +514,7 @@ function noteMedia(p: Project, notes: Note[]): string[] {
 
 function formatNote(p: Project, m: Note, wakeDir?: string): string {
   const aq = m.wake ? undefined : aboutQuestOf(p, m)
-  const rule = aq && !over(aq) && stage(aq) === "open"
+  const rule = aq && stage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
   const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}"${rule})` : ""
