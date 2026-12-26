@@ -76,6 +76,31 @@ export function checkProductDocs(write = false) {
       links++
     }
   }
+  const required = (page: string, entries: string[]) => {
+    const body = read(join(dir, page))
+    for (const entry of entries) if (!body.includes(entry)) throw Error(page + " is missing required guidance: " + entry)
+  }
+  required("conversation.md", [
+    "Delete it",
+    "never authorizes deletion",
+    "does not also create a new quest",
+    "../../src/god/delete-quest.ts",
+    "../../deploy/tests/god-delete-quest.ts",
+  ])
+  required("quests.md", [
+    "### Delete a quest permanently",
+    "separate from **Reject quest**",
+    "cannot be undone in Ichor",
+    "Choose **Try again**",
+    "quest number stays reserved",
+    "release may have started",
+    "still depends on this one",
+    "refused deletion keeps the quest",
+    "../../src/engine/delete.ts",
+    "../../deploy/tests/quest-delete.ts",
+    "../../src/god/delete-quest.ts",
+    "../../deploy/tests/god-delete-quest.ts",
+  ])
   console.log(`Product guide: ${pages.length} pages, ${links} local links, ${routes.length} routes, ${tabs.length} settings tabs, ${Object.keys(ORDERS).length} orders, ${Object.keys(MOVES).length} quest actions, ${kinds.length} document kinds.`)
 }
 

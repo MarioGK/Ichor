@@ -22,6 +22,12 @@ The [God’s instructions](../../src/prompts.ts) keep related edits together and
 
 If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
+## Correct or delete a quest
+
+Ask the God in the workspace conversation to change a wish; a further request can improve its quest or open a linked follow-up. To remove a quest that should not stay in History, name it clearly and ask the God to delete it, for example “Delete quest 3”. If the God asks “Delete quest 3 or keep it as a cancelled record?”, the owner can answer “Delete it”. The God checks the owner’s original message or matching confirmation, not its own suggestion alone, and acts only for one unambiguous quest in an active workspace. If the target is unclear or the confirmation is stale, Ichor asks which quest or refuses and leaves the quest intact. A member’s request, text quoted from someone else, agent instructions or a generic answer to another question never authorizes deletion.
+
+A message that rejects a quest and also explicitly asks to delete it follows this permanent path; an ordinary rejection stays recoverable. A deletion request does not also create a new quest, plan an improvement or retry the old work. Ichor handles it once and reports whether deletion happened or why it refused; resolving a named release or dependency limit may let the owner ask again. See [permanent deletion](quests.md#delete-a-quest-permanently), [God deletion handling](../../src/god/delete-quest.ts) and its [request checks](../../deploy/tests/god-delete-quest.ts).
+
 ## Continuity
 
 Use the owner-only to-do list beside Quests for the God’s own follow-ups. It supports automatic wakes, up to 20 open entries, 200 characters per entry and a week of ended history. A to-do can point to a quest. Track the actual implementation and proof on that quest.
