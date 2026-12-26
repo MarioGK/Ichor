@@ -3,6 +3,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import { taskSay } from "../status.ts"
 import type { Quest, Role, Task } from "../types.ts"
 import { Icon, RoleIcon } from "./icons.tsx"
+import { ScoutNote } from "./report-body.tsx"
 import { Markdown } from "./markdown.tsx"
 
 export { RoleIcon }
@@ -353,7 +354,7 @@ export const Way = memo(function Way({
         {!!activeTask.held?.length && <div><dt>Held for file</dt><dd>{activeTask.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
       </dl>}
 
-      <TaskPreview key={activeTask.id} task={activeTask} />
+      <TaskPreview key={JSON.stringify([activeTask.id, activeTask.summaryRef])} task={activeTask} />
     </div>}
   </div>
 })
@@ -364,16 +365,18 @@ function TaskPreview({ task }: { task: Task }) {
 }
 
 export function WayPreview({ task, expanded, toggle }: {
-  task: Pick<Task, "summary" | "done_means">
+  task: Task | Pick<Task, "summary" | "done_means">
   expanded: boolean
   toggle: () => void
 }) {
-  const text = task.summary || task.done_means
-  if (!text) return null
+  const deferred = "summaryRef" in task && task.summaryRef && !task.summary ? task : undefined
+  const text = deferred ? deferred.result ?? "" : task.summary || task.done_means || ""
+  if (!text && !deferred) return null
   const long = text.length > 260 || text.split("\n").length > 5
   const shown = long && !expanded ? `${text.slice(0, 240).trimEnd()}…` : text
-  return <div className={task.summary ? "way-result" : undefined}>
-    {task.summary ? <Markdown text={shown} /> : <p className="way-hint"><b>Done means:</b> {shown}</p>}
-    {long && <button type="button" className="quiet more-btn" aria-expanded={expanded} onClick={toggle}>{expanded ? "Show less" : "Show all"}</button>}
+  return <div className={task.summary || deferred ? "way-result" : undefined}>
+    {deferred && expanded ? <ScoutNote task={deferred} />
+      : task.summary || deferred ? <Markdown text={shown} /> : <p className="way-hint"><b>Done means:</b> {shown}</p>}
+    {(long || deferred) && <button type="button" className="quiet more-btn" aria-expanded={expanded} onClick={toggle}>{expanded ? "Show less" : "Show all"}</button>}
   </div>
 }

@@ -37,6 +37,7 @@ import { hearOwn } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
 import { act, byHand, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
+import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
 import { ensureDefaults, schedules } from "./schedules.ts"
@@ -461,6 +462,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me) return wrong(401, "Sign in first.")
     return agentsRoute(r, url, me)
   }
+  if (path === "/report" && r.method === "POST") return readReport(r, ours(r))
   if (first === "changes") {
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
