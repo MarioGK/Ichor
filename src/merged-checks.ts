@@ -1,0 +1,95 @@
+/** Repository checks belong to the version Git joined, including scripts added by newer main. */
+import { proveKey, startFirst, type QuestProofPlan } from "./proving.ts"
+import type { Proof, Prove } from "./types.ts"
+
+// Read blobs, never run project code on the Git server. Only fixed command names enter the plan.
+export const CHECK_TARGETS = `if git cat-file -e HEAD:package.json 2>/dev/null; then
+  echo "@package $(git show HEAD:package.json | base64 | tr -d '\\n')"
+  for f in bun.lock bun.lockb pnpm-lock.yaml yarn.lock package-lock.json deploy/starts.ts; do
+    if git cat-file -e "HEAD:$f" 2>/dev/null; then echo "@manager $f"; break; fi
+  done
+fi
+for f in GNUmakefile makefile Makefile; do
+  git cat-file -e "HEAD:$f" 2>/dev/null || continue
+  if git show "HEAD:$f" | grep -Eq '^check[[:space:]]*:'; then echo '@check make check'; fi
+  break
+done
+for f in justfile Justfile .justfile; do
+  git cat-file -e "HEAD:$f" 2>/dev/null || continue
+  if git show "HEAD:$f" | grep -Eq '^check[[:space:]]*:'; then echo '@check just check'; fi
+  break
+done`
+
+type RepositoryChecks = { checks?: readonly string[]; checkScript?: string }
+
+// Only normalize file invocations. A package script name and a file with that name are distinct.
+function bunFile(run: string) {
+  const file = /^bun[ \t]+(?:run[ \t]+)?(?:\.\/)*([\w./-]+\.[cm]?[jt]sx?)$/.exec(run)?.[1]
+  return file ? `bun ${file}` : run
+}
+
+export function readChecks(out: string) {
+  let checkScript = /^@check-script (.+)$/m.exec(out)?.[1]
+  const checks = [...out.matchAll(/^@check ((?:make|just) check|(?:bun|pnpm|yarn|npm) run check)$/gm)].map(m => m[1]!)
+  const encoded = /^@package (\S+)$/m.exec(out)?.[1]
+  if (encoded) {
+    try {
+      const pkg = JSON.parse(Buffer.from(encoded, "base64").toString())
+      if (typeof pkg?.scripts?.check === "string" && pkg.scripts.check.trim()) {
+        const lock = /^@manager (\S+)$/m.exec(out)?.[1] ?? ""
+        const manager = /^(bun|pnpm|yarn|npm)(?:@|$)/.exec(pkg.packageManager)?.[1]
+          ?? (/^(bun\.|deploy\/)/.test(lock) ? "bun" : lock.startsWith("pnpm") ? "pnpm" : lock === "yarn.lock" ? "yarn" : "npm")
+        checks.push(`${manager} run check`)
+        // A direct script omits lifecycle hooks. Keep only a simple invocation, never arbitrary shell text.
+        const script = bunFile(pkg.scripts.check.trim())
+        if (!pkg.scripts.precheck && !pkg.scripts.postcheck && /^(bun|node|bash) [\w./-]+$/.test(script)) checkScript = script
+      }
+    } catch { /* No readable script declaration. */ }
+  }
+  return { checks, checkScript }
+}
+
+/** Only a successful install followed by the check proves that the check itself ran. */
+export function checkKey(what: Prove, repo?: RepositoryChecks) {
+  const check = repo?.checks?.find(run => run.endsWith(" run check"))
+  if (!check || !what.run || (what.exit ?? 0) !== 0) return proveKey(what)
+  const run = what.run.trim().replace(/^bun install --frozen-lockfile\s*&&\s*/, "")
+  const named = run === check || (check === "bun run check" && /^bun[ \t]+(?:run[ \t]+)?check$/.test(run))
+  const direct = repo?.checkScript && bunFile(run) === bunFile(repo.checkScript)
+  return proveKey(named || direct ? { run: check } : what)
+}
+
+export function coveredChecks(tree: string, proofs: readonly Proof[], repo?: RepositoryChecks) {
+  const ok = new Map<string, Proof>()
+  for (const pr of proofs) {
+    if (pr.what.run && pr.state === "ok" && pr.now?.tree === tree && !pr.now.late && pr.now.code === (pr.what.exit ?? 0))
+      ok.set(checkKey(pr.what, repo), pr)
+  }
+  return ok
+}
+
+/** Restore deferred suites and add missing checks to each member so a shared failure can be isolated. */
+export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, landing: boolean, checks: readonly string[], known?: Prove, checkScript?: string) {
+  const key = (what: Prove) => checkKey(what, { checks, checkScript })
+  const next = startFirst(plan, starts, landing)
+  const declared: Prove[] = checks.map(run => ({ run }))
+  if (known?.run) declared.unshift({ run: known.run, exit: known.exit, minutes: known.minutes })
+  const required = new Set(declared.map(key))
+  const keys = new Set(next.entries.map(e => key(e.what)))
+  let last = Math.max(0, ...next.entries.map(e => Number(e.id.slice(1)) || 0))
+  for (const what of declared) {
+    if (keys.has(key(what))) continue
+    next.entries.push({ id: `P${++last}`, what })
+    keys.add(key(what))
+  }
+  for (const [i, e] of next.entries.entries()) {
+    if (!e.what.run || next.runIds.includes(e.id)) continue
+    if (!e.after && !e.what.before && !required.has(key(e.what))) continue
+    delete e.after
+    next.runIndexes.push(i)
+    next.runIds.push(e.id)
+    next.runBases.push(e.base)
+    next.runWants.push(e.what)
+  }
+  return next
+}

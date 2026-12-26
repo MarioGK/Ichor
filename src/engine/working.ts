@@ -28,6 +28,7 @@ if git merge-base --is-ancestor "origin/$MAIN" HEAD; then
 fi
 if git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
   git push -q origin "HEAD:refs/heads/$B"
+  echo @newer
   echo @clean
 else
   git merge --abort 2>/dev/null || true
@@ -39,7 +40,8 @@ fi`, { B })
   if (!now || now.state !== "working") return "stop"
   const clearMoved = now.moved?.at === movedAt ? { moved: undefined } : {}
   if (/^@clean$/m.test(m.out)) {
-    if ("moved" in clearMoved) move(now, clearMoved)
+    if (/^@newer$/m.test(m.out)) move(now, { ...clearMoved, joinedMain: true })
+    else if ("moved" in clearMoved) move(now, clearMoved)
     return "done"
   }
   // A clash waits until all parts are built. Then it is solved once, just before the Angel, and not again for each quest that lands meanwhile.

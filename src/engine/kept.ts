@@ -53,6 +53,8 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  /** Newer main was merged into this branch before the last join. */
+  joinedMain?: boolean
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
   /** The exact version that was compiled and tested, and the quests that were in it. */
