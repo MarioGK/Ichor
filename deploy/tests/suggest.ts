@@ -54,7 +54,7 @@ const otherAllowedModel = "openai/gpt-5-codex:high"
 
 // Seed own servers + one rented server.
 save("server", { id: "alpha", ssh: null, on: true })
-save("server", { id: "beta", ssh: "beta", on: true })
+save("server", { id: "delta", ssh: "delta", on: true })
 save("server", {
   id: "rented-1",
   ssh: null,
@@ -133,7 +133,7 @@ const pIchor = save("project", {
   const promptNoLeader = care.ask(p1, "improve")
   need(promptNoLeader.includes("Q1") && promptNoLeader.includes("Real fault"), "Prompt without Leaders must include tell(history).")
   need(promptNoLeader.includes(altModel) && promptNoLeader.includes(otherAllowedModel), "Prompt must include suggestible models from all workspaces.")
-  need(promptNoLeader.includes("alpha (on)") && promptNoLeader.includes("beta (on)") && !promptNoLeader.includes("rented-1"), "Prompt must list own servers and omit rented ones.")
+  need(promptNoLeader.includes("alpha (on)") && promptNoLeader.includes("delta (on)") && !promptNoLeader.includes("rented-1"), "Prompt must list own servers and omit rented ones.")
 
   const rNoLeader: Routine = save("routine", { id: "r-noleader", project: p1.id, kind: "improve", state: "running", at: now - 20 * M })
   const res = care.apply(p1, rNoLeader, {
@@ -234,7 +234,7 @@ const hero: Leader = save("leader", {
   const r2: Routine = save("routine", { id: "r-kinds-2", project: p1.id, kind: "improve", state: "running", at: now - 10 * M })
   const out2 = care.apply(get("project", p1.id)!, r2, {
     changes: [
-      { kind: "servers", rule: "only", servers: ["beta", "alpha"], why: "Q1 ran cleanly on alpha and beta", source: ["Q1"] },
+      { kind: "servers", rule: "only", servers: ["delta", "alpha"], why: "Q1 ran cleanly on alpha and delta", source: ["Q1"] },
       { kind: "wish", text: "Stop retrying merge conflicts before rebasing the branch onto main", why: "Merge retries wasted 15m", source: ["Q1"] },
       { kind: "memory", leader: hero.id, text: "Keep migrations idempotent", why: "Q1 migration ran twice", source: ["Q1"] },
       { kind: "skill", leader: hero.id, name: "Fourth item", text: "Must be cut off by 3-change cap.", why: "Extra", source: ["Q1"] },
@@ -247,15 +247,15 @@ const hero: Leader = save("leader", {
 
   const srvMsg = get("message", `suggest-${r2.id}-1`)!
   const wishMsg = get("message", `suggest-${r2.id}-2`)!
-  need(srvMsg.suggest?.kind === "servers" && srvMsg.suggest.servers.join(",") === "alpha,beta", "Server names in suggestion must be sorted.")
+  need(srvMsg.suggest?.kind === "servers" && srvMsg.suggest.servers.join(",") === "alpha,delta", "Server names in suggestion must be sorted.")
   need(wishMsg.suggest?.kind === "wish" && wishMsg.suggest.target === "Ichor", "Wish suggestion must target Ichor workspace.")
   need(get("project", p1.id)!.rule === "any", "Servers rule must stay unchanged before Do it.")
   need(all("message").filter(m => m.project === pIchor.id).length === 0, "Wish must not be sent before Do it.")
 
   // Approve servers suggestion.
   const srvDone = suggest.answer(srvMsg.id, "do")
-  need(srvDone.suggest?.state === "done" && srvDone.suggest.result?.includes("any server") && srvDone.suggest.result?.includes("only alpha, beta"), `Unexpected servers result: ${srvDone.suggest?.result}`)
-  need(get("project", p1.id)!.rule === "only" && get("project", p1.id)!.servers.join(",") === "alpha,beta", "Servers rule not saved after Do it.")
+  need(srvDone.suggest?.state === "done" && srvDone.suggest.result?.includes("any server") && srvDone.suggest.result?.includes("only alpha, delta"), `Unexpected servers result: ${srvDone.suggest?.result}`)
+  need(get("project", p1.id)!.rule === "only" && get("project", p1.id)!.servers.join(",") === "alpha,delta", "Servers rule not saved after Do it.")
 
   // Two answers at once on wish suggestion: must call wish() only once!
   const [w1, w2] = await Promise.all([
@@ -283,17 +283,17 @@ const hero: Leader = save("leader", {
       { kind: "servers", rule: "only", servers: ["ghost-server"], why: "Unknown server", source: ["Q1"] },
       { kind: "servers", rule: "only", servers: ["rented-1"], why: "Rented server", source: ["Q1"] },
       { kind: "servers", rule: "only", servers: [], why: "Empty only list", source: ["Q1"] },
-      { kind: "servers", rule: "but", servers: ["alpha", "beta"], why: "Excludes every own server", source: ["Q1"] },
+      { kind: "servers", rule: "but", servers: ["alpha", "delta"], why: "Excludes every own server", source: ["Q1"] },
       { kind: "servers", rule: "weird", servers: ["alpha"], why: "Unknown rule", source: ["Q1"] },
       { kind: "skill", leader: hero.id, name: "Leaky skill", text: "Use sk-live-1234567890abcdef123456", why: "Q1", source: ["Q1"] },
       { kind: "memory", leader: hero.id, text: "Token is ghp_1234567890abcdef1234", why: "Q1", source: ["Q1"] },
       { kind: "wish", text: "Use AKIAIOSFODNN7EXAMPLE in fetch", why: "Q1", source: ["Q1"] },
       { kind: "model", tier: "judge", model: otherAllowedModel, why: "Because password=supersecret123!", source: ["Q1"] },
       // One valid change at the end: invalid ones must NOT consume the 3-change budget!
-      { kind: "servers", rule: "but", servers: ["beta"], why: "Q1 had slow runs on beta", source: ["Q1"] },
+      { kind: "servers", rule: "but", servers: ["delta"], why: "Q1 had slow runs on delta", source: ["Q1"] },
     ],
   })
-  need(outBad.changes.length === 1 && outBad.changes[0]!.includes("any server except beta"), `Expected only the 1 valid change after dropping invalid/secret ones, got ${JSON.stringify(outBad.changes)}`)
+  need(outBad.changes.length === 1 && outBad.changes[0]!.includes("any server except delta"), `Expected only the 1 valid change after dropping invalid/secret ones, got ${JSON.stringify(outBad.changes)}`)
 }
 
 // 6. Refusal ('No') stays refused for good: same model, same servers (different order), and same wish in other words!
@@ -430,11 +430,13 @@ const hero: Leader = save("leader", {
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
   let asked = new URLSearchParams()
+  const ts = (await import("../fake-ts.ts")).fakeTs()
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(r): Promise<Response> {
       const path = new URL(r.url).pathname
+      if (!path.startsWith("/oauth/")) return fetch(new Request(ts.url + path + new URL(r.url).search, r))
       if (path === "/oauth/userinfo") return Response.json({ sub: "guest-sub", email: "guest@example.com", email_verified: true, name: "Guest" })
       const form = new URLSearchParams(await r.text())
       if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) {
@@ -454,23 +456,18 @@ const hero: Leader = save("leader", {
     ICHOR_ORIGIN: url,
     ICHOR_OWNER: "owner@example.com",
     ICHOR_EMPTY: "1",
+    ...ts.env,
     TS_URL: `http://127.0.0.1:${fakeOAuth.port}`,
     TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   }
 
-  // Seed one workspace and one open suggestion into liveTmp before starting main.ts.
-  const seeded = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save } from "./src/store.ts"
-    await openStore()
-    const m = { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" }
-    save("project", { id: "p-live", name: "Live", url: "https://example.invalid/live.git", branch: "main", rule: "any", servers: [], push: "ask", models: m, allowed: { party: ["a/c:medium"] } })
-    save("message", {
-      id: "suggest-r1-1", project: "p-live", from: "god", asks: false, at: Date.now(),
-      text: "Suggestion: change the Party model from a/b:low to a/c:medium. Q1 retried twice.",
-      suggest: { key: "model:party:a/c:medium", kind: "model", tier: "party", model: "a/c:medium", was: "a/b:low", why: "Q1 retried twice", state: "open" },
-    })
-  `], { cwd, env: liveEnv, stdout: "pipe", stderr: "pipe" })
-  need(seeded.exitCode === 0, `Seed failed: ${new TextDecoder().decode(seeded.stderr)}`)
+  const m = { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" }
+  ts.seed("project", { id: "p-live", name: "Live", url: "https://example.invalid/live.git", branch: "main", rule: "any", servers: [], push: "ask", models: m, allowed: { party: ["a/c:medium"] } })
+  ts.seed("message", {
+    id: "suggest-r1-1", project: "p-live", from: "god", asks: false, at: Date.now(),
+    text: "Suggestion: change the Party model from a/b:low to a/c:medium. Q1 retried twice.",
+    suggest: { key: "model:party:a/c:medium", kind: "model", tier: "party", model: "a/c:medium", was: "a/b:low", why: "Q1 retried twice", state: "open" },
+  })
 
   const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env: liveEnv, stdout: "pipe", stderr: "pipe" })
   const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
@@ -531,6 +528,7 @@ const hero: Leader = save("leader", {
     app.kill()
     await app.exited
     fakeOAuth.stop(true)
+    await ts.close()
     rmSync(liveTmp, { recursive: true, force: true })
   }
 }

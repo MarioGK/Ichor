@@ -1,4 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { worker } from "./server-role.ts"
 import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -204,10 +205,10 @@ export async function watchServers(): Promise<never> {
 export { rentedCan }
 
 /** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
-export const forGods = (s: Server) => s.only === "gods"
+export { forGods } from "./server-role.ts"
 
 /** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */
-export const allowed = (p: Project, s: Server) => !forGods(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
+export const allowed = (p: Project, s: Server) => worker(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 
 /** Whether new work of this workspace may go there. A machine with a key that the workspace no longer uses only finishes what it has. */
 export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)

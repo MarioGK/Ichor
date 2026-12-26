@@ -40,13 +40,15 @@ const { say, needsYou } = await import("../../src/status.ts")
 const { spent, limited } = await import("../../src/models.ts")
 await openStore()
 
+const readyHomes = (await import("../../src/private-store.ts")).privateTable("gods_home_ready")
 const model = "claudeAgent/x"
 const models = { god: model, leader: model, judge: model, party: model, helper: model }
 function server(freeGb: number, on = true) {
-  save("server", { id: "local", ssh: null, on,
+  save("server", { id: "beta-gods", only: "gods", ssh: null, on,
     load: { at: now, online: true, cores: 16, load1: 1, totalGb: 40, freeGb, diskGb: 100 } })
 }
 function fixture(id: string, god = model) {
+  readyHomes.set(`beta-gods ${id}`, { at: now })
   save("project", { id, name: id, url: join(dir, "repo"), branch: "main",
     rule: "only", servers: ["local"], models: { ...models, god }, push: "ask" })
   stuckTick(save("quest", { id, project: id, n: all("quest").length + 1, state: "stuck",
@@ -283,7 +285,7 @@ for (const id of ["fresh", "reused"]) {
     await ticks(id)
     waiting(id, /server.*room/i, 1, now)
   } else {
-    save("project", { ...project(id), god: { server: "local", model, thread: id, link: "l", started: now - 10, ended: now } })
+    save("project", { ...project(id), god: { server: "beta-gods", model, thread: id, link: "l", started: now - 10, ended: now } })
     spent(model)
     await ticks(id)
     waiting(id, /model.*limit/i, 1, now)
@@ -319,7 +321,7 @@ for (const id of ["chat-fresh", "chat-reused"]) {
     })
     assert.equal(quest(other).help?.blocked?.why, "New delay")
   } else {
-    save("project", { ...project(id), god: { server: "local", model, thread: id, link: "l", started: now - 10, ended: now } })
+    save("project", { ...project(id), god: { server: "beta-gods", model, thread: id, link: "l", started: now - 10, ended: now } })
     spent(model)
     await ticks(id, 29)
     assert.equal(quest(id).help?.blocked?.ticks, 29)

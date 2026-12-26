@@ -1,9 +1,9 @@
 import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
-import { placeGod, soonHome, staysAt } from "../gods-home.ts"
+import { placeGod, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
 import { localInstructions } from "../home/local.ts"
-import { godModelLine, LIMIT, noServer, pick, spent } from "../models.ts"
+import { godModelLine, LIMIT, pick, spent } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
@@ -214,8 +214,6 @@ export async function starting(p: Kept, snapshot: Project) {
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
-  // The home of the Gods has only just gone, such as after a start of Ichor: a moment later it is there again.
-  if (soonHome(p, can, old?.server)) return projectWait(p, first, wakeReason.server, false, "server:soon-home", "The home for the Gods is starting back up.")
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
@@ -274,7 +272,7 @@ export async function starting(p: Kept, snapshot: Project) {
         godSendRetry.delete(retryKey)
         saveNotesWent(p, notes, turnWent)
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
-      })
+      }, { god: true })
       if (leftRun) { godSendRetry.delete(retryKey); addLeaving(p.id, leftRun); return }
       if (stopped) { godSendRetry.delete(retryKey); await t3.stop(stopped).catch(() => {}) }
       return
@@ -327,11 +325,8 @@ export async function starting(p: Kept, snapshot: Project) {
   }
   const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) {
-    if (s.full === "The servers are being measured.") return projectWait(p, first, wakeReason.measuring, false, "server:measuring", s.full)
     const owner = s.cause === "owner"
-    const key = owner ? (s.none ? "server:missing" : "server:owner") : "server:room"
-    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, key,
-      s.none ? noServer(chosen.model) : s.full)
+    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, owner ? "server:owner" : "server:room", s.full)
   }
   const [brought, folder, wakeDir] = await Promise.all([
     media.length ? bringWithSound(s, media, { model: chosen.model, noteText, forceWords }) : Promise.resolve(undefined),

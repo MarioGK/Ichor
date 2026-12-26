@@ -104,6 +104,11 @@ await scenario("multi-step turn: turn 2 failure (limit hit, no JSON, lost server
         need(!c.store.all("message").some(m => m.project === p.id && m.id.startsWith("save-refused-")),
           `${label}: Not saved notice must wait until the end or give-up, not fire on retry.`)
 
+        if (removedServer) {
+          await god.godStep(afterFail)
+          need(turnCount() === 2, "A worker took the retry while beta was missing.")
+          c.store.save("server", { id: removedServer, ssh: null, on: true, only: "gods", load: freshLoad() })
+        }
         // Step 4: start Turn 3 retry carrying Already done, Not saved, and folder contents.
         await god.godStep(c.store.get("project", p.id)!)
         // Step 5: read Turn 3 retry -> completes cleanly.
@@ -124,7 +129,7 @@ await scenario("multi-step turn: turn 2 failure (limit hit, no JSON, lost server
           `${label}: Turn 3 missing release skill contents:\n${t3.message}`)
         if (mode === "limit") need(t3.model === fallbackModel, `${label}: expected fallback model ${fallbackModel}, got ${t3.model}`)
         if (mode === "gone-thread") need(t3.thread !== turns[0]!.thread, `${label}: expected new thread after gone thread`)
-        if (mode === "lost-server") need(c.store.get("project", p.id)?.god?.server !== removedServer, `${label}: expected surviving server after lost server`)
+        if (mode === "lost-server") need(c.store.get("project", p.id)?.god?.server === removedServer, `${label}: expected retry on beta after recovery`)
 
         // Verify note state and cleared carried turn.
         const finalProj = c.store.get("project", p.id)!
@@ -171,8 +176,8 @@ await scenario("multi-step turn: turn 2 failure (limit hit, no JSON, lost server
       } finally {
         models.clearLimits()
         if (removedServer && !c.store.get("server", removedServer)) {
-          c.store.save("server", { id: removedServer, ssh: null, on: true })
-          c.store.show("server", { id: removedServer, ssh: null, on: true, load: freshLoad() })
+          c.store.save("server", { id: removedServer, ssh: null, on: true, only: "gods" })
+          c.store.show("server", { id: removedServer, ssh: null, on: true, only: "gods", load: freshLoad() })
         }
         c.store.save("project", { ...c.store.get("project", p.id)!, archived: Date.now(), reading: undefined, turns: undefined })
         c.store.save("project", { ...c.store.get("project", harbor.id)!, archived: Date.now(), reading: undefined, turns: undefined })

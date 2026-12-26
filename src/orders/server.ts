@@ -3,6 +3,7 @@ import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import * as agents from "../agents.ts"
 import { forgetMachine } from "../elastic.ts"
+import { forGods, GOD_HOME, worker } from "../server-role.ts"
 import { ownName } from "../own.ts"
 import { get, remove, save } from "../store.ts"
 import { parse, vMatch, vNum, no, match, id, flag, opt, SERVER, SSH } from "../asked.ts"
@@ -21,8 +22,11 @@ export const orders = {
     if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
     const ssh = x.ssh === undefined ? (old ? old.ssh : name) : parse(vServerSsh, x.ssh)
     const on = opt(x.on, flag) ?? old?.on ?? true
-    const only = opt(x.gods, flag) ?? old?.only === "gods"
-    if (only && old?.rented) no("A rented server costs money while it is awake, so it is not kept for the Gods.")
+    const only = name === GOD_HOME
+    if (x.gods !== undefined && flag(x.gods) !== only) no("Only beta-gods runs God threads.")
+    if (only && old?.rented) no("A rented server cannot host Gods.")
+    if (only && (!ssh || !forGods({ id: name, ssh, on, only: "gods" }) || (old && ssh !== old.ssh))) no("The God server must stay on beta.")
+    if (!only && !worker({ id: name, ssh, on })) no("Beta is reserved for Gods.")
     const { only: _, ...rest } = old ?? { id: name }
     save("server", { ...rest, ssh, on, ...(only && { only: "gods" as const }) })
   },

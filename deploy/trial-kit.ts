@@ -121,7 +121,9 @@ need(store.home.startsWith(root), `Store home escaped the temporary folder: ${st
 need(store.state.kind === "memory", `Expected in-memory store, got ${store.state.kind}`)
 
 // Two local servers with ssh null and fresh load renewed every few seconds.
-export const SERVERS = ["alpha", "beta"] as const
+export const SERVERS = ["alpha", "delta"] as const
+const fleet = [...SERVERS, "beta-gods"]
+const readyHomes = (await import("../src/private-store.ts")).privateTable("gods_home_ready")
 export let fullServers = false
 export let offlineServers = false
 export let customLoad: (() => Load) | undefined
@@ -135,17 +137,17 @@ export const freshLoad = (id?: string): Load => id && customLoadOf ? customLoadO
       ? { at: Date.now(), online: true, cores: 8, load1: 99, freeGb: 1, totalGb: 32, diskGb: 100 }
       : { at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 }
 export const syncServerLoads = () => {
-  for (const id of SERVERS) {
+  for (const id of fleet) {
     const s = store.get("server", id)
     if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
 }
-for (const id of SERVERS) {
-  store.save("server", { id, ssh: null, on: true })
-  store.show("server", { id, ssh: null, on: true, load: freshLoad() })
+for (const id of fleet) {
+  const s = store.save("server", { id, ssh: null, on: true, ...(id === "beta-gods" && { only: "gods" as const }) })
+  store.show("server", { ...s, load: freshLoad() })
 }
 export const renew = setInterval(() => {
-  for (const id of SERVERS) {
+  for (const id of fleet) {
     const s = store.get("server", id)
     if (s) store.show("server", { ...s, load: freshLoad(s.id) })
   }
@@ -579,7 +581,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
   if (existsSync(limitsDataFile)) rmSync(limitsDataFile, { force: true })
   fullServers = false
   offlineServers = false
-  for (const id of SERVERS) {
+  for (const id of fleet) {
     const s = store.get("server", id)
     if (s && s.ssh !== null) store.save("server", { ...s, ssh: null })
   }
@@ -589,6 +591,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
   const ctx: ScenarioContext = {
     project(overrides = {}, seedFiles) {
       const id = overrides.id ?? store.newId()
+      readyHomes.set(`beta-gods ${id}`, { at: Date.now() })
       const url = overrides.url ?? makeBareRepo(seedFiles)
       return store.save("project", {
         id, name: overrides.name ?? `proj-${repoSeq}`, url, branch: "main",
@@ -633,7 +636,7 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
     if (existsSync(limitsDataFile)) rmSync(limitsDataFile, { force: true })
     customLoad = undefined
     customLoadOf = undefined
-    for (const id of SERVERS) {
+    for (const id of fleet) {
       const s = store.get("server", id)
       if (s) {
         if (s.ssh !== null) store.save("server", { ...s, ssh: null })

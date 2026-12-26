@@ -6,7 +6,6 @@ import { items, type Tab } from "../tab.ts"
 
 const S = items({
   use: { name: "Your servers", what: "Switch one off, and it gets no new work.", help: "What runs there is finished first. Use it before you restart a server.", words: "pause machine on off delta gamma" },
-  gods: { name: "Only for Gods", what: "All Gods work here, and nothing else does.", help: "Then they answer quickly, however many quests run. While no such server answers or has memory left, a God works on another one and comes back by itself.", words: "god kept reserved chat fast", who: "owner" },
   add: { name: "Add a server", what: "Another machine makes more quests possible at once.", help: "It needs T3 Code, and Ichor has to reach it by SSH. The SSH name is what you write after ssh, such as me@delta.", words: "new machine ssh", who: "owner" },
   remove: { name: "Take a server out", what: "Ichor forgets it. The machine itself stays as it is.", help: "Work that runs there is not counted any more. You can add it again at any time.", words: "delete remove machine", who: "owner" },
 })
@@ -20,8 +19,8 @@ function View() {
       {!own.length && <p className="dim">No server of your own yet. Work waits until you add one.</p>}
       <p><a className="button" href="#servers">See what they do now</a></p>
     </Section>
-    {own.length > 0 && <Section title="Only for Gods" note="All Gods work there, and nothing else" who="owner">
-      {own.map(s => <Switch key={s.id} s={{ ...S.gods, id: `gods.${s.id}`, name: s.id, what: s.only === "gods" ? "All Gods work here, and nothing else does." : "All kinds of work go here." }} value={s.only === "gods"} usual={false} save={gods => change("server", { id: s.id, gods })} />)}
+    {own.length > 0 && <Section title="Only for Gods" who="owner">
+      <p>God threads run only on beta-gods. If beta is unavailable, messages wait. Quests and checks run on other servers.</p>
     </Section>}
     <Section title="Add or take out" who="owner">
       <Own s={S.add}>

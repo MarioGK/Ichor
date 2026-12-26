@@ -33,8 +33,9 @@ try {
   const { QuestPageView } = await import(join(tree, "src/web/game/quest.tsx")) as typeof import("../../src/web/game/quest.tsx")
   const { all, get, save } = store
 
-  save("server", { id: "s", ssh: null, on: true })
-  const beat = () => store.show("server", { id: "s", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
+  const readyHomes = (await import(join(tree, "src/private-store.ts"))).privateTable("gods_home_ready")
+  save("server", { id: "beta-gods", only: "gods", ssh: null, on: true })
+  const beat = () => store.show("server", { id: "beta-gods", only: "gods", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
   save("user", { id: "owner", name: "Alex", email: "a@example.test", role: "owner", at: 1 })
   save("user", { id: "sam", name: "Sam", email: "s@example.test", role: "guest", at: 1 })
   const models = { god: "claudeAgent/m", leader: "claudeAgent/m", party: "claudeAgent/m", judge: "claudeAgent/m", helper: "claudeAgent/m" }
@@ -46,6 +47,7 @@ try {
   type Say = (message: string, tags: string[]) => object
   /** Sends messages and lets the model answer, one answer for each turn. Gives back what was sent to it. */
   async function talk(p: Project, texts: { text: string; by?: string }[], ...answers: Say[]) {
+    readyHomes.set(`beta-gods ${p.id}`, { at: Date.now() })
     beat()
     const sent: string[] = []
     const notes = texts.map(t => god.wish(p, { by: "owner", ...t }))
@@ -153,6 +155,7 @@ try {
         : x.message.includes("Not done yet") ? { reply: "It is there.", notes: [{ id: b.id.slice(-6), became: "same", quest: made!.n }] }
         : { reply: "New.", notes: [{ id: b.id.slice(-6), became: "quest" }], quests: [{ title: "One inbox for the questions", goal: 'Sam\'s words: "please one inbox for the questions".', notes: [b.id.slice(-6)] }] })}\n\`\`\``
     }
+    readyHomes.set(`beta-gods ${p.id}`, { at: Date.now() })
     beat()
     for (let i = 0; i < 400 && [a, b].some(m => get("message", m.id)!.note !== "done"); i++) { await god.godStep(get("project", p.id)!); await Bun.sleep(15) }
     const list = all("quest").filter(q => q.project === p.id)

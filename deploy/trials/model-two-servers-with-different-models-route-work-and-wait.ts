@@ -1,7 +1,7 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { catalogMod, god, serversMod, SERVERS, freshLoad, defaultModels, readFakeThread, scenario, passCheck, world } from "../trial-kit.ts"
+import { catalogMod, god, serversMod, SERVERS, freshLoad, defaultModels, scenario, passCheck, world } from "../trial-kit.ts"
 
 await scenario("model: two servers with different models route work and wait without renting when none has it", async c => {
   for (const id of SERVERS) {
@@ -24,7 +24,7 @@ await scenario("model: two servers with different models route work and wait wit
         { providerInstanceId: "cursor", driverKind: "cursor", canRunChildTask: false, constraints: ["Provider instance is disabled."], models: [{ id: "auto", label: "Cursor Auto" }] },
       ],
     },
-    beta: {
+    delta: {
       providers: [
         { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
           { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
@@ -37,11 +37,11 @@ await scenario("model: two servers with different models route work and wait wit
     },
   }
   await catalogMod.refreshModels()
-  need(!catalogMod.canRun("alpha", "codex/gpt-6.3-astra:high") && catalogMod.canRun("beta", "codex/gpt-6.3-astra:high"), "Only beta can run codex.")
-  need(catalogMod.canRun("alpha", "antigravity/gemini-4-neon:high") && !catalogMod.canRun("beta", "antigravity/gemini-4-neon:high"), "Only alpha can run antigravity.")
-  need(catalogMod.canRun("alpha", "claudeAgent/claude-opus-5-5:high") && !catalogMod.canRun("beta", "claudeAgent/claude-opus-5-5:high"), "Only alpha lists claude-opus-5-5.")
+  need(!catalogMod.canRun("alpha", "codex/gpt-6.3-astra:high") && catalogMod.canRun("delta", "codex/gpt-6.3-astra:high"), "Only delta can run codex.")
+  need(catalogMod.canRun("alpha", "antigravity/gemini-4-neon:high") && !catalogMod.canRun("delta", "antigravity/gemini-4-neon:high"), "Only alpha can run antigravity.")
+  need(catalogMod.canRun("alpha", "claudeAgent/claude-opus-5-5:high") && !catalogMod.canRun("delta", "claudeAgent/claude-opus-5-5:high"), "Only alpha lists claude-opus-5-5.")
 
-  // Part A: party (codex) must run on beta, judge (antigravity) must run on alpha.
+  // Part A: party (codex) must run on delta, judge (antigravity) must run on alpha.
   const p = c.project({
     push: "alone",
     models: {
@@ -75,22 +75,19 @@ await scenario("model: two servers with different models route work and wait wit
   const q = c.post(p, { title: "Route by model", goal: "route.txt exists" })
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   const tasks = c.tasks(q.id)
-  need(tasks[0]?.run?.server === "beta" && tasks[0]?.run?.model === "codex/gpt-6.3-astra:high",
-    `Builder must run codex on beta, got ${JSON.stringify(tasks[0]?.run)}`)
+  need(tasks[0]?.run?.server === "delta" && tasks[0]?.run?.model === "codex/gpt-6.3-astra:high",
+    `Builder must run codex on delta, got ${JSON.stringify(tasks[0]?.run)}`)
   need(done.judge?.server === "alpha" && done.judge?.model === "antigravity/gemini-4-neon:high",
     `Judge must run antigravity on alpha, got ${JSON.stringify(done.judge)}`)
 
-  // Part B: God moves from alpha to beta when new model is only on beta, and settles old thread.
-  const g1 = god.wish(p, { text: "God on alpha first" })
-  await c.waitUntil("God turn 1 on alpha", () => c.store.get("message", g1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
+  // Part B: God stays on beta-gods when its model changes.
+  const g1 = god.wish(p, { text: "First message" })
+  await c.waitUntil("God turn 1 on beta", () => c.store.get("message", g1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
   const oldGod = c.store.get("project", p.id)!.god!
-  need(oldGod.server === "alpha", `Expected God on alpha, got ${oldGod.server}`)
+  need(oldGod.server === "beta-gods", `Expected God on beta-gods, got ${oldGod.server}`)
   const pMoved = c.store.save("project", { ...c.store.get("project", p.id)!, models: { ...p.models, god: "codex/gpt-6.3-astra:high" } })
-  const g2 = god.wish(pMoved, { text: "God moves to beta" })
-  await c.waitUntil("God turn 2 on beta", () => c.store.get("message", g2.id)?.note === "done" && c.store.get("project", p.id)?.god?.server === "beta")
-  // It is put away beside the turn, which does not wait for it.
-  await c.waitUntil("the old God thread left on alpha is settled", () => readFakeThread(oldGod.thread)?.settled === true)
-
+  const g2 = god.wish(pMoved, { text: "Second message" })
+  await c.waitUntil("God turn 2 on beta", () => c.store.get("message", g2.id)?.note === "done" && c.store.get("project", p.id)?.god?.server === "beta-gods")
   // Part C: workspace allows servers, none can run the model -> plain owner wait, NO renting!
   const pOnlyAlpha = c.project({ rule: "only", servers: ["alpha"], models: { ...defaultModels, leader: "codex/gpt-6.3-astra:high" } })
   serversMod.forgetWaiting(pOnlyAlpha.id)
