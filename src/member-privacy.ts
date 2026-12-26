@@ -8,7 +8,7 @@ import type { Cite, Message, Quest } from "./types.ts"
 
 const neutral = "Something was added"
 const isOwners = (m: Message) =>
-  !!m.ownerOnly || m.suggest?.kind === "rule" || m.suggest?.kind === "skill" || !!m.todo || !!m.todos || !!m.todoOnly
+  m.question !== undefined || !!m.ownerOnly || m.suggest?.kind === "rule" || m.suggest?.kind === "skill" || !!m.todo || !!m.todos || !!m.todoOnly
 
 /** A missing reply target cannot vouch for the quote saved with the reply. */
 export function ownerOnlyMessage(m: Message): boolean {

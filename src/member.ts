@@ -1,6 +1,5 @@
 /** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
-import { secretQuestion, settingsParts } from "./ask-risk.ts"
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
@@ -10,7 +9,7 @@ import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
-import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Question, Run, Server, Task, Went } from "./types.ts"
+import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task, Went } from "./types.ts"
 
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
@@ -111,11 +110,14 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
 }
 
 function questOf(q: Quest): Quest {
+  const { events, ...text } = memberText(q)
   return {
     ...deep(pick(q, "id", "n", "project", "campaign", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
       "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
-    ...deep(memberText(q)),
+    ...deep(text),
+    // Asking and answering events repeat private question text.
+    ...(events && { events: deep(events.filter(e => e.what !== "asks" && e.what !== "answered")) }),
     ...pick(q, "commit"),
     // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
     ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
@@ -199,30 +201,6 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
-/** Visible questions on a quest for a member: strips internal/secret fields. */
-function visibleQuestionsOf(s: Seen, q: Quest): Question[] | undefined {
-  if (!q.questions?.length) return undefined
-  const visible = q.questions
-    .map(x => ({
-      id: x.id,
-      n: x.n,
-      who: x.who,
-      ...(x.task !== undefined && { task: x.task }),
-      at: x.at,
-      parts: (secretQuestion(x) ? settingsParts(x.parts) : x.parts).map(p => ({
-        text: unname(s, clean(p.text)),
-        choices: p.choices.map(c => unname(s, clean(c))),
-        ...(p.multi && { multi: true }),
-      })),
-      kind: x.kind,
-      ...(secretQuestion(x) && { secret: true }),
-      state: x.state,
-      ...(x.answer !== undefined && { answer: unname(s, clean(x.answer)) }),
-      ...(x.by !== undefined && { by: x.by }),
-      ...(x.ended !== undefined && { ended: x.ended }),
-    })) as Question[]
-  return visible.length ? visible : undefined
-}
 const citeOf = (c: Cite): Cite => ({
   ...deep(pick(c, "message", "sourceAt", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
@@ -258,7 +236,7 @@ function messageOf(s: Seen, m: Message): Message {
   const answers = quickAnswers(m.answers).filter(a => m.answers?.includes(a) && clean(a) === a && unname(s, a) === a)
   return {
     ...(answers.length && { answers }),
-    ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "question", "asks", "to", "about", "habit", "wishes")),
+    ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
     ...(m.re && { re: deep({
       ...pick(m.re, "message", "quest", "project", "from", "by", "text", "files"),
       ...(m.re.quest && { text: replyTitle(m.re.quest, m.re.text) }),
@@ -299,8 +277,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
             return rawBy ? { ...rest, by: rawBy } : rest
           })
         : undefined
-      const visible = visibleQuestionsOf(s, q)
-      return { ...base, ...(better && { better }), ...(by && { by }), ...(visible && { questions: visible }), may: moves(q, s.me.id) } as Quest
+      return { ...base, ...(better && { better }), ...(by && { by }), may: moves(q, s.me.id) } as Quest
     }
     case "task": {
       const t = doc as Task

@@ -20,7 +20,8 @@ import {
   type RefObject,
 } from "react"
 import { sends } from "../device.ts"
-import { badge, eta, line, say, shownQuestions, steps, usual, whoLabel, type ActionWhat, type QuestEta, type Status, type Usual, canBeFirst } from "../../status.ts"
+import { badge, eta, line, say, steps, usual, whoLabel, type ActionWhat, type QuestEta, type Status, type Usual, canBeFirst } from "../../status.ts"
+import { settlesAsk } from "../../needs.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { visibleMarkdown } from "../../cite.ts"
 import { provenCount, provenRows } from "../../proven.ts"
@@ -476,25 +477,20 @@ export function collectGoldItems(opts: {
       })
     } else if (n.quest) {
       const q = questById.get(n.quest)
-      const openQs = q ? shownQuestions(q, now) : []
-      const isQuestionOnly = !!q && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck" && openQs.length > 0
-      const actionHint =
-        q?.wants || n.kind === "model" ? "Choose a model"
+      const question = n.question ? q?.questions?.find(x => x.id === n.question) : undefined
+      const actionHint = question ? `${whoLabel(question.who, question.task)} asks you something`
+        : q?.wants || n.kind === "model" ? "Choose a model"
         : q?.state === "asking" || n.kind === "plan" ? "Review plan and press Go"
         : q?.state === "push?" || n.kind === "ready" ? "Ready to ship"
         : q?.state === "stuck" || n.kind === "stuck" ? "Stuck, needs a decision"
-        : openQs.length > 0
-          ? (openQs.length > 1
-            ? `${openQs.length} questions waiting for your answer`
-            : `${whoLabel(openQs[0]!.who, openQs[0]!.task)} asks you something`)
         : n.kind === "question" ? (n.body || "Waiting for your answer")
         : n.kind === "owner" ? "Waiting on you"
         : "Stuck, needs a decision"
-      const askMsg = isQuestionOnly ? askMsgByQuestion.get(openQs[0]!.id) : undefined
+      const askMsg = n.question ? askMsgByQuestion.get(n.question) : undefined
       questItems.push({
-        at: q?.at ?? n.at,
+        at: question?.at ?? q?.at ?? n.at,
         item: {
-          id: `q-${n.quest}`,
+          id: n.question ? n.key : `q-${n.quest}`,
           kind: "quest",
           label: q ? `#${q.n} ${q.title}` : n.title,
           detail: actionHint,
@@ -1595,8 +1591,10 @@ export const Message = memo(function Message({
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
   const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
   const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
-  const waitsForOwner = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
-    && !messages?.some(o => o.at > m.at && o.from === "you" && users.find(u => u.id === o.by)?.role === "owner")
+  const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
+  const byId = ownerAsk && messages ? new Map(messages.map(msg => [msg.id, msg])) : undefined
+  const waitsForOwner = ownerAsk && !(byId && messages?.some(o => o.from === "you"
+    && users.find(u => u.id === o.by)?.role === "owner" && settlesAsk(o, m, byId)))
 
   const fold = useMemo(() => {
     if (m.suggest || !m.text) return { shouldFold: false, preview: "", extraLines: 0, extraWords: 0 }

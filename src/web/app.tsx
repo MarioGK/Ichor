@@ -160,7 +160,8 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     />,
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
-  inbox: () => <main><InboxPage /></main>,
+  inbox: ({ route }) => <main><InboxPage focus={route.id} /></main>,
+  "inbox-entry": ({ route }) => <main><InboxPage focus={route.id} /></main>,
   quota: () => <main><QuotaPage /></main>,
   skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
@@ -179,7 +180,8 @@ function App() {
   const { project } = chosen(live, route)
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
-  const asks = useOpenNeeds(live).length
+  const needs = useOpenNeeds(live)
+  const asks = needs.length
   // An address that names a God that is not there says so, instead of showing another one.
   const missing = live.seen && route.at === "w" && !!route.id && !project && !guest
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
@@ -227,7 +229,7 @@ function App() {
   const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
 
   usePageGlide({ page: live.seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
-  useNotify({ live, route, page, view, project, asks })
+  useNotify({ live, route, page, view, project, asks: needs.length })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
     const to = live.seen ? oldLink(where(), live.project) : undefined
@@ -277,7 +279,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [live.seen])
   useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
@@ -292,7 +294,7 @@ function App() {
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project}
-      onOpenInbox={isOwner(live.me) ? () => go("inbox") : undefined} inboxCount={asks} inboxActive={page === "inbox"} />
+      {...(isOwner(live.me) && { onOpenInbox: () => go("inbox"), inboxCount: needs.length, inboxActive: page === "inbox" })} />
     <Notices live={live} />
     <Pictures />
     {live.speech && <WaitingVoice route={route} project={project} view={view} />}

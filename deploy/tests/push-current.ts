@@ -15,6 +15,7 @@ delete process.env.TS_KEY_FILE
 delete process.env.ICHOR_PUSH_WAIT_MS
 
 try {
+  const { spoken } = await import("../../src/address.ts")
   const auth = await import("../../src/auth.ts")
   const store = await import("../../src/store.ts")
   const push = await import("../../src/push.ts")
@@ -152,7 +153,7 @@ try {
   function ask(id: string, to?: string, text = "Round or square?", answers = ["Round", "Square"]) {
     return store.save("message", { id, project: project.id, from: "god", asks: true, to, text, answers, at: now })
   }
-  async function tap(who: Device, payload: AlertPayload, action: string) {
+  async function tap(who: Device, payload: AlertPayload, action: string, fallback = payload.url) {
     const response = await push.route(new Request(origin + "/push/answer", {
       method: "POST",
       headers: { cookie: who.cookie, origin, "content-type": "application/json" },
@@ -160,7 +161,7 @@ try {
     }), "answer", true, false)
     assert.equal(response.status, 200)
     const result = await response.json() as { ok: boolean; url?: string }
-    if (!result.ok) assert.equal(result.url, payload.url)
+    if (!result.ok) assert.equal(result.url, fallback)
     return result.ok
   }
   const replies = () => store.all("message").filter(m => m.from === "you").map(m => [m.project, m.by, m.text])
@@ -289,7 +290,7 @@ try {
     const notification = await alert(owner, now + 120_000)
     assert.deepEqual(notification.keys, ["ask:" + id])
     assert.equal(notification.actions, undefined)
-    assert.ok(notification.url.endsWith("/chat/" + id))
+    assert.equal(notification.url, spoken("/#inbox/" + id, [], []))
     assert.equal(await tap(owner, notification, "0"), false)
     assert.equal(await tap(owner, notification, "1"), false)
     assert.deepEqual(replies(), [])
@@ -303,7 +304,8 @@ try {
   const database = await alert(owner, now + 120_000)
   assert.deepEqual(database.actions?.map(a => a.title), [keep, use])
   const action = database.actions![1]!.action
-  assert.equal(await tap(member, database, action), false)
+  const chat = spoken(`/#w/${project.id}/chat/database`, [project], [])
+  assert.equal(await tap(member, database, action, chat), false)
   assert.equal(await tap(owner, database, "1"), false)
   store.save("message", { ...saved, answers: [keep, "Use the test database"] })
   assert.equal(await tap(owner, database, action), false)
@@ -312,7 +314,7 @@ try {
   assert.deepEqual(replies(), [])
   store.save("message", saved)
   assert.equal(await tap(owner, database, action), true)
-  assert.equal(await tap(owner, database, action), false)
+  assert.equal(await tap(owner, database, action, chat), false)
   assert.deepEqual(replies(), [[project.id, "owner", use]])
   await close(owner, database.tag)
 

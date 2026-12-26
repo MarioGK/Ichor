@@ -3,7 +3,7 @@
  * Built on kit.tsx primitives; knows nothing of where it stands so it renders identically
  * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
  */
-import { memo, useEffect, useId, useRef, useState, type FormEvent } from "react"
+import { memo, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
 import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
@@ -191,8 +191,14 @@ function safeInternalHref(href?: string): string | undefined {
 }
 
 export type QuestionCardProps = {
-  question: Question
-  quest: Pick<Quest, "id" | "n" | "title" | "project">
+  question: Pick<Question, "id" | "state" | "kind" | "parts" | "about" | "secret" |
+    "answer" | "ended" | "by" | "why" | "task"> & { who?: Question["who"] }
+  asker?: string
+  since?: string
+  body?: ReactNode
+  project?: string
+  queued?: boolean
+  quest?: Pick<Quest, "id" | "n" | "title" | "project">
   /** Workspace name when shown in a room or inbox. */
   projectName?: string
   /** Internal Ichor link to the quest page (omitted for guests). */
@@ -207,8 +213,8 @@ export type QuestionCardProps = {
   error?: string
   /** Tighter spacing inside a quest card or conversation bubble. */
   compact?: boolean
-  /** Sends an answer for this question. Returns true if sent, false if refused locally (e.g. offline). */
-  onAnswer: (questionId: string, text: string) => boolean
+  /** Sends an answer for this question. Returns true if sent, false if offline or a reason for refusal. */
+  onAnswer: (questionId: string, text: string) => boolean | string
   /** Optional custom handler for Try again on unread/approval prompts; defaults to onAnswer(id, "Try again"). */
   onTryAgain?: () => boolean
 }
@@ -216,6 +222,11 @@ export type QuestionCardProps = {
 export const QuestionCard = memo(function QuestionCard({
   question,
   quest,
+  asker,
+  since,
+  body,
+  project = quest?.project,
+  queued,
   projectName,
   questHref,
   owner = true,
@@ -229,7 +240,7 @@ export const QuestionCard = memo(function QuestionCard({
   const inputId = useId()
   const isSecret = secretQuestion(question)
   const [busyTag, setBusyTag] = useState<string | null>(null)
-  const [localError, setLocalError] = useState("")
+  const [localError, setLocalError] = useState(error ?? "")
   const [draft, setDraft] = useState(() => (!isSecret && question.state === "open" ? getQuestionDraft(question.id) : ""))
   const [picks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(question.id) : {}))
   const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(question.id) : {}))
@@ -262,7 +273,7 @@ export const QuestionCard = memo(function QuestionCard({
         }
       }
     }
-  }, [question.id, question.state, question.answer, question.ended, connected, error])
+  }, [question.id, question.state, question.answer, question.ended, connected, error, queued])
 
   // Clear local drafts once the question is no longer open, or sync when switching question id.
   useEffect(() => {
@@ -283,29 +294,29 @@ export const QuestionCard = memo(function QuestionCard({
   const isAnswered = question.state === "answered"
   const isClosed = question.state === "closed"
   const isFallbackKind = !isSecret && (question.kind === "unread" || question.kind === "approval")
+  const who = question.who ? whoLabel(question.who, question.task) : "The God"
   const parts: readonly QuestionPart[] = question.parts.length > 0
     ? question.parts
     : [{
         text: question.kind === "approval"
-          ? `${whoLabel(question.who, question.task)} waits for a permission that Ichor cannot give. You can try again.`
+          ? `${who} waits for a permission that Ichor cannot give. You can try again.`
           : question.kind === "unread"
-            ? `${whoLabel(question.who, question.task)} waits for an answer that Ichor cannot read. You can try again.`
-            : `${whoLabel(question.who, question.task)} asks for your answer.`,
+            ? `${who} waits for an answer that Ichor cannot read. You can try again.`
+            : `${who} asks for your answer.`,
         choices: isFallbackKind ? [TRY_AGAIN] : [],
       }]
   const multiPart = !isFallbackKind && !isSecret && parts.length > 1
   const singlePart = parts[0]!
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
-  const who = whoLabel(question.who, question.task)
-  const headingWho = isFallbackKind
+  const headingWho = asker ?? (isFallbackKind
     ? who
     : isOpen
       ? `${who} asks`
-      : `${who} asked`
+      : `${who} asked`)
 
   const safeHref = owner ? safeInternalHref(questHref) : undefined
-  const settingsHref = owner ? safeInternalHref(`#w/${quest.project}/setup`) : undefined
-  const busy = busyTag !== null
+  const settingsHref = owner && project ? safeInternalHref(`#w/${project}/setup`) : undefined
+  const busy = queued || busyTag !== null
   const disabled = !owner || !connected || archived || busy || !isOpen
 
   const sendReply = (text: string, tag: string) => {
@@ -332,6 +343,7 @@ export const QuestionCard = memo(function QuestionCard({
     }
     setLocalError("")
     const ok = onAnswer(question.id, clean)
+    if (typeof ok === "string") return setLocalError(ok)
     if (ok) {
       feel("send")
       pendingTagRef.current = tag
@@ -345,6 +357,7 @@ export const QuestionCard = memo(function QuestionCard({
     if (disabled) return
     setLocalError("")
     const ok = onTryAgain ? onTryAgain() : onAnswer(question.id, TRY_AGAIN)
+    if (typeof ok === "string") return setLocalError(ok)
     if (ok) {
       feel("send")
       setBusyTag("__again__")
@@ -421,33 +434,34 @@ export const QuestionCard = memo(function QuestionCard({
       data-secret={isSecret || undefined}
       data-compact={compact || undefined}
       data-guest={!owner || undefined}
-      aria-label={`${headingWho} on Quest ${quest.n}: ${quest.title}`}
+      aria-label={quest ? `${headingWho} on Quest ${quest.n}: ${quest.title}` : headingWho}
     >
       <header className="gask-head">
-        <span className="gask-who">
+        <span className="gask-who" role={since ? "heading" : undefined} aria-level={since ? 2 : undefined} tabIndex={since ? -1 : undefined}>
           <Glyph name={isOpen && owner ? "you" : isAnswered ? "check" : "info"} size={14} />
           <span>{headingWho}</span>
         </span>
         <div className="gask-head-right">
+          {since && <span className="gask-since">{since}</span>}
           {isAnswered && <Tag tone="calm" size="sm" shape="check">Answered</Tag>}
           {isClosed && <Tag tone="calm" size="sm" shape="none">Closed</Tag>}
           {safeHref ? (
             <a className="gask-quest" href={safeHref}>
-              {projectName && <span className="gask-space">{projectName}</span>}
-              <span>Quest #{quest.n}: {quest.title}</span>
+              {quest && projectName && <span className="gask-space">{projectName}</span>}
+              <span>{quest ? `Quest #${quest.n}: ${quest.title}` : "Open chat"}</span>
             </a>
-          ) : (
+          ) : quest ? (
             <span className="gask-quest-text">
               {projectName ? `${projectName} · ` : ""}{quest.title}
             </span>
-          )}
+          ) : null}
         </div>
       </header>
 
       <div className="gask-body">
         {isFallbackKind ? (
           <>
-            <p className="gask-text">{singlePart.text}</p>
+            {body ?? <p className="gask-text">{singlePart.text}</p>}
             {isOpen && owner && (
               <div className="gask-actions">
                 <Button
@@ -463,7 +477,7 @@ export const QuestionCard = memo(function QuestionCard({
           </>
         ) : isSecret ? (
           <>
-            {parts.map((part, i) => (
+            {body ?? parts.map((part, i) => (
               <p key={i} className="gask-text">
                 {parts.length > 1 && <span className="gask-part-num">{i + 1}. </span>}
                 {part.text}
@@ -571,7 +585,7 @@ export const QuestionCard = memo(function QuestionCard({
           </>
         ) : (
           <>
-            <p className="gask-text">{singlePart.text}</p>
+            {body ?? <p className="gask-text">{singlePart.text}</p>}
             {singlePart.choices.length > 0 && isOpen && owner && (
               <>
                 {singlePart.multi && <p className="gask-hint">Pick one or more</p>}

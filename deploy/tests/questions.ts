@@ -160,7 +160,7 @@ const noopTell = () => true
     users: [],
   })
   eq(needsOpen.length, 1, "openNeeds must emit 1 need for quest + ask-... message")
-  eq(needsOpen[0]!.url, `/#w/${madeUp.project.id}/quest/${qOpen.id}`, "openNeeds url must point to quest page")
+  eq(needsOpen[0]!.url, `/#inbox/${encodeURIComponent(askMsg.question!)}`, "openNeeds must open this question")
 
   // Answer with a button (no new user chat message written after askMsg): waiting counts must drop to 0!
   const qAnswered: Quest = {
@@ -897,6 +897,10 @@ try {
   wsGuest = openWs(guestCookie)
   const guestHello = await wsGuest.until("Member hello", m => m.hello && m)
   eq(guestHello.me.role, "member", "Member role mismatch")
+
+  need(guestHello.docs.quest.some((q: Quest) => q.id === qWs.id), "Member must receive the shared quest")
+  need(!guestHello.docs.quest.some((q: Quest) => "questions" in q), "Member received agent questions")
+  need(!guestHello.docs.message.some((m: MessageDoc) => m.question), "Member received an agent question message")
 
   // 3a. Guest sends WS `answer` -> refused; question stays open.
   wsGuest.send("answer", { quest: qWs.id, question: "q-ws-q1", text: "Guest answer" })
