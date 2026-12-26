@@ -261,10 +261,10 @@ async function clearDraft(page: Page) {
   await setDraft(page, "")
 }
 
-async function openQuestPicture(page: Page, url: string, quest: Quest, selector: string) {
+async function openQuestPicture(page: Page, quest: Quest, selector: string) {
   const path = selector === plateShot ? `quest/${quest.id}/proof` : "chat"
   const hash = `#w/${quest.project}/${path}`
-  if (await page.eval<string>("location.hash") !== hash) await page.goto(`${url}/${hash}`)
+  if (selector === plateShot) await page.eval(`location.hash = ${JSON.stringify(hash)}`)
   const shot = quest.shots![0]!
   await page.waitFor(`document.querySelector(${JSON.stringify(selector + " img")})?.getAttribute("src") === "/media/${shot.id}"`,
     { label: `${hash} shows ${shot.id} in ${selector}` })
@@ -273,8 +273,7 @@ async function openQuestPicture(page: Page, url: string, quest: Quest, selector:
     { label: `${hash} picture ready` })
 }
 
-async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, selector: string, message: Message, original: Uint8Array) {
-  const chat = `#w/${quest.project}/chat`
+async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, selector: string, message: Message, original: Uint8Array, chat: string) {
   const words = `Keep these notes for ${quest.title}.`
   const expected = `About quest ${quest.n}, "${quest.title}": \n${words}`
   const shot = quest.shots![0]!
@@ -282,15 +281,15 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
   const messages = () => readDbDocs<Message>(server.home, "message").filter(m => m.from === "you")
   const before = new Set(media().map(m => m.id))
   const sent = messages().length
-  if (await page.eval<string>("location.hash") !== chat) await page.goto(`${server.url}/${chat}`)
+  if (await page.eval<string>("location.pathname") !== chat) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
   await page.waitFor(`!!document.querySelector('[data-msg="${message.id}"]') &&
     !!document.querySelector(".say textarea") && !document.querySelector(".tray li")`, { label: `${chat} empty tray` })
   await setDraft(page, words)
-  await openQuestPicture(page, server.url, quest, selector)
+  await openQuestPicture(page, quest, selector)
   await clickCenter(page, markButton, { touch: true })
   await drawOnOpenMark(page, { touch: true })
   await clickCenter(page, ".mark-dialog[open] .mark-top .mark-btn-go", { touch: true })
-  await page.waitFor(`location.hash === ${JSON.stringify(chat)} && !document.querySelector(".pic-dialog[open]") &&
+  await page.waitFor(`location.pathname === ${JSON.stringify(chat)} && !document.querySelector(".pic-dialog[open]") &&
     document.querySelectorAll(".tray li").length === 1 && !!document.querySelector('.tray li[data-state="ready"][data-media-id]')`,
     { timeout: 12_000, label: `${selector} uploaded one copy to ${chat}` })
   const id = await page.eval<string>(`document.querySelector(".tray li").dataset.mediaId`)
@@ -310,7 +309,7 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
 
   // Discard a second drawing with a populated draft and tray.
   const uploaded = media().length
-  await openQuestPicture(page, server.url, quest, selector)
+  await openQuestPicture(page, quest, selector)
   await clickCenter(page, markButton, { touch: true })
   await drawOnOpenMark(page, { touch: true })
   await clickCenter(page, '.mark-dialog[open] .mark-top button[aria-label="Close"]', { touch: true })
@@ -319,7 +318,7 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
   await page.waitFor(`!document.querySelector(".mark-dialog[open]")`, { label: "Drawing discarded" })
   await clickCenter(page, closePicture, { touch: true })
   await page.waitFor(`!document.querySelector(".pic-dialog[open]")`, { label: "Picture closed" })
-  if (selector === plateShot) await page.goto(`${server.url}/${chat}`)
+  if (selector === plateShot) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
   await page.waitFor(`!!document.querySelector(".say textarea")`, { label: "Back to draft" })
   await checkDraft()
   need(media().length === uploaded, `${selector} discard uploaded a copy`)
@@ -1019,7 +1018,7 @@ async function main() {
     // Put existing words in God's box first to verify they are left alone.
     await setDraft(page, "Please also tighten the header spacing.")
 
-    await page.goto(`${server.url}/#w/proj-1/quest/q-12`)
+    await page.eval(`location.hash = "#w/proj-1/quest/q-12"`)
     await page.waitFor(`!!document.querySelector(".jf-shot-btn")`, { timeout: 10_000, label: "Quest 12 proof shot visible" })
     need((await page.eval<number>(`document.querySelectorAll(".shot-dialog, .jf-lightbox").length`)) === 0, "Old .shot-dialog still present")
 
@@ -1044,7 +1043,7 @@ async function main() {
     }
 
     await clickCenter(page, '.mark-dialog[open] .mark-top .mark-btn-go', { touch: true })
-    await page.waitFor(`location.hash === "#w/proj-1/chat" && !!document.querySelector(".say textarea")`, { timeout: 10_000, label: "Proof mark opened God workspace" })
+    await page.waitFor(`location.pathname === "/harbor/chat" && !!document.querySelector(".say textarea")`, { timeout: 10_000, label: "Proof mark opened God workspace" })
     await page.waitFor(`document.querySelectorAll(".tray li").length === 1 && !document.querySelector(".tray li .chip-bar")`, { timeout: 12_000, label: "Marked proof copy uploaded in God tray" })
 
     const proofDraft = await page.eval<string>(`document.querySelector(".say textarea")?.value ?? ""`)
@@ -1056,10 +1055,11 @@ async function main() {
     need(!ownerMsgs.some(m => m.text.includes("About quest 12")), "Proof mark sent itself instead of staying in draft")
 
     await clearDraft(page)
-    await checkQuestMark(page, server, quest12, messageShot, msgGod, seedScreenBytes)
-    await checkQuestMark(page, server, quest13, plateShot, msgRoom, seedScreenBytes)
+    await checkQuestMark(page, server, quest12, messageShot, msgGod, seedScreenBytes, "/harbor/chat")
+    await checkQuestMark(page, server, quest13, plateShot, msgRoom, seedScreenBytes, "/pier-crew/chat")
+    await page.eval(`location.hash = "#w/${archived.id}/chat"`)
     for (const selector of [messageShot, plateShot]) {
-      await openQuestPicture(page, server.url, oldQuest, selector)
+      await openQuestPicture(page, oldQuest, selector)
       need(!await page.eval<boolean>(`!!document.querySelector(${JSON.stringify(markButton)})`), `Archived ${selector} exposed Mark`)
       await clickCenter(page, closePicture, { touch: true })
       await page.waitFor(`!document.querySelector(".pic-dialog[open]")`, { label: "Archived picture closed" })
