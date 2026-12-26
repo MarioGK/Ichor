@@ -266,6 +266,10 @@ try {
     const totalAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER).length
     need(totalAbilities <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT <= 1_100,
       `Abilities ${totalAbilities} / limit ${prompts.ABILITIES_LIMIT} must fit within 1100`)
+    const withoutTodo = prompts.abilitiesText(prompts.ABILITIES_ORDER.filter(key => key !== "todo")).length
+    const budget = prompts.ABILITIES_LIMIT - prompts.TODO_ABILITY_LIMIT
+    need(withoutTodo <= budget && budget <= 880,
+      `Abilities excluding the separately budgeted todo line must fit within ${budget}, got ${withoutTodo}`)
 
     const p = store.save("project", {
       id: "p-god-small",
