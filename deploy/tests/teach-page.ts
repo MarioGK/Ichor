@@ -1,0 +1,193 @@
+/**
+ * The page "Teach" in real browsers, against a throwaway Ichor: its cards are changed once only with touch and once only with the keyboard,
+ * and each change is looked for in what Ichor has stored; a lost connection, a God that differs, a member, and 360, 390 and 1440 px.
+ * With --shots OUT it writes pictures of these widths. The list of models is made up in the page, because none can be read here.
+ */
+import { mkdirSync } from "node:fs"
+import { findChromium, withPage, type Page } from "../page-kit.ts"
+import { enter, start, stored } from "../settings-kit.ts"
+import { AUDIT, size } from "../settings-shots.ts"
+
+let passed = 0
+function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
+if (!findChromium()) { console.log("Teach page: no browser here, skipped."); process.exit(0) }
+const q = JSON.stringify, out = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : undefined
+const MODEL = "codex/teach-me", GODS = ["harbor", "long", "cinder"]
+const LIST = { at: Date.now(), servers: [], models: [{ key: MODEL, name: "Teach Me", maker: "OpenAI", levels: [], star: false, servers: [{ id: "delta", can: true }] }] }
+
+type Ichor = Awaited<ReturnType<typeof start>>
+const rulesOf = (ichor: Ichor, god?: string): any[] | undefined => stored(ichor.home, god ? "project" : "settings", god ?? "main").teach
+async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}`) }
+/** A page with the made-up list of models. */
+async function ready(page: Page, width: number) {
+  await size(page, width)
+  await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `{ const real = window.fetch.bind(window); window.fetch = (u, o) => String(u) === "/models" ? Promise.resolve(new Response(${q(q(LIST))}, { headers: { "content-type": "application/json" } })) : real(u, o) }` })
+}
+const cards = (page: Page) => page.eval<string[]>(`[...document.querySelectorAll(".tc-card")].map(c => c.dataset.rule)`)
+const shown = (page: Page) => page.waitFor(`!!document.querySelector(".tc-card")`, { label: "the cards", timeout: 30_000 })
+const card = (id: string) => `[data-rule="${id}"]`
+const nameOf = (page: Page, id: string) => page.eval<string>(`document.querySelector(${q(`${card(id)} .tc-title b`)}).innerText`)
+/** A button by its words or its name, inside a part of the page. */
+const button = (words: string, inside = "body") => `[...document.querySelectorAll(${q(`${inside} button`)})].find(b => b.ariaLabel === ${q(words)} || b.innerText.trim() === ${q(words)})`
+
+/** How one reaches and uses the page: only with touch, or only with the keyboard. */
+type Way = { press(page: Page, element: string): Promise<void>; write(page: Page, element: string, words: string): Promise<void> }
+const touch: Way = {
+  async press(page, element) {
+    await page.waitFor(`!!(${element})`, { label: element })
+    const at = await page.eval<[number, number]>(`(() => { const e = ${element}; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
+    await page.tap(at)
+  },
+  async write(page, element, words) {
+    await touch.press(page, element)
+    await page.waitFor(`document.activeElement === (${element})`, { label: `the cursor in ${element}` })
+    await page.eval(`document.activeElement.select()`)
+    await page.keys(words)
+  },
+}
+/** Goes there with Tab, as somebody without a mouse does. */
+async function tabTo(page: Page, element: string) {
+  await page.waitFor(`!!(${element})`, { label: element })
+  for (let i = 0; i < 300; i++) {
+    if (await page.eval(`document.activeElement === (${element})`)) return
+    await page.press("Tab")
+  }
+  throw new Error(`Tab does not reach ${element}`)
+}
+const keyboard: Way = {
+  async press(page, element) { await tabTo(page, element); await page.press("Enter") },
+  async write(page, element, words) { await tabTo(page, element); await page.eval(`document.activeElement.select()`); await page.keys(words) },
+}
+
+async function change(way: Way, width: number, mode: string) {
+  const ichor = await start()
+  try {
+    await withPage({}, async page => {
+      await ready(page, width)
+      await enter(page, ichor.url, "owner", "settings/teach")
+      await shown(page)
+      const five = await cards(page)
+      need(five.length === 5, `${mode}: ${five.length} cards at the start`)
+      const titles = await page.eval<string>(`[...document.querySelectorAll(".tc-title b")].map(b => b.innerText).join(" | ")`)
+      need([/Neon/i, /Astra/i, /Opus/i, /Sonnet/i, /DeepSeek/i].every(x => x.test(titles)), `${mode}: the starting cards are ${titles}`)
+      const first = five[0]!, name = await nameOf(page, first), purpose = `document.querySelector(${q(`${card(first)} textarea[data-field="for"]`)})`
+      await way.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+
+      await way.write(page, purpose, `Only benchmarks by ${mode}`)
+      await until(`${mode}: the purpose`, () => rulesOf(ichor)?.find(r => r.id === first)?.for === `Only benchmarks by ${mode}`)
+
+      const had = rulesOf(ichor)!.find(r => r.id === first).examples.length
+      await way.press(page, button("Add an example", card(first)))
+      await page.waitFor(`document.activeElement?.dataset.field === "example"`, { label: `${mode}: the cursor in the new example` })
+      await page.keys(`Time the start by ${mode}`)
+      await until(`${mode}: the example`, () => rulesOf(ichor)?.find(r => r.id === first)?.examples.includes(`Time the start by ${mode}`))
+      // Enter adds the next one, and an empty one goes away.
+      await page.press("Enter")
+      await page.waitFor(`document.activeElement?.dataset.field === "example" && document.activeElement.value === ""`, { label: `${mode}: Enter adds a row` })
+      await page.eval(`document.activeElement.blur()`)
+      await page.waitFor(`document.querySelectorAll(${q(`${card(first)} textarea[data-field="example"]`)}).length === ${had + 1}`, { label: `${mode}: the empty row goes` })
+      await way.press(page, button(`Remove example ${had + 1} of ${name}`, card(first)))
+      await until(`${mode}: the example removed`, () => rulesOf(ichor)?.find(r => r.id === first)?.examples.length === had)
+
+      await way.press(page, button(`Move ${name} down`, card(first)))
+      await until(`${mode}: moved down`, () => rulesOf(ichor)?.[1]?.id === first)
+      await way.press(page, button(`Move ${name} up`, card(first)))
+      await until(`${mode}: moved up`, () => rulesOf(ichor)?.[0]?.id === first)
+
+      // Undo goes back to what Ichor had, so it has to have answered first.
+      await page.waitFor(`document.querySelector(".tc-status").dataset.state !== "saving"`, { label: `${mode}: saved` })
+      await way.press(page, button(`Remove ${name}`, card(first)))
+      await until(`${mode}: removed`, () => rulesOf(ichor)?.length === 4)
+      await way.press(page, button("Undo", ".tc-status"))
+      await until(`${mode}: the removing undone`, () => rulesOf(ichor)?.length === 5 && rulesOf(ichor)![0].id === first)
+
+      await way.press(page, `document.querySelector(".tc-add .mp-trigger")`)
+      await way.press(page, button("Another one", ".mp-panel"))
+      await page.waitFor(`document.activeElement?.classList.contains("mp-manual-input")`, { label: `${mode}: a field for a model` })
+      await page.keys(MODEL)
+      await way.press(page, button("Use", ".mp-manual"))
+      await until(`${mode}: a model added`, () => rulesOf(ichor)?.[5]?.model === MODEL)
+      const added = rulesOf(ichor)![5].id
+      await page.waitFor(`document.activeElement === document.querySelector(${q(`${card(added)} textarea[data-field="for"]`)})`, { label: `${mode}: the cursor in its purpose` })
+      await page.keys(`Small work by ${mode}`)
+      await until(`${mode}: its purpose`, () => rulesOf(ichor)?.[5]?.for === `Small work by ${mode}`)
+
+      await way.press(page, button("Allow it", card(added)))
+      await until(`${mode}: allowed in every God`, () => GODS.every(g => stored(ichor.home, "project", g).allowed?.party?.some((m: string) => m.split(":")[0] === MODEL)))
+      await page.waitFor(`!(${button("Allow it", card(added))})`, { label: `${mode}: nothing left to allow` })
+    })
+  } finally { await ichor.close() }
+}
+
+/** A lost connection, a God that differs, a member, and what fits. */
+async function rest() {
+  const ichor = await start()
+  try {
+    await withPage({}, async page => {
+      await ready(page, 390)
+      await enter(page, ichor.url, "owner", "settings/teach")
+      await shown(page)
+      const first = (await cards(page))[0]!, purpose = `document.querySelector(${q(`${card(first)} textarea[data-field="for"]`)})`
+      await touch.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+
+      await page.setNetwork("offline"); await page.eval(`dispatchEvent(new Event("offline"))`)
+      await touch.write(page, purpose, "Written at sea")
+      await page.waitFor(`["saving", "waiting"].includes(document.querySelector(".tc-status").dataset.state)`, { label: "it waits" })
+      need(!rulesOf(ichor)?.some(r => r.for === "Written at sea"), "It is stored without a connection.")
+      await page.eval(`location.hash = "settings/look"`); await page.waitFor(`!!document.querySelector('.st-main[data-tab="look"]')`, { label: "another tab" })
+      await page.setNetwork("online"); await page.eval(`dispatchEvent(new Event("online"))`)
+      await until("what was written without a connection", () => rulesOf(ichor)?.[0]?.for === "Written at sea", 30_000)
+
+      await page.eval(`location.hash = "w/cinder/setup/teach"`); await shown(page)
+      await page.waitFor(`document.querySelector(".tc").innerText.includes("These hold for all Gods")`, { label: "the rules of all" })
+      need(await page.eval(`!document.querySelector(".tc textarea, .tc-add") && !!document.querySelector('.tc a[href="#settings/teach"]')`), "The rules of all can be written here.")
+      await touch.press(page, button("Let this God differ", ".tc"))
+      await until("its own rules", () => rulesOf(ichor, "cinder")?.length === 5)
+      await page.waitFor(`!!document.querySelector(".tc-add")`, { label: "its own cards" })
+      await touch.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+      await touch.write(page, purpose, "Cinder differs")
+      await until("the God's purpose", () => rulesOf(ichor, "cinder")?.[0]?.for === "Cinder differs")
+      need(rulesOf(ichor)![0].for === "Written at sea", "A God changed the rules of all.")
+      await touch.press(page, button("Use the rules of all Gods again", ".tc"))
+      await until("the rules of all again", () => !rulesOf(ichor, "cinder"))
+      await touch.press(page, button("Undo", ".tc-whose"))
+      await until("its own rules back", () => rulesOf(ichor, "cinder")?.[0]?.for === "Cinder differs")
+
+      // Very long words, and a picture of one open card at each width.
+      await page.eval(`location.hash = "settings/teach"`); await shown(page)
+      const long = "Benchmarks, timing and every comparison of two ways with a very long explanation ".repeat(3).trim(), word = "Supercalifragilistic".repeat(5)
+      // The page was left and opened again, so that no card is open.
+      await touch.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+      await touch.write(page, purpose, long)
+      await until("a long purpose", () => rulesOf(ichor)?.[0]?.for === long)
+      await touch.press(page, button("Add an example", card(first)))
+      await page.waitFor(`document.activeElement?.dataset.field === "example"`, { label: "the cursor in the example" })
+      await page.keys(word)
+      await until("a long example", () => rulesOf(ichor)?.[0]?.examples.includes(word))
+      for (const width of [360, 390, 1440]) {
+        await size(page, width)
+        await page.reload(); await shown(page)
+        await page.eval(`document.querySelector(${q(`${card(first)} .tc-head`)}).click()`)
+        await page.waitFor(`!!(${purpose})`, { label: "an open card" })
+        await Bun.sleep(200)
+        const bad = await page.eval<string[]>(AUDIT)
+        need(!bad.length, `At ${width} px: ${bad.slice(0, 6).join("; ")}`)
+        if (out) { mkdirSync(out, { recursive: true }); await page.shot(`${out}/teach-${width}.png`) }
+      }
+    })
+    await withPage({}, async page => {
+      await size(page, 390)
+      await enter(page, ichor.url, "mem", "settings/teach")
+      await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
+      need(await page.eval(`!document.querySelector(".tc")`), "A member finds the page of all Gods.")
+      await page.eval(`location.hash = "w/harbor/setup/teach"`); await Bun.sleep(500)
+      need(await page.eval(`!document.querySelector(".tc")`), "A member finds the page of a God.")
+    })
+  } finally { await ichor.close() }
+}
+
+const failed: string[] = []
+await Promise.all(Object.entries({ touch: () => change(touch, 390, "touch"), keyboard: () => change(keyboard, 1440, "keyboard"), rest }).map(([name, f]) => f().catch(e => { failed.push(`${name}: ${e instanceof Error ? e.message : e}`) })))
+if (failed.length) { console.error(failed.join("\n")); process.exit(1) }
+console.log(`Teach in the browser: ${passed} checks.`)
+process.exit(0)
