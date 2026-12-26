@@ -596,6 +596,8 @@ export type Undo = {
   back?: string
   /** The live page was seen running without it. */
   seen?: boolean
+  /** Seen, and it has a problem. Only together with seen. */
+  bad?: boolean
   /** Why the last try did not work, in one plain sentence. */
   why?: string
   /** What the owner wants repaired. */

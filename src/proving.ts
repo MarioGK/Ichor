@@ -279,6 +279,13 @@ const RUN_SCRIPT = `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
+# On a rented machine a command ends with its connection, and each release of Ichor cuts that. So the work goes on by itself, and this only waits for it.
+if [ -n "\${ICHOR_RENTED:-}" ] && [ -z "\${ICHOR_ALONE:-}" ] && [ -f "$0" ] && command -v setsid >/dev/null 2>&1; then
+  find "$root" -maxdepth 1 -name 'say-*' -mmin +120 -delete 2>/dev/null || true
+  say=$(mktemp "$root/say-XXXXXX"); cp "$0" "$say.sh"
+  code=0; ICHOR_ALONE=1 setsid bash "$say.sh" </dev/null >"$say" 2>"$say.err" & wait $! || code=$?
+  cat "$say"; cat "$say.err" >&2; rm -f -- "$say" "$say.err" "$say.sh"; exit "$code"
+fi
 d="$root/\${ID:?}.git"
 # The number of this process is in the name: what a killed run left behind goes with the next one.
 for f in "$root"/wt-*-* "$root"/tmp-*-* "$root"/home-*-*; do
@@ -312,6 +319,9 @@ if [ -z "\${AGAIN:-}" ]; then
     printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
   fi
   if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
+else
+  # Who asks for the same after a restart waits for this second try, and does not begin it again.
+  flock -n 8 || true
 fi
 waited=0
 while [ "$JOB" != light ]; do
