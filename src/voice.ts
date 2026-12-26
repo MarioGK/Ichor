@@ -11,6 +11,7 @@ import { all, get, listen, save } from "./store.ts"
 import type { LateVoice, Media, Message } from "./types.ts"
 import { rememberPiece } from "./voice-results.ts"
 import { joinParts } from "./seam.ts"
+import { containsWords } from "./transcript.ts"
 import { fold, type Part, type Word } from "./words.ts"
 
 /** True when `Media.voice` holds a pending/deferred late-voice job object rather than a boolean marker. */
@@ -130,7 +131,7 @@ function together(before: string, more: string): string {
   const a = before.trim(), b = more.trim()
   if (!b) return before
   if (!a) return b.slice(0, 20_000)
-  return fold(a).includes(fold(b)) ? before : `${a}\n\n${b}`.slice(0, 20_000)
+  return containsWords(a, b) ? before : `${a}\n\n${b}`.slice(0, 20_000)
 }
 
 /**

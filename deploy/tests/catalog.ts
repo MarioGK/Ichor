@@ -905,7 +905,6 @@ try {
       PATH: process.env.PATH!,
       HOME: root,
       ICHOR_HOME: appHome,
-      ICHOR_NAME: "catalog-host", // beta is a worker in this fixture.
       ICHOR_NAME: "hub",
       ICHOR_PORT: `${port}`,
       ICHOR_HOST: "127.0.0.1",
@@ -1058,7 +1057,6 @@ try {
         PATH: process.env.PATH!,
         HOME: root,
         ICHOR_HOME: appHome,
-        ICHOR_NAME: "catalog-host", // beta is a worker in this fixture.
         ICHOR_NAME: "hub",
         ICHOR_PORT: `${port}`,
         ICHOR_HOST: "127.0.0.1",

@@ -244,6 +244,19 @@ try {
   const handoffCaption = await bringFilesWithSound(server, [voiceDoc.id], { model: HEARD_MODEL, noteText: "Handle this voice note.", run: spyRun })
   need(handoffCaption.text.includes("Launch the lighthouse relay at dawn.") && handoffCaption.went[0]?.why === PROXY_REASON, `Caption hid transcript during handoff: ${JSON.stringify(handoffCaption)}`)
 
+  const shortClip = await keep(voiceBytes, { name: "short.wav", by: "owner", project: "p1", type: "audio/wav" })
+  save("media", { ...shortClip, words: "go" })
+  for (const noteText of ["ongoing", "cargo", "goal", "go2", "𐐀go"]) {
+    const short = await bringFilesWithSound(server, [shortClip.id], { model: HEARD_MODEL, noteText, run: spyRun })
+    need(short.text.includes('"go"') && short.went[0]?.way === "words", `Caption hid speech: ${noteText}: ${short.text}`)
+  }
+  const repeated = await bringFilesWithSound(server, [shortClip.id], { model: HEARD_MODEL, noteText: "Ongoing: GO!", run: spyRun })
+  need(repeated.text.includes("words already in the message"), "Missed a complete word after a partial match")
+
+  const { withText } = await import("../../src/voice.ts")
+  save("media", { ...shortClip, voice: { by: "owner", since: Date.now(), text: "go" } })
+  need(withText("ongoing", [shortClip.id], { id: "owner", owner: true }) === "ongoing\n\ngo", "Caption hid deferred speech")
+
   // =========================================================================
   // 2. Cached unknown, uncached & negative models: zero probes, delayed words, missing transcript, on-demand proxy
   // =========================================================================

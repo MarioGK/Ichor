@@ -21,7 +21,7 @@ import type { Server, Went } from "./types.ts"
 import { peekZipFileCount, unpackSafe, type SafeUnpackOptions, type SafeUnpackResult } from "./unpack.ts"
 import { kindOfFile, view } from "./view.ts"
 import { isLateVoice, waitForWords } from "./voice.ts"
-import { fold } from "./words.ts"
+import { containsWords } from "./transcript.ts"
 
 const MAX_FILES = 10
 const MAX_CONCURRENT_FILES = 3
@@ -826,7 +826,6 @@ export async function bringFilesWithSound(
   const attachments: SoundAttachment[] = []
   const went: Went[] = []
   const waitMs = opts.waitMs ?? 60_000
-  const noteFold = opts.noteText ? fold(opts.noteText) : ""
   const directSound = opts.directSound
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
@@ -900,7 +899,7 @@ export async function bringFilesWithSound(
         const latest = get("media", slot.sound.id)
         const words = latest?.words?.trim() || (isLateVoice(latest?.voice) ? latest.voice.text?.trim() : undefined)
         const cleanWords = words ? cleanTranscript(words) : ""
-        const alreadyInNote = !!cleanWords && !!noteFold && noteFold.includes(fold(cleanWords))
+        const alreadyInNote = !!cleanWords && !!opts.noteText && containsWords(opts.noteText, cleanWords)
         let transcriptPath: string | undefined
         let inlineWords = cleanWords
         if (cleanWords && !alreadyInNote && cleanWords.length > inlineLeft) {
