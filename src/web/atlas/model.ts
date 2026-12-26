@@ -1,5 +1,5 @@
 /**
- * Pure Blood Atlas data model: turns live Ichor documents into layoutAtlas() input,
+ * Pure Blood Atlas data model: turns live Ichor documents into map places and links,
  * per-place sheet details, questGlance ETA/state sublines (Angel words, never Judge),
  * citadel counts, screen-reader reading list, and a cheap change key.
  * Zero DOM, React, or browser globals.
@@ -10,7 +10,37 @@ import { counts } from "../counts.ts"
 import { etaModel, questGlance } from "../game/glance.ts"
 import type { QuestGlance } from "../game/types.ts"
 import type { OutboxItem } from "../outbox.ts"
-import type { AtlasState, CampaignIn, LinkIn, PlaceIn } from "./layout.ts"
+export type AtlasState =
+  | "live"
+  | "building"
+  | "judging"
+  | "stuck"
+  | "needs-plan"
+  | "needs-live"
+  | "needs-model"
+  | "waiting"
+  | "planned"
+  | "unknown"
+
+export type CampaignIn = {
+  id: string
+  name: string
+}
+
+export type PlaceIn = {
+  id: string
+  title: string
+  sub: string
+  state: AtlasState
+  needs: boolean
+  campaign?: string
+  hero?: string
+}
+
+export type LinkIn = {
+  from: string
+  to: string
+}
 
 export type AtlasModelInput = {
   project: Project
@@ -80,7 +110,7 @@ export type AtlasCitadelInfo = {
 }
 
 export type AtlasModel = {
-  /** Input for layoutAtlas() (just add width and height). */
+  /** Campaigns, places and dependency links for the atlas. */
   campaigns: CampaignIn[]
   places: PlaceIn[]
   links: LinkIn[]
