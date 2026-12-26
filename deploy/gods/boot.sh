@@ -4,7 +4,7 @@ set -u
 umask 077
 . /etc/profile.d/ichor-gods.sh
 chmod 700 /root
-mkdir -p /data/ssh /data/home/.ichor /data/home/.claude /data/home/.config/opencode /run/sshd
+mkdir -p /data/ssh /data/home/.ichor /data/home/.claude /data/home/.codex /data/home/.config/opencode /run/sshd
 chmod 755 /data /run/sshd
 [ -s /data/ssh/host_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C ichor-gods -f /data/ssh/host_ed25519
 install -m 644 /root/keys/ichor.pub /etc/ssh/ichor.pub
@@ -13,7 +13,7 @@ install -m 644 /root/keys/ichor.pub /etc/ssh/ichor.pub
 printf %s "${ICHOR_NEAR:-}" > /data/home/.ichor/wants-git
 [ -s /data/home/.claude.json ] || echo '{"hasCompletedOnboarding":true}' > /data/home/.claude.json
 [ "$(stat -c %U /data/home/.t3 2>/dev/null)" = god ] || chown -R god:god /data/home
-chown god:god /data/home /data/home/.ichor /data/home/.ichor/wants-git /data/home/.claude /data/home/.claude.json /data/home/.config /data/home/.config/opencode
+chown god:god /data/home /data/home/.ichor /data/home/.ichor/wants-git /data/home/.claude /data/home/.codex /data/home/.claude.json /data/home/.config /data/home/.config/opencode
 as_god() { setpriv --reuid=god --regid=god --init-groups env HOME=/data/home USER=god LOGNAME=god SHELL=/bin/bash "$@"; }
 keep() {
     local name=$1 began; shift
@@ -35,6 +35,13 @@ offer() {
         install -o god -g god -m 600 /tmp/opencode.json /data/home/.config/opencode/opencode.json
 }
 offer &
+# Codex asks the same way for its models.
+printf 'model_provider = "ichor"\n[model_providers.ichor]\nname = "Ichor"\nbase_url = "http://127.0.0.1:8317/v1"\nenv_key = "ICHOR_MODEL_KEY"\nwire_api = "responses"\n' > /data/home/.codex/config.toml
+chown god:god /data/home/.codex/config.toml
+# T3 Code has OpenCode switched off until somebody switches it on. Everything else in its settings stays.
+set=/data/home/.t3/userdata/settings.json
+as_god mkdir -p "${set%/*}"
+{ jq -e . "$set" 2>/dev/null || echo '{}'; } | jq '.providerInstances.opencode = ((.providerInstances.opencode // {}) + {driver:"opencode",enabled:true})' > /tmp/settings.json && [ -s /tmp/settings.json ] && install -o god -g god -m 600 /tmp/settings.json "$set"
 cd /data/home
 keep "T3 Code" as_god t3 serve --host 127.0.0.1 --port 3773 --no-browser &
 wait

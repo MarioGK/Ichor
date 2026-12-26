@@ -16,7 +16,7 @@ import {
   type RawOption,
   type ServerCatalog,
 } from "./model-list.ts"
-import { answers } from "./rent-models.ts"
+import { answers, rentedCan } from "./rent-models.ts"
 import { all, get, home, save } from "./store.ts"
 import { cli } from "./t3.ts"
 import type { Server } from "./types.ts"
@@ -598,9 +598,10 @@ export function optionFor(server: string | Pick<Server, "id">, modelStr: string)
  */
 export function canRun(server: string | Pick<Server, "id">, modelStr: string): boolean {
   const serverId = typeof server === "string" ? server : server.id
+  const at = get("server", serverId)
   // A rented machine has the model when it has seen it answer, whatever a list says.
-  const there = get("server", serverId)
-  if (there?.rented) return answers(there, modelStr) === true
+  if (at?.rented) return answers(at, modelStr) === true
+  if (at?.proxied) return rentedCan(modelStr)
   const { key, provider } = splitModel(modelStr)
   const snap = snapshots.get(serverId)
   if (!snap || !snap.providers.length) return true
