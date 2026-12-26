@@ -42,6 +42,15 @@ function blocked(s: Server, now: number) {
   if (l.freeGb < Math.min(4, l.totalGb * .2) || (l.diskGb ?? Infinity) < 8) return "Low memory or disk"
 }
 
+// Read the same status as catalog.canRun without registering a wish for a probe.
+function rentedIssue(s: Server, key: string) {
+  if (!s.rented) return
+  if (!rentedCan(key)) return "Unavailable on rented servers"
+  const answer = s.rented.answers?.[key]
+  if (answer === undefined) return "Not checked yet on this server"
+  if (!(answer > 0)) return "Model did not answer on this server"
+}
+
 function eligible(s: Server, g: Project) {
   return (!s.rented || s.rented.project === g.id) &&
     (g.rule === "any" || g.servers.includes(s.id) === (g.rule === "only"))
@@ -142,7 +151,7 @@ function Servers({ cat, p, gods, rules, choose }: Props) {
           const until = limitFor(m.key, [row], settings?.limits, now)?.until
           const reason = stop || (issue || cat.error || busy ? "Availability unknown" : undefined) ||
             (!row.can ? row.why || "Unavailable" : undefined) ||
-            (s.rented && !rentedCan(m.key) ? "Unavailable on rented servers" : undefined) ||
+            rentedIssue(s, m.key) ||
             (until ? "Limited until " + stamp(until) : undefined)
           const history = here.filter(w => splitModel(w.model).key === m.key)
           return <div key={m.key} data-offer={m.key}>

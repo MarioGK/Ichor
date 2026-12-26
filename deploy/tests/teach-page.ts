@@ -220,7 +220,8 @@ async function deepseek() {
   const key = "one/deepseek/" + "flash-long-name-".repeat(4) + "v4"
   const other = key.replace("one/", "two/")
   const limited = "one/deepseek-pro", old = "one/deepseek-retired"
-  const ids = ["delta", "gamma", "stale", "failed", "unknown", "partial", "empty", "off", "away", "reserved", "unread"]
+  const silent = "opencode/cliproxy/deepseek-silent", pending = "opencode/cliproxy/deepseek-pending", answered = "opencode/cliproxy/deepseek-answered"
+  const ids = ["delta", "gamma", "stale", "failed", "unknown", "partial", "empty", "off", "away", "reserved", "unread", "rented"]
   const load = { at, online: true, cores: 8, load1: 1, freeGb: 10, totalGb: 20, diskGb: 100 }
   const model = (key: string, servers: object[]) => ({
     key, name: "DeepSeek Flash", maker: "DeepSeek", levels: ["low", "high"], level: "low", star: false, servers,
@@ -236,6 +237,7 @@ async function deepseek() {
         id, can: true, listed: id !== "empty", until: id === "gamma" ? at + 45_000 : at - 100,
       }))),
       model(other, [{ id: "delta", can: true }, { id: "gamma", can: true }]),
+      ...[silent, pending, answered].map(k => model(k, [{ id: "rented", can: true }])),
       model(limited, [{ id: "delta", can: true }]),
       model("one/deepseek-locked", [{ id: "delta", can: false, why: "Not signed in" }]),
     ],
@@ -246,6 +248,7 @@ async function deepseek() {
   }
   const original = { server: made.server!, settings: made.settings! }
   made.server = ids.map(id => ({
+    rented: id === "rented" ? { instance: "example", state: "awake", made: at, project: "harbor", answers: { [silent]: 0, [answered]: at } } : undefined,
     id, on: id !== "off", only: id === "reserved" ? "gods" : undefined, ssh: null, load: { ...load, online: id !== "away" },
   }))
   made.settings = made.settings!.map(s => ({ ...s, limits: [{ model: limited + ":high", until: later }, { model: other, until: at - 100 }] }))
@@ -285,6 +288,14 @@ async function deepseek() {
           await page.eval('location.hash = "settings/teach"')
           await page.waitFor('!!document.querySelector(".tc") && !document.querySelector(".tc-whose")', { label: "global rules" })
           await open()
+          for (const [k, reason] of [[silent, "Model did not answer"], [pending, "Not checked yet"]] as const) {
+            const row = offer("rented", k)
+            need((await text(row)).includes(reason), k + " needs " + reason)
+            need(!await page.eval(`!!document.querySelector(${q(row + " button")})`), k + " cannot be chosen")
+          }
+          const ready = offer("rented", answered)
+          need(await page.eval(`!!document.querySelector(${q(ready + " button")})`), "answered rented model can be chosen")
+          need((await text(ready)).includes("No recorded completion"), "a rented server check is not completed work")
         }
         const delta = offer("delta", key)
         const proof = await text(delta)
