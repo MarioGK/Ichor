@@ -28,6 +28,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import "./diff.css"
 import { DIFF_WORKER_URL, isSupportedDiffLang } from "./diff-langs.ts"
+import { reducedMotion } from "./effects/prefs.ts"
 import { useTheme } from "./plate.ts"
 
 export type { FileDiffMetadata, SelectedLineRange }
@@ -645,8 +646,7 @@ function DiffFileInner({
     let cancelled = false
     let raf1 = 0
     let raf2 = 0
-    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    const behavior: ScrollBehavior = reduce ? "auto" : "smooth"
+    const behavior: ScrollBehavior = reducedMotion() ? "auto" : "smooth"
 
     const tryDirect = (b: ScrollBehavior) => {
       const el = findMarkedElement(wrapRef.current?.querySelector("diffs-container")?.shadowRoot, selectedLines)
