@@ -11,7 +11,7 @@ import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause,
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join" | "back"
 
 export type StatusAction = {
   what: ActionWhat
@@ -768,6 +768,16 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         needs: true,
         group: "you",
         act: { what: "again", label: "Try again" },
+      }
+    }
+    if (q.broke) {
+      return {
+        now: clip(`It is live, but the page is broken since: ${q.broke.saw[0] ?? ""}`, MAX_SENTENCE),
+        next: "Taken back, the version before runs again and this quest repairs it.",
+        you: "Press Take it back, or Try again to look at the page once more.",
+        needs: true,
+        group: "you",
+        act: { what: "back", label: "Take it back" },
       }
     }
     return {

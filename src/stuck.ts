@@ -362,7 +362,8 @@ function resumeAfterWait(q: Kept) {
 export function stuckTick(q: Quest) {
   if (!stuckHelp.on) return
   const cur = get("quest", q.id) as Kept | undefined
-  if (!cur || cur.state !== "stuck") return
+  // What is live and broken waits for the owner, not for the God.
+  if (!cur || cur.state !== "stuck" || cur.broke) return
   const p = get("project", cur.project)
   if (!p || p.archived) return
 
