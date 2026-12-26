@@ -475,7 +475,10 @@ async function microphones(page: Page, ichor: Ichor, speech: { text: string; cal
     await touch.press(page, `${box}.querySelector(".voice-btn")`)
     await page.waitFor(`${mic}?.dataset.state === "on"`, { label: "recording in " + field })
     await Bun.sleep(1700)
-    await touch.press(page, `${box}.querySelector(".voice-stop")`)
+    const stop = `${box}.querySelector(".voice-stop")`
+    // Stop disappears on pointerup. A follow-up touch click can hit the wish switch in its place.
+    if (field === wish) await page.eval(`${stop}.click()`)
+    else await touch.press(page, stop)
     await page.waitFor(`${mic}?.dataset.state === "done" && !${mic}.innerText.includes("Tidying up")`, { label: "finished recording in " + field })
     need(speech.calls > calls, "No audio reached local speech for " + field)
   }
@@ -500,11 +503,13 @@ async function microphones(page: Page, ichor: Ichor, speech: { text: string; cal
   await touch.press(page, wish)
   await say(wish, wishWords)
   await page.waitFor(`${matches(expected, wishWords)} && localStorage.getItem("text teach.try") === ${q(wishWords)}`, { label: "only the wish draft changed" })
-  await page.eval('document.querySelector(".teach-try .voice-auto input").click()')
-  await page.waitFor('document.querySelector(".teach-try .voice-auto input").checked', { label: "send right away enabled" })
+  const auto = element(".teach-try .voice-auto input")
+  await page.eval(`if (!${auto}.checked) ${auto}.click()`)
+  await page.waitFor(`${auto}.checked`, { label: "send right away enabled" })
   await say(wish, "Much longer words ".repeat(60))
   await page.waitFor(wishLimit, { label: "wish voice limit" })
   await Bun.sleep(150)
+  need(await page.eval(`${auto}.checked`), "Send right away switched off during wish dictation")
   need(await page.eval(`${matches(expected, wishWords)} && !triesSent.length && localStorage.getItem("text teach.try") === ${q(wishWords)}`), "Voice overflow replaced or sent the draft")
   for (const [field, name, limit] of [[purpose, "Purpose", 300], [example, "Example", 160]] as const) {
     await touch.press(page, field)
