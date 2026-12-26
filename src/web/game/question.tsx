@@ -83,7 +83,7 @@ function cleanPartDrafts(raw: object): { clean: Record<number, string>; dirty: b
   const clean: Record<number, string> = {}
   let dirty = false
   for (const [k, v] of Object.entries(raw)) {
-    const idx = Number(k)
+    const idx = /^\d+$/.test(k) ? Number(k) : -1
     if (!Number.isInteger(idx) || idx < 0 || typeof v !== "string" || !v || looksSecret(v)) {
       dirty = true
       continue
@@ -187,7 +187,7 @@ export function formatMultiAnswer(
 
 function safeInternalHref(href?: string): string | undefined {
   if (!href) return undefined
-  return href.startsWith("#") || href.startsWith("/") ? href : undefined
+  return href.startsWith("#") || /^\/(?![\/\\])/.test(href) && !/[\t\r\n]/.test(href) ? href : undefined
 }
 
 export type QuestionCardProps = {
@@ -233,7 +233,7 @@ export const QuestionCard = memo(function QuestionCard({
   const [draft, setDraft] = useState(() => (!isSecret && question.state === "open" ? getQuestionDraft(question.id) : ""))
   const [picks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(question.id) : {}))
   const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(question.id) : {}))
-  const pendingSubmitRef = useRef(false)
+  const pendingTagRef = useRef<string | null>(null)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const partTextsRef = useRef(partTexts)
@@ -241,18 +241,25 @@ export const QuestionCard = memo(function QuestionCard({
 
   // Unlock buttons whenever the quest changes (state/answer/ended), connection changes, or a server error arrives.
   useEffect(() => {
-    const wasPending = pendingSubmitRef.current
-    pendingSubmitRef.current = false
+    const pendingTag = pendingTagRef.current
+    pendingTagRef.current = null
     setBusyTag(null)
     if (error) {
       setLocalError(error)
-      if (
-        error.includes(SECRET_NOTICE)
-        && (wasPending || looksSecret(draftRef.current) || Object.values(partTextsRef.current).some(looksSecret))
-      ) {
-        clearDraftTexts(question.id)
-        setDraft("")
-        setPartTexts({})
+      if (error.includes(SECRET_NOTICE)) {
+        if (pendingTag === "__free__" || looksSecret(draftRef.current)) {
+          setQuestionDraft(question.id, "")
+          setDraft("")
+        }
+        if (pendingTag === "__picks__" || Object.values(partTextsRef.current).some(looksSecret)) {
+          setQuestionPartDrafts(question.id, {})
+          setPartTexts({})
+        }
+        if (pendingTag && pendingTag !== "__free__" && pendingTag !== "__picks__") {
+          clearDraftTexts(question.id)
+          setDraft("")
+          setPartTexts({})
+        }
       }
     }
   }, [question.id, question.state, question.answer, question.ended, connected, error])
@@ -305,9 +312,21 @@ export const QuestionCard = memo(function QuestionCard({
     const clean = text.trim()
     if (!clean || disabled) return
     if (looksSecret(clean)) {
-      clearDraftTexts(question.id)
-      if (tag === "__free__") setDraft("")
-      else if (tag === "__picks__") setPartTexts({})
+      if (tag === "__free__") {
+        setQuestionDraft(question.id, "")
+        setDraft("")
+      } else if (tag === "__picks__") {
+        const { clean: kept } = cleanPartDrafts(partTextsRef.current)
+        if (Object.keys(kept).length > 0 && !looksSecret(formatMultiAnswer(parts, picks, kept))) {
+          setQuestionPartDrafts(question.id, kept)
+          setPartTexts(kept)
+        } else {
+          setQuestionPartDrafts(question.id, {})
+          setPartTexts({})
+        }
+      } else {
+        clearDraftTexts(question.id)
+      }
       setLocalError(SECRET_NOTICE)
       return
     }
@@ -315,7 +334,7 @@ export const QuestionCard = memo(function QuestionCard({
     const ok = onAnswer(question.id, clean)
     if (ok) {
       feel("send")
-      pendingSubmitRef.current = true
+      pendingTagRef.current = tag
       setBusyTag(tag)
     } else {
       setLocalError("Offline. Nothing was sent yet.")
