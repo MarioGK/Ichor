@@ -14,6 +14,7 @@ process.env.ICHOR_HOME = join(root, "home")
 process.env.ICHOR_DEV = "1"
 mkdirSync(tree)
 cpSync(join(repo, "src"), join(tree, "src"), { recursive: true })
+cpSync(join(repo, "deploy/rent/Dockerfile"), join(tree, "deploy/rent/Dockerfile"))
 symlinkSync(join(repo, "node_modules"), join(tree, "node_modules"))
 renameSync(join(tree, "src/t3.ts"), join(tree, "src/t3-real.ts"))
 writeFileSync(join(tree, "src/t3.ts"), FAKE)
@@ -140,7 +141,10 @@ try {
   // Two people at the same moment: one quest, and both messages show it.
   {
     const p = project()
-    const a = god.wish(p, { text: "an inbox for all questions", by: "owner" }), b = god.wish(p, { text: "please one inbox for the questions", by: "sam" })
+    // The scripted model expects the owner first. Equal timestamps are ordered by message ID.
+    const at = Date.now()
+    const a = god.wish(p, { at, id: "same-100001", text: "an inbox for all questions", by: "owner" })
+    const b = god.wish(p, { at, id: "same-100002", text: "please one inbox for the questions", by: "sam" })
     let turns = 0
     ;(globalThis as { agent?: unknown }).agent = async (x: { message: string }) => {
       const first = x.message.includes(`[${a.id.slice(-6)}]`), made = all("quest").find(q => q.project === p.id)

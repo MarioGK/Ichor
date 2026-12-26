@@ -13,6 +13,16 @@ export type ModelServer = {
   until?: number
 }
 
+export type ModelSound = {
+  way: "sound" | "words"
+  why: string
+  maker?: boolean
+  t3?: boolean
+  real?: string
+  at?: number
+  ms?: number
+}
+
 export type Model = {
   /** "provider/id" */
   key: string
@@ -23,6 +33,7 @@ export type Model = {
   level?: string
   servers: ModelServer[]
   star: boolean
+  sound?: ModelSound
 }
 
 export type ServerCatalog = {

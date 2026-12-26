@@ -17,7 +17,7 @@ import { allowedFor, godModelLine, limitHit, noServer, pick, spent } from "./mod
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { quickAnswers } from "./quick-answer.ts"
-import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
+import { act, bringWithSound, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -27,7 +27,7 @@ import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActi
 import * as t3 from "./t3.ts"
 import { applyGodTodos, buildTodoState, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "./todos.ts"
 import { formatNowWithZone } from "./todowords.ts"
-import type { AbilityKey, Cite, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, TeachRule, Todo, TodoLine, TurnDone, When } from "./types.ts"
+import type { AbilityKey, Cite, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, TeachRule, Todo, TodoLine, TurnDone, Went, When } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 import { overAt } from "./clock.ts"
 import { ensureDefaults, runNow, SCHEDULE_IDS, setSchedule } from "./schedules.ts"
@@ -76,7 +76,25 @@ export function normalizeSavePath(raw: string): string {
 
 type Kept = Project
 /** `back` is the answer of another God, which is not answered to it again. */
-type Note = Message & { back?: boolean }
+type Note = Message & { back?: boolean; soundFailed?: boolean }
+
+function saveNotesWent(p: Project, notes: readonly Note[], went: readonly Went[]) {
+  if (!went.length) return
+  for (const m of notes) {
+    const cur = get("message", m.id) as Note | undefined
+    if (!cur) continue
+    const ids = new Set([...(cur.media ?? []), ...(cur.re ? replyOrigin(p, cur.re).mediaIds : [])])
+    const mine = went.filter(w => ids.has(w.media))
+    if (mine.length) save("message", { ...cur, went: mine } as Note)
+  }
+}
+
+function markSoundFailed(notes: readonly Note[]) {
+  for (const m of notes) {
+    const cur = get("message", m.id) as Note | undefined
+    if (cur && cur.note === "open" && !cur.soundFailed) save("message", { ...cur, soundFailed: true } as Note)
+  }
+}
 
 const project = (id: string) => get("project", id) as Kept | undefined
 /** The short name of a note, which the God says back. */
@@ -365,7 +383,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
 
 const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
-  save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
+  save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, soundFailed: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
 
 function aboutQuestOf(p: Project, m: Note): Quest | undefined {
   if (!m.about || m.wake) return undefined
@@ -1090,6 +1108,8 @@ async function starting(p: Kept) {
 
   const theirs = ofMembers(allNotes)
   const ids = notes.map(m => m.id), media = noteMedia(p, notes)
+  const noteText = notes.map(m => m.text.slice(0, 8_000)).filter(Boolean).join("\n")
+  const forceWords = notes.some(m => !!(get("message", m.id) as Note | undefined)?.soundFailed || !!m.soundFailed)
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
@@ -1111,14 +1131,15 @@ async function starting(p: Kept) {
     let leftRun: Run | undefined
     try {
       let nextTold: RunTold | undefined
+      let turnWent: Went[] = []
       let nextHeardNews: Record<string, string> | undefined
       let nextHeardMissed: string[] | undefined
       await tellRun(old, async () => {
         if (changed()) throw new FreshChanged()
         const cur = project(p.id)
         if (!cur || cur.archived) throw new Archived()
-        const [files, folder, wakeDir] = await Promise.all([
-          bring(server, media),
+        const [brought, folder, wakeDir] = await Promise.all([
+          media.length ? bringWithSound(server, media, { model: old.model, noteText, forceWords }) : Promise.resolve(undefined),
           folderFor(cur, theirs, !!wakeNote),
           wakeNote ? writeWakeFiles(server, cur, wakeNote) : Promise.resolve(undefined),
         ])
@@ -1129,15 +1150,34 @@ async function starting(p: Kept) {
         if (!after || after.archived) throw new Archived()
         const current = await t3.refresh(server, after, old.branch)
         if (changed()) throw new FreshChanged()
-        const built = buildTurn(after, notes, files, folder, old.told, carry, wakeDir)
+        const suffix = current ? "" : t3.OLD_COPY
+        const built = buildTurn(after, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
         nextTold = built.told
+        turnWent = brought?.went ?? []
         nextHeardNews = built.heardNews
         nextHeardMissed = built.heardMissed
-        return current ? built.message : built.message + t3.OLD_COPY
+        return {
+          text: built.message + suffix,
+          went: turnWent,
+          ...(brought?.attachments.length ? {
+            sound: {
+              attachments: brought.attachments,
+              buildFallback: async () => {
+                const fbFiles = await brought.buildFallbackText()
+                const fbBuilt = buildTurn(after, notes, fbFiles, folder, old.told, carry, wakeDir)
+                nextTold = fbBuilt.told
+                nextHeardNews = fbBuilt.heardNews
+                nextHeardMissed = fbBuilt.heardMissed
+                return fbBuilt.message + suffix
+              },
+            },
+          } : {}),
+        }
       }, r => {
         if (changed()) { leftRun = r; return }
         if (project(p.id)?.archived) { stopped = r; return }
-        setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+        saveNotesWent(p, notes, turnWent)
+        setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
       if (leftRun) { addLeaving(p.id, leftRun); return }
       if (stopped) await t3.stop(stopped).catch(() => {})
@@ -1155,8 +1195,8 @@ async function starting(p: Kept) {
   }
   const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.none ? noServer(chosen.model) : s.full, s.cause === "owner"))
-  const [files, folder, wakeDir] = await Promise.all([
-    bring(s, media),
+  const [brought, folder, wakeDir] = await Promise.all([
+    media.length ? bringWithSound(s, media, { model: chosen.model, noteText, forceWords }) : Promise.resolve(undefined),
     folderFor(p, theirs, !!wakeNote),
     wakeNote ? writeWakeFiles(s, p, wakeNote) : Promise.resolve(undefined),
   ])
@@ -1165,12 +1205,22 @@ async function starting(p: Kept) {
   if (changed()) return
   const now = project(p.id)
   if (!now || now.archived) return
-  const built = buildTurn(now, notes, files, folder, undefined, carry, wakeDir)
+  let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`
     : lineAtStart ? t3.titles.god(now, lineAtStart) : t3.titles.god(now)
+  const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
+    ? {
+        attachments: brought.attachments,
+        buildFallback: async () => {
+          const fbFiles = await brought.buildFallbackText()
+          built = buildTurn(now, notes, fbFiles, folder, undefined, carry, wakeDir)
+          return built.message
+        },
+      }
+    : undefined
   try {
-    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message })
+    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message, sound: soundOpt })
     if (changed()) {
       addLeaving(p.id, run)
       return
@@ -1179,7 +1229,9 @@ async function starting(p: Kept) {
       await t3.stop(run).catch(() => {})
       return
     }
-    setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    const turnWent = brought?.went ?? []
+    saveNotesWent(now, notes, turnWent)
+    setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
@@ -1657,6 +1709,7 @@ async function reading(p: Kept) {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
       noteGodEnd(now.id, run.started, "failed", "The turn took too long.")
+      if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
       if (run.turn) {
         failTurn(now, lane, run.turn, notes, "the turn took too long", undefined)
         return
@@ -1685,6 +1738,7 @@ async function reading(p: Kept) {
   if (!a) {
     const why = l.why ?? "my answer could not be read"
     noteGodEnd(now.id, run.started, "failed", l.why ?? "The answer could not be read.")
+    if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
     const gone = l.state === "failed" && threadGone(l.why)
     const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
     if (run.turn) {

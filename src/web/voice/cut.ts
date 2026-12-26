@@ -7,7 +7,8 @@
  */
 
 export const CUT_RATE = 16_000
-export const FRAME_SAMPLES = 320 // 20 ms at 16 kHz
+import { FRAME_SAMPLES } from "../../wav.ts"
+export { FRAME_SAMPLES }
 
 const FFT_SIZE = 512
 const PRE_PAD_FRAMES = 10      // 0.2 s real sound before speech

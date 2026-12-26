@@ -792,17 +792,24 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     need(doneVoice.parts.every(p => p.firm), "finished parts must be firm: true")
     need(seenUrls.some(u => u.includes("n=2") && u.includes("lang=")), `expected lang chaining on piece 2, urls=${JSON.stringify(seenUrls)}`)
     need(doneVoice.recording instanceof Blob && doneVoice.recording.size > 0, "expected recording Blob")
-    need(/^voice-.*\.webm$/.test(doneVoice.name ?? ""), `unexpected recording name: ${doneVoice.name}`)
+    need(/^voice-.*\.wav$/.test(doneVoice.name ?? ""), `unexpected recording name (expected 16 kHz mono WAV): ${doneVoice.name}`)
+    need(doneVoice.recording.type === "audio/wav", `expected audio/wav recording, got ${doneVoice.recording.type}`)
+    need(Array.isArray(doneVoice.peaks) && doneVoice.peaks.length === 64, `expected 64 waveform peaks, got ${doneVoice.peaks?.length}`)
     need(doneVoice.why === MEMORY_ONLY_NOTE, `expected memory-only note in state.why, got ${doneVoice.why}`)
     need(levels.some(l => l > 0.1) && levels.at(-1) === 0, "level() should report speech and settle to 0 on stop")
     need(openCtxCount === 0 && connectedNodes === 0 && stoppedTracks > 0, `resource leak: ctx=${openCtxCount} nodes=${connectedNodes} tracks=${stoppedTracks}`)
     takeMod.taken(doneVoice.id)
 
     // 6d. 429 retry -> waits -> recovers on retry
+    // A response after the recording is ready must update the state on its own.
+    // Otherwise Stop's final reconciliation can hide a missed retry transition.
+    let release429!: () => void
+    const delayed429 = new Promise<void>(resolve => { release429 = resolve })
     let tries429 = 0
     globalThis.fetch = (async () => {
       tries429++
       if (tries429 === 1) {
+        await delayed429
         return Response.json({ wrong: "Too busy right now.", retry: 0.2 }, { status: 429 })
       }
       return Response.json({ text: "Recovered after 429.", lang: "en" })
@@ -816,6 +823,10 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     }
     takeMod.stop()
 
+    const recordingReady = () => takeMod.waiting("u1").some(v => v.field === "f-429" && v.recording)
+    for (let i = 0; i < 100 && !recordingReady(); i++) await Bun.sleep(25)
+    release429()
+    need(recordingReady(), "Recording should be available while the speech request is pending")
     let sawWaits = false
     for (let i = 0; i < 80; i++) {
       const v = takeMod.waiting("u1").find(x => x.field === "f-429")
@@ -884,7 +895,7 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     }
     const vWholeDone = takeMod.waiting("u1").find(x => x.field === "f-whole")
     need(
-      vWholeDone?.state === "done" && vWholeDone.whole === true && vWholeDone.parts.length === 0 && vWholeDone.recording instanceof Blob,
+      vWholeDone?.state === "done" && vWholeDone.whole === true && vWholeDone.parts.length === 0 && vWholeDone.recording instanceof Blob && /^voice-.*\.webm$/.test(vWholeDone.name ?? ""),
       `whole fallback finish failed: ${JSON.stringify(vWholeDone)}`,
     )
     takeMod.taken(vWholeDone!.id)
