@@ -4,12 +4,6 @@
    Phone-first (360/390) and dense 2x2 strategy dashboard at 1440 px.
    ========================================================================== */
 
-.hist-back {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 var(--space-2);
-}
-
 .hist-page {
   /* Hidden labels stay inside the scrolling page, otherwise body grows and scrollIntoView shifts the whole app. */
   position: relative;
@@ -948,24 +942,7 @@
 }
 
 .hist-toggle {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  margin: -8px 0 -8px -8px;
-  border-radius: var(--round);
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.hist-toggle:hover {
-  color: var(--text);
-  background: var(--raise);
-  border-color: var(--seam);
+  margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
 }
 
 .hist-toggle .gk-icon {

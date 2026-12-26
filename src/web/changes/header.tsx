@@ -268,7 +268,7 @@ export function ChangesHeader({
             )}
             <button
               type="button"
-              className="chg-step-btn"
+              className="icon-button chg-step-btn"
               aria-label="Previous match"
               disabled={searchHits.length === 0}
               onClick={() => onJumpToHit(hitIndex <= 0 ? searchHits.length - 1 : hitIndex - 1)}
@@ -277,7 +277,7 @@ export function ChangesHeader({
             </button>
             <button
               type="button"
-              className="chg-step-btn"
+              className="icon-button chg-step-btn"
               aria-label="Next match"
               disabled={searchHits.length === 0}
               onClick={() => onJumpToHit(hitIndex < 0 ? 0 : hitIndex + 1)}
@@ -285,15 +285,14 @@ export function ChangesHeader({
               <SmallIcon kind="down" />
             </button>
             {wordQuery && (
-              <Button
-                feelKind={false}
+              <button
                 type="button"
-                className="quiet chg-step-btn"
+                className="icon-button chg-step-btn"
                 aria-label="Clear search"
                 onClick={() => onWordQueryChange("")}
               >
                 <SmallIcon kind="close" />
-              </Button>
+              </button>
             )}
           </div>
 

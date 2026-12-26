@@ -102,6 +102,9 @@ async function layout(page: Page, label: string, recording = false) {
     if (document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth)
       throw Error("The page scrolls sideways");
     for (const [button, r] of [[m,a],[s,b]]) {
+      const style = getComputedStyle(button)
+      if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.borderTopWidth !== "0px" || style.boxShadow !== "none")
+        throw Error(button.ariaLabel + " should be an unframed icon: " + [style.backgroundColor, style.borderTopWidth, style.boxShadow])
       if (r.width < 44 || r.height < 44 || r.left < 0 || r.top < 0 || r.bottom > innerHeight || r.right > innerWidth)
         throw Error(button.ariaLabel + " is too small or outside the window " + JSON.stringify(r));
       if (!button.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)) && !button.disabled)

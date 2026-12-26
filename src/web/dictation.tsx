@@ -1168,7 +1168,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     onClick={onButtonClick}
     onContextMenu={e => e.preventDefault()}
   >
-    <Icon name={isRecording ? "stop" : "mic"} size={18} />
+    <Icon name={isRecording ? "stop" : "mic"} size={around ? 21 : 18} />
     {!around && <span>{slidingCancel ? "Cancel" : isRecording ? "Stop" : "Dictate"}</span>}
   </button>
   const cancel = isRecording && <button

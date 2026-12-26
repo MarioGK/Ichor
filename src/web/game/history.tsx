@@ -933,7 +933,7 @@ export function HistoryTable({
                       <div className="hist-quest-cell">
                         <button
                           type="button"
-                          className="hist-toggle"
+                          className="icon-button hist-toggle"
                           aria-expanded={open}
                           aria-controls={detailId}
                           aria-label={`${open ? "Hide" : "Show"} details for quest ${row.n}`}
@@ -1567,7 +1567,6 @@ export function HistoryPage({
     <>
       <header className="bar-top">
         <Button
-          kind="quiet"
           size="sm"
           className="hist-back"
           aria-label="Back to the God"
@@ -1575,7 +1574,7 @@ export function HistoryPage({
           icon={<Glyph name="back" size={16} />}
           onClick={onBack}
         >
-          <span className="sr-only">Back</span>
+          {null}
         </Button>
         {picture}
         <div className="who">

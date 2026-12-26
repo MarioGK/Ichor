@@ -328,24 +328,6 @@
   gap: var(--space-1);
 }
 
-.gt-notice-dismiss {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid transparent;
-  border-radius: var(--round);
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.gt-notice-dismiss:hover {
-  color: var(--text);
-  border-color: var(--seam);
-}
-
 /* ==========================================================================
    SHARE DIALOG
    ========================================================================== */
@@ -559,10 +541,6 @@
     left: 12px;
     right: 12px;
     width: auto;
-  }
-  .gt-notice-dismiss {
-    width: 44px;
-    height: 44px;
   }
 }
 

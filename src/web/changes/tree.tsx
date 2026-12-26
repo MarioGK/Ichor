@@ -1,7 +1,6 @@
 /**
  * File tree filter and navigation list shared between the wide sidebar and phone drawer.
  */
-import { Button } from "../game/kit.tsx"
 import { ChangeCount } from "../diff-lazy.tsx"
 import { stateInfo } from "./helpers.ts"
 import { SmallIcon } from "./parts.tsx"
@@ -53,15 +52,14 @@ export function FileTree({
           }}
         />
         {fileFilter && (
-          <Button
-            feelKind={false}
+          <button
             type="button"
-            className="quiet chg-clear-btn"
+            className="icon-button chg-clear-btn"
             aria-label="Clear file filter"
             onClick={() => onFileFilterChange("")}
           >
             <SmallIcon kind="close" />
-          </Button>
+          </button>
         )}
       </div>
       {fileFilter.trim() && (

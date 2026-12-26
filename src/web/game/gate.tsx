@@ -316,7 +316,7 @@ export function Notices({
           <div className="gt-notice-body">{live.note}</div>
           <button
             type="button"
-            className="gt-notice-dismiss"
+            className="icon-button gt-notice-dismiss"
             aria-label="Dismiss notice"
             onClick={() => {
               feel("close")
@@ -333,7 +333,7 @@ export function Notices({
           <div className="gt-notice-body">{live.wrong}</div>
           <button
             type="button"
-            className="gt-notice-dismiss"
+            className="icon-button gt-notice-dismiss"
             aria-label="Dismiss error"
             onClick={() => {
               feel("close")

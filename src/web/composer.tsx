@@ -523,7 +523,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       primary
       around={button => <div className="write">
         <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
-        <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
+        <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" size={20} /></button>
         <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
         <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
           onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
@@ -539,7 +539,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
             if (sendsNow(e)) { e.preventDefault(); send() }
           }} />
         {button}
-        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={!b.text.trim() && !b.files.length && !cites.length && !finishing}><Icon name="send" /></button>
+        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={!b.text.trim() && !b.files.length && !cites.length && !finishing}><Icon name="send" size={21} /></button>
       </div>}
     />
   </form>
