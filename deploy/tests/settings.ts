@@ -19,6 +19,7 @@ for (const t of tabs) {
   need(/^[A-Z].*\.$/.test(t.what), `${at} says no sentence.`)
   need(Object.keys(t.items).length, `${at} has no setting.`)
   for (const [id, s] of Object.entries(t.items)) {
+    need(s.name !== "Send right away", `${at}/${id} still offers automatic sending.`)
     need(s.id === id && s.name && s.name.length <= 45, `${at}/${id} has no good name.`)
     need(/^[A-Z@].*\.$/.test(s.what) && s.what.length <= 110, `${at}/${id} does not say in one short sentence what it does: ${s.what}`)
     need(s.help.length > 20 && s.help.length <= 260 && sentences(s.help) <= 3 && s.help !== s.what, `${at}/${id} has no good "?": ${s.help}`)
@@ -27,6 +28,7 @@ for (const t of tabs) {
     need(r.matched && r.target === id && (t.place === "ichor" ? r.id : r.quest) === t.id, `The address of ${at}/${id} does not lead there.`)
   }
 }
+need(tabs.find(t => t.place === "ichor" && t.id === "voice")?.who === "owner", "Only the owner should see Voice.")
 need(!notOffered(defaults), "The usual machine is none that Agent 37 offers.")
 
 // What a member may not change is not offered to them. The names here are the fields of the order `project`.
