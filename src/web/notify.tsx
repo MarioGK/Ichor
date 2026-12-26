@@ -430,7 +430,7 @@ export async function sendTest() {
 
 // --- Closing settled notifications ---
 
-export type OpenView = { project?: string; quest?: string; chat?: string; servers?: boolean }
+export type OpenView = { project?: string; quest?: string; chat?: string; servers?: boolean; inbox?: boolean }
 export type NotificationLike = { tag?: string; data?: unknown }
 
 function matchesUrlSpace(url: string | undefined, open: OpenView) {
@@ -444,6 +444,7 @@ function placeIsOpen(url: string | undefined, open: OpenView): boolean {
   if (!url) return false
   const hash = url.includes("#") ? url.slice(url.indexOf("#") + 1) : ""
   const [at = "", id = "", view = "", target = ""] = hash.split("/")
+  if (at === "inbox") return !!open.inbox
   if (at === "servers") return !!open.servers
   if ((at === "w" || at === "r") && id) {
     if ((view === "quest" || view === "board") && target) return open.quest === target
@@ -470,10 +471,11 @@ export function shouldCloseNotification(
     if (keys.length > 0) {
       const stillOpen = keys.map(k => openByKey.get(k)).filter((x): x is Need => !!x)
       if (stillOpen.length === 0) return true
-      if (ctx.visible && (placeIsOpen(data.url, ctx.open) || stillOpen.every(item => placeIsOpen(item.url, ctx.open)))) {
-        return true
-      }
-      return false
+      return ctx.visible && (placeIsOpen(data.url, ctx.open) || stillOpen.every(item =>
+        placeIsOpen(item.url, ctx.open) || (item.kind === "question" && (
+          (!!item.quest && ctx.open.quest === item.quest) || (!!item.project && ctx.open.chat === item.project)
+        )),
+      ))
     }
     if (ctx.needs.length === 0) return true
     return ctx.visible && placeIsOpen(data.url, ctx.open)
@@ -572,7 +574,7 @@ export function useNotify({ live, route, page, view, project, asks }: {
   }, [live.seen, live.state, asks])
 
   // 4. Close settled notifications when visible or when live documents/open page change.
-  const open: OpenView = page === "servers"
+  const open: OpenView = page === "inbox" ? { inbox: true } : page === "servers"
     ? { servers: true }
     : page === "chat" && view !== "menu"
       ? {
@@ -587,7 +589,7 @@ export function useNotify({ live, route, page, view, project, asks }: {
   useEffect(() => {
     if (!signedIn) return
     void clearSettled(openNeedList, live.quest, open)
-  }, [signedIn, openNeedList, live.quest, open.project, open.quest, open.chat, open.servers])
+  }, [signedIn, openNeedList, live.quest, open.project, open.quest, open.chat, open.servers, open.inbox])
 
   useEffect(() => {
     const onShow = () => {

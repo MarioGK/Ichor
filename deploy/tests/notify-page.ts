@@ -244,8 +244,8 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
 // 1b. Close push closes matching tags, updates badge, and shows NOTHING.
 {
   const h = makeSwHarness()
-  await h.push({ title: "Need 1", body: "b1", tag: "need-1", url: "/#w/p1/chat/m1", badge: 2, kind: "needs", keys: ["ask:m1"] })
-  await h.push({ title: "Need 2", body: "b2", tag: "need-2", url: "/#w/p1/chat/m2", badge: 2, kind: "needs", keys: ["ask:m2"] })
+  await h.push({ title: "Need 1", body: "b1", tag: "need-1", url: "/#inbox/m1", badge: 2, kind: "needs", keys: ["ask:m1"] })
+  await h.push({ title: "Need 2", body: "b2", tag: "need-2", url: "/#inbox/m2", badge: 2, kind: "needs", keys: ["ask:m2"] })
   const shownBefore = h.shown.length
   await h.push({ close: true, tags: ["need-1"], badge: 1 })
   eq(h.shown.length, shownBefore, "Close push must show nothing")
@@ -261,7 +261,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
 // 1c. Replacing: single need replaces nothing; `needs` replaces older `needs` and closes matching single `need-*`.
 {
   const h = makeSwHarness()
-  await h.push({ title: "One", body: "a", tag: "need-one", url: "/#w/p1/chat/m1", badge: 1, kind: "needs", keys: ["ask:m1"] })
+  await h.push({ title: "One", body: "a", tag: "need-one", url: "/#inbox/m1", badge: 1, kind: "needs", keys: ["ask:m1"] })
   await h.push({ title: "Two", body: "b", tag: "need-two", url: "/#w/p1/quest/q2", badge: 2, kind: "needs", keys: ["q2:plan::1"] })
   await h.push({ title: "Three", body: "c", tag: "need-three", url: "/#w/p2/quest/q3", badge: 3, kind: "needs", keys: ["q3:stuck::1"] })
   eq(h.active().map(n => n.tag).join(","), "need-one,need-two,need-three", "Single needs must not replace each other")
@@ -387,7 +387,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
     title: "Question",
     body: "Which logo?",
     tag: "need-q1",
-    url: "/#w/p1/chat/m1",
+    url: "/#inbox/m1",
     badge: 1,
     kind: "needs",
     keys: ["ask:m1"],
@@ -395,7 +395,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await h401.click(h401.shown[0]!, "0")
   eq(h401.shown[0]!.closed, true, "401 answer must close notification")
-  eq(h401.openedWindows.join(","), "https://ichor.example/#w/p1/chat/m1", "401 answer must open notification url")
+  eq(h401.openedWindows.join(","), "https://ichor.example/#inbox/m1", "401 answer must open notification url")
 
   // Offline (fetch throws) -> closes and opens notification url (never lose a tap silently).
   const hOffline = makeSwHarness({
@@ -405,7 +405,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
     title: "Question",
     body: "Which logo?",
     tag: "need-q2",
-    url: "/#w/p1/chat/m2",
+    url: "/#inbox/m2",
     badge: 1,
     kind: "needs",
     keys: ["ask:m2"],
@@ -413,7 +413,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await hOffline.click(hOffline.shown[0]!, "0")
   eq(hOffline.shown[0]!.closed, true, "Offline answer must close notification")
-  eq(hOffline.openedWindows.join(","), "https://ichor.example/#w/p1/chat/m2", "Offline answer must open notification url")
+  eq(hOffline.openedWindows.join(","), "https://ichor.example/#inbox/m2", "Offline answer must open notification url")
 
   // Missing push subscription -> closes and opens notification url.
   const hNoSub = makeSwHarness({ subscription: null })
@@ -436,11 +436,11 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
 {
   const win = mkWin("https://ichor.example/#w/p0", "hidden")
   const hOpen = makeSwHarness({ windows: [win] })
-  await hOpen.push({ title: "Logo?", body: "Pick", tag: "need-c1", url: "/#w/p1/chat/m42", badge: 1, kind: "needs", keys: ["ask:m42"] })
+  await hOpen.push({ title: "Logo?", body: "Pick", tag: "need-c1", url: "/#inbox/m42", badge: 1, kind: "needs", keys: ["ask:m42"] })
   await hOpen.click(hOpen.shown[0]!)
   eq(hOpen.shown[0]!.closed, true, "Body tap must close notification")
   eq(win.focused, 1, "Existing window must be focused")
-  eq(JSON.stringify(win.messages), JSON.stringify([{ go: "https://ichor.example/#w/p1/chat/m42" }]), "Open tab must receive exact target href")
+  eq(JSON.stringify(win.messages), JSON.stringify([{ go: "https://ichor.example/#inbox/m42" }]), "Open tab must receive exact target href")
   eq(hOpen.openedWindows.length, 0, "Should reuse existing tab instead of opening a new one")
 
   const hNew = makeSwHarness({ windows: [] })
@@ -715,7 +715,7 @@ const messages: Message[] = [
   // Settled key -> closes even when hidden.
   eq(
     shouldCloseNotification(
-      { tag: "need-old", data: { kind: "needs", keys: ["ask:gone"], url: "/#w/p-active/chat/gone" } },
+      { tag: "need-old", data: { kind: "needs", keys: ["ask:gone"], url: "/#inbox/gone" } },
       { needs: openList, quests: [qModel, qDelivered], open: {}, visible: false },
     ),
     true,
@@ -731,6 +731,14 @@ const messages: Message[] = [
     false,
     "Open need in another workspace must stay open",
   )
+
+  eq(askNeed.url, "/#inbox/m-ask", "Owner question opens the Inbox entry")
+  for (const url of [askNeed.url, "/#inbox"]) {
+    const notification = { tag: "needs", data: { keys: [askNeed.key], url } }
+    const context = { needs: openList, quests: [], open: { inbox: true } }
+    eq(shouldCloseNotification(notification, { ...context, visible: true }), true, "Visible Inbox closes questions")
+    eq(shouldCloseNotification(notification, { ...context, visible: false }), false, "Hidden Inbox leaves questions")
+  }
 
   // Still open question, its chat is open and visible -> closes.
   eq(

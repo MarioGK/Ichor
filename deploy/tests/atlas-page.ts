@@ -109,6 +109,13 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vSetup = resolveView({ route: parseRoute(`#w/${project.id}/setup`), seen: true, guest: false, project, lastViews })
   need(vSetup.page === "setup" && vSetup.view === "page" && !vSetup.showAtlas && !vSetup.showBoard, "#w/ID/setup must show Setup.")
 
+  for (const path of ["#inbox", "#inbox/question-1"]) {
+    const route = parseRoute(path)
+    const inbox = resolveView({ route, seen: true, guest: false, project, lastViews })
+    need(inbox.page === "inbox" && inbox.view === "page" && !inbox.showAtlas && !inbox.showBoard, path)
+    need(escapeTarget(route, false, inbox.backTo) === "", "Escape from Inbox must go home.")
+  }
+
   // Menu open on phone does not mount Atlas
   const vMenu = resolveView({ route: parseRoute("#menu"), seen: true, guest: false, project, lastViews })
   need(vMenu.view === "menu" && !vMenu.showAtlas, "Menu open must not mount Atlas.")

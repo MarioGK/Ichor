@@ -462,12 +462,12 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     if (writeShots) await cdp.shot(chat360Answered)
 
     await nav(`${baseUrl}/#inbox`)
-    await waitFor(`document.querySelector('.ginbox ${card} .gask-part-input')`, "multipart in Inbox")
+    await waitFor(`document.querySelector('.ib-page ${card} .gask-part-input')`, "multipart in Inbox")
     await cdp.eval(`${field(".gask-part-input")}.focus()`)
     await cdp.send("Input.insertText", { text: "Inbox title" })
     await cdp.eval(`document.querySelector('${card} .gask-choice[aria-pressed="false"]')?.click()`)
     await cdp.eval(`[...document.querySelectorAll('${card} button')].find(el => el.textContent.trim() === "Send")?.click()`)
-    await waitFor(`!document.querySelector('.ginbox ${card}')`, "answered item leaves Inbox")
+    await waitFor(`!document.querySelector('.ib-page ${card}')`, "answered item leaves Inbox")
     await nav(draftRoute)
     await waitFor(field(".gask-answered-text"), "Inbox answer on quest")
     await cdp.eval(`${field(".gask-answered-text")}.closest("details:not([open])")?.querySelector(":scope > summary")?.click()`)
@@ -475,8 +475,8 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     console.log("Inbox reply reached the quest and cleared the open question.")
 
     await nav(`${baseUrl}/#inbox`)
-    const godCard = `document.querySelectorAll(".ginbox-item")`
-    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector("h2").textContent === ${JSON.stringify(heading)})`
+    const godCard = `document.querySelectorAll(".ib-item")`
+    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector(".ib-message p")?.textContent === ${JSON.stringify(heading)})`
     const exportCard = selectGod("Which export format?")
     const lengthCard = selectGod("Which summary length?")
     await waitFor(`${exportCard} && ${lengthCard}`, "God questions in Inbox")

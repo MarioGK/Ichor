@@ -27,7 +27,7 @@ need(long.length <= 60 && !long.endsWith("-") && "every-address-in-the-browser-s
 same(plain("x".repeat(90)).length, 60, "One endless word")
 
 // --- There and back, for every route in the table ---
-const values = { workspace: L, quest: "q83", thread: "mcp:0a-1", turn: "1766600000000", file: "god/notes 1.md" }
+const values = { workspace: L, quest: "q83", thread: "mcp:0a-1", turn: "1766600000000", file: "god/notes 1.md", entry: "ask/one two" }
 for (const r of routes) {
   const at = r.name === "folder-file" ? folderHref(values.file).slice(1) : fillRoute(r.pattern, values)
   const said: string = there(at) ?? ""
