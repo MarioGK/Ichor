@@ -301,6 +301,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const mOtherAsk: Message = {
     id: "m-r-ask", project: pOther.id, from: "god", asks: true,
     text: "Pick a header style\nMinimal or framed.",
+    answers: ["Minimal", "Framed", "Yes\uFE0F"],
     at: NOW - 25_000,
   }
   const mNoFallback: Message = { id: "m-nofb", project: pLive.id, from: "god", text: "Shall I also clean old logs?", at: NOW - 24_000 }
@@ -408,6 +409,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   checkNeedShape(nQOther, "question-other", "Beta")
   eq(nQOther.title, "Beta: Pick a header style", "question without ? falls back to first line")
   eq(nQOther.body, "Minimal or framed.", "question without ? body is rest")
+  eq(nQOther.answers.length, 0, "A bare Yes with an invisible variation selector must leave only the chat link")
   eq(nQOther.url, `/#w/${pOther.id}/chat/m-r-ask`, "question url")
 
   // unread (failed note + owner waits-about)
