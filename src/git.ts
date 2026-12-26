@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto"
 import { allowed, run, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { STRUCTURE } from "./structure.ts"
 import type { Project, Server } from "./types.ts"
 
 const MEASURING = "The servers are being measured."
@@ -15,6 +16,7 @@ export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=gc.auto GIT_CON
 root="$HOME/ichor/git"; mkdir -p "$root"; d="$root/\${ID:?}"
 exec 9>"$d.lock"; flock -w 200 9
 [ -d "$d/.git" ] || { rm -rf "$d"; git clone -q "$URL" "$d"; }
+${STRUCTURE}
 cd "$d"; [ "$(git config remote.origin.url)" = "$URL" ] || git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
 echo @ready
 `
