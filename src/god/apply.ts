@@ -240,6 +240,7 @@ export function applyStep(
   // A wake has its own lane. Re-check ownership and the current occasion
   // before even parsing side effects from a delayed or replayed answer.
   const wake = notePool.find(m => m.todo?.why === "now")
+  let previousQuestion: Message | undefined
   const item = wake?.todo && get("todo", wake.todo.id)
   const pickup = item?.pickup === true
   if (wake && (pickup || !item || item.by === "you")) {
@@ -248,7 +249,7 @@ export function applyStep(
     if (!workspace || workspace.archived || !stored || stored.project !== p.id || !item || item.project !== p.id
       || item.state !== "open" || item.due?.note !== wake.id || item.due.why !== "now"
       || (item.touched ?? 0) > turn.started || notePool.length !== 1 || turn.notes.length !== 1
-      || wake.by || wake.habit || wake.back || wake.hops || wake.wake
+      || wake.from !== "you" || wake.by || wake.other || wake.habit || wake.back || wake.hops || wake.wake
       || (pickup && (item.by !== "you" || (item.when && !("now" in item.when))))) {
       const left = notes.filter(m => get("message", m.id)?.note === "open")
       return { left, turn, nextNotes: left, newlySaved: false }
@@ -256,13 +257,11 @@ export function applyStep(
     if (pickup) {
       p = workspace
       notes = notePool
-      if (stored.note === "done") {
-        const line = settleClosedTodoWake(p, item, stored, { now, fromScan: true })
-        if (line) emitTodoLine(p.id, [line], now)
-        return { left: [], turn, nextNotes: [], newlySaved: false }
-      }
-      if (stored.note !== "open") return { left: [], turn, nextNotes: [], newlySaved: false }
-      a = pickupAnswer(p, wake, turn, a, noteOf)
+      if (stored.note !== "open" && stored.note !== "done") return { left: [], turn, nextNotes: [], newlySaved: false }
+      // The private question may have reached storage just before close().
+      previousQuestion = all("message").find(r => r.project === p.id && r.from === "god"
+        && r.todoOnly && r.asks && r.id.startsWith(`reply-${wake.id}-`))
+      a = pickupAnswer(p, wake, turn, a, noteOf, previousQuestion)
     }
   }
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
@@ -337,7 +336,9 @@ export function applyStep(
   const preClosed = new Map<string, Message["became"]>(
     notePool
       .map(m => get("message", m.id) ?? m)
-      .filter(m => m.note === "done")
+      // pickupAnswer already reduced any recorded outcome to a single
+      // validated link or a private question. Normalize it before settlement.
+      .filter(m => !pickup && m.note === "done")
       .map(m => [m.id, m.became]),
   )
   const closed = new Set<string>(preClosed.keys())
@@ -351,7 +352,7 @@ export function applyStep(
     }
     closed.add(m.id)
     const cur = get("message", m.id) as Note | undefined
-    if (cur?.note === "done") {
+    if (!pickup && cur?.note === "done") {
       // One message with several wishes: each one shows what became of it.
       const b = cur.became
       if (q && b && b.quest !== q.id && !b.also?.some(a => a.quest === q.id)) save("message", { ...cur, became: b.quest ? { ...b, also: [...(b.also ?? []), { kind, quest: q.id }] } : { ...b, kind, quest: q.id }, quest: cur.quest ?? q.id })
@@ -530,11 +531,7 @@ export function applyStep(
   const unresolved = pickup && !closed.has(first.id)
   const question = unresolved && a.asks === true && reply
     ? reply
-    : `I couldn't start “${item?.text}”. Which quest should I use? Edit the to-do or reply here.`
-  if (unresolved) {
-    close(first, "answer", undefined, question)
-    closed.add(first.id)
-  }
+    : `I couldn't start “${item?.text}”. Reply here with the quest to use or clarify what to start.`
   const asks = unresolved || fromPerson && !replacedByFirst && a.asks === true
   const withFirstReply = firstRefusal
     ? firstRefusal.text
@@ -558,7 +555,7 @@ export function applyStep(
   const otherGod = notePool.find(m => m.other)?.other
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
-  const replyId = `reply-${first.id}-${turn.started}`
+  const replyId = previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     save("message", {
       id: replyId,
@@ -575,6 +572,11 @@ export function applyStep(
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
     })
+  }
+  // Scan recovery must see the private question before it sees a closed wake.
+  if (unresolved) {
+    close(first, "answer", undefined, question)
+    closed.add(first.id)
   }
   const refusalLines = turn.refused.map(r => formatRefusedLine(r))
   for (let i = 0; i < refusalLines.length; i++) {
@@ -606,10 +608,6 @@ export function applyStep(
         turnStarted: turn.started,
       })
       if (line) stepTodoLines.push(line)
-      // Consume the automatic opportunity even for an unanswered question.
-      // The owner can edit the item to request another attempt.
-      const settled = unresolved && get("todo", td.id)
-      if (settled && settled.pickup && !settled.due) save("todo", { ...settled, pickup: undefined })
     }
     if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
     clearHeardTodoNews(p.id, run.heardNews, run.heardMissed)
