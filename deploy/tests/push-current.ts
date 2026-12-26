@@ -181,6 +181,9 @@ try {
     ["format", "May I format the hard drive?", "Proceed"],
     ["empty", "May I empty the production database?", "Yes"],
     ["accounts", "May I permanently clear all customer accounts?", "Yes"],
+    ["messages", "May I permanently clear all chat messages?", "Yes"],
+    ["discard", "May I discard all uncommitted changes?", "Yes"],
+    ["trash", "May I permanently empty the trash?", "Yes"],
     ["reset", "May I factory reset your phone?", "Proceed"],
   ] as const) {
     now += 24 * hour // Keep each case independent of the daily close limit.
@@ -211,6 +214,15 @@ try {
   assert.equal(await tap(owner, deletion, no), false)
   assert.deepEqual(replies(), [[project.id, "owner", "No"]])
   await close(owner, deletion.tag)
+
+  now += 24 * hour
+  ask("color", "ann", "Which color for the Delete button?", ["Blue", "Green"])
+  await silent()
+  const color = await alert(member, now + 120_000)
+  assert.deepEqual(color.actions, [{ action: "0", title: "Blue" }, { action: "1", title: "Green" }])
+  assert.equal(await tap(member, color, "0"), true)
+  assert.deepEqual(replies(), [[project.id, "owner", "No"], [project.id, "ann", "Blue"]])
+  await close(member, color.tag)
   push.stop()
   console.log("Only the intended person receives the question. Only the current safe button writes one reply.")
 } finally {

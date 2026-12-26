@@ -6,7 +6,8 @@ import { join } from "node:path"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-quick-answer-"))
 process.env.ICHOR_HOME = home
-process.env.TS_KEY = ""
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
 process.env.ICHOR_TEST = "1"
 try {
   const { get, openStore, save } = await import("../../src/store.ts")
@@ -36,6 +37,16 @@ try {
   check("May I format the hard drive?", ["Proceed", "Don't format it"], ["Don't format it"])
   check("May I empty the production database?", ["Yes", "No"], ["No"])
   check("May I permanently clear all customer accounts?", ["Yes", "No"], ["No"])
+  check("May I permanently clear all chat messages?", ["Yes", "No"], ["No"])
+  check("May I discard all uncommitted changes?", ["Yes", "No"], ["No"])
+  check("May I permanently empty the trash?", ["Yes", "No"], ["No"])
+  check("What next?", ["Discard my changes", "Clear messages", "Empty trash", "Wait"], ["Wait"])
+  check("Which color for the Delete button?", ["Blue", "Green"], ["Blue", "Green"])
+  check("Should the Delete button be blue or green?", ["Blue", "Green"], ["Blue", "Green"])
+  check("Which wording for the button?", ["Delete", "Remove"], ["Delete", "Remove"])
+  check("May I press the Delete button next to the text?", ["Yes", "No"], ["No"])
+  check("Change the Delete button wording?", ["Yes", "No"], ["Yes", "No"])
+  check("Use blue for the Delete button and discard all changes?", ["Yes", "No"], ["No"])
   check("May I factory reset your phone?", ["Proceed", "Cancel", "Do not reset it"], ["Cancel", "Do not reset it"])
   check("What next?", ["Empty the database", "Clear user accounts", "Factory-reset it", "Wait"], ["Wait"])
   check("May I reset the text color?", ["Yes", "No"], ["Yes", "No"])
