@@ -177,9 +177,20 @@ try {
   const missingAbout = parseAsk({ ask: [{ question: "Do thing?" }] })
   need(missingAbout?.about === "unknown", "missing about stays unknown")
 
-  for (const question of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"]) {
+  const ordinaryCredentials = [
+    "Please type your Stripe key here",
+    "Please supply your Stripe key",
+    "Your Stripe key?",
+    "Please paste your GitHub PAT",
+    "What is your account passcode?",
+    "Please enter your banking PIN",
+    "What is your PIN?",
+    "Your PIN?",
+  ]
+  for (const question of ordinaryCredentials) {
     for (const part of [{ question }, { question: "Choose", choices: [question] }]) {
-      need(parseAsk({ ask: [part], about: "other" })?.secret, question)
+      const a = parseAsk({ ask: [part], about: "other" })
+      need(a?.secret && a.about === "keys", `parseAsk must classify "${question}" as secret/keys`)
       need(parsePendingRequests([{ input: { questions: [part] } }])?.secret, question)
     }
   }
@@ -193,9 +204,22 @@ try {
   }
 
   // 2. Secret detection: positive and negative cases across supported languages, fixed choices.
-  for (const text of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"]) {
-    need(asksForSecret(text), "credential request must use settings")
-    need(parseAsk({ ask: [{ question: text }], about: "other" })?.secret, "credential question must not render free text")
+  for (const text of ordinaryCredentials) {
+    need(asksForSecret(text), `credential request must use settings: ${text}`)
+    need(parseAsk({ ask: [{ question: text }], about: "other" })?.secret, `credential question must not render free text: ${text}`)
+  }
+  for (const harmlessPin of [
+    "Should I pin the sidebar?",
+    "Pin this tab to the left?",
+    "Do we need to pin the dependency version?",
+    "Should I pin your favorite Gods at the top?",
+    "What is the map pin color?",
+    "Should we write a key-value store?",
+  ]) {
+    need(!asksForSecret(harmlessPin), `non-credential wording must not trigger secret: ${harmlessPin}`)
+    const okPin = parseAsk({ ask: [{ question: harmlessPin, choices: ["Yes", "No"] }], about: "other" })
+    need(okPin && !okPin.secret && okPin.about === "other", `non-credential parseAsk must stay about:other without secret: ${harmlessPin}`)
+    eq(JSON.stringify(okPin.parts[0]!.choices), JSON.stringify(["Yes", "No"]), `non-credential choices must be preserved: ${harmlessPin}`)
   }
   need(asksForSecret("What is the API key for Stripe?"), "api key detected")
   need(asksForSecret("Please enter the database password."), "password detected")
@@ -800,15 +824,21 @@ process.exit(1)
       eq(store.get("quest", esBypass.q.id)?.questions?.[0]?.answer, undefined,
         "raw stored Spanish password ask must never store refused answer")
 
-      for (const [i, text] of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"].entries()) {
+      for (const [i, text] of ordinaryCredentials.entries()) {
         const id = "q-credential-" + i
         const raw = mkRestricted(id, 760 + i, {
           id: id + "-q1", n: 1, who: "task", task: 1, thread: id, server: "alpha", at: now,
           parts: [{ text, choices: [] }], about: "other", kind: "asked", state: "open",
         })
-        eq(answerQuestion(raw.q.id, id + "-q1", "arbitrary reply", "owner").ok, false, "credentials require settings")
-        eq(store.get("quest", raw.q.id)?.questions?.[0]?.answer, undefined, "no credential reply stored")
+        eq(answerQuestion(raw.q.id, id + "-q1", "arbitrary reply", "owner").ok, false, `credentials require settings: ${text}`)
+        eq(store.get("quest", raw.q.id)?.questions?.[0]?.answer, undefined, `no credential reply stored: ${text}`)
       }
+      const pinNormal = mkRestricted("q-pin-sidebar", 770, {
+        id: "q-pin-sidebar-q1", n: 1, who: "task", task: 1, thread: "thr-pin-sidebar", server: "alpha", at: now,
+        parts: [{ text: "Should I pin the sidebar?", choices: ["Yes", "No"] }], about: "other", kind: "asked", state: "open",
+      })
+      eq(answerQuestion(pinNormal.q.id, "q-pin-sidebar-q1", "Yes", "owner").ok, true, "pinning verb question must accept Yes")
+      eq(store.get("quest", pinNormal.q.id)?.questions?.[0]?.answer, "Yes", "pinning verb question stores Yes")
 
       // 15b. Unread question refuses arbitrary text ("no") and accepts only Try again.
       const unr = mkRestricted("q-restrict-unread", 71, {

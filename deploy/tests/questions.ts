@@ -236,6 +236,9 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
 // Stored questions can predate both the detector and the fixed choices.
 const credentials = [
   "Please type your Stripe key here",
+  "Please supply your Stripe key",
+  "Your Stripe key?",
+  "Please paste your GitHub PAT",
   "What is your account passcode?",
   "Please enter your banking PIN",
 ]
@@ -256,6 +259,9 @@ for (const question of protectedQuestions) {
 const warning = "Never type keys or passwords here. Put them in Settings."
 const ordinary = drawCard(mkQ({ parts: [{ text: "Please type your primary key here", choices: [] }] }))
 need(ordinary.includes("<textarea") && ordinary.includes(">" + warning + "<"), "Primary key needs ordinary controls and warning")
+const pinSidebar = drawCard(mkQ({ parts: [{ text: "Should I pin the sidebar?", choices: ["Yes", "No"] }] }))
+need(pinSidebar.includes("<textarea") && hasText(pinSidebar, "Yes") && hasText(pinSidebar, "No") && !hasText(pinSidebar, SECRET_NOTICE),
+  "Pinning an item needs ordinary choices and text field, not Settings controls")
 const mixed = drawCard(mkQ({ parts: [
   { text: "Which format?", choices: ["CSV", "JSON"] },
   { text: "Which title?", choices: [] },
@@ -630,13 +636,34 @@ const qCliTwo: Quest = {
 putDoc.run("user", "owner", JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now - 86_400_000 } satisfies User))
 putDoc.run("project", pDoc.id, JSON.stringify(pDoc))
 const protectedQuest = { ...qApi, id: "protected", n: 5, questions: protectedQuestions }
+const pinQuest: Quest = {
+  ...qApi,
+  id: "q-pin",
+  n: 6,
+  title: "Sidebar pin question",
+  questions: [
+    {
+      id: "q-pin-q1",
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: "thr-pin-1",
+      server: "alpha",
+      at: now - 12_000,
+      parts: [{ text: "Should I pin the sidebar?", choices: ["Yes", "No"] }],
+      about: "other",
+      kind: "asked",
+      state: "open",
+    },
+  ],
+}
 for (const question of protectedQuestions) {
   const id = "ask-" + question.id
   putDoc.run("message", id, JSON.stringify({
     id, project: pDoc.id, from: "god", text: "Use Settings", quest: protectedQuest.id, question: question.id, asks: true, at: now,
   }))
 }
-for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
+for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest, pinQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
 db.close()
 
 let oauthAsked = new URLSearchParams()
@@ -839,6 +866,15 @@ try {
     what: "answer", question: protectedQuestions[0]!.id, text: SECRET_CHOICES[1],
   }) })
   eq(fixed.status, 200, "Settings choice accepted")
+
+  const pinRes = await fetch(`${baseUrl}/api/quest/${pinQuest.id}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ what: "answer", question: "q-pin-q1", text: "Yes" }),
+  })
+  eq(pinRes.status, 200, "Pinning action question must accept Yes with HTTP 200")
+  const pinAfter = await (await fetch(`${baseUrl}/api/quest/${pinQuest.id}`, { headers })).json() as Quest
+  eq(pinAfter.questions?.[0]?.answer, "Yes", "Pinning action question must store Yes")
 
   // 3e. CLI deploy/ichor.ts: watch prints question in full and exits 3; quest shows question; answer handles 1 and 2 open questions.
   const cliEnv = { PATH: process.env.PATH!, HOME: home, ICHOR_URL: baseUrl, ICHOR_KEY: key }
