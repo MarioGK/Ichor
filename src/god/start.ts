@@ -253,7 +253,7 @@ export async function starting(p: Kept, snapshot: Project) {
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   // Omitting a section cannot remove private entries already in a model's history.
-  // Quest Chat has no to-do ability, even for the owner.
+  // Quest chat turns have no to-do ability, even for the owner.
   const scope = first.questChat ? "none" : todoScope(p, allNotes)
   const sameAudience = old?.told?.questChat === first.questChat
     && (theirs || (old?.told ? previousScope(old.told) === scope : scope === "private"))
