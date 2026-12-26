@@ -11,7 +11,7 @@ export type AbsentHit = { quest: number; files: string[] }
 
 export type CycleQuest = Pick<
   Quest,
-  "n" | "title" | "goal" | "words" | "after" | "behind" | "state" | "pushed" | "anyway"
+  "n" | "title" | "goal" | "words" | "whole" | "after" | "behind" | "state" | "pushed" | "anyway"
 >
 
 /** Open quests in a workspace: same rule as buildOnBlockers (delivered, stopped, and pushed-stuck are done). */
@@ -163,7 +163,7 @@ export function wouldCycle(
   q: Pick<Quest, "n">,
   target: number,
   quests: readonly CycleQuest[],
-  buildsOn: (q: Pick<Quest, "n" | "title" | "goal" | "words">) => number[],
+  buildsOn: (q: Pick<Quest, "n" | "title" | "goal" | "words" | "whole">) => number[],
 ): boolean {
   if (target === q.n) return true
   const byN = new Map<number, CycleQuest>()
@@ -192,7 +192,7 @@ export function splitWaitable(
   q: Pick<Quest, "n" | "anyway">,
   hits: readonly AbsentHit[],
   quests: readonly CycleQuest[],
-  buildsOn: (q: Pick<Quest, "n" | "title" | "goal" | "words">) => number[],
+  buildsOn: (q: Pick<Quest, "n" | "title" | "goal" | "words" | "whole">) => number[],
 ): { wait: number[]; cannot: AbsentHit[] } {
   if (q.anyway) return { wait: [], cannot: [...hits] }
   const wait = new Set<number>()
