@@ -27,7 +27,7 @@ let away = false
 let requests = 0
 let gate: Promise<void> | undefined
 const proxy = Bun.serve({
-  hostname: "127.0.0.1", port: 0,
+  hostname: "127.0.0.1", port: 0, idleTimeout: 30,
   async fetch(req) {
     const path = new URL(req.url).pathname
     if (path === "/v1/messages") {
@@ -321,6 +321,12 @@ async function sends(page: Page, db: Database) {
           need(requests === before + 1, "Send started another transcription while the first was pending")
         }
         await page.waitFor(`${state} === "ending"`, { label: "finishing while speech is delayed" })
+        if (mode === "slow") {
+          // Keep the response in flight beyond both former deadlines (8 and 10 seconds).
+          await Bun.sleep(12_000)
+          need(await page.eval(`${state} === "ending" && ${field}.value === ${JSON.stringify(text)}`),
+            "Send did not keep the draft while waiting for the last words")
+        }
         await page.eval(frames)
         unchanged()
       }
