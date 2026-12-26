@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import type { Settings } from "../../../types.ts"
 import { hourly, SHAPES, type RentType } from "../../../rent-sizes.ts"
 import { change, order, useLive } from "../../live.ts"
@@ -7,7 +8,7 @@ import { Choice, Num, Own, Section, Switch } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
 
 const S = items({
-  on: { name: "Rent machines when yours are full", what: "Ichor rents a machine by itself, so that work does not wait.", help: "It costs money by the hour, never more than your limits below. Off means that work waits until your own servers have room.", words: "agent 37 cloud automatic renting" },
+  on: { name: "Rent when yours are full", what: "Ichor rents a machine by itself, so that work does not wait.", help: "It costs money by the hour, never more than your limits below. Off means that work waits until your own servers have room.", words: "agent 37 cloud automatic renting" },
   day_usd: { name: "Most money in a day", what: "For each God. Nothing more is rented for it when this is spent.", help: "Machines go to sleep when it is reached, and work goes on at your own servers. It begins anew each day.", words: "limit cost budget dollars price" },
   month_usd: { name: "Most money in a month", what: "For each God. The limit for all days of a month together.", help: "It counts beside the limit of a day. Whatever is reached first stops the renting. A God can have its own limits, in its own settings.", words: "limit cost budget dollars price" },
   all_day_usd: { name: "All Gods together in a day", what: "However many Gods rent, it is never more than this.", help: "Usual is as much as one God may spend. Raise it when several should rent on the same day.", words: "limit cost budget dollars total" },
@@ -31,8 +32,25 @@ const machine = (type: RentType, cpu: number, memory_gb: number, disk: number) =
   return { type, cpu: shape.cpu, memory_gb: shape.memory_gb, disk_gb: Math.min(disk, shape.disk[type]) }
 }
 
+type Machine = Pick<Rent, "cpu" | "memory_gb" | "disk_gb"> & { type: RentType }
+/** Kind, size and disk are one machine. Each change builds on what was chosen just before, also while that is still on its way. */
+function useMachine(rent: Rent) {
+  const now: Machine = { type: rent.type ?? "default", cpu: rent.cpu, memory_gb: rent.memory_gb, disk_gb: rent.disk_gb }
+  const want = useRef(now), going = useRef(0), heard = useRef(now)
+  heard.current = now
+  if (!going.current) want.current = now
+  return async (choose: (m: Machine) => Machine) => {
+    const next = want.current = choose(want.current)
+    going.current++
+    const a = await change("rent", next)
+    going.current--
+    if (!a.ok && !going.current) want.current = heard.current
+    return a
+  }
+}
+
 function View() {
-  const main = useLive().settings.find(s => s.id === "main"), rent = main?.rent ?? usual, now = main?.rent_state, hour = hourly(rent), type = rent.type ?? "default", size = `${rent.cpu}/${rent.memory_gb}`
+  const main = useLive().settings.find(s => s.id === "main"), rent = main?.rent ?? usual, now = main?.rent_state, hour = hourly(rent), type = rent.type ?? "default", size = `${rent.cpu}/${rent.memory_gb}`, choose = useMachine(rent)
   const keep = <K extends keyof Rent>(k: K) => ({ s: S[k as keyof typeof S], value: rent[k] as number, usual: usual[k] as number, save: (v: number) => change("rent", { [k]: v }) })
   return <>
     <Section title="Renting">
@@ -49,10 +67,10 @@ function View() {
       <Num follows {...keep("all_day_usd")} value={rent.all_day_usd ?? rent.day_usd} usual={rent.day_usd} least={0} most={10000} before="$" />
       <Num follows {...keep("all_month_usd")} value={rent.all_month_usd ?? rent.month_usd} usual={rent.month_usd} least={0} most={100000} before="$" step={5} />
     </Section>
-    <Section title="Size of a machine" note={`${money(hour)} an hour, ${rent.day_usd >= hour * 24 ? "a whole day fits" : `${(rent.day_usd / hour).toFixed(1)} hours a day fit`} your limit`}>
-      <Choice follows s={S.type} value={type} usual="default" options={kinds} save={t => change("rent", machine(t, rent.cpu, rent.memory_gb, rent.disk_gb))} />
-      <Choice follows s={S.size} value={size} options={offered(type).map(o => [`${o.cpu}/${o.memory_gb}`, `${o.cpu} processors, ${o.memory_gb} GB`, `${money(hourly({ type, cpu: o.cpu, memory_gb: o.memory_gb, disk_gb: Math.min(rent.disk_gb, o.disk[type]) }))} an hour`] as const)} save={v => { const [cpu, gb] = v.split("/").map(Number) as [number, number]; return change("rent", machine(type, cpu, gb, rent.disk_gb)) }} />
-      <Num follows {...keep("disk_gb")} least={2} most={SHAPES.find(o => o.cpu === rent.cpu && o.memory_gb === rent.memory_gb)?.disk[type] || 100} unit="GB" step={2} />
+    <Section title="Size of a machine" note={rent.day_usd >= hour * 24 ? "Your limit is enough for a whole day" : `Your limit is enough for ${(rent.day_usd / hour).toFixed(1)} hours a day`}>
+      <Choice follows s={S.type} value={type} usual="default" options={kinds} save={t => choose(m => machine(t, m.cpu, m.memory_gb, m.disk_gb))} />
+      <Choice follows s={S.size} value={size} options={offered(type).map(o => [`${o.cpu}/${o.memory_gb}`, `${o.cpu} processors, ${o.memory_gb} GB`, `${money(hourly({ type, cpu: o.cpu, memory_gb: o.memory_gb, disk_gb: Math.min(rent.disk_gb, o.disk[type]) }) * 24)} for 24 hours`] as const)} save={v => { const [cpu, gb] = v.split("/").map(Number) as [number, number]; return choose(m => machine(m.type, cpu, gb, m.disk_gb)) }} />
+      <Num follows {...keep("disk_gb")} save={disk_gb => choose(m => ({ ...m, disk_gb }))} least={2} most={SHAPES.find(o => o.cpu === rent.cpu && o.memory_gb === rent.memory_gb)?.disk[type] || 100} unit="GB" step={2} />
     </Section>
     <Section title="When there is nothing to do">
       <Num {...keep("idle_min")} least={1} most={10080} unit="minutes" step={5} />

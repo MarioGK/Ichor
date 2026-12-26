@@ -38,7 +38,10 @@ const everything = () => withPage({}, async page => {
   await open(page, "settings/rent")
   for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
   await click(page, "size", "4 processors, 16 GB"); await until("the size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
-  await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64); await page.waitFor(`${row("size")}.querySelector("input:checked")?.value === "8/64"`, { label: "the biggest shows" }); await Bun.sleep(100)
+  await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64)
+  // Two quick choices about one machine: the second builds on the first, although Ichor has not answered yet.
+  await page.eval(`(() => { ${row("size")}.querySelector('input[value="8/32"]').click(); ${row("type")}.querySelector('input[value="vm"]').click() })()`)
+  await until("both quick choices", () => { const r = main().rent; seenRent = JSON.stringify(r); return r.type === "vm" && r.cpu === 8 && r.memory_gb === 32 })
   await click(page, "type", "Shared"); await until("a size that the other kind has", () => { const r = main().rent; if (r.type === "default" && r.cpu === 2) return true; seenRent = JSON.stringify(r); return false })
   await write(page, "all_day_usd", "5"); await until("all together", () => main().rent.all_day_usd === 5)
   await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
