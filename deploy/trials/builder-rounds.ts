@@ -3,9 +3,9 @@
  * Intentionally does not import src/engine/builder-rounds.ts so the same scenario exposes old behavior.
  */
 import type { Load, Quest } from "../../src/types.ts"
-import { need } from "../trial-root.ts"
+import { need, root } from "../trial-root.ts"
 import { type Turn, json, byRole } from "../trial-t3.ts"
-import { serversMod, syncServerLoads, finishFakeThread, scenario, passCheck, world } from "../trial-kit.ts"
+import { serversMod, syncServerLoads, finishFakeThread, scenario, passCheck, seedProject, world } from "../trial-kit.ts"
 
 await scenario("builder rounds shared capacity", async c => {
   // Fixed scarce worker capacity: alpha = 2 slots (5.3 - 4.0 = 1.3 GB -> 2 x 0.6 GB, 0.1 GB left for shopFits),
@@ -33,6 +33,8 @@ await scenario("builder rounds shared capacity", async c => {
     const seed: Record<string, string> = {}
     for (const file of Object.keys(expectedFiles)) seed[file] = "before\n"
     const p = c.project({ push: "alone" }, seed)
+    // Parallel Leaders share one fake T3 home. Register once so the Angel finds exactly one project for this checkout.
+    seedProject({ id: `t3-${p.id}`, dir: `${root}/ichor/projects/${p.id}`, title: p.name })
 
     type HeldBuilder = { turn: Turn; questTag: string; file: string; content: string }
     const held: HeldBuilder[] = []
