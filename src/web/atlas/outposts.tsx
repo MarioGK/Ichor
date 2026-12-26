@@ -1,8 +1,18 @@
 import { memo, useId } from "react"
 import { CONTROLS_H, type WorldLayout, type WorldModel } from "./cities.ts"
+import { OuterRoadLayers } from "./road-surface.tsx"
 
-type Props = { world: WorldModel; layout: WorldLayout; width: number; height: number; offset: number }
+type Props = {
+  world: WorldModel
+  layout: WorldLayout
+  width: number
+  height: number
+  offset: number
+  roads?: string[]
+  bridges?: string[]
+}
 type Point = { x: number; y: number }
+type OutpostStop = Point & { nearestId?: string }
 
 // A single lane follows the two valleys and crosses below the central settlements.
 function lane(a: Point, b: Point) {
@@ -13,9 +23,12 @@ function lane(a: Point, b: Point) {
     : `M${a.x} ${a.y} C${a.x - bend} ${y} ${b.x + bend} ${y} ${b.x} ${b.y}`
 }
 
-/** Villages outside the opening view grow with the deliveries of their nearest city. */
-export const Outposts = memo(function Outposts({ world, layout, width, height, offset }: Props) {
-  const cottage = useId()
+function computeOutposts(
+  layout: WorldLayout,
+  width: number,
+  height: number,
+  offset: number,
+): { scale: number; stops: OutpostStop[]; roads: string[] } | null {
   const home = layout.height + CONTROLS_H
   if (offset < 70 || height - home < 120) return null
 
@@ -24,10 +37,9 @@ export const Outposts = memo(function Outposts({ world, layout, width, height, o
   const gates = layout.cities.map(({ box, id }) => ({
     id, x: offset + box.x + box.w / 2, y: box.y + box.h / 2, box,
   }))
-  const counts = new Map(world.cities.map(city => [city.id, city.delivered]))
   const roads: string[] = []
   const linked = new Set<string>()
-  function bank(east: boolean) {
+  function bank(east: boolean): OutpostStop[] {
     const side = east ? 1 : -1
     const inset = (x: number) => Math.round(east ? width - x : x)
     const stops = [
@@ -53,12 +65,45 @@ export const Outposts = memo(function Outposts({ world, layout, width, height, o
           linked.add(nearest.id)
         }
       }
-      return { ...stop, n: nearest ? counts.get(nearest.id) ?? 0 : world.citadel.delivered }
+      return { ...stop, nearestId: nearest?.id }
     })
   }
-  const villages = [...bank(false), ...bank(true).reverse()]
-  villages.slice(1).forEach((v, i) => roads.push(lane(villages[i]!, v)))
-  const paths = roads.join(" ")
+  const stops = [...bank(false), ...bank(true).reverse()]
+  stops.slice(1).forEach((v, i) => roads.push(lane(stops[i]!, v)))
+  return { scale, stops, roads }
+}
+
+/** Pure helper returning the outer valley lane SVG paths in full territory coordinates. */
+export function outpostRoads(
+  layout: WorldLayout,
+  width: number,
+  height: number,
+  offset: number,
+): string[] {
+  return computeOutposts(layout, width, height, offset)?.roads ?? []
+}
+
+/** Villages outside the opening view grow with the deliveries of their nearest city. */
+export const Outposts = memo(function Outposts({
+  world,
+  layout,
+  width,
+  height,
+  offset,
+  roads: roadPaths,
+  bridges = [],
+}: Props) {
+  const cottage = useId()
+  const outposts = computeOutposts(layout, width, height, offset)
+  if (!outposts) return null
+  const { scale, stops } = outposts
+  const roads = roadPaths ?? outposts.roads
+  const counts = new Map(world.cities.map(city => [city.id, city.delivered]))
+  const villages = stops.map(stop => ({
+    x: stop.x,
+    y: stop.y,
+    n: stop.nearestId ? counts.get(stop.nearestId) ?? 0 : world.citadel.delivered,
+  }))
   return <svg aria-hidden="true" className="atlas-outposts" width={width} height={height}
     style={{ position: "absolute", inset: 0, pointerEvents: "none" }} shapeRendering="crispEdges">
     <defs>
@@ -71,10 +116,7 @@ export const Outposts = memo(function Outposts({ world, layout, width, height, o
         <path fill="#ffd791" d="M-4-6h1v3h-1zM2-6h2v3H2z" />
       </g>
     </defs>
-    <g fill="none">
-      <path d={paths} stroke="#21172a" strokeWidth={6} />
-      <path d={paths} stroke="var(--road)" strokeWidth={2} />
-    </g>
+    <OuterRoadLayers roads={roads} bridges={bridges} />
     {villages.map(({ x, y, n }, i) => <g key={i} transform={`translate(${x} ${y}) scale(${scale})`}
       color={["#ad4252", "#555889", "#934e75", "#377070"][i % 4]}>
       <path fill="#211528" d="M-22-7h9v-4h23v2h12v5h5v7h-4v3h-9v2h-24v-2h-11V4h-6v-8h5Z" />

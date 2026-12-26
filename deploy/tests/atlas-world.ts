@@ -19,6 +19,7 @@ import type { Project } from "../../src/types.ts"
 import { Citadel, citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
 import { placeWords, worldLayout, worldModel, type Box, type CitadelPlace, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
+import { territory } from "../../src/web/atlas/territory.ts"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
@@ -289,10 +290,19 @@ for (const cities of CITY_COUNTS) {
         }
       }
 
-      // Roads: exactly one per city, ordered calm -> run -> you
+      // Roads: exactly one per city, ordered calm -> run -> you, with worn surface layers
       const roadTags = [...bodyHtml.matchAll(/<path\b[^>]*class="atlas-road"[^>]*>/g)].map(m => m[0]!)
       need(roadTags.length === world.cities.length, `${label}: expected ${world.cities.length} roads, got ${roadTags.length}`)
       need(roadTags.length === layout.roads.length, `${label}: rendered roads count differs from layout.roads`)
+      const roadIds = new Set(roadTags.map(tag => readAttr(tag, "data-road")))
+      for (const city of world.cities) {
+        need(roadIds.has(city.id), `${label}: missing road identity data-road="${city.id}"`)
+      }
+      if (world.cities.length > 0) {
+        need(bodyHtml.includes('class="atlas-road-shoulder"'), `${label}: missing worn road shoulder layer`)
+        need(bodyHtml.includes('class="atlas-road-surface"'), `${label}: missing joined road surface layer`)
+        need(bodyHtml.includes('class="atlas-road-cobble"'), `${label}: missing cobble texture layer`)
+      }
       const roadRank: Record<string, number> = { calm: 0, run: 1, you: 2 }
       let lastRank = -1
       for (const rTag of roadTags) {
@@ -497,7 +507,97 @@ for (const tone of ["you", "run", "calm"] as const) {
 }
 
 // =========================================================================
-// 4. CSS and source hygiene (world-map.css, world-map.tsx, citadel.tsx)
+// 4. Road surface, bridge deck crossing fixture and party path alignment
+// =========================================================================
+
+{
+  const { project, world, layout } = renderWorld({ cities: 8, quests: 40 }, { width: 1280, height: 760 })
+  const baseLand = territory(layout, world.citadel.delivered)
+  const crossingLand = {
+    ...baseLand,
+    offset: Math.max(baseLand.offset, 120),
+    width: Math.max(baseLand.width, layout.width + 240),
+    height: Math.max(baseLand.height, layout.height + 300),
+  }
+  const heartBridge = "M 40 120 C 90 118 140 122 190 120"
+  const outerBridge = "M 20 260 C 60 250 100 270 140 260"
+  const crossingNetwork = {
+    layout,
+    links: [] as string[],
+    outer: ["M 10 260 C 60 248 110 272 160 260"],
+    bridges: [heartBridge],
+    outerBridges: [outerBridge],
+  }
+  const html = renderToStaticMarkup(createElement(WorldView, {
+    project,
+    world,
+    layout,
+    land: crossingLand,
+    network: crossingNetwork,
+    selectedId: null,
+    onSelectCity: noop,
+    onSelectCitadel: noop,
+  }))
+  const bodyHtml = html.replace(/<style>[\s\S]*?<\/style>/g, "")
+
+  need(bodyHtml.includes("<pattern "), "Crossing fixture missing reusable cobble <pattern>")
+  need(bodyHtml.includes('class="atlas-road-shoulder"'), "Crossing fixture missing worn road shoulders")
+  need(bodyHtml.includes('class="atlas-road-surface"'), "Crossing fixture missing joined road surfaces")
+  need(bodyHtml.includes('class="atlas-road-cobble"'), "Crossing fixture missing cobble texture paths")
+  need(bodyHtml.includes('class="atlas-outer-roads"'), "Crossing fixture missing outer territory roads")
+
+  for (const cls of [
+    "atlas-bridges",
+    "atlas-bridge-shadow",
+    "atlas-bridge-supports",
+    "atlas-bridge-rail",
+    "atlas-bridge-edge",
+    "atlas-bridge-deck",
+    "atlas-bridge-planks",
+    "atlas-bridge-wear",
+  ]) {
+    need(bodyHtml.includes(`class="${cls}"`), `Crossing fixture missing .${cls}`)
+  }
+  need(bodyHtml.includes(`d="${heartBridge}"`), "Crossing fixture missing heartland bridge centerline")
+  need(bodyHtml.includes(`d="${outerBridge}"`), "Crossing fixture missing outer bridge centerline")
+  need(bodyHtml.includes('marker-start="url(#') && bodyHtml.includes('marker-end="url(#'), "Crossing fixture missing bridge bank abutment markers")
+
+  const bridgeGroups = [...bodyHtml.matchAll(/<g\b[^>]*class="atlas-bridges"[^>]*>/g)].map(m => m[0]!)
+  need(bridgeGroups.length === 2, `Expected 2 bridge groups (heartland + outer), got ${bridgeGroups.length}`)
+  for (const g of bridgeGroups) {
+    need(readAttr(g, "aria-hidden") === "true", "Bridge layers must be aria-hidden")
+  }
+  const outerRoadsTag = bodyHtml.match(/<g\b[^>]*class="atlas-outer-roads"[^>]*>/)?.[0]
+  need(outerRoadsTag && readAttr(outerRoadsTag, "aria-hidden") === "true", "Outer road layers must be aria-hidden")
+
+  const roadTags = [...bodyHtml.matchAll(/<path\b[^>]*class="atlas-road"[^>]*>/g)].map(m => m[0]!)
+  need(roadTags.length === world.cities.length, "Crossing fixture altered road count")
+  const roadByCity = new Map(layout.roads.map(r => [r.id, r]))
+  const roadRank: Record<string, number> = { calm: 0, run: 1, you: 2 }
+  let lastRank = -1
+  for (const rTag of roadTags) {
+    const id = readAttr(rTag, "data-road") ?? ""
+    const tone = readAttr(rTag, "data-tone") ?? ""
+    const expected = roadByCity.get(id)
+    need(expected, `Unexpected road identity "${id}"`)
+    need(readAttr(rTag, "d") === expected.d, `Road path d changed for "${id}"`)
+    need(tone === expected.tone, `Road tone changed for "${id}"`)
+    const rank = roadRank[tone] ?? -1
+    need(rank >= lastRank, "Crossing fixture broke calm -> run -> you tone order")
+    lastRank = rank
+  }
+
+  for (const tag of bodyHtml.matchAll(/<button\b[^>]*class="atlas-journey"[^>]*>/g)) {
+    const style = readAttr(tag[0], "style") ?? ""
+    const m = style.match(/offset-path:\s*path\("([^"]+)"\)/)
+    if (m) {
+      need(layout.roads.some(r => r.d === m[1]), "Journey offset-path does not match any rendered radial road d")
+    }
+  }
+}
+
+// =========================================================================
+// 5. CSS and source hygiene (world-map.css, world-map.tsx, citadel.tsx, road-surface.tsx)
 // =========================================================================
 
 {
@@ -539,7 +639,9 @@ for (const tone of ["you", "run", "calm"] as const) {
     }
   }
 
-  for (const file of ["world-map.tsx", "world-map.css", "citadel.tsx"]) {
+  need(/\.atlas-roads[\s\S]*?pointer-events:\s*none/.test(css), "world-map.css must keep road and bridge layers noninteractive")
+
+  for (const file of ["world-map.tsx", "world-map.css", "citadel.tsx", "road-surface.tsx"]) {
     const src = readFileSync(join(atlasDir, file), "utf8")
     need(!src.includes("data-quest"), `src/web/atlas/${file} must never use data-quest`)
   }
