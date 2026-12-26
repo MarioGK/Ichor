@@ -710,9 +710,8 @@ function TimeSplitChart({
       {/* Ranked phase rows */}
       <ul className="ghist-phase-list">
         {split.slices.map(s => {
-          const avg = s.totalMinutes / Math.max(1, split.sampleCount)
           const tip = s.beforeMedian !== null
-            ? `Usually ${fmtDuration(s.medianMinutes)} now, ${fmtDuration(s.beforeMedian)} in the earlier group.`
+            ? `Median per quest was ${fmtDuration(s.medianMinutes)} in this group and ${fmtDuration(s.beforeMedian)} in the earlier group.`
             : `${fmtDuration(s.totalMinutes)} total across ${split.sampleCount} finished quests.`
           return (
             <li key={s.part} className="ghist-phase-row">
@@ -731,7 +730,7 @@ function TimeSplitChart({
                   </div>
                   <span className="ghist-phase-val gk-num">
                     <strong>{Math.round(s.pct)}%</strong>
-                    <small>{fmtDuration(s.medianMinutes > 0 ? s.medianMinutes : avg)}</small>
+                    <small>{fmtExactMin(s.totalMinutes)}</small>
                   </span>
                 </div>
               </Tip>
