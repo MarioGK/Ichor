@@ -5,7 +5,7 @@
 import { canRun, modelList } from "./catalog.ts"
 import { label } from "./model-words.ts"
 import { splitModel } from "./model-list.ts"
-import { allow, allowedFor, limited, LIMIT, limitHit, pick, spent } from "./models.ts"
+import { allow, allowedFor, limited, limitHit, modelFailure, pick, spent } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
 import { hide } from "./secret.ts"
@@ -175,7 +175,7 @@ async function ask(id: string, p: Project, wish: string) {
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     console.warn("A try did not start:", why)
-    if (LIMIT.test(why)) spent(got.model, why)
+    if (modelFailure(why) === "limit") spent(got.model, why)
     return failed(id, "The Leader could not be asked. Try again.")
   }
   await finishTry(id, p, wish, run)

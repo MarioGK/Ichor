@@ -10,7 +10,51 @@ import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 const MIN = 60_000, DAY = 86_400_000
 /** Without a word about when it ends: soon at first, then less often. */
 const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
-export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
+export type ModelFailure = "limit" | "capacity" | "disabled" | "other"
+
+const DISABLED =
+  /\bprovider(?:\s+instance)?\b[^\n]{0,80}\b(?:(?:is|are)\s+)?(?:disabled|not\s+enabled)\b|\b(?:(?:is|are)\s+)?(?:disabled|not\s+enabled)\s+(?:for|in|on)\s+(?:this\s+)?(?:project|workspace)\b|\b(?:disabled|not\s+enabled)\s+provider(?:\s+instance)?\b|\bprovider(?:\s+instance)?\b[^\n]{0,80}\b(?:blocked|disallowed|forbidden)\s+(?:for|in|on)\s+(?:this\s+)?(?:project|workspace)\b/i
+
+const NON_QUOTA_LIMIT_PREFIX =
+  "context|token|tokens|max_tokens|length|size|recursion|depth|stack|memory|time|timeout|turn|step|retry|char|character|line|file|output|input|payload|buffer|body|message|prompt|capacity|concurrency|concurrent"
+
+const EXPLICIT_LIMIT = new RegExp(
+  [
+    String.raw`\b(?:usage|rate|session|weekly|daily|monthly|hourly|spending|spend|billing|credit|subscription|account|plan|\d+[ -]?(?:hour|hr|day|week|month))[ _-]?limit(?:ed|s|_?error|_?exceeded|_?reached)?(?![a-z])`,
+    String.raw`\b(?:hit|reached|exceeded)\s+(?:your|the)\s+(?:(?!(?:${NON_QUOTA_LIMIT_PREFIX})\b)[a-z0-9_-]+\s+){0,3}limit\b`,
+    String.raw`(?<!\b(?:${NON_QUOTA_LIMIT_PREFIX})[\s_-])\blimit\s+(?:(?:was|has\s+been)\s+)?(?:reached|exceeded)\b`,
+    String.raw`\bquota\b[^\n]{0,30}\b(?:reached|exceeded|exhausted|depleted|used\s+up|limit(?:ed)?|full|expired|spent|ran\s+out|run\s+out|insufficient)\b`,
+    String.raw`\b(?:reached|exceeded|exhausted|depleted|out\s+of|over|insufficient|no|zero|hit)\b[^\n]{0,30}\bquota\b`,
+    String.raw`\b(?:quota[ _-]?(?:exceeded|reached|exhausted|limit|depleted)|insufficient[ _-]?quota|exceeded[ _-]?quota)(?![a-z])`,
+    String.raw`\binsufficient[ _-]?(?:credits?|balance|funds)(?![a-z])`,
+    String.raw`\bout\s+of\s+(?:credits?|quota|usage|balance|funds)\b`,
+    String.raw`\bno\s+(?:remaining\s+)?(?:credits?|quota|balance|funds)\b`,
+    String.raw`\b(?:credits?|credit\s+balance|account\s+balance|billing\s+balance)\b[^\n]{0,40}\b(?:too\s+low|exhausted|depleted|empty|zero|insufficient|expired|used\s+up|ran\s+out|run\s+out|below|negative|is\s+0)\b`,
+    String.raw`\b(?:low|zero|empty|exhausted|depleted|negative|insufficient)\b[^\n]{0,20}\bcredit(?:s|\s+balance)?\b`,
+    String.raw`\btoo\s+many\s+requests\b`,
+    String.raw`\bpayment\s+required\b`,
+  ].join("|"),
+  "i",
+)
+
+const CAPACITY =
+  /\boverloaded(?:_error)?\b|\b(?:no|insufficient|unavailable|out\s+of|at|full|lack\s+of|limited|zero)\s+(?:available\s+)?(?:model\s+|server\s+|provider\s+|backend\s+|upstream\s+)?capacity\b|\bcapacity\b[^\n]{0,30}\b(?:unavailable|exhausted|full|reached|exceeded|limited|constrained|overloaded|shortage)\b|\b(?:model_)?capacity_exhausted\b|\b(?:service|model|server|provider|backend|upstream|endpoint|api)\s+(?:is\s+)?(?:currently\s+|temporarily\s+)?(?:unavailable|overloaded|at\s+capacity|busy)\b|\btemporarily\s+unavailable\b|\b(?:high|heavy|peak)\s+(?:demand|load|traffic)\b|(?:^5(?:03|29)(?:\s*[:\-–—]|\s+(?:service|overloaded|unavailable|error|capacity)\b|$)|(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?|error|code|failed\s+with|returned|got|response)[\s:=(\[]*|\(|\[)(?:503|529)\b)/im
+
+const HTTP_429 =
+  /(?:^429(?:\s*[:\-–—]|\s+(?:too\s+many|rate|quota|limit|error|resource|http)\b|$)|(?:\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?|error|code|failed\s+with|returned|got|response)[\s:=(\[]*|\(|\[)429\b)(?![^\n]{0,80}(?:overload|capacity|unavailable))/im
+
+/** Compatible explicit limit pattern; use `modelFailure()` to distinguish capacity and disabled errors. */
+export const LIMIT = new RegExp(`${EXPLICIT_LIMIT.source}|${HTTP_429.source}`, "im")
+
+/** Distinguishes explicit usage/credit/quota/rate limits from temporary capacity/overload and project-disabled errors. */
+export function modelFailure(text: string): ModelFailure {
+  if (!text) return "other"
+  if (DISABLED.test(text)) return "disabled"
+  if (EXPLICIT_LIMIT.test(text)) return "limit"
+  if (CAPACITY.test(text)) return "capacity"
+  if (HTTP_429.test(text)) return "limit"
+  return "other"
+}
 
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key
@@ -55,8 +99,18 @@ function limitUntil(m: string, now: number): number | undefined {
 /** Whether a model has nothing left right now. */
 export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 
+/** Classifies a failed or short unsuccessful Look response, preserving successful structured answers. */
+export function lookFailure(l: t3.Look): ModelFailure {
+  if (l.state === "failed") {
+    const why = l.why ? modelFailure(l.why) : "other"
+    return why !== "other" ? why : l.text ? modelFailure(l.text) : "other"
+  }
+  if (l.state === "done" && l.text.length < 600 && !t3.answer(l.text)) return modelFailure(l.text)
+  return "other"
+}
+
 /** The agent did not work, because its model has nothing left. */
-export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
+export const limitHit = (l: t3.Look) => lookFailure(l) === "limit"
 
 const UNITS: Record<string, number> = { d: DAY, h: 60 * MIN, m: MIN, s: 1000 }
 
@@ -139,8 +193,23 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
+export type PickOptions = {
+  wanted?: string
+  own?: Partial<Record<Tier, string>>
+  instead?: Partial<Record<Tier, string>>
+  fit?: string[]
+  avoid?: string[]
+  eligible?: (model: string) => boolean
+}
+
+const noEligibleWait = (hit: string, tier: Tier): Wait => ({
+  owner: false,
+  cause: "limit",
+  wait: `The model ${hit} has reached its limit, and no eligible fallback for the ${tierWord(tier)} is available right now. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.`,
+})
+
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: PickOptions = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   // A plan and a quest override may predate the owner's change. Never borrow another
@@ -157,37 +226,52 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   const until = (m: string) => limitUntil(m, now)
   const free = (m: string) => !until(m)
-  const avoided = new Set(x.avoid)
-  // When a stand-in is needed anyway, it is rather not the one that built it.
-  const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // The chosen model does the work as long as it can. The others in the list are stand-ins for its limit, and nothing else is a reason for one:
   // on 26 December the Angel of everything that Astra had built went to Opus, although the owner wanted Astra for both.
   if (free(want)) return { model: want }
+  const eligibleCache = x.eligible ? new Map<string, boolean>() : undefined
+  const mayUse = (m: string) => {
+    if (!x.eligible) return true
+    let ok = eligibleCache!.get(m)
+    if (ok === undefined) {
+      ok = x.eligible(m)
+      eligibleCache!.set(m, ok)
+    }
+    return ok
+  }
+  const standIn = (m: string) => free(m) && mayUse(m)
+  const avoided = new Set(x.avoid)
+  // When a stand-in is needed anyway, it is rather not the one that built it.
+  const other = (m: string) => standIn(m) && !avoided.has(modelKey(m))
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))
   const chosen = allow(p, tier, x.instead?.[tier])
   // The next fitting one takes over by itself; an explicit "ask" still asks, and so does the owner's own choice.
-  const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(free)
+  const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(standIn)
   if (p.fallback === "auto" || byRule) {
     const order = own ? list : [...(byRule && chosen ? [chosen] : []), ...fit, ...list]
-    const found = (own ? undefined : order.find(other)) ?? order.find(free)
+    const found = (own ? undefined : order.find(other)) ?? order.find(standIn)
     if (found) return { model: found }
     // Nobody named a second model for this tier. Rather than let all work stand still, borrow one that the workspace uses already.
-    if (!p.allowed?.[tier]?.length) {
-      const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !list.includes(m) && free(m))
-      if (borrowed) return { model: borrowed }
-    }
+    const borrowable = !p.allowed?.[tier]?.length
+      ? (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).filter((m): m is string => !!m && !list.includes(m))
+      : []
+    const borrowed = borrowable.find(standIn)
+    if (borrowed) return { model: borrowed }
+    if ([...list, ...borrowable].some(free)) return noEligibleWait(want, tier)
     return { owner: false, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
   const alt = chosen
-  if (alt && free(alt)) return { model: alt }
+  if (alt && standIn(alt)) return { model: alt }
   const hit = alt && !free(alt) ? alt : want
   const hitKey = modelKey(hit)
-  const models = list.filter(m => modelKey(m) !== hitKey).map(m => {
+  const others = list.filter(m => modelKey(m) !== hitKey)
+  const models = others.filter(mayUse).map(m => {
     const u = until(m)
     return u ? { model: m, until: u } : { model: m }
   })
-  if (!models.length) return { owner: false, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   const hasFree = models.some(m => m.until === undefined)
+  if (!hasFree && others.some(m => free(m) && !mayUse(m))) return noEligibleWait(hit, tier)
+  if (!models.length) return { owner: false, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   return { owner: hasFree, cause: hasFree ? "owner" : "limit", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I go on as soon as it is back.`, wants: { tier, model: hit, models } }
 }

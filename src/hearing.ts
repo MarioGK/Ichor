@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { makerOf, splitModel, type ModelSound } from "./model-list.ts"
-import { LIMIT, limitHit, spent } from "./models.ts"
+import { lookFailure, modelFailure, spent } from "./models.ts"
 import { run } from "./servers.ts"
 import { all, home } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -486,7 +486,8 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
         })
       }
 
-      if (limitHit(lastLook)) {
+      const failure = lookFailure(lastLook)
+      if (failure === "limit") {
         spent(key, `${lastLook.why ?? ""} ${lastLook.text}`)
         return saveResult({
           real: "unknown",
@@ -504,6 +505,16 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
           ms: elapsed,
           ...(t3Version && { t3Version }),
           why: "Heard the test recording",
+        })
+      }
+
+      if (failure === "capacity" || failure === "disabled") {
+        return saveResult({
+          real: "unknown",
+          at: Date.now(),
+          ...(t3Version && { t3Version }),
+          why: failure === "disabled" ? "Provider is disabled on this server" : "Model was temporarily unavailable during test",
+          retryAfter: Date.now() + RETRY_WAIT_MS,
         })
       }
 
@@ -526,7 +537,8 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      if (LIMIT.test(msg)) {
+      const failure = modelFailure(msg)
+      if (failure === "limit") {
         spent(key, msg)
         return saveResult({
           real: "unknown",
@@ -540,7 +552,11 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
         real: "unknown",
         at: Date.now(),
         ...(t3Version && { t3Version }),
-        why: "Could not reach server for test",
+        why: failure === "disabled"
+          ? "Provider is disabled on this server"
+          : failure === "capacity"
+          ? "Model was temporarily unavailable during test"
+          : "Could not reach server for test",
         retryAfter: Date.now() + RETRY_WAIT_MS,
       })
     } finally {
