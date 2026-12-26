@@ -195,5 +195,15 @@ try {
     assert.ok(buildsOnNumbers(follow).includes(42))
     assert.match(follow.goal, /Safari/)
     if (state === "stopped") assert.match(follow.goal, /stopped/)
+
+    const repeated = send()
+    apply(p, [repeated], proposal(repeated), run)
+    console.log(JSON.stringify({ state, repeat: outcome(repeated), count: quests().length,
+      quests: quests().map(({ n, goal, wish, by, better }) => ({ n, goal, wish, by, better })) }))
+    assert.equal(quests().length, 2, "Repeating the request must reuse the linked follow-up")
+    assert.equal(outcome(repeated)?.kind, "same")
+    assert.equal(outcome(repeated)?.quest, follow.id)
+    assert.equal(get("quest", follow.id)?.goal, follow.goal)
+    assert.deepEqual(current().better, q.better)
   }
 } finally { rmSync(home, { recursive: true, force: true }) }
