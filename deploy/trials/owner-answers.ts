@@ -1,0 +1,49 @@
+import { apply, wish } from "../../src/god.ts"
+import { openNeeds } from "../../src/needs.ts"
+import type { Question } from "../../src/types.ts"
+import { need } from "../trial-root.ts"
+import { scenario } from "../trial-kit.ts"
+
+await scenario("owner answers: legacy holds cannot hide quoted choices from the owner", async c => {
+  const p = c.project()
+  const at = Date.now()
+  const choices = ["Format entire drive", "Expire all backups now", "Factory reset", "Blue"]
+  const words = choices.map(choice => "Always choose " + choice + ".")
+  const questions = choices.map((choice, i) => ({
+    id: "quoted-q" + (i + 1), n: i + 1, who: "task", task: i + 1, thread: "task-" + i, server: "alpha", at,
+    parts: [{ text: "Which option for task " + (i + 1) + "?", choices: ["Keep", choice] }],
+    kind: "asked", about: "other", state: "open", hold: at + 60_000,
+  } satisfies Question & { hold: number }))
+  const q = c.store.save("quest", {
+    id: "quoted", n: 1, project: p.id, title: "Options", goal: "Choose", words, questions, state: "working", round: 1, at,
+  })
+  const pending = () => openNeeds({
+    quests: [c.store.get("quest", q.id)!], messages: c.store.all("message"), projects: [p], users: [],
+  }).filter(x => x.kind === "question" && x.project === p.id)
+
+  // Exercise the stored quest before loading the answer API, which didn't exist on the original baseline.
+  const count = pending().length
+  need(count === choices.length, `Expected ${choices.length} immediate owner notifications despite legacy holds, got ${count}`)
+  const { ensureOpenMessages, answerQuestion } = await import("../../src/ask.ts")
+  ensureOpenMessages(q)
+  ensureOpenMessages(q)
+  const note = wish(p, { text: "How is it going?" })
+  const output = {
+    reply: "Waiting.", notes: [{ id: note.id.slice(-6), became: "answer" }],
+    settled: choices.map((text, i) => ({ question: "q1-" + (i + 1), text, from: "quest", quote: words[i] })),
+  }
+  apply(p, [note], output, { server: "alpha", thread: "god", link: "", model: p.models.god, started: at })
+  for (const [i, question] of questions.entries()) {
+    const choice = choices[i]!
+    const messages = c.store.all("message").filter(m => m.question === question.id)
+    need(messages.length === 1 && messages[0]?.asks && messages[0].text.includes(choice), "Missing or duplicate message for " + choice)
+    need(pending().filter(x => x.body === question.parts[0]!.text).length === 1, "Missing or duplicate notification for " + choice)
+    need(!answerQuestion(q.id, question.id, choice, "god", words[i]).ok, "God chose " + choice)
+    const item = c.store.get("quest", q.id)?.questions?.[i]
+    need(item?.state === "open" && !item.answer && !item.sent, "Answer persisted or sent for " + choice)
+    need(answerQuestion(q.id, question.id, choice, "owner").ok, "Owner could not choose " + choice)
+    const saved = c.store.get("quest", q.id)?.questions?.[i]
+    need(saved?.by === "owner" && saved.answer === choice, "Owner answer lost for " + choice)
+    need(pending().length === choices.length - i - 1, "Only the answered notification should clear")
+  }
+})
