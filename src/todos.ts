@@ -110,8 +110,13 @@ function effectiveClauseTokens(tokens: readonly string[]): string[] {
 
 function clauseTopics(tokens: readonly string[]): Set<string> {
   const out = new Set<string>()
-  for (const w of tokens) {
-    if (!w || TOPIC_SKIP.has(w) || POLARITY_WORDS.has(w)) continue
+  for (const [i, w] of tokens.entries()) {
+    if (TOPIC_SKIP.has(w)) continue
+    // "Public servers" identifies a target, while "make servers public" sets a state.
+    if (POLARITY_WORDS.has(w)) {
+      const next = tokens[i + 1]
+      if (!/^(public|private|online|offline)$/.test(w) || !next || TOPIC_SKIP.has(next)) continue
+    }
     out.add(w)
   }
   return out

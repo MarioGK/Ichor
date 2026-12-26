@@ -66,6 +66,9 @@ try {
   // 3. Locate Quest 27 section in docs/god-prompt.md (preserving the proof anchor heading).
   const docPath = resolve(import.meta.dir, "..", "..", "docs", "god-prompt.md")
   const doc = readFileSync(docPath, "utf8")
+  const total = allAbilitiesLen.toLocaleString("en-US")
+  need(doc.includes(`10 abilities = ${total} chars including \`cut\``), `Current HEAD row must report ${total} characters.`)
+  need(doc.includes(`The ten current ability lines total **${total} characters**`), `Current ability total must be ${total} characters.`)
   const expectedHeading = "## Quest 27: The God's own to-do list (original notes #41–#43, now #47–#49, plus regression checks)"
   const headIdx = doc.indexOf(expectedHeading)
   need(headIdx >= 0, `Missing expected Quest 27 heading in ${docPath}`)

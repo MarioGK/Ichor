@@ -252,7 +252,7 @@ Available evidence matching the exact final 240-character `ABILITIES.todo` line 
 | `Q49-Before` | `05c5e5b480c1be4ba84a330f3145ced0d607bb54039ac7bd7ed101119db20e49` (clean commit, 9 abilities = 1,091 chars, no `cut`, 50-note harness from `62027cdf`) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (`2026-12-26T04-22-57-05c5e5b4/summary.json`, `2026-12-26T04-23-17-05c5e5b4/summary.json`; external caches not present on this host) | 26 notes (`ADD` 3 + `OTHER` 23) | 78/78 (9/9 + 69/69) | 78/78 (9/9 + 69/69) | 0 | 0 across 156/156 runs (18 + 138) |
 | `Q49-After-Other` | `62027cdf` + working-tree edits committed at `0117d502` (9 abilities = 1,100 chars, no `cut`, 50-note harness; assembled from 2 interrupted runs + 2 tail runs) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (interrupted 60/138 first & 30/69 later without saved summaries + `2026-12-26T04-40-48-62027cdf/summary.json` [9/9 first] & `2026-12-26T04-47-16-62027cdf/summary.json` [39/39 later]; external caches not present on this host) | 23 `OTHER` notes (additions **Not proven** on `0117d502`) | 69/69 | 69/69 | 0 | 0 on 48/138 tail runs (9 first + 39 later); unrecorded on 90 interrupted turns |
 | `Q49-After-Add-PreSched` | `62027cdf` working tree after filter wording, before final `routines` edit (`own threads:Schedules page only answer`) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (`2026-12-26T04-26-57-62027cdf/summary.json`; external cache not present on this host) | 3 `ADD` notes (`#43`, `#45`, `#46`) | 9/9 | 9/9 | 0 | 0 across 18/18 runs |
-| `Current HEAD` | `f6d0ce75` + Quest 141 repairs (10 abilities = 1,099 chars including `cut`, 50-note suite) | — | No fresh model run | 0 of 50 notes | Not proven (0/150) | Not proven (0/150) | — | Not proven |
+| `Current HEAD` | `f6d0ce75` + Quest 141 repairs (10 abilities = 1,098 chars including `cut`, 50-note suite) | — | No fresh model run | 0 of 50 notes | Not proven (0/150) | Not proven (0/150) | — | Not proven |
 
 **Incompatible revisions, earlier wordings, and overlapping retries kept separate (excluded from the final-line matrix below):**
 - `q27-4-todo-only-1` (222-character `ABILITIES.todo` wording).
@@ -330,7 +330,7 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 
 - `steer` offers `"do":"add|pause|resume|stop|first"` (`first=front`), and `quests[]` offers `"first":false` for a new quest that should go first. Only the owner may set `first`; a member or a quest that is already going live or has ended gets one plain refusal sentence.
 
-The ten current ability lines total **1,099 characters** including newlines (limit 1,100 = 860 plus 240 for to-dos; the nine-ability revision at `0117d502` totaled 1,100 characters before `cut` was joined and `small`/`leader` were shortened). The two historical measurements below each covered eight abilities.
+The ten current ability lines total **1,098 characters** including newlines (limit 1,100 = 860 plus 240 for to-dos; the nine-ability revision at `0117d502` totaled 1,100 characters before `cut` was joined and `small`/`leader` were shortened). The two historical measurements below each covered eight abilities.
 
 ### Quest 27 measurement
 
