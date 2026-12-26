@@ -10,9 +10,14 @@
  *   bun deploy/voice-live.ts [--sound-model antigravity/gemini-4-neon] [--words-model claudeAgent/claude-opus-5-6] [--voices /path/to/piper-models]
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
 import type { Server } from "../src/types.ts"
+
+const realHome = (() => {
+  try { return userInfo().homedir } catch { return homedir() }
+})()
+const homes = [...new Set([homedir(), realHome])]
 
 /** Finds piper / espeak-ng / uvx / nix bin dirs across /nix/store and standard user/system tool paths. */
 function findTtsPathDirs(): string[] {
@@ -35,11 +40,12 @@ function findTtsPathDirs(): string[] {
       }
     }
   } catch {}
-  const home = homedir()
   const standard = [
-    join(home, ".local", "bin"),
-    join(home, ".cargo", "bin"),
-    join(home, ".nix-profile", "bin"),
+    ...homes.flatMap(h => [
+      join(h, ".local", "bin"),
+      join(h, ".cargo", "bin"),
+      join(h, ".nix-profile", "bin"),
+    ]),
     "/nix/var/nix/profiles/default/bin",
     "/run/current-system/sw/bin",
     "/usr/local/bin",
@@ -55,7 +61,7 @@ function findTtsPathDirs(): string[] {
 
 /** Finds an existing /tmp/ichor-voice-models-* directory that already holds both EN and PT Piper voice models. */
 function findCachedVoicesDir(): string | undefined {
-  for (const root of ["/tmp", join(homedir(), ".cache", "ichor")]) {
+  for (const root of ["/tmp", ...homes.map(h => join(h, ".cache", "ichor"))]) {
     try {
       for (const entry of readdirSync(root)) {
         if (!entry.startsWith("ichor-voice-models")) continue
@@ -77,6 +83,8 @@ function findCachedVoicesDir(): string | undefined {
 function parseArgs(argv: string[]) {
   let soundModel = "antigravity/gemini-4-neon"
   let wordsModel = "claudeAgent/claude-opus-5-6"
+  let soundModelExplicit = false
+  let wordsModelExplicit = false
   let voicesDir: string | undefined
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
@@ -84,15 +92,15 @@ function parseArgs(argv: string[]) {
       if (i + 1 >= argv.length) throw new Error(`Missing value for ${a}`)
       return argv[++i]!
     }
-    if (a === "--sound-model") soundModel = next()
-    else if (a === "--words-model") wordsModel = next()
+    if (a === "--sound-model") { soundModel = next(); soundModelExplicit = true }
+    else if (a === "--words-model") { wordsModel = next(); wordsModelExplicit = true }
     else if (a === "--voices") voicesDir = next()
     else if (a === "-h" || a === "--help") {
       console.log("Usage: bun deploy/voice-live.ts [--sound-model provider/model] [--words-model provider/model] [--voices <dir>]")
       process.exit(0)
     }
   }
-  return { soundModel, wordsModel, voicesDir }
+  return { soundModel, wordsModel, soundModelExplicit, wordsModelExplicit, voicesDir }
 }
 
 const args = parseArgs(process.argv.slice(2))
@@ -102,18 +110,32 @@ const audioDir = join(work, "audio")
 mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
 mkdirSync(audioDir, { recursive: true, mode: 0o700 })
 
-// Isolate Ichor store in throwaway directory while keeping real T3CODE_HOME and real SPEECH.
+// Isolate Ichor store in throwaway directory while pointing at the real running T3 Code server and SPEECH config
+// (even when the proof runner isolates HOME to an empty temporary directory).
 process.env.ICHOR_HOME = ichorHome
 process.env.ICHOR_EMPTY = "1"
-const defaultSpeechFile = join(homedir(), ".config", "ichor", "speech.json")
-if (!process.env.SPEECH && !process.env.SPEECH_FILE && existsSync(defaultSpeechFile)) {
-  process.env.SPEECH_FILE = defaultSpeechFile
+const hasT3Runtime = (dir: string) => existsSync(join(dir, "userdata", "server-runtime.json"))
+if (!process.env.T3CODE_HOME) {
+  const curT3 = join(homedir(), ".t3")
+  const realT3 = join(realHome, ".t3")
+  if (!hasT3Runtime(curT3) && hasT3Runtime(realT3)) {
+    process.env.T3CODE_HOME = realT3
+  }
+}
+if (!process.env.SPEECH && !process.env.SPEECH_FILE) {
+  for (const h of homes) {
+    const f = join(h, ".config", "ichor", "speech.json")
+    if (existsSync(f)) {
+      process.env.SPEECH_FILE = f
+      break
+    }
+  }
 }
 
 const { openStore, save, get } = await import("../src/store.ts")
 const { keep } = await import("../src/media.ts")
 const { speech, transcribe } = await import("../src/speech.ts")
-const { probeModel, readServerHearing } = await import("../src/hearing.ts")
+const { makerHearing, probeModel, readServerHearing } = await import("../src/hearing.ts")
 const { bringFilesWithSound } = await import("../src/files.ts")
 const t3 = await import("../src/t3.ts")
 
@@ -264,13 +286,34 @@ try {
     },
   })
 
-  // 3. Read T3 cache flags and run real hearing probes for both models
-  await readServerHearing(server)
+  // 3. Verify running T3 Code server, read cache flags, and run real hearing probes for both models
+  const effectiveT3Home = process.env.T3CODE_HOME ?? join(homedir(), ".t3")
+  if (!hasT3Runtime(effectiveT3Home)) {
+    throw new Error(`No running T3 Code server found at ${effectiveT3Home}; deploy/voice-live.ts requires a running T3 Code server.`)
+  }
+  const cacheRead = await readServerHearing(server)
+  let soundModel = args.soundModel
+  let wordsModel = args.wordsModel
+  if (!args.soundModelExplicit && cacheRead.flags.size && !cacheRead.flags.has(soundModel)) {
+    const keys = [...cacheRead.flags.keys()]
+    const pick = keys.find(k => cacheRead.flags.get(k) === true && k.startsWith("antigravity/gemini"))
+      ?? keys.find(k => cacheRead.flags.get(k) === true && makerHearing(k)?.yes === true)
+    if (pick) soundModel = pick
+  }
+  if (!args.wordsModelExplicit && cacheRead.flags.size && !cacheRead.flags.has(wordsModel)) {
+    const keys = [...cacheRead.flags.keys()]
+    const pick = keys.find(k => k.startsWith("claudeAgent/") && makerHearing(k)?.yes === false)
+      ?? keys.find(k => makerHearing(k)?.yes === false)
+    if (pick) wordsModel = pick
+  }
+
   const [soundProbe, wordsProbe] = [
-    await probeModel(server, args.soundModel, { force: true }),
-    await probeModel(server, args.wordsModel, { force: true }),
+    await probeModel(server, soundModel, { force: true }),
+    await probeModel(server, wordsModel, { force: true }),
   ]
-  console.log(`Probes: ${args.soundModel} => ${soundProbe.real} (${soundProbe.ms ?? "-"} ms), ${args.wordsModel} => ${wordsProbe.real} (${wordsProbe.ms ?? "-"} ms)`)
+  const fmtProbe = (p: { real: string; ms?: number; why?: string }) =>
+    `${p.real} (${p.ms ?? "-"} ms${p.real === "unknown" && p.why ? `, ${p.why}` : ""})`
+  console.log(`Probes: ${soundModel} => ${fmtProbe(soundProbe)}, ${wordsModel} => ${fmtProbe(wordsProbe)}`)
 
   // Store the WAV files in throwaway Ichor media store
   const mediaByCase = new Map<string, string>()
@@ -282,14 +325,14 @@ try {
 
   const runSoundCase = async (c: LiveCase): Promise<Row> => {
     if (c.unavailableWhy || !mediaByCase.has(c.id)) {
-      return { lang: c.lang, model: args.soundModel, way: "not proven", wordsMs: "-", answerMs: "-", answer: c.unavailableWhy ?? "Missing audio" }
+      return { lang: c.lang, model: soundModel, way: "not proven", wordsMs: "-", answerMs: "-", answer: c.unavailableWhy ?? "Missing audio" }
     }
     const mid = mediaByCase.get(c.id)!
-    const brought = await bringFilesWithSound(server!, [mid], { model: args.soundModel, noteText: "" })
+    const brought = await bringFilesWithSound(server!, [mid], { model: soundModel, noteText: "" })
     const t0 = Date.now()
     const run = await t3.start(server!, proj, {
       title: `[VOICE-LIVE][SOUND][${c.lang.toUpperCase()}]`,
-      model: args.soundModel,
+      model: soundModel,
       base: "origin/main",
       branch: `ichor/vl-sound-${c.lang}-${Date.now().toString(36)}`,
       message: `${c.question}\n\nAttached files:\n${brought.text}`,
@@ -299,7 +342,7 @@ try {
     const answer = await waitDone(run)
     return {
       lang: c.lang,
-      model: args.soundModel,
+      model: soundModel,
       way: brought.went[0]?.way ?? "unknown",
       wordsMs: "-",
       answerMs: String(Date.now() - t0),
@@ -312,13 +355,13 @@ try {
     const hasProxy = speech()
     for (const c of activeCases) {
       if (c.unavailableWhy || !mediaByCase.has(c.id)) {
-        rows.push({ lang: c.lang, model: args.wordsModel, way: "not proven", wordsMs: "-", answerMs: "-", answer: c.unavailableWhy ?? "Missing audio" })
+        rows.push({ lang: c.lang, model: wordsModel, way: "not proven", wordsMs: "-", answerMs: "-", answer: c.unavailableWhy ?? "Missing audio" })
         continue
       }
       if (!hasProxy) {
         rows.push({
           lang: c.lang,
-          model: args.wordsModel,
+          model: wordsModel,
           way: "not proven",
           wordsMs: "-",
           answerMs: "-",
@@ -332,11 +375,11 @@ try {
       const wordsMs = Date.now() - tw0
       const cur = get("media", mid)
       if (cur) save("media", { ...cur, words })
-      const brought = await bringFilesWithSound(server!, [mid], { model: args.wordsModel, noteText: "" })
+      const brought = await bringFilesWithSound(server!, [mid], { model: wordsModel, noteText: "" })
       const ta0 = Date.now()
       const run = await t3.start(server!, proj, {
         title: `[VOICE-LIVE][WORDS][${c.lang.toUpperCase()}]`,
-        model: args.wordsModel,
+        model: wordsModel,
         base: "origin/main",
         branch: `ichor/vl-words-${c.lang}-${Date.now().toString(36)}`,
         message: `${c.question}\n\nAttached files:\n${brought.text}`,
@@ -345,7 +388,7 @@ try {
       const answer = await waitDone(run)
       rows.push({
         lang: c.lang,
-        model: args.wordsModel,
+        model: wordsModel,
         way: brought.went[0]?.way ?? "words",
         wordsMs: String(wordsMs),
         answerMs: String(Date.now() - ta0),
