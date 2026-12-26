@@ -22,10 +22,11 @@ trap 'event end' EXIT
 mode=$(cat "$HOME/mode")
 case "$mode" in
   measure) bash -c "$cmd" | tee "$HOME/scan"; exit 0 ;;
-  slow) sleep 1 ;;
+  slow|hold)
+    while [[ ! -f "$ICHOR_HOST_TEST/go" && $SECONDS -lt 35 ]]; do sleep .05; done
+    if [[ "$mode" == slow ]]; then sleep 1; fi ;;
   down) sleep .08; echo "ssh: $id: Connection refused" >&2; exit 255 ;;
   timeout) bash -c "\${cmd%%bash *}sleep 8"; exit 1 ;;
-  hold) for ((i=0;i<1000;i++)); do [[ -f "$ICHOR_HOST_TEST/go" ]] && break; sleep .01; done ;;
   *) sleep .08 ;;
 esac
 case "$mode" in
@@ -141,7 +142,8 @@ async function measureQuick() {
   skills.skillsTiming.quickMs = 0
   const loop = skills.skillsLoop(controller.signal)
   try {
-    await until(() => samples.length === 6, 90_000)
+    // The cold full scan alone can use most of its 90 s deadline on the base revision.
+    await until(() => samples.length === 6, 90_000 + 5 * 30_000)
     console.log("115 entries, transport to notification (ms)", JSON.stringify(samples))
     return samples
   } finally {
@@ -169,8 +171,17 @@ async function round(n: number) {
   })
   const controller = new AbortController()
   const loop = skills.skillsLoop(controller.signal)
-  await Promise.all([skills.look(), skills.look()])
+  const snapshot = Promise.all([skills.look(), skills.look()])
+  // Start the extra delay after both waves of healthy subprocesses finish.
+  // Release depends only on the SSH log, never on the notifications under test.
+  await until(() => {
+    const finished = new Set(events().filter(e => e.kind === "end").map(e => e.id))
+    return healthy.every(id => finished.has(id))
+  }, 30_000)
+  writeFileSync(join(root, "go"), "")
+  await snapshot
   const total = Date.now() - start
+  rmSync(join(root, "go"))
   controller.abort()
   await loop
   off()
@@ -236,7 +247,8 @@ mode("two", "cut")
 mode("three", "missing")
 mode("down", "down")
 throwOn = "four"
-Object.assign(skills.skillsTiming, { fullTimeoutMs: 1000 })
+// This deadline also applies to the real scans whose output we truncate.
+Object.assign(skills.skillsTiming, { fullTimeoutMs: 5000 })
 await skills.look()
 console.log("failure snapshot", JSON.stringify(skills.view().servers))
 for (const [id, reason] of Object.entries(faults)) {
