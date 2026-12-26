@@ -308,7 +308,7 @@ try {
     sent[0]!.payload.title === "Alpha: add 'Secret engine' to the project?"
     && sent[0]!.payload.body === "Built the engine."
     && sent[0]!.payload.tag.startsWith("need-")
-    && sent[0]!.payload.url === `/#w/${oldProject.id}/quest/q2`
+    && sent[0]!.payload.url === "/alpha/2-secret-engine"
     && sent[0]!.payload.kind === "needs"
     && sent[0]!.payload.badge === 3,
     `Wrong ready payload: ${JSON.stringify(sent[0])}`,
@@ -368,7 +368,7 @@ try {
   need(
     askMsg
     && sent.length === 2
-    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/#w/${oldProject.id}/chat/${askMsg.id}` && s.payload.actions?.length === 2),
+    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/alpha/chat/${askMsg.id}` && s.payload.actions?.length === 2),
     `asks=true with answers push wrong: ${JSON.stringify(sent)}`,
   )
   sent.length = 0
@@ -572,7 +572,7 @@ try {
   const testHit = await waitFor("Test push did not arrive.", () => received.shift())
   await verifyVapid(testHit.headers.get("authorization") ?? "", pubKey1, "https://fcm.googleapis.com", "mailto:ichor@example.com")
   const testMsg = JSON.parse(await decryptAes128Gcm(testHit.body, browser))
-  need(testMsg.test === true && testMsg.tag === "test" && testMsg.kind === "test" && testMsg.url === "/#settings", `Bad test payload: ${JSON.stringify(testMsg)}`)
+  need(testMsg.test === true && testMsg.tag === "test" && testMsg.kind === "test" && testMsg.url === "/settings", `Bad test payload: ${JSON.stringify(testMsg)}`)
 
   // Verify zero leakage in WS hello and /api/state
   const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: ownerCookie, origin: url } } as never)
@@ -639,7 +639,7 @@ try {
   const ansRes1 = await (await postPush(ownerCookie, "answer", { endpoint: realEp, key: q1Key, action: "0" })).json() as { ok: boolean }
   need(ansRes1.ok === true, `POST /push/answer failed: ${JSON.stringify(ansRes1)}`)
   const ansRes2 = await (await postPush(ownerCookie, "answer", { endpoint: realEp, key: q1Key, action: "0" })).json() as { ok: boolean; url?: string }
-  need(ansRes2.ok === false && ansRes2.url === "/#w/p1/quest/q1", `Second tap must return ok:false with url: ${JSON.stringify(ansRes2)}`)
+  need(ansRes2.ok === false && ansRes2.url === "/forge/12-restart-quest", `Second tap must return ok:false with url: ${JSON.stringify(ansRes2)}`)
   // Settled q1 triggers a close push for its tag!
   const closeHit = await waitFor("Close push did not arrive after settling via answer.", () => received.shift())
   const closeMsg = JSON.parse(await decryptAes128Gcm(closeHit.body, browser))

@@ -23,6 +23,7 @@ import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } 
 import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import { device, godAt } from "./device.ts"
+import { where } from "./where.ts"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace.
@@ -216,18 +217,17 @@ function App() {
   useNotify({ live, route, page, view, project, asks })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
-    const to = live.seen ? oldLink(location.hash, live.project) : undefined
-    if (to) location.replace(`#${to}`)
+    const to = live.seen ? oldLink(where(), live.project) : undefined
+    if (to) go(to, true)
   }, [live.seen, live.project, route])
   useEffect(() => {
     if (!historyNoteDest) return
-    const want = `#${historyNoteDest}`
-    if (location.hash !== want) location.replace(want)
+    go(historyNoteDest, true)
   }, [historyNoteDest])
   useEffect(() => {
     if (!live.seen || !isOwner(live.me)) return
     if (route.at === "settings" && route.id === "add") {
-      location.replace("#settings")
+      go("settings", true)
       openAdd()
     }
   }, [live.seen, guest, route.at, route.id])
@@ -428,10 +428,10 @@ function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: 
 }
 
 // Who wants to begin in the chat comes to the one they were in last.
-if (!location.hash && device().start === "chat") {
+if (!where() && device().start === "chat") {
   let last = ""
   try { last = localStorage.getItem("last") ?? "" } catch {}
-  if (/^w\/[\w.-]+$/.test(last)) location.replace(`#${last}/chat`)
+  if (/^w\/[\w.-]+$/.test(last)) go(`${last}/chat`, true)
 }
 
 function WaitingVoice({ speech, ...props }: { route: Route; project?: Project; view: string; speech: boolean }) {

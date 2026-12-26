@@ -64,6 +64,7 @@ import {
   type Visit,
 } from "../seen.ts"
 import { questPath } from "../ui.tsx"
+import { where } from "../where.ts"
 import { useJumpSeq } from "./search.tsx"
 import { ChatModels, LimitModels } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
@@ -3227,7 +3228,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     clearTimeout(lookTimerRef.current)
     cancelInFlightUnread()
     if (activeVisit?.visit.chatKey === chatKey) {
-      const nextRoute = parseRoute(location.hash)
+      const nextRoute = parseRoute(where())
       const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === "w" && nextRoute.id === projectId
       if (toQuest) {
         const suspended = leaveVisit(activeVisit.visit, "quest", Date.now())

@@ -4,6 +4,7 @@ import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { isPage, renamed, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
@@ -155,7 +156,7 @@ function setProject(x: Record<string, unknown>) {
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
   if (old) {
-    const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (archived === true) { archiveProject(next); return next }
     const saved = save("project", next)
     godModelChanged(saved, old.models.god, saved.models.god)
@@ -655,6 +656,12 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
 type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
 type Socket = PageSocket | agents.AgentSocketData
 
+/** The app, as it also lies at "/". In development Bun makes it. */
+function page(): Response | Promise<Response> {
+  const app = files.get("/")
+  return app ? new Response(app.body, { headers: { "content-type": app.body.type, "cache-control": app.cache } }) : fetch(new URL("/", server.url))
+}
+
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
   // The session with which Ichor tries its own page can only look, whatever is asked for.
@@ -663,6 +670,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  // Every place in Ichor has an address of its own, and the app itself finds what is there.
+  if (reads && path !== "/" && isPage(path) && r.headers.get("accept")?.includes("text/html")) return page()
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -698,7 +707,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     }
     return toPage(out.cookie)
   }
-  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login()
+  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login(wayBack(url.searchParams.get("to")))
   if (path === "/auth/callback" && reads) {
     if (hurried("callback")) return slow()
     s.timeout(r, 30)

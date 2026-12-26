@@ -326,7 +326,7 @@ addEventListener("fetch", event => {
     event.respondWith((async () => {
       try {
         const answer = await fetch(request)
-        if (url.pathname === "/" && (answer.status === 502 || answer.status === 503 || answer.status === 504)) return offline()
+        if (isPage(url.pathname) && (answer.status === 502 || answer.status === 503 || answer.status === 504)) return offline()
         return answer
       } catch {
         return offline()
@@ -334,6 +334,13 @@ addEventListener("fetch", event => {
     })())
   }
 })
+
+// The same list as `ANSWERED` in src/address.ts: what the server answers itself is no page of the app.
+const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "media", "models", "open", "pdfjs", "push", "quota", "relay", "share", "voice"]
+function isPage(path) {
+  const first = path.split("/")[1] || ""
+  return !ANSWERED.includes(first) && !first.includes(".")
+}
 
 function setBadge(count) {
   const n = Number(count)
@@ -357,7 +364,7 @@ async function openTarget(raw) {
   const target = resolveUrl(raw)
   const windows = await clients.matchAll({ type: "window", includeUncontrolled: true })
   const page = windows.find(w => {
-    try { return new URL(w.url).pathname === "/" } catch { return false }
+    try { return isPage(new URL(w.url).pathname) } catch { return false }
   })
   if (page) {
     try { await page.focus() } catch {}

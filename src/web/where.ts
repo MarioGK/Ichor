@@ -1,0 +1,99 @@
+/** Where the page is. Inside it is always an address by ids ("w/ID/quest/ID", see `routes.ts`), in the browser it stands in words
+ *  (`../address.ts`). Links in the page keep their "#w/ID/...", and so do links from before: they turn into words here. */
+import { inner, isPage, words } from "../address.ts"
+import { liveSnapshot, onLive } from "./live.ts"
+
+const browser = typeof document !== "undefined" && typeof location !== "undefined" && typeof history !== "undefined"
+/** The present inner address, the browser's address that it was read from, and whether all of it is known. */
+let at = "", from: string | undefined, sure = false
+
+/** The inner address of any link to Ichor. */
+export function innerOf(address: string): string {
+  const cut = address.indexOf("#")
+  return cut >= 0 ? address.slice(cut + 1) : inner(address, liveSnapshot().project, liveSnapshot().quest).to
+}
+
+/** The inner address of the page, without "#". A name that is not known yet is looked for again. */
+export function where(): string {
+  if (!browser || (sure && from === location.href)) return at
+  from = location.href
+  const cut = from.indexOf("#")
+  if (cut >= 0) { sure = true; return at = from.slice(cut + 1) }
+  const live = liveSnapshot(), read = inner(location.pathname + location.search, live.project, live.quest)
+  sure = read.found
+  return at = read.to
+}
+
+const inWords = (to: string) => words(to, liveSnapshot().project, liveSnapshot().quest)
+/** Puts the words into the bar when they are not there yet: after an old link, a new name, or a quest that has just come. */
+function tidy() {
+  if (!liveSnapshot().seen) return
+  const to = where(), url = to ? inWords(to) : "/"
+  if (!sure || !url || (!location.href.includes("#") && (location.pathname + location.search === url || (!to && location.pathname === "/")))) return
+  try { history.replaceState(history.state, "", url) } catch { return }
+  from = location.href
+}
+const tell = () => dispatchEvent(new HashChangeEvent("hashchange"))
+
+/** Goes to an inner address, or puts it in place of the present one. */
+export function go(to: string, instead = false) {
+  to = to.replace(/^#/, "")
+  if (to === where() && sure) return tidy()
+  // A place without words, such as a workspace that was made a moment ago, gets them as soon as they are known.
+  const url = to ? inWords(to) ?? `/#${to}` : "/"
+  if (instead) history.replaceState(null, "", url)
+  else history.pushState(null, "", url)
+  at = to; from = location.href; sure = true
+  tell()
+}
+
+/** Hears of every change of the place. */
+export const onWhere = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
+
+if (browser) {
+  addEventListener("hashchange", tidy, true)
+  // Back and forward between two addresses in words. With a "#" the browser says so itself.
+  addEventListener("popstate", () => {
+    const before = at
+    if (location.href.includes("#") || where() === before) return
+    tidy()
+    tell()
+  }, true)
+  let projects: unknown, quests: unknown
+  onLive(() => {
+    const live = liveSnapshot()
+    if (!live.seen || (projects === live.project && quests === live.quest)) return
+    projects = live.project; quests = live.quest
+    tidy()
+  })
+
+  // A link that one opens in a new tab or copies has its words, too. A plain click takes the inner address again.
+  const own = new WeakMap<Element, { inner: string; url: string }>()
+  const linkOf = (e: Event) => (e.target instanceof Element ? e.target.closest("a[href]") : null)
+  const lift = (e: Event) => {
+    const a = linkOf(e), href = a?.getAttribute("href")
+    if (!a || !href?.startsWith("#")) return
+    const url = href === "#" ? "/" : inWords(href.slice(1))
+    if (url) { own.set(a, { inner: href, url }); a.setAttribute("href", url) }
+  }
+  for (const e of ["pointerover", "pointerdown", "focusin", "contextmenu"]) addEventListener(e, lift, true)
+  const plain = (e: MouseEvent) => !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+  window.addEventListener("click", e => {
+    const a = linkOf(e), was = a && own.get(a)
+    if (was && plain(e) && a.getAttribute("href") === was.url) a.setAttribute("href", was.inner)
+  }, true)
+  window.addEventListener("click", e => {
+    const a = linkOf(e), href = a?.getAttribute("href")
+    if (!a || !href || e.defaultPrevented || !plain(e) || a.hasAttribute("download") || !["", "_self", null].includes(a.getAttribute("target"))) return
+    if (!href.startsWith("#") && !(href.startsWith("/") && isPage(href.split(/[?#]/)[0]!))) return
+    e.preventDefault()
+    go(innerOf(href))
+  })
+}
+
+/** The way to sign in that leads back to this place. */
+export function signInHref(): string {
+  if (!browser) return "/auth/login"
+  const here = location.pathname + location.search + location.hash
+  return here === "/" ? "/auth/login" : `/auth/login?to=${encodeURIComponent(here)}`
+}
