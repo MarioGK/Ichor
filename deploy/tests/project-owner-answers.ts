@@ -18,7 +18,6 @@ try {
   const { allow } = await import("../../src/allow.ts")
   const { orders } = await import("../../src/orders/answer.ts")
   const { orders: chat } = await import("../../src/orders/say.ts")
-  const { acceptProjectReply } = await import("../../src/project-answer.ts")
   const { recordQuestion, setAnswerHandler } = await import("../../src/ask.ts")
   const { createAskRunner } = await import("../../src/ask-run.ts")
   const oa = await import("../../src/owner-action.ts")
@@ -133,6 +132,8 @@ try {
   submit(scoped, retry, "try again!")
   assert.equal(get("quest", retry.quest)!.questions![0]!.answer, "Try again")
 
+  // Run the permission race on the pre-feature code before loading the new reply helper.
+  const { acceptProjectReply } = await import("../../src/project-answer.ts")
   const god = (to?: string) => save("message", { id: newId(), project: p.id, from: "god", asks: true, text: "Release?", at: Date.now(), to })
   function reply(me: Me, message: string, id = newId()) {
     const input = { id, project: p.id, text: "Yes", re: { message } }
