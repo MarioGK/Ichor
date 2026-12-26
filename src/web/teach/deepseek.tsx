@@ -37,7 +37,7 @@ function catalogIssue(read: ServerCatalog | undefined, now: number) {
 // Match Party placement and serverHeadroom in servers.ts. A listing never reserves a place.
 function blocked(s: Server, now: number) {
   if (!s.on) return "Disabled"
-  if (s.only === "gods") return "Gods only"
+  if (s.only === "gods") return "Gods and Angels only"
   if (s.rented && (s.rented.state !== "awake" || s.rented.drain)) return "Not taking work"
   const l = s.load
   if (!l) return "Status unknown"

@@ -3,6 +3,7 @@
  * Every command through exec wakes a sleeping machine and so costs money, which is why a machine that Ichor put to
  * sleep is left alone here.
  */
+import { gunzipSync, gzipSync } from "node:zlib"
 import { hideKeys, keyOf } from "./rent-keys.ts"
 import type { Ran } from "./servers.ts"
 import { all } from "./store.ts"
@@ -123,6 +124,11 @@ export async function exec(instance: string, script: string, env: Record<string,
     // Linux refuses one argument above 128 KB, so a long input arrives in parts before the script runs.
     const file = `/tmp/ichor-${crypto.randomUUID()}`
     let data = base64(input)
+    // Keep large text input in one request when possible.
+    const packed = data.length > 60_000 && data.length <= 24_000_000 ? gzipSync(input, { level: 1 }).toString("base64") : undefined
+    const zipped = !!packed && packed.length < data.length
+    if (zipped) data = packed!
+    const decode = zipped ? "base64 -d | gzip -dc" : "base64 -d"
     const parts = data.length > 60_000
     for (let i = 0; parts && i < data.length; i += 60_000) {
       const r = await command(rented.key, instance, `umask 077; printf %s ${data.slice(i, i + 60_000)} >> ${file}`, ms)
@@ -130,8 +136,15 @@ export async function exec(instance: string, script: string, env: Record<string,
     }
     if (parts) data = ""
     const seconds = Math.ceil(ms / 1000), mark = `@long-${crypto.randomUUID()}`
-    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d /tmp/ichor-XXXXXXXXXX) || exit 1; ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
-    const long = r.stdout.startsWith(mark) ? r.stdout.trim().split(" ") : undefined
+    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d /tmp/ichor-XXXXXXXXXX) || exit 1; ${parts ? `${decode} < ${file} > $d/i; ok=$?; rm -f ${file}; test "$ok" = 0` : `printf %s '${data}' | ${decode} > $d/i`} || { rm -rf $d; exit 1; }; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; elif [ "$n" -le 16777216 ] && gzip -1c $d/o > $d/z && [ "$(wc -c < $d/z)" -le ${SAID} ]; then echo "${mark} $n gzip"; base64 -w0 $d/z; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
+    const header = r.stdout.startsWith(mark) ? r.stdout.split("\n", 1)[0]! : ""
+    if (header.endsWith(" gzip")) {
+      const length = Number(header.split(" ")[1])
+      const bytes = gunzipSync(Buffer.from(r.stdout.slice(header.length + 1), "base64"), { maxOutputLength: 16_777_216 })
+      if (bytes.length !== length) throw new Error("Incomplete compressed command output.")
+      r.stdout = bytes.toString()
+    }
+    const long = header && !header.endsWith(" gzip") ? header.trim().split(" ") : undefined
     let out = r.stdout
     if (long) {
       const [, size, path] = long, bytes = Number(size)

@@ -323,7 +323,7 @@ async function deepseek() {
         if (!local) need((await text(offer("gamma", key))).includes("Limited until"), "only gamma is limited")
         need((await text(server("empty"))).includes(old) && !(await text(server("empty"))).includes(key), "past work survives, listed:false is absent")
         for (const [id, word] of Object.entries({ stale: "Stale catalog", failed: "Refresh failed", unknown: "read unknown",
-          partial: "Incomplete", empty: "No DeepSeek offers", off: "Disabled", away: "Offline", reserved: "Gods only", unread: "Catalog unread" })) {
+          partial: "Incomplete", empty: "No DeepSeek offers", off: "Disabled", away: "Offline", reserved: "Gods and Angels only", unread: "Catalog unread" })) {
           need((await text(server(id))).includes(word), id + " needs " + word)
           need(!await page.eval(`!!document.querySelector(${q(server(id) + " button")})`), id + " cannot be chosen")
         }

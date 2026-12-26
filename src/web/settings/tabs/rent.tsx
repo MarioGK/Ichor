@@ -16,9 +16,10 @@ const S = items({
   type: { name: "Kind of machine", what: "Whether it shares its processors with strangers.", help: "Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes.", words: "shared vm performance fast dedicated" },
   size: { name: "Size", what: "Bigger ones compile and test faster, and cost more.", help: "Only sizes that Agent 37 really has. A machine of another size is ended at its next sleep, and a new one takes its place.", words: "cpu cores processors memory ram gb big small" },
   disk_gb: { name: "Disk of each", what: "Room for the repository and what is built from it.", help: "It costs a little also while a machine sleeps. Counts for new machines.", words: "size storage gb space" },
-  machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Sleep after work lets current jobs finish. New work may wake the machine again. Wake now uses your existing limits.", words: "agent37 list awake asleep instances copy ip tailscale wake sleep" },
+  machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Sleep after work lets current jobs finish. New work may wake the machine again. Wake now uses your existing limits.", words: "agent37 list awake asleep instances copy ip tailscale wake sleep terminal diagnostics logs usage savings models" },
   tools: { name: "Tools on a machine", what: "The same programs and versions as on your own servers.", help: "Ichor builds an image with all of them by itself, tests it on a real machine, and only then uses it. It holds no key: each machine gets its own short one at its start.", words: "image versions programs docker codex opencode claude browser" },
-  use: { name: "What they are for", what: "They test. Agents write there only in need, if you like.", help: "Tests use processors, writing hardly does. So agents that write only go there when your own servers are short of memory.", words: "purpose compile testing agents" },
+  use: { name: "What they are for", what: "Choose whether writing agents can use these machines too.", help: "Adaptive scheduling can place writing agents on a compatible machine that is already awake.", words: "purpose compile testing agents" },
+  adaptive: { name: "Adaptive scheduling", what: "Use paid capacity first and prepare for upcoming tests.", help: "When local servers are busy and two builders have tests ahead, one sleeping machine may wake early. Idle machines release memory to other workspaces without sharing their files. Quiet workspaces sleep after two minutes or sooner.", words: "forecast prewarm speed cost capacity balance" },
   wait_s: { name: "Wait for your own servers", what: "So long work waits before a machine is made for it.", help: "Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest.", words: "patience seconds delay" },
   idle_min: { name: "Sleep when idle for", what: "A sleeping machine costs only its disk.", help: "Waking takes up to two minutes, so very short times slow the work down.", words: "pause idle time minutes" },
   delete_days: { name: "Delete after sleeping for", what: "Then it costs nothing any more.", help: "What was worked on is saved before. The next work gets a new machine.", words: "remove days end" },
@@ -59,8 +60,9 @@ function View() {
       <Tools s={S.tools} image={main?.rent_images?.shared} />
     </Section>
     <Section title="When they work">
-      <Choice s={S.use} value={rent.use ?? "both"} usual={usual.use} options={[["both", "Tests, and writing in need"], ["tests", "Only tests"]]} save={use => change("rent", { use })} />
-      <Num {...keep("wait_s")} least={0} most={3600} unit="seconds" step={15} />
+      <Choice s={S.use} value={rent.use ?? "both"} usual={usual.use} options={[["both", "Tests and writing"], ["tests", "Only tests"]]} save={use => change("rent", { use })} />
+      <Switch s={S.adaptive} value={!!rent.adaptive} usual={false} save={adaptive => change("rent", { adaptive })} ask={on => on ? "Early wakes use your current spending limits." : undefined} />
+      <Num {...keep("wait_s")} least={0} most={3600} unit="seconds" step={5} />
     </Section>
     <Section title="When there is nothing to do">
       <Num {...keep("idle_min")} least={1} most={10080} unit="minutes" step={5} />

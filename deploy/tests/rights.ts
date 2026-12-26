@@ -107,6 +107,7 @@ try {
   for (const x of [{ push: "alone" }, { url: "https://example.invalid/x.git" }, { branch: "x" }, { live: "" }, { archived: true }, { routing: "do it" }, { members: ["out"] }]) await mem.refused("project", { id: "harbor", ...x }, ONLY)
   await mem.refused("project", { url: "https://example.invalid/new.git" }, ONLY)
   await mem.refused("leader", { id: "lh", archived: true }, ONLY)
+  await mem.refused("rent.console", { id: "rented-1", action: "command", command: "pwd" }, ONLY)
   await mem.refused("server", { id: "delta", on: true, ssh: "x@y" }, ONLY)
   await mem.refused("quest", { id: "h4", what: "push" }, ONLY)
   for (const id of ["h5", "h6"]) for (const text of ["", "yes", "repair\nx"]) await mem.refused("quest", { id, what: "back", text }, ONLY)

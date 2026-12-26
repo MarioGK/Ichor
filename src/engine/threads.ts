@@ -4,16 +4,17 @@ import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
-import { canRun, modelList } from "../catalog.ts"
+import { canRun } from "../catalog.ts"
 import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { FLASH_ANGEL } from "../model-sets.ts"
 import { atLimit, modelFailure, limitHit, limitSaid, noServer, pick, spent, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
-import { allowed, place, run, takes, type Ran, reserve } from "../servers.ts"
+import { forGods } from "../server-role.ts"
+import { place, run, takes, type Ran, reserve } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
-import { angelPlace } from "./angel-place.ts"
+import { angelPlace, reviewServer } from "./angel-place.ts"
 import { all, get, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -288,18 +289,7 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
   return `\nThe history of this workspace's quests, to read when it helps:\n${paths.join("\n")}`
 }
 
-/** Flash must be explicitly enabled in the catalog on a server the workspace may use. */
-export function placeFlashAngel(p: Project, quest?: string, accept: (s: Server) => boolean = () => true): Server | Wait {
-  const flash = modelList().models.find(m => m.key === FLASH_ANGEL)
-  const ready = new Set(flash?.servers.filter(s => s.listed && s.can && !s.until).map(s => s.id))
-  const fits = (s: Server) => !s.rented && ready.has(s.id) && accept(s)
-  if (!all("server").some(s => s.on && allowed(p, s) && fits(s))) {
-    return { wait: "The Angel is waiting for a server with DeepSeek Flash via CLI Proxy.", cause: "room" }
-  }
-  // Use the usual capacity and workspace rules without requesting a rental or probing one.
-  const server = place(p, quest, undefined, fits, true)
-  return "full" in server ? { wait: server.full, cause: server.cause, owner: server.cause === "owner" } : server
-}
+export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, FLASH_ANGEL, quest)
 
 type Start = { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }
 
@@ -327,7 +317,8 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid, skip)
   }
   const supports = x.task || tier === "judge" ? supportsTask : canRun
-  if (tier !== "judge") {
+  // Merge tasks use the Angel model, but their edits and pushes belong on workers.
+  if (tier !== "judge" || x.task) {
     const m = decide()
     if ("wait" in m) return m
     if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
@@ -343,24 +334,20 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     if ("wait" in m) return waiting ?? m
     if (waiting && skip.has(m.model)) return waiting
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-    const denied = new Set<string>()
-    for (;;) {
-      const seat = await angelPlace(p, quest, !!q?.small, runModel, x.title, denied,
-        m.model === FLASH_ANGEL ? accept => placeFlashAngel(p, quest, accept) : undefined)
-      if ("wait" in seat) {
-        if (get("project", p.id)?.archived) return seat
-        waiting ??= seat
-        skip.add(m.model)
-        break
-      }
+    const seat = await angelPlace(p, quest, runModel, x.title)
+    if ("wait" in seat) {
+      if (get("project", p.id)?.archived) return seat
+      waiting ??= seat
+    } else {
       try {
         return await launch(p, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(skip, true), supports)
       } catch (e) {
         if (!(e instanceof ProjectRefusal)) throw e
         refuseProvider(seat.server, p, runModel)
-        denied.add(seat.server.id)
+        waiting ??= { wait: "The Angel is waiting for provider access on beta.", cause: "room" }
       }
     }
+    skip.add(m.model)
   }
 }
 
@@ -396,7 +383,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         const current = decide()
         if ("wait" in current) return current
         const server = get("server", s.id)
-        if (current.model !== pickedModel || !server?.on || !takes(get("project", p.id) ?? p, server) || !supports(server, pickedModel))
+        if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, pickedModel))
           return { wait: "Model availability changed. Choosing again." }
       }
       const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra), sound: soundOpt })
@@ -415,8 +402,11 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         return { wait: e.message }
       }
       const failure = modelFailure(message(e), runModel)
-      if (tier === "judge" && failure === "disabled") throw new ProjectRefusal(message(e))
-      if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
+      if (tier === "judge" && !x.task && failure === "disabled") throw new ProjectRefusal(message(e))
+      if (blames(s.id, p.id, quest, message(e))) {
+        const wait = tier === "judge" && !x.task ? "The Angel could not start on beta. I will try again." : `${s.id} could not start it. It goes to another server.`
+        return { wait, cause: "room" }
+      }
       if (failure === "capacity") return { wait: `The model ${pickedModel} is temporarily unavailable. I will try again shortly.`, cause: "room" }
       if (failure !== "limit") throw e
       spent(pickedModel, message(e))

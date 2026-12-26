@@ -1,6 +1,6 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { worker } from "./server-role.ts"
-import { answers, rentedCan } from "./rent-models.ts"
+import { answers, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
 import { keyNow } from "./rent-keys.ts"
@@ -204,7 +204,7 @@ export async function watchServers(): Promise<never> {
 
 export { rentedCan }
 
-/** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
+/** The dedicated T3 server for Gods and Angels. */
 export { forGods } from "./server-role.ts"
 
 /** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */
@@ -357,6 +357,14 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   const modelWait = () => {
     if (!can || !may.length || able.length) return
     if (model && may.some(s => s.rented && answers(s, model) === undefined)) return STILL_ASKS
+    // An own server without this model used to prevent even a compatible rental from being considered.
+    const r = rentOf(p.id)
+    if (!ask && quest && model && rentedCan(model) && r.on && r.adaptive && r.use !== "tests" && !p.archived &&
+        !settings().rent_state?.halted && p.rule !== "only" && !may.some(s => s.rented)) {
+      wished.set(p.id, (wished.get(p.id) ?? new Set()).add(model))
+      waiting.set(p.id, Date.now())
+      return { full: rentWait(p.id) ?? COMING, cause: "room" } as const
+    }
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true } as const
   }
   if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
