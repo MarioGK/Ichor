@@ -968,6 +968,12 @@ function waits(p: Project, m: Note, why: string, owner = false, reason = wakeRea
   })
 }
 
+// A model or placement block prevents every queued wake from starting, regardless of lane.
+function projectWait(p: Project, first: Note, reason: string, owner = false, chat?: string) {
+  if (!first.wake && chat !== undefined) waits(p, first, chat, owner)
+  for (const m of openNotes(p)) if (m.wake) blockWake(p.id, m, reason, owner)
+}
+
 // once() passes the same project snapshot to godStep and its failure callback.
 // Preserve the attempted note across that handoff even when the queue changes.
 const failedStarts = new WeakMap<Project, Note>()
@@ -1103,17 +1109,14 @@ async function starting(p: Kept, snapshot: Project) {
   const chosen = pick(p, "god")
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
-    return waits(p, first, chosen.wait, owner, owner && !chosen.wants ? wakeReason.missing : wakeReason.model)
+    return projectWait(p, first, owner && !chosen.wants ? wakeReason.missing : wakeReason.model, owner, chosen.wait)
   }
 
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   // The home of the Gods has only just gone, such as after a start of Ichor: a moment later it is there again.
-  if (soonHome(p, can, old?.server)) {
-    if (wakeNote) blockWake(p.id, wakeNote, wakeReason.server, false)
-    return
-  }
+  if (soonHome(p, can, old?.server)) return projectWait(p, first, wakeReason.server)
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
@@ -1165,11 +1168,10 @@ async function starting(p: Kept, snapshot: Project) {
   }
   const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) {
-    const measuring = s.full === "The servers are being measured."
-    if (measuring && !wakeNote) return
+    if (s.full === "The servers are being measured.") return projectWait(p, first, wakeReason.measuring)
     const owner = s.cause === "owner"
-    return waits(p, first, s.none ? noServer(chosen.model) : s.full, owner,
-      measuring ? wakeReason.measuring : owner ? wakeReason.server : wakeReason.room)
+    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner,
+      s.none ? noServer(chosen.model) : s.full)
   }
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),

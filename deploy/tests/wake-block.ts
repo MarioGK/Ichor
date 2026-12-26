@@ -113,7 +113,40 @@ await ticks("limit", 10)
 asked("limit")
 console.log("Only model limited for 40 ticks, one question on attempt 30.")
 
-limited.clear()
+for (const id of ["queued-limit", "queued-room"]) {
+  if (id === "queued-room") {
+    limited.clear()
+    server(0)
+  }
+  fixture(id)
+  const chat = `chat-${id}`, other = `other-${id}`
+  save("message", { id: chat, project: id, from: "you", note: "open", text: "Hello", at: now - 1 })
+  stuckTick(save("quest", { ...quest(id), id: other, n: all("quest").length + 1, help: undefined }))
+  const stale = note(other)
+  const q = quest(other)
+  stuckTick(save("quest", { ...q, help: { ...q.help!, n: q.help!.n + 1 } }))
+
+  await ticks(id, 29)
+  assert.equal(replies(id).length, 1)
+  assert.ok(replies(id)[0]!.id.startsWith(`waits-${chat}-`))
+  for (const key of [id, other]) {
+    assert.equal(quest(key).help?.blocked?.ticks, 29)
+    assert.match(say(quest(key)).now, id === "queued-limit" ? /model.*limit/i : /server.*room/i)
+    assert.equal(needsYou(quest(key)), false)
+  }
+  await ticks(id, 11)
+  assert.equal(get("message", chat)?.note, "open")
+  assert.equal(replies(id).length, 3)
+  assert.equal(get("message", fixChatId(other, stale.wake!.n)), undefined)
+  for (const key of [id, other]) {
+    const fix = get("message", fixChatId(key, quest(key).help!.n))
+    assert.ok(fix?.asks)
+    assert.match(fix.text, /\?.*yes or no/i)
+    assert.equal(needsYou(quest(key)), true)
+  }
+}
+console.log("Older chat kept its notice and both current wakes asked once under model and server blocks.")
+
 fixture("missing", "")
 await ticks("missing")
 asked("missing")
