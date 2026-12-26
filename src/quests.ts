@@ -192,8 +192,6 @@ export type KeptTask = Task & {
   mergeTries?: number
   /** Merge task context (one line about what the other change wanted). */
   merge?: { other?: string }
-  /** Commit already verified with git merge-tree before starting a helper check. */
-  mergeOk?: string
   /** Number of quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
@@ -1228,7 +1226,6 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     proved: undefined,
     agentProve: undefined,
     picAsked: undefined,
-    mergeOk: undefined,
     checked: undefined,
     notes: undefined,
     shots: undefined,
@@ -2576,12 +2573,12 @@ async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: string, 
     if (now.run) void settle(now.run)
     taskWaits.delete(now.id)
     const tried = [...(now.tried ?? []), clean(why, 10_000)]
-    save("task", { ...now, state: "stuck", why: `Could not merge with origin/${B} after ${TASK_MERGES} tries (${fileList}).`, tried, mergeTries, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
+    save("task", { ...now, state: "stuck", why: `Could not merge with origin/${B} after ${TASK_MERGES} tries (${fileList}).`, tried, mergeTries, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
     return
   }
   const waiting = save("task", {
     ...now, state: "waiting", why, mergeTries,
-    commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
+    commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
     retryRun: !!now.run, retryProof: undefined, retryMerge: { files, questBranch: B }, parked: undefined,
   } as KeptTask) as KeptTask
   if (fresh(q)?.state === "working") {
@@ -2628,7 +2625,7 @@ git push -q origin "HEAD:refs/heads/$B"`, { B })
     ...now, state: "waiting", run: r, ...(join && { after: [...new Set([...now.after, join.n])] }),
     // A join that was there before may have begun too early for this part, so then it may ask once more.
     ...(!found && { gotMain: true }),
-    commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
+    commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
     retryRun: true, retryProof: undefined, retryMerge: { files: [], questBranch: B, need }, parked: undefined,
   } as KeptTask)
   updateQuestWait(p, nq)
@@ -2662,7 +2659,7 @@ git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit) return
   // Its thread stays open until the quest is over: what the shared test finds in this part goes back there.
   taskWaits.delete(t.id)
-  save("task", { ...after, state: "done", why: undefined, mergeOk: undefined, shots: undefined, agentProve: undefined, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
+  save("task", { ...after, state: "done", why: undefined, shots: undefined, agentProve: undefined, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
   updateQuestWait(p, q, { what: "done", n: after.n, server: after.run?.server })
 }
 
@@ -2683,7 +2680,7 @@ async function failTaskProof(
     taskWaits.delete(now.id)
     save("task", {
       ...now, state: "stuck", ...(proofs && { proofs }), proved: undefined, commit: undefined, proofTarget: undefined,
-      mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, agentProve: undefined, result: undefined,
+      checked: undefined, notes: undefined, shots: undefined, agentProve: undefined, result: undefined,
       checkTries: 0, retryRun: undefined, retryProof: undefined, parked: undefined,
       ...(extra.picAsked && { picAsked: true }), why, tried,
     } as KeptTask)
@@ -2691,7 +2688,7 @@ async function failTaskProof(
   }
   const waiting = save("task", {
     ...now, state: "waiting", ...(proofs && { proofs }), proved: undefined, commit: undefined, proofTarget: undefined,
-    mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, agentProve: undefined, result: undefined,
+    checked: undefined, notes: undefined, shots: undefined, agentProve: undefined, result: undefined,
     checkTries: 0, retryRun: !!now.run, retryProof: true, parked: undefined,
     ...(extra.picAsked && { picAsked: true }), why, tried,
   } as KeptTask) as KeptTask
@@ -2806,7 +2803,7 @@ async function taskStep(questId: string, id: string) {
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
     if (get("project", p.id)?.archived || !now || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    save("task", { ...now, stands: standsAfter(p, q, now, r.model), state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+    save("task", { ...now, stands: standsAfter(p, q, now, r.model), state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
     if (cur.parked?.from && cur.parked.from !== r.server) r.from = cur.parked.from
     if (r.from && cur.parked?.why) r.here = `${cur.parked.why} ${r.here ?? ""}`.trim()
     rememberThread(q.id, r.thread)
@@ -2890,7 +2887,7 @@ async function taskStep(questId: string, id: string) {
     const tried = [...(cur.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
     const state = cur.tries < TASK_TRIES && !(cur.together && cur.tested && saidNo) ? "waiting" : "stuck"
-    save("task", { ...cur, run: done, why, tried, state, parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
+    save("task", { ...cur, run: done, why, tried, state, parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
   }
@@ -2986,7 +2983,7 @@ fi`, { T: r.branch ?? "", B, MUST: now.role === "tester" || fixes.length ? "" : 
     return
   }
   const stored = save("task", {
-    ...now, run: done, commit, base, proofTarget: undefined, mergeOk: undefined, summary, result,
+    ...now, run: done, commit, base, proofTarget: undefined, summary, result,
     agentProve: agentProve.length ? agentProve : undefined, proofs: undefined, proved: undefined,
     shots, check: undefined, checked: undefined, notes: undefined, checkTries: 0, why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined,
   } as KeptTask) as KeptTask
