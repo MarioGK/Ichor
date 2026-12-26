@@ -19,6 +19,8 @@ The map shows up to eight [traveling parties](../../src/web/atlas/party-journey.
 
 The [quest creation animation](../../src/web/effects/posted.ts) plays when [new work arrives](../../deploy/tests/quest-posted.ts). During a delivery, [the map pauses background motion](../../deploy/tests/atlas-effects.ts) so you can still pan and zoom while the delivery plays. The delivery seal heads toward the visible Citadel and the scenery resumes afterward.
 
+With effects enabled, [captions](../../src/web/effects/caption-queue.ts) explain quest events even when the card is offscreen or motion is reduced. If several happen together, [each gets time to read](../../deploy/tests/effect-caption-queue.ts) while Ichor is in front. You can keep working as the next animation starts.
+
 ## Quick actions
 
 Right-click a party or quest to open it, view proof or copy its link. [Actions](../../src/web/game/context-menu.tsx) depend on the item and your access. Hold a party, city or navigation item on a phone, or press Shift+F10 on a focused item. Shift+right-click keeps the browser menu. [Text selections and input fields](../../deploy/tests/context-menu.ts) keep their usual menus. The [icon guide](../sigils/icons.md) lists the [tested command icons](../../deploy/tests/icons.ts).
