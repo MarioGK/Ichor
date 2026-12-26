@@ -102,7 +102,7 @@ for (const [look, say] of [[{ state: "done", text: "No idea.", link: "" }, /read
 }
 const slow = await finish({ state: "busy", text: "", link: "" }, { started: Date.now() - tryTiming.longestMs })
 need(slow.now.state === "failed" && /too long/.test(slow.now.why!) && slow.did.includes("stop") && slow.did.includes("settle"), `Too long: ${JSON.stringify(slow)}`)
-const full = await finish({ state: "failed", text: "", link: "", why: "Usage limit reached. Resets in 10m" })
+const full = await finish({ state: "failed", text: "", link: "", why: "Claude usage limit reached. Resets in 10m" })
 need(full.now.state === "failed" && /limit/.test(full.now.why!) && limited.size === 1, `At its limit, and Ichor knows it: ${JSON.stringify(full.now)}`)
 clearLimits()
 

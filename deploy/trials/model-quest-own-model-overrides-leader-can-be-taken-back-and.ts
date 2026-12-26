@@ -71,7 +71,7 @@ await scenario("model: quest own model overrides Leader, can be taken back, and 
       builder: [
         t => {
           limModels.push(t.model)
-          return { text: "", error: "usage limit reached (429)", status: "failed" }
+          return { text: "", error: "Claude usage limit reached (429)", status: "failed" }
         },
         t => {
           limModels.push(t.model)
