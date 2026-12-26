@@ -260,7 +260,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .say { position: relative; flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 14px; display: grid; gap: 6px }
 .write { display: flex; align-items: flex-end; gap: 4px; background: var(--plate); border: 1px solid var(--seam-2); border-radius: 17px; padding: 5px; transition: border-color .15s, box-shadow .15s; contain: layout style }
 .write:focus-within { border-color: var(--blood); box-shadow: 0 0 0 1px var(--blood), 0 0 26px -10px var(--blood) }
-.write textarea { flex: 1; min-width: 0; resize: none; border: 0; background: none; outline: 0; padding: 7px 6px; min-height: 44px; font-size: 15px }
+.write textarea { flex: 1; min-width: 0; resize: none; border: 0; background: none; outline: 0; padding: calc((44px - 1lh) / 2) 6px; min-height: 44px; font-size: 15px }
 .send { width: 38px; height: 38px; min-height: 0; padding: 0; flex: none; border-radius: 12px; background: var(--blood); border-color: var(--blood); color: #fff } .send:disabled { background: var(--raise); border-color: var(--seam); color: var(--dim); opacity: 1 }
 .say .note { padding: 0 10px }
 .tray { display: flex; gap: 8px; overflow-x: auto; padding: 2px }

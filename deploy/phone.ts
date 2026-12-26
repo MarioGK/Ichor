@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url"
 import { canSee, fillRoute, routes, type RouteDef } from "../src/web/routes.ts"
 import { findChromium } from "./logo-shots.ts"
 import { seedPhoneDb, type SeededDb } from "./phone-data.ts"
+import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { freePort } from "./side.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
@@ -355,6 +356,7 @@ export function buildAuditScript(opts: {
       faults.push({ kind, detail });
     };
 
+    ${interactionChecks}
     if (${opts.openDetails ? "true" : "false"}) {
       for (const d of document.querySelectorAll("details")) d.open = true;
     }
@@ -1019,6 +1021,9 @@ export class ChromiumBrowser {
         }
         throw new Error(`Chromium timed out waiting for: ${label}`)
       },
+      async setFakeVisualViewport(height) {
+        await evalFn(`window.__setFakeVV(${height === null ? "null" : height})`)
+      },
       async screenshot() {
         const { data } = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
         return Buffer.from(data, "base64")
@@ -1675,6 +1680,7 @@ async function runRoutedMatrix(opts: {
   openDetails: boolean
   checkKeyboard: boolean
   capturePanels?: SheetPanel[]
+  interactionPanels?: SheetPanel[]
   verifyMemberBlocks?: boolean
   only?: string
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
@@ -1755,6 +1761,13 @@ async function runRoutedMatrix(opts: {
       checkKeyboard,
     })
     faults.push(...res)
+    if (!member && datasetLabel === "much" && ["workspace-chat", "folder-file", "quota"].includes(def.name)) {
+      const extra = await interactions({
+        ...opts, capturePanels: only ? capturePanels : opts.interactionPanels,
+      }, def.name, auditPage)
+      faults.push(...extra.faults)
+      checked += extra.checked
+    }
   }
 
   // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
@@ -1951,25 +1964,15 @@ async function runNonRouteChecks(opts: {
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await Bun.sleep(30)
 
-  // 7. share panel (opened via Cache Storage "ichor-share" + focus event)
-  await page.eval(`void (async () => {
-    const c = await caches.open("ichor-share");
-    await c.put("/__share/meta", new Response(JSON.stringify({
-      at: Date.now(),
-      title: "Shared mobile reading note",
-      text: "Check how shared content looks on a 360px and 390px phone screen.",
-      url: "https://example.invalid/shared-article",
-      files: [],
-      skipped: []
-    }), { headers: { "content-type": "application/json" } }));
-    window.dispatchEvent(new Event("focus"));
-  })()`)
-  await page.waitFor(`document.querySelector(".gt-share-back .gt-share")`, `share panel open (${ctx})`)
-  await Bun.sleep(50)
-  checked++
-  if (capturePanels && page.screenshot) capturePanels.push({ label: `share (${theme})`, png: await page.screenshot() })
-  faults.push(...await auditPage(page, { pageName: "share", context: ctx, width, height, theme, safeArea }))
-  await page.eval(`document.querySelector(".gt-share-foot button")?.click()`)
+  // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
+  const sizes = [{ width, height }]
+  if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
+  for (const size of sizes) {
+    await page.setViewport(size.width, size.height, theme, safeArea)
+    const share = await interactions({ ...opts, ...size }, "share", auditPage)
+    faults.push(...share.faults)
+    checked += share.checked
+  }
 
   return { faults, checked }
 }
@@ -2104,6 +2107,8 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
     const ownerDarkPanels: SheetPanel[] = []
     const ownerLightPanels: SheetPanel[] = []
+    const interactions360: SheetPanel[] = []
+    const interactions390: SheetPanel[] = []
     const memberDarkPanels: SheetPanel[] = []
     const memberLightPanels: SheetPanel[] = []
     const nonRouteDarkPanels: SheetPanel[] = []
@@ -2134,12 +2139,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             page: pMuch390Light, server: much, role: "owner", datasetLabel: "much",
             width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
             capturePanels: wantSheet ? ownerLightPanels : undefined,
+            interactionPanels: wantSheet ? interactions390 : undefined,
           }),
           // MUCH owner: 360x640 dark & light + open <details> + keyboard
           (async () => {
             const a = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
+              interactionPanels: wantSheet ? interactions360 : undefined,
             })
             const b = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
@@ -2265,13 +2272,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     }
     const sheetPanels = [
       ...pairThemes(ownerDarkPanels, ownerLightPanels),
+      ...pairThemes(interactions360, interactions390),
       ...pairThemes(memberDarkPanels, memberLightPanels),
       ...pairThemes(nonRouteDarkPanels, nonRouteLightPanels),
     ]
     const sheet = wantSheet ? await writeProofSheet(ch, sheetPanels, tmp, faults, opts.sheetPath) : {}
 
     const webkitNote = wk
-      ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search.tsx), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
+      ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search and folder editing), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
       : wkInfo.why
 
     return {
