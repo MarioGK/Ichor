@@ -46,9 +46,16 @@ export type Route = {
   id: string
   view: string
   quest: string
+  cityKey?: string
   target?: string
   raw?: string
   matched: boolean
+}
+
+/** Shared with the eager router so returning to a city does not load the Atlas model. */
+export function cityPath(projectId: string, key: string, questId?: string): string {
+  const path = `w/${encodeURIComponent(projectId)}/city/${encodeURIComponent(key)}`
+  return questId ? `${path}/${encodeURIComponent(questId)}` : path
 }
 
 /** Encodes a folder file path so its slashes survive the hash route reader. */
@@ -146,6 +153,12 @@ export function parseRoute(hash: string): Route {
 
   // 2. Recognized sub-paths of table routes (message focus, board/leader/trophies jump, history notes, old tavern links, quest target, settings section).
   const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = segs
+  if (at === "w" && rawId && view === "city" && rawQuest && rest.length <= 1) {
+    return {
+      name: "workspace-atlas", at, view, id: decodeSeg(rawId), cityKey: decodeSeg(rawQuest),
+      quest: decodeSeg(rest[0] ?? ""), raw, matched: true,
+    }
+  }
   const id = at === "w" ? decodeSeg(rawId) : rawId
   const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
   if (at === "w" && id) {

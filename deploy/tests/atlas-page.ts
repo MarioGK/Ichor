@@ -11,6 +11,7 @@ import { say } from "../../src/status.ts"
 import type { Message, Project } from "../../src/types.ts"
 import { worldLayout, worldModel } from "../../src/web/atlas/cities.ts"
 import { AtlasFallback, AtlasPlaceholder } from "../../src/web/atlas/host.tsx"
+import { atlasStage, cityDestination, dismissAtlasSheet } from "../../src/web/atlas/index.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
@@ -238,6 +239,36 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   for (const q of quests) {
     need(!mapHtml.includes(`data-place="${q.id}"`), `WorldView must not render quest ${q.id} as data-place.`)
   }
+
+  const city = world.cities.find(c => c.quests.length)
+  need(city && cityButtons.some(btn => btn.includes(`data-place="${escapeHtml(city.id)}"`)), "Expected a real city button with quests.")
+  const base = `w/${project.id}`
+  const path = cityDestination(project.id, world.cities, city.id)
+  need(path === `${base}/city/${encodeURIComponent(city.key)}`, "City activation must use the encoded key, without the place prefix.")
+  need(!cityDestination(project.id, world.cities, "unknown"), "A stale button must not navigate.")
+  const direct = parseRoute(`#${path}`)
+  const stage = atlasStage(direct, project.id, world.cities)
+  need(stage.kind === "city" && stage.city === city, "Direct link did not select the activated city.")
+  need(atlasStage(direct, "another", world.cities).kind === "world", "City leaked across workspaces.")
+  const lastViews = new Map<string, string>()
+  const opts = { project, seen: true, guest: false, lastViews }
+  need(!resolveView({ ...opts, route: direct, guest: true }).showAtlas, "Guest saw a city.")
+  need(resolveView({ ...opts, route: direct }).showAtlas, "City must use the Atlas host.")
+  const quest = resolveView({ ...opts, route: parseRoute(`#${base}/quest/${city.quests[0]}`) })
+  need(quest.questOpen && quest.backTo === path, "Quest Back lost the city origin.")
+
+  const missing = parseRoute(`#${base}/city/missing`)
+  const absent = atlasStage(missing, project.id, world.cities)
+  need(absent.kind === "city" && !absent.city && escapeTarget(missing, false, base) === base, "Missing city needs a way out.")
+  let open = true
+  const escape = () => {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" })
+    dismissAtlasSheet(event as KeyboardEvent, open, () => { open = false })
+    return event.defaultPrevented ? undefined : escapeTarget(direct, false, base)
+  }
+  need(escape() === undefined && !open, "First Escape must dismiss only the sheet.")
+  const back = escape()
+  need(back === base && atlasStage(parseRoute(`#${back}`), project.id, world.cities).kind === "world", "Second Escape must restore the world.")
 
   const emptyScope = counts({ projects: [project], quests: [], tasks: [], leaders: [], now: NOW }).forProject(project.id)
   const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders: [], now: NOW })
