@@ -120,6 +120,7 @@ const t3State = {
   uploads: new Map<string, { name: string; mimeType: string; sizeBytes: number; bytes?: Uint8Array; sha256?: string }>(),
   settledIds: [] as string[],
   failUpload: false,
+  failFirstWordsStart: false,
   dropSendResponseAfterAccept: false,
   dropLaunchResponseAfterAccept: false,
   probeReplyForModel: new Map<string, { status?: string; text: string; error?: string }>(),
@@ -189,6 +190,11 @@ const controlServer = Bun.serve({
     if (p === "/thread/start") {
       const body = await r.json() as { path: string; title: string; provider: string; model: string; branch: string; message: string }
       t3State.cliStarts++
+      if (t3State.failFirstWordsStart) {
+        t3State.failFirstWordsStart = false
+        t3State.failUpload = false
+        return new Response("temporary connection failure", { status: 503 })
+      }
       const proj = [...t3State.projects.values()].find(x => x.workspaceRoot === body.path)
       if (!proj) return new Response("No T3 Code project for path", { status: 404 })
       const threadId = `th-cli-${t3State.nextId++}`
@@ -405,6 +411,7 @@ chmodSync(`${binDir}/t3`, 0o755)
 // --- Fake STT proxy ---
 
 const sttCalls: { name: string; size: number }[] = []
+const reportText = "The lantern by the river. ".repeat(900) + "Last instruction: open the western gate."
 let failMediaPieceOnce = true
 const sttServer = Bun.serve({
   hostname: "127.0.0.1",
@@ -424,6 +431,7 @@ const sttServer = Bun.serve({
       failMediaPieceOnce = false
       return new Response("temporary error", { status: 503 })
     }
+    if (file.name === "long-report.wav") return Response.json({ text: reportText })
     if (file.name === "media-piece-0.wav") return Response.json({ text: "Browser part one", language: "en" })
     if (file.name === "media-piece-1.wav") return Response.json({ text: "one Browser part two", language: "en" })
     if (file.name === "piece-0.wav") return Response.json({ text: "First big half alpha beta" })
@@ -435,7 +443,7 @@ const sttServer = Bun.serve({
 process.env.SPEECH = JSON.stringify({ url: `http://127.0.0.1:${sttServer.port}`, token: STT_SECRET })
 
 // Now import Ichor modules (after ICHOR_HOME, T3CODE_HOME, PATH and SPEECH are set!).
-const { openStore, save, get } = await import("../../src/store.ts")
+const { openStore, save, get, all } = await import("../../src/store.ts")
 const { encodeWav, SAMPLE_RATE } = await import("../../src/web/voice/wav.ts")
 const { decideSound, decideSounds, MiB } = await import("../../src/sound.ts")
 const { getHearing, heardProbe, MAKER_HEARING, makerHearing, probeModel, PROBE_PROMPT, readServerHearing } = await import("../../src/hearing.ts")
@@ -630,6 +638,33 @@ try {
   })
   need(t3State.uploads.size === uploadsBefore, "Words-only route must not upload audio")
   need(t3State.threads.get(runWords.thread)?.messages[0]?.text.includes("Ship the lantern fix today."), "Words-only thread must receive transcript")
+  // A typed caption or a matching prefix is not the transcript. Exercise both routes
+  // and the actual words-only agent turn, including the tail beyond 20,000 characters.
+  const report = await keep(clipBytes, { name: "long-report.wav", type: "audio/wav", by: "owner", project: proj.id })
+  const { recorded, deliverText } = await import("../../src/voice.ts")
+  await recorded(report, { id: "owner", owner: true, session: "" }, proj.id, null)
+  need(get("media", report.id)?.words === reportText, "The stored proxy transcript lost its ending")
+  const { wish } = await import("../../src/god.ts")
+  const original = wish(proj, { text: "Review the report", by: "owner", media: [report.id] })
+  save("message", { ...original, note: "done" })
+  deliverText(report.id, reportText)
+  deliverText(report.id, reportText)
+  need(all("message").filter(m => m.re?.message === original.id).length === 1, "A long late note must refer back to the complete recording once")
+  const prefix = reportText.slice(0, 2_000)
+  const direct = await bringFilesWithSound(localServer, [report.id], { model: runSound.model, noteText: prefix })
+  need(direct.text.includes(reportText) && direct.attachments.length === 1, "A matching prefix hid the rest of the recording")
+  const fallback = await direct.buildFallbackText()
+  need(fallback.includes(reportText) && direct.went[0]?.way === "words", "Fallback lost the transcript tail")
+  save("media", report) // Exercise the on-demand proxy path independently.
+  const reportWords = await bringFilesWithSound(localServer, [report.id], { model: runWords.model, noteText: "Summarize this" })
+  await t3.send(runWords, reportWords.text, localServer)
+  need(t3State.threads.get(runWords.thread)?.messages.at(-2)?.text.includes(reportText), "The agent did not receive the complete transcript")
+  const oversized = reportText.repeat(6)
+  save("media", { ...report, words: oversized })
+  const large = await bringFilesWithSound(localServer, [report.id], { model: runWords.model })
+  const path = large.text.match(/ at (\/[^\n]+?\/transcript\.txt)\)/)?.[1]
+  need(path && large.text.length < 120_000 && large.went[0]?.way === "words", "Transcript exceeding the T3 limit needs a complete text file")
+  need(readFileSync(path, "utf8") === oversized, "The transcript file did not contain every word")
   console.log("PASS 3: hearing model gets exact SHA-256 bytes + words; non-hearing & T3-true/failed get words only")
 
   // =========================================================================
@@ -654,6 +689,7 @@ try {
 
   // 4b. Upload fails on start -> falls back to CLI start, exactly 1 thread created for that branch
   t3State.failUpload = true
+  t3State.failFirstWordsStart = true
   let startFbCalled = false
   const threadsBefore = t3State.threads.size
   const runFb = await t3.start(localServer, proj, {
@@ -728,7 +764,52 @@ try {
   const waitElapsed = Date.now() - tWait0
   need(waitElapsed >= 120 && waitElapsed < 2_000, `Expected wait to finish near timeout, took ${waitElapsed}ms`)
   need(bTimeout.text.includes("words are missing") && bTimeout.went[0]?.way === "none", `Timeout should say words are missing: ${JSON.stringify(bTimeout)}`)
-  console.log("PASS 5: wait for late words succeeds when words arrive and ends cleanly when missing")
+
+  // 5b. Full transcript >2,000 chars preserved in words-only, sound, and fallback delivery
+  const longTail = "Final instruction cancel Friday."
+  const longWords = `${"Context detail. ".repeat(165)}${longTail}`
+  need(longWords.length > 2_600, `Expected >2,600 char transcript, got ${longWords.length}`)
+  const longDoc = await keep(makeToneWav(0.8), { name: "long-note.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  save("media", { ...longDoc, words: longWords })
+  const bLongWords = await bringFilesWithSound(localServer, [longDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "" })
+  need(bLongWords.went[0]?.way === "words" && bLongWords.text.includes(longTail), `Long words-only transcript truncated tail: len=${bLongWords.text.length}`)
+  const bLongSound = await bringFilesWithSound(localServer, [longDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "" })
+  need(bLongSound.text.includes(longTail), "Long sound-route transcript truncated tail")
+  const bLongFallback = await bLongSound.buildFallbackText()
+  need(bLongFallback.includes(longTail), "Long fallback transcript truncated tail")
+
+  // 5c. Non-empty caption with zero stored words must NOT falsely claim "words already in the message" or went="words";
+  //     report missing honestly when proxy unavailable, and obtain words automatically when proxy is available.
+  const savedSpeech = process.env.SPEECH
+  try {
+    delete process.env.SPEECH
+    const capDoc = await keep(makeToneWav(0.8), { name: "caption-only.wav", by: "owner", project: proj.id, type: "audio/wav" })
+    const bCap = await bringFilesWithSound(localServer, [capDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this." })
+    need(!bCap.text.includes("words already in the message"), `Caption alone must not count as audio transcript: ${bCap.text}`)
+    need(bCap.text.includes("words are missing") && bCap.went.length === 1 && bCap.went[0]?.way === "none", `Missing words with caption must report way=none: ${JSON.stringify(bCap)}`)
+    const missingFallback = await bringFilesWithSound(localServer, [capDoc.id], { model: runSound.model, noteText: "Please summarize this." })
+    const missingText = await missingFallback.buildFallbackText()
+    need(missingFallback.went[0]?.way === "none" && missingText.includes("words are missing") && !missingText.includes("sent words instead"), "Failed upload falsely reported words")
+  } finally {
+    process.env.SPEECH = savedSpeech
+  }
+  const obtainDoc = await keep(makeToneWav(0.8), { name: "obtain-me.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  const bObtained = await bringFilesWithSound(localServer, [obtainDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this." })
+  need(bObtained.went.length === 1 && bObtained.went[0]?.way === "words" && bObtained.text.includes("Heard obtain-me.wav"), `Expected missing words to be obtained from proxy: ${JSON.stringify(bObtained)}`)
+  need(get("media", obtainDoc.id)?.words === "Heard obtain-me.wav", "Obtained words should be saved on Media.words")
+
+  // 5d. Failed copyBundle transfer preserves audio metadata, records went, and delivers available words
+  const copyFailDoc = await keep(makeToneWav(0.8), { name: "meeting.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  save("media", { ...copyFailDoc, words: "Send the invoice." })
+  const bCopyFail = await bringFilesWithSound(localServer, [copyFailDoc.id], {
+    model: "antigravity/gemini-4-neon:high",
+    noteText: "",
+    run: async () => ({ ok: false, out: "", err: "Transfer failed." }),
+  })
+  need(bCopyFail.attachments.length === 0, `Failed transfer must not attach remote path: ${JSON.stringify(bCopyFail)}`)
+  need(bCopyFail.went.length === 1 && bCopyFail.went[0]?.media === copyFailDoc.id && bCopyFail.went[0]?.way === "words", `Failed transfer must preserve went=words: ${JSON.stringify(bCopyFail)}`)
+  need(bCopyFail.text.includes("meeting.wav") && bCopyFail.text.includes("Send the invoice."), `Failed transfer must still deliver stored transcript: ${bCopyFail.text}`)
+  console.log("PASS 5: wait for late words, full long transcript, honest missing/obtained words with caption, and words delivery on copy failure")
 
   // =========================================================================
   // 6. 30 MB WAV cut into <24 MB pieces at quiet place, transcribed in order & joined

@@ -830,6 +830,39 @@ async function main() {
 
       await cdp.screenshot(join(shotsDir, "phone-390-chat.png"))
 
+      // Pause decoding *before* the first /words request. The uploaded file is
+      // already stored, but a queued Send must not release until its words exist.
+      sttText = "The western gate closes at sunset"
+      const beforeLarge = await cdp.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
+      await cdp.eval(`(() => {
+        const original = OfflineAudioContext.prototype.decodeAudioData;
+        OfflineAudioContext.prototype.decodeAudioData = function() {
+          OfflineAudioContext.prototype.decodeAudioData = original;
+          return new Promise(resolve => {
+            window.finishDecode = () => {
+              const buffer = this.createBuffer(1, 16000, 16000);
+              const data = buffer.getChannelData(0);
+              for (let i = 0; i < data.length; i++) data[i] = 0.3 * Math.sin(i * 0.1);
+              resolve(buffer);
+            };
+          });
+        };
+        const transfer = new DataTransfer();
+        const bytes = new Uint8Array(26 * 1024 * 1024);
+        bytes.set([73,68,51,3,0,0,0,0,0,0,255,251,144,0]);
+        transfer.items.add(new File([bytes], "meeting.mp3", {type: "audio/mpeg"}));
+        window.dispatchEvent(new ClipboardEvent("paste", {clipboardData: transfer}));
+      })()`)
+      await cdp.waitFor("large sound in tray", `!!document.querySelector(".tray .chip-sound")`)
+      await cdp.eval(`document.querySelector(".say .send").click()`)
+      await cdp.waitFor("large audio decode paused", `!!window.finishDecode`, 60_000)
+      need(await cdp.eval<boolean>(`document.querySelector('.tray .chip-sound[data-state="uploading"]') != null &&
+        document.querySelectorAll(".gchat-msg[data-from=me]").length === ${beforeLarge}`), "Queued Send released before the first words request")
+      await cdp.eval(`window.finishDecode()`)
+      await cdp.waitFor("one large attachment sent with complete words", `
+        document.querySelectorAll(".gchat-msg[data-from=me]").length === ${beforeLarge + 1} &&
+        [...document.querySelectorAll(".gchat-msg[data-from=me] .vm-words")].some(el => el.textContent.toLowerCase().includes("western gate closes at sunset"))`, 30_000)
+
       const errs = await cdp.eval(`({ csp: window.__cspErrors || [], page: window.__pageErrors || [] })`)
       need(errs.csp.length === 0 && errs.page.length === 0, `Phone errors: ${JSON.stringify(errs)}`)
     }

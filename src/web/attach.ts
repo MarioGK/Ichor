@@ -14,6 +14,7 @@ import { parseKind, type Target } from "./outbox.ts"
 import { sniffPhoto } from "./photo-sniff.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 import type { Uploaded, UploadState, UploadTarget } from "./upload.ts"
+import { clearLargeAudioHearing, needsBrowserWords, transcribeLargeAudio } from "./voice-message.tsx"
 import "./attach.css"
 
 export type AttachFile = {
@@ -385,6 +386,25 @@ export function startAttach(args: RunAttachArgs): () => void {
       if (!keepPreview && previewUrl) {
         URL.revokeObjectURL(previewUrl)
         previewUrl = undefined
+      }
+
+      // Publishing ready synchronously releases a queued send. Wait for the final
+      // piece to be stored first, including the time the browser takes to decode.
+      if (speechEnabled() && needsBrowserWords(media)) {
+        const result = await transcribeLargeAudio(media.id, source, {
+          signal: ac.signal,
+          onProgress: p => patch({ wordsStatus: p.text }),
+        })
+        if (cancelled) {
+          void clearLargeAudioHearing(media.id)
+          return
+        }
+        patch({ wordsStatus: undefined })
+        if (!result.ok) {
+          await clearLargeAudioHearing(media.id)
+          onError(result.error || "The words are missing. Try again.", true)
+          return
+        }
       }
 
       // A voice recording through /media/up still delivers its transcribed text.

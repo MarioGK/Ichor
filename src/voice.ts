@@ -137,13 +137,16 @@ function together(before: string, more: string): string {
  * the God gets them once as a new note. False when the message itself has not arrived yet.
  */
 export function deliverText(media: string, raw: string): boolean {
-  const text = hide(raw).trim().slice(0, 20_000), carry = all("message").filter(m => m.media?.includes(media))
+  const text = hide(raw).trim(), carry = all("message").filter(m => m.media?.includes(media))
   if (!carry.length) return false
   if (text) for (const m of carry) {
     const p = get("project", m.project)
     const read = !!p && [p.reading ?? [], ...Object.values(p.turns ?? {}).map(t => t.notes)].some(notes => notes.includes(m.id))
     if (m.note && p && !p.archived && (read || m.note !== "open" || (m.missed ?? 0) >= MISSES)) {
-      wish(p, { id: createHash("sha256").update(`late-voice:${m.id}:${media}:${p.id}`).digest("hex").slice(0, 24), text, by: m.by })
+      // A new note alone only carries 8,000 characters into the turn. Replying
+      // to the recording also brings its complete Media.words without another upload.
+      const re = text.length > 8_000 ? { message: m.id, from: "you" as const, by: m.by, text: "", files: m.media?.length } : undefined
+      wish(p, { id: createHash("sha256").update(`late-voice:${m.id}:${media}:${p.id}`).digest("hex").slice(0, 24), text, by: m.by, re })
       continue
     }
     const next = together(m.text, text)
@@ -314,9 +317,9 @@ async function runLateVoice() {
           clearLateVoice(target.id)
           continue
         }
-        const tidied = await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
+        const tidied = trimmed.length > 20_000 ? trimmed : await makeRight([{ text: trimmed }], opts).then(r => r.text, () => trimmed)
         if (ending()) break
-        const text = hide(tidied || trimmed).trim().slice(0, 20_000)
+        const text = hide(tidied || trimmed).trim()
         if (!text) {
           clearLateVoice(target.id)
           continue
@@ -552,11 +555,10 @@ export async function mediaWordsPiece(
     if (!p) return Response.json({ n, of, done: false, got: state.parts.size, text: result.text })
     ordered.push(p)
   }
-  mediaParts.delete(mediaId)
-
   const joined = joinParts(ordered).trim()
-  const tidied = joined ? await makeRight([{ text: joined }], { me, project: m.project, signal: r.signal }).then(res => res.text, () => joined) : ""
-  const words = hide(tidied || joined).trim().slice(0, 20_000)
+  const tidied = joined && joined.length <= 20_000 ? await makeRight([{ text: joined }], { me, project: m.project, signal: r.signal }).then(res => res.text, () => joined) : ""
+  const words = hide(tidied || joined).trim()
+  mediaParts.delete(mediaId)
 
   const latest = get("media", mediaId)
   if (latest) {
@@ -580,7 +582,7 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
   save("media", { ...(get("media", file.id) ?? file), hearing: startAt })
   try {
     const heard = await transcribe(file.id, { me, project })
-    const cleanWords = hide(heard).trim().slice(0, 20_000)
+    const cleanWords = hide(heard).trim()
     const latest = get("media", file.id) ?? file
     const saved = save("media", {
       ...latest,
@@ -590,6 +592,8 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
     return { ...saved, text: cleanWords || undefined }
   } catch (e) {
     if (e instanceof VoiceRetryError) {
+      // The worker ignores foreground files. Release it before waking the retry queue.
+      activeForeground.delete(file.id)
       scheduleLateVoice(get("media", file.id) ?? file, { me, project })
       return file
     }

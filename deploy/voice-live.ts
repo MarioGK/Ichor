@@ -350,6 +350,7 @@ try {
     }
     const mid = mediaByCase.get(c.id)!
     const brought = await bringFilesWithSound(server!, [mid], { model: soundModel, noteText: "" })
+    if (brought.attachments.length !== 1 || brought.went[0]?.way !== "sound") throw new Error(`${c.lang}: no direct sound route`)
     const t0 = Date.now()
     const run = await t3.start(server!, proj, {
       title: `[VOICE-LIVE][SOUND][${c.lang.toUpperCase()}]`,
@@ -357,7 +358,9 @@ try {
       base: "origin/main",
       branch: `ichor/vl-sound-${c.lang}-${Date.now().toString(36)}`,
       message: `${c.question}\n\nAttached files:\n${brought.text}`,
-      sound: brought.attachments.length ? { attachments: brought.attachments } : undefined,
+      sound: { attachments: brought.attachments, buildFallback: async () => {
+        throw new Error(`${c.lang}: sound upload failed, so direct hearing was not proven`)
+      } },
     })
     settledRuns.push(run)
     const answer = await waitDone(run)
@@ -390,7 +393,8 @@ try {
         })
         continue
       }
-      const mid = mediaByCase.get(c.id)!
+      // Never let the parallel sound turn see the proxy transcript.
+      const { id: mid } = await keep(c.wavBytes!, { name: `${c.id}.wav`, by: "owner", project: proj.id, type: "audio/wav" })
       const tw0 = Date.now()
       let words: string
       try {
@@ -413,13 +417,14 @@ try {
       const cur = get("media", mid)
       if (cur) save("media", { ...cur, words })
       const brought = await bringFilesWithSound(server!, [mid], { model: wordsModel, noteText: "" })
+      if (brought.attachments.length || brought.went[0]?.way !== "words") throw new Error(`${c.lang}: no proxy words delivered`)
       const ta0 = Date.now()
       const run = await t3.start(server!, proj, {
         title: `[VOICE-LIVE][WORDS][${c.lang.toUpperCase()}]`,
         model: wordsModel,
         base: "origin/main",
         branch: `ichor/vl-words-${c.lang}-${Date.now().toString(36)}`,
-        message: `${c.question}\n\nAttached files:\n${brought.text}`,
+        message: `${c.question}\n${c.lang === "pt" ? "Use a transcrição abaixo como fonte." : "Use the transcript below as your source."}\n\n${brought.text}`,
       })
       settledRuns.push(run)
       const answer = await waitDone(run)
@@ -436,17 +441,32 @@ try {
   }
 
   // Run sound cases side by side with the sequential proxy cases (never competing on the same proxy slot).
-  const [soundEn, soundPt, wordsRows] = await Promise.all([
+  const results = await Promise.allSettled([
     runSoundCase(activeCases[0]!),
     runSoundCase(activeCases[1]!),
     runWordsCasesSequential(),
   ])
 
-  const table = [soundEn, wordsRows[0]!, soundPt, wordsRows[1]!]
+  // Finish all calls before settling their threads, even if one route failed.
+  const value = <T>(r: PromiseSettledResult<T>): T => {
+    if (r.status === "rejected") throw r.reason
+    return r.value
+  }
+  const wordsRows = value(results[2])
+  const table = [value(results[0]), wordsRows[0]!, value(results[1]), wordsRows[1]!]
   console.log("\n| Lang | Model | Way | Time to words (ms) | Time to answer (ms) | Answer |")
   console.log("| --- | --- | --- | ---: | ---: | --- |")
   for (const r of table) {
     console.log(`| ${r.lang} | ${r.model} | ${r.way} | ${r.wordsMs} | ${r.answerMs} | ${r.answer.replace(/\|/g, "\\|")} |`)
+  }
+  for (const [i, row] of table.entries()) {
+    const route = i % 2 === 0 ? "sound" : "words"
+    const correct = row.lang === "en"
+      ? /\bemerald\b/i.test(row.answer) && /\b(?:42|forty[ -]two)\b/i.test(row.answer)
+      : /\bdourad[oa]\b/i.test(row.answer) && /\b(?:19|dezenove|dezanove)\b/i.test(row.answer)
+    if (row.way !== route || !correct || /^FAILED:/.test(row.answer)) {
+      throw new Error(`${row.lang} ${route} was not proven. See the answer above.`)
+    }
   }
 } finally {
   for (const r of settledRuns) {

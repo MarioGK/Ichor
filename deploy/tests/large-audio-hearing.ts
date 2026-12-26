@@ -3,7 +3,7 @@
  * 1. Server `recorded()` registers pending `Media.hearing` immediately and `wakeLateVoice()` does not wipe it.
  * 2. A words-only recipient (`bringFilesWithSound`) waits for browser-split WAV pieces instead of delivering without words.
  * 3. Browser decode failure (`POST /media/<id>/words?failed=1`) clears `Media.hearing` and unblocks waiters immediately.
- * 4. Composer `runAttach()` keeps the tray entry `ready: false` until `runLargeAudioWords()` finishes.
+ * 4. Attachment pipeline `startAttach()` awaits `transcribeLargeAudio()` before `ready: true` and clears server `hearing` on cancel/failure.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { Me } from "../../src/auth.ts"
@@ -171,21 +171,14 @@ need(waited === undefined, `Expected undefined words on decode failure, got ${JS
 need(elapsed < 2_500, `Expected waitForWords() to unblock promptly after ?failed=1, took ${elapsed}ms`)
 need(get("media", stored2.id)?.hearing === undefined, "Media.hearing must clear after ?failed=1.")
 
-// 4. Composer holds ready=false while browser decoding/splitting runs and only marks ready=true afterward.
-const composerSrc = readFileSync(`${import.meta.dir}/../../src/web/composer.tsx`, "utf8")
-const runAttachStart = composerSrc.indexOf("function runAttach(")
-const uploadStart = composerSrc.indexOf("function upload(", runAttachStart)
-need(runAttachStart >= 0 && uploadStart > runAttachStart, "Could not locate runAttach() in src/web/composer.tsx.")
-const runAttachBody = composerSrc.slice(runAttachStart, uploadStart)
-const needsIdx = runAttachBody.indexOf("needsBrowserWords(")
-const passthroughIdx = runAttachBody.indexOf("patch(chat, key, x)")
-need(needsIdx >= 0 && passthroughIdx > needsIdx, "runAttach() must intercept needsBrowserWords() before passing ready=true through.")
-need(runAttachBody.includes("ready: false") && runAttachBody.includes("runLargeAudioWords("), "runAttach() must keep ready=false while runLargeAudioWords() runs.")
-
-const runLargeStart = composerSrc.indexOf("function runLargeAudioWords(")
-need(runLargeStart >= 0 && runLargeStart < runAttachStart, "Could not locate runLargeAudioWords() in src/web/composer.tsx.")
-const runLargeBody = composerSrc.slice(runLargeStart, runAttachStart)
-need(runLargeBody.includes("ready: true") && runLargeBody.includes("clearLargeAudioHearing("), "runLargeAudioWords() must mark ready=true only after transcription settles and clear server hearing on failure.")
+// 4. Attachment pipeline waits for transcribeLargeAudio() before marking ready=true and clears hearing on cancel/failure.
+const attachSrc = readFileSync(`${import.meta.dir}/../../src/web/attach.ts`, "utf8")
+const needsIdx = attachSrc.indexOf("needsBrowserWords(")
+const readyIdx = attachSrc.indexOf("ready: true", needsIdx)
+need(needsIdx >= 0 && readyIdx > needsIdx, "startAttach() must run needsBrowserWords() before marking ready=true.")
+const gateSlice = attachSrc.slice(needsIdx, readyIdx)
+need(gateSlice.includes("await transcribeLargeAudio("), "startAttach() must await transcribeLargeAudio() before ready=true.")
+need(gateSlice.includes("clearLargeAudioHearing("), "startAttach() must clear server hearing if browser transcription cancels or fails.")
 
 await Promise.all([drop(stored.id), drop(stored2.id)])
 console.log("large-audio-hearing: ok")

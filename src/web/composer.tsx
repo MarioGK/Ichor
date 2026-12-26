@@ -10,7 +10,6 @@ import { Dictation, notifySent, sendVoiceLater, usePendingVoice, type RecordingM
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
-import { clearLargeAudioHearing, needsBrowserWords, transcribeLargeAudio } from "./voice-message.tsx"
 import { recordingUploads } from "./voice-upload.ts"
 import { taken, useVoice } from "./voice/take.ts"
 import { Tray } from "./tray.tsx"
@@ -72,7 +71,6 @@ export function focusComposer(chat: string): boolean {
   el.focus()
   return true
 }
-const wordsAborts = new Map<string, AbortController>()
 holds.add(() => attachActive() || [...boxes.values()].some(b => b.files.some(f => !f.ready && !f.error)))
 const patch = (chat: string, key: string, x: Partial<AttachFile>) => {
   const cur = box(chat)
@@ -83,56 +81,6 @@ const { sendFile, uploadVoice, voiceUploads } = recordingUploads(box, change, pa
 const addNotes = (chat: string, incoming: string[]) => {
   const cur = box(chat).notes, next = mergeNotes(cur, incoming)
   if (next !== cur) change(chat, { notes: next })
-}
-
-function runLargeAudioWords(chat: string, key: string, mediaId: string, file: Blob) {
-  wordsAborts.get(key)?.abort()
-  const ac = new AbortController()
-  wordsAborts.set(key, ac)
-  let cleared = false
-  const clearOnce = () => {
-    if (cleared) return Promise.resolve()
-    cleared = true
-    return clearLargeAudioHearing(mediaId)
-  }
-  patch(chat, key, {
-    stop: () => {
-      ac.abort()
-      void clearOnce()
-    },
-  })
-  void transcribeLargeAudio(mediaId, file, {
-    signal: ac.signal,
-    onProgress: p => patch(chat, key, { wordsStatus: p.text, wordsFailed: undefined }),
-  }).then(async res => {
-    if (wordsAborts.get(key) === ac) wordsAborts.delete(key)
-    if (ac.signal.aborted) {
-      void clearOnce()
-      return
-    }
-    if (res.ok) {
-      patch(chat, key, {
-        ready: true,
-        part: 1,
-        label: undefined,
-        stop: undefined,
-        source: undefined,
-        wordsStatus: undefined,
-        wordsFailed: undefined,
-      })
-    } else {
-      await clearOnce()
-      patch(chat, key, {
-        ready: true,
-        part: 1,
-        label: undefined,
-        stop: undefined,
-        source: undefined,
-        wordsStatus: undefined,
-        wordsFailed: res.error || "The file is attached, but its words are missing.",
-      })
-    }
-  })
 }
 
 /** Starts an existing tray entry through look, prepare, resumable upload, and (for videos) stills and words. */
@@ -154,21 +102,7 @@ function runAttach(
     skipPrepare: opts?.skipPrepare,
     speechEnabled: () => speechOn,
     heard: opts?.heard,
-    patch: x => {
-      if (x.ready && x.id && speechOn && needsBrowserWords({ size: x.size ?? source.size, type: x.type || source.type, kind: x.kind }, x.type)) {
-        patch(chat, key, {
-          ...x,
-          ready: false,
-          part: 0.99,
-          label: "Listening to the words",
-          wordsStatus: "Reading the sound file…",
-          wordsFailed: undefined,
-        })
-        runLargeAudioWords(chat, key, x.id, source)
-        return
-      }
-      patch(chat, key, x)
-    },
+    patch: x => patch(chat, key, x),
     onError: (why, canRetry) => { change(chat, { queued: false }); patch(chat, key, { error: why, retry: canRetry, label: undefined, stop: undefined }) },
   })
   patch(chat, key, { stop })
@@ -243,11 +177,6 @@ function retry(chat: string, f: AttachFile) {
 }
 
 function drop(chat: string, f: AttachFile) {
-  const wordsAbort = wordsAborts.get(f.key)
-  if (wordsAbort) {
-    wordsAbort.abort()
-    wordsAborts.delete(f.key)
-  }
   const takeId = f.takeId ?? voiceUploads.get(f.key)?.takeId
   voiceUploads.delete(f.key)
   f.stop?.()

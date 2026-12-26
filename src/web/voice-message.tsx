@@ -422,6 +422,10 @@ export async function transcribeLargeAudio(
     return { ok: false, error: "No sound was found in this file, so its words are missing." }
   }
 
+  if (pieces.at(-1)!.end !== mono.length) {
+    return { ok: false, error: "This recording is too long to write down in full. Split it into smaller files." }
+  }
+
   let finalWords: string | undefined
   try {
     for (let i = 0; i < pieces.length; i++) {
@@ -479,7 +483,12 @@ export async function transcribeLargeAudio(
       if (!ok) {
         return { ok: false, error: "The file is attached, but its words are missing." }
       }
-      if (typeof body?.words === "string") finalWords = body.words
+      if (i === pieces.length - 1) {
+        if (body?.done !== true || typeof body.words !== "string") {
+          return { ok: false, error: "The recording is still missing some words. Try again." }
+        }
+        finalWords = body.words
+      }
     }
     return { ok: true, words: finalWords }
   } finally {
