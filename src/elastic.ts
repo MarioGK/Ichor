@@ -438,11 +438,14 @@ async function tools(s: Machine) {
   if (get("server", s.id)?.rented?.state === "awake") change(s.id, {}, { shop: true })
 }
 const fitting = new Set<string>()
+/** When each was last begun, so that one that fails is not tried without end. */
+const fitted = new Map<string, number>()
 /** Makes it a workshop while agents may already write there. */
 function fitOut(id: string) {
   const s = get("server", id) as Machine | undefined
   if (!s || s.rented.shop || fitting.has(id) || rentOf(s.rented.project).use === "write") return
   fitting.add(id)
+  fitted.set(id, Date.now())
   void tools(s).catch(e => console.error("Agent 37:", why(e))).finally(() => fitting.delete(id))
 }
 
@@ -785,6 +788,8 @@ function tick(opts: Timing) {
     }
   }
   for (const s of machines()) { const job = shopJobs().filter(j => j.server === s.id).map(j => j.what).join(", ") || undefined; if (job !== s.rented.job) change(s.id, {}, { job }) }
+  // A new version of Ichor in the middle of a wake-up left it awake and no workshop: nobody gave it work.
+  for (const s of machines()) if (s.on && s.rented.state === "awake" && !s.rented.shop && now - (fitted.get(s.id) ?? 0) > RETRY_MS) fitOut(s.id)
   // How full they are, for the page and to know when one is hardly used.
   const ms = Math.min(ALONE_MS, now - counted_at)
   counted_at = now
