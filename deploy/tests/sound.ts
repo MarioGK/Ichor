@@ -15,7 +15,7 @@
  * - Every MCP token revoked and absent from curl argv, hearing.json, and logs.
  */
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 import { started } from "../pace.ts"
@@ -44,6 +44,7 @@ if (!root) {
       ICHOR_EMPTY: "1",
       ICHOR_TEST: "1",
       ICHOR_SOUND_TEST_ROOT: tmp,
+      ICHOR_MCP_SOUND_PROOF: process.env.ICHOR_MCP_SOUND_PROOF ?? "",
       __NIXOS_SET_ENVIRONMENT_DONE: "1",
       ...(process.env.USER ? { USER: process.env.USER } : {}),
     },
@@ -70,6 +71,16 @@ const realCurl = Bun.spawnSync(["bash", "-c", `PATH="${cleanPath}" command -v cu
 need(realCurl, "curl must be available on PATH.")
 writeFileSync(`${binDir}/curl`, `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${curlArgsLog}"
+for arg in "$@"; do
+  if [[ "$arg" == @*/body.json ]] && grep -q '"id":500' "\${arg#@}"; then
+    if [[ "$FAULT" == timeout ]]; then exec "${realCurl}" "$@" -m 0.5; fi
+    if [[ "$FAULT" == interrupt ]]; then
+      "${realCurl}" "$@" >/dev/null || exit 1
+      kill -TERM "$SOUND_PID"
+      exit 1
+    fi
+  fi
+done
 exec "${realCurl}" "$@"
 `)
 chmodSync(`${binDir}/curl`, 0o755)
@@ -112,6 +123,22 @@ type FakeThread = {
   messages: { role: string; text: string; attachments?: { id: string; name: string; mimeType: string; sizeBytes: number }[] }[]
 }
 
+const focused = process.env.ICHOR_MCP_SOUND_PROOF === "1"
+const fault = {
+  kind: "", hidden: "", remaining: 0, reads: 0, leaks: 0, timeouts: 0,
+  requests: [] as string[], scopes: [] as string[][],
+}
+function hideAccepted(id: string) {
+  fault.hidden = id
+  fault.remaining = fault.kind === "unknown" ? 100 : 2
+  fault.reads = 0
+}
+function stale(id: string) {
+  if (fault.hidden !== id) return false
+  fault.reads++
+  return fault.remaining-- > 0
+}
+
 const t3State = {
   sessions: new Map<string, string>(), // sessionId -> token
   issuedTokens: [] as string[],
@@ -142,6 +169,7 @@ const controlServer = Bun.serve({
     const p = url.pathname
 
     if (p === "/session/issue") {
+      fault.scopes.push((await r.json() as { args: string[] }).args)
       const sid = `ses-${t3State.nextId++}`
       const tok = `${TOKEN_PREFIX}${crypto.randomUUID()}`
       t3State.sessions.set(sid, tok)
@@ -169,7 +197,7 @@ const controlServer = Bun.serve({
       const body = await r.json() as { path: string }
       const proj = [...t3State.projects.values()].find(x => x.workspaceRoot === body.path)
       const list = [...t3State.threads.values()]
-        .filter(t => proj && t.projectId === proj.id)
+        .filter(t => proj && t.projectId === proj.id && !stale(t.threadId))
         .map(t => ({ threadId: t.threadId, title: t.title, status: t.status, link: t.link, updatedAt: new Date().toISOString(), settled: t.settled }))
       return Response.json(list)
     }
@@ -177,14 +205,17 @@ const controlServer = Bun.serve({
       const body = await r.json() as { id: string; messages?: number }
       const th = t3State.threads.get(body.id)
       if (!th) return new Response("thread was not found", { status: 404 })
-      const msgs = body.messages ? th.messages.slice(-body.messages) : []
+      const delayed = !!body.messages && stale(body.id)
+      if (delayed && fault.reads === 1) return new Response("connection reset", { status: 503 })
+      const visible = delayed ? th.messages.slice(0, -2) : th.messages
+      const msgs = body.messages ? visible.slice(-body.messages) : []
       return Response.json({
         thread: {
           status: th.status,
           link: th.link,
           branch: th.branch,
           updatedAt: new Date().toISOString(),
-          runCount: th.runCount,
+          runCount: th.runCount - Number(delayed),
         },
         messages: msgs,
         error: th.error,
@@ -197,7 +228,7 @@ const controlServer = Bun.serve({
       if (t3State.failFirstWordsStart) {
         t3State.failFirstWordsStart = false
         t3State.failUpload = false
-        return new Response("temporary connection failure", { status: 503 })
+        return new Response("No T3 Code project for path", { status: 404 })
       }
       const proj = [...t3State.projects.values()].find(x => x.workspaceRoot === body.path)
       if (!proj) return new Response("No T3 Code project for path", { status: 404 })
@@ -216,6 +247,10 @@ const controlServer = Bun.serve({
         messages: [{ role: "user", text: body.message }, { role: "assistant", text: "ok" }],
       }
       t3State.threads.set(threadId, th)
+      if (fault.kind === "words-drop") {
+        hideAccepted(threadId)
+        return new Response("connection reset", { status: 502 })
+      }
       return Response.json({ threadId })
     }
     if (p === "/thread/send") {
@@ -226,6 +261,10 @@ const controlServer = Bun.serve({
       if (!th) return new Response("thread was not found", { status: 404 })
       th.runCount++
       th.messages.push({ role: "user", text: body.message }, { role: "assistant", text: "ok" })
+      if (fault.kind === "words-drop") {
+        hideAccepted(th.threadId)
+        return new Response("connection reset", { status: 502 })
+      }
       return Response.json({ ok: true })
     }
     if (p === "/thread/configure") {
@@ -249,6 +288,7 @@ const controlServer = Bun.serve({
       const auth = r.headers.get("authorization") ?? ""
       const validTok = [...t3State.sessions.values()].some(tok => auth === `Bearer ${tok}`)
       if (!validTok) return new Response("unauthorized", { status: 401 })
+      if (fault.kind === "redirect") return Response.redirect(process.env.SOUND_SINK!, 307)
       if (t3State.failUpload) return new Response("upload failed", { status: 500 })
       const aid = p.slice("/upload/".length)
       const slot = t3State.uploads.get(aid)
@@ -266,6 +306,7 @@ const controlServer = Bun.serve({
       if (!validTok) return new Response("unauthorized", { status: 401 })
       const rpc = await r.json() as { id?: number; method?: string; params?: Record<string, unknown> }
       if (rpc.method === "initialize") {
+        if (fault.kind === "bad-init") return Response.json({ jsonrpc: "2.0", id: 2, result: { protocolVersion: "2025-06-18", capabilities: {} } })
         return Response.json(
           { jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: {} } },
           { headers: { "mcp-session-id": "mcp-ses-1" } },
@@ -273,25 +314,37 @@ const controlServer = Bun.serve({
       }
       if (rpc.method === "notifications/initialized") return new Response("", { status: 202 })
       if (rpc.method === "tools/call") {
+        if (r.headers.get("mcp-session-id") !== "mcp-ses-1") return new Response("", { status: 401 })
         const name = String(rpc.params?.name ?? "")
         const args = (rpc.params?.arguments ?? {}) as Record<string, unknown>
-        const wrap = (obj: unknown) => Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id,
-          result: { content: [{ type: "text", text: JSON.stringify(obj) }] },
-        })
+        const wrap = (obj: unknown) => {
+          if (fault.kind === "sse") {
+            const other = 'data: {"jsonrpc":"2.0","id":999,"result":{"structuredContent":{"threadId":"wrong"}}}'
+            const reply = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent: obj } })
+            return new Response([other, "data: " + reply.replace(",", ",\ndata: "), other, ""].join("\n\n"), { headers: { "content-type": "text/event-stream" } })
+          }
+          return Response.json({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: { content: [{ type: "text", text: JSON.stringify(obj) }] },
+          })
+        }
 
         if (name === "t3_project_list") {
+          if (focused && !args.cursor) return wrap({ projects: [], nextCursor: 50 })
           return wrap({ projects: [...t3State.projects.values()] })
         }
         if (name === "t3_attachment_prepare_upload") {
           const up = args.upload as { name: string; mimeType: string; sizeBytes: number }
           const attachmentId = `att-${t3State.nextId++}`
           t3State.uploads.set(attachmentId, { name: up.name, mimeType: up.mimeType, sizeBytes: up.sizeBytes })
+          if (fault.kind === "origin") return wrap({ attachmentId, uploadUrl: process.env.SOUND_SINK })
+          if (fault.kind === "sse") return wrap({ attachmentId, uploadUrl: url.origin + "/upload/" + attachmentId })
           return wrap({ attachmentId, relativeUrl: `/upload/${attachmentId}` })
         }
         if (name === "t3_thread_launch") {
           t3State.mcpLaunches++
+          fault.requests.push(String(args.clientRequestId))
           const ms = args.modelSelection as { instanceId: string; model: string }
           const ws = args.workspaceStrategy as { branch?: string } | undefined
           const atts = (args.attachments ?? []) as { id: string; name: string; mimeType: string; sizeBytes: number }[]
@@ -316,6 +369,10 @@ const controlServer = Bun.serve({
             ],
           }
           t3State.threads.set(threadId, th)
+          if (fault.kind === "drop" || fault.kind === "unknown") {
+            hideAccepted(threadId)
+            return new Response("lost", { status: 502 })
+          }
           if (t3State.dropLaunchResponseAfterAccept) {
             return new Response("gateway dropped after launch", { status: 502 })
           }
@@ -323,6 +380,11 @@ const controlServer = Bun.serve({
         }
         if (name === "t3_thread_send_attachments") {
           t3State.mcpSends++
+          fault.requests.push(String(args.clientRequestId))
+          if (fault.kind === "wrong-id") return Response.json({ jsonrpc: "2.0", id: 501, result: { structuredContent: { ok: true } } })
+          if (fault.kind === "malformed") return wrap({})
+          if (fault.kind === "rpc") return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -1, message: auth } })
+          if (fault.kind === "tool") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, structuredContent: { ok: true }, content: [{ type: "text", text: auth }] } })
           const th = t3State.threads.get(String(args.threadId ?? ""))
           if (!th) return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "not found" }] } })
           const atts = (args.attachments ?? []) as { id: string; name: string; mimeType: string; sizeBytes: number }[]
@@ -331,10 +393,17 @@ const controlServer = Bun.serve({
             { role: "user", text: String(args.message ?? ""), attachments: atts },
             { role: "assistant", text: "received attachment" },
           )
+          if (["drop", "interrupt", "timeout", "unknown"].includes(fault.kind)) {
+            hideAccepted(th.threadId)
+            if (fault.kind === "timeout") {
+              fault.timeouts++
+              await Bun.sleep(1_500)
+            } else if (fault.kind !== "interrupt") return new Response("lost", { status: 502 })
+          }
           if (t3State.dropSendResponseAfterAccept) {
             return new Response("gateway dropped after send", { status: 502 })
           }
-          return wrap({ ok: true })
+          return wrap({ threadId: th.threadId, messageId: "message-1", runId: "run-1", status: "running" })
         }
       }
       return new Response("unknown mcp call", { status: 400 })
@@ -361,7 +430,7 @@ const readStdin = () => new Response(Bun.stdin.stream()).text()
 
 if (args.length === 1 && args[0] === "--version") { console.log("0.1.18-test.1"); process.exit(0) }
 if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
-  const { code, out } = await post("/session/issue", {})
+  const { code, out } = await post("/session/issue", { args })
   console.log(out); process.exit(code === 200 ? 0 : 1)
 }
 if (args[0] === "auth" && args[1] === "session" && args[2] === "revoke") {
@@ -425,6 +494,7 @@ const sttServer = Bun.serve({
   idleTimeout: 60,
   async fetch(r) {
     const auth = r.headers.get("authorization") ?? ""
+    if (new URL(r.url).pathname === "/sink") fault.leaks++
     if (auth !== `Bearer ${STT_SECRET}`) return new Response("bad key", { status: 401 })
     const form = await r.formData()
     const file = form.get("file") as File | null
@@ -446,6 +516,7 @@ const sttServer = Bun.serve({
   },
 })
 
+process.env.SOUND_SINK = `http://127.0.0.1:${sttServer.port}/sink`
 process.env.SPEECH = JSON.stringify({ url: `http://127.0.0.1:${sttServer.port}`, token: STT_SECRET })
 
 // Now import Ichor modules (after ICHOR_HOME, T3CODE_HOME, PATH and SPEECH are set!).
@@ -508,6 +579,106 @@ try {
       helper: "claudeAgent/claude-opus-5-6:low",
     },
   })
+
+  if (focused) {
+    const { byAgent } = await import("../../src/servers.ts")
+    const tmp = `${root}/sound-tmp`
+    mkdirSync(tmp)
+    const bytes = Buffer.from("recording-private-marker\0\r\n")
+    const path = `${root}/voice sample.wav`
+    writeFileSync(path, bytes)
+    const attachments = [{ path, name: "voice.wav", mimeType: "audio/wav", sizeBytes: bytes.length }]
+    let fallbacks = 0
+    const sound = { attachments, buildFallback: async () => { fallbacks++; return `confirmed words ${fault.kind}` } }
+    let python = false
+    let helperOutput = ""
+    let helperStdout = ""
+    // Use the real target script. Supply only its process environment and
+    // a cancellable shell, as a connected machine agent would.
+    byAgent.run = async (_server, script, env, input) => {
+      if (!script.includes("ichor-sound")) return
+      const prelude = python ? "bun() { return 1; }; node() { return 1; };" : ""
+      const proc = Bun.spawn(["bash", "-c", `${prelude} export SOUND_PID=$$;\n${script}`], {
+        env: { ...process.env, ...env, ICHOR_RT: python ? "" : process.execPath, TMPDIR: tmp, FAULT: fault.kind },
+        stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe",
+      })
+      const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+      helperStdout = out
+      helperOutput = out + err
+      return { ok: code === 0, out, err }
+    }
+    const delivered = () => [...t3State.threads.values()].reduce((n, t) => n + t.messages.filter(m => m.role === "user").length, 0)
+    const start = (name: string) => t3.start(localServer, proj, {
+      title: `Sound ${name}`, message: `Launch ${name}`, model: "antigravity/gemini-4-neon:high",
+      base: "origin/main", branch: `ichor/${name}`, sound,
+    })
+    const clean = () => {
+      need(t3State.sessions.size === 0 && t3State.revokedSessions.length === t3State.issuedTokens.length, "session leaked")
+      need(!readdirSync(tmp).length, "temporary files remain")
+      need(!fault.leaks, "a foreign origin received an upload or redirect")
+      const output = helperOutput + readFileSync(curlArgsLog, "utf8")
+      need(!output.includes(TOKEN_PREFIX) && !output.includes("recording-private-marker") && !output.includes("/upload/att-"), "private data leaked")
+    }
+    const exercise = async (kind: string, launch: boolean, action: () => Promise<unknown>) => {
+      fault.kind = kind
+      fault.hidden = ""
+      fault.reads = 0
+      t3State.failUpload = kind === "upload" || kind === "words-drop"
+      const before = { messages: delivered(), calls: fault.requests.length, uploads: t3State.uploads.size,
+        starts: t3State.cliStarts, sends: t3State.cliSends, fallbacks, tokens: t3State.issuedTokens.length }
+      const fallback = ["origin", "redirect", "upload", "words-drop", "bad-init"].includes(kind)
+      const rejected = ["wrong-id", "rpc", "tool", "malformed"].includes(kind)
+      const unknown = rejected || kind === "unknown"
+      const began = performance.now()
+      let error: unknown
+      try { await action() } catch (e) { error = e }
+      const mutations = fault.requests.length - before.calls
+      const words = t3State.cliStarts - before.starts + t3State.cliSends - before.sends
+      const messages = delivered() - before.messages
+      need(unknown ? error instanceof t3.SoundDeliveryUnknown : !error, `${kind} unexpected outcome: ${error instanceof t3.SoundDeliveryUnknown ? "unknown" : typeof error}`)
+      if (error instanceof t3.SoundDeliveryUnknown) {
+        need(error.clientRequestId === fault.requests.at(-1) && error.message.includes("unknown"), "lost request identity")
+        need(!error.message.includes(TOKEN_PREFIX), "secret in error")
+      }
+      need(mutations === Number(!fallback) && messages === Number(!rejected), `${kind} mutations=${mutations} delivered=${messages}`)
+      need(t3State.issuedTokens.length === before.tokens + 1, "duplicate MCP session")
+      need(t3State.uploads.size === before.uploads + Number(kind !== "bad-init"), "unexpected preparation count")
+      need(t3State.cliStarts - before.starts === Number(fallback && launch) && t3State.cliSends - before.sends === Number(fallback && !launch), "unexpected CLI mutation")
+      need(fallbacks - before.fallbacks === Number(fallback), "unexpected words builder")
+      if (!fallback) {
+        need(fault.requests.at(-1)?.startsWith(launch ? "ichor-start-" : "ichor-send-"), "missing request ID")
+        need([...t3State.uploads.values()].at(-1)?.sha256 === sha256(bytes), "upload changed bytes")
+      }
+      if (kind === "interrupt") need(!helperStdout.trim(), "interruption must produce no reply")
+      if (kind === "timeout") need(fault.timeouts > 0 && helperOutput.includes("@err send"), "curl did not time out")
+      if (fault.hidden) need(fault.reads === (unknown ? 4 : 3), `${kind} reconciliation reads=${fault.reads}`)
+      if (kind === "sse") need(helperOutput.includes("@ichor-mcp-ok "), "SSE reply did not correlate")
+      clean()
+      console.log(`PASS ${python ? "python" : "js"} ${launch ? "launch" : "send"} ${kind} MCP=${mutations} CLI=${words} delivered=${messages} reads=${fault.reads} ms=${Math.round(performance.now() - began)}`)
+    }
+    let thread = ""
+    await exercise("drop", true, async () => {
+      const run = await start("drop")
+      thread = run.thread
+      need(t3State.threads.get(thread)?.branch === run.branch, "recovered another branch")
+    })
+    const target = { server: localServer.id, thread, link: "", started: Date.now(), model: "antigravity/gemini-4-neon:high" }
+    const send = (kind: string) => exercise(kind, false, () => t3.send(target, `Voice ${kind} ${python}`, localServer, sound))
+    for (const kind of ["drop", "timeout", "interrupt", "unknown", "wrong-id", "malformed", "rpc", "tool", "upload", "words-drop", "origin", "redirect", "bad-init", "sse"]) await send(kind)
+    await exercise("unknown", true, () => start("unknown"))
+    await exercise("upload", true, () => start("words"))
+    await exercise("words-drop", true, () => start("words-drop"))
+    python = true
+    await exercise("sse", true, () => start("sse"))
+    for (const kind of ["sse", "drop", "origin", "tool"]) await send(kind)
+    need(fault.scopes.every(args => args.join(" ").includes("--scope orchestration:read --scope orchestration:operate --subject mcp-client --ttl 5m") && args.filter(a => a === "--scope").length === 2), "scope or TTL changed")
+    need(new Set(fault.requests).size === fault.requests.length, "repeated request")
+    need(sha256(readFileSync(path)) === sha256(bytes), "recording lost")
+    console.log("PASS sound sessions revoked, temporary files removed, recording retained, secrets redacted")
+    controlServer.stop(true)
+    sttServer.stop(true)
+    process.exit(0)
+  }
 
   // =========================================================================
   // 1. Maker table, T3 cache reading, and Real Probe with committed WAV
