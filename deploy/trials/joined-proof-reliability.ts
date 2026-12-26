@@ -1,0 +1,150 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import type { Project, Proof, Prove } from "../../src/types.ts"
+import { gitCmd, scenario, type ScenarioContext } from "../trial-kit.ts"
+import { need, root } from "../trial-root.ts"
+import { byRole, json } from "../trial-t3.ts"
+
+const log = `${root}/joined-trees`
+const runs = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []
+const tree = (p: Project) => gitCmd(["--git-dir", p.url, "rev-parse", "main^{tree}"]).trim()
+const pass = json({ passed: true, evidence: ["Read value.txt"], problems: [] })
+const leader = (proof: Prove[]) => json({
+  summary: "Update value.txt.", hard: 1, ask: false, tests: ["Value is compatible with main"],
+  tasks: [{ n: 1, title: "Update value", brief: "Change value.txt", role: "builder", done_means: "Value is compatible", files: ["value.txt"], after: [], proof }],
+})
+
+function advance(p: Project, files: Record<string, string> = {}) {
+  const dir = `${root}/new-main`
+  gitCmd(["clone", "-q", p.url, dir])
+  for (const [name, text] of Object.entries({ ...files, newer: "main\n" })) writeFileSync(`${dir}/${name}`, text)
+  gitCmd(["add", "-A"], dir)
+  gitCmd(["commit", "-qm", "Advance main"], dir)
+  gitCmd(["push", "-q", "origin", "main"], dir)
+  rmSync(dir, { recursive: true, force: true })
+}
+
+async function joined(c: ScenarioContext, proof: Prove[], seed: Record<string, string>, added: Record<string, string>, broken = false, known?: string) {
+  c.rawAnswers()
+  const p = c.project({ push: "alone" }, { "value.txt": "old\n", ...seed })
+  if (known) c.store.save("project", { ...p, after: { commit: c.mainCommit(p), run: { run: known }, state: "ok", at: Date.now() } })
+  let main = "", repairs = 0, looks = 0
+  c.agent(byRole({
+    leader: leader(proof),
+    builder: t => {
+      t.write("value.txt", "new\n")
+      t.ship("Update value")
+      return json({ done: true, summary: "Updated value." })
+    },
+    judge: () => {
+      if (++looks === 1) {
+        advance(p, added)
+        main = c.mainCommit(p)
+      }
+      return pass
+    },
+    repair: t => {
+      repairs++
+      need(broken && repairs === 1, `Unexpected repair: ${t.message}`)
+      need(c.mainCommit(p) === main && c.mainFile(p, "value.txt") === "old\n", "Broken merge reached main.")
+      need(t.message.includes("error: incompatible value.txt"), `Missing check output: ${t.message}`)
+      need(runs().length === 2 && runs()[0] === runs()[1], `Expected exactly one retry: ${runs()}`)
+      t.write("value.txt", "fixed\n")
+      t.ship("Restore compatibility")
+      return json({ done: true, summary: "Fixed compatibility." })
+    },
+  }))
+  const q = c.post(p, { title: "Update value", goal: "Value is compatible with main" })
+  const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+  need(looks === (broken ? 2 : 1) && repairs === Number(broken), `Looks ${looks}, repairs ${repairs}`)
+  need(c.mainFile(p, "newer") === "main\n" && c.mainFile(p, "value.txt") === (broken ? "fixed\n" : "new\n"), "Wrong version delivered.")
+  need(!c.tasks(q.id).some(t => t.role === "repair" && t.prove?.some(w => w.before)), "Repair invented a baseline.")
+  return { p, done }
+}
+
+await scenario("joined proof reliability retries a transient failure exactly once without repair", async c => {
+  const run = `if test -f newer && grep -q new value.txt; then git rev-parse HEAD^{tree} >> ${log}; test "$(wc -l < ${log})" -gt 1; fi`
+  const { p, done } = await joined(c, [{ run }], {}, {})
+  need(runs().join() === [tree(p), tree(p)].join(), `Wrong attempts: ${runs()}`)
+  need(done.proofs?.some(pr => pr.what.run === run && pr.state === "ok" && pr.now?.tree === tree(p)), "The successful retry was lost.")
+})
+
+await scenario("joined proof reliability a new repository check blocks push with starts and no named command", async c => {
+  const check = `if grep -q old value.txt; then echo passed >> ${root}/base; exit 0; fi
+git rev-parse HEAD^{tree} >> ${log}
+grep -q fixed value.txt || { echo 'error: incompatible value.txt'; exit 1; }`
+  const { p, done } = await joined(c, [{ page: "/", why: "Read the value" }], { "scripts/starts.sh": "exit 0\n" }, {
+    "package.json": JSON.stringify({ packageManager: "bun@1.2.0", scripts: { check: "bash check.sh" } }),
+    "check.sh": check,
+  }, true)
+  need(existsSync(`${root}/base`), "The check was not compared with passing main.")
+  need(runs().length === 3 && runs()[2] === tree(p), `The repair must be checked on the final tree: ${runs()}`)
+  const got = done.proofs?.find(pr => pr.what.run === "bun run check")
+  need(got?.state === "ok" && got.now?.tree === tree(p) && !got.what.before && !got.before, `Unexpected baseline: ${JSON.stringify(got)}`)
+  need(done.proofs?.some(pr => pr.what.run === "bash scripts/starts.sh" && pr.now?.tree === tree(p)), "The merged startup proof was lost.")
+})
+
+await scenario("joined proof reliability stale proof runs again and a matching merged check runs only once", async c => {
+  const { p, done } = await joined(c, [{ run: "make check", minutes: 2 }, { run: "make test" }], {
+    Makefile: `check:\n\t@git rev-parse HEAD^{tree} >> ${log}\ntest:\n\t@true\n`,
+  }, {})
+  need(runs().length === 2 && runs()[0] !== tree(p) && runs()[1] === tree(p), `Expected old and merged trees once each: ${runs()}`)
+  const checks = done.proofs?.filter(pr => pr.what.run === "make check")
+  need(checks?.length === 1 && checks[0]?.now?.tree === tree(p) && checks[0].state === "ok", JSON.stringify(checks))
+})
+
+await scenario("joined proof reliability startup and another suite cannot cover the project check", async c => {
+  const { p, done } = await joined(c, [{ run: "make test" }], {
+    "scripts/starts.sh": "exit 0\n",
+    Makefile: `check:\n\t@git rev-parse HEAD^{tree} >> ${log}\ntest:\n\t@true\nci:\n\t@git rev-parse HEAD^{tree} >> ${root}/known\n`,
+  }, {}, false, "make ci")
+  need(readFileSync(`${root}/known`, "utf8").trim() === tree(p), "The known project check must run once on the final tree.")
+  need(runs().length === 1 && runs()[0] === tree(p), `Missing or repeated merged check: ${runs()}`)
+  need(["make check", "make test", "bash scripts/starts.sh"].every(run => done.proofs?.some(pr => pr.what.run === run && pr.state === "ok" && pr.now?.tree === tree(p))), JSON.stringify(done.proofs))
+  const after = c.store.get("project", p.id)?.after
+  need(after?.state === "ok" && after.commit === c.mainCommit(p), "Already covered check queued after landing.")
+})
+
+await scenario("joined proof reliability a fix must fail on old code with the supplied test file", async c => {
+  c.rawAnswers()
+  const p = c.project({}, { "value.txt": "old\n" })
+  let repairs = 0
+  c.agent(byRole({
+    leader: leader([{ run: "bash regression.sh", before: true, files: ["regression.sh"] }]),
+    builder: t => {
+      t.write("value.txt", "new\n")
+      t.write("regression.sh", "test -s value.txt\n")
+      t.ship("Update value and add weak test")
+      return json({ done: true, summary: "Updated value." })
+    },
+    repair: t => {
+      repairs++
+      need(t.message.includes("also passes on the code from before"), t.message)
+      t.write("regression.sh", "grep -q new value.txt\n")
+      t.ship("Check the new value")
+      return json({ done: true, summary: "Require the new value." })
+    },
+    judge: () => {
+      need(repairs === 1, "A passing baseline reached the Angel.")
+      advance(p)
+      return pass
+    },
+  }))
+  const q = c.post(p, { title: "Fix value", goal: "Value must be new" })
+  const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+  const got = done.proofs?.find(pr => pr.what.run === "bash regression.sh")
+  need(got?.what.before && got.what.files?.[0] === "regression.sh" && got.before?.code === 1 && got.now?.code === 0 && got.now.tree === tree(p), JSON.stringify(got))
+})
+
+await scenario("joined proof reliability only completed matching now evidence covers a tree", async () => {
+  const { coveredChecks } = await import("../../src/merged-checks.ts")
+  const now = { key: "key", tree: "joined", commit: "head", code: 0, ms: 5, at: 1, server: "alpha", last: "" }
+  const ok: Proof = { id: "P1", state: "ok", what: { run: "make check" }, now }
+  const rejected: Proof[] = [
+    { ...ok, now: undefined, before: now }, { ...ok, now: { ...now, tree: "old" } },
+    { ...ok, now: { ...now, late: true } }, { ...ok, now: { ...now, code: null } },
+    { ...ok, now: { ...now, code: 1 } }, { ...ok, state: "bad" }, { ...ok, state: "waits" }, { ...ok, state: "none" },
+  ]
+  need(!coveredChecks("joined", rejected).size, "Invalid evidence counted as success.")
+  const other = { ...ok, what: { run: "make check", exit: 1 }, now: { ...now, code: 1 } }
+  need(coveredChecks("joined", [ok, other]).size === 2, "Different expected exits were conflated.")
+})
