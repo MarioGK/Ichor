@@ -35,6 +35,8 @@ const NAME = process.env.ICHOR_RENT_NAME || "ichor-rent"
 const TICK_MS = 2_000
 /** A new or woken machine needs this long until its load is known. */
 const SETTLE_MS = 90_000
+/** When three or more tests still wait, the next one comes sooner: a release of Ichor lets all of them begin again at once. */
+const QUICK_MS = 20_000
 const RETRY_MS = 5 * 60_000
 /** Waking a machine is quick, so nobody waits longer than this for an own server when one sleeps. */
 const WAKE_MS = 20_000
@@ -751,7 +753,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   const called = list.find(s => s.rented.state === "asleep" && (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length))
   if (called) return step(l, () => wake(l, called, opts))
 
-  if (!l.waitsSince || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
+  if (!l.waitsSince || now - l.grown < (opts.settleMs ?? ((asks?.many ?? 0) > 2 ? QUICK_MS : SETTLE_MS))) return
   // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for. Waking costs some
   // minutes of a machine, so one short test alone waits as long for it as for a new one, and several at once get it sooner.
   const own = all("server").some(s => s.on && !s.rented && p && takes(p, s)), patience = (r.wait_s ?? 60) * 1_000, several = (asks?.many ?? 0) > 1

@@ -25,7 +25,7 @@ export async function elsewhere<T>(server: string, f: () => Promise<T>): Promise
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
 /** What has just begun is not in the numbers yet. */
-const NEW_MS = 30_000, NEW_CORES = 1
+const NEW_MS = 15_000, NEW_CORES = 1
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
 const open = (s: Server) => {
   const here = at(s.id)
