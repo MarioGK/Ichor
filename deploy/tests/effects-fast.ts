@@ -1,6 +1,6 @@
 /**
  * Effects cost nothing one feels: 60 quests on a phone with a processor four times slower: what the page has to do for one frame fits into 16.7 ms.
- * Measured while the lights of "you were away" run, while a moment plays on a card, during foreground delivery, and while board filters switch.
+ * Measured while missed deliveries replay, while a moment plays on a card, during foreground delivery, and while board filters switch.
  * The stage with its pictures is not part of the first page, and nothing runs once all is over, or while the page is hidden.
  *
  * Repeatable comparison mode:
@@ -89,7 +89,7 @@ const VIEWPORTS: Record<ViewportSpec["name"], ViewportSpec> = {
 }
 
 const WORKLOAD_LABELS: Record<WorkloadKey, string> = {
-  return: "60-quest return lights",
+  return: "60-quest return",
   progress: "part fills on card",
   delivery: "foreground delivery",
   interaction: "board filter interaction",
@@ -264,7 +264,7 @@ function verifyMetricAggregation() {
 function makeBoardFixture() {
   const now = Date.now(), h = 3600e3
   return fakeLive({
-    user: [{ id: "me", name: "Olive", email: "", role: "owner", at: 1, feast: now - 2 * h }],
+    user: [{ id: "me", name: "Olive", email: "", role: "owner", at: 1, feast: now - 60_000 }],
     project: [god("Lantern"), god("Harbor")],
     leader: [leader("Sable", "Lantern")],
     quest: Array.from({ length: 60 }, (_, i) => quest(i + 1, "Lantern", i < 14 ? "asking" : i < 34 ? "working" : "delivered", {
@@ -355,20 +355,25 @@ async function runBatch(
       let nextDelivery = 19
 
       const runReturnOnce = async (): Promise<RawSample> => {
-        await page.waitFor(`!document.querySelector(".back-lights, #effect")`, { label: "clear before return" })
+        await page.waitFor(`!document.querySelector(".back-lights, .effect-scene, #effect")`, { label: "clear before return" })
+        const before = await page.eval<number>("window.__ichorEffects.met().moments.delivered?.seen ?? 0")
         await away(true)
         for (const q of [nextReturn--, nextReturn--, nextReturn--]) {
           live.change("quest", `q${q}`, { state: "delivered", ended: Date.now() })
         }
         await Bun.sleep(1500)
-        need(!await page.eval(`document.querySelector(".back-lights, #effect")`), "Something plays while nobody looks.")
+        need(!await page.eval(`document.querySelector(".back-lights, .effect-scene, #effect")`), "Something plays while nobody looks.")
         await page.eval(`document.querySelector('.gb-win-item')?.scrollIntoView({ block: "start" })`)
         await away(false)
-        await page.waitFor(`document.querySelectorAll(".back-light").length >= 2`, { label: "the lights" })
+        // The original revision used return lights for the same three hidden deliveries.
+        const first = await page.waitFor<string>(`document.querySelector('#effect[data-name="delivered"] canvas')?.width
+          ? "replay" : ${mode === "compare"} && document.querySelectorAll(".back-light").length >= 2 && "lights"`, { label: "first replay" })
         // The board draws what is new once, with or without effects.
         await Bun.sleep(300)
         const sample = await captureWindow(page)
-        await page.waitFor(`!document.querySelector(".back-lights")`, { label: "the end of the lights" })
+        if (first === "replay") await page.waitFor(`window.__ichorEffects.met().moments.delivered?.seen === ${before + 3}`, { label: "third replay" })
+        await page.waitFor(`!document.querySelector(".back-lights, .effect-scene, #effect")`, { label: "the end of replay" })
+        if (first === "replay") need(await page.eval(`window.__ichorEffects.met().moments.delivered.seen === ${before + 3}`), "Each missed delivery must play once.")
         return sample
       }
 
@@ -404,7 +409,7 @@ async function runBatch(
         })()`)
 
       const runInteractionOnce = async (): Promise<RawSample> => {
-        await page.waitFor(`!document.querySelector("#effect, .back-lights, .tap-answer")`, { label: "clear before interaction" })
+        await page.waitFor(`!document.querySelector(".effect-scene, #effect, .back-lights, .tap-answer")`, { label: "clear before interaction" })
         await page.eval(`document.querySelector(".gb-head")?.scrollIntoView({ block: "start" })`)
         await Bun.sleep(100)
         const sample = await captureWindow(page, async () => {
@@ -446,7 +451,7 @@ async function runBatch(
       }
 
       // Over is over: no picture, no light, no answer is left behind.
-      await page.waitFor(`!document.querySelector("#effect, .back-lights, .tap-answer")`, { label: "the end of it all" })
+      await page.waitFor(`!document.querySelector(".effect-scene, #effect, .back-lights, .tap-answer")`, { label: "the end of it all" })
       await page.eval(`window.__n = 0; { const r = window.requestAnimationFrame; window.requestAnimationFrame = f => { window.__n++; return r(f) } }`)
       await Bun.sleep(1500)
       const left = await page.eval<number>(`window.__n`)

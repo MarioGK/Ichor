@@ -4,7 +4,7 @@
  * a line of light around the card, with nothing over its words. The words themselves are told elsewhere.
  */
 import type { Quest } from "../../types.ts"
-import { onHello, onMoment } from "../live.ts"
+import { onHello } from "../live.ts"
 import { newsSince, type News } from "./happened.ts"
 import { mapOpen } from "./map-place.ts"
 import { metMoment } from "./met.ts"
@@ -14,7 +14,7 @@ import { offerSound } from "./say.ts"
 import { playMomentSound, soundEligible } from "./sound.ts"
 
 const KEY = "effects-here", AWAY = 60_000, STEP = 380, LONG = 1100, MOST = 5
-const quiet = () => document.hidden || reducedMotion() || POWER[prefs().strength] === 0
+const quiet = () => document.hidden || !document.hasFocus() || reducedMotion() || POWER[prefs().strength] === 0
 const typing = () => !!document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
 const foreground = () => !!document.querySelector("#effect:not([data-still])")
 
@@ -31,6 +31,17 @@ export function claimedByMap(ids: string[]) {
   for (const id of ids) lit.add(id)
   waiting = waiting.filter(n => !lit.has(n.quest))
 }
+
+// Live moments already have a scene. Only synthesize news missed during a disconnect.
+const claimed = new Set<string>()
+export function claimNews(id: string, delivery: boolean) {
+  if (delivery) claimedByMap([id])
+  else {
+    claimed.add(id)
+    waiting = waiting.filter(n => n.quest !== id || n.kind === "live")
+  }
+}
+const unclaimed = (n: News) => !(n.kind === "live" ? lit : claimed).has(n.quest) && !waiting.some(w => w.quest === n.quest)
 
 /** When Ichor was last in front of this person on this device. */
 const here = () => { try { return Number(localStorage.getItem(KEY)) || undefined } catch { return undefined } }
@@ -160,23 +171,26 @@ export function playWhenBack(all: () => Iterable<Quest>) {
   onHello(h => {
     const last = here(), away = last !== undefined && Date.now() - last > AWAY
     // After a short break of the connection only what went live is news.
-    const list = newsSince(quests(), h.feast, away ? last : undefined).filter(n => !lit.has(n.quest) && !waiting.some(w => w.quest === n.quest))
+    const list = newsSince(quests(), h.feast, away ? last : undefined).filter(unclaimed)
     if (first || h.reconnect) waiting.push(...list.map(returning))
     first = false
     // On a slow phone the page takes long to stand.
     if (!document.hidden) { stay(); look(15_000) }
   })
-  // Went live while the page lay in the background, still connected.
-  onMoment(m => {
-    if (m.name === "delivered" && m.questId && m.project && document.hidden && !lit.has(m.questId)) waiting.push({ silent: true, quest: m.questId, project: m.project, kind: "live", at: m.ended ?? Date.now() })
-  })
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { ending?.(new Event("away")); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
+  function back() {
+    if (document.hidden || !document.hasFocus()) return
     const last = here()
     if (last !== undefined && Date.now() - last > AWAY)
-      waiting.push(...newsSince(quests(), undefined, last).filter(n => !waiting.some(w => w.quest === n.quest)).map(returning))
+      waiting.push(...newsSince(quests(), undefined, last).filter(unclaimed).map(returning))
+    claimed.clear()
     stay()
     look()
+  }
+  addEventListener("blur", () => ending?.(new Event("away")))
+  addEventListener("focus", back)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { ending?.(new Event("away")); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
+    back()
   })
   addEventListener("hashchange", () => { if (waiting.length) look(1500) })
   // Further down on the page it lights up when one gets there.

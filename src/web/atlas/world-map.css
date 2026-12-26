@@ -463,7 +463,7 @@
 }
 .atlas[data-hidden] .atlas-weather * { animation-play-state: paused !important; }
 /* Leave the camera and delivery sparks moving while a foreground moment plays or someone is typing. */
-:root:has(> #effect:not([data-still])) .atlas-world
+:root:has(> .effect-scene:not([data-still])) .atlas-world
   :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i),
 .atlas:has(:is(textarea:focus, input[type="text"]:focus, [contenteditable="true"]:focus)) .atlas-world
   :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i) {
@@ -535,4 +535,138 @@
   inset: 0;
   pointer-events: auto;
   clip-path: polygon(30% 0, 70% 0, 70% 48%, 100% 48%, 100% 100%, 0 100%, 0 48%, 30% 48%);
+}
+
+/* --- Cathedral landmark (secondary to the central Citadel) --- */
+
+.atlas-cathedral {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  border-style: solid;
+  border-color: var(--seam-2);
+  border-bottom-color: var(--silver);
+  background: color-mix(in srgb, var(--ground) 90%, transparent);
+  box-shadow: 2px 3px 0 var(--shadow);
+  color: var(--text);
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.atlas-cathedral:hover,
+.atlas-cathedral[data-selected] {
+  border-color: var(--silver-bright);
+  background: var(--plate-2);
+}
+
+.atlas-cathedral[data-tone="run"] {
+  border-color: var(--blood-border);
+  border-top-color: var(--bright);
+}
+
+.atlas-cathedral[data-tone="wait"] {
+  border-color: var(--gold-border);
+  border-top-color: var(--ask);
+}
+
+.atlas-cathedral[data-tone="failed"] {
+  border-color: var(--bad-bright);
+  border-top-color: var(--bad-bright);
+}
+
+.atlas-cathedral:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.atlas-cathedral-frame {
+  position: absolute;
+  display: block;
+  pointer-events: auto;
+}
+
+.atlas-cathedral-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.atlas-cathedral-body {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 1px 3px var(--ground);
+}
+
+.atlas-cathedral-name {
+  font-family: var(--pixel, var(--font-head));
+  font-weight: 700;
+  color: var(--text);
+}
+
+.atlas-cathedral-cues {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.atlas-cathedral-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.atlas-cathedral-cue[data-kind="quiet"] {
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.atlas-cathedral-cue[data-kind="active"] {
+  color: var(--bright);
+}
+
+.atlas-cathedral-cue[data-kind="waiting"] {
+  color: var(--ask);
+}
+
+.atlas-cathedral-cue[data-kind="failed"] {
+  color: var(--bad-bright);
+}
+
+.atlas-world[data-overview] .atlas-cathedral:not(:focus-visible) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.atlas-world[data-overview] .atlas-cathedral:not(:focus-visible) .atlas-cathedral-body {
+  visibility: hidden;
 }

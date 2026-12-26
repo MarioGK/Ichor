@@ -1,6 +1,6 @@
 /* Quest effects overlay, one-time sound offer, and Settings controls . */
 
-#effect {
+.effect-scene {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -9,7 +9,7 @@
   contain: strict;
 }
 
-#effect canvas {
+.effect-scene canvas {
   position: absolute;
   left: 0;
   top: 0;
@@ -17,7 +17,7 @@
   image-rendering: pixelated;
 }
 
-#effect .effect-words {
+.effect-scene .effect-words {
   position: absolute;
   left: 0;
   top: 0;
@@ -36,13 +36,13 @@
   text-overflow: ellipsis;
 }
 
-#effect[data-name="posted"] .effect-words {
+.effect-scene[data-name="posted"] .effect-words {
   border-color: var(--blood-bright);
   background: var(--ground);
   font: 500 var(--size-3)/1.3 var(--pixel);
 }
 
-#effect .effect-words[data-title] {
+.effect-scene .effect-words[data-title] {
   z-index: -1;
   box-sizing: border-box;
   width: 100%;
@@ -51,7 +51,7 @@
   color: var(--blood-bright);
 }
 
-#effect .effect-words[data-title]::after {
+.effect-scene .effect-words[data-title]::after {
   content: attr(data-title);
   display: block;
   overflow: hidden;
@@ -60,18 +60,18 @@
   color: var(--text);
 }
 
-#effect[data-name="asks"] .effect-words,
-#effect[data-name="stuck"] .effect-words {
+.effect-scene[data-name="asks"] .effect-words,
+.effect-scene[data-name="stuck"] .effect-words {
   border-color: color-mix(in srgb, var(--gold) 70%, transparent);
 }
 
-#effect[data-name="level"] .effect-words,
-#effect[data-name="streak"] .effect-words,
-#effect[data-name="healed"] .effect-words {
+.effect-scene[data-name="level"] .effect-words,
+.effect-scene[data-name="streak"] .effect-words,
+.effect-scene[data-name="healed"] .effect-words {
   border-color: color-mix(in srgb, var(--done) 65%, transparent);
 }
 
-#effect .effect-words[data-sr-only] {
+.effect-scene .effect-words[data-sr-only] {
   width: 1px;
   height: 1px;
   padding: 0;
@@ -342,4 +342,12 @@
   :root:not([data-motion="anyway"]) .back-lights {
     transition: none !important;
   }
+}
+
+/* Overlapping replays finish behind the newest scene without stacking captions. */
+.effect-scene:not(#effect) {
+  opacity: 0.35;
+}
+.effect-scene:not(#effect) .effect-words {
+  visibility: hidden;
 }
