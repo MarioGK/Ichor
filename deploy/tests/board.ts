@@ -1,7 +1,7 @@
 /**
  * SSR checks for the redesigned board, quest card and chat state lines:
  * - every made-up.ts quest renders say()'s now/next/you sentences, StepLine, and at most one main button
- * - all owner actions from the inventory exist in their states (Go, Put it live / Add it to the project,
+ * - all owner actions from the inventory exist in their states (Go, Go live / Add it to the project,
  *   Try again, Resume, Start anyway, model choice + Other models, Change something, Add something,
  *   Pause, Stop, Open the quest, thread links, History, Show older)
  * - no raw q.why outside of a closed Details disclosure; no Way/Party/JudgeRounds on cards
@@ -193,9 +193,9 @@ for (const q of quests) {
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
   need(!askNoUsual.includes("%"), "card must never invent percentages")
 
-  // push?: Put it live (with live), Add it to the project (without live), proof count above What the Judge saw, Change something, Stop
+  // push?: Go live (with live), Add it to the project (without live), proof count above What the Judge saw, Change something, Stop
   const pushLive = renderCard("push_ask")
-  need(pushLive.includes(">Put it live<"), "push? (live): missing Put it live")
+  need(pushLive.includes(">Go live<"), "push? (live): missing Go live")
   need(pushLive.includes('class="card-proof"'), "push?: missing proof count line")
   need(pushLive.includes("What the Angel saw"), "push?: missing What the Angel saw")
   need(pushLive.indexOf('class="card-proof"') < pushLive.indexOf("What the Angel saw"), "push?: proof count must appear above What the Angel saw")

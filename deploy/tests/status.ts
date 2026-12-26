@@ -186,7 +186,8 @@ const ALL_STATES: readonly QuestState[] = [
   eq(sPushLive.needs, true, "push? live needs")
   eq(sPushLive.group, "you", "push? live group")
   eq(sPushLive.act?.what, "push", "push? live act.what")
-  eq(sPushLive.act?.label, "Put it live", "push? live act.label")
+  eq(sPushLive.act?.label, "Go live", "push? live act.label")
+  eq(sPushLive.you, "Check the proof and press Go live.", "push? live you")
 
   const sPushNoLive = say(byKey.push_ask!, tasks, { ask: true, live: false, now: NOW })
   eq(sPushNoLive.needs, true, "push? no-live needs")
