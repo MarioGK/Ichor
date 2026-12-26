@@ -32,9 +32,10 @@ export function useQuestChangeMarks(
       next.set(q.id, { state: q.state, doneTasks: doneT, fp })
       const prev = prevStateRef.current.get(q.id)
       if (!prev) continue
-      if (prev.fp !== fp) newlyChanged.push(q.id)
-      if (doneT > prev.doneTasks) newlyPartDone.push(q.id)
-      if (prev.state !== "delivered" && q.state === "delivered") newlyLive.push(q.id)
+      const becameLive = prev.state !== "delivered" && q.state === "delivered"
+      if (becameLive) newlyLive.push(q.id)
+      else if (prev.fp !== fp) newlyChanged.push(q.id)
+      if (!becameLive && doneT > prev.doneTasks) newlyPartDone.push(q.id)
     }
     prevStateRef.current = next
 

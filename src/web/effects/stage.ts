@@ -4,9 +4,10 @@ import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
 import { mapOpen, mapReplayFallback } from "./map-place.ts"
-import { bloom, combineMap, edgeRect, glow, mapDuration, mapWords, volume, type MapBox } from "./map-stage.ts"
+import { bloom, combineMap, edgeRect, glow, mapDuration, mapTime, mapWords, volume, type MapBox } from "./map-stage.ts"
 import { metMoment, type Missed } from "./met.ts"
-import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
+import { findPlace, middlePlace, questElement, readLandmarks, visibleBox } from "./places.ts"
+import { cardMasks, focalSpace } from "./stage-space.ts"
 import { POWER, prefs, reducedMotion, subscribePrefs } from "./prefs.ts"
 import { announceQuiet, offerSound } from "./say.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
@@ -19,7 +20,7 @@ const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math
 const scenes = new Set<Stage>()
 subscribePrefs(() => {
   if (POWER[prefs().strength] === 0) {
-    for (const scene of [...scenes]) if (!scene.stands || scene.place.map) scene.end(!!scene.place.map)
+    for (const scene of [...scenes]) scene.end(true)
   }
 })
 
@@ -35,7 +36,7 @@ class Stage implements StageView {
 
   t = 0
   power: number
-  // One art pixel spans two CSS pixels on every display, including Retina.
+  // Base resolution is independent of device pixel density.
   readonly ratio = 0.5
   readonly onMap: boolean
   p: Particle[] = []
@@ -45,6 +46,9 @@ class Stage implements StageView {
   stands = false
   ended = false
 
+  private stopWatching?: () => void
+  private masks: DOMRect[] = []
+  private focal?: DOMRect
   private mapBox?: MapBox
   rect!: DOMRect
   visible!: DOMRect
@@ -66,6 +70,7 @@ class Stage implements StageView {
   canvas: HTMLCanvasElement
   c: CanvasRenderingContext2D | null
   words?: HTMLParagraphElement
+  private caption?: { x: number; y: number } | null
   private wordsMaxW = 0
   private wordsSize: [number, number] = [0, 0]
 
@@ -95,14 +100,15 @@ class Stage implements StageView {
     this.box.dataset.name = detail.name
     if (reduced) this.box.dataset.still = "true"
     this.canvas = this.box.appendChild(document.createElement("canvas"))
+    this.canvas.width = this.canvas.height = 0
     this.canvas.setAttribute("aria-hidden", "true")
     this.c = this.canvas.getContext("2d")
     if (this.showWords) {
       this.words = this.box.appendChild(document.createElement("p"))
       this.words.className = "effect-words"
       this.words.setAttribute("role", "status")
+      this.words.style.opacity = "0"
       if (place.map) {
-        this.words.style.opacity = "0"
         this.words.style.boxShadow = "none"
         if (place.find()?.closest(".atlas-city-scroll")) {
           // The sigil and its padding are the only clear space beside a quest.
@@ -155,11 +161,13 @@ class Stage implements StageView {
       this.clip = box.clip
       this.visible = box.visible
       const r = this.rect
-      const scale = clamp(Math.min(r.width, r.height) / 130, 0.34, 0.52)
+      const v = box.edge ? r : box.visible
+      const extent = Math.min(v.width, v.height)
       const entrance = this.name === "posted" && !box.wordsWidth && !box.edge
-      this.k = entrance ? 0.86 : bloom(this.detail) ? scale * 1.6 : scale
-      this.up = entrance ? -22 : 0
-      this.mid = [r.left + r.width / 2, r.top + r.height / 2]
+      const max = entrance || bloom(this.detail) ? 1.08 : 0.76
+      this.k = clamp(extent / (box.wordsWidth ? 86 : 72), 0.32, max)
+      this.up = entrance ? -12 : 0
+      this.mid = [v.left + v.width / 2, v.top + v.height / 2]
       this.half = [r.width / 2 / this.k, r.height / 2 / this.k]
       this.round = 12 / this.k
       this.landmarks = readLandmarks(null, r, this.k, this.mid, 0)
@@ -176,7 +184,8 @@ class Stage implements StageView {
     const el = this.place.find()
     // Looking for what covers the card makes the browser work out every style anew. Only when it moved, and now and then.
     if (el && !this.stands) {
-      const r = el.getBoundingClientRect(), at = `${r.left},${r.top},${r.width},${r.height},${innerWidth},${innerHeight}`
+      const r = el.getBoundingClientRect(), vv = window.visualViewport
+      const at = [r.left, r.top, r.width, r.height, vv?.offsetLeft, vv?.offsetTop, vv?.width, vv?.height].join()
       if (this.seenAt?.el === el && this.seenAt.at === at && this.seenAt.held++ < 15) return true
       this.seenAt = { el, at, held: 0 }
     }
@@ -186,45 +195,39 @@ class Stage implements StageView {
   }
 
   private look(el: Element | null): boolean {
+    const box = visibleBox(el)
+    if (!box) return false
     if (this.place.middle) {
-      const all = el?.getBoundingClientRect() ?? null
-      if (!all || all.width <= 0 || all.height <= 0) return false
-      const tabbar = document.querySelector(".tabbar")
-      const tr = tabbar?.getBoundingClientRect()
-      const maxBottom = tr && tr.width > 0 && tr.height > 0 ? tr.top : innerHeight
-      const w = Math.min(420, innerWidth - 32)
-      const h = Math.min(280, Math.max(120, maxBottom - 32))
-      const r = new DOMRect((innerWidth - w) / 2, (maxBottom - h) * 0.4, w, h)
-      this.rect = r
-      this.visible = r
-      this.clip = new DOMRect(0, 0, innerWidth, maxBottom)
+      const v = box.visible
+      const w = Math.min(420, v.width), h = Math.min(280, v.height)
+      this.rect = this.visible = new DOMRect(v.left + (v.width - w) / 2, v.top + (v.height - h) * 0.4, w, h)
+      this.clip = v
     } else {
-      const box = visibleBox(el)
-      if (!box) return false
       this.rect = box.rect
       this.visible = box.visible
       this.clip = box.clip
     }
-    const r = this.rect
-    this.k = this.place.small
-      ? clamp(r.height / 140, 0.35, 0.6)
-      : clamp(Math.min(r.width / 300, r.height / 165), 0.65, 1.35)
-    // Short quest cards need the crest and title side by side.
-    const row = this.name === "posted" && this.detail.questTitle && r.height < 120
-      && this.visible.height >= 56 && this.visible.width >= 240
-    if (this.name === "posted" && this.words) {
-      if (row) this.words.dataset.title = this.detail.questTitle
-      else delete this.words.dataset.title
+    const v = this.visible
+    this.caption = undefined
+    this.masks = cardMasks(this.clip, el)
+    this.focal = focalSpace(v, this.masks, this.place.small ? 84 : 156)
+    // Keep the combined crest and title only where the whole strip fits.
+    if (this.words && this.name === "posted" && this.detail.questTitle) {
+      const strip = v.height < 120 && v.height >= 64 && v.width >= 240
+        && mapWords(v, v, this.masks, v.width - 12, 56, true)
+      if (strip) {
+        this.words.dataset.title = this.detail.questTitle
+        this.focal = new DOMRect(strip.x + 18, strip.y, 56, 56)
+      } else delete this.words.dataset.title
+      this.wordsMaxW = 0
     }
-    if (row) this.k = 0.5
-    const k = this.k
-    const cx = row ? this.visible.left + 60 : r.left + r.width / 2
-    const cy = row ? this.visible.top + this.visible.height / 2 : r.top + r.height / 2
-    this.mid = [cx, cy]
-    this.half = [r.width / 2 / k, r.height / 2 / k]
+    const focus = this.focal ?? v
+    const k = this.k = clamp(focus.width / 110, 0.26, this.place.small ? 0.76 : 1.4)
+    this.mid = [focus.left + focus.width / 2, focus.top + focus.height / 2]
+    this.half = [v.width / 2 / k, v.height / 2 / k]
     this.round = this.place.middle ? 0 : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 0) / k
-    this.up = this.showWords && !row ? -16 : 0
-    this.landmarks = readLandmarks(this.place.middle ? null : el, r, k, this.mid, this.up, this.detail.taskN)
+    this.up = 0
+    this.landmarks = readLandmarks(this.place.middle ? null : el, v, k, this.mid, this.up, this.detail.taskN)
     this.syncSigil()
     return true
   }
@@ -243,38 +246,23 @@ class Stage implements StageView {
     const nextRight = vpRight - r.left
     const nextTop = vpTop - r.top
     const nextBottom = vpBottom - r.top
-    const nextW = Math.max(1, Math.round(nextRight - nextLeft))
-    const nextH = Math.max(1, Math.round(nextBottom - nextTop))
-    const curW = Math.round(parseFloat(this.canvas.style.width) || 0)
-    const curH = Math.round(parseFloat(this.canvas.style.height) || 0)
-    const overflowsClip =
-      !this.canvas.width ||
-      vpLeft + curW > cl.right + 2 ||
-      vpTop + curH > cl.bottom + 2
     this.left = nextLeft
     this.right = nextRight
     this.top = nextTop
     this.bottom = nextBottom
-    if (this.mapBox) {
-      // Reuse the backing store through a pinch. draw() clips the spare pixels.
-      if (nextW > curW || nextH > curH) this.size()
-    } else if (overflowsClip || Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2) {
-      this.size()
+    const w = vpRight - vpLeft, h = vpBottom - vpTop
+    // Keep the backing store through camera changes, but bound the displayed
+    // canvas exactly. The transform below accounts for spare backing pixels.
+    const pixels = (n: number, current: number) => this.mapBox
+      ? Math.max(current, Math.ceil(n * this.ratio / 16) * 16) : Math.ceil(n * this.ratio)
+    const width = pixels(w, this.canvas.width), height = pixels(h, this.canvas.height)
+    if (width !== this.canvas.width || height !== this.canvas.height) {
+      this.canvas.width = width
+      this.canvas.height = height
+      if (this.c) this.c.imageSmoothingEnabled = false
     }
-  }
-
-  size() {
-    let w = Math.max(1, this.right - this.left)
-    let h = Math.max(1, this.bottom - this.top)
-    if (this.mapBox) {
-      w = Math.max(parseFloat(this.canvas.style.width) || 0, Math.ceil(w / 32) * 32)
-      h = Math.max(parseFloat(this.canvas.style.height) || 0, Math.ceil(h / 32) * 32)
-    }
-    this.canvas.width = Math.ceil(w * this.ratio)
-    this.canvas.height = Math.ceil(h * this.ratio)
-    this.canvas.style.width = `${this.canvas.width / this.ratio}px`
-    this.canvas.style.height = `${this.canvas.height / this.ratio}px`
-    if (this.c) this.c.imageSmoothingEnabled = false
+    this.canvas.style.width = w + "px"
+    this.canvas.style.height = h + "px"
   }
 
   once(key: string, at: number, fn: () => void) {
@@ -285,7 +273,7 @@ class Stage implements StageView {
   }
 
   shake(px: number) {
-    if (this.stands || this.place.middle || this.place.map) return
+    if (this.stands || !this.place.sample || document.activeElement?.closest("form, .write, [contenteditable]")) return
     const el = this.place.find()
     if (!el || typeof el.animate !== "function") return
     el.animate(
@@ -348,33 +336,33 @@ class Stage implements StageView {
   draw() {
     const c = this.c
     if (!c) return
-    const k = this.k * this.ratio
+    const sx = this.canvas.width / (this.right - this.left)
+    const sy = this.canvas.height / (this.bottom - this.top)
     const r = this.rect
     const x = r.left + this.left
     const y = r.top + this.top
     this.canvas.style.transform = `translate(${x}px, ${y}px)`
     c.setTransform(1, 0, 0, 1, 0, 0)
     c.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    const masks = this.mapBox?.masks ?? this.masks
+    if (!this.mapBox && !this.focal) {
+      if (this.words) this.positionWords(masks)
+      return
+    }
     c.save()
-    c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
-    c.beginPath()
-    if (this.mapBox) c.rect(0, 0, this.right - this.left, this.bottom - this.top)
-    else c.rect(this.clip.left - x, this.clip.top - y, this.clip.width, this.clip.height)
-    c.clip()
-    c.setTransform(k, 0, 0, k, (this.mid[0] - x) * this.ratio, (this.mid[1] - y) * this.ratio)
+    c.setTransform(this.k * sx, 0, 0, this.k * sy, (this.mid[0] - x) * sx, (this.mid[1] - y) * sy)
     if (this.mapBox?.edge) {
       c.scale(1 / this.k, 1 / this.k)
-      glow(c, this.mapBox.edge, this.detail, this.stands ? 1 : Math.sin(Math.PI * clamp(this.t / this.scene.length)))
+      glow(c, this.mapBox.edge, this.detail, this.stands ? 1 : Math.min(1, 2 * Math.sin(Math.PI * clamp(this.t / this.scene.length))))
     } else {
       this.scene.draw(this, c)
       for (const p of this.p) drawParticle(c, p, this.light)
     }
     c.restore()
 
-    // Never draw over the field where somebody writes (`.write` or active `<form>`).
-    const masks = this.mapBox?.masks ?? writingRects()
+    // Clear after compositing so halos and particles respect the same masks.
     if (masks.length) {
-      c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
+      c.setTransform(sx, 0, 0, sy, 0, 0)
       for (const f of masks) {
         c.clearRect(f.left - x - 4, f.top - y - 4, f.width + 8, f.height + 8)
       }
@@ -389,7 +377,6 @@ class Stage implements StageView {
     const el = this.words!
     const cl = this.mapBox?.wordsClip ?? this.clip
     const vis = this.mapBox ? cl : this.visible
-    const row = el.hasAttribute("data-title")
     const maxW = this.mapBox?.wordsWidth ?? Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
     if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
       delete el.dataset.srOnly
@@ -399,7 +386,8 @@ class Stage implements StageView {
     }
     const [wW, wH] = this.wordsSize
     if (this.mapBox) {
-      const pt = this.mapBox.edge && !this.stands ? undefined : mapWords(this.rect, cl, masks, wW, wH)
+      const keepClear = this.mapBox.wordsWidth || this.mapBox.edge ? masks : [...masks, this.visible]
+      const pt = this.mapBox.edge && !this.stands ? undefined : mapWords(this.rect, cl, keepClear, wW, wH)
       if (!pt) {
         el.dataset.srOnly = "true"
         el.style.opacity = "0"
@@ -410,69 +398,46 @@ class Stage implements StageView {
       el.style.opacity = this.stands ? "1" : String(span(this.t, 0, 0.2) * (1 - span(this.t, this.scene.length - 0.25, this.scene.length)))
       return
     }
-    const PAD = 6
-    const padY = Math.min(8, Math.max(2, (vis.height - wH) / 2))
-    const minY = vis.top + padY
-    const maxY = vis.bottom - wH - padY
-
-    const leftBound = Math.max(4, cl.left + 6, vis.left + 4) + wW / 2
-    const rightBound = Math.min(innerWidth - 4, cl.right - 6, vis.right - 4) - wW / 2
-    const wx = leftBound <= rightBound
-      ? clamp(vis.left + vis.width / 2, leftBound, rightBound)
-      : vis.left + vis.width / 2
-    const wordLeft = wx - wW / 2
-    const wordRight = wx + wW / 2
-
-    const overlaps = (yPos: number, m: DOMRect) =>
-      wordLeft < m.right + PAD && wordRight > m.left - PAD && yPos < m.bottom + PAD && yPos + wH > m.top - PAD
-
-    const fits = (yPos: number) =>
-      yPos >= vis.top + 2 &&
-      yPos + wH <= vis.bottom - 2 &&
-      yPos >= cl.top + 2 &&
-      yPos + wH <= cl.bottom - 2 &&
-      !masks.some(m => overlaps(yPos, m))
-
-    let chosenY: number | undefined
-    if (vis.width >= 60 && minY <= maxY) {
-      const idealY = row ? this.mid[1] - wH / 2 : this.place.small ? minY : clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
-      let aboveY = idealY
-      for (let i = 0; i <= masks.length; i++) {
-        const hit = masks.find(m => overlaps(aboveY, m))
-        if (!hit) break
-        aboveY = hit.top - PAD - wH
-      }
-      if (fits(aboveY)) {
-        chosenY = aboveY
-      } else {
-        let belowY = idealY
-        for (let i = 0; i <= masks.length; i++) {
-          const hit = masks.find(m => overlaps(belowY, m))
-          if (!hit) break
-          belowY = hit.bottom + PAD
-        }
-        if (fits(belowY)) {
-          chosenY = belowY
-        }
-      }
+    if (this.caption === undefined) {
+      const combined = el.hasAttribute("data-title")
+      const keepClear = this.focal && !combined ? [...masks, this.focal] : masks
+      const anchor = this.focal ?? vis
+      this.caption = mapWords(anchor, vis, keepClear, wW, wH, combined) ?? mapWords(anchor, cl, keepClear, wW, wH) ?? null
     }
-
-    if (chosenY === undefined) {
+    const pt = this.caption
+    if (!pt) {
       el.dataset.srOnly = "true"
-      el.style.transform = "translate(0px, 0px)"
       el.style.opacity = "0"
       return
     }
-
     delete el.dataset.srOnly
-    el.style.transform = `translate(-50%, 0) translate(${wx}px, ${chosenY}px)`
-    el.style.opacity = this.stands
-      ? "1"
+    el.style.transform = `translate(${pt.x}px, ${pt.y}px)`
+    el.style.opacity = this.stands ? "1"
       : String(span(this.t, 0.12, 0.36) * (1 - span(this.t, this.scene.length - 0.35, this.scene.length)))
   }
 
   start() {
     if (this.ended) return
+    // The target can stay put while a composer grows or a control opens over it.
+    const invalidate = () => {
+      this.seenAt = undefined
+      if (this.stands) this.repaint?.()
+    }
+    const observer = new MutationObserver(invalidate)
+    if (!this.onMap) observer.observe(document.body, {
+      childList: true, subtree: true, characterData: true, attributeFilter: ["hidden", "open", "class", "style"],
+    })
+    addEventListener("focusin", invalidate, true)
+    addEventListener("focusout", invalidate, true)
+    addEventListener("input", invalidate, true)
+    addEventListener("scroll", invalidate, true)
+    this.stopWatching = () => {
+      observer.disconnect()
+      removeEventListener("focusin", invalidate, true)
+      removeEventListener("focusout", invalidate, true)
+      removeEventListener("input", invalidate, true)
+      removeEventListener("scroll", invalidate, true)
+    }
     if (!this.detail.silent) this.sound = playMomentSound(this.name, volume(this.detail, this.place))
     vibrateMoment(this.name)
     if (this.stands) {
@@ -481,6 +446,8 @@ class Stage implements StageView {
       this.run()
     }
   }
+
+  private repaint?: () => void
 
   private showStill() {
     this.t = this.scene.still
@@ -507,13 +474,14 @@ class Stage implements StageView {
       })
     }
 
+    this.repaint = scheduleRepaint
+    window.visualViewport?.addEventListener("resize", scheduleRepaint)
+    window.visualViewport?.addEventListener("scroll", scheduleRepaint)
     if (this.place.map) {
       // No animation loop for a still. The camera writes its transform on the world layer.
       const observer = new MutationObserver(scheduleRepaint)
       const map = this.place.find()?.closest(".atlas-map, .atlas-city-view")
       if (map) observer.observe(map, { subtree: true, attributes: true, childList: true, characterData: true })
-      window.visualViewport?.addEventListener("resize", scheduleRepaint)
-      window.visualViewport?.addEventListener("scroll", scheduleRepaint)
       addEventListener("scroll", scheduleRepaint, true)
       addEventListener("resize", scheduleRepaint)
       this.leave = () => {
@@ -593,6 +561,8 @@ class Stage implements StageView {
         cancelAnimationFrame(rafId)
         rafId = 0
       }
+      window.visualViewport?.removeEventListener("resize", scheduleRepaint)
+      window.visualViewport?.removeEventListener("scroll", scheduleRepaint)
       ro?.disconnect()
       removeEventListener("scroll", onScroll, true)
       removeEventListener("resize", onResize)
@@ -610,6 +580,7 @@ class Stage implements StageView {
 
   private run() {
     let last = performance.now()
+    let progress = 0
     const loop = (at: number) => {
       if (this.ended) return
       try {
@@ -617,22 +588,28 @@ class Stage implements StageView {
         last = at
         if (!this.measure()) {
           if (this.place.map) return this.end(true)
+          this.box.style.opacity = "0"
           // The card may be on its way to another place on the board.
           this.lost ??= at
           if (at - this.lost > 400) return this.end()
           this.next = requestAnimationFrame(loop)
           return
         }
+        this.box.style.opacity = "1"
         this.lost = undefined
         this.syncBounds()
         if (ms > 0) this.frames.push(ms)
-        const rate = this.mapBox ? this.scene.length / mapDuration(this.detail, this.scene.length, this.mapBox.edge) : 1
-        for (let left = Math.min(Math.max(0, ms), 200) * rate / 1000; left > 1e-4; left -= 1 / 60) {
+        const { length, still } = this.scene
+        const duration = this.mapBox ? mapDuration(this.detail, length, this.mapBox.edge) : length
+        progress = Math.min(1, progress + clamp(ms, 0, 200) / 1000 / duration)
+        const target = progress === 1 ? length : this.mapBox && !this.mapBox.edge && duration < length
+          ? mapTime(progress, length, still) : progress * length
+        for (let left = target - this.t; left > 1e-4; left -= 1 / 60) {
           this.step(Math.min(left, 1 / 60))
         }
         this.ease()
         this.draw()
-        if (this.t >= this.scene.length) {
+        if (progress >= 1) {
           this.end()
         } else {
           this.next = requestAnimationFrame(loop)
@@ -658,6 +635,7 @@ class Stage implements StageView {
   end(cutShort = false) {
     if (this.ended) return
     this.ended = true
+    this.stopWatching?.()
     if (this.next) {
       cancelAnimationFrame(this.next)
       this.next = 0
@@ -849,6 +827,7 @@ function launch(detail: MomentDetail, place: Place, replay = false): boolean {
   })
   if (stage.ended) {
     if (replay) return false
+    if (stage.showWords && !detail.sample) announceQuiet(wordsFor(detail))
     dropped([detail], "away")
     finishCurrent(detail)
     return true
