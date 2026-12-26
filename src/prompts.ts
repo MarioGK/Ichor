@@ -554,6 +554,7 @@ export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
   const parked = x.parked
     ? `Unfinished work from an earlier try is on ${x.base}; bring in origin/${questBranch} if newer and continue.${x.conflict ? ` (Conflicting commits on origin/${x.conflict} were left out.)` : ""}`
     : undefined
+  const checks = p.after ? "only the tests that concern it" : "the checks of the repository"
   const shape = `{"done":true,"small":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[{"run":"bun deploy/tests/label.ts","exit":0,"minutes":2,"before":true,"files":["deploy/tests/label.ts"]}],"shots":[]}`
   return `Small quest ${q.n} in "${p.name}" (fast lane builder). Branch ${x.branch} from ${x.base}.
 
@@ -561,7 +562,7 @@ Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 Look at the repository, make the change, write or adjust one small test that shows it, commit and push: git push -u origin HEAD:${x.branch} (no other branch).
-Only write; somebody waits for this, so be done in two minutes. Start no browser and no app, take no pictures (shots:[]), look for no tools, run no whole check and do not compare old and new: right after you Ichor runs your command on both, and the Angel looks at the page. You may run your one command once, when it ends within 20 seconds.
+Only write; somebody waits for this, so be done in two minutes. Start no browser and no app, take no pictures (shots:[]), look for no tools, run no whole check and do not compare old and new: right after you Ichor runs your command on both, and the Angel looks at the page. For this change, choose one command from ${checks}. You may run it once, when it ends within 20 seconds.
 For a completed change, put exactly one short, repeatable command in "proof" that demonstrates this particular change. Replace the example with your actual command, expected exit code and time limit in minutes. Ichor runs it in a fresh checkout with dependencies installed and no running server.
 If a regression test can show the old failure, set before:true and list in "files" only the test files Ichor should copy onto the old code. The command must fail there and pass on the change. Otherwise use before:false and files:[].
 Never in the fast lane: deleting any file, changing more than 8 files, package.json, lock files, .env*, CI workflows, container or infrastructure files, or any path about signing in (auth, login, session, oauth, password), access (access, rights, allow, member, invite, permission), keys (secret, key, token, credential), saved data (store, storage, database, schema, migration, sql), money (money, rent, wallet, cost, payment, billing, invoice, checkout, price), deleting (delete, remove, cleanup, purge) or going live (deploy, release; except deploy/tests/ and deploy/{trial,shots,smoke,push,made-up}.ts). In Ichor itself also never its engine and what guards it: src/quests.ts, god.ts, small.ts, prompts.ts, models.ts, main.ts, git.ts, github.ts, github-app.ts, access.ts, rights.ts, allow.ts, member.ts, shared.ts, rent-*.ts, types.ts and the other files directly in src/ that run agents, servers, proofs or going live. Ichor checks the files you really changed.
@@ -575,11 +576,12 @@ export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
     : undefined
+  const checks = p.after ? "only the tests that concern it" : "the checks of the repository"
   return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Files:", x.files)}
-Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, the checks of the repository, and one picture of the changed place at 390 px in $HOME/ichor/shots/ (never commit) if visible, in "shots". Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: three minutes are enough.
+Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and one picture of the changed place at 390 px in $HOME/ichor/shots/ (never commit) if visible, in "shots". Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: three minutes are enough.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
 Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain", and "live": true when it can only be seen once this is live (real use, real days): that is no reason to fail.
