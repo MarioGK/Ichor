@@ -53,6 +53,11 @@ function samples(parts: Segment[], step: number) {
   return points
 }
 
+/** Follow every gate approach and bend when measuring CSS offset-distance. */
+export function roadPoints(path: string) {
+  return samples(parse(path), 4)
+}
+
 // Displace interior knots across the old lane. Matching tangents keep the joins
 // smooth along each bend. Leave gate coordinates at their original precision.
 function curve(part: Segment, bend: number, phase: number): Segment[] {
