@@ -154,7 +154,7 @@ function renderWorld(
 
 function findWholeButton(html: string): string {
   const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0]!)
-  const hit = buttons.find(b => b.includes(">Whole world<"))
+  const hit = buttons.find(b => b.includes('aria-label="Whole world"'))
   need(hit, "Missing Whole world button")
   return hit
 }
@@ -204,7 +204,7 @@ for (const cities of CITY_COUNTS) {
       need(controlsHtml.includes('role="group"') && controlsHtml.includes('aria-label="Move the map"'), `${label}: controls missing group role/label`)
       need(controlsHtml.includes('aria-label="Zoom out"'), `${label}: missing Zoom out control`)
       need(controlsHtml.includes('aria-label="Zoom in"'), `${label}: missing Zoom in control`)
-      need(controlsHtml.includes(">Whole world<"), `${label}: missing visible Whole world control`)
+      need(controlsHtml.includes('aria-label="Whole world"') && controlsHtml.includes('title="Whole world"'), `${label}: missing Whole world label or tooltip`)
       const wholeBtn = findWholeButton(controlsHtml)
       need(wholeBtn.slice(0, wholeBtn.indexOf(">")).includes("disabled"), `${label}: Whole world must be disabled while isWhole`)
 

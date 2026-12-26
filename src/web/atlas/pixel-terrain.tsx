@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useRef } from "react"
+import { HORIZON, SUN_HEIGHT, SUN_RADIUS } from "./sky.ts"
 import type { RealmStyle } from "./growth.ts"
 
 // Keep the sunset across the realm styles. The river, hills and forest reflect
@@ -13,24 +14,25 @@ const water = { original: "#1d2548", ember: "#522137", verdant: "#194044", frost
 
 /** The geography is fixed per God. Repaint only on a new seed or a resize,
  * independently of weather, quest ticks and camera movement. */
-export const PixelTerrain = memo(function PixelTerrain({ width, height, seed, className = "pixel-terrain", realmStyle = "original" }: {
+export const PixelTerrain = memo(function PixelTerrain({ width, height, seed, sky = true, className = "pixel-terrain", realmStyle = "original" }: {
   className?: string
   realmStyle?: RealmStyle
   width: number
   height: number
   seed: string
+  sky?: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const step = Math.max(width < 600 ? 1.6 : 2, width / 680, height / 510)
   const w = Math.round(width / step), h = Math.round(height / step)
   useLayoutEffect(() => {
     const context = canvas.current?.getContext("2d")
-    if (context) paint(context, w, h, seed, realmStyle)
-  }, [w, h, seed, realmStyle])
+    if (context) paint(context, w, h, seed, realmStyle, sky)
+  }, [w, h, seed, realmStyle, sky])
   return <canvas ref={canvas} className={className} width={w} height={h} aria-hidden="true" />
 })
 
-function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, style: RealmStyle) {
+function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, style: RealmStyle, sky: boolean) {
   let state = 1
   for (const c of seed) state = Math.imul(state, 31) + c.charCodeAt(0)
   const pick = (n: number) => {
@@ -46,27 +48,29 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
     palette.forEach((color, i) => colors.addColorStop(i / (palette.length - 1), color))
     rect(0, top, w, bottom-top, colors)
   }
-  const mid = w/2, horizon = Math.round(h*.235), base = horizon+7
-  gradient(0, base, ["#150f25", "#581730", "#b52940", "#ff955c"])
-  for (let i = 0; i < w/2; i++) rect(pick(w), pick(horizon), 1, 1, pick(3) ? "#ffded58a" : "#ffdde9")
-  for (const [size, color] of [[1.9,"#ff71491c"], [1.5,"#ff754329"], [1.19,"#ff80534a"], [1,"#ff805d"], [.92,"#ffb976"]] as const) {
-    const radius = Math.round(size * horizon*.36)
-    for (let j = -radius; j <= radius; j++) {
-      const dx = Math.round(Math.sqrt(radius*radius - j*j))
-      rect(mid-dx, horizon*.7+j, 2*dx+1, 1, color)
+  const mid = w/2, horizon = Math.round(h * HORIZON), base = sky ? horizon + 7 : 0
+  if (sky) {
+    gradient(0, base, ["#150f25", "#581730", "#b52940", "#ff955c"])
+    for (let i = 0; i < w/2; i++) rect(pick(w), pick(horizon), 1, 1, pick(3) ? "#ffded58a" : "#ffdde9")
+    for (const [size, color] of [[1.9,"#ff71491c"], [1.5,"#ff754329"], [1.19,"#ff80534a"], [1,"#ff805d"], [.92,"#ffb976"]] as const) {
+      const radius = Math.round(size * horizon * SUN_RADIUS)
+      for (let j = -radius; j <= radius; j++) {
+        const dx = Math.round(Math.sqrt(radius*radius - j*j))
+        rect(mid-dx, horizon * SUN_HEIGHT + j, 2*dx+1, 1, color)
+      }
     }
+    for (let i = 0; i < w/6; i++) rect(pick(w), 6+pick(horizon-9), 3+pick(31), 1, i%3 ? "#ee656d49" : "#ffbc7b78")
+    const ridges = ["#842841", "#4b213b", "#2c1933"]
+    ridges.forEach((color, row) => {
+      let noise = 0
+      for (let x = 0; x < w; x++) {
+        noise = .84*noise + pick(5)-2
+        const y = horizon-8+row*9 + 6*Math.sin(x/18+row*3) + Math.sin(x/6+row)*3 + noise - Math.abs(x-mid)*.084
+        rect(x, y, 1, base-y, color)
+        if (!row && pick(3)) rect(x, y, 1, 1, "#fa7963")
+      }
+    })
   }
-  for (let i = 0; i < w/6; i++) rect(pick(w), 6+pick(horizon-9), 3+pick(31), 1, i%3 ? "#ee656d49" : "#ffbc7b78")
-  const ridges = ["#842841", "#4b213b", "#2c1933"]
-  ridges.forEach((color, row) => {
-    let noise = 0
-    for (let x = 0; x < w; x++) {
-      noise = .84*noise + pick(5)-2
-      const y = horizon-8+row*9 + 6*Math.sin(x/18+row*3) + Math.sin(x/6+row)*3 + noise - Math.abs(x-mid)*.084
-      rect(x, y, 1, base-y, color)
-      if (!row && pick(3)) rect(x, y, 1, 1, "#fa7963")
-    }
-  })
   gradient(base, h, land[style])
   const river = (y: number) => mid + Math.sin((y-h*.42)/23)*w*.08 + Math.sin(y/14)*w*.045
   const bank = (y: number) => Math.round(4+10*y/h+4*Math.sin(y/11))

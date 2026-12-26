@@ -837,7 +837,7 @@ export default function Atlas({ project }: { project: Project }) {
           names={EMPTY_NAMES}
           speech={live.speech}
           open={live.state === "open"}
-          placeholder="Ask God to build or fix…"
+          placeholder="Ask God…"
         />}
       </div>
 

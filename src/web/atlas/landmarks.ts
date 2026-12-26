@@ -1,11 +1,12 @@
 /** Fit a castle and a readable label together, with a road from each gate. */
 import { CONTROLS_H, wrapName, worldLayout, type Box, type City, type CitadelPlace, type NumberPart, type WorldLayout, type WorldModel } from "./cities.ts"
+import { skyline } from "./sky.ts"
 import { textWidth } from "./text-width.ts"
 
 // Favourite locations as a fraction of the visible map. Slots survive quest updates.
 const sites = [
-  [18, 39], [82, 35], [19, 78], [81, 77], [50, 86],
-  [50, 22], [15, 58], [85, 56], [35, 68], [65, 68],
+  [19, 32], [81, 30], [18, 85], [82, 84], [50, 86],
+  [85, 56], [15, 58], [50, 33], [35, 68], [65, 68],
   [34, 31], [66, 30], [9, 21], [91, 20], [9, 89], [91, 89],
 ] as const
 
@@ -96,6 +97,7 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
   const width = stage.width, height = stage.height - CONTROLS_H
   const fallback = () => worldLayout(world, stage)
   if (width < 300 || height < 190 || world.cities.length > sites.length) return fallback()
+  const { ground, sun } = skyline(width, stage.height)
   const compact = width < 580
   const max = compact ? Math.floor((width - 68) / 3) : 168
   const font = compact ? 12 : 14
@@ -103,9 +105,9 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
   // Try progressively smaller buildings before switching to the scrollable grid.
   const showParties = height >= 410 && world.cities.length <= 6
   const full = Math.min(compact ? 78 : 106, Math.round(height * .18))
-  for (const size of [full, Math.round(full*.7), 32]) {
+  for (const size of [full, Math.round(full * .82), Math.round(full * .7), Math.round(full * .55), 32]) {
     const cities: WorldLayout["cities"] = [], roads: WorldLayout["roads"] = []
-    const used: Box[] = []
+    const used: Box[] = [sun]
     function place(p: City | CitadelPlace, ax: number, ay: number) {
       const center = "stuck" in p
       const artHeight = center ? Math.round(size*1.36) : size
@@ -113,7 +115,8 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
       const span = Math.max(w, contents.art.w), tall = h+artHeight
       const px = clamp(width * ax/100 - span/2, width - span - 6)
       const py = clamp(height * ay/100 - artHeight, height - tall - 6)
-      const xs = [px], ys = [py]
+      const minY = Math.max(5, ground - artHeight)
+      const xs = [px, 5, width - span - 5], ys = [Math.max(py, minY), minY, height - tall - 4]
       for (const b of used) {
         xs.push(b.x - span - 5, b.x + b.w + 5)
         ys.push(b.y - tall - 9, b.y + b.h + 9)
@@ -122,7 +125,7 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
       let score = Infinity
       for (const left of xs) for (const top of ys) {
         const box = { x: left, y: top, w: span, h: tall }
-        if (left < 4 || top < 5 || left + span > width - 4 || top + tall > height - 3 || used.some(b => overlaps(box, b))) continue
+        if (left < 4 || top < minY || left + span > width - 4 || top + tall > height - 3 || used.some(b => overlaps(box, b))) continue
         const cost = (left - px) ** 2 + (top - py) ** 2
         if (cost < score) { best = box; score = cost }
       }

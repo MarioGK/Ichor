@@ -531,7 +531,7 @@ export function World({
 
           <div className="wd-map">
             <div className="wd-map-ground" aria-hidden="true">
-              <PixelTerrain width={520} height={240} seed="home" />
+              <PixelTerrain width={1440} height={260} seed="home" />
             </div>
 
             <div className="wd-citadels">

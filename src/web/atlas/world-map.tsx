@@ -14,6 +14,7 @@ import {
 } from "react"
 import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
+import { Icon } from "../icons.tsx"
 import { Button } from "../game/kit.tsx"
 import type { RealmStyle } from "./growth.ts"
 import { PixelTerrain } from "./pixel-terrain.tsx"
@@ -237,7 +238,7 @@ export const WorldView = memo(function WorldView({
         <div ref={layerRef} className="atlas-world" style={{ ...worldStyle, "--atlas-controls-height": `${CONTROLS_H}px` } as CSSProperties}
           data-labels={JSON.stringify([layout.citadel, ...layout.cities].map(({ box, body }) =>
             [box.x + body.x, box.y + body.y, body.w, body.h]))}>
-          <PixelTerrain className="atlas-realm" realmStyle={realmStyle} width={layout.width} height={layout.height + CONTROLS_H} seed={project.id} />
+          <PixelTerrain className="atlas-realm" sky={layout.citadel.art.y < 0} realmStyle={realmStyle} width={layout.width} height={layout.height + CONTROLS_H} seed={project.id} />
           <Weather width={layout.width} />
           <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
 
@@ -279,7 +280,6 @@ export const WorldView = memo(function WorldView({
           className="atlas-controls"
           role="group"
           aria-label="Move the map"
-          style={{ height: `${CONTROLS_H}px` }}
         >
           <Button
             kind="quiet"
@@ -293,10 +293,12 @@ export const WorldView = memo(function WorldView({
           <Button
             kind="quiet"
             className="atlas-ctrl atlas-ctrl-whole"
+            aria-label="Whole world"
+            title="Whole world"
             disabled={Boolean(isWhole)}
             onClick={onWhole}
           >
-            Whole world
+            <Icon name="map" size={16} />
           </Button>
           <Button
             kind="quiet"

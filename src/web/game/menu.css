@@ -303,6 +303,12 @@
 
 .mn-foot .mn-foot-btn:hover { background: var(--raise); }
 
+@media (min-width: 760px) and (max-width: 1399px) {
+  .mn-foot { padding-inline: var(--space-1); }
+  .mn-foot .mn-foot-btn { padding-inline: var(--space-1); font-size: var(--size-1); }
+  .mn-foot .mn-foot-btn:not(:has(.mn-foot-badge)) { grid-template-columns: auto minmax(0, 1fr); }
+}
+
 .mn-foot .mn-foot-meta {
   grid-column: 1 / -1;
   white-space: normal;
