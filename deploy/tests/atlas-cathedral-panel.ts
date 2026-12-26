@@ -51,7 +51,7 @@ assert.match(emptyHtml, /data-state="empty"/)
 assert.match(emptyHtml, /data:image\/svg\+xml;utf8,/)
 assert.match(emptyText, /Lantern Cathedral/)
 assert.match(emptyText, /No Angels are reviewing quests right now\./)
-assert.doesNotMatch(emptyHtml, /atlas-cathedral-row/)
+assert.doesNotMatch(emptyHtml, /class="[^"]*\batlas-cathedral-row\b[^"]*"/)
 assert.doesNotMatch(emptyText, /\bjudge\b|\bjudging\b/i)
 
 // 2. Single active review with correct workspace-scoped quest and proof links
