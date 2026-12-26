@@ -165,6 +165,14 @@ function isDescriptiveMention(text: string, path: string): boolean {
   return new RegExp(`\\b(?:about|describing|explaining|documenting|mentions?|references?)\\b[^.\\n]{0,40}${escaped}`, "i").test(text)
 }
 
+function stripSafePaths(text: string, mentioned: readonly string[]): string {
+  let out = text
+  for (const p of mentioned) {
+    if (!sensitiveFileReason(p)) out = out.replaceAll(p, " ")
+  }
+  return out
+}
+
 function sensitiveChangeReason(task: TaskAssessInput, text: string, small?: boolean): string | undefined {
   const files = (task.files ?? []).map(normalizePath).filter(Boolean)
   if (small && files.length > SMALL_MAX_FILES) {
@@ -189,7 +197,8 @@ function sensitiveChangeReason(task: TaskAssessInput, text: string, small?: bool
   if (allDeclaredAreDocs && !STRONG_BEHAVIOR_ACTION.test(text)) return undefined
   if (wording) return undefined
 
-  const domains = SENSITIVE_DOMAINS.filter(d => d.pattern.test(text)).map(d => d.label)
+  const intentText = stripSafePaths(text, mentioned)
+  const domains = SENSITIVE_DOMAINS.filter(d => d.pattern.test(intentText)).map(d => d.label)
   if (domains.length) return `Changes ${domains.join(" and ")} behavior; sensitive changes are high risk even when short.`
   return undefined
 }
