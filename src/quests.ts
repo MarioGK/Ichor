@@ -120,6 +120,8 @@ export type Kept = Quest & {
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
   absentAsked?: boolean
+  /** It got stuck over a fault of Ichor itself and went on by itself, which happens once. */
+  wentOn?: boolean
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
@@ -3537,7 +3539,7 @@ function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
 }
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
-function keepHour(p: Project, q: Kept): boolean {
+export function keepHour(p: Project, q: Kept): boolean {
   if (q.state === "planning" && q.clock?.again && q.replanned?.startsWith("Not done in time")) {
     const all_ = tasksOf(q) as KeptTask[], parts = all_.filter(x => x.role !== "repair")
     // It was sent back although every part was written. It goes on where it was.
@@ -3568,8 +3570,8 @@ function keepHour(p: Project, q: Kept): boolean {
   // Everything is written, and it only waits for its turn, is being joined or repaired. To begin again now would only make it later:
   // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on, for one more hour at most.
   if (q.clash || q.turn) return false
-  if (done.length && !open.length && t < HOUR.all * 2) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
+  if (done.length && !open.length && t < HOUR.all * 2) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)
@@ -3674,7 +3676,30 @@ export function tick() {
   )
 }
 
+/** On 25 December 2026 the clock of the quests threw this, and quests got stuck over it. */
+const OWN_FAULT = "Cannot access 'done' before initialization."
+
+/** Quests that are stuck over exactly that go on where they were, once: with the same Angel, Leader or parts, in the same round. */
+export function goOnAfterFault() {
+  for (const q of all("quest") as Kept[]) {
+    const p = get("project", q.project), events = q.events ?? []
+    const at = events.findLast(e => e.what === "stuck")
+    if (q.state !== "stuck" || q.wentOn || !p || p.archived || at?.cause !== "error" || at.why !== OWN_FAULT) continue
+    const tasks = tasksOf(q)
+    // A new plan was being made when this came after the last plan. Its failed parts still stand there.
+    const lastOf = (f: (e: Happened) => boolean) => events.findLastIndex(f)
+    const replans = lastOf(e => e.what === "leader" || (e.what === "step" && (e.step === "branch" || (e.step === "cut" && !!e.why?.startsWith("Not done in time"))))) > lastOf(e => e.what === "planned")
+    // With every part done and no Angel yet, "working" joins and tests it and calls the Angel.
+    const state: QuestState = q.judge && !q.judge.ended ? "judging"
+      : (q.leader && !q.leader.ended) || !tasks.length || (replans && tasks.some(t => t.state === "stuck")) ? "planning" : "working"
+    clearQuestHelp(q.id)
+    // The time in which it was stuck does not count for its hour.
+    move(q, { state, wentOn: true, why: undefined, help: undefined, ...(q.clock && { clock: { ...q.clock, from: q.clock.from + Date.now() - at.at } }) }, { what: "resumed" })
+  }
+}
+
 export async function engine(): Promise<never> {
+  goOnAfterFault()
   for (;;) {
     tick()
     await ended(TICK_MS)
