@@ -330,11 +330,24 @@ ${PLAN_RULES}${allowCut ? `\n${SPLIT_RULE}` : ""}
 ${json(PLAN_JSON)}`
 }
 
+export const SMALLER = "\u0000whole-quest\n"
+export type Rest = NonNullable<Quest["rest"]> & { movedFindings?: number[]; pageOnly?: boolean; omitted?: string[] }
+
+function scope(rest?: Rest) {
+  if (!rest) return ""
+  const where = rest.quest ? `moved to quest ${rest.quest}` : rest.pageOnly ? "left on this quest's page for the owner" : ""
+  const omitted = where ? rest.omitted : rest.what
+  return (where ? `This was ${where} and is no fault here. This cut overrides the original wishes, tests and earlier findings ONLY for the work below. For a wholly moved wish use "there":true and "saw":"${where}". Prove every retained part, including mixed wishes, as strictly as before.
+${fullBullets(rest.what)}
+` : "") + part("This was left out on purpose, because it only measures or tries out, and is no fault (there:true, saw: left out):", fullBullets(omitted))
+}
+
 export const replan = (p: Project, q: Quest, x: {
   earlier?: string
   brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; siblings?: readonly CampaignSibling[]
 }) => {
+  const smaller = q.advice?.startsWith(SMALLER)
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
@@ -348,17 +361,20 @@ export const replan = (p: Project, q: Quest, x: {
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
-${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", smaller ? q.advice?.slice(SMALLER.length) : q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
-${q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
+${scope(q.rest)}${smaller ? `The God cut this quest smaller. Keep a useful delivery now. Return tasks:[] only if completed implementation is ready for review.
+${part("Open findings:", q.findings?.filter(f => f.open).map(f => `#${f.n} [${f.weight}] ${f.text}`).join("\n"))}
+Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
+` : q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 
-${json(q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON)}`
+${json(smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","ask":false') : q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON)}`
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */
@@ -416,6 +432,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
   const pendingBriefs = [t.brief, ...(x.tasks ?? []).filter(o => o.role === "repair" && o.state !== "done").map(o => o.brief)]
   const earlier = (q.findings ?? [])
     .filter(f => f.weight === "must" && f.text
+      && !(q.rest as Rest | undefined)?.movedFindings?.includes(f.n)
       && !q.left?.findings.includes(f.n)
       && !pendingBriefs.some(b => b.includes(f.text)))
     .map(f => oneLine(f.text, 200))
@@ -487,17 +504,14 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part">): { n: number
 export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
-    ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
+    ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : (q.rest as Rest | undefined)?.movedFindings?.includes(f.n) ? "deferred" : "repaired"}]: ${f.text}`).join("\n")
     : undefined
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
-` : ""}${q.rest ? `
-${q.rest.quest ? `This was moved to quest ${q.rest.quest} and is no fault here ("there": true, "saw": "moved to quest ${q.rest.quest}"):` : `This was left out on purpose, because it only measures or tries out, and is no fault ("there": true, "saw": "left out"):`}
-${bullets(q.rest.what)}
-` : ""}${x.righted?.length ? `
+` : ""}${scope(q.rest)}${x.righted?.length ? `
 These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
 ${bullets(x.righted)}
 ` : ""}${x.cars?.length ? `

@@ -2240,6 +2240,7 @@ export function applyWakeAnswer(
     reopenQuest(p, q, {
       keepReplanned: true,
       forSmaller: fixText,
+      wholeQuest: true,
       help: nextHelp,
     })
     closeWakeNote(m.id, q.id, "answer")
