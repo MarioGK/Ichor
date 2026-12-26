@@ -1,6 +1,7 @@
 /** What the agents are told. Short on purpose: they are good models. */
 import { campaignContext, canCut, type TooBig } from "./campaign.ts"
 import { allowedFor } from "./models.ts"
+import { clip as oneLine } from "./proven.ts"
 import { formatProveList } from "./proving.ts"
 import { parkedRef } from "./t3.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
@@ -14,10 +15,6 @@ const json = (shape: string) => `End with one \`\`\`json block, exact shape, not
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
 const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\n").slice(-30_000)
 const fullBullets = (list: string[] | undefined) => list?.length ? list.map(x => `- ${x}`).join("\n") : undefined
-const oneLine = (text: string, max: number) => {
-  const s = text.replace(/\s+/g, " ").trim()
-  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`
-}
 
 export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240
