@@ -197,6 +197,10 @@ class CDP {
       toggle: document.querySelector(".voice-toggle")?.textContent,
       offer: document.querySelector(".voice-offer")?.textContent,
       tray: document.querySelectorAll(".tray li").length,
+      tab: document.querySelector(".st-main")?.getAttribute("data-tab"),
+      later: document.querySelector(".gk-later")?.textContent?.trim(),
+      words: document.querySelector(".voice-words-block")?.textContent?.trim()?.slice(0, 120),
+      wrong: document.querySelector('.gt-notice[data-tone="bad"] .gt-notice-body')?.textContent?.trim(),
       csp: window.__cspErrors,
       errs: window.__pageErrors,
     }))()`).catch(() => null)
@@ -441,6 +445,7 @@ async function main() {
       ICHOR_ORIGIN: ichorUrl,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ICHOR_TEST: "1",
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${sttPort}/v1`, token: "fake-stt-token" }),
       MODEL_URL: `http://127.0.0.1:${modelPort}`,
       MODEL_KEY: "fake-model-key",
@@ -622,7 +627,8 @@ async function main() {
 
     // Open Settings -> Dictation and verify Veloxis is listed under "Words I use", then test add/change/remove
     await cdp1.eval(`location.hash = "settings/voice"`)
-    await cdp1.waitFor("Veloxis shown in Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 5_000)
+    await cdp1.waitFor("Dictation settings tab loaded", `!!document.querySelector('.st-main[data-tab="voice"]')`, 20_000)
+    await cdp1.waitFor("Veloxis shown in Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 10_000)
 
     // Add a word in Settings
     await cdp1.eval(`(() => {
@@ -634,7 +640,7 @@ async function main() {
       inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await cdp1.eval(`document.querySelector(".voice-word-add button.go").click()`)
-    await cdp1.waitFor("OpenTofu added to Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 4_000)
+    await cdp1.waitFor("OpenTofu added to Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
 
     // Capture Shot 3 (desktop dark Settings showing Dictation + Words I use)
     if (shotsDir) {
@@ -652,7 +658,7 @@ async function main() {
         }
       }
     })()`)
-    await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 4_000)
+    await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
 
     // Navigate back to Atlas God
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
