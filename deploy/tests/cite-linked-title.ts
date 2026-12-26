@@ -23,6 +23,8 @@ async function openChat(page: BrowserPage) {
   for (const q of cases) {
     await page.waitFor(`document.querySelector('${link(q)} .gchat-qtitle-text')`, q.kind)
   }
+  // usePageGlide translates the whole chat after navigation, including the measured glyphs.
+  await page.waitFor('document.querySelector(".app > main.gchat")?.getAnimations().length === 0', "chat slide finished")
   await page.eval("document.fonts.ready.then(() => true)")
 }
 
