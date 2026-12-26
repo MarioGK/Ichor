@@ -15,6 +15,7 @@ import { provenCount, provenRows } from "../../proven.ts"
 import { snippet } from "../../reply.ts"
 import { questCiteAttr } from "../cite.tsx"
 import { Markdown } from "../markdown.tsx"
+import { openPicture } from "../picture-open.ts"
 import { agentHref, type PlaceFn, type PlaceScope } from "../places.ts"
 import { proofShotIds } from "../proof.tsx"
 import { isShortCheck, span } from "../ui.tsx"
@@ -554,35 +555,11 @@ function JudgeRoundFaces({
   )
 }
 
-/** Proof pictures rendered as crisp forged tiles opening an in-place lightbox modal. */
-export function ProofShots({ shots, label = "Proof pictures" }: { shots?: Shot[]; label?: string }) {
-  const [active, setActive] = useState<Shot>()
+type Mark = (file: File) => true | string | Promise<true | string>
+
+/** Proof pictures rendered as crisp forged tiles, opened in Ichor's picture viewer with Mark. */
+export function ProofShots({ shots, label = "Proof pictures", onMark }: { shots?: Shot[]; label?: string; onMark?: Mark }) {
   const [gone, setGone] = useState<Record<string, true>>({})
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-
-  const close = () => {
-    const d = dialogRef.current
-    if (d?.open) d.close()
-    setActive(undefined)
-    feel("close")
-    triggerRef.current?.focus()
-  }
-
-  useEffect(() => {
-    if (!active) return
-    const d = dialogRef.current
-    if (d && !d.open) d.showModal()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        e.stopPropagation()
-        close()
-      }
-    }
-    addEventListener("keydown", onKey, true)
-    return () => removeEventListener("keydown", onKey, true)
-  }, [active])
 
   if (!shots?.length) return null
   const markGone = (id: string) => setGone(g => (g[id] ? g : { ...g, [id]: true }))
@@ -615,9 +592,8 @@ export function ProofShots({ shots, label = "Proof pictures" }: { shots?: Shot[]
                 type="button"
                 className="jf-shot-btn"
                 onClick={e => {
-                  triggerRef.current = e.currentTarget
                   feel("open", { el: e.currentTarget })
-                  setActive(s)
+                  openPicture({ src: SHOT_URL(s.id), name: s.what || `${who} picture`, caption: s.what ? `${who} — ${s.what}` : who, onMark })
                 }}
               >
                 <img
@@ -635,39 +611,6 @@ export function ProofShots({ shots, label = "Proof pictures" }: { shots?: Shot[]
           )
         })}
       </div>
-
-      <dialog
-        ref={dialogRef}
-        className="jf-lightbox"
-        aria-label={active?.what || "Proof picture"}
-        onCancel={e => {
-          e.preventDefault()
-          close()
-        }}
-        onClick={e => {
-          if (e.target === e.currentTarget) close()
-        }}
-      >
-        {active && (
-          <div className="jf-lightbox-inner">
-            <header className="jf-lightbox-head">
-              <span className="jf-lightbox-who">{shotBy(active)}</span>
-              <Button kind="quiet" size="sm" icon={<Glyph name="close" size={14} />} onClick={close}>
-                Close
-              </Button>
-            </header>
-            <img
-              src={SHOT_URL(active.id)}
-              alt={active.what || `${shotBy(active)} picture`}
-              onError={() => {
-                markGone(active.id)
-                close()
-              }}
-            />
-            {active.what && <p className="jf-lightbox-cap">{active.what}</p>}
-          </div>
-        )}
-      </dialog>
     </div>
   )
 }
@@ -722,6 +665,7 @@ export type VictoryHeroProps = {
   scope?: PlaceScope
   tell: (what: string, text?: string) => boolean
   onTry?: (target: TryTarget) => void
+  onMark?: Mark
 }
 
 export const VictoryHero = memo(function VictoryHero({
@@ -742,6 +686,7 @@ export const VictoryHero = memo(function VictoryHero({
   scope,
   tell,
   onTry,
+  onMark,
 }: VictoryHeroProps) {
   const theme = useThemeMode()
   const sigilTone: SigilTone = theme === "light" ? "light" : "dark"
@@ -840,7 +785,7 @@ export const VictoryHero = memo(function VictoryHero({
       {/* Proof right in place: pictures + what the Angel saw (green ONLY when Ichor ran the proofs!) */}
       {(shotList.length > 0 || evidenceList.length > 0) && (
         <div className="jf-v-proof" data-target="evidence">
-          {shotList.length > 0 && <ProofShots shots={shotList} label="" />}
+          {shotList.length > 0 && <ProofShots shots={shotList} label="" onMark={onMark} />}
           {evidenceList.length > 0 && (
             <div
               className="jf-proof-list"
@@ -920,6 +865,7 @@ export type JudgeFightProps = {
   tell: (what: string, text?: string) => boolean
   onSelectTask?: (taskId: string) => void
   onTry?: (target: TryTarget) => void
+  onMark?: Mark
 }
 
 export const JudgeFight = memo(function JudgeFight({
@@ -940,6 +886,7 @@ export const JudgeFight = memo(function JudgeFight({
   tell,
   onSelectTask,
   onTry,
+  onMark,
 }: JudgeFightProps) {
   const rounds = useMemo(() => extractJudgeRounds(q), [q])
   const wounds = useMemo(() => buildWounds(q, tasks), [q, tasks])
@@ -1198,7 +1145,7 @@ export const JudgeFight = memo(function JudgeFight({
                   ))}
                 </div>
               )}
-              {judgeShots.length > 0 && <ProofShots shots={judgeShots} />}
+              {judgeShots.length > 0 && <ProofShots shots={judgeShots} onMark={onMark} />}
             </div>
           )}
         </div>

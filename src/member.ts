@@ -174,18 +174,18 @@ const citeOf = (c: Cite): Cite => ({
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
-const isPrivateSuggest = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill"
+const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
 
-/** True for owner-only care cards (rule, skill) and any reply chain that quotes one. */
+/** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
 export function ownerOnlyMessage(m: Message): boolean {
-  if (isPrivateSuggest(m)) return true
+  if (isOwners(m)) return true
   const visited = new Set<string>([m.id])
   let ref = m.re?.message
   while (ref && !visited.has(ref)) {
     visited.add(ref)
     const target = get("message", ref)
     if (!target) break
-    if (isPrivateSuggest(target)) return true
+    if (isOwners(target)) return true
     ref = target.re?.message
   }
   return false
@@ -246,8 +246,8 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // One's own words stay as one wrote them.
       return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
     }
-    // Money, schedules, care runs, routines, the God's folder and the models at their limit are the owner's.
-    case "settings": case "room": case "schedule": case "routine": case "habit": return
+    // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
+    case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return
     default: return undecided(kind)
   }
 }

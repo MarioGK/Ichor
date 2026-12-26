@@ -64,6 +64,12 @@ try {
   need(fine!.state === "ok" && fine!.now!.server === "far", `What passes there does not count: ${JSON.stringify(fine)}`)
   need(differs!.state === "ok" && differs!.now!.server === "own" && differs!.now!.last === "here", `Something that only fails on the rented machine is a fault: ${JSON.stringify(differs)}`)
   need(wrong!.state === "bad" && wrong!.now!.server === "own" && wrong!.now!.code === 3, `A real fault is not one: ${JSON.stringify(wrong)}`)
+  // From the image it has the tools of our servers: the same words twice are a fault of the work, and no own server is asked. What was only slow is.
+  save("server", { ...get("server", "far")!, rented: { ...get("server", "far")!.rented!, from: "ichor-tools@1" } })
+  const same = await prove(p, { commit, on: get("server", "far")!, wants: [{ run: "echo error: a wrong word; exit 5" }, { run: "echo error: Timed out waiting for: the page; exit 6" }] })
+  if ("wait" in same) throw new Error(`It waits: ${same.wait}`)
+  need(same.proofs[0]!.state === "bad" && same.proofs[0]!.now!.server === "far", `A clear fault is tried a third time: ${JSON.stringify(same.proofs[0])}`)
+  need(same.proofs[1]!.state === "bad" && same.proofs[1]!.now!.server === "own", `What was only slow there counts at once: ${JSON.stringify(same.proofs[1])}`)
   busy.leave()
   third!.leave()
   need(takeShop(p, "after", "own")?.server.id === "own", "The workshop of the own server is free again.")

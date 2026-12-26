@@ -1,6 +1,6 @@
 /** Proof of work UI: rows from provenRows(), lazy real output from /media/ID, task proof line, card count line, and plan proofs. */
 import { memo, useCallback, useEffect, useState } from "react"
-import { provenCount, provenRows, type Row } from "../proven.ts"
+import { noSmallProof, provenCount, provenRows, type Row } from "../proven.ts"
 import { snippet } from "../reply.ts"
 import type { Proof, ProofRun, Quest, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
@@ -208,12 +208,14 @@ function ProofRowItem({
   forceOpenSeq,
   outputs,
   cite,
+  onMark,
 }: {
   row: Row
   defaultOpen?: boolean
   forceOpenSeq?: number
   outputs?: Readonly<Record<string, string>>
   cite?: { "data-cite"?: string }
+  onMark?: (file: File) => true | string | Promise<true | string>
 }) {
   const [open, setOpen] = useState(!!defaultOpen)
   useEffect(() => {
@@ -324,7 +326,7 @@ function ProofRowItem({
             <p className="proof-pic-cap">{p.what.picture}</p>
             {p.what.why && <p className="proof-note">{p.what.why}</p>}
             {p.shot
-              ? <Shots shots={[{ id: p.shot, what: p.what.picture || row.what, by: "judge" }]} heading={false} />
+              ? <Shots shots={[{ id: p.shot, what: p.what.picture || row.what, by: "judge" }]} heading={false} onMark={onMark} />
               : <p className="proof-detail-why">{p.why || "No picture was saved by Ichor."}</p>}
           </div>}
 
@@ -338,7 +340,7 @@ function ProofRowItem({
             </dl>}
             {p.what.why && <p className="proof-note">{p.what.why}</p>}
             {p.why && <p className="proof-detail-why">{p.why}</p>}
-            {p.shot && <Shots shots={[{ id: p.shot, what: p.what.page, by: "judge" }]} heading={false} />}
+            {p.shot && <Shots shots={[{ id: p.shot, what: p.what.page, by: "judge" }]} heading={false} onMark={onMark} />}
           </div>}
         </div>)}
 
@@ -358,6 +360,7 @@ export type ProofListProps = {
   now?: number
   initialOpenKeys?: ReadonlySet<string>
   outputs?: Readonly<Record<string, string>>
+  onMark?: (file: File) => true | string | Promise<true | string>
 }
 
 /** Quest-page proof section: heading with count, rows from provenRows(), non-proven first when > 6. */
@@ -369,6 +372,7 @@ export const ProofList = memo(function ProofList({
   now: _now,
   initialOpenKeys,
   outputs,
+  onMark,
 }: ProofListProps) {
   const [showAll, setShowAll] = useState(false)
   useEffect(() => {
@@ -401,7 +405,7 @@ export const ProofList = memo(function ProofList({
     {rows.length === 0 ? (
       <p className="proof-empty">
         <span className="proof-badge" data-proof="not">Not proven</span>{" "}
-        <span>No proof checks were planned.</span>
+        <span>{q.small ? noSmallProof : "No proof checks were planned."}</span>
       </p>
     ) : (
       <>
@@ -414,6 +418,7 @@ export const ProofList = memo(function ProofList({
               forceOpenSeq={citeRevealSeq}
               outputs={outputs}
               cite={rowCite}
+              onMark={onMark}
             />
           ))}
         </ol>

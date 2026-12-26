@@ -11,6 +11,7 @@ export const routes = [
   { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
+  { name: "workspace-todo", pattern: "w/:workspace/todo", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
   { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
   { name: "workspace-history", pattern: "w/:workspace/history", who: "owner", page: "history", view: "page" },
@@ -56,8 +57,8 @@ export function folderHref(path?: string): string {
 }
 
 export function canSee(name: RouteName, guest: boolean, member = false): boolean {
-  // The God's own folder and its skills library hold things of all Gods, and Schedules and what agents say and change are for the owner alone.
-  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || /-(agent|god)$/.test(name))) return false
+  // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
+  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -152,7 +153,7 @@ export function parseRoute(hash: string): Route {
       const name = "workspace-chat" as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }
     }
-    if (["board", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
+    if (["board", "todo", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
       const name = `workspace-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, raw, matched: true }
     }

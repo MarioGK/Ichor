@@ -179,13 +179,13 @@ export function sameRule(
 
 // --- Protected sentence discovery ---
 
-/** True when a chat message was written directly by the owner (never guest, another God, habit, or back answer). */
+/** True when a chat message was written directly by the owner (never guest, another God, habit, back answer, or a to-do that wakes the God). */
 export function isOwnerMessage(
-  m: Pick<Message, "from" | "by" | "habit" | "back" | "wake">,
+  m: Pick<Message, "from" | "by" | "habit" | "back" | "wake" | "todo">,
   ownerIds: ReadonlySet<string>,
   projectIds: ReadonlySet<string>,
 ): boolean {
-  if (m.from !== "you" || m.habit || m.back || m.wake) return false
+  if (m.from !== "you" || m.habit || m.back || m.wake || m.todo) return false
   if (!m.by) return true
   if (projectIds.has(m.by)) return false
   return m.by === "owner" || ownerIds.has(m.by)

@@ -2,10 +2,11 @@
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
-import { get, home, newId, save, terrascale } from "./store.ts"
+import { MOST } from "./limits.ts"
+import { get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
 
-export const MOST = 50 * 1024 * 1024
+export { MOST }
 const dir = `${home}/media`
 mkdirSync(dir, { recursive: true, mode: 0o700 })
 // TerraScale takes no "-" in the name of a bucket.
@@ -51,7 +52,7 @@ function bucket() {
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
-type Meta = { name: string; by: string; project?: string }
+type Meta = { name: string; by: string; project?: string; of?: string }
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
@@ -76,6 +77,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     kind: detected.kind,
     ...(detected.odd !== undefined && { odd: detected.odd }),
     ...(detected.macros && { macros: true }),
+    ...(x.of && { of: x.of }),
   }) as Media
 }
 
@@ -156,4 +158,11 @@ export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array 
   const doc = get("media", id)
   const body = doc && await bytes(doc)
   return body === undefined ? undefined : { doc: doc!, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
+}
+/** Removes a stored media document and its bytes. */
+export async function drop(id: string): Promise<void> {
+  if (!/^\w+$/.test(id)) return
+  remove("media", id)
+  if (terrascale) await (await bucket()).delete(id).catch(() => {})
+  await rm(`${dir}/${id}`, { force: true })
 }
