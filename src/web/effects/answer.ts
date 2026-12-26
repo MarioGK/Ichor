@@ -18,6 +18,24 @@ if (typeof document !== "undefined") {
   addEventListener("click", note, { capture: true, passive: true })
 }
 
+/** The line under a tab goes from the one that was chosen to the one that is tapped. Without an old one it runs through. */
+function slide(el: Element, r: DOMRect, duration: number, easing: string, strong: number): boolean {
+  const CHOSEN = '[aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"]'
+  const from = [...el.parentElement?.querySelectorAll(CHOSEN) ?? []].find(e => e !== el && !el.contains(e))?.getBoundingClientRect()
+  const beside = from && from.width > 0 && Math.abs(from.top - r.top) < 12, below = from && from.width > 0 && !beside && Math.abs(from.left - r.left) < 12
+  const node = document.createElement("div"), line = node.appendChild(document.createElement("i"))
+  node.className = "tap-answer"
+  node.dataset.kind = "switch"
+  node.setAttribute("aria-hidden", "true")
+  Object.assign(node.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, opacity: String(Math.min(1, .75 * strong)), overflow: beside || below ? "visible" : "hidden" })
+  if (below) node.dataset.side = "true"
+  document.documentElement.append(node)
+  const start = beside ? `translateX(${from.left - r.left}px) scaleX(${from.width / r.width})` : below ? `translateY(${from.top - r.top}px)` : "translateX(-100%)"
+  const a = line.animate([{ opacity: 1, transform: start }, { opacity: 1, transform: "none", offset: .75 }, { opacity: 0, transform: "none" }], { duration, easing, fill: "both" })
+  a.onfinish = a.oncancel = () => node.remove()
+  return true
+}
+
 const LONG: Record<MoveFeel, number> = { press: 130, send: 220, tick: 200, arm: 180, open: 220, close: 200, switch: 220, count: 240 }
 const SHAPES: Partial<Record<MoveFeel, Keyframe[]>> = {
   open: [{ opacity: .9, transform: "scale(.94, .8)" }, { opacity: 0, transform: "scale(1.03, 1.14)" }],
@@ -44,6 +62,7 @@ export function answer(kind: MoveFeel, el: Element | null | undefined): boolean 
 
   const r = el.getBoundingClientRect()
   if (r.width < 8 || r.height < 8 || r.width > innerWidth * 1.5 || r.bottom < 0 || r.top > innerHeight) return false
+  if (kind === "switch") return slide(el, r, duration, easing, strong)
   // A large thing that is tapped, such as a whole card, answers at its edge only.
   const node = document.createElement("div"), line = node.appendChild(document.createElement("i"))
   node.className = "tap-answer"
@@ -51,7 +70,7 @@ export function answer(kind: MoveFeel, el: Element | null | undefined): boolean 
   node.setAttribute("aria-hidden", "true")
   Object.assign(node.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, opacity: String(Math.min(1, .75 * strong)) })
   document.documentElement.append(node)
-  const frames = SHAPES[kind] ?? [{ opacity: 1, transform: "translateX(-100%)" }, { opacity: 1, transform: "translateX(0)", offset: .6 }, { opacity: 0, transform: "translateX(60%)" }]
+  const frames = SHAPES[kind] ?? [{ opacity: 1, transform: "translateX(-100%)" }, { opacity: 0, transform: "translateX(100%)" }]
   const a = line.animate(frames, { duration, easing, fill: "both" })
   const gone = () => node.remove()
   a.onfinish = gone

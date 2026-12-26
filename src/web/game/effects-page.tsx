@@ -1,10 +1,11 @@
 /** Every effect that was made: played by a tap, with where it is met and how often one really met it today. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Quest } from "../../types.ts"
-import { feel, MOMENTS, MOVE_FEELS, noteUserGesture, sampleMoment, type MomentName, type MoveFeel } from "../effects.tsx"
+import { feel, MOMENTS, MOVE_FEELS, noteUserGesture, type MomentName, type MoveFeel } from "../effects.tsx"
 import { MOMENT_FACTS, MOTION_FACTS, MOVE_FACTS, type MotionFact } from "../effects/catalogue.ts"
 import { firstDay, met, subscribeMet, type Met, type Missed } from "../effects/met.ts"
 import { reducedMotion } from "../effects/prefs.ts"
+import { sampleMoment } from "../effects/stage.ts"
 import { useLive } from "../live.ts"
 import { go, Icon } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
