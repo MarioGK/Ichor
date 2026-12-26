@@ -13,10 +13,8 @@ const MIN_GLANCE_ETA_QUESTS = 4
 export const MAX_HISTORY_QUESTS = 60
 
 const MINUTE = 60_000
-const RANK_DECAY = 0.96
+const RANK_DECAY = 0.90
 const LEGACY_WEIGHT = 0.35
-const LIVE_MIN_PAD = 0.5
-const LIVE_MIN_WIDTH = 1.5
 
 export type Eta = { low: number; high: number; mid?: number; at: number; why?: string }
 export type EtaSample = { v: number; w: number }
@@ -64,7 +62,6 @@ export type EtaModel = {
   modelMult: Record<string, number>
   shortBriefMult: number
   medianTaskFiles: number
-  hasFileSpread?: boolean
   judgeRoundDurs: Float64Array
   shortCheckDurs: Float64Array
   fromJudgeDurs: Float64Array
@@ -1446,7 +1443,12 @@ export function etaModel(
       }
     }
 
-    if (f.liveMinutes !== undefined) {
+    if (f.workMinutesAtPushing.length) {
+      const pw = w / f.workMinutesAtPushing.length
+      for (let j = 0; j < f.workMinutesAtPushing.length; j++) {
+        liveDurs.push({ v: Math.max(0.2, f.workMinutes - f.workMinutesAtPushing[j]!), w: pw })
+      }
+    } else if (f.liveMinutes !== undefined) {
       liveDurs.push({ v: f.liveMinutes, w })
     }
 
@@ -1488,8 +1490,6 @@ export function etaModel(
   const medianTaskFiles = taskFileCounts.length >= 3
     ? Math.max(1, weightedQuantile(taskFileCounts, 0.5))
     : 6
-  const hasFileSpread = taskFileCounts.length >= 3
-    && weightedQuantile(taskFileCounts, 0.75) > weightedQuantile(taskFileCounts, 0.25)
 
   const pExtraByRound: Record<number, number> = {}
   for (const [r, tot] of roundTot) {
@@ -1505,7 +1505,6 @@ export function etaModel(
     modelMult,
     shortBriefMult,
     medianTaskFiles,
-    hasFileSpread,
     judgeRoundDurs: judgeRoundDurs.length >= 3 ? toQuantileTable(judgeRoundDurs, 12) : EMPTY_TABLE,
     shortCheckDurs: shortCheckDurs.length >= 2 ? toQuantileTable(shortCheckDurs, 8) : EMPTY_TABLE,
     fromJudgeDurs: fromJudgeDurs.length >= 3 ? toQuantileTable(fromJudgeDurs, 12) : EMPTY_TABLE,
@@ -1567,7 +1566,7 @@ function computeTaskCritPath(
     let mult = hardMult
     if (useFeatures) {
       const fN = t.files?.length ?? 0
-      if (fN > 0 && model.hasFileSpread) mult *= Math.max(0.7, Math.min(1.45, Math.sqrt(fN / 6)))
+      if (fN > 0) mult *= Math.max(0.7, Math.min(1.45, Math.sqrt(fN / Math.max(1, model.medianTaskFiles))))
       if (t.brief.length > 0 && t.brief.length < 500) mult *= model.shortBriefMult
       const mb = normalizeModel(t.run?.model ?? t.model)
       if (mb && model.modelMult[mb] !== undefined) mult *= model.modelMult[mb]!
@@ -1634,16 +1633,6 @@ function computeTaskCritPath(
   }
 
   return { bLo: critPath("lo"), bMid: critPath("mid"), bHi: critPath("hi") }
-}
-
-function liveRange(liveTable: Float64Array, elapsed: number): { low: number; mid: number; high: number } {
-  const rawLo = tableQuantile(liveTable, 0.1) - elapsed
-  const rawMid = tableQuantile(liveTable, 0.5) - elapsed
-  const rawHi = tableQuantile(liveTable, 0.9) - elapsed
-  const low = Math.max(0, Math.floor(rawLo - LIVE_MIN_PAD))
-  const mid = Math.max(1, Math.round(rawMid))
-  const high = Math.max(mid, Math.ceil(Math.max(rawHi + LIVE_MIN_PAD, low + LIVE_MIN_WIDTH)))
-  return { low, mid, high }
 }
 
 /**
@@ -1716,7 +1705,9 @@ export function estimateEta(
   // Going live / push?
   if (q.state === "pushing" || q.state === "going" || q.state === "push?") {
     const elapsed = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
-    const { low, mid, high } = liveRange(liveTable, elapsed)
+    const low = Math.max(0, Math.floor(liveLo - elapsed))
+    const mid = Math.max(1, Math.round(liveMid - elapsed))
+    const high = Math.max(mid, Math.ceil(liveHi - elapsed), 2)
     return {
       low,
       mid,
@@ -2108,8 +2099,9 @@ function estimateStepRange(
   if (step === "live") {
     const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
     const el = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
-    const { mid, high } = liveRange(liveTable, el)
-    return { step: "live", midMin: mid, highMin: high }
+    const mid = Math.max(1, Math.round(tableQuantile(liveTable, 0.5) - el))
+    const hi = Math.max(mid, Math.ceil(Math.max(2, tableQuantile(liveTable, 0.88)) - el), 2)
+    return { step: "live", midMin: mid, highMin: hi }
   }
   if (step === "judge") {
     const el = useElapsed && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0

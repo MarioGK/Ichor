@@ -1481,7 +1481,6 @@ export function eta(
     || !!q.wants
     || (w.open && w.cause === "owner")
 
-  const sameRange = highStr === midStr
   let text: string
   if (est.atMostOnly) {
     if (ownerFirst) {
@@ -1502,20 +1501,14 @@ export function eta(
   } else if (est.waitsForMs !== undefined && est.waitsForMs > 0 && est.waitsForQuestN !== undefined) {
     const waitStr = fmtEtaMinutes(roundEtaMinutes(est.waitsForMs))
     const waitWord = est.waitsAtMostOnly ? "at most" : "about"
-    text = sameRange
-      ? `${lead} in about ${midStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
-      : `${lead} in about ${midStr}, at most ${highStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
+    text = `${lead} in about ${midStr}, at most ${highStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
   } else {
-    text = sameRange
-      ? `${lead} in about ${midStr}`
-      : `${lead} in about ${midStr}, at most ${highStr}`
+    text = `${lead} in about ${midStr}, at most ${highStr}`
   }
   text = clip(text, MAX_SENTENCE)
 
   const stepMidMin = roundEtaMinutes(est.stepMiddleMs)
   const stepHighMin = Math.max(stepMidMin, roundEtaMinutes(est.stepHighMs))
-  const stepMidStr = fmtEtaMinutes(stepMidMin)
-  const stepHighStr = fmtEtaMinutes(stepHighMin)
   const step: StepEta = {
     step: est.step,
     middle: est.stepMiddleMs,
@@ -1523,10 +1516,8 @@ export function eta(
   }
   const stepText = clip(
     est.atMostOnly
-      ? `${STEP_LABELS[est.step]}: at most ${stepHighStr}`
-      : stepHighStr === stepMidStr
-        ? `${STEP_LABELS[est.step]}: about ${stepMidStr} more`
-        : `${STEP_LABELS[est.step]}: about ${stepMidStr} more, at most ${stepHighStr}`,
+      ? `${STEP_LABELS[est.step]}: at most ${fmtEtaMinutes(stepHighMin)}`
+      : `${STEP_LABELS[est.step]}: about ${fmtEtaMinutes(stepMidMin)} more, at most ${fmtEtaMinutes(stepHighMin)}`,
     MAX_SENTENCE,
   )
   const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
