@@ -1,8 +1,5 @@
-/**
- * Small things that the Angels found and that stop nobody. They stay on the page of the quest where they were found. Every few hours, when there
- * is room, Ichor makes ONE quest out of at most five of them. On 26 December 2026 they had become 104 quests in nine hours: each lot was cut
- * into a row, and five of them wanted the same lighter first page. What such a quest leaves over itself waits for the owner. Pure, no store.
- */
+/** Optional Angel findings stay on their quest until requested. The historical
+ * batch selector remains for old data and regression checks. It has no timer. */
 import { meanings } from "./near.ts"
 import type { Finding, Quest } from "./types.ts"
 

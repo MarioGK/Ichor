@@ -129,7 +129,7 @@ export function keepHour(p: Project, q: Kept): boolean {
   }, ...closeWait(q), { what: "step", step: "cut", why })
   if (next) {
     closeQuestions(next, "Not done in time.")
-    about(next, "late", `Quest ${q.n} was not done in an hour, so it starts again smaller. What is finished stays.`, String(next.clock?.from))
+    about(next, "late", `Quest ${q.n} was not done in an hour, so the remaining work is being replanned. What is finished stays.`, String(next.clock?.from))
   }
   return true
 }

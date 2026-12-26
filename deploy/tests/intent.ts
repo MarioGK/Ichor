@@ -44,6 +44,27 @@ try {
     }, run)
     assert.deepEqual(all("quest").map(o => o.title), ["Export", "CSV"], "Closed requests must stay closed across replays")
   }
+  const { postHeld } = await import("../../src/same.ts")
+  for (const became of ["dropped", "answer"]) {
+    const held = wish(p, { text: "Export a new CSV file" })
+    const turn = { notes: [held.id], started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [], asked: true,
+      held: [{ title: "New file", goal: held.text, words: [held.text], notes: [held.id], near: 2 }] }
+    apply(p, [held], { notes: [{ id: held.id, became, why: "No additional work." }], reply: "Understood." }, { ...run, turn })
+    assert.equal(all("quest").length, 2, "A held request must respect a later " + became)
+    assert.equal(get("message", held.id)?.became?.kind, became)
+    assert.deepEqual(postHeld(p, turn), [], "Restart must not post a settled request")
+  }
+  const multi = wish(p, { text: "Add XLSX and pause quest 2" })
+  apply(p, [multi], { notes: [{ id: multi.id, became: "quest" }],
+    quests: [{ title: "XLSX", goal: "Add XLSX", notes: [multi.id] }] }, run)
+  const xlsx = all("quest").find(o => o.title === "XLSX")!
+  const carried = { ...run, turn: { notes: [multi.id], started: run.started, reads: 1, saveRetries: 0,
+    done: { quests: [{ n: xlsx.n, title: xlsx.title, notes: [multi.id] }] }, refused: [] } }
+  apply(p, [multi], { notes: [{ id: multi.id, became: "steer", quest: 2 }], steer: [{ quest: 2, do: "pause" }] }, carried)
+  assert.equal(all("quest").find(o => o.n === 2)?.state, "paused", "A distinct request in a continued turn must survive")
+  apply(p, [multi], { notes: [{ id: multi.id, became: "quest" }],
+    quests: [{ title: "Bonus", goal: "Charts", notes: [multi.id] }] }, carried)
+  assert.equal(all("quest").length, 3, "A continued turn cannot invent new work")
   const status = wish(p, { text: "Status Q1?" })
   assert.equal(status.note, "done")
   assert.equal(status.became?.kind, "answer")
@@ -52,6 +73,6 @@ try {
   assert.equal(wish(p, { text: "Status Q1?", about: q.id }).note, "open")
   act(q, "later")
   act(q, "later")
-  assert.equal(all("quest").length, 3)
+  assert.equal(all("quest").length, 4)
   console.log("No unsolicited quests. One explicit follow-up. Status answered without a model.")
 } finally { rmSync(home, { recursive: true, force: true }) }

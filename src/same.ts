@@ -167,9 +167,20 @@ export function apart(from: Quest) {
 
 // --- What Ichor held back ---
 
-/** Posts what was held back and never answered: no wish is lost, and the quest says which one is near. */
+/** A held goal combines its source notes. Never replay it after any source was settled or withdrawn. */
+export function pendingHeld(p: Project, turn: RunTurn, h: Held): boolean {
+  return h.notes.length > 0 && h.notes.every(id => {
+    const m = get("message", id)
+    return turn.notes.includes(id) && m?.project === p.id && m.note === "open"
+      && !turn.done.quests?.some(q => q.notes.includes(id))
+      && !turn.done.steers?.some(q => q.notes.includes(id))
+      && !turn.done.answers?.some(a => a.note === id)
+      && !all("quest").some(q => q.project === p.id && q.notes?.includes(id))
+  })
+}
+
 export function postHeld(p: Project, turn: RunTurn | undefined): Quest[] {
-  return (turn?.held ?? []).flatMap(h => all("quest").some(q => q.project === p.id && q.title === h.title && q.notes?.some(n => h.notes.includes(n))) ? [] : [postNear(p, h)])
+  return turn?.held?.flatMap(h => pendingHeld(p, turn, h) ? [postNear(p, h)] : []) ?? []
 }
 export const postNear = (p: Project, h: Held, why = "") => {
   const near = all("quest").find(q => q.project === p.id && q.n === h.near)

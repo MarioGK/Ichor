@@ -27,7 +27,7 @@ import { act, bringWithSound, clean, list, patient, post, tellChat, tellRun, typ
 import { exact, snippet } from "./reply.ts"
 import { HOPS } from "./engine/requesters.ts"
 import { clearGodWait, recordGodWait } from "./god-waits.ts"
-import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
+import { alsoFor, improve, nearLines, naming, pendingHeld, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { line as statusLine, openWait, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -469,9 +469,8 @@ function fallbackAbout(p: Project, m: Note): boolean {
 function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
-  if (currentOpen.some(m => m.re?.message?.startsWith("settled-"))) {
-    applySettledCorrection(p, currentOpen, close)
-  }
+  // Unrelated pending guest messages are not part of an authenticated correction.
+  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
     if (m.wake) {
       if (!isWakeActive(m)) {
@@ -2198,6 +2197,13 @@ function applyStep(
   const ask: string[] = [], held: Held[] = []
   const askable = followCapable && !turn.asked && !readTargets.length && !hasSave
   const several = (m: Note) => new Set(said.filter(s => s.m === m && s.kind !== "dropped" && s.kind !== "answer").map(s => `${s.kind} ${s.quest}`)).size > 1 || wanted.filter(x => list(x?.notes, 100).some(id => noteOf(id) === m)).length + new Set(list(a.steer, 20).map(x => Number(x?.quest))).size > 1
+  // A continued read can finish a second explicit wish. Replayed answers from
+  // other turns and already handled targets have no further authority.
+  const continuing = (m: Note) => !!run.turn && (turn.reads > 0 || turn.asked || turn.saveRetries > 0)
+    && (turn.done.quests?.some(d => d.notes.includes(m.id)) || turn.done.steers?.some(d => d.notes.includes(m.id)))
+  const anotherWish = (m: Note, title: string) => continuing(m) && title.length >= 4
+    && m.text.toLowerCase().includes(title.toLowerCase())
+    && !turn.done.quests?.some(d => d.notes.includes(m.id) && d.title.toLowerCase() === title.toLowerCase())
   const since = run.started
   const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (overAt(q) ?? 0) >= since
   const replyQuestOf = (m: Note) => {
@@ -2244,7 +2250,7 @@ function applyStep(
     from = from.filter(m => {
       // A delayed answer cannot turn a settled note into a new campaign.
       // Only a still-pending clarification from this turn may use it again.
-      if (preClosed.has(m.id) && !turn.held?.some(h => h.notes.includes(m.id))) return false
+      if (preClosed.has(m.id) && !anotherWish(m, title)) return false
       const dispositions = said.filter(s => s.m === m)
       const wishes = dispositions.filter(s => s.kind === "quest").length
       if (dispositions.length && !wishes) return false
@@ -2345,7 +2351,7 @@ function applyStep(
     let existing = matchedExisting[i]
     const { title, goal, from } = entry
     const x = wanted[entry.place - 1]
-    if (!existing && wanted.length === 1) {
+    if (!existing && wanted.length === 1 && !from.some(m => anotherWish(m, title))) {
       const prevQuestId = from.map(m => preClosed.get(m.id)).find(b => b?.kind === "quest" && b.quest)?.quest
       if (prevQuestId) existing = get("quest", prevQuestId)
     }
@@ -2457,7 +2463,11 @@ function applyStep(
     }
     const saidForN = said.filter(s => s.kind === "steer" && s.quest === n && !ansRes.touchedNotes.has(s.m.id))
     const from = [...new Set(saidForN.filter(s => {
-      if (preClosed.has(s.m.id)) return false
+      if (preClosed.has(s.m.id)) {
+        const prev = preClosed.get(s.m.id)
+        if (!continuing(s.m) || prev?.quest === q.id || prev?.also?.some(a => a.quest === q.id)) return false
+        if (!new RegExp(`\\b(?:quest\\s*#?|q)${q.n}\\b`, "i").test(s.m.text)) return false
+      }
       return !closed.has(s.m.id) || get("message", s.m.id)?.became?.quest !== q.id
     }).map(s => s.m))]
     const steerNotesAll = [...new Set(saidForN.map(s => s.m))]
@@ -2525,7 +2535,6 @@ function applyStep(
         ranBasicSteer = true
         otherAccepted = true
       } else if (s.do === "first") {
-        ranBasicSteer = true
         if (!trusted) {
           turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
           firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: n })
@@ -2533,6 +2542,7 @@ function applyStep(
           turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
           firstResults.push({ ok: false, text: cannotFirstReason(p, now), quest: n })
         } else {
+          ranBasicSteer = true
           act(now, "first")
           now = get("quest", now.id) ?? now
           turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
@@ -2548,6 +2558,7 @@ function applyStep(
       }
     }
     if (ranBasicSteer) for (const m of from) doneNote(m, "steer", now)
+    else if (firstResults.some(r => !r.ok && r.quest === n)) for (const m of from) doneNote(m, "answer")
   }
 
   // The same as a quest that is there. A quest that nobody does is no answer: then it is asked once more, and after that made.
@@ -2561,20 +2572,18 @@ function applyStep(
     } else if (askable) {
       ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
     } else if (!closed.has(s.m.id)) {
-      const isPrivate = !s.m.wake && ownerOnlyMessage(s.m)
       const reference = q && (canCopyQuest(q) ? `Quest ${q.n} ("${q.title}")` : `Quest ${q.n}`)
-      const title = isPrivate ? "Follow-up quest" : s.m.text.replace(/\s+/g, " ").slice(0, 80)
-      const goal = isPrivate
-        ? (reference ? `${reference} was stopped.` : "Follow-up from an owner note.")
-        : `${s.m.text}${reference ? `\n\n${reference} wanted this and was stopped.` : ""}`
+      const title = s.m.text.replace(/\s+/g, " ").slice(0, 80)
+      const goal = `${s.m.text}${reference ? `\n\n${reference} wanted this and was stopped.` : ""}`
       const made = post(p, { title, goal, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
       doneNote(s.m, "quest", made)
       instead = `Nobody was doing this yet, so it is quest ${made.n} now.`
     }
   }
   if (turn.asked && turn.held?.length) {
-    // It dealt with them, or said nothing of them: then the quest is made after all, so that no wish is lost.
-    for (const h of turn.held) if (!said.some(s => h.notes.includes(s.m.id) && (s.kind === "steer" || s.kind === "same") && byNumber(s.quest)) && !steers.some(s => s.do === "add" && s.n === h.near)) {
+    for (const h of turn.held) {
+      if (!pendingHeld(p, turn, h) || h.notes.some(id => closed.has(id) || ansRes.touchedNotes.has(id))) continue
+      if (said.some(s => h.notes.includes(s.m.id) && s.kind !== "quest") || steers.some(s => s.do === "add" && s.n === h.near)) continue
       const q = postNear(p, h)
       newQuests.push(q)
       turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: h.notes }]

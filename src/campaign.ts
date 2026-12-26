@@ -74,7 +74,7 @@ export function tooBig(tasks: readonly { files?: readonly string[] }[]): TooBig 
   return reasons.length ? { tasks: taskCount, files: fileCount, reasons } : undefined
 }
 
-export const REST_TITLE = /^Rest of quest \d+:/i
+export const REST_TITLE = /^Rest of quest \d+(?::|$)/i
 
 /** True when a quest title names a "Rest of quest" follow-up created by a cut. */
 export function isRestTitle(title = ""): boolean {

@@ -195,6 +195,7 @@ try {
   save("quest", { ...parent, state: "delivered", rest: { quest: childByRef.n, what: ["Left"] } })
 
   assert.equal(isRestTitle("Rest of quest 7: Foo"), true)
+  assert.equal(isRestTitle("Rest of quest 7"), true)
   assert.equal(isRestTitle("Normal title"), false)
   assert.equal(isAutomatedQuest({ title: "Repair what the whole check found after going live" }), true)
   assert.equal(isAutomatedQuest({ title: "Small things left from quest 3" }), true)
