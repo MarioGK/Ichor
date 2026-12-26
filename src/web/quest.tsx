@@ -1,11 +1,11 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
-import { sortsThroughGod } from "../additions.ts"
 import { sends } from "./device.ts"
 import { can } from "../rights.ts"
-import { hide } from "../secret.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
-import type { AgentRun, Leader, Message, Project, Quest, Role, Run, Task } from "../types.ts"
+import { snippet } from "../reply.ts"
+import type { AgentRun, Leader, Project, Quest, Role, Run, Task, Message } from "../types.ts"
+import { questCiteAttr } from "./cite.tsx"
 import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { useKeptText } from "./kept-text.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
@@ -15,8 +15,10 @@ import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
 import { CardProofLine } from "./proof.tsx"
-import { questPath, busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow, WorkspaceLogo } from "./ui.tsx"
+import { questPath, busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
+import { sortsThroughGod } from "../additions.ts"
+import { hide } from "../secret.ts"
 
 export { questPath } from "./ui.tsx"
 export const questScope = (q: Quest): PlaceScope => ({ at: "w", id: q.project })
@@ -635,6 +637,7 @@ export function extractRounds(q: Quest, agents?: readonly AgentRun[]): RoundMark
 
 export const JudgeRounds = memo(function JudgeRounds({
   q,
+  citeDisabled,
   large,
   showReasons,
   showEvidence,
@@ -644,6 +647,7 @@ export const JudgeRounds = memo(function JudgeRounds({
   agents,
 }: {
   q: Quest
+  citeDisabled?: boolean
   large?: boolean
   showReasons?: boolean
   showEvidence?: boolean
@@ -659,6 +663,7 @@ export const JudgeRounds = memo(function JudgeRounds({
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
   const refs = useRef(new Map<string, HTMLButtonElement>())
   const panelId = useId()
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
 
   useEffect(() => {
     if (pinnedKey && !rounds.some(r => r.key === pinnedKey)) setPinnedKey(null)
@@ -731,8 +736,8 @@ export const JudgeRounds = memo(function JudgeRounds({
         {active.run && <Thread run={active.run} questId={q.id} scope={effectiveScope} />}
         <button type="button" className="icon-button way-close" aria-label="Close round details" onClick={() => close(active.key)}><Icon name="close" size={14} /></button>
       </header>
-      {active.why && <div className="why"><Markdown text={active.why} place={place} /></div>}
-      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list">
+      {active.why && <div className="why" {...questCiteAttr(q, { part: `round-${active.n}`, where: `${qBase}, Angel round ${active.n}`, disabled: citeDisabled })}><Markdown text={active.why} place={place} /></div>}
+      {active.verdict === "passed" && !!active.evidence?.length && <ul className="qp-list" {...questCiteAttr(q, { part: `evidence-${active.n}`, where: `${qBase}, evidence of the Angel, round ${active.n}`, disabled: citeDisabled })}>
         {active.evidence.map((ev, i) => <li key={i}><Markdown text={ev} place={place} /></li>)}
       </ul>}
       {active.verdict === "passed" && !active.evidence?.length && <p className="dim">The Angel passed it.</p>}
@@ -743,7 +748,7 @@ export const JudgeRounds = memo(function JudgeRounds({
           <b>Round {r.n} — {r.verdict === "back" ? "Sent back" : r.verdict === "passed" ? "Passed" : "In trial"}</b>
           {r.run && <Thread run={r.run} questId={q.id} scope={effectiveScope} />}
         </div>
-        <div className="why"><Markdown text={r.why!} place={place} /></div>
+        <div className="why" {...questCiteAttr(q, { part: `round-${r.n}`, where: `${qBase}, Angel round ${r.n}`, disabled: citeDisabled })}><Markdown text={r.why!} place={place} /></div>
       </li>)}
     </ul>}
     {inlineEvidence.map(r => <div key={`ev-${r.key}`} className="round-evidence" data-target="evidence">
@@ -751,7 +756,7 @@ export const JudgeRounds = memo(function JudgeRounds({
         <h3>What the Angel saw (Round {r.n})</h3>
         {r.run && <Thread run={r.run} questId={q.id} scope={effectiveScope} />}
       </div>
-      <ul className="qp-list">{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} place={place} /></li>)}</ul>
+      <ul className="qp-list" {...questCiteAttr(q, { part: `evidence-${r.n}`, where: `${qBase}, evidence of the Angel, round ${r.n}`, disabled: citeDisabled })}>{r.evidence!.map((ev, i) => <li key={i}><Markdown text={ev} place={place} /></li>)}</ul>
     </div>)}
   </section>
 })

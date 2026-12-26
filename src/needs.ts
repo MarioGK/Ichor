@@ -3,6 +3,7 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
+import { citePreview } from "./cite.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, Task, User, WaitCause } from "./types.ts"
@@ -502,7 +503,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
           project: m.project,
           message: m.id,
           title: clipWord(`${ws}: could not read ${whose}`, TITLE_MAX),
-          body: clipWord(m.text, BODY_MAX),
+          body: clipWord(m.text || citePreview(m.cites, BODY_MAX), BODY_MAX),
           url,
           answers: [],
         })

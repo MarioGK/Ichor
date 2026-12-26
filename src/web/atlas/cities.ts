@@ -31,6 +31,7 @@ export type City = {
 }
 
 export type CitadelPlace = {
+  name: string
   tone: CityTone
   running: number
   waiting: number
@@ -69,12 +70,12 @@ type CardLayout = CardMetrics & {
   art: Box
   body: Box
   border: number
+  nameLines: string[]
   numbers: NumberPart[][]
 }
 
 export type CityLayout = CardLayout & {
   id: string
-  nameLines: string[]
 }
 
 export type RoadLayout = {
@@ -469,6 +470,7 @@ export function worldModel(input: {
   wishEntries.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 
   const citadel: CitadelPlace = {
+    name: `${project.name} Citadel`,
     tone: toneOf(citadelNeeds, citadelRunning),
     running: citadelRunning,
     waiting: citadelWaiting,
@@ -648,7 +650,8 @@ function fmtCoord(n: number): string {
 }
 
 type Placement = {
-  lines: string[]
+  nameLines: string[]
+  captionLines: string[]
   numbers: NumberPart[][]
   brokeWord: boolean
   width: number
@@ -685,6 +688,7 @@ type PlanAttempt = {
   brokeWords: number
   measuredCities: { city: City; col: -1 | 0 | 1; row: number; card: MeasuredCard }[]
   citadel: MeasuredCard
+  citadelName: string
 }
 
 function measureAttempt(
@@ -722,7 +726,7 @@ function measureAttempt(
   let colW = Math.max(minCard, Math.floor((stageW / zTarget - 2 * padX - 2 * gapX) / 3))
   function prepare(place: City | CitadelPlace) {
     const border = place.tone === "you" ? 2 : 1
-    const heading = "name" in place ? place.name : citadelCaption(place.delivered, place.stuck).text
+    const caption = "stuck" in place ? citadelCaption(place.delivered, place.stuck).text : ""
     let widest = 0
     const parts = buildNumberParts(place, size).map(part => {
       const width = iconSize + iconGap + textWidth(part.text, font)
@@ -730,7 +734,7 @@ function measureAttempt(
       return { part, width }
     })
     colW = Math.max(colW, Math.ceil(widest) + 2 * (inX + border))
-    return { heading, border, parts, widest }
+    return { heading: place.name, caption, border, parts, widest }
   }
   const center = prepare(world.citadel)
   const cities = world.cities.map(prepare)
@@ -741,15 +745,21 @@ function measureAttempt(
   const minRowH = new Array<number>(rowCount).fill(minCard)
   let brokeWords = 0
 
-  function measure({ heading, parts, border, widest }: ReturnType<typeof prepare>, row: number): MeasuredCard {
+  function measure({ heading, caption, parts, border, widest }: ReturnType<typeof prepare>, row: number): MeasuredCard {
     const inner = colW - 2 * (border + inX)
     const sideW = inner - artW - artGap
     function placement(width: number, stacked: boolean): Placement {
-      const { lines, brokeWord } = wrapName(heading, width, font)
+      const name = wrapName(heading, width, font)
+      const status = caption ? wrapName(caption, width, font) : undefined
+      const captionLines = status?.lines ?? []
       const numbers = wrapNumbers(parts, width, partGap)
-      const textH = (lines.length + numbers.length) * lineH + numbers.length * rowGap
+      const gaps = numbers.length + (status ? 1 : 0)
+      const textH = (name.lines.length + captionLines.length + numbers.length) * lineH + gaps * rowGap
       const height = 2 * (border + inY) + (stacked ? artH + artGap + textH : Math.max(artH, textH))
-      return { lines, numbers, brokeWord, width, textH, height }
+      return {
+        nameLines: name.lines, captionLines, brokeWord: name.brokeWord || !!status?.brokeWord,
+        numbers, width, textH, height,
+      }
     }
     const stacked = placement(inner, true)
     const side = sideW >= Math.max(2 * font, widest) ? placement(sideW, false) : undefined
@@ -770,6 +780,7 @@ function measureAttempt(
   return {
     size, metrics, zTarget, gapX, gapY, padX, padY, inX, inY, artGap, artW, artH,
     colW, worldW, maxAbsRow, rowCount, minRowH, minTotalH, fitsWhole, brokeWords, measuredCities, citadel,
+    citadelName: center.heading,
   }
 }
 
@@ -779,7 +790,7 @@ function placeCard(plan: PlanAttempt, card: MeasuredCard, box: Box) {
   // A taller neighbour can make room for full-width text and a larger picture.
   const chosen = side && stacked.height > box.h ? side : stacked
   const above = chosen === stacked
-  const { lines, numbers, width, textH } = chosen
+  const { nameLines, captionLines, numbers, width, textH } = chosen
   const room = box.h - 2 * inset - textH - plan.artGap
   const w = above ? Math.min(96, width, Math.floor(room * 4 / 3)) : plan.artW
   const h = above ? Math.round(w * 0.75) : plan.artH
@@ -791,7 +802,7 @@ function placeCard(plan: PlanAttempt, card: MeasuredCard, box: Box) {
     w: width,
     h: textH,
   }
-  return { lines, layout: { ...plan.metrics, box, border, art, body, numbers } }
+  return { captionLines, layout: { ...plan.metrics, box, border, art, body, nameLines, numbers } }
 }
 
 function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean): WorldLayout {
@@ -828,6 +839,15 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
         }
       }
     }
+    // Use spare space for long headings after the ordinary rows reach their caps.
+    // Reserve at the largest font and border so status changes keep the same slots.
+    if (remaining > 0) {
+      const width = colW - 2 * (plan.inX + 2)
+      const extraLines = Math.max(0, wrapName(plan.citadelName, width, 16).lines.length - 2)
+      const cap = maxRowCap + extraLines * (size === "normal" ? 20 : 18)
+      const height = rowH[maxAbsRow]!
+      rowH[maxAbsRow] = height + Math.min(remaining, Math.max(0, cap - height))
+    }
   }
 
   // Compute Y offsets for each row.
@@ -848,8 +868,8 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
   const citBox = boxAt(0, 0)
   const center = placeCard(plan, plan.citadel, citBox)
   const cityLayouts = plan.measuredCities.map(({ city, col, row, card }) => {
-    const { layout, lines } = placeCard(plan, card, boxAt(col, row))
-    return { ...layout, id: city.id, nameLines: lines }
+    const { layout } = placeCard(plan, card, boxAt(col, row))
+    return { ...layout, id: city.id }
   })
 
   // Build straight gutter-only roads from citadel to each city; roads share trunks and never cross or touch other cards.
@@ -906,7 +926,7 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
     size,
     whole,
     fit,
-    citadel: { ...center.layout, captionLines: center.lines },
+    citadel: { ...center.layout, captionLines: center.captionLines },
     cities: cityLayouts,
     roads,
   }
