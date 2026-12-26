@@ -199,7 +199,7 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
   if (!hasWhy && !hasCommit && !runs.length) return null
 
   return <details className="quest-details">
-    <summary><Icon name="down" size={13} />Details</summary>
+    <summary><Icon name="down" size={14} />Details</summary>
     <div className="quest-details-body">
       {hasWhy && <p className="quest-details-why">{q.why}</p>}
       {runs.length > 0 && <div className="quest-details-agents">
@@ -606,11 +606,7 @@ export const JudgeRounds = memo(function JudgeRounds({
               else if (e.key === "Escape" && active) { e.preventDefault(); e.stopPropagation(); close(r.key) }
             }}
           >
-            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-              {r.verdict === "passed" ? <path d="M2 6.3l2.7 2.7 5.3-5.6" />
-                : r.verdict === "back" ? <path d="M9.5 3.5L6 6l3.5 2.5 M5.5 3.5L2 6l3.5 2.5" />
-                : <path d="M6 1.5L10.5 6 6 10.5 1.5 6z" />}
-            </svg>
+            <Icon name={r.verdict === "passed" ? "check" : r.verdict === "back" ? "retry" : "judge"} size={14} />
             <span>R{r.n} {text}</span>
           </button>
         })}

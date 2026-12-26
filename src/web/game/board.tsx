@@ -63,7 +63,7 @@ import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
-import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
+import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
 import { GoLiveCard } from "./golive.tsx"
@@ -699,26 +699,6 @@ function buildSummarySentence({
   if (!guest && !totalNeeds) parts.push("nothing for you to do")
   const joined = parts.join(", ")
   return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
-}
-
-// ==========================================================================
-// 3. SMALL GEOMETRIC GLYPHS
-// ==========================================================================
-
-function SearchGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4.2-4.2" />
-    </svg>
-  )
-}
-
-function ChainGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M6 5h12v5H6z M12 10v4 M4 14h16v5H4z" />
-    </svg>
-  )
 }
 
 // ==========================================================================
@@ -1710,7 +1690,7 @@ const ChainPlate = memo(function ChainPlate({
         {bq && <QuestArt q={bq} size={28} />}
         <div className="gb-chain-main">
           <div className="gb-chain-title">
-            <ChainGlyph />
+            <Icon name="queue" size={14} />
             <span>
               <strong className="gk-num">{chain.quests.length}</strong> wait for Quest {chain.blockerN}
             </span>
@@ -2434,7 +2414,7 @@ export const QuestsView = memo(function QuestsView({
 
           <div className="gb-filter-inputs">
             <div className="gb-search-wrap">
-              <span className="gb-search-icon"><SearchGlyph /></span>
+              <span className="gb-search-icon"><Icon name="search" size={14} /></span>
               <input
                 ref={searchInputRef}
                 type="search"
