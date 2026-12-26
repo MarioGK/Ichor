@@ -203,9 +203,10 @@ export function finalizeSnapshot(rec: TakeRecord, parts: VoicePart[]): Voice {
     ...(rec.peaks?.length ? { peaks: rec.peaks } : {}),
     ...(why ? { why } : {}),
     ...(rec.quiet ? { quiet: true } : {}),
+    ...(rec.recordingOnly ? { recordingOnly: true } : {}),
     ...(rec.whole ? { whole: true } : {}),
     ...(rec.resumed ? { resumed: true } : {}),
-    ...(state.usedUntil && !rec.whole && (rec.state === "on" ? state.usedUntil > Date.now() : rec.state === "ending" || rec.state === "waits")
+    ...(state.usedUntil && !rec.recordingOnly && !rec.whole && (rec.state === "on" ? state.usedUntil > Date.now() : rec.state === "ending" || rec.state === "waits")
       ? { later: state.usedUntil }
       : {}),
   }
@@ -243,6 +244,7 @@ export function toStoredTake(rec: TakeRecord): StoredTake {
     seconds: rec.seconds,
     finished: rec.finished,
     textHandled: rec.textHandled,
+    recordingOnly: rec.recordingOnly,
     whole: rec.whole,
     ...(rec.mediaType ? { mediaType: rec.mediaType } : {}),
     ...(rec.name ? { mediaName: rec.name } : {}),

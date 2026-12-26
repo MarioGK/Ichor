@@ -2,13 +2,14 @@
 import { Button } from "./game/kit.tsx"
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { sends as sendsNow, useDevice } from "./device.ts"
+import { voiceDeliveryFor } from "../voice-delivery.ts"
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
-import { holds, useLiveStore } from "./live.ts"
+import { holds, useLiveStore, useProject } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { recordingUploads } from "./voice-upload.ts"
@@ -319,14 +320,20 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       }
     })
   }, [chat, b.text])
-  const activeVoice = useVoice(chat, speech ? meId : undefined)
+  const project = useProject(target(b.text).project)
+  const model = project?.models?.god?.trim()
+  // Both chat and the map address the God. If the destination is still unknown,
+  // keep the sound until the server can decide how to deliver it.
+  const recordingOnly = !project || !model || voiceDeliveryFor(project, model) === "audio"
+  const activeVoice = useVoice(chat, meId)
+  const canRecord = speech || recordingOnly || !!activeVoice?.recordingOnly
 
-  const finishing = speech && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
+  const finishing = canRecord && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
     activeVoice?.state === "ending" || activeVoice?.state === "waits")
 
   // Show a finished recording in the tray at once after Stop, playable from the device before upload begins.
   useEffect(() => {
-    if (!speech) return
+    if (!canRecord) return
     const cur = box(chat)
     const showPending = !!activeVoice && !!activeVoice.recording && !!activeVoice.name && (activeVoice.state === "ending" || activeVoice.state === "waits")
     const stalePending = cur.files.filter(f => f.voicePending && (!showPending || f.takeId !== activeVoice!.id))
@@ -362,7 +369,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
         })
       }
     }
-  }, [speech, chat, activeVoice])
+  }, [canRecord, chat, activeVoice])
 
   const add = (files: Iterable<File>, stem = "file") => {
     take(chat, targetRef.current(box(chat).text), files, stem)
@@ -496,6 +503,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     <Dictation
       key={chat}
       field={chat}
+      recordingOnly={recordingOnly}
       target={() => targetRef.current(box(chat).text)}
       value={b.text}
       onChange={text => { change(chat, { text, notes: [], queued: false }); onTyping?.() }}

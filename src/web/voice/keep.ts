@@ -35,6 +35,7 @@ export type StoredTake = {
   seconds: number
   finished: boolean
   textHandled?: boolean
+  recordingOnly?: boolean
   whole: boolean
   mediaType?: string
   mediaName?: string
@@ -278,7 +279,7 @@ export async function listTakes(person: string, now = Date.now()): Promise<Store
 }
 
 /** Reads all 16 kHz PCM audio chunks for a take in sequence order and returns Float32 samples. */
-export async function readPcm(takeId: string): Promise<Float32Array> {
+export async function readPcm(takeId: string, preserveBytes = false): Promise<Float32Array> {
   const bySeq = new Map<number, Int16Array>()
   const mem = memPcm.get(takeId)
   if (mem) {
@@ -311,7 +312,12 @@ export async function readPcm(takeId: string): Promise<Float32Array> {
     joined.set(arr, offset)
     offset += arr.length
   }
-  return int16ToFloat(joined)
+  const pcm = int16ToFloat(joined)
+  // Invert floatToInt16's asymmetric scale when re-encoding the original WAV.
+  if (preserveBytes) {
+    for (let i = 0; i < joined.length; i++) if (joined[i]! > 0) pcm[i] = joined[i]! / 32767
+  }
+  return pcm
 }
 
 /** Reads all MediaRecorder chunks for a take in sequence order. */

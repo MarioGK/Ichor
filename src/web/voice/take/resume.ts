@@ -36,10 +36,10 @@ async function loadPersonTakes(person: string): Promise<void> {
     if (await isLockedByOtherTab(st.id)) continue
     holdTabLock(st.id)
 
-    const [pcm, media] = await Promise.all([readPcm(st.id), readMedia(st.id)])
+    const [pcm, media] = await Promise.all([readPcm(st.id, st.recordingOnly), readMedia(st.id)])
     if (state.takes.has(st.id)) continue
 
-    const pieces: PieceRecord[] = st.pieces
+    const pieces: PieceRecord[] = (st.recordingOnly ? [] : st.pieces)
       .filter(p => p.done || pcm.length > p.startSample)
       .map(p => ({
         n: p.n,
@@ -59,7 +59,7 @@ async function loadPersonTakes(person: string): Promise<void> {
       }))
 
     // Cut any uncut audio saved before a reload/crash.
-    if (!st.whole && !st.finished && pcm.length > 0) {
+    if (!st.recordingOnly && !st.whole && !st.finished && pcm.length > 0) {
       const tailStart = pieces.length > 0 ? pieces[pieces.length - 1]!.endSample : 0
       if (pcm.length > tailStart) {
         const cutter = new Cutter()
@@ -115,6 +115,7 @@ async function loadPersonTakes(person: string): Promise<void> {
       state: "ending",
       since: st.since,
       seconds,
+      recordingOnly: st.recordingOnly,
       whole: st.whole,
       resumed: true,
       quiet: false,
@@ -158,7 +159,7 @@ export function undo(): boolean {
 
   const rec = snap.rec
   // Re-cut any uncut tail of PCM captured before drop().
-  if (!rec.whole && snap.pcm.length > 0) {
+  if (!rec.recordingOnly && !rec.whole && snap.pcm.length > 0) {
     const tailStart = rec.pieces.length > 0 ? rec.pieces[rec.pieces.length - 1]!.endSample : 0
     if (snap.pcm.length > tailStart) {
       const cutter = new Cutter()
