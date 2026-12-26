@@ -24,7 +24,7 @@ END
     } } } })
     writeFileSync(`${tmp}/hearing.json`, evidence, { mode: 0o600 })
     const child = Bun.spawn([process.execPath, import.meta.path], {
-      env: { HOME: tmp, ICHOR_HOME: tmp, ICHOR_PAUSED_TEST: tmp, PATH: `${tmp}:/usr/bin:/bin` },
+      env: { HOME: tmp, ICHOR_HOME: tmp, ICHOR_PAUSED_TEST: tmp, PATH: `${tmp}:${process.env.PATH!}` },
       stdout: "inherit", stderr: "inherit",
     })
     assert.equal(await child.exited, 0)
