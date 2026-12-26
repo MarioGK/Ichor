@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
+import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
@@ -61,8 +62,13 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
   const page = useRef<HTMLElement>(null)
   const previous = useRef<{ focus?: string; needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
   const active = useRef<string | undefined>(undefined)
+  const deferred = useRef(false)
+  const lastSessionKey = useRef<string | undefined>(undefined)
+  const prevFilterDeps = useRef({ focus: undefined as string | undefined, mixed: undefined as boolean | undefined })
+  const [sessionTick, setSessionTick] = useState(0)
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
+  useEffect(() => subscribeAnswer(() => setSessionTick(t => t + 1)), [])
   const connected = live.state === "open"
   const quests = new Map(live.quest.map(q => [q.id, q]))
   const isHelp = (n: Need) => {
@@ -90,11 +96,31 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
   const shown = visible.slice(0, limit)
   const runAct = act ?? (() => false)
 
-  useEffect(() => { setFilter("all") }, [focus, mixed])
+  useEffect(() => {
+    const prev = prevFilterDeps.current
+    if (prev.focus === focus && prev.mixed === mixed) return
+    const root = page.current
+    const session = activeAnswer()
+    if (root && session && root.contains(session.root)) return
+    prevFilterDeps.current = { focus, mixed }
+    setFilter("all")
+  }, [focus, mixed, sessionTick])
 
   useEffect(() => {
+    const root = page.current
+    const session = activeAnswer()
+    const guarded = !!root && !!session && root.contains(session.root)
+    if (guarded) {
+      lastSessionKey.current = session.key
+      deferred.current = true
+      return
+    }
+    const catchingUp = deferred.current
+    deferred.current = false
+    const protectedKey = catchingUp ? lastSessionKey.current : undefined
+    if (catchingUp) lastSessionKey.current = undefined
     const before = previous.current
-    const arriving = focus && index >= 0 && (before.focus !== focus ||
+    const arriving = (!catchingUp || before.focus !== focus) && focus && index >= 0 && (before.focus !== focus ||
       !before.needs.some(n => entry(n) === focus || n.key === focus))
     if (arriving && selected !== "all") {
       setFilter("all")
@@ -104,11 +130,14 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     const open = new Set(needs.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
     if (connected) {
-      for (const n of gone) clearQuestionDraft(draftKey(n))
+      for (const n of gone) {
+        const dk = draftKey(n)
+        if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
+        clearQuestionDraft(dk)
+      }
     }
     // Another device can answer an unrelated question while the owner is typing.
     // Advance only when the card they were using has actually left the queue.
-    const root = page.current
     if (!root || !root.getClientRects().length) return
     const removed = active.current && !open.has(active.current) ? before.shown.indexOf(active.current) : -1
     if (!arriving && (removed < 0 || (document.activeElement !== document.body && !root.contains(document.activeElement)))) return
@@ -122,7 +151,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, needs, connected, selected, limit])
+  }, [focus, needs, connected, selected, limit, sessionTick])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
