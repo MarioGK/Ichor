@@ -27,7 +27,7 @@ if (!root) {
 }
 assert(root.startsWith("/tmp/ichor-agent-proof-") && process.env.HOME === root)
 const { prove } = await import("../../src/proving.ts")
-const { save } = await import("../../src/store.ts")
+const { save, show } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { takeShop, shopJobs } = await import("../../src/shop.ts")
 const { read } = await import("../../src/media.ts")
@@ -148,8 +148,12 @@ const server = (id: string): Server => save("server", {
   id, ssh: null, on: true,
   load: { at: Date.now(), online: true, cores: 8, freeGb: 16, totalGb: 32, diskGb: 100, load1: 0.1 },
 })
-server("ordinary")
-server("agent")
+const workshops = [server("ordinary"), server("agent")]
+// Simulate the regular load reports even when the fixture runs longer than a minute.
+const renewLoad = setInterval(() => {
+  for (const s of workshops) show("server", { ...s, load: { ...s.load!, at: Date.now() } })
+}, 5_000)
+renewLoad.unref()
 byAgent.run = async (s, script, env) => {
   const p = Bun.spawn(["bash", "-c", script], {
     env: { HOME: join(root, s.id), PATH: process.env.PATH, ...env }, stdout: "pipe", stderr: "pipe",
@@ -201,4 +205,5 @@ for (const name of ["lost", "absent"]) {
 assert(!existsSync(join(host, "repo")))
 assert.equal(readFileSync(join(host, ".gitconfig"), "utf8"), "[user]\nname = Private\n")
 held.leave()
+clearInterval(renewLoad)
 endpoint.stop(true)
