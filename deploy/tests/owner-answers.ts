@@ -44,12 +44,33 @@ try {
   for (const text of [
     "Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN",
     "Paste the wallet seed phrase", "Enter the OTP", "Enter the code sent to your phone",
+    "Enter your password last", "Paste your password reset token", "For the API key rotation, enter your current API key",
+    "Which password policy should we use? Also provide your password.",
   ]) {
     assert.equal(parseAsk({ ask: [{ question: text }] })?.secret, true, "Settings only: " + text)
     const raw = { ...question, parts: [{ text: "Choose", choices: [text] }] }
     store.save("quest", { ...q, questions: [raw] })
     assert.equal(answerQuestion(q.id, question.id, "4827", "owner").ok, false)
     assert.ok(!JSON.stringify(store.get("quest", q.id)).includes('"4827"'))
+  }
+  for (const [text, choices] of [
+    ["How long should password reset links last?", ["15 minutes", "30 minutes"]],
+    ["Should a password reset link last 15 or 30 minutes?", ["15 minutes", "30 minutes"]],
+    ["Should password-reset tokens expire after an hour?", ["Yes", "No"]],
+    ["Which password policy should we use?", ["12 characters", "16 characters"]],
+    ["What API-key rotation interval should we use?", ["30 days", "90 days"]],
+    ["How often should we rotate API keys?", ["Monthly", "Yearly"]],
+  ] as const) {
+    const ask = [{ question: text, choices }]
+    const parsed = parseAsk({ ask, about: "other" })
+    assert.ok(parsed)
+    assert.deepEqual(parsed.parts, [{ text, choices }], text)
+    assert.equal(parseAsk({ ask, about: "keys" })?.secret, true)
+    assert.equal(parseAsk({ ask, secret: true })?.secret, true)
+    store.save("quest", { ...q, questions: [{ ...question, ...parsed }] })
+    assert.equal(answerQuestion(q.id, question.id, choices[0], "god").ok, false)
+    assert.equal(answerQuestion(q.id, question.id, choices[0], "owner").ok, true, text)
+    assert.equal(store.get("quest", q.id)?.questions?.[0]?.answer, choices[0])
   }
   store.save("quest", q)
   assert.equal(answerQuestion(q.id, question.id, "Azul, por favor", "owner").ok, true)
