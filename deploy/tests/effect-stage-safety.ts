@@ -113,8 +113,11 @@ for (const width of [360, 390, 1440]) {
       assert.ok(await page.eval(idle))
       await motion(true)
       await page.eval(hidden(false))
-      await page.waitFor(playing("delivered"))
-      assert.ok(await page.eval(`${canvas}.parentElement.dataset.still && ${canvas}.parentElement.querySelector("p").textContent.includes("2")`))
+      // Missed deliveries replay individually. Check the bitmap after the last one owns #effect.
+      for (const n of [2, 3]) {
+        await page.waitFor(`${playing("delivered")} && ${canvas}.parentElement.dataset.questId === "q${n}" &&
+          ${canvas}.parentElement.dataset.still && ${canvas}.parentElement.querySelector("p").textContent.includes("#${n}")`)
+      }
       const bitmap = await page.eval(`${canvas}.toDataURL()`)
       await Bun.sleep(240)
       assert.equal(await page.eval(`${canvas}.toDataURL()`), bitmap)
@@ -122,7 +125,7 @@ for (const width of [360, 390, 1440]) {
       await page.eval(hidden(true))
       await page.eval(hidden(false))
       await Bun.sleep(500)
-      assert.deepEqual(await page.eval("starts"), ["judge", "stuck", "delivered"])
+      assert.deepEqual(await page.eval("starts"), ["judge", "stuck", "delivered", "delivered"])
       assert.ok(await page.eval("editor.value === 'keep my draft'"))
       await motion(false)
       update("judging")
