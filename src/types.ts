@@ -3,6 +3,7 @@ import type { Kind as FileKind } from "./kinds.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
+import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
 /** A machine with T3 Code. No project has a server: work goes where there is room. */
@@ -63,6 +64,8 @@ export type Project = {
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
   routing?: string
+  /** False: no care at night, only when the owner asks for it. */
+  care?: boolean
   /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
@@ -431,6 +434,36 @@ export type QuestHelpTried = {
   at: number
 }
 
+export type QuestHelpCaseStep = "plan" | "build" | "repair" | "check" | "judge" | "prepare" | "leader" | "task"
+
+export type QuestHelpCase = {
+  what: "slow" | "twice"
+  key: string
+  step: QuestHelpCaseStep
+  n?: number
+  thread?: string
+  server?: string
+  since: number
+  /** limitWords() for a slow step, or summary line for ended-twice. */
+  line: string
+  fromHistory?: boolean
+  /** Reasons of both ends for an ended-twice case. */
+  reasons?: [string, string]
+  /** Causes of both ends for an ended-twice case. */
+  causes?: ["answer" | "server", "answer" | "server"]
+  /** Last ended run for an ended-twice case, so said/ has its last words even after leader/judge is cleared. */
+  run?: Run
+}
+
+export type QuestHelpPending = {
+  n: number
+  do: "repair" | "model" | "owner" | "smaller"
+  text: string
+  tier?: Tier
+  model?: string
+  reply?: string
+}
+
 export type QuestHelp = {
   state: "looking" | "waiting" | "asked"
   /** Counts wakes for this quest, never reused. */
@@ -452,6 +485,16 @@ export type QuestHelp = {
   question?: string
   /** Short log of what the God already tried for this quest. */
   tried?: QuestHelpTried[]
+  /** Active non-stuck case (slow step or agent ended twice). On non-stuck quests ONLY `case` means help is active. */
+  case?: QuestHelpCase
+  /** Stored async decision for a case, carried out by the tick so a restart neither loses nor repeats it. */
+  pending?: QuestHelpPending
+}
+
+export type QuestGodNote = {
+  step: "plan" | "judge" | "check"
+  n?: number
+  text: string
 }
 
 export type LostTask = {
@@ -517,6 +560,12 @@ export type Quest = {
   lostTasks?: LostTask[]
   /** The God's automatic repair state while this quest is stuck (and counts kept across tries). */
   help?: QuestHelp
+  /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
+  looked?: string[]
+  /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
+  twiceReset?: Record<string, number>
+  /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
+  godNote?: QuestGodNote
   /** The God's words for the next Leader when replanning smaller. */
   advice?: string
   /** Id of the stuck quest that this urgent Ichor quest was made for. */
@@ -639,7 +688,18 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean }
+/** A recording whose text comes later, because the speech service was away or used up. */
+export type LateVoice = {
+  /** Who sent it, and whether that was the owner: their words are known then. */
+  by: string
+  owner?: boolean
+  project?: string
+  /** The oldest comes first, and after seven days it is given up. */
+  since: number
+  /** The text, when it was there before the message. */
+  text?: string
+}
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
@@ -670,8 +730,12 @@ export type Settings = {
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
   stars?: string[]
+  /** The owner's own speech word list (canonical spelling and "heard as" variants). Never sent to guests. */
+  words?: Word[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
+  /** The last versions of Ichor that ran, the newest first, and what was new in each. */
+  versions?: { version: string; at: number; what?: string }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
