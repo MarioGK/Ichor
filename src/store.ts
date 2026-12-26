@@ -6,6 +6,7 @@
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, settledPrivate, takePrivateEvent } from "./private-store.ts"
+import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
 import type { Change, Docs, Kind, Project, Quest } from "./types.ts"
@@ -64,7 +65,14 @@ export function savePeople(project: string, members: string[], expected: string[
   const old = maps.project.get(project)
   return old && keep("project", { ...old, members: members.length ? members : undefined, expected: expected.length ? expected : undefined })
 }
+// An agent may finish after removal, even creating a task with a new id.
+function deleted(kind: Kind, doc: { id: string; quest?: unknown }) {
+  const id = kind === "quest" ? doc.id : kind === "task" ? doc.quest : undefined
+  return typeof id === "string" && deletedQuests().has(id)
+}
+
 function keep<K extends Kind>(kind: K, doc: Docs[K]) {
+  if (deleted(kind, doc)) return doc
   maps[kind].set(doc.id, doc)
   write(kind, doc.id, JSON.stringify(doc))
   tell({ kind, doc } as Change)
@@ -73,6 +81,7 @@ function keep<K extends Kind>(kind: K, doc: Docs[K]) {
 
 /** Stores a document locally and queues it for TerraScale without waking live listeners (for fields stripped from sockets). */
 export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
+  if (deleted(kind, doc)) return doc
   maps[kind].set(doc.id, doc)
   write(kind, doc.id, JSON.stringify(doc))
   return doc
@@ -80,6 +89,7 @@ export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
 
 /** For what is worthless a moment later, such as the load of a server: it is told, but not stored. */
 export function show<K extends Kind>(kind: K, doc: Docs[K]) {
+  if (deleted(kind, doc)) return doc
   maps[kind].set(doc.id, doc)
   tell({ kind, doc } as Change)
   return doc
@@ -120,6 +130,7 @@ function fromStorage(id: string, data: Record<string, unknown>) {
 function take(kind: Kind, id: string, data: Record<string, unknown>) {
   const key = `${kind} ${id}`, { rev, doc } = fromStorage(id, data)
   if (rev <= (revs.get(key) ?? 0) || pending.has(key)) return
+  if (deleted(kind, doc)) { write(kind, id, null); return }
   revs.set(key, rev)
   ;(maps[kind] as Map<string, unknown>).set(id, doc)
   tell({ kind, doc } as unknown as Change)
@@ -218,6 +229,10 @@ export async function openStore() {
     await Bun.sleep(1_000)
   }
   await Promise.all([...kinds.map(load), openPrivateStore()])
+  // Private and public collections load concurrently. Finish any interrupted removal.
+  for (const kind of ["task", "quest"] as const) {
+    for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
+  }
   state.ok = true
   void flush()
   void follow()

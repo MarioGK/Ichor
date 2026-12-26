@@ -37,6 +37,8 @@ A [new request](../../src/god/notes.ts), a finished task or a [change of stage](
 
 Sent a wish to the wrong God? The owner can choose [**Reject quest**](../../src/web/game/reject-quest.tsx) on the quest, its plan or an open question. Right-click an active quest or hold its card on a phone for the same option before release starts. Check the workspace, quest number and title before confirming. This stops work and closes the quest’s questions. To restart it, open the stopped quest in **History** and choose **Try again**. [Rejection checks](../../deploy/tests/quest-reject.ts) cover cancellation and confirmation on phone and desktop.
 
+[Confirmed deletion](../../src/engine/delete.ts) permanently removes an active or stopped quest and its tasks from the board and History. Only the owner can confirm it in an active workspace. The quest number stays reserved, and shared messages and repository changes remain. If release may have started or another open quest still depends on this one, Ichor refuses deletion. Resolve the dependency first. [Deletion checks](../../deploy/tests/quest-delete.ts) cover permissions, cleanup and restart.
+
 Use **Pause** for a temporary hold, **Stop** to end work and **Start anyway** only after checking a named prerequisite. A question from an agent can occur within a stage. It is separate from plan approval.
 
 See [state and controls](../../src/status.ts), [engine orders](../../src/engine/orders.ts), [review validation](../../src/review-only.ts), [campaign guidance](../cut-a-wish.md) and [task routing tests](../../deploy/tests/quest-task-routing.ts).
