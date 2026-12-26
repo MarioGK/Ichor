@@ -8,10 +8,10 @@ import { god, quests, todosMod, scenario, deployDir } from "../trial-kit.ts"
 await scenario("to-do: owner adds, changes, moves to top and ticks through setOwnerTodo without starting a turn", async c => {
   const owner = c.store.save("user", { id: "u-todo-7", name: "Alex", email: "alex7@test.invalid", role: "owner", at: 1 })
   const p = c.project({ push: "alone" })
-  const mainSrc = readFileSync(join(deployDir, "../src/main.ts"), "utf8")
+  const mainSrc = readFileSync(join(deployDir, "../src/orders/todo.ts"), "utf8")
   const { ORDERS } = await import("../../src/rights.ts")
   need(mainSrc.includes("todo(x) { setOwnerTodo(x) }") && ORDERS.todo.who === "owner",
-    "src/main.ts must route owner 'todo' order to setOwnerTodo and src/rights.ts must keep it owner-only.")
+    "src/orders/todo.ts must route owner 'todo' order to setOwnerTodo and src/rights.ts must keep it owner-only.")
 
   let fakeNow = Date.UTC(2026, 7, 1, 10, 0, 0)
   todosMod.todoClock.now = () => fakeNow

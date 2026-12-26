@@ -675,7 +675,8 @@ type PlanAttempt = {
   padY: number
   inX: number
   inY: number
-  artGap: number
+  artGapX: number
+  artGapY: number
   artW: number
   artH: number
   colW: number
@@ -703,16 +704,17 @@ function measureAttempt(
 ): PlanAttempt {
   const normal = size === "normal"
   const gapX = compact ? 3 : normal ? 12 : 8
-  const gapY = gapX
+  // Seven rows share the space left by the phone header, composer and controls.
+  const gapY = compact ? 2 : gapX
   const padX = compact ? 2 : normal ? 12 : 4
-  const padY = padX
+  const padY = compact ? 1 : padX
   const inX = compact ? 1 : normal ? 8 : 3
   const inY = compact ? 1 : normal ? 6 : 3
-  const artGap = compact ? 1 : normal ? 8 : 4
+  const artGapX = compact ? 1 : normal ? 8 : 4
+  // Bold glyphs can rise two pixels above their line box. Keep a pixel clear.
+  const artGapY = compact ? 3 : artGapX
   const metrics = {
     font,
-    // DejaVu's 15px bold text extends 2px above a 15px line. Keep its
-    // ascent within the compact 1px clearance above the first line.
     lineH: compact ? font + 1 : Math.ceil(font * (normal ? 1.25 : 1.125)),
     rowGap: compact ? 1 : normal ? 4 : 2,
     partGap: compact ? 2 : normal ? 10 : 7,
@@ -743,11 +745,10 @@ function measureAttempt(
   const artH = Math.round(artW * 0.75)
   const rowCount = maxAbsRow * 2 + 1
   const minRowH = new Array<number>(rowCount).fill(minCard)
-  let brokeWords = 0
 
   function measure({ heading, caption, parts, border, widest }: ReturnType<typeof prepare>, row: number): MeasuredCard {
     const inner = colW - 2 * (border + inX)
-    const sideW = inner - artW - artGap
+    const sideW = inner - artW - artGapX
     function placement(width: number, stacked: boolean): Placement {
       const name = wrapName(heading, width, font)
       const status = caption ? wrapName(caption, width, font) : undefined
@@ -755,7 +756,7 @@ function measureAttempt(
       const numbers = wrapNumbers(parts, width, partGap)
       const gaps = numbers.length + (status ? 1 : 0)
       const textH = (name.lines.length + captionLines.length + numbers.length) * lineH + gaps * rowGap
-      const height = 2 * (border + inY) + (stacked ? artH + artGap + textH : Math.max(artH, textH))
+      const height = 2 * (border + inY) + (stacked ? artH + artGapY + textH : Math.max(artH, textH))
       return {
         nameLines: name.lines, captionLines, brokeWord: name.brokeWord || !!status?.brokeWord,
         numbers, width, textH, height,
@@ -766,7 +767,6 @@ function measureAttempt(
     const best = side && side.height < stacked.height ? side : stacked
     const index = row + maxAbsRow
     minRowH[index] = Math.max(minRowH[index]!, best.height)
-    if (best.brokeWord) brokeWords++
     return { border, side, stacked }
   }
 
@@ -777,36 +777,49 @@ function measureAttempt(
   })
   const minTotalH = padY * 2 + minRowH.reduce((sum, h) => sum + h, 0) + (rowCount - 1) * gapY
   const fitsWhole = worldW * zTarget <= stageW && minTotalH * zTarget <= availH
-  return {
-    size, metrics, zTarget, gapX, gapY, padX, padY, inX, inY, artGap, artW, artH,
-    colW, worldW, maxAbsRow, rowCount, minRowH, minTotalH, fitsWhole, brokeWords, measuredCities, citadel,
+  const plan: PlanAttempt = {
+    size, metrics, zTarget, gapX, gapY, padX, padY, inX, inY, artGapX, artGapY, artW, artH,
+    colW, worldW, maxAbsRow, rowCount, minRowH, minTotalH, fitsWhole, brokeWords: 0, measuredCities, citadel,
     citadelName: center.heading,
   }
+  // Score the placement that will actually be drawn. Extra row height can
+  // move a heading from beside the picture to the full width below it.
+  if (fitsWhole) {
+    const heights = rowHeights(plan, availH, true)
+    if (placementAt(citadel, heights[maxAbsRow]!).brokeWord) plan.brokeWords++
+    for (const { card, row } of measuredCities) {
+      if (placementAt(card, heights[row + maxAbsRow]!).brokeWord) plan.brokeWords++
+    }
+  }
+  return plan
+}
+
+function placementAt({ side, stacked }: MeasuredCard, height: number): Placement {
+  return side && stacked.height > height ? side : stacked
 }
 
 function placeCard(plan: PlanAttempt, card: MeasuredCard, box: Box) {
-  const { border, stacked, side } = card
+  const { border, stacked } = card
   const inset = border + plan.inY
-  // A taller neighbour can make room for full-width text and a larger picture.
-  const chosen = side && stacked.height > box.h ? side : stacked
+  const chosen = placementAt(card, box.h)
   const above = chosen === stacked
   const { nameLines, captionLines, numbers, width, textH } = chosen
-  const room = box.h - 2 * inset - textH - plan.artGap
+  const room = box.h - 2 * inset - textH - plan.artGapY
   const w = above ? Math.min(96, width, Math.floor(room * 4 / 3)) : plan.artW
   const h = above ? Math.round(w * 0.75) : plan.artH
-  const y = Math.floor((box.h - h - (above ? plan.artGap + textH : 0)) / 2)
+  const y = Math.floor((box.h - h - (above ? plan.artGapY + textH : 0)) / 2)
   const art = { x: above ? Math.floor((box.w - w) / 2) : border + plan.inX, y, w, h }
   const body = {
-    x: above ? border + plan.inX : art.x + w + plan.artGap,
-    y: above ? art.y + h + plan.artGap : Math.floor((box.h - textH) / 2),
+    x: above ? border + plan.inX : art.x + w + plan.artGapX,
+    y: above ? art.y + h + plan.artGapY : Math.floor((box.h - textH) / 2),
     w: width,
     h: textH,
   }
   return { captionLines, layout: { ...plan.metrics, box, border, art, body, nameLines, numbers } }
 }
 
-function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean): WorldLayout {
-  const { size, zTarget, gapX, gapY, padX, padY, colW, worldW, maxAbsRow, rowCount, minRowH } = plan
+function rowHeights(plan: PlanAttempt, availH: number, whole: boolean) {
+  const { size, zTarget, colW, maxAbsRow, rowCount, minRowH } = plan
 
   // Grow rows to share out remaining vertical room when whole, without exceeding availH / zTarget.
   const rowH = minRowH.slice()
@@ -849,6 +862,13 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
       rowH[maxAbsRow] = height + Math.min(remaining, Math.max(0, cap - height))
     }
   }
+
+  return rowH
+}
+
+function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean): WorldLayout {
+  const { size, zTarget, gapX, gapY, padX, padY, colW, worldW, maxAbsRow, rowCount } = plan
+  const rowH = rowHeights(plan, availH, whole)
 
   // Compute Y offsets for each row.
   const rowY = new Array<number>(rowCount)
@@ -946,24 +966,26 @@ export function worldLayout(world: WorldModel, stage: { width: number; height: n
   }
 
   if (canFitStage) {
+    let fallback: PlanAttempt | undefined
     for (const size of ["normal", "tight"] as const) {
       if (size === "normal" && stageW < 560) continue
-      let fallback: PlanAttempt | undefined
       for (const font of [16, 15, 14, 13, 12]) {
         const attempt = measureAttempt(world, stageW, availH, maxAbsRow, size, font, 1)
         if (!attempt.fitsWhole) continue
         if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true)
-        fallback ??= attempt
+        if (!fallback || attempt.brokeWords < fallback.brokeWords) fallback = attempt
       }
-      if (fallback) return finalizePlan(fallback, stageW, availH, true)
     }
 
     // Spend less space on gaps before shrinking the map. Scale up the
     // minimum card and type together so both survive the final transform.
     for (const font of [12, 13, 14, 15, 16, 18]) {
       const attempt = measureAttempt(world, stageW, availH, maxAbsRow, "tight", font, 12 / font, true)
-      if (attempt.fitsWhole) return finalizePlan(attempt, stageW, availH, true)
+      if (!attempt.fitsWhole) continue
+      if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true)
+      if (!fallback || attempt.brokeWords < fallback.brokeWords) fallback = attempt
     }
+    if (fallback) return finalizePlan(fallback, stageW, availH, true)
   }
 
   // Cannot fit whole with >= 12 px text: lay out at readable 12 px and center on the citadel.

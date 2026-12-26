@@ -419,6 +419,8 @@ export type Finding = {
   weight: "must" | "later"
   rounds: number[]
   open: boolean
+  /** It was made into this quest. */
+  quest?: number
   /** Wish numbers from `asked` that were missing with this finding. */
   wishes?: number[]
 }
@@ -504,6 +506,11 @@ export type Cleanup = {
   at: number
   next?: number
   left: LeftOver[]
+  checkRecheck?: {
+    branch: string
+    at: number
+    results: { server: string; outcome: "removed" | "absent" | "retained"; why: string }[]
+  }
 }
 
 export type QuestHelpThen = {

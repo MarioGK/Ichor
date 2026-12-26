@@ -11,6 +11,7 @@
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
 import { clockSay } from "../../clock.ts"
+import questCss from "./quest.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
 import {
   memo,
@@ -694,6 +695,7 @@ type MapLine = { key: string; d: string; flow: "done" | "running" | "stuck" | un
 
 const PartsMap = memo(function PartsMap({
   q,
+  project,
   tasks,
   citeDisabled,
   guest,
@@ -710,6 +712,7 @@ const PartsMap = memo(function PartsMap({
 }: {
   onMark?: (file: File) => true | string | Promise<true | string>
   q: Quest
+  project?: Project
   tasks: Task[]
   citeDisabled?: boolean
   guest?: boolean
@@ -1045,7 +1048,7 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {!guest && <TaskRule t={selectedTask} />}
+            {!guest && <TaskRule t={selectedTask} project={project} />}
             {ts.result && <p className="gq-part-result">{ts.result}</p>}
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}
@@ -2534,7 +2537,7 @@ export function QuestPageView({
           {canStartAnyway && (
             <div className="gq-dev-block gq-start-anyway" data-target="anyway" data-flash={flashed === "anyway" || undefined}>
               <h3>Start anyway</h3>
-              <p className="gq-dim">Starts this quest now without waiting for the quests it depends on.</p>
+              <p className="gq-dim">Continue without waiting for the quests it depends on. Tasks in this quest that change the same file still take turns.</p>
               <div className="gq-dev-act">
                 <Button
                   kind="quiet"
@@ -3198,6 +3201,7 @@ export function QuestPageView({
                     <PartsMap
                       onMark={markProof}
                       q={q}
+                      project={project}
                       tasks={tasks}
                       citeDisabled={citeDisabled}
                       guest={guest}
@@ -3347,7 +3351,7 @@ export function QuestPageView({
                   )
                 })()}
 
-                {questEta && <EtaLine eta={questEta} large />}
+                {questEta && !(narrow && isGoLive) && <EtaLine eta={questEta} large />}
 
                 {/* Single clean progress vein (no duplicate ring, no duplicate numbers or state sentence!) */}
                 <div
@@ -3429,6 +3433,8 @@ export function QuestPageView({
                   onMove={handleMove}
                 />
               ) : null}
+
+              {narrow && isGoLive && questEta && <EtaLine eta={questEta} large />}
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
@@ -3559,6 +3565,7 @@ export function QuestPageView({
                   <PartsMap
                     onMark={markProof}
                     q={q}
+                    project={project}
                     tasks={tasks}
                     citeDisabled={citeDisabled}
                     guest={guest}
@@ -3727,6 +3734,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined}
       questChanges={summaryInfo?.count}
     />
+    <style>{questCss}</style>
     <style>{fightCss}</style>
   </>
 }

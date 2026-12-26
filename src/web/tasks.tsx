@@ -1,9 +1,10 @@
 /** Tasks as a plain-language checklist: shape mark, what it is for, who does it, state, result, in-Ichor agent/changes links, and raw details under Details. */
 import { memo, useEffect, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
-import type { Quest, Role, Run, Task } from "../types.ts"
+import type { Project, Quest, Role, Run, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { ChangeCount } from "./diff-lazy.tsx"
+import { useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
@@ -90,6 +91,7 @@ function TaskMark({ state }: { state: TaskVisualState }) {
 
 export type TaskListProps = {
   q: Quest
+  project?: Pick<Project, "id" | "teach">
   tasks: Task[]
   citeDisabled?: boolean
   now?: number
@@ -106,6 +108,7 @@ export type TaskListProps = {
 
 function TaskRow({
   q,
+  project,
   t,
   tasks,
   citeDisabled,
@@ -119,6 +122,7 @@ function TaskRow({
   loadTaskCount,
 }: {
   q: Quest
+  project?: Pick<Project, "id" | "teach">
   t: Task
   tasks: Task[]
   citeDisabled?: boolean
@@ -291,7 +295,7 @@ function TaskRow({
             <Markdown text={t.done_means} place={place} />
           </div>}
 
-          <TaskRule t={t} />
+          <TaskRule t={t} project={project} />
 
           <dl className="task-raw-facts">
             {t.tries > 0 && <div><dt>Tries</dt><dd>{t.tries}</dd></div>}
@@ -347,6 +351,7 @@ function TaskRow({
 
 export const TaskList = memo(function TaskList({
   q,
+  project,
   tasks,
   citeDisabled,
   now,
@@ -358,13 +363,16 @@ export const TaskList = memo(function TaskList({
   taskCounts,
   loadTaskCount,
 }: TaskListProps) {
+  const live = useLive()
   if (!tasks.length) return null
+  const current = project ?? live.project.find(p => p.id === q.project)
 
   return <ol className="task-list" aria-label="Tasks">
     {tasks.map(t => (
       <TaskRow
         key={t.id}
         q={q}
+        project={current}
         t={t}
         tasks={tasks}
         citeDisabled={citeDisabled}
