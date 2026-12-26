@@ -464,8 +464,26 @@ export const cleanPath = (f: string) =>
 export const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
 export const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
 
-/** Paths that do not matter for overlap: README*, test/spec folders and files, trial and smoke files. */
-export const IGNORED_PATH = /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|(?:^|\/)(?:readme[^/]*|(?:[^/]*\.)?(?:test|spec)\.[^/]+|(?:[^/]*[._-])?(?:test|spec|trial|smoke)s?(?:\.[^/]+)?|(?:test|spec)[._-][^/]+)$/i
+/** Paths that do not matter for overlap: README*, test/trial folders, conventional test/spec files, and trial/smoke scripts. */
+export const IGNORED_PATH: RegExp = new RegExp(
+  [
+    // Genuine test or trial directories (as whole path components)
+    String.raw`(?:^|/)(?:tests?|__tests__|__specs__|trials?)(?:/|$)`,
+    // README variants anywhere
+    String.raw`(?:^|/)readme(?:\d+)?(?:[._-][^/]*)?$`,
+    // Conventional dot-separated .test.*, .spec.*, .trial.*, .smoke.* files anywhere
+    String.raw`(?:^|/)[^/]+\.(?:test|spec|trial|smoke)s?\.[^/]+$`,
+    // Conventional underscore test/spec files anywhere (*_test.*, *_spec.*, test_*.*)
+    String.raw`(?:^|/)(?:[^/]+_(?:test|spec)|test_[^/]+)\.[^/]+$`,
+    // Bare test.* or tests.* anywhere (e.g. deploy/tests.ts, deploy/rent/test.sh, test.ts)
+    String.raw`(?:^|/)tests?\.[^/]+$`,
+    // Root-level trial or smoke scripts (e.g. trial.ts, smoke.ts, smoke-test.sh)
+    String.raw`^(?:\./|/)?(?:trials?|smoke)(?:[._-](?:test|spec|check)s?)?\.[^/]+$`,
+    // Test, spec, trial or smoke scripts under deploy/script/CI/e2e/qa/bin directories
+    String.raw`(?:^|/)(?:deploy|scripts?|bin|ci|e2e|qa)(?:/[^/]+)*/(?:[^/]*[._-])?(?:test|spec|trial|smoke)s?(?:[._-][^/]*)?$`,
+  ].join("|"),
+  "i",
+)
 
 /**
  * Whether two plans overlap much, and which paths they share. A folder covers what is in it.
