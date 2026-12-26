@@ -105,7 +105,7 @@ export type Kept = Quest & {
   /** The exact version that was compiled and tested, and the quests that were in it. */
   tested?: { commit: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
-  trying?: { join: string; commits: string }
+  trying?: { join: string; commits: string; server?: string }
   /** It is finished and clashes with main. It is joined once, when it has the turn. */
   clash?: Clash
   /** It has the turn: until it is live nothing lands that would clash with it. */
@@ -2476,7 +2476,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
   const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), at = new Map<string, number>()
   const plans = group.map(q => {
     const now = fresh(q) ?? q
-    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing)
+    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing, j.older)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       // That it fails on the old code is shown once. After that only the new version counts.
@@ -2632,10 +2632,11 @@ async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
   const ready = group.filter(same)
   if (!ready.length) return
   const commits = ready.map(q => `${q.n} ${q.commit}`).join("\n")
-  const was = ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
+  // What one quest is by itself is read anew each time: it costs nothing, and what Ichor makes of it may have changed.
+  const was = !(ready.length === 1 && ready[0]!.clash) && ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
   const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
-  if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits } } as Kept)
+  if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits, server: on.id } } as Kept)
   // It clashes with the main branch: judging() joins it again and finds the same, so it is solved there.
   for (const q of ready) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = ready.filter(q => (j.in.includes(q.n) || j.there.includes(q.n)) && same(q))
@@ -2679,14 +2680,15 @@ function testTick(p: Project) {
   const ready = (all("quest") as Kept[]).filter(q =>
     q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed) && q.provedCommit !== q.commit
     && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs).runWants.length > 0)
-    .sort((a, b) => b.round - a.round || a.at - b.at)
+    // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
+    .sort((a, b) => (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
   // Ichor was started again in the middle of a test: the same quests go on with the same version.
   const going_ = ready.find(q => q.trying)?.trying?.commits
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`)
+  const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
   if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
   for (const q of group) testing.add(q.id)
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
@@ -3510,7 +3512,7 @@ function afterTick(p: Project) {
   if (a?.state !== "waits") return
   if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
   // On a rented machine it is through in a minute and disturbs nobody. When none comes, an own server does it once no quest needs it.
-  const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !q.clash))
+  const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !(q.clash && q.passed)))
   const shop = takeShop(p, WHOLE, "rented") ?? (Date.now() - a.at > afterTiming.waitMs && quiet ? takeShop(p, WHOLE, "own") : undefined)
   if (!shop) return
   const same = () => { const now = get("project", p.id); return now && !now.archived && now.after?.commit === a.commit ? now : undefined }
