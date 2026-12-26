@@ -4,7 +4,8 @@
  * verifying unchanged Citadel and city coordinates and panel placement outside transformed terrain.
  */
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -17,7 +18,7 @@ import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { leaders, NOW, project, quests, tasks } from "../made-up.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
-import { findChromium, startIchor, withPage } from "../page-kit.ts"
+import { findChromium, serveModule, withPage } from "../page-kit.ts"
 
 const noop = () => {}
 
@@ -334,10 +335,29 @@ const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await i
 // SSR renders portals inline, so check actual focus and touch in the browser's top layer.
 const chromeBin = findChromium()
 if (chromeBin) {
-  const app = await startIchor({ docs: [{ kind: "project", id: project.id, doc: project }] })
+  // Keep dependency resolution in the proof process. A fresh worktree may only
+  // have Bun's package cache, which the isolated Ichor child doesn't inherit.
+  const dir = mkdtempSync(resolve(tmpdir(), "atlas-cathedral-"))
+  const web = resolve(import.meta.dir, "../../src/web")
+  let app: Awaited<ReturnType<typeof serveModule>> | undefined
   try {
+    const entry = resolve(dir, "map.tsx")
+    writeFileSync(entry, `
+      import { createRoot } from "react-dom/client"
+      import { WorldMap } from "${web}/atlas/world-map.tsx"
+      import "${web}/style.css"
+      import "${web}/game/kit.css"
+      import "${web}/atlas/atlas.css"
+      const props = ${JSON.stringify({ project, world: makeWorld([], [], []), reviews: [], selectedId: null, announcement: "" })}
+      const noop = () => {}
+      createRoot(document.getElementById("app")).render(
+        <WorldMap {...props} onSelectCity={noop} onSelectCitadel={noop} onClearSelection={noop} />
+      )
+    `)
+    app = await serveModule({ entry, bodyHtml: '<main id="app" class="atlas"></main>' })
+    const url = app.url
     await withPage({ chromeBin, viewport: "phone" }, async page => {
-      await app.signIn(page, "w/" + project.id)
+      await page.goto(url)
       await page.waitFor('!!document.querySelector(".atlas-size")')
       await page.eval('document.querySelector(".atlas-size").click()')
       await page.waitFor('!!document.querySelector("dialog:modal button.atlas-cathedral")')
@@ -357,7 +377,8 @@ if (chromeBin) {
       await page.waitFor('!document.querySelector(".atlas-cathedral-close") && document.activeElement.matches("dialog:modal button.atlas-cathedral")')
     })
   } finally {
-    await app.close()
+    app?.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 } else {
   console.log("Expanded Cathedral touch check skipped (Chromium unavailable).")
