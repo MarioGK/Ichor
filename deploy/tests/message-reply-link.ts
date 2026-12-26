@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Message, Project, Run } from "../../src/types.ts"
+import { messageProgress } from "../../src/web/atlas/message-progress.ts"
 
 const home = mkdtempSync("/tmp/ichor-message-reply-")
 process.env.ICHOR_HOME = home
@@ -53,6 +54,15 @@ try {
   assert.deepEqual(batch.map(current), before)
   assert.deepEqual(all("message").filter(m => m.from === "god" && m.turn === run.started).map(m => m.id), [reply.id])
   assert.equal(all("quest").length, 2)
+  const rows = messageProgress({
+    project: p, person: question.by, messages: [current(question), current(dropped), reply],
+    quests: [], outbox: [], questionIds: [],
+  })
+  assert.equal(rows.find(row => row.id === question.id)?.reply?.id, reply.id)
+  const withdrawn = rows.find(row => row.id === dropped.id)
+  assert.equal(withdrawn?.stage, "dropped")
+  assert.equal(withdrawn?.reply, undefined)
+  assert.equal(withdrawn?.reason, "Withdrawn")
 
   const reminder = send("Remember to check downloads.")
   apply(p, [reminder], { todo: [{ text: "Check downloads" }], reply: "Added." }, run)

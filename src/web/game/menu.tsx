@@ -1,3 +1,4 @@
+import { hasInbox, inboxNeeds } from "../decisions.ts"
 /**
  * Menu at the side (desktop & phone #menu) and truthful bottom bar on the phone.
  * Drop-in replacement for src/web/rail.tsx and app.tsx's phone tabbar.
@@ -134,7 +135,7 @@ function MenuView({
 
   const allCounts = liveCounts(live as State, tasks, now)
   const totalAsks = allCounts.all.needsYou
-  const inboxCount = owner ? totalAsks : 0
+  const inboxCount = inboxNeeds(live.me, live.project, allCounts.all.needs).length
   const totalRunning = allCounts.all.running
   const hasMoney = allCounts.hasMoney
   const activeAgents = allCounts.all.agentsCount
@@ -175,7 +176,7 @@ function MenuView({
       </header>
 
       <SearchTrigger />
-      {owner && <button type="button" className="mn-foot-btn mn-inbox" data-nav="inbox" aria-current={route.at === "inbox" ? "page" : undefined}
+      {hasInbox(live.me, live.project) && <button type="button" className="mn-foot-btn mn-inbox" data-nav="inbox" aria-current={route.at === "inbox" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("inbox") }}>
         <ArtIcon name="inbox" size={18} tone={tone} /><span>Inbox</span>
         {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
@@ -444,7 +445,7 @@ export type PhoneBarProps = {
   project?: Project
   live?: State
   tasks?: Task[]
-  /** Only the owner has a cross-workspace Inbox. */
+  /** The global owner and project Owners have an Inbox. */
   onOpenInbox?: () => void
   inboxCount?: number
   inboxActive?: boolean
@@ -489,7 +490,8 @@ function PhoneBarView({
 
   const id = project?.id
   const allCounts = liveCounts(live as State, tasks)
-  const needs = guest || onOpenInbox ? [] : allCounts.all.needs
+  const inBox = onOpenInbox ? new Set(inboxNeeds(live.me, live.project, allCounts.all.needs)) : undefined
+  const needs = guest ? [] : allCounts.all.needs.filter(n => !inBox?.has(n))
   const hereAsks = id ? needs.filter(n => n.project === id).length : 0
   const hereRunning = id ? allCounts.forProject(id).running : 0
 

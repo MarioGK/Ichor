@@ -567,7 +567,7 @@ window.__filmApi = {
   need(shared.mayRead(guest2, stillId) === undefined, "Member in another workspace must NOT read still")
 
   // Remove guest1 from p1 -> now refused!
-  access.removePerson("p1", guest1.id)
+  access.removePerson(owner, "p1", guest1.id)
   const rKicked = await handleFilm(makeCommitReq(vidGuest.id, [{ bytes: validJpeg }], { times: [0] }), guest1, vidGuest.id)
   need(rKicked.status === 404 || rKicked.status === 403, `Removed member must be refused, got ${rKicked.status}`)
 

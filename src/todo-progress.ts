@@ -6,6 +6,12 @@ export function localQuest(project: string, id: string) {
   return q?.project === project ? q : undefined
 }
 
+export function localMessage(projectId: string, m: Message): boolean {
+  return m.project === projectId && (!m.quest || !!localQuest(projectId, m.quest))
+    && (!m.became?.quest || !!localQuest(projectId, m.became.quest))
+    && !m.became?.also?.some(a => !localQuest(projectId, a.quest))
+}
+
 export function delivered(t: Todo) {
   if (!t.when || !("with" in t.when)) return
   const q = localQuest(t.project, t.when.with)
@@ -46,7 +52,8 @@ export function reminded(t: Todo, wake: Message) {
   const payload = /^(?:remind (?:me|the owner|owner)(?: to| about)?|reminder)[: ]+(.+)$/i.exec(words(t.text))?.[1]
   if (!payload || /\b(?:daily|weekly|monthly|every|recurring)\b/.test(payload)) return false
   const prefix = `reply-${wake.id}-`
-  return all("message").some(m => m.project === t.project && m.from === "god" && !m.asks &&
+  return all("message").some(m => m.from === "god" && !m.asks && localMessage(t.project, m) &&
+    (!wake.became?.replyId || wake.became.replyId === m.id) &&
     m.at >= wake.at && m.id.startsWith(prefix) && /^\d+$/.test(m.id.slice(prefix.length)) &&
     words(m.text).replace(/^(?:friendly )?reminder[: ]+(?:to )?/, "") === payload)
 }
@@ -65,8 +72,10 @@ export function requestedEdit(t: Todo, notes: readonly Message[]) {
 }
 
 export function trigger(t: Todo, now: number, oldMs: number) {
-  const w = t.when
+  // A restart can leave only the due record of a quest wake.
+  const w = t.when ?? (t.due?.quest ? { after: t.due.quest } : undefined)
   if (!w) {
+    if (t.due?.why === "now") return { why: "now", occasion: `now:${t.changed}` } as const
     if (t.due?.why === "old" || (t.asked === undefined && now - t.changed >= oldMs)) return { why: "old", occasion: `old:${t.id}` } as const
   } else if ("now" in w) {
     return { why: "now", occasion: `now:${t.changed}` } as const
