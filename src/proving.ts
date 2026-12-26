@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { keep, read } from "./media.ts"
+import { proveKey, required, type ProofScope } from "./proof-scope.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
@@ -28,6 +29,8 @@ export const timing = {
   /** How often it looks whether a workshop is free, and for how long. */
   shopMs: 500, shopWaitMs: 20 * 60_000,
 }
+
+export { proveKey }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex")
 
@@ -1340,12 +1343,6 @@ export function hasRequiredTaskProof(entries: readonly Prove[]): boolean {
   return entries.some(e => (!!e.run && e.before === true) || (!!e.why && (!!e.picture || !!e.page)))
 }
 
-export function proveKey(what: Prove, n?: number): string {
-  if (what.run) return `run:${what.run}|${what.exit ?? 0}`
-  if (what.picture) return `pic:${n ?? 0}:${what.picture}`
-  return `page:${what.page ?? ""}`
-}
-
 /** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
 export const checksAll = (run: string) =>
   /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify|phone)|bun (?:run )?(?:\.\/)?deploy\/(?:check|tests|phone)\.ts|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
@@ -1401,11 +1398,12 @@ export type QuestProofPlan = {
 export const OLD_MAIN = "main"
 const oldCode = (t: Pick<Task, "role" | "base">) => t.role === "repair" && t.base ? t.base : OLD_MAIN
 
-/** Collects quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
-export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[]): QuestProofPlan {
+/** Collects the required quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
+export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[], scope?: ProofScope): QuestProofPlan {
   const idByKey = new Map<string, string>()
   let maxId = 0
-  for (const p of existing ?? []) {
+  // A superseded check keeps its ID, so that no new one is taken for it.
+  for (const p of [...(scope?.history ?? []), ...(existing ?? [])]) {
     const m = /^P(\d+)$/.exec(p.id)
     if (m) maxId = Math.max(maxId, Number(m[1]))
     idByKey.set(proveKey(p.what, p.n), p.id)
@@ -1426,6 +1424,7 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
       ? t.proofs
       : (t.prove ?? []).map((what, i) => ({ id: `P${i + 1}`, n: t.n, what, state: "none" as const }))
     for (const pr of source) {
+      if (!required(scope, t.n, [pr.what]).length) continue
       const k = proveKey(pr.what, t.n)
       const cur = byKey.get(k)
       if (!cur) {

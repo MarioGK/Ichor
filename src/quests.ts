@@ -31,6 +31,7 @@ import * as prompts from "./prompts.ts"
 import { apart, joinInto } from "./same.ts"
 import { proofLine } from "./proven.ts"
 import { changesHome, checksAll, collectQuestProofs, endProof, lightShop, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
+import { cutScope, keepProblem, olderScope, required, scopeChange, type ProofScope } from "./proof-scope.ts"
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
@@ -132,6 +133,8 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  /** Which checks of finished parts a smaller cut left required. */
+  scope?: ProofScope
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
   /** The exact version that was compiled and tested, and the quests that were in it. */
@@ -870,6 +873,7 @@ function leaveLane(q: Kept, why: string, branch?: string) {
       passed: undefined,
       alone: undefined,
       rest: undefined,
+      scope: undefined,
       files: undefined,
       findings: undefined,
       found: undefined,
@@ -1591,7 +1595,7 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
 
 // --- One step of a quest ---
 
-type Plan = { campaign?: unknown; split?: unknown; summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown; rest?: unknown; movedFindings?: unknown; restWait?: unknown }
+type Plan = { campaign?: unknown; split?: unknown; summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown; rest?: unknown; movedFindings?: unknown; restWait?: unknown; keep?: unknown }
 
 const fmtNum = (n: number) => n.toLocaleString("en-US")
 const measuredLen = (x: unknown) => {
@@ -2289,6 +2293,8 @@ fi`
   const cut = smaller ? readCut(now, a) : undefined
   if (smaller && !retry && (!cut || !Array.isArray(a.tasks) || tasks.length !== a.tasks.length))
     return unusable(now, "leader", r, l, "The smaller plan needs a goal with True when done, open must numbers and a prerequisite or empty string")
+  const kept = cut ? keepProblem(existing, a.keep) : undefined
+  if (kept) return unusable(now, "leader", r, { ...l, why: kept }, kept)
   if (!tasks.length && !(cut && doneTasks.some(t => t.role === "builder" || (t.role === "repair" && !(t as KeptTask).merge))))
     return unusable(now, "leader", r, l, "The Leader made no plan")
   const big = allowCut && !now.cutAsked && !lookOnly(tasks) ? tooBig(tasks) : undefined
@@ -2329,6 +2335,9 @@ fi`
   // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
   const existingNow = tasksOf(latest)
+  // Before the unfinished parts go: what their checks said is kept with the cut.
+  const scope = cut ? cutScope({ tasks: existingNow, keep: texts(a.keep, 200, 2_000), tests: texts(a.tests, FINDINGS_MAX, FINDING_MAX), had: fresh(latest)?.proofs, before: latest.scope }) : undefined
+  const scoped = scope ? scopeChange(fresh(latest) ?? latest, scope, existingNow) : undefined
   for (const t of existingNow) if (t.state !== "done") {
     if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
     if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
@@ -2356,7 +2365,7 @@ fi`
   const nextLeader = over(r, l.link)
   const storedTasks = tasksOf(latest)
   const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, storedTasks)) && !hasLiveAgent({ ...latest, leader: nextLeader }, storedTasks)
-  const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
+  const next = move(latest, { ...scoped, leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   const rest = !reviewOnly && !smaller && now.clock?.again ? clean(a.rest, 8_000) : ""
@@ -2809,7 +2818,7 @@ async function joinPart(p: Project, q: Kept, t: KeptTask, B: string) {
   const target = t.commit ?? t.proofTarget
   if (get("project", p.id)?.archived || !target) return
   if (t.check && !t.check.ended) void halt(t.check)
-  const wants = mergeProve(t.prove, t.agentProve)
+  const wants = required((fresh(q) ?? q).scope, t.n, mergeProve(t.prove, t.agentProve))
   const updated = save("task", {
     ...t, check: t.check && (t.check.ended ? t.check : over(t.check)), proved: target,
     proofs: wants.map((what, i): Proof => ({ id: `P${i + 1}`, n: t.n, what, state: "waits" })),
@@ -3191,7 +3200,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
   const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
   const plans = group.map(q => {
     const now = fresh(q) ?? q
-    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing, j.older)
+    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs, now.scope), j.starts, landing, j.older)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       // That it fails on the old code is shown once. After that only the new version counts.
@@ -3221,7 +3230,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
 function tellParts(q: Kept, proofs: Proof[]) {
   for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.what.run)) {
     const next = t.proofs.map(pr => {
-      const got = pr.what.run ? proofs.find(o => o.what.run && proveKey(o.what) === proveKey(pr.what)) : undefined
+      const got = pr.what.run && required(q.scope, t.n, [pr.what]).length ? proofs.find(o => o.what.run && proveKey(o.what) === proveKey(pr.what)) : undefined
       return got ? { ...got, id: pr.id, n: t.n, what: pr.what } : pr
     })
     save("task", { ...t, proofs: next })
@@ -3396,7 +3405,7 @@ function testTick(p: Project) {
   const now = Date.now()
   const ready = (all("quest") as Kept[]).filter(q =>
     q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed) && q.provedCommit !== q.commit
-    && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs).runWants.length > 0)
+    && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length > 0)
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
@@ -3554,7 +3563,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       cur = checked
     }
     if (cur.provedCommit !== cur.commit) {
-      const plan = collectQuestProofs(tasksOf(cur), cur.proofs)
+      const plan = collectQuestProofs(tasksOf(cur), cur.proofs, cur.scope)
       // The next free workshop takes it, together with other quests that are ready.
       if (plan.runWants.length) return
       const proven = move(cur, { ...(plan.entries.length && { proofs: mergeQuestProofs(plan) }), provedCommit: cur.commit, tested: undefined })
@@ -4460,7 +4469,7 @@ exit 9`, { COMMIT: j.head })
 /** The last test, on exactly the version that goes live. True when it passed. */
 async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept) => boolean): Promise<boolean> {
   const nums = group.map(q => q.n)
-  if (j.starts || group.some(q => collectQuestProofs(tasksOf(q), q.proofs).runWants.length)) {
+  if (j.starts || group.some(q => collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length)) {
     // That it starts takes seconds, so it waits for no workshop.
     const shop = j.starts ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
@@ -4887,6 +4896,14 @@ export function keepHour(p: Project, q: Kept): boolean {
   return true
 }
 
+/** A quest that was cut before scopes were kept gets its own here, before anything of it is tested or goes live. */
+export function governScope(q: Kept): Kept {
+  const now = fresh(q) ?? q
+  if (now.scope || !now.rest?.movedFindings || ["planning", "going", "delivered", "stopped"].includes(now.state)) return now
+  const tasks = tasksOf(now), scope = olderScope(now, tasks)
+  return scope ? writeQuest(now, scopeChange(now, scope, tasks)) : now
+}
+
 async function step(q: Kept) {
   const p = get("project", q.project)
   if (q.state === "push?") return p && !p.archived ? readQuestNotice(p, q) : undefined
@@ -4949,6 +4966,7 @@ export function tick() {
     : allQuests
   for (let q of ordered) {
     if (get("project", q.project)?.archived) continue
+    q = governScope(q)
     // Do this synchronously, before the independent landing and shared test queues run.
     if (q.reviewOnly !== false && !["delivered", "stopped", "stuck"].includes(q.state)) {
       const tasks = tasksOf(q)
