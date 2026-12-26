@@ -4,7 +4,7 @@ import { branchOf } from "../../src/engine/kept.ts"
 import { ready, start, titles } from "../../src/t3.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { type ScenarioContext, catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel does not resume legacy providers or adopt wrong recovery threads", async c => {
   const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
@@ -48,7 +48,7 @@ await scenario("Flash Angel does not resume legacy providers or adopt wrong reco
   need(c.turns.filter(t => t.thread === fresh.thread).length === 1, "Recovering a Flash review sent a duplicate turn.")
 })
 
-await scenario("Flash Angel recovers a bare verdict in the same review", async c => {
+async function checkCorrection(c: ScenarioContext, initial: unknown, corrected: unknown) {
   setPause(150, 40)
   const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
   c.store.save("server", beta)
@@ -68,15 +68,26 @@ await scenario("Flash Angel recovers a bare verdict in the same review", async c
     judge: t => {
       if (++turns === 1) {
         first = t.thread
-        return json({ passed: true })
+        return json(initial)
       }
       correction = t.message
-      return json({ passed: true, evidence: ["hello.txt contains Hello followed by a newline."] })
+      return json(corrected)
     },
   }))
   const q = c.post(p, { title: "Check the greeting", goal: "Write Hello in hello.txt." })
   const done = await c.waitFor(q.id, v => v.state === "delivered")
-  need(turns === 2 && done.judge?.thread === first, "A bare Flash verdict restarted the review instead of requesting evidence once.")
+  need(turns === 2 && done.judge?.thread === first, "An incomplete Flash verdict restarted the review instead of requesting evidence once.")
   need(correction.includes('"evidence"') && correction.includes('"must"'), "Missing guidance for proof and blockers.")
   need(done.evidence?.[0]?.includes("hello.txt"), "The corrected proof did not reach delivery.")
+}
+
+await scenario("Flash Angel recovers a bare verdict in the same review", async c => {
+  await checkCorrection(c, { passed: true }, { passed: true, evidence: ["hello.txt contains Hello followed by a newline."] })
+})
+
+await scenario("Flash Angel replaces copied sample proof with a single observation", async c => {
+  await checkCorrection(c,
+    { passed: true, evidence: ["one specific result"] },
+    { passed: true, evidence: "hello.txt contains Hello followed by a newline." },
+  )
 })
