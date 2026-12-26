@@ -4,7 +4,7 @@
  * and update only stamp/heard/tool fields, never overwriting with a stale Run copy.
  */
 import {
-  approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
+  allowedAnswer, approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
   formatAnswerForAgent, hasUnreadAsk, hear, markQuestionSent, normalizeRequestIds,
   openQuestionForThread, parseAsk, recordQuestion, sameRequestIds, setAnswerHandler,
   unheard, unreadParts, unsentAnswerForThread, unsentAnswers, wordsTotal, type KeptQuestion,
@@ -132,6 +132,23 @@ function setQuestionSentHeard(questId: string, questionId: string, heard: number
     return { ...q, sentHeard: heard }
   })
   if (changed) save("quest", { ...cur, questions: next })
+}
+
+/** Reopens an unsent answered question whose stored text violates allowedAnswer, without sending or restarting. */
+function reopenInvalidAnswer(questId: string, questionId: string) {
+  const cur = get("quest", questId)
+  if (!cur?.questions?.length) return
+  let reopened: EngineQuestion | undefined
+  const next = (cur.questions as EngineQuestion[]).map(item => {
+    if (item.id !== questionId || item.state !== "answered" || item.sent) return item
+    if (allowedAnswer(item, item.answer ?? "").ok) return item
+    const { answer: _a, by: _b, why: _w, ended: _e, sent: _s, sentHeard: _h, ...rest } = item
+    reopened = { ...rest, state: "open" as const }
+    return reopened
+  })
+  if (!reopened) return
+  const saved = save("quest", { ...cur, questions: next })
+  ensureQuestionMessage(saved, reopened)
 }
 
 export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTask>(d: AskEngineDeps<Q, T>) {
@@ -466,6 +483,14 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
     if (!question || question.state !== "answered" || question.sent || question.thread !== run.thread) return
 
+    const checked = allowedAnswer(question, question.answer ?? "")
+    if (!checked.ok) {
+      answerLost.delete(question.id)
+      answerRetryAt.delete(question.id)
+      reopenInvalidAnswer(q.id, question.id)
+      return
+    }
+
     if (question.kind === "unread" || question.kind === "approval") {
       answerLost.delete(question.id)
       answerRetryAt.delete(question.id)
@@ -565,6 +590,9 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const curSlot = readSlot(target)
           const curQ = curSlot?.q ?? d.fresh(q) ?? q
           const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id) ?? question
+          const curChecked = allowedAnswer(curQuestion, curQuestion.answer ?? "")
+          if (!curChecked.ok) return ""
+          const sendQuestion = curChecked.text === curQuestion.answer ? curQuestion : { ...curQuestion, answer: curChecked.text }
           const curRun = curSlot?.run ?? run
           const curTask = curSlot?.task
           const wantsWords = target.who === "leader" || target.who === "task"
@@ -586,7 +614,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               : curTask.together && !curTask.tries && curP
                 ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added: addedWords.length ? addedWords : undefined, files: media })
                 : prompts.redo(curTask.why ?? "The check did not pass.", branch, addedWords.length ? addedWords : undefined, media, !!curTask.retryProof)
-            return formatAnswerForAgent(curQuestion, redoBlock)
+            return formatAnswerForAgent(sendQuestion, redoBlock)
           }
 
           if (target.who === "leader" && curQ.retryShorter) {
@@ -600,7 +628,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               ? prompts.steer(addedWords.join("\n"), await d.bring(s, curQ.media))
               : undefined
             const extra = steerBlock ? `${shorterBlock}\n\n${steerBlock}` : shorterBlock
-            return formatAnswerForAgent(curQuestion, extra)
+            return formatAnswerForAgent(sendQuestion, extra)
           }
 
           if (addedWords.length) {
@@ -610,7 +638,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const steerBlock = addedWords.length
             ? prompts.steer(addedWords.join("\n"), await d.bring(s, curQ.media))
             : undefined
-          return formatAnswerForAgent(curQuestion, steerBlock)
+          return formatAnswerForAgent(sendQuestion, steerBlock)
         },
         stamp => {
           answerLost.delete(question.id)

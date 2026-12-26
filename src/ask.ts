@@ -319,9 +319,41 @@ export function recordQuestion(
   return { quest: saved, question, created: true }
 }
 
+const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
+
+/**
+ * Validates and canonicalizes an answer at the shared boundary for restricted question kinds
+ * (unread, approval, secret). Rejects empty text, secret-looking values, and disallowed choices.
+ */
+export function allowedAnswer(
+  question: Pick<Question, "kind" | "secret" | "about">,
+  text: string,
+): { ok: true; text: string } | { ok: false; why: string } {
+  const trimmed = text.trim().slice(0, 20_000)
+  if (!trimmed) return { ok: false, why: "Write an answer first." }
+  if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
+  if (question.kind === "unread" || question.kind === "approval") {
+    if (normChoice(trimmed) !== normChoice(TRY_AGAIN)) {
+      return {
+        ok: false,
+        why: question.kind === "approval"
+          ? "This permission cannot be given from here; only Try again is possible."
+          : "This question could not be read; only Try again is possible.",
+      }
+    }
+    return { ok: true, text: TRY_AGAIN }
+  }
+  if (question.secret || question.about === "keys") {
+    const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
+    if (!choice) return { ok: false, why: SECRET_NOTICE }
+    return { ok: true, text: choice }
+  }
+  return { ok: true, text: trimmed }
+}
+
 /**
  * Stores an answer to an open question and triggers delivery when the quest is not paused.
- * Refuses late/double answers, secrets, and risky answers from the God.
+ * Refuses late/double answers, secrets, disallowed choices, and risky answers from the God.
  */
 export function answerQuestion(
   questId: string,
@@ -353,12 +385,14 @@ export function answerQuestion(
   if (!trimmed) return { ok: false, why: "Write an answer first." }
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
   if (by === "god" && isRisky(question)) return { ok: false, why: "Only the owner can answer this question." }
+  const allowed = allowedAnswer(question, trimmed)
+  if (!allowed.ok) return { ok: false, why: allowed.why }
 
   const now = Date.now()
   const updated: KeptQuestion = {
     ...question,
     state: "answered",
-    answer: trimmed,
+    answer: allowed.text,
     by,
     ...(why ? { why: cleanText(why, 300) } : {}),
     hold: undefined,
@@ -369,7 +403,7 @@ export function answerQuestion(
     what: "answered",
     who: question.who,
     ...(question.task !== undefined && { n: question.task }),
-    why: trimmed,
+    why: allowed.text,
   }, now)
   save("quest", { ...q, questions: nextQuestions, events })
 
