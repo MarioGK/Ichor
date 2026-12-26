@@ -165,7 +165,7 @@ export function spokenTime(cur: number, total?: number): string {
 }
 
 function foldCompare(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim()
+  return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim()
 }
 
 const isLateVoiceDoc = (v: Media["voice"]): v is Exclude<Media["voice"], boolean | undefined> =>
@@ -177,42 +177,31 @@ export type WordsViewState =
   | { kind: "words"; text: string; fold: boolean }
   | { kind: "empty"; text: string }
 
-/**
- * Decides what words/status line appears below a sound player:
- * - Voice message: message text already displays the words, so never repeat them.
- * - While Media.hearing (or pending LateVoice) is running: "Writing down the words…".
- * - Attached sound file with Media.words: show words, folded after ~4 lines.
- * - Ended without words: one plain line.
- */
+/** A caption can surround the transcript. A fragment inside a longer word doesn't count. */
+function containsWords(message: string, words: string): boolean {
+  const text = foldCompare(message)
+  const full = foldCompare(words)
+  const letter = /[\p{L}\p{M}\p{N}]/u
+  for (let at = text.indexOf(full); at >= 0; at = text.indexOf(full, at + 1)) {
+    if (!letter.test(text[at - 1] ?? "") && !letter.test(text[at + full.length] ?? "")) return true
+  }
+  return false
+}
+
 export function wordsState(media: Pick<Media, "voice" | "words" | "hearing"> | undefined, messageText?: string): WordsViewState {
   if (!media) return { kind: "none" }
 
-  const pending = typeof media.hearing === "number" || (isLateVoiceDoc(media.voice) && !media.voice.text?.trim())
-  if (pending) {
-    return { kind: "hearing", text: "Writing down the words…" }
-  }
-
-  const words = media.words?.trim() || (isLateVoiceDoc(media.voice) ? media.voice.text?.trim() : "") || ""
-  const msg = messageText?.trim() ?? ""
-
+  const late = isLateVoiceDoc(media.voice) ? media.voice : undefined
+  const words = media.words?.trim() || late?.text?.trim()
   if (words) {
-    if (msg) {
-      if (media.voice === true) return { kind: "none" }
-      const fMsg = foldCompare(msg)
-      const fWords = foldCompare(words)
-      if (fMsg === fWords || (fWords.length >= 12 && fMsg.includes(fWords))) {
-        return { kind: "none" }
-      }
-    }
-    const lineCount = words.split("\n").length
-    const fold = lineCount > 4 || words.length > 260
+    if (messageText && containsWords(messageText, words)) return { kind: "none" }
+    const fold = words.length > 260 || words.split("\n").length > 4
     return { kind: "words", text: words, fold }
   }
 
-  if (media.voice === true && msg) {
-    return { kind: "none" }
+  if (typeof media.hearing === "number" || late) {
+    return { kind: "hearing", text: "Writing down the words…" }
   }
-
   return { kind: "empty", text: "No words are available for this recording." }
 }
 
@@ -267,6 +256,7 @@ function formatOneWent(w: Went, models: readonly Pickable[] = []): string {
   }
   if (w.way === "words") {
     const base = name ? `${name} got the words` : "Got the words"
+    if (w.why === "Transcribed by the speech proxy") return `${base} via the speech proxy`
     return reason ? `${base}: ${reason}` : base
   }
   const base = name ? `${name} got no sound or words` : "Got no sound or words"

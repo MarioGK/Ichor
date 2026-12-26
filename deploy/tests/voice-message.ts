@@ -206,6 +206,11 @@ function makeTone(seconds: number, amp = 0.5, freq = 220): Float32Array {
   const s4 = formatWent([{ media: "m1", way: "words", model: "antigravity/gemini-4-neon:high", why: "Previous sound attempt failed; sending words" }], catalogModels)
   need(s4 === "Gemini Neon got the words: sending the sound failed", `unexpected model failed line: ${s4}`)
 
+  const proxy: Went = { media: "m1", way: "words", model: "", why: "Transcribed by the speech proxy" }
+  need(formatWent([proxy]) === "Got the words via the speech proxy", "proxy delivery missing")
+  need(formatWent([{ ...proxy, model: "antigravity/gemini-4-neon" }], catalogModels) === "Gemini Neon got the words via the speech proxy", "named proxy delivery missing")
+  need(formatWent([{ ...proxy, why: proxy.why + " (internal)" }]) === "Got the words", "only label the exact proxy reason")
+
   // Raw error strings must NEVER leak through
   const sRaw = formatWent([{ media: "m1", way: "words", model: "claudeAgent/claude-opus-5-6", why: "ECONNREFUSED 127.0.0.1:9999 stack trace" }], catalogModels)
   need(!sRaw.includes("ECONNREFUSED") && !sRaw.includes("127.0.0.1"), `raw error leaked: ${sRaw}`)
@@ -270,7 +275,26 @@ function makeTone(seconds: number, amp = 0.5, freq = 220): Float32Array {
 // 6. Words below player (wordsState)
 // =========================================================================
 {
-  // Voice message with message text -> never duplicate
+  const words = "Olá, vamos entregar amanhã."
+  const clip = { voice: true, words }
+  for (const caption of ["Meeting notes", "Olá, vamos entregar", "Olá, vamos entregar hoje."]) {
+    const view = wordsState(clip, caption)
+    need(view.kind === "words" && view.text === words, `Caption hid the recording: ${caption}`)
+  }
+  need(wordsState(clip, "Notes: OLÁ,  vamos\n entregar amanhã.").kind === "none", "complete normalized transcript repeated")
+  need(wordsState({ voice: true, words: "go" }, "ongoing").kind === "words", "part of another word hid speech")
+  need(wordsState({ voice: true }, "Caption").kind === "empty", "caption masked missing speech")
+  const late = { by: "u1", since: 42 }
+  need(wordsState({ voice: late }, "Caption").kind === "hearing", "caption masked pending speech")
+  const recovered = wordsState({ voice: { ...late, text: words } }, "Caption")
+  need(recovered.kind === "words" && recovered.text === words, "late speech missing")
+  need(wordsState({ voice: late, words, hearing: 42 }, words).kind === "none", "stale pending state hid recovery")
+  const prefix = "Meeting notes. ".repeat(1500)
+  const complete = prefix + "Final decision was Friday."
+  const long = wordsState({ voice: true, words: complete }, prefix.slice(0, 20_000))
+  need(long.kind === "words" && long.fold && long.text === complete, "long transcript lost its tail")
+  need(wordsState({ voice: true, words: complete }, complete).kind === "none", "complete long transcript repeated")
+
   need(wordsState({ voice: true, words: "Hello world" }, "Hello world").kind === "none", "voice message must not duplicate words")
   need(wordsState({ voice: true, words: "Hello world" }, "Edited hello world").kind === "none", "edited voice message must not duplicate words")
 
