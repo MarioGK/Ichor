@@ -33,7 +33,7 @@ export const Speaking = memo(function Speaking({
   meId?: string
   MessageComponent: ComponentType<MessageComponentProps>
 }) {
-  const said = useSaying().filter(s => s.project === project)
+  const said = useSaying().filter(s => s.project === project && !s.questChat)
   return said.map(s => (
     <div key={s.key} className="gchat-item gchat-item-msg gchat-speaking" aria-live="off" aria-busy="true">
       <MessageComponent
