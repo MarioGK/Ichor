@@ -9,7 +9,7 @@ import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, get, listen, save } from "./store.ts"
+import { all, automationPaused, get, listen, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -55,7 +55,7 @@ export { wish } from "./god.ts"
 export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
 
-listen(change => {
+if (!automationPaused) listen(change => {
   if (change.kind === "quest" && "doc" in change) reportQuest(change.doc)
 })
 

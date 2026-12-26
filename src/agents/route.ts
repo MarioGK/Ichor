@@ -1,6 +1,6 @@
 /** Live 2.5s coalesced transcript cache and HTTP route GET /agents/quest/<id>[/<thread>] and /agents/god/<id>[/<started>]. */
 import type { Me } from "../auth.ts"
-import { automationPaused, get, home, newId, terrascale } from "../store.ts"
+import { automationPaused, get, newId } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { AgentRun, GodTurn, Project, Quest } from "../types.ts"
 import {
@@ -20,7 +20,6 @@ import {
   PAGE_BYTES,
   PAGE_MESSAGES,
   PART_CHARS,
-  TRANSCRIPT_ID_RE,
   utf8Len,
   type KeptAgent,
   type KeptTurn,
@@ -190,27 +189,12 @@ function buildPage(
   return jsonRes({ ...payload, mark })
 }
 
-async function readCachedTranscript(id: string | undefined): Promise<StoredTranscript | undefined> {
-  if (!terrascale) return readTranscriptFile(id)
-  // Never call readTranscriptFile() while paused when TerraScale is configured: it calls createBucket/get remotely.
-  if (!id || !TRANSCRIPT_ID_RE.test(id)) return
-  const file = Bun.file(`${home}/transcripts/${id}`)
-  if (!(await file.exists())) return
-  try {
-    const json = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await file.arrayBuffer())))
-    const parsed = JSON.parse(json) as StoredTranscript
-    if (parsed && Array.isArray(parsed.messages)) return parsed
-  } catch (e) {
-    console.warn(`Transcript ${id} could not be read:`, e instanceof Error ? e.message : e)
-  }
-}
-
 async function loadPausedTranscript(
   cacheKey: string,
   transcriptId: string | undefined,
   opts: { isLive: boolean; hasServer: boolean; missing?: boolean; serverGone: string },
 ): Promise<LiveResult> {
-  const transcript = liveCache.get(cacheKey)?.data?.transcript ?? await readCachedTranscript(transcriptId)
+  const transcript = liveCache.get(cacheKey)?.data?.transcript ?? await readTranscriptFile(transcriptId)
   if (opts.isLive) {
     return {
       transcript,

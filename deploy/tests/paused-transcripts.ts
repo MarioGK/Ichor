@@ -1,5 +1,6 @@
-/** Offline proof that /agents/* serves only local cached transcripts while automationPaused, with zero remote fetches or writes, and preserves normal live behavior when unpaused. */
+/** Offline proof that /agents/* serves saved transcripts while paused, with no worker calls or writes, and preserves normal live behavior when unpaused. */
 import assert from "node:assert/strict"
+import type { KeptAgent } from "../../src/agents/types.ts"
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -48,7 +49,10 @@ printf '{"thread":{"status":"running","link":"t3://x","updatedAt":"2026-01-01T00
     port: 0,
     fetch(req) {
       tsHits.push(`${req.method} ${new URL(req.url).pathname}`)
-      return Response.json({ error: { code: "PAUSED_TEST_BLOCKED", message: "Remote TerraScale call must not happen while paused." } }, { status: 500 })
+      if (req.method === "GET" && new URL(req.url).pathname.endsWith("/tx-only-remote")) {
+        return new Response(Bun.gzipSync(Buffer.from(JSON.stringify(makeTranscript("Saved in TerraScale")))))
+      }
+      return Response.json({ error: { code: "NOT_FOUND", message: "No saved copy." } }, { status: 404 })
     },
   })
 
@@ -90,13 +94,14 @@ printf '{"thread":{"status":"running","link":"t3://x","updatedAt":"2026-01-01T00
 
     const pausedTs = await runCase("paused-ts", { paused: true, ts: true })
     assert.equal(pausedTs.t3Delta, 0, `paused-ts made ${pausedTs.t3Delta} t3 call(s)`)
-    assert.equal(pausedTs.tsDelta, 0, `paused-ts made ${pausedTs.tsDelta} TerraScale call(s)`)
+    assert.ok(pausedTs.tsDelta > 0)
+    assert.ok(tsHits.every(hit => hit.startsWith("GET ") && hit.includes("/ichor_transcripts/") && !hit.includes("secret")), tsHits.join(", "))
 
     const liveLocal = await runCase("live-local", { paused: false, ts: false })
     assert.equal(liveLocal.t3Delta, 4, `live-local expected 4 t3 calls (2 live + 2 ended uncached), got ${liveLocal.t3Delta}`)
     assert.equal(liveLocal.tsDelta, 0, `live-local made ${liveLocal.tsDelta} TerraScale call(s)`)
 
-    console.log("Paused transcripts: local & TS paused made 0 t3/TS calls and 0 writes; auth, pagination, and unpaused live paths preserved.")
+    console.log("Paused transcripts: local and TerraScale reads made 0 worker calls and 0 writes; auth, pagination, and unpaused live paths preserved.")
   } finally {
     fakeTs.stop(true)
     rmSync(tmp, { recursive: true, force: true })
@@ -161,7 +166,7 @@ printf '{"thread":{"status":"running","link":"t3://x","updatedAt":"2026-01-01T00
       { thread: "q-run-empty", role: "builder", n: 1, server: "local", model: "p/m", started: 2002, state: "running" },
       { thread: "q-done-saved", role: "builder", n: 2, server: "local", model: "p/m", started: 2003, ended: 2004, state: "done", transcript: "tx-q-done", size: 20 },
       { thread: "q-done-empty", role: "check", n: 2, server: "local", model: "p/m", started: 2005, ended: 2006, state: "done" },
-      { thread: "q-done-miss", role: "judge", round: 1, server: "local", model: "p/m", started: 2007, ended: 2008, state: "done", transcript: "tx-q-miss", missing: true, size: 20 },
+      { thread: "q-done-miss", role: "judge", round: 1, server: "local", model: "p/m", started: 2007, ended: 2008, state: "done", transcript: "tx-q-miss", missing: true, size: 20 } as KeptAgent,
       { thread: "q-done-nosrv", role: "scout", n: 3, server: "gone-srv", model: "p/m", started: 2009, ended: 2010, state: "done", transcript: "tx-q-nosrv", size: 20 },
       { thread: "q-done-remote-id", role: "tester", n: 4, server: "local", model: "p/m", started: 2011, ended: 2012, state: "done", transcript: "tx-only-remote", size: 20 },
       { thread: "q-done-traversal", role: "repair", n: 5, server: "local", model: "p/m", started: 2013, ended: 2014, state: "done", transcript: "../secret", size: 20 },
@@ -240,12 +245,16 @@ printf '{"thread":{"status":"running","link":"t3://x","updatedAt":"2026-01-01T00
     assert.equal(qRec?.transcript, undefined)
     assert.equal(qRec?.capturedAt, undefined)
 
-    // Ended quest agent pointing to remote-only transcript id: no TerraScale call, returns paused notice.
+    // Ended quest agent pointing to remote-only transcript id: available directly from storage when configured.
     const qDoneRemote = await getPage(`/agents/quest/${quest.id}/q-done-remote-id`)
     assert.equal(qDoneRemote.status, 200)
     assert.equal(qDoneRemote.body.live, false)
-    assert.deepEqual(qDoneRemote.body.messages, [])
-    assert.match(String(qDoneRemote.body.gone), /paused/)
+    if (mode === "paused-ts") {
+      assert.equal((qDoneRemote.body.messages as Array<{ text: string }>)[1]?.text, "Saved in TerraScale")
+    } else {
+      assert.deepEqual(qDoneRemote.body.messages, [])
+      assert.match(String(qDoneRemote.body.gone), /paused/)
+    }
 
     // Path traversal id is refused.
     const qTraversal = await getPage(`/agents/quest/${quest.id}/q-done-traversal`)
@@ -284,8 +293,12 @@ printf '{"thread":{"status":"running","link":"t3://x","updatedAt":"2026-01-01T00
     const gDoneRemote = await getPage(`/agents/god/${project.id}/1007`)
     assert.equal(gDoneRemote.status, 200)
     assert.equal(gDoneRemote.body.live, false)
-    assert.deepEqual(gDoneRemote.body.messages, [])
-    assert.match(String(gDoneRemote.body.gone), /paused/)
+    if (mode === "paused-ts") {
+      assert.equal((gDoneRemote.body.messages as Array<{ text: string }>)[1]?.text, "Saved in TerraScale")
+    } else {
+      assert.deepEqual(gDoneRemote.body.messages, [])
+      assert.match(String(gDoneRemote.body.gone), /paused/)
+    }
 
     assert.deepEqual(readdirSync(txDir).sort(), txFilesBefore)
   } else {

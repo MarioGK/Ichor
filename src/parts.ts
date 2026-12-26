@@ -9,7 +9,7 @@ import { MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
 import { TooBig, upload } from "./media.ts"
 import { recorded } from "./voice.ts"
 import { speech } from "./speech.ts"
-import { home } from "./store.ts"
+import { automationPaused, home } from "./store.ts"
 import type { Media } from "./types.ts"
 
 export type Uploaded = Media & { text?: string }
@@ -171,8 +171,10 @@ function maybeSweep(dir: string, now: number) {
   if (now - prev >= SWEEP_INTERVAL_MS) void sweep(dir, now).catch(() => {})
 }
 
-const hourly = setInterval(() => void sweep(DEFAULT_DIR).catch(() => {}), 60 * 60 * 1000)
-hourly.unref?.()
+if (!automationPaused) {
+  const hourly = setInterval(() => void sweep(DEFAULT_DIR).catch(() => {}), 60 * 60 * 1000)
+  hourly.unref?.()
+}
 
 /** Checks the same workspace rights as POST /media in src/main.ts. */
 function checkTarget(me: Me, project: string | undefined): Response | undefined {
