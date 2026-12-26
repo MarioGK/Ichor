@@ -37,6 +37,9 @@ try {
   check("When should I schedule the meeting?", ["Today", "Tomorrow"], ["Today", "Tomorrow"])
   check("Should I use tabs or spaces?", ["Tabs", "Spaces"], ["Tabs", "Spaces"])
   check("Which color should the header be?", ["Blue", "Green"], ["Blue", "Green"])
+  for (const field of ["token", "api_key"]) {
+    check("Which settings?", [`Use ${field}=dummy123`, "Use defaults"], ["Use defaults"])
+  }
   check("Which?", ["京都", "大阪"], ["京都", "大阪"])
   check("Open?", ["Y\u200bes", "Details"], [])
   check("Open it?", [" Yes! ", "No"], [])
