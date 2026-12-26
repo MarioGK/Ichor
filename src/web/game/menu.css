@@ -358,7 +358,6 @@
   font-size: var(--size-1);
   line-height: 1.2;
   color: var(--dim);
-  opacity: 0.65;
   letter-spacing: 0.04em;
   user-select: all;
 }

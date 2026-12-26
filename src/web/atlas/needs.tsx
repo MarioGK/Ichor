@@ -5,7 +5,7 @@ import { say, type Status, type StatusAction } from "../../status.ts"
 import type { Message, Project, Quest, Settings, Task, User } from "../../types.ts"
 import { counts, type ScopeCounts } from "../counts.ts"
 import { Button, Glyph } from "../game/kit.tsx"
-import { order, useAllTasks, useLiveSlice } from "../live.ts"
+import { order, useAllTasks, useConnectionState, useLiveSlice } from "../live.ts"
 import { go } from "../ui.tsx"
 import { angelCopy } from "./model.ts"
 
@@ -123,6 +123,8 @@ function NeedRow({
   onAct: (questId: string, act: StatusAction) => void
   onOpenHref?: (href: string) => void
 }) {
+  const state = useConnectionState()
+  const offline = state !== "open" && state !== "opening"
   const openHref = onOpenHref ?? go
   return <article className="atlas-need" data-place={entry.id} data-needs="">
     <button
@@ -131,9 +133,9 @@ function NeedRow({
       onClick={() => (entry.href ? openHref(entry.href) : onOpen(entry.id))}
     >
       <span className="atlas-need-title">{entry.title}</span>
-      <span className="atlas-need-you">{entry.you}</span>
+      <span className="atlas-need-you">{offline && entry.act?.what === "push" ? "Awaiting approval" : entry.you}</span>
     </button>
-    {entry.act ? (
+    {entry.act && !offline ? (
       <Button
         kind="you"
         size="sm"
