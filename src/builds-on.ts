@@ -31,7 +31,7 @@ const clause = [
   "quests?|if|whether|when|while|why|how|where|what|that|which|i|we|you|they|and|or|nor|but|then|now|see|mention|show",
   "se|quando|enquanto|porque|como|onde|que|eu|nós|vi|vimos|e|nem|ou|mas|agora|então|veja|mostre|cite",
 ].join("|")
-const word = String.raw`(?!(?:${clause}|${cues}) |${negative})\p{L}[\p{L}\p{N}_-]* `
+const word = String.raw`(?!(?:${clause}|${cues}) |${negative})[\p{L}\p{N}][\p{L}\p{N}_'’-]* `
 const quest = String.raw`(?:${word}){0,4}${article}(?=quests?\b)`
 // A bare # can also name an issue, PR or task. Keep its source link explicit.
 const hashAction = "(?:(?:completing|finishing|terminar|concluir|finalizar) )?"
