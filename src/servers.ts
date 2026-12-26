@@ -274,9 +274,9 @@ function crowds(quest?: string, only?: string) {
   return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
-export function reserve(server: string, title: string) {
+export function reserve(server: string, title: string, quest?: string) {
   const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
-  const r = { server, quest: all("quest").find(q => q.n === n)?.id }
+  const r = { server, quest: quest ?? all("quest").find(q => q.n === n)?.id }
   reserved.add(r)
   return () => void reserved.delete(r)
 }
@@ -384,12 +384,25 @@ export function firstClaimActive(now = Date.now()): FirstClaim | undefined {
   return firstClaim
 }
 
+type PlacementWait = { full: string; cause?: WaitCause; none?: boolean }
+
+/** Select and hold the slot in one turn, before the caller starts any asynchronous work. */
+export function claimWorker(p: Project, quest: string | undefined, model: string, can: (s: Server) => boolean,
+  title: string, exclude: ReadonlySet<string>): { server: Server; release: () => void } | PlacementWait {
+  const server = place(p, quest, model, can, false, exclude)
+  if ("full" in server) return server
+  return { server, release: reserve(server.id, title, quest) }
+}
+
 const STILL_ASKS = { full: "The rented machine still checks whether the model answers there.", cause: "room" as const }
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
-export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
+export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false, exclude?: ReadonlySet<string>): Server | PlacementWait {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
-  const able = can ? may.filter(can) : may, well = able.filter(s => !isIll(s, p.id))
-  const modelWait = () => {
+  const able = can ? may.filter(can) : may
+  const well = able.filter(s => !exclude?.has(s.id) && !isIll(s, p.id))
+  const unavailableWait = () => {
+    // A retry ran out of alternatives. Only a fresh dispatch may request capacity or a model change.
+    if (exclude?.size) return { full: "No other worker can start this work right now.", cause: "room" } as const
     if (!can || !may.length || able.length) return
     if (model && may.some(s => s.rented && answers(s, model) === undefined)) return STILL_ASKS
     // An own server without this model used to prevent even a compatible rental from being considered.
@@ -402,7 +415,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     }
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true } as const
   }
-  if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
+  if (able.length && !well.length && !exclude?.size) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
   // Where this quest was refused twice it goes last.
   const others = well.filter(s => !shuns(s.id, p.id, quest)), fit = others.length ? others : well
   // A preference probe (e.g. the busiest rented Angel server) can see just one candidate.
@@ -411,7 +424,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   let snapshot: Map<string, Crowd> | undefined
   const candidate = (s: Server) => {
     const occupancy = (snapshot ??= crowds(quest)).get(s.id) ?? emptyCrowd
-    return { s, r: room(s, quest, occupancy), occupancy }
+    return { s, r: room(s, quest, occupancy), occupancy, waveFull: (starts.get(s.id)?.now ?? 0) >= WAVE }
   }
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
@@ -420,7 +433,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
       if (!ask) waiting.delete(p.id)
       return best.s
     }
-    const unavailable = modelWait()
+    const unavailable = unavailableWait()
     if (unavailable) return unavailable
     if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
     if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
@@ -459,7 +472,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!ask) waiting.delete(p.id)
     return best.s
   }
-  const unavailable = modelWait()
+  const unavailable = unavailableWait()
   if (unavailable) return unavailable
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }

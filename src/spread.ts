@@ -33,13 +33,14 @@ export function pressure(s: Server, quest?: string, c = crowd(s.id, quest)): Pre
 }
 
 /** Keep a paid worker busy while it has headroom. The normal score spreads work across owned servers. */
-export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd> }>(list: T[], quest?: string): T | undefined {
+export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd>; waveFull?: boolean }>(list: T[], quest?: string): T | undefined {
   const free = list.filter(x => x.r > 0 && x.s.load && (!x.s.rented || (x.s.rented.state === "awake" && !x.s.rented.drain))).map(x => {
     const p = pressure(x.s, quest, x.occupancy)
     const load = Math.max(p.cpu, p.memory)
     return { x, load, agents: p.agents, score: 1 - load - p.siblings * 0.15 }
   }).sort((a, b) => b.score - a.score)
-  const own = free.find(f => !f.x.s.rented)
+  // Keep pressure order within each group, including when every wave is full.
+  const own = free.find(f => !f.x.s.rented && !f.x.waveFull) ?? free.find(f => !f.x.s.rented)
   if (quest) {
     // Fill a running sandbox before spreading onto another so idle rentals can sleep.
     const paid = free.filter(f => f.x.s.rented && f.load <= CALM)
