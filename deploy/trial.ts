@@ -12101,7 +12101,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(new Set(all_).size === all_.length && all_.every(h => h !== root && !existsSync(h)), `Each run has a home of its own, which is gone afterwards:\n${homes}`)
   })
 
-  await scenario("a finished quest that clashes gets the turn: nothing overtakes it, others land, and each is joined once", async c => {
+  await scenario("a finished quest that clashes is joined at once, or tried first while it waits, and each is joined once", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n", "free.txt": "0\n" })
     const joins: Turn[] = [], models: string[] = []
     const who = (t: Turn) => /Turn quest (\w+)/.exec(t.title)?.[1] ?? /Turn quest (\w+)/.exec(t.message)![1]!
@@ -12132,16 +12132,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     await c.waitFor(one.id, x => x.state === "delivered")
     finishFakeThread(waiting.get("two")!.thread, write(waiting.get("two")!, "two"))
     await c.waitUntil("two has the turn and is being joined", () => (c.store.get("quest", two.id) as Kept).turn && joins.length === 1)
-    // Three is finished too. It waits, says for whom, and nobody joins it meanwhile. A quest elsewhere lands.
+    // Three is finished too. It is tried on its own version, and then joined without waiting for two, which still has to be tried.
     finishFakeThread(waiting.get("three")!.thread, write(waiting.get("three")!, "three"))
-    const held = await c.waitFor(three.id, x => /waits for its turn/.test(x.why ?? ""))
-    need(held.why!.includes(`quest ${two.n}`), `It must say for whom it waits: ${held.why}`)
     const free = c.post(p, { title: "Turn quest free", goal: "Turn quest free" })
     await c.waitFor(free.id, x => x.state === "delivered")
-    need(joins.length === 1 && c.store.get("quest", three.id)!.state === "judging", `Nobody joins the one that waits, saw ${joins.length} joins.`)
+    await c.waitUntil("three is being joined too", () => joins.length === 2)
     join_(joins[0]!, "one\ntwo\n")
     await c.waitFor(two.id, x => x.state === "delivered")
-    await c.waitUntil("then three has the turn", () => joins.length === 2)
     join_(joins[1]!, "one\ntwo\nthree\n")
     await c.waitFor(three.id, x => x.state === "delivered" && !!x.cleaned)
     need(Number(joins.length) === 2 && models.every(m => m === defaultModels.judge), `Each is joined once, by the strongest model: ${joins.length}, ${models.join()}`)
@@ -12188,8 +12185,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       judge: t => { looks.push(`${who(t)}${/This version also carries/.test(t.message) ? " train" : /joined afterwards/.test(t.message) ? " early" : /You passed this quest already/.test(t.message) ? " short" : ""}`); return json({ passed: true, evidence: ["ok"], problems: [] }) },
     }))
     const quests_: Record<string, Quest> = {}
-    for (const w of ["one", "two", "three", "four", "five"]) quests_[w] = c.post(p, { title: `Train quest ${w}`, goal: `Train quest ${w}` })
-    await c.waitUntil("all are being written", () => writing.size === 5 && Object.values(quests_).every(q => c.tasks(q.id)[0]?.run))
+    for (const w of ["one", "two", "three", "four", "five", "six"]) quests_[w] = c.post(p, { title: `Train quest ${w}`, goal: `Train quest ${w}` })
+    await c.waitUntil("all are being written", () => writing.size === 6 && Object.values(quests_).every(q => c.tasks(q.id)[0]?.run))
     const end = (w: string) => { const t = writing.get(w)!; t.write("shared.txt", `${w}\n`); t.ship(`Write ${w}`); finishFakeThread(t.thread, json({ done: true, summary: `Wrote ${w}` })) }
     /** Does what the one who joins is told: main and every quest that it names, and then the whole text. */
     const join_ = (t: Turn, text: string) => {
@@ -12207,20 +12204,25 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     await c.waitFor(quests_.one!.id, x => x.state === "delivered")
     end("two")
     await c.waitUntil("two is being joined", () => joins.length === 1)
-    // The others are finished meanwhile, are tried on their own, and wait.
-    for (const w of ["three", "four", "five"]) end(w)
-    await c.waitUntil("three wait, each passed", () => ["three", "four", "five"].every(w => { const q = c.store.get("quest", quests_[w]!.id) as Kept; return q.clash && q.passed }))
-    join_(joins[0]!, "one\ntwo\n")
-    await c.waitUntil("the train is being joined", () => joins.length === 2)
-    const lead = c.store.get("quest", quests_.three!.id) as Kept
-    need(lead.turn?.with?.join() === `${quests_.four!.n},${quests_.five!.n}`, `The oldest leads, the others ride: ${JSON.stringify(lead.turn)}`)
-    need(/goes live together with quest/.test(c.store.get("quest", quests_.five!.id)!.why ?? ""), "Who rides says with whom.")
-    join_(joins[1]!, "one\ntwo\nthree\nfour\nfive\n")
-    const done = await Promise.all(["three", "four", "five"].map(w => c.waitFor(quests_[w]!.id, x => x.state === "delivered" && !!x.cleaned)))
+    // Two still has to be tried, so three does not wait for it: the Angel passes it on its own version, and then it is joined.
+    end("three")
+    await c.waitUntil("three is being joined", () => joins.length === 2)
+    // The others are finished meanwhile, are tried on their own, and wait for three.
+    for (const w of ["four", "five", "six"]) end(w)
+    await c.waitUntil("three wait, each passed", () => ["four", "five", "six"].every(w => { const q = c.store.get("quest", quests_[w]!.id) as Kept; return q.clash && q.passed }))
+    join_(joins[1]!, "one\nthree\n")
+    await c.waitUntil("the train is being joined", () => joins.length === 3)
+    const lead = c.store.get("quest", quests_.four!.id) as Kept
+    need(lead.turn?.with?.join() === `${quests_.five!.n},${quests_.six!.n}`, `The oldest leads, the others ride: ${JSON.stringify(lead.turn)}`)
+    need(/goes live together with quest/.test(c.store.get("quest", quests_.six!.id)!.why ?? ""), "Who rides says with whom.")
+    join_(joins[2]!, "one\nthree\nfour\nfive\nsix\n")
+    const done = await Promise.all(["four", "five", "six"].map(w => c.waitFor(quests_[w]!.id, x => x.state === "delivered" && !!x.cleaned)))
     need(new Set(done.map(q => q.commit)).size === 1 && done[0]!.commit === c.mainCommit(p), `They go live in the same moment, as one version: ${done.map(q => q.commit).join()}`)
-    need(joins.length === 2 && looks.filter(l => /three|four|five/.test(l)).sort().join() === "five early,four early,three early,three train", `One join and one look for all: ${joins.length} joins, ${looks.join(", ")}`)
-    need(c.mainFile(p, "shared.txt") === "one\ntwo\nthree\nfour\nfive\n", "Nothing of anybody is lost.")
-    need(done.every(q => q.proofs?.filter(x => x.what.run).every(x => x.state === "ok") && !(q as Kept).ride && !(q as Kept).turn), `Each has its own proof: ${JSON.stringify(done.map(q => [q.n, q.proofs?.map(x => [x.id, x.state, x.why]), (q as Kept).ride, (q as Kept).turn]))}`)
+    need(joins.length === 3 && looks.filter(l => /four|five|six/.test(l)).sort().join() === "five early,four early,four train,six early", `One join and one look for all: ${joins.length} joins, ${looks.join(", ")}`)
+    need(c.mainFile(p, "shared.txt") === "one\nthree\nfour\nfive\nsix\n", "Nothing of anybody is lost.")
+    need(done.every(q => q.proofs?.filter(x => x.what.run).every(x => x.state === "ok") && !(q as Kept).ride && !(q as Kept).turn), "Each has its own proof.")
+    join_(joins[0]!, "one\nthree\nfour\nfive\nsix\ntwo\n")
+    await c.waitFor(quests_.two!.id, x => x.state === "delivered")
   })
 
   await scenario("the train: the guilty one leaves, the others go without it, and it goes alone afterwards", async c => {
@@ -12234,8 +12236,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       judge: t => { looks.push(`${who(t)}${/This version also carries/.test(t.message) ? " train" : /joined afterwards/.test(t.message) ? " early" : /You passed this quest already/.test(t.message) ? " short" : ""}`); return json({ passed: true, evidence: ["ok"], problems: [] }) },
     }))
     const quests_: Record<string, Quest> = {}
-    for (const w of ["one", "two", "three", "four", "five"]) quests_[w] = c.post(p, { title: `Train quest ${w}`, goal: `Train quest ${w}` })
-    await c.waitUntil("all are being written", () => writing.size === 5 && Object.values(quests_).every(q => c.tasks(q.id)[0]?.run))
+    for (const w of ["one", "two", "three", "four", "five", "six"]) quests_[w] = c.post(p, { title: `Train quest ${w}`, goal: `Train quest ${w}` })
+    await c.waitUntil("all are being written", () => writing.size === 6 && Object.values(quests_).every(q => c.tasks(q.id)[0]?.run))
     const end = (w: string) => { const t = writing.get(w)!; t.write("shared.txt", `${w}\n`); t.ship(`Write ${w}`); finishFakeThread(t.thread, json({ done: true, summary: `Wrote ${w}` })) }
     /** Does what the one who joins is told: main and every quest that it names, and then the whole text. */
     const join_ = (t: Turn, text: string) => {
@@ -12253,25 +12255,28 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     await c.waitFor(quests_.one!.id, x => x.state === "delivered")
     end("two")
     await c.waitUntil("two is being joined", () => joins.length === 1)
-    // The others are finished meanwhile, are tried on their own, and wait.
-    for (const w of ["three", "four", "five"]) end(w)
-    await c.waitUntil("three wait, each passed", () => ["three", "four", "five"].every(w => { const q = c.store.get("quest", quests_[w]!.id) as Kept; return q.clash && q.passed }))
-    join_(joins[0]!, "one\ntwo\n")
-    await c.waitUntil("the train is being joined", () => joins.length === 2)
-    const before = gitCmd(["--git-dir", p.url, "rev-parse", `ichor/q${quests_.three!.n}`]).trim()
-    // The join loses what quest four did. Its own test says so.
-    join_(joins[1]!, "one\ntwo\nthree\nfive\n")
-    await c.waitUntil("the train leaves again without four", () => joins.length === 3)
-    const lead = c.store.get("quest", quests_.three!.id) as Kept, four = c.store.get("quest", quests_.four!.id) as Kept
-    need(lead.turn?.with?.join() === String(quests_.five!.n) && four.noRide && four.ride === undefined, `Four must be out: ${JSON.stringify(lead.turn)} ${four.ride} ${four.noRide}`)
-    need(gitCmd(["--git-dir", p.url, "rev-parse", `ichor/q${quests_.three!.n}`]).trim() === before, "Nothing of the one that left may stay on the branch of the lead.")
-    join_(joins[2]!, "one\ntwo\nthree\nfive\n")
-    await Promise.all(["three", "five"].map(w => c.waitFor(quests_[w]!.id, x => x.state === "delivered")))
-    need(!c.mainFile(p, "shared.txt").includes("four"), "Four is not live yet.")
-    await c.waitUntil("then four is joined alone", () => joins.length === 4)
-    join_(joins[3]!, "one\ntwo\nthree\nfive\nfour\n")
-    await c.waitFor(quests_.four!.id, x => x.state === "delivered" && !!x.cleaned)
-    need(c.mainFile(p, "shared.txt") === "one\ntwo\nthree\nfive\nfour\n", "In the end all are live.")
+    // Two still has to be tried, so three does not wait for it: the Angel passes it on its own version, and then it is joined.
+    end("three")
+    await c.waitUntil("three is being joined", () => joins.length === 2)
+    // The others are finished meanwhile, are tried on their own, and wait for three.
+    for (const w of ["four", "five", "six"]) end(w)
+    await c.waitUntil("three wait, each passed", () => ["four", "five", "six"].every(w => { const q = c.store.get("quest", quests_[w]!.id) as Kept; return q.clash && q.passed }))
+    join_(joins[1]!, "one\nthree\n")
+    await c.waitUntil("the train is being joined", () => joins.length === 3)
+    const before = gitCmd(["--git-dir", p.url, "rev-parse", `ichor/q${quests_.four!.n}`]).trim()
+    // The join loses what quest five did. Its own test says so.
+    join_(joins[2]!, "one\nthree\nfour\nsix\n")
+    await c.waitUntil("the train leaves again without five", () => joins.length === 4)
+    const lead = c.store.get("quest", quests_.four!.id) as Kept, five = c.store.get("quest", quests_.five!.id) as Kept
+    need(lead.turn?.with?.join() === String(quests_.six!.n) && five.noRide && five.ride === undefined, `Five must be out: ${JSON.stringify(lead.turn)} ${five.ride} ${five.noRide}`)
+    need(gitCmd(["--git-dir", p.url, "rev-parse", `ichor/q${quests_.four!.n}`]).trim() === before, "Nothing of the one that left may stay on the branch of the lead.")
+    join_(joins[3]!, "one\nthree\nfour\nsix\n")
+    await Promise.all(["four", "six"].map(w => c.waitFor(quests_[w]!.id, x => x.state === "delivered")))
+    need(!c.mainFile(p, "shared.txt").includes("five"), "Five is not live yet.")
+    await c.waitUntil("then five is joined alone", () => joins.length === 5)
+    join_(joins[4]!, "one\nthree\nfour\nsix\nfive\n")
+    await c.waitFor(quests_.five!.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "shared.txt") === "one\nthree\nfour\nsix\nfive\n", "In the end all are live.")
   })
 
   await scenario("an agent far over its time is replaced once, and the next one goes on with its work", async c => {
