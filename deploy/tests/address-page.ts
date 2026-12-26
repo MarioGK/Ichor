@@ -83,24 +83,24 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   await open(`${url}/harbor/83-paint`)
   // In one step: the page draws itself anew while it tries to connect.
   await page.waitFor(`(() => { const a = document.querySelector('a[href^="/auth/login?to="]'); a?.click(); return !!a })()`, said("the way to sign in"))
-  await at("/harbor/83-paint-the-long-pier", QUEST)
+  await at("/harbor/83", QUEST)
 
   // Loaded again in the middle of a quest, an old title, only the number.
   await page.eval("window.before = true; location.reload()")
   await page.waitFor("!window.before", said("loading it again"))
-  await at("/harbor/83-paint-the-long-pier", QUEST)
+  await at("/harbor/83", QUEST)
   await open(`${url}/harbor/83`)
-  await at("/harbor/83-paint-the-long-pier", QUEST)
+  await at("/harbor/83", QUEST)
 
   // Links from before turn into words, on a fresh page and inside of an open one, and leave no step of their own behind.
   await open(`${url}/#w/${HARBOR}/quest/q-83`)
-  await at("/harbor/83-paint-the-long-pier", QUEST)
+  await at("/harbor/83", QUEST)
   await page.eval(`location.hash = "#w/${HARBOR}/board"`)
   await at("/harbor/board")
   await page.eval(`location.hash = "#w/${QUARRY}/setup"`)
   await at("/quarry/settings", `document.querySelector(".st-side")`)
   await page.eval("history.back()"); await at("/harbor/board")
-  await page.eval("history.back()"); await at("/harbor/83-paint-the-long-pier", QUEST)
+  await page.eval("history.back()"); await at("/harbor/83", QUEST)
   await page.eval("history.forward()"); await at("/harbor/board")
   await open(`${url}/#r/old-room`)
   await at("/harbor/chat")
@@ -113,13 +113,13 @@ async function tryIt(name: string, page: PageHandle, width: number) {
     const a = document.createElement("a"); a.id = "try"; a.href = "#w/${HARBOR}/quest/q-83"; a.textContent = "x"; document.body.append(a)
     a.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
     return a.href })()`)
-  need(link === `${url}/harbor/83-paint-the-long-pier`, said(`a link says ${link}`))
+  need(link === `${url}/harbor/83`, said(`a link says ${link}`))
   await page.eval(`document.getElementById("try").click()`)
-  await at("/harbor/83-paint-the-long-pier", `window.stays && ${QUEST}`)
+  await at("/harbor/83", `window.stays && ${QUEST}`)
   await page.eval("history.back()"); await at("/harbor/board", "window.stays")
 
   // A click on a notification, a new one and one that was sent before.
-  for (const [to, there] of [["/quarry/84-cut-the-stone", "/quarry/84-cut-the-stone"], [`/#w/${HARBOR}/quest/q-83`, "/harbor/83-paint-the-long-pier"]]) {
+  for (const [to, there] of [["/quarry/84", "/quarry/84"], ["/quarry/84-cut-the-stone", "/quarry/84"], [`/#w/${HARBOR}/quest/q-83`, "/harbor/83"]]) {
     await page.eval(`navigator.serviceWorker ? navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { go: ${JSON.stringify(url + to)} } })) : location.assign(${JSON.stringify(url + to)})`)
     await at(there!)
   }
@@ -137,7 +137,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
     seen.push(await page.eval<string>(`document.querySelector("main").innerText`))
   }
   need(seen[0] === seen[1] && seen[2] === seen[3] && !/quarry|stone/i.test(seen.join()), said(`a workspace of somebody else: ${JSON.stringify(seen)}`))
-  await open(`${url}/harbor/83-x`); await at("/harbor/83-paint-the-long-pier", QUEST)
+  await open(`${url}/harbor/83-x`); await at("/harbor/83", QUEST)
   // WebKit calls a load that ended with its page a matter of access control.
   const faults = (await page.takeErrors()).filter(e => !/401|403|404|WebSocket|due to access control checks/i.test(e))
   need(!faults.length, said(`errors: ${faults.join("; ")}`))
@@ -148,7 +148,7 @@ try {
   need(chrome, "There is no Chromium here.")
   const one = async (name: string, b: { newPage(o?: { ignoreHttpErrors?: boolean }): Promise<PageHandle>; close(): Promise<void> }) => {
     browsers.push(b)
-    for (const width of [390, 1440]) { const page = await b.newPage({ ignoreHttpErrors: true }); await tryIt(name, page, width); await page.close(); console.log(`${name} at ${width} px, ${Math.round((Date.now() - now) / 1000)} s`) }
+    for (const width of [360, 390, 1440]) { const page = await b.newPage({ ignoreHttpErrors: true }); await tryIt(name, page, width); await page.close(); console.log(`${name} at ${width} px, ${Math.round((Date.now() - now) / 1000)} s`) }
   }
   const b = await ChromiumBrowser.launch(chrome, dir)
   await Promise.all([one("Chromium", b), webkit.bin && WebKitBrowser.launch(webkit.bin).then(w => one("WebKit", w))])
@@ -164,7 +164,7 @@ try {
   ws.send(JSON.stringify({ order: "project", id: HARBOR, name: "Größe Bucht" }))
   await page.waitFor(`location.pathname === "/grosse-bucht/board"`, "the new name in the bar")
   await page.navigate(`${url}/harbor/83`)
-  await page.waitFor(`location.pathname === "/grosse-bucht/83-paint-the-long-pier"`, "the old name still leads there")
+  await page.waitFor(`location.pathname === "/grosse-bucht/83"`, "the old name still leads there")
   ws.close()
   console.log(`Addresses in words in ${webkit.bin ? "Chromium and WebKit" : "Chromium"}: opened, loaded again, back, old links, signing in, notifications, new name.`)
 } finally {
