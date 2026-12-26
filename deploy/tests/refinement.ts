@@ -81,6 +81,7 @@ const cases: [label: string, text: string, context: readonly number[], expected:
   ["does cover question", "Does Q42 cover Safari?", [], NEW],
   ["how going question", "How is Q42 going?", [], NEW],
   ["stop decision", "Stop Q42", [], NEW],
+  ["independent work then a decision", "Add XLSX and pause quest 2", [], NEW],
   ["pause decision", "Pause quest 42", [42], NEW],
   ["approve decision", "Approve Q42", [], NEW],
   ["join decision", "Join Q42 and Q43", [], NEW],

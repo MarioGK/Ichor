@@ -199,6 +199,9 @@ export function refinement(text: string, context: readonly number[]): { kind: "n
 
   const refs = explicitRefs(raw)
   if (refs.length) {
+    // In “Add XLSX and pause quest 2”, only the pause command names a quest.
+    const named = raw.split(/\s+and\s+|[,;.!?]\s+/i).filter(part => explicitRefs(part).length)
+    if (named.length && named.every(part => controlRequest(withoutRequestPrefix(part)))) return { kind: "new" }
     const numbers = [...new Set(refs.flatMap(r => r.numbers))]
     const frame = stripRefsAndEdges(clause)
     if (!refinementFrame(frame)) return { kind: "new" }
