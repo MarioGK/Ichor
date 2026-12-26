@@ -47,10 +47,10 @@ export async function keyboardChecks(
         await page.setViewport(width, height, theme, safeArea)
       }
     }
-    if (search || page.engine === "webkit") {
+    if (search) {
       await page.waitFor(`innerHeight === ${height}`, "restored layout", 4000)
-      // WPE can keep the previous visual size after acknowledging the layout.
-      // Force a fresh native resize only when that exact keyboard size persists.
+      // Search tests a visual-only keyboard resize. Restore native dimensions
+      // first so the next visual viewport event starts from the real layout.
       if (await page.eval(`Math.round(visualViewport.height) === ${reduced}`)) {
         try {
           await page.setViewport(width, height - 1, theme, safeArea)
@@ -59,9 +59,17 @@ export async function keyboardChecks(
           await page.setViewport(width, height, theme, safeArea)
         }
       }
-      // Notify Search even if the native resize event preceded the height change.
       await page.waitFor(`Math.round(visualViewport.height) === ${height}`, "native visual viewport", 4000)
-      await page.setFakeVisualViewport?.(null)
+      await page.setFakeVisualViewport!(null)
+    } else if (page.engine === "webkit" && page.setFakeVisualViewport) {
+      await page.waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "restored layout", 4000)
+      // Ordinary keyboard trials emulate both rectangles. WPE can keep the
+      // exact prior keyboard size after restoring its native layout. Restore
+      // the visual emulation until the document is replaced on navigation.
+      if (await page.eval(`Math.round(visualViewport.height) === ${reduced}`)) {
+        emulated = true
+        await page.setFakeVisualViewport(height)
+      }
     }
     await wait(height, height, search ? "restored Search panel" : "restored viewport")
   }
@@ -100,10 +108,12 @@ export async function keyboardChecks(
       await page.setViewport(width, reduced, theme, false)
       // WPE can report the old visual viewport even after the layout resized.
       // Simulate the keyboard inset in that case, still checking both dimensions.
-      if (!search && page.engine === "webkit" && page.setFakeVisualViewport &&
-          await page.eval(`innerHeight === ${reduced} && Math.round(visualViewport.height) === ${height}`)) {
-        emulated = true
-        await page.setFakeVisualViewport(reduced)
+      if (!search && page.engine === "webkit" && page.setFakeVisualViewport) {
+        await page.waitFor(`innerHeight === ${reduced}`, "keyboard layout", 4000)
+        if (await page.eval(`Math.round(visualViewport.height) === ${height}`)) {
+          emulated = true
+          await page.setFakeVisualViewport(reduced)
+        }
       }
       await wait(reduced, reduced, "keyboard height")
       const result = await page.eval<{ faults: string[] }>(script(field.idx, reduced, width))

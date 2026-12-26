@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
+import { keyboardChecks } from "../phone-transitions.ts"
 import { auditPage, WebKitBrowser, type PageHandle } from "../phone.ts"
 
 const options = {
@@ -17,8 +18,8 @@ async function keyboard(mode: "normal" | "field error" | "covered" | "always sho
   const panel = { getBoundingClientRect: () => ({ top: 0, height: bottom, bottom }) }
   const document = { querySelector: () => panel }
   function evaluate(expr: string) {
-    return Function("innerHeight", "visualViewport", "document", "window", "return " + expr)(
-      layout, { height: visual() }, document, { innerHeight: layout },
+    return Function("innerWidth", "innerHeight", "visualViewport", "document", "window", "return " + expr)(
+      390, layout, { height: visual() }, document, { innerHeight: layout },
     )
   }
   const page: PageHandle = {
@@ -204,6 +205,46 @@ async function navigation() {
   }
   await assert.rejects(browser.newPage(), /stalled-4.*Page.enable timeout/)
   assert.deepEqual(deleted, ["c1", "c2", "c3", "c4"])
+}
+
+// WPE can update layout without updating the visual rectangle for a height-only
+// resize. Restore the emulated visual rectangle until the document is replaced.
+for (const keyboardNative of [340, 640]) {
+  let width = 360, height = 640, native = 640
+  let fake: number | null = null
+  const seen: string[] = []
+  const evaluate = (expr: string) =>
+    Function("innerWidth", "innerHeight", "visualViewport", "document", "return " + expr)(
+      width, height, { height: fake ?? native }, {},
+    )
+  const page: PageHandle = {
+    engine: "webkit",
+    async eval(expr) {
+      if (expr === "check the field") {
+        assert.deepEqual([width, height, fake ?? native], [360, 340, 340])
+        assert.equal(fake, keyboardNative === 640 ? 340 : null)
+        seen.push(expr)
+        return { faults: ["Field below keyboard"] }
+      }
+      return evaluate(expr)
+    },
+    async setViewport(nextWidth, nextHeight) {
+      if (nextHeight === 340) native = keyboardNative
+      width = nextWidth
+      height = nextHeight
+    },
+    async setFakeVisualViewport(value) { fake = value },
+    async waitFor(expr, label) { assert.ok(evaluate(expr), label) },
+    async takeErrors() { return [] },
+    async clearErrors() {}, async close() {}, async navigate() {}, async clearCookies() {}, async setCookie() {},
+  }
+  const faults = await keyboardChecks(page, { ...options, width: 360, height: 640, testVisualViewport: false },
+    [{ idx: 0, label: "Name" }], () => "check the field")
+  assert.deepEqual(seen, ["check the field"])
+  assert.deepEqual([width, height, fake ?? native], [360, 640, 640])
+  assert.equal(fake, keyboardNative === 340 ? 640 : null)
+  assert.deepEqual(faults.map(f => f.detail), ["Field below keyboard"])
+  console.log("WebKit restores the 360 × 640 viewport and reports covered fields.")
 }
 
 await keyboard("normal")

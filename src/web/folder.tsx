@@ -819,7 +819,7 @@ export function FolderPage({ path }: { path: string }) {
       const box = page.getBoundingClientRect()
       const offset = viewport?.offsetTop ?? 0
       const top = Math.max(box.top, offset)
-      const bottom = Math.min(box.bottom, offset + (viewport?.height ?? window.innerHeight))
+      const bottom = Math.min(box.bottom, window.innerHeight, offset + (viewport?.height ?? window.innerHeight))
       if (bottom <= top) return
       form.style.setProperty("--editor-space", `${bottom - top}px`)
       form.style.setProperty("--editor-above", `${top - box.top}px`)
@@ -834,12 +834,14 @@ export function FolderPage({ path }: { path: string }) {
     }
     fit()
     form.addEventListener("focusin", fit)
+    window.addEventListener("resize", fit)
     viewport?.addEventListener("resize", fit)
     viewport?.addEventListener("scroll", fit)
     const size = new ResizeObserver(fit)
     size.observe(page)
     return () => {
       form.removeEventListener("focusin", fit)
+      window.removeEventListener("resize", fit)
       viewport?.removeEventListener("resize", fit)
       viewport?.removeEventListener("scroll", fit)
       size.disconnect()

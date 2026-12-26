@@ -689,7 +689,8 @@
   .folder-writing .folder-textarea {
     flex: 1 1 0;
     height: 0;
-    min-height: 44px;
+    min-height: var(--tap);
+    max-height: max(var(--tap), calc(var(--editor-space, 100dvh) - 2 * var(--space-1)));
     overflow-y: auto;
     resize: none;
   }
