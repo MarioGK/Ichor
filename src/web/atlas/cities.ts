@@ -707,7 +707,9 @@ function measureAttempt(
   const artGap = compact ? 1 : normal ? 8 : 4
   const metrics = {
     font,
-    lineH: compact ? font : Math.ceil(font * (normal ? 1.25 : 1.125)),
+    // DejaVu's 15px bold text extends 2px above a 15px line. Keep its
+    // ascent within the compact 1px clearance above the first line.
+    lineH: compact ? font + 1 : Math.ceil(font * (normal ? 1.25 : 1.125)),
     rowGap: compact ? 1 : normal ? 4 : 2,
     partGap: compact ? 2 : normal ? 10 : 7,
     iconGap: compact ? 1 : 3,
