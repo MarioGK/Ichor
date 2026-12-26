@@ -28,7 +28,7 @@ import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
-import { agentsFit, clearFirstClaim, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
+import { agentsFit, clearFirstClaim, forgetWaiting, place, reserve, run, takes, type Ran } from "./servers.ts"
 import { shopFree, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -509,23 +509,30 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if ("wait" in m) return m
   const s = place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
-  const here = whyHere(s)
-  if (quest) stepEvent(quest, "start", x.n)
-  const files = await bring(s, x.media)
-  const extra = await x.extra?.(s)
-  if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
+  let hold: (() => void) | undefined = reserve(s.id, x.title)
   try {
-    const r = await t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: m.model, message: x.message(files, extra) })
-    if (get("project", p.id)?.archived) {
-      await halt(r)
-      return { wait: "This workspace is archived." }
+    const here = whyHere(s)
+    if (quest) stepEvent(quest, "start", x.n)
+    const files = await bring(s, x.media)
+    const extra = await x.extra?.(s)
+    if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
+    try {
+      const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: m.model, message: x.message(files, extra) })
+      hold(); hold = undefined
+      const r = await starting
+      if (get("project", p.id)?.archived) {
+        await halt(r)
+        return { wait: "This workspace is archived." }
+      }
+      return { ...r, here }
+    } catch (e) {
+      if (!LIMIT.test(message(e))) throw e
+      spent(m.model, message(e))
+      const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead)
+      return "wait" in next ? next : { wait: `The model ${m.model} has reached its limit.`, cause: "limit" }
     }
-    return { ...r, here }
-  } catch (e) {
-    if (!LIMIT.test(message(e))) throw e
-    spent(m.model, message(e))
-    const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead)
-    return "wait" in next ? next : { wait: `The model ${m.model} has reached its limit.`, cause: "limit" }
+  } finally {
+    hold?.()
   }
 }
 
