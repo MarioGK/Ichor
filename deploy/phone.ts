@@ -1679,7 +1679,15 @@ async function runRoutedMatrix(opts: {
   const allowedRoutes = routes.filter(r => canSee(r.name, false, member) && (!only || r.name === only))
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
-    await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+    if (page.engine === "webkit" && await page.eval('Object.hasOwn(visualViewport, "height")')) {
+      // Retire the visual viewport simulation before auditing another route.
+      const href = new URL("/", server.url)
+      href.searchParams.set("phone-route", def.name)
+      href.hash = hash
+      await page.navigate(href.href)
+    } else {
+      await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+    }
     const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
     const waitExpr = waitExprForRoute(def, { folderEmpty: !server.seeded.hasFolder })
     try {

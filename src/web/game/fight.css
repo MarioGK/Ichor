@@ -761,23 +761,18 @@
   }
 
   .jf-v-top {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
   }
+
+  .jf-v-beacon,
+  .jf-v-beaten img { display: none; }
 
   .jf-v-beaten {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    padding: var(--space-1) var(--space-2);
-  }
-
-  .jf-v-beaten svg,
-  .jf-v-beaten img {
-    width: 34px;
-    height: 34px;
+    justify-items: start;
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
 
   .jf-v-title {
