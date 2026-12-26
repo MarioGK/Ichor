@@ -1,10 +1,11 @@
+import { seededHome } from "../seeded-home.ts"
 /**
  * Trial scenarios for Learn with a named source (src/lessons.ts, src/care.ts, src/suggest.ts)
  * with real bare Git repositories and no real models.
  */
 
 export default async function (kit: any) {
-  const { scenario, byRole, json, need, gitCmd, makeBareRepo, setHomeUrl, store, care, suggest, schedules, home, leaders } = kit
+  const { scenario, byRole, json, need, gitCmd, setHomeUrl, store, care, suggest, schedules, home, leaders } = kit
 
   const bareHead = (bare: string) => gitCmd(["--git-dir", bare, "rev-parse", "main"]).trim()
   const bareCountBetween = (bare: string, from: string, to: string) =>
@@ -130,7 +131,7 @@ export default async function (kit: any) {
   })
 
   await scenario("learn: skill card writes nothing to bare repo before Do it and one commit after Do it", async (c: any) => {
-    const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "# General\n\nBe brief.\n" })
+    const homeBare = seededHome({ "god/INSTRUCTIONS.md": "# General\n\nBe brief.\n" })
     setHomeUrl(homeBare)
     await home.refresh()
 

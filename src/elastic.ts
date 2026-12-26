@@ -327,6 +327,8 @@ mkdir -p ~/.ichor ~/.codex ~/.config/opencode
 exec 9>~/.ichor/setup.lock; flock -w 240 9 || { echo "Another setup still runs on the machine." >&2; exit 6; }
 { echo 'export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"'
   for k in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY; do printf 'export %s=%q\\n' "$k" "\${!k}"; done
+  # Some .NET projects look for their tool only in the home folder, and each test has a new one.
+  [ ! -d /opt/aspire/bundle ] || echo 'export AspireCliBundlePath=/opt/aspire/bundle'
 } > ~/.ichor/env.new
 changed=; cmp -s ~/.ichor/env.new ~/.ichor/env || changed=1
 mv ~/.ichor/env.new ~/.ichor/env

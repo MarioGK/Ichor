@@ -1,11 +1,12 @@
+import { seededHome } from "../seeded-home.ts"
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
-import { gitCmd, god, homeMod, setHomeUrl, makeBareRepo, scenario } from "../trial-kit.ts"
+import { gitCmd, god, homeMod, setHomeUrl, scenario } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("multi-step turn: read + quest posts quest immediately and still answers from folder", async c => {
   const releaseSkill = "---\nname: release\ndescription: How we release.\n---\nTag with rel-YYYY.MM.DD and sign with GPG.\n"
-  const homeBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
+  const homeBare = seededHome({ "god/INSTRUCTIONS.md": "Be visual.\n", "skills/release/SKILL.md": releaseSkill })
   setHomeUrl(homeBare)
   await homeMod.refresh()
   const headBefore = gitCmd(["--git-dir", homeBare, "rev-parse", "main"]).trim()

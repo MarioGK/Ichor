@@ -30,6 +30,10 @@ ichor_join() {
     echo "Joining across a split file did not work: $(tail -n 3 <<< "$said" | tr '\n' ' ' | cut -c1-300)" >&8
     exit 70
   fi
+  if [ "$1" = --undo-range ]; then
+    [[ "$said" =~ ^[0-9a-f]{40,64}[[:space:]][0-9a-f]{40,64}$ ]] || exit 70
+    read -r patch_from patch_tip <<< "$said"
+  fi
   return "$rc"
 }
 # Whether two versions have another shape, and in ichor_from the one with a split that the other lacks: only there is its script sure to be.
@@ -77,3 +81,12 @@ export function tellShape(text: string, p?: Pick<Project, "id">): string {
 A large file was split on the main branch. If your branch still has the old file, use this instead of git merge, for origin/main or the branch of the quest: git fetch origin && m=$(mktemp -d) && git archive origin/main deploy/moves | tar x -C "$m" && bun "$m/deploy/moves/join.ts" origin/BRANCH
 It ends as git merge does: solve what clashes and commit. Never bring back code into the old file.`
 }
+
+// Both preview and confirmation reverse exactly the same patch, keeping the original IDs for history.
+export const undoRange = (tip: "tip_sha" | "commit_sha") => `patch_from="$from_sha"
+patch_tip="$${tip}"
+if declare -F ichor_shape >/dev/null && [ "$(ichor_shape "$patch_tip")" != "$(ichor_shape HEAD)" ] &&
+    [ "$(ichor_shape "$patch_from")" = "$(ichor_shape "$patch_tip")" ]; then
+  ichor_from=HEAD
+  ichor_join HEAD --undo-range HEAD "$patch_from" "$patch_tip"
+fi`

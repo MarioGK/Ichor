@@ -15,19 +15,18 @@ import { all, get, remove, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, QuestState } from "../types.ts"
-import { isLeftover, LEFT, makesNone } from "../leftovers.ts"
+import { isLeftover, LEFT } from "../leftovers.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { reviewDecision, reviewPlanProblem, scoutsOnly } from "../review-only.ts"
-import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, message, hash, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
-import { writeQuest, move, stepEvent, alreadyTaken, closeWait, times, withThread } from "./record.ts"
-import { short, plainLine, about } from "./say.ts"
+import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, hash, message, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
+import { writeQuest, move, stepEvent, alreadyTaken, closeWait, planned, withThread } from "./record.ts"
+import { short, plainLine, tellChat } from "./say.ts"
 import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
 import { sending, pauseTiming, looks, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
-import { restOf, campaignSiblings, applySplit, readCut, applyCut, leaveOver } from "./cut.ts"
+import { restOf, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
 import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
-import { nextQuest } from "./hour.ts"
 import { wakeQuest } from "../quests.ts"
 
 export async function planning(p: Project, q: Kept) {
@@ -295,8 +294,7 @@ fi`
   }
   latest = fresh(latest) ?? latest
   if (latest.state !== "planning" || !latest.leader || !unchanged(latest.leader, r) || unheard(latest, latest.leader).length > 0) return
-  if (cut && !applyCut(p, latest, cut, all_.map(t => t.title)))
-    return unusable(latest, "leader", r, l, "The linked rest is no longer open")
+  if (cut) applyCut(p, latest, cut, all_.map(t => t.title))
   // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
   const existingNow = tasksOf(latest)
@@ -328,17 +326,18 @@ fi`
   const nextLeader = over(r, l.link)
   const storedTasks = tasksOf(latest)
   const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, storedTasks)) && !hasLiveAgent({ ...latest, leader: nextLeader }, storedTasks)
-  const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
+  // Use the answer before task renumbering and moving findings change what a replay sees.
+  const planId = hash(JSON.stringify([r.thread, r.started, a.tasks, a.summary, a.tests, a.ask, a.judge, a.rest, a.movedFindings, a.restWait]))
+  const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), ...planned(latest, planId))
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
-  const rest = !reviewOnly && !smaller && now.clock?.again ? clean(a.rest, 8_000) : ""
-  if (rest && makesNone(next)) leaveOver(next, [rest])
-  else if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
+  const rest = !reviewOnly && !smaller && now.clock?.again && typeof a.rest === "string" ? clean(a.rest, a.rest.length) : ""
+  if (rest) applyCut(p, next, { items: [rest], moved: [], wait: "" }, tasks.map(t => t.title))
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
     if (text && next.hero) speak(p.id, { quest: q.id, from: next.hero, kind: "leader", text })
   }
   void settle(r)
-  if (ask) about(next, "asking", short(next), plan.summary, times(next, "planned"))
+  if (ask) tellChat(`asking-${next.id}-${planId}`, next.project, short(next), { quest: next.id })
 }

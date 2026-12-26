@@ -32,6 +32,7 @@ import type {
   User,
   WaitCause,
 } from "../../types.ts"
+import { questHref } from "../places.ts"
 import { counts, formatCountLine, type ScopeCounts } from "../counts.ts"
 import type {
   Doing,
@@ -1118,6 +1119,13 @@ function buildWhy(
   },
 ): string | undefined {
   if (opts.guest || opts.archived) return undefined
+  if (q.state === "paused") {
+    const reason = q.why?.trim()
+    if (reason) return reason
+    const age = fmtWaitAge(an.stateSince, now)
+    return age ? `Paused ${age} ago; resumes when you press Resume.` : "Paused until you press Resume."
+  }
+
   // What a member may not do waits for the owner.
   if (q.may && !needsYou(q)) {
     if (q.state === "asking") return "The plan waits for the owner."
@@ -1172,7 +1180,7 @@ function buildWhy(
     return behindWhySentence(q.behind, an.openWait.at ?? q.ready, now, opts.questByN, opts.tasksByQuest, opts.model, opts.slots)
   }
 
-  if (an.openWait.open && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
+  if (an.openWait.open && q.state !== "delivered" && q.state !== "stopped") {
     if (campName) return campaignWaitingWhy(campName, q.behind, now, opts)
     const age = fmtWaitAge(an.openWait.at, now)
     const lead = age ? `Waits ${age} for` : "Waits for"
@@ -1196,10 +1204,6 @@ function buildWhy(
     return campaignWaitingWhy(campName, q.behind, now, opts)
   }
 
-  if (q.state === "paused") {
-    const age = fmtWaitAge(an.stateSince, now)
-    return age ? `Paused ${age} ago; resumes when you press Resume.` : "Paused until you press Resume."
-  }
   if (q.state === "asking") {
     const age = fmtWaitAge(an.stateSince, now)
     return age ? `Plan ready for ${age}; starts when you press Start.` : undefined
@@ -1782,11 +1786,11 @@ export function modelFromMove(id: string): string | undefined {
   return id.startsWith("model:") ? id.slice("model:".length) : undefined
 }
 
-type YouOptions = { live?: boolean; archived?: boolean; guest?: boolean; modelNames?: ModelNames }
+type YouOptions = { questByN?: Map<number, Quest>; live?: boolean; archived?: boolean; guest?: boolean; modelNames?: ModelNames }
 
 function buildYou(q: Quest, opts: YouOptions): { text: string; moves: Move[] } | undefined {
   const you = allYou(q, opts)
-  return you && { ...you, moves: you.moves.filter(m => can(q, (modelFromMove(m.id) !== undefined ? "model" : m.id) as ActionWhat)) }
+  return you && { ...you, moves: you.moves.filter(m => m.target || can(q, (modelFromMove(m.id) !== undefined ? "model" : m.id) as ActionWhat)) }
 }
 function allYou(
   q: Quest,
@@ -1906,14 +1910,31 @@ function allYou(
       ],
     }
   }
-  if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length && (q.behindStopped ?? []).some(n => q.behind!.includes(n))) {
-    const stopped = [...new Set(q.behindStopped!)].filter(n => q.behind!.includes(n))
+  if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) {
+    const stopped = [...new Set(q.behindStopped)].filter(n => {
+      const blocker = opts.questByN?.get(n)
+      return q.behind!.includes(n) && (!blocker || blocker.state === "stopped")
+    })
+    if (!stopped.length) return undefined
+    const open: Move[] = []
+    for (const n of stopped) {
+      const blocker = opts.questByN?.get(n)
+      if (!blocker) continue
+      open.push({
+        id: `open:${blocker.id}`,
+        say: `Open quest ${n}`,
+        tip: `Open quest ${n} to restart it.`,
+        main: true,
+        target: { kind: "quest", href: questHref({ at: "w", id: q.project }, blocker.id) },
+      })
+    }
     const text = stopped.length === 1
       ? `Quest ${stopped[0]} was stopped. Restart it or open Details to skip the wait.`
-      : "An earlier quest was stopped. Restart it or open Details to skip the wait."
+      : `Quests ${stopped.join(", ")} were stopped. Restart them or open Details to skip the wait.`
     return {
       text,
       moves: [
+        ...open,
         { id: "stop", say: "Stop", tip: "Close this quest without starting it.", asksFirst: true },
       ],
     }
@@ -2229,7 +2250,7 @@ function questGlanceInternal(
     for (let i = 0; i < q.behind.length; i++) {
       const n = q.behind[i]!
       const b = questByN.get(n)
-      behindKey += `${n}:${b?.state ?? ""}:${b?.round ?? 0}|`
+      behindKey += `${n}:${b?.id ?? ""}:${b?.state ?? ""}:${b?.round ?? 0}|`
     }
   }
 
@@ -2262,7 +2283,7 @@ function questGlanceInternal(
   const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
     : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
   const done = buildDone(q, qTasks, an)
-  const you = buildYou(q, { live, archived, guest, modelNames })
+  const you = buildYou(q, { live, archived, guest, modelNames, questByN })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
   const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)

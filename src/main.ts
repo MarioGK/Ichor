@@ -28,6 +28,7 @@ import { homeKeeper } from "./gods-home.ts"
 import * as homeFolder from "./home.ts"
 import { logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
+import { moveProofs } from "./move-proofs.ts"
 import { MOST, read, serve, TooBig, upload } from "./media.ts"
 import { modelsFor } from "./model-view.ts"
 import { parts } from "./parts.ts"
@@ -641,6 +642,7 @@ await openStore()
 agents.onStart()
 checkOwner()
 moveRooms()
+moveProofs()
 await push.start()
 startAgents()
 const curSettings = get("settings", "main")
