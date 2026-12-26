@@ -1436,7 +1436,7 @@ function QuestOrders({
               }
             }}
           />
-          <Dictation field={voice.field} target={voice.target} value={draft} onChange={setDraft} textarea={inputRef} onSend={send} hideOffer />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={setDraft} textarea={inputRef} hideOffer />
           <div className="gq-composer-foot">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send

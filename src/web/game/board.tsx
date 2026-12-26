@@ -1291,7 +1291,7 @@ function CardActionRow({
               }
             }}
           />
-          <Dictation field={voice.field} target={voice.target} value={draft} onChange={type} textarea={areaRef} onSend={send} hideOffer />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={type} textarea={areaRef} hideOffer />
           <div className="gb-actions">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send

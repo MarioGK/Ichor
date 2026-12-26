@@ -25,6 +25,20 @@ for (const [n, id, old, target] of [
   const plan = collectQuestProofs(tasks)
   assert.deepEqual(plan.runWants.map(w => w.run), [target, "bun deploy/starts.ts"])
   if (n === 118) assert.deepEqual(plan.runWants[0]!.files, ["deploy/tests/quest-task-routing.ts"])
+  if (n === 14) {
+    const oldOwner = "ICHOR_TRIAL_JOBS=4 bun deploy/trial.ts 'owner answers'"
+    const original = task(14, oldOwner), repair = task(57, oldOwner)
+    const files = ["deploy/trials/owner-answers.ts"]
+    repair.proofs![0]!.what.files = files
+    assert(!correctedProofs(q, [added, original]))
+    const fixed = correctedProofs(q, [added, original, repair])!
+    const merged = collectQuestProofs([added, ...fixed.changed])
+    assert.equal(merged.runWants.length, 2)
+    assert.equal(merged.runWants[1]!.run, "ICHOR_TRIAL_JOBS=4 bun deploy/trial.ts 'owner answers:'")
+    assert(merged.runWants[1]!.before)
+    assert.deepEqual(merged.runWants[1]!.files, files)
+    assert(!correctedProofs(fixed.quest, [added, ...fixed.changed]))
+  }
   if (n === 96) {
     assert(plan.runWants[0]!.before)
     assert.deepEqual(plan.runWants[0]!.files, ["deploy/trials/takeback-shared.ts"])
