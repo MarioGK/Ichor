@@ -1,5 +1,7 @@
 /** Verify simultaneous same-city, cross-city, and crowded (>8) traveling parties on the Blood Atlas. */
 import assert from "node:assert/strict"
+import { statSync } from "node:fs"
+import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { words } from "../../src/address.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
@@ -28,6 +30,9 @@ if (process.env.ICHOR_PROOF && !await Bun.file(react).exists()) {
   process.exit(proof.exitCode ?? 1)
 }
 
+// The Angel runs this page check in its own workspace to keep the PNGs
+// after the automated proof checkout and its temporary HOME are removed.
+const shots = process.env.SHOTS || resolve(homedir(), "ichor", "shots")
 const project = "Lantern"
 const run = (thread: string) => ({
   started: Date.now() - 2000,
@@ -202,8 +207,6 @@ try {
       assert.equal(p.distance, before.distance, `unaffected party ${p.id} offsetDistance shifted`)
     }
 
-    if (process.env.SHOTS) await page.shot(`${process.env.SHOTS}/parties-1440.png`)
-
     // 2. Check all three widths: 1440, 390, 360
     for (const [width, height] of [[1440, 844], [390, 844], [360, 640]] as const) {
       await resize(page, width, height)
@@ -214,7 +217,14 @@ try {
         await page.eval<boolean>("document.documentElement.scrollWidth <= innerWidth"),
         `${width}px must not scroll horizontally`,
       )
-      if (process.env.SHOTS) await page.shot(`${process.env.SHOTS}/parties-${width}.png`)
+      if (width === 1440 || width === 390) {
+        const onMap = parties.filter(p => p.x >= 0 && p.y >= 0 && p.x + p.w <= width && p.y + p.h <= height)
+        assert.ok(new Set(onMap.map(p => p.id)).size >= 2, `expected concurrent parties in the ${width}px screenshot`)
+      }
+      const file = resolve(shots, `parties-${width}.png`)
+      await page.shot(file)
+      assert.ok(statSync(file).size > 0, `missing Atlas screenshot at ${width}px`)
+      console.log(`Atlas parties ${parties.map(p => p.id).join(", ")} saved to ${file}`)
 
       // Inspect first visible party, verify Open quest >= 44px, Escape returns focus
       const first = parties[0]!
