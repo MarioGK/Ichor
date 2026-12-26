@@ -606,14 +606,13 @@ try {
       `accepting slow pending decision must remove blocked: ${JSON.stringify(savedSlowPending?.help)}`)
   }
 
-  // 11. do:"ichor" reusing an existing urgent fault quest must reject rings (same-project and cross-project)
-  //     and still allow legitimate non-cyclic reuse.
+  // 11. do:"ichor" never creates urgent quests or attaches waiting links; it asks the owner with visible diagnostics.
   {
     const prevIchorRepo = process.env.ICHOR_REPO
     process.env.ICHOR_REPO = pIchor.url
     try {
       // 11a. Same-project ring (A -> B -> C -> A where B is marked as A's fault quest in Ichor workspace):
-      //      both do:"wait" after B and do:"ichor" reusing B must be rejected without persisting any wait.
+      //      do:"wait" after B must still be rejected; do:"ichor" must ask without posting or waiting.
       const qSameA = mkQuest("q-ichor-reuse-same-a", 90, { project: pIchor.id, help: lookingHelp(1) })
       const qSameC = mkQuest("q-ichor-reuse-same-c", 92, {
         project: pIchor.id,
@@ -632,16 +631,26 @@ try {
       })
       assertRejectedCleanly("ichor-same-project-wait-ring", resWaitSame, qSameA, 1)
 
+      const sameBefore = store.all("quest").length
       const resIchorSame = stuck.applyWakeAnswer(pIchor, noteSameA, {
         fix: { do: "ichor", text: "Ichor fault already tracked in quest 91" },
-        reply: "Waiting for urgent Ichor quest 91.",
+        reply: "Opened an urgent Ichor quest 91.",
       })
-      assertRejectedCleanly("ichor-reuse-same-project-ring", resIchorSame, qSameA, 1)
-      need(/circular/i.test(resIchorSame.ok ? "" : resIchorSame.why),
-        `ichor-reuse same-project rejection should mention circular wait: ${!resIchorSame.ok && resIchorSame.why}`)
+      need(resIchorSame.ok, `ichor fallback to ask should succeed: ${!resIchorSame.ok && resIchorSame.why}`)
+      need(store.all("quest").length === sameBefore, "do:ichor must not create any quest")
+      const savedSameA = store.get("quest", qSameA.id)
+      need(
+        savedSameA?.help?.state === "asked"
+          && savedSameA.help.after === undefined
+          && savedSameA.help.afterId === undefined
+          && savedSameA.help.forIchor === undefined,
+        `ichor must ask owner instead of waiting on ring: ${JSON.stringify(savedSameA?.help)}`,
+      )
+      need(store.get("message", stuck.fixChatId(qSameA.id, 1))?.asks === true, "ichor must save asking diagnostic chat")
+      need(store.get("message", noteSameA.id)?.note === "done", "ichor ask must close wake note")
 
-      // 11b. Cross-project ring (A in pMain, B in pIchor marked as A's fault quest, B -> C -> A):
-      //      do:"ichor" reusing B must be rejected without persisting A->B->C->A or creating a duplicate quest.
+      // 11b. Cross-project case (A in pMain, B in pIchor marked as A's fault quest, B -> C -> A):
+      //      do:"ichor" must ask without creating another quest or attaching A->B->C->A.
       const beforeCount = store.all("quest").filter(o => o.project === pIchor.id).length
       const qCrossA = mkQuest("q-ichor-reuse-cross-a", 93, { project: pMain.id, help: lookingHelp(1) })
       const qCrossC = mkQuest("q-ichor-reuse-cross-c", 95, {
@@ -658,11 +667,19 @@ try {
         fix: { do: "ichor", text: "Cross-project Ichor fault loop" },
         reply: "Waiting for urgent Ichor quest.",
       })
-      assertRejectedCleanly("ichor-reuse-cross-project-ring", resIchorCross, qCrossA, 1)
+      need(resIchorCross.ok, `cross-project ichor fallback to ask should succeed: ${!resIchorCross.ok && resIchorCross.why}`)
       const afterCount = store.all("quest").filter(o => o.project === pIchor.id).length
-      need(afterCount === beforeCount + 1, "rejected cyclic ichor reuse must not create another urgent quest")
+      need(afterCount === beforeCount + 1, "ichor ask must not create another urgent quest")
+      const savedCrossA = store.get("quest", qCrossA.id)
+      need(
+        savedCrossA?.help?.state === "asked"
+          && savedCrossA.help.after === undefined
+          && savedCrossA.help.afterId === undefined
+          && savedCrossA.help.forIchor === undefined,
+        `cross-project ichor must ask owner instead of attaching wait: ${JSON.stringify(savedCrossA?.help)}`,
+      )
 
-      // 11c. Valid non-cyclic reuse of existing urgent fault quest still succeeds and clears blocked.
+      // 11c. Open existing urgent fault quest: do:"ichor" still asks the owner, names the open quest, clears blocked, and does not attach forIchor.
       const qOkA = mkQuest("q-ichor-reuse-ok-a", 96, {
         project: pMain.id,
         help: lookingHelp(1, {
@@ -676,21 +693,24 @@ try {
         help: undefined,
       })
       const noteOkA = mkWake(qOkA, 1)
+      const countBeforeOk = store.all("quest").length
       const resIchorOk = stuck.applyWakeAnswer(pMain, noteOkA, {
         fix: { do: "ichor", text: "Reuse active urgent Ichor quest" },
-        reply: "Waiting for urgent quest 97.",
+        reply: "Opened urgent quest 97.",
       })
-      need(resIchorOk.ok, `valid non-cyclic ichor reuse should succeed: ${!resIchorOk.ok && resIchorOk.why}`)
+      need(resIchorOk.ok, `ichor ask with open fault quest should succeed: ${!resIchorOk.ok && resIchorOk.why}`)
+      need(store.all("quest").length === countBeforeOk, "ichor ask must not post any new quest")
       const savedOkA = store.get("quest", qOkA.id)
       need(
-        savedOkA?.help?.state === "waiting"
-          && savedOkA.help.after === qOkUrgent.n
-          && savedOkA.help.afterId === qOkUrgent.id
-          && savedOkA.help.forIchor === true
-          && savedOkA.help.blocked === undefined,
-        `valid ichor reuse state mismatch: ${JSON.stringify(savedOkA?.help)}`,
+        savedOkA?.help?.state === "asked"
+          && savedOkA.help.after === undefined
+          && savedOkA.help.afterId === undefined
+          && savedOkA.help.forIchor === undefined
+          && savedOkA.help.blocked === undefined
+          && savedOkA.help.question?.includes(String(qOkUrgent.n)),
+        `ichor ask with open fault quest state mismatch: ${JSON.stringify(savedOkA?.help)}`,
       )
-      need(store.get("message", noteOkA.id)?.note === "done", "valid ichor reuse must close wake note")
+      need(store.get("message", noteOkA.id)?.note === "done", "ichor ask must close wake note")
     } finally {
       if (prevIchorRepo === undefined) delete process.env.ICHOR_REPO
       else process.env.ICHOR_REPO = prevIchorRepo

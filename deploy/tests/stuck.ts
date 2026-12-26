@@ -56,11 +56,11 @@ try {
     "FIX must not be in ABILITIES_ORDER.")
   need(!Object.values(prompts.ABILITIES).some(v => v === prompts.FIX),
     "FIX must not be inside ABILITIES.")
-  need(prompts.FIX.includes('"fix"') && prompts.FIX.includes("repair|smaller|model|wait|ichor|ask"),
-    `FIX must describe the fix JSON shape: ${prompts.FIX}`)
+  need(prompts.FIX.includes('"fix"') && prompts.FIX.includes("repair|smaller|model|wait|ask") && !prompts.FIX.includes('"ichor"'),
+    `FIX must describe the fix JSON shape without ichor: ${prompts.FIX}`)
   need(
-    /fault in Ichor itself/i.test(prompts.FIX) && /use "ichor"[\s\S]*instead of[\s\S]*"repair"/i.test(prompts.FIX),
-    `FIX must tell the God to use "ichor" instead of "repair" for a fault in Ichor itself: ${prompts.FIX}`,
+    /fault in Ichor itself/i.test(prompts.FIX) && /use "ask"[\s\S]*never open a quest[\s\S]*"repair"/i.test(prompts.FIX),
+    `FIX must tell the God to use "ask" and never open a quest or work around it with "repair" for a fault in Ichor itself: ${prompts.FIX}`,
   )
 
   // Set up workspace, users, server.

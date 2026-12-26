@@ -9,7 +9,7 @@ import { git } from "./git.ts"
 import { inferCause } from "./history.ts"
 import { alike } from "./leaders.ts"
 import { allow, allowedFor } from "./models.ts"
-import { act, clean, post, reopenQuest, resetTaskForRetry, tasksOf, type Kept, type KeptTask } from "./quests.ts"
+import { clean, reopenQuest, resetTaskForRetry, tasksOf, type Kept, type KeptTask } from "./quests.ts"
 import { reconnect } from "./recovery.ts"
 import { hasLiveAgent } from "./engine/kept.ts"
 import { hide } from "./secret.ts"
@@ -505,11 +505,11 @@ function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: QuestHe
     ? 'Only "ask" is allowed.'
     : c.what === "twice"
       ? (c.step === "task"
-          ? 'Possible: wait, repair, smaller, model, ichor, ask ("wait" lets it go on as usual and says why in one line).'
-          : 'Possible: wait, repair, model, ichor, ask ("wait" lets it go on as usual and says why in one line).')
+          ? 'Possible: wait, repair, smaller, model, ask ("wait" lets it go on as usual and says why in one line).'
+          : 'Possible: wait, repair, model, ask ("wait" lets it go on as usual and says why in one line).')
       : c.step === "prepare"
-        ? 'Possible: wait, ichor, ask ("wait" means let it go on and say why in one line).'
-        : 'Possible: wait, repair, model, ichor, ask ("wait" means let it go on and say why in one line).'
+        ? 'Possible: wait, ask ("wait" means let it go on and say why in one line).'
+        : 'Possible: wait, repair, model, ask ("wait" means let it go on and say why in one line).'
   const line2 = `Files: ${folderPath} — read 00-start.md first. ${decisions}`
   return `${line1}\n${line2}`
 }
@@ -1395,7 +1395,7 @@ export async function buildWakeFiles(
           )
         }
       } else if (hCase.step === "prepare") {
-        nowParts.push("", "No agent is running right now (preparing step). Only wait, ichor or ask are possible.")
+        nowParts.push("", "No agent is running right now (preparing step). Only wait or ask are possible.")
       } else {
         nowParts.push("", "## Signs of life", "- Unreadable (no active run found).")
       }
@@ -1586,11 +1586,11 @@ export async function buildWakeFiles(
           ? ['- LIMIT REACHED: Only "ask" is allowed in this turn.']
           : hCase.what === "twice"
             ? (hCase.step === "task"
-                ? ['- Allowed decisions: wait, repair, smaller, model, ichor, ask ("wait" lets it go on as usual and says why in one line).']
-                : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on as usual and says why in one line; "smaller" is only for a task).'])
+                ? ['- Allowed decisions: wait, repair, smaller, model, ask ("wait" lets it go on as usual and says why in one line).']
+                : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on as usual and says why in one line; "smaller" is only for a task).'])
             : hCase.step === "prepare"
-              ? ['- Allowed decisions: wait, ichor, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
-              : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
+              ? ['- Allowed decisions: wait, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
+              : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
       ]
     : [
         `- Note: ${noteId}`,
@@ -1631,8 +1631,8 @@ export async function buildWakeFiles(
     "",
     "## Ichor workspace",
     ichorWs
-      ? `Yes: "${ichorWs.name}"${q.fault ? ' (this quest is already a fault quest and may not choose "ichor")' : ""}`
-      : "No Ichor workspace is configured.",
+      ? `Automatic "ichor" quests are disabled. If a fault in Ichor itself ("${ichorWs.name}") blocked the run, use "ask" and state what was seen so the owner can decide.`
+      : 'No Ichor workspace is configured. If a fault in Ichor itself blocked the run, use "ask" and state what was seen so the owner can decide.',
     "",
     "## Other files in this folder",
     ...otherFileNames.map(f => `- ${f}`),
@@ -1711,29 +1711,68 @@ type RawFix = {
   minutes?: unknown
 }
 
-function buildIchorGoal(p: Project, q: Quest, cause: StuckCause | undefined, godText: string, hCase?: QuestHelpCase): string {
-  const parts: string[] = [
-    godText,
-    "",
-    `Seen on quest ${q.n} ("${q.title}") in workspace "${p.name}".`,
-    hCase ? `Step: ${stepLabel(q, hCase)} (${hCase.line}).` : `Stuck cause: ${cause}.`,
-  ]
-  if (q.why) parts.push("", hCase ? `Current note: ${q.why}` : `Why stuck: ${q.why}`)
-  const openFindings = (q.findings ?? []).filter(f => f.open)
-  if (openFindings.length) {
-    parts.push("", "Open findings:", ...openFindings.slice(0, 5).map(f => `- #${f.n}: ${f.text.slice(0, 800)}`))
-  }
-  const stuckTasks = tasksOf(q).filter(t => t.state === "stuck")
-  if (stuckTasks.length) {
-    parts.push("", "Stuck tasks:", ...stuckTasks.slice(0, 5).map(t => `- Task ${t.n} (${t.title}): ${(t.tried?.at(-1) ?? t.why ?? "").slice(0, 800)}`))
-  }
-  return hide(parts.join("\n")).slice(0, 6_000)
-}
+/** Turns a suspected Ichor fault into an owner-visible question without posting quests or retrying. */
+function askIchorFault(
+  p: Project,
+  q: Kept,
+  wakeN: number,
+  noteId: string,
+  fixText: string,
+  hCase?: QuestHelpCase,
+): { ok: true } {
+  const target = ichorWorkspace()
+  const existing = target
+    ? all("quest").find(o =>
+        o.project === target.id
+        && o.state !== "delivered"
+        && o.state !== "stopped"
+        && o.fault === q.id,
+      )
+    : undefined
+  const label = hCase ? `Quest ${q.n} (${stepLabel(q, hCase)})` : `Quest ${q.n}`
+  const head = q.fault
+    ? `${label} is already an Ichor fault quest`
+    : existing
+      ? `${label} may hit an Ichor fault (open quest ${existing.n})`
+      : target
+        ? `${label} may hit an Ichor fault (${cutWord(target.name, 30)}; no quest opened)`
+        : `${label} may hit an Ichor fault (no Ichor workspace; no quest opened)`
+  const diag = cutWord(hide(fixText ? `${head}: ${fixText}` : `${head}; no new quest was opened.`), FIX_LINE_MAX)
 
-function urgentTitle(q: Quest, godText: string): string {
-  const first = oneLine(godText.split(/\r?\n/)[0] ?? "").replace(/^urgent:\s*/i, "")
-  const base = first || `Fix Ichor fault blocking quest ${q.n}`
-  return cutWord(`Urgent: ${base}`, 120)
+  let rawQuestion: string
+  if (hCase?.what === "twice") {
+    rawQuestion = `${label} may hit an Ichor fault; no quest was opened. Try this step again? Yes or no.`
+  } else if (hCase) {
+    rawQuestion = `${label} may hit an Ichor fault; no quest was opened. Let it go on? Yes or no.`
+  } else if (q.fault) {
+    rawQuestion = `Quest ${q.n} is already an Ichor fault quest and got stuck. Try it again? Yes or no.`
+  } else if (!target) {
+    rawQuestion = `Quest ${q.n} may hit an Ichor fault, but no Ichor workspace exists. Try quest ${q.n} again? Yes or no.`
+  } else if (existing) {
+    rawQuestion = `Quest ${q.n} may hit an Ichor fault (open quest ${existing.n}). Try quest ${q.n} again? Yes or no.`
+  } else {
+    rawQuestion = `Quest ${q.n} may hit an Ichor fault; no quest was opened. Ask in chat to fix ${cutWord(target.name, 30)}, or try quest ${q.n} again? Yes or no.`
+  }
+  const question = cutWord(hide(rawQuestion), QUESTION_MAX)
+  const chat = `${diag}\n${question}`
+  // Save the chat message first so push.ts emits exactly one notification.
+  saveFixChat(p, q, wakeN, chat, true)
+  const nextHelp: QuestHelp = {
+    ...q.help!,
+    state: "asked",
+    question,
+    ...(hCase && { case: hCase }),
+    pending: undefined,
+    blocked: undefined,
+    after: undefined,
+    afterId: undefined,
+    forIchor: undefined,
+    until: undefined,
+    then: undefined,
+  }
+  save("quest", { ...q, help: nextHelp })
+  closeWakeNote(noteId, q.id, "answer")
+  return { ok: true }
 }
 
 function applySlowCaseAnswer(
@@ -1757,15 +1796,15 @@ function applySlowCaseAnswer(
   if (!["repair", "model", "wait", "ichor", "ask"].includes(action)) {
     return { ok: false, why: `Unknown fix action "${action}".` }
   }
+  const fixText = hide(clean(fix.text, 10_000))
+  const wakeN = m.wake!.n
+  if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText, hCase)
   if (q.help!.mustAsk && action !== "ask") {
     return { ok: false, why: 'Restart limit reached; only "ask" is allowed.' }
   }
   if (hCase.step === "prepare" && (action === "repair" || action === "model")) {
-    return { ok: false, why: 'Prepare has no agent; only "wait", "ichor" or "ask" is allowed.' }
+    return { ok: false, why: 'Prepare has no agent; only "wait" or "ask" is allowed.' }
   }
-
-  const fixText = hide(clean(fix.text, 10_000))
-  const wakeN = m.wake!.n
 
   // 1. wait: nothing changes; ONE line in owner's chat (<=200 chars); after/minutes ignored; does not count as a try.
   if (action === "wait") {
@@ -1810,54 +1849,7 @@ function applySlowCaseAnswer(
     return { ok: true }
   }
 
-  // 3. ichor: quest 51's urgent quest once; this quest does NOT wait for it and goes on.
-  if (action === "ichor") {
-    if (q.fault) {
-      return { ok: false, why: 'This quest is already an Ichor fault quest and may not choose "ichor".' }
-    }
-    const target = ichorWorkspace()
-    if (!target) {
-      return { ok: false, why: 'No Ichor workspace is configured for "ichor".' }
-    }
-    if (!fixText) return { ok: false, why: 'Action "ichor" needs what was seen in fix.text.' }
-
-    const title = urgentTitle(q, fixText)
-    const existing = all("quest").find(o =>
-      o.project === target.id
-      && o.state !== "delivered"
-      && o.state !== "stopped"
-      && !!o.fault
-      && (o.fault === q.id || alike(o.title, title)),
-    )
-    let urgent: Quest
-    if (existing) {
-      urgent = existing
-    } else {
-      const goal = buildIchorGoal(p, q, undefined, fixText, hCase)
-      urgent = post(target, {
-        title,
-        goal,
-        words: [fixText],
-        ...(target.id !== p.id && { by: p.id }),
-        fault: q.id,
-      })
-      act(urgent, "anyway")
-    }
-    const chat = formatTwoLines(
-      replyRaw,
-      `Quest ${q.n} hit a fault of Ichor itself.`,
-      `Opened urgent quest ${urgent.n} in ${target.name}; quest ${q.n} goes on.`,
-    )
-    saveFixChat(p, q, wakeN, chat, false)
-    const base = clearedCaseHelp(q.help)!
-    const tried = [...(base.tried ?? []), { n: wakeN, do: "ichor", text: cutWord(`quest ${urgent.n}: ${fixText}`, 200), at: Date.now() }].slice(-12)
-    const goOn = withGoOn(q, hCase)
-    save("quest", { ...q, ...(goOn && { goOn }), help: { ...base, tried } })
-    closeWakeNote(m.id, q.id, "answer")
-    return { ok: true }
-  }
-
-  // 4. repair or model: store decision in help.pending synchronously; tick carries it out after re-checking readLife().
+  // 3. repair or model: store decision in help.pending synchronously; tick carries it out after re-checking readLife().
   if (action === "repair") {
     if (!fixText) return { ok: false, why: 'Action "repair" needs instructions in fix.text.' }
     const pending: QuestHelpPending = {
@@ -1917,15 +1909,15 @@ function applyTwiceCaseAnswer(
   if (!["repair", "smaller", "model", "wait", "ichor", "ask"].includes(action)) {
     return { ok: false, why: `Unknown fix action "${action}".` }
   }
+  const fixText = hide(clean(fix.text, 10_000))
+  const wakeN = m.wake!.n
+  if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText, hCase)
   if (q.help!.mustAsk && action !== "ask") {
     return { ok: false, why: 'Restart limit reached; only "ask" is allowed.' }
   }
   if (action === "smaller" && hCase.step !== "task") {
     return { ok: false, why: 'Action "smaller" is only possible for a task.' }
   }
-
-  const fixText = hide(clean(fix.text, 10_000))
-  const wakeN = m.wake!.n
 
   // 1. wait: nothing changes, the held step goes on as the engine would do it today, one line in the chat.
   if (action === "wait") {
@@ -1969,53 +1961,7 @@ function applyTwiceCaseAnswer(
     return { ok: true }
   }
 
-  // 3. ichor: urgent quest once; the held step goes on.
-  if (action === "ichor") {
-    if (q.fault) {
-      return { ok: false, why: 'This quest is already an Ichor fault quest and may not choose "ichor".' }
-    }
-    const target = ichorWorkspace()
-    if (!target) {
-      return { ok: false, why: 'No Ichor workspace is configured for "ichor".' }
-    }
-    if (!fixText) return { ok: false, why: 'Action "ichor" needs what was seen in fix.text.' }
-
-    const title = urgentTitle(q, fixText)
-    const existing = all("quest").find(o =>
-      o.project === target.id
-      && o.state !== "delivered"
-      && o.state !== "stopped"
-      && !!o.fault
-      && (o.fault === q.id || alike(o.title, title)),
-    )
-    let urgent: Quest
-    if (existing) {
-      urgent = existing
-    } else {
-      const goal = buildIchorGoal(p, q, undefined, fixText, hCase)
-      urgent = post(target, {
-        title,
-        goal,
-        words: [fixText],
-        ...(target.id !== p.id && { by: p.id }),
-        fault: q.id,
-      })
-      act(urgent, "anyway")
-    }
-    const chat = formatTwoLines(
-      replyRaw,
-      `Quest ${q.n} hit a fault of Ichor itself.`,
-      `Opened urgent quest ${urgent.n} in ${target.name}; quest ${q.n} goes on.`,
-    )
-    saveFixChat(p, q, wakeN, chat, false)
-    const base = clearedCaseHelp(q.help)!
-    const tried = [...(base.tried ?? []), { n: wakeN, do: "ichor", text: cutWord(`quest ${urgent.n}: ${fixText}`, 200), at: Date.now() }].slice(-12)
-    save("quest", { ...q, help: { ...base, tried } })
-    closeWakeNote(m.id, q.id, "answer")
-    return { ok: true }
-  }
-
-  // 4. smaller: only for a task, quest 51's way, once no other task of the quest runs; until then stored and held.
+  // 3. smaller: only for a task, quest 51's way, once no other task of the quest runs; until then stored and held.
   if (action === "smaller") {
     if (!fixText) return { ok: false, why: 'Action "smaller" needs guidance in fix.text.' }
     const pending: QuestHelpPending = {
@@ -2221,14 +2167,15 @@ export function applyWakeAnswer(
   if (!["repair", "smaller", "model", "wait", "ichor", "ask"].includes(action)) {
     return { ok: false, why: `Unknown fix action "${action}".` }
   }
+  const fixText = hide(clean(fix.text, 10_000))
+  const wakeN = m.wake.n
+  if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText)
   if (q.help.mustAsk && action !== "ask") {
     return { ok: false, why: 'Repair limit reached; only "ask" is allowed.' }
   }
 
   const cause = inferStuckCause(q)
   const key = reasonKey(q, cause)
-  const fixText = hide(clean(fix.text, 10_000))
-  const wakeN = m.wake.n
 
   const recordTry = (kind: string, text?: string): QuestHelp => {
     const reasons = bumpReasons(q.help!.reasons, key, cause)
@@ -2404,69 +2351,6 @@ export function applyWakeAnswer(
       return { ok: true }
     }
     return { ok: false, why: 'Action "wait" needs an open quest number in "after" or 1..720 in "minutes".' }
-  }
-
-  // 6. ichor
-  if (action === "ichor") {
-    if (q.fault) {
-      return askOwner(
-        `Quest ${q.n} is already an Ichor fault quest and got stuck. Try it again? Yes or no.`,
-        `Quest ${q.n} cannot open another Ichor fault quest.`,
-      )
-    }
-    const target = ichorWorkspace()
-    if (!target) {
-      return askOwner(
-        `Quest ${q.n} hit an Ichor fault, but no Ichor workspace exists. Try quest ${q.n} again? Yes or no.`,
-        `Quest ${q.n} looks like a fault of Ichor itself.`,
-      )
-    }
-    if (!fixText) return { ok: false, why: 'Action "ichor" needs what was seen in fix.text.' }
-
-    const title = urgentTitle(q, fixText)
-    const existing = all("quest").find(o =>
-      o.project === target.id
-      && o.state !== "delivered"
-      && o.state !== "stopped"
-      && !!o.fault
-      && (o.fault === q.id || alike(o.title, title)),
-    )
-
-    let urgent: Quest
-    if (existing) {
-      const walk = checkWaitChain(q, existing, storeWaitLookup)
-      if (!walk.ok) return { ok: false, why: walk.why }
-      urgent = existing
-    } else {
-      const goal = buildIchorGoal(p, q, cause, fixText)
-      urgent = post(target, {
-        title,
-        goal,
-        words: [fixText],
-        ...(target.id !== p.id && { by: p.id }),
-        fault: q.id,
-      })
-      // Urgent fault quest must never wait behind the stuck quest that waits for it.
-      act(urgent, "anyway")
-    }
-
-    const nextHelp: QuestHelp = {
-      ...recordTry("ichor", `quest ${urgent.n}: ${fixText}`),
-      state: "waiting",
-      after: urgent.n,
-      afterId: urgent.id,
-      forIchor: true,
-      then: { text: "" },
-    }
-    const chat = formatTwoLines(
-      replyRaw,
-      `Quest ${q.n} hit a fault of Ichor itself.`,
-      `Opened urgent quest ${urgent.n} in ${target.name}; quest ${q.n} waits for it.`,
-    )
-    saveFixChat(p, q, wakeN, chat, false)
-    save("quest", { ...q, help: nextHelp })
-    closeWakeNote(m.id, q.id, "answer")
-    return { ok: true }
   }
 
   return { ok: false, why: "Unhandled fix action." }
