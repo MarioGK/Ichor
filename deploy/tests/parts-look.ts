@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement as h } from "react"
 import { renderToStaticMarkup as render } from "react-dom/server"
-import { Dialog, Field } from "../../src/web/game/kit.tsx"
+
+const { Dialog, Field } = await import("../../src/web/game/kit.tsx")
+assert.equal(typeof Dialog, "function", "The shared kit must provide Dialog")
+assert.equal(typeof Field, "function", "The shared kit must provide Field")
 
 for (const tag of ["input", "select", "textarea"]) {
   const field = (error?: string) => render(h(Field, {
