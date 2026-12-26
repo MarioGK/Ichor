@@ -2,9 +2,15 @@
 
 [Handbook](README.md) · [Detailed wait conditions](../waits.md)
 
+## Major changes to Ichor
+
+When a proposal substantially changes how Ichor works, the agent asks the owner before implementation. A quest uses the usual question card. A direct thread asks in that conversation. Approving the described scope also covers the corresponding handbook update. If the impact grows, expect a new question. Release approval remains separate.
+
+The [quest prompts](../../src/prompts.ts) carry the repository rule and prior answers. The [question tests](../../deploy/tests/ask.ts) check both. See [how to decide](README.md) for examples.
+
 ## Work needs a person
 
-The owner’s **Inbox** collects open questions and decisions across workspaces, including pre-release approvals. The phone bar and desktop menu share a count. Open a notification to reach the relevant decision. A question can also appear in chat, on the card and on the quest. These are views of one request.
+The owner’s **Inbox** collects open questions and decisions across workspaces, including pre-release approvals. The phone bar and desktop menu share a count. Open a notification to reach the relevant decision. You can also answer on the map or quest. The same question can appear in the God’s conversation. These are views of one request.
 
 1. Open **Answer** on the map, in Inbox or on a quest. Read all parts and the choices. For ordinary questions you can choose a marked recommendation or write your own answer. Spending, deletion and release decisions require your judgment. See [answer checks](../../deploy/tests/questions.ts). Answer the question where it appears. Put credentials in Settings. If the agent’s question could not be read, use **Try again** to recover it.
 2. Check that the answer reached the waiting agent. Its clock pauses while waiting for the owner. Independent work continues. A restart uses the saved request identity to avoid posting the same question twice.
