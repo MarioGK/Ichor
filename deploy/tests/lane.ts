@@ -117,7 +117,7 @@ const sum = (r: LaneRow) => r.steps.reduce((a, s) => a + s.minutes, 0)
   const q = mkQuest({ n: 85 })
   const others = [
     q,
-    mkQuest({ n: 80, state: "working", at: min(0), ended: undefined, events: [] }),
+    mkQuest({ n: 80, state: "working", at: min(0), ended: undefined, events: [{ at: min(0), what: "posted" }, { at: min(1), what: "begun", n: 1, server: "gamma" }] }),
     mkQuest({ n: 79, at: min(4), ended: min(20), events: events(4, 10, 15, 20) }),
     mkQuest({ n: 78, at: min(0), ended: min(2) }),
     mkQuest({ n: 77, project: "p2" }),
@@ -134,6 +134,21 @@ const sum = (r: LaneRow) => r.steps.reduce((a, s) => a + s.minutes, 0)
   const held = row(waiting, others)
   same(held.waited, 2, "waited")
   need(tellLane([held]).includes("Waited for other quests: 2 min\n"), tellLane([held]))
+}
+
+// 4b. Only work counts as beside: not a quest that is paused, asks or is stuck all that time.
+{
+  const q = mkQuest({ n: 94 })
+  const open = (n: number, state: LaneQuest["state"], ...more: Happened[]) =>
+    mkQuest({ n, state, at: min(0), ended: undefined, events: [{ at: min(0), what: "posted" }, ...more] })
+  const begun: Happened = { at: min(0), what: "begun", n: 1, server: "gamma" }
+  const others = [
+    open(95, "paused", begun, { at: min(1), what: "paused" }),
+    open(96, "asking"),
+    open(97, "stuck", begun, { at: min(1), what: "stuck" }),
+    open(98, "working", begun, { at: min(1), what: "paused" }, { at: min(6), what: "resumed" }),
+  ]
+  same(row(q, others).beside, [98], "only the quest that worked")
 }
 
 // 5. A merge conflict beside it counts only until the next quest of the project went live.

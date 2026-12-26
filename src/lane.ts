@@ -30,6 +30,26 @@ export type LaneRow = {
   pictures: number
 }
 
+/** Whether an agent of `o` was at work between `from` and `to`. A quest that is only open, or paused, ran beside nothing. */
+function atWork(o: LaneQuest, from: number, to: number): boolean {
+  const pauses: { a: number; b: number }[] = []
+  let since: number | undefined
+  for (const e of [...(o.events ?? [])].sort((a, b) => a.at - b.at)) {
+    if (e.what === "paused") since ??= e.at
+    else if ((e.what === "resumed" || e.what === "stopped") && since !== undefined) {
+      pauses.push({ a: since, b: e.at })
+      since = undefined
+    }
+  }
+  if (since !== undefined) pauses.push({ a: since, b: Infinity })
+  return past(o, [], to).runs.some(r => {
+    let a = Math.max(r.started, from)
+    const b = Math.min(r.ended ?? o.ended ?? to, to)
+    for (const p of pauses) if (p.a <= a && p.b > a) a = p.b
+    return a < b
+  })
+}
+
 /** The times of one delivered quest. `others` are the quests to compare with; `wished` counts when the quest has none. */
 export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished?: number): LaneRow | undefined {
   const live = q.ended
@@ -46,10 +66,11 @@ export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished
   const total = wish === undefined ? undefined : (live - wish) / 60_000
 
   const mates = others.filter(o => o.id !== q.id && o.project === q.project)
-  const beside = mates.filter(o => o.at < live && (o.ended ?? Infinity) > q.at).sort((a, b) => a.n - b.n)
+  const open = mates.filter(o => o.at < live && (o.ended ?? Infinity) > q.at).sort((a, b) => a.n - b.n)
+  const beside = open.filter(o => atWork(o, q.at, live))
   // Until the next quest of the project was delivered, a merge conflict elsewhere came right after this one.
   const next = Math.min(...mates.flatMap(o => o.state === "delivered" && o.ended !== undefined && o.ended > live ? [o.ended] : []))
-  const clashed = beside.filter(o => past(o, [], o.ended ?? live).again.some(a => a.cause === "merge" && a.at >= live && a.at < next))
+  const clashed = open.filter(o => past(o, [], o.ended ?? live).again.some(a => a.cause === "merge" && a.at >= live && a.at < next))
 
   return {
     id: q.id,
