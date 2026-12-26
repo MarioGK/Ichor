@@ -406,14 +406,16 @@ try {
   )
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
-  const wsPushes = sent.filter(s => s.payload.url === `/#w/${oldProject.id}/quest/${qAgentWs.id}`)
   need(
-    wsPushes.length === 2
-    && wsPushes.every(s => s.payload.kind === "needs" && s.payload.keys?.length === 1 && s.payload.keys[0] === wsNeedsForQ[0]!.key),
+    sent.length === 2
+    && sent.some(s => s.endpoint === epOwner1)
+    && sent.some(s => s.endpoint === epOwner2)
+    && sent.every(s => s.payload.url === "/alpha/41-choose-export-layout"
+      && s.payload.kind === "needs" && s.payload.keys?.length === 1 && s.payload.keys[0] === wsNeedsForQ[0]!.key),
     `Agent question should send 1 notification per owner device with quest URL: ${JSON.stringify(sent)}`,
   )
-  const wsQTag = wsPushes[0]!.payload.tag as string
-  const wsQKeys = wsPushes[0]!.payload.keys as string[]
+  const wsPayload = sent[0]!.payload
+  const wsQTag = wsPayload.tag as string
   sent.length = 0
 
   // Answering the question closes the notification on every device (server close push + client shouldCloseNotification).
@@ -423,7 +425,7 @@ try {
     "Answered agent question must leave zero open needs.")
   need(
     notifyMod.shouldCloseNotification(
-      { tag: wsQTag, data: { kind: "needs", url: `/#w/${oldProject.id}/quest/${qAgentWs.id}`, keys: wsQKeys } },
+      { tag: wsQTag, data: wsPayload },
       { needs: push.currentNeeds(), quests: store.all("quest"), open: {}, visible: false },
     ),
     "shouldCloseNotification must close the notification on open devices once answered.",
