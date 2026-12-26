@@ -7,8 +7,10 @@ export function quickAnswers(raw: unknown): string[] {
   for (const answer of raw) {
     if (typeof answer !== "string") continue
     const label = answer.trim()
-    if (bare.has(label.normalize("NFC").toLowerCase())) return []
-    if (!label || label.length > 30 || /[\x00-\x1f\x7f]/.test(label)) continue
+    // Fold only for comparison. Keep the God's wording and spacing on the button.
+    const folded = label.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Cf}\s]/gu, "")
+    if (bare.has(folded)) return []
+    if (!folded || label.length > 30 || /[\x00-\x1f\x7f]/.test(label)) continue
     if (choices.length < 2 && !choices.includes(label)) choices.push(label)
   }
   return choices

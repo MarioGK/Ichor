@@ -199,7 +199,9 @@ try {
 
   const keep = "Keep the old database"
   const use = "Use  the new database"
-  for (const [index, answers] of [[], ["Yes"], ["No", keep], [use, "OK"], ["Sim", "Não"], [keep, use, "Não"]].entries()) {
+  for (const [index, answers] of [
+    [], ["Yes"], ["No", keep], [use, "OK"], ["Sim", "Não"], [keep, use, "Não"], ["Y\u200bes", keep],
+  ].entries()) {
     now += 24 * hour
     const id = "bare-" + index
     ask(id, undefined, "Which database?", answers)
