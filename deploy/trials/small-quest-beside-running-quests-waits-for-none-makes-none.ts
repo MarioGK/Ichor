@@ -2,7 +2,7 @@
 import type { Kept } from "../../src/quests.ts"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { quests, scenario, passCheck } from "../trial-kit.ts"
+import { scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("small quest beside running quests waits for none, makes none join for nothing and lands first", async c => {
   const p = c.project({ push: "alone" }, { "other.txt": "o0\n", "same.txt": "s0\n", "tiny.txt": "t0\n" })
@@ -70,7 +70,6 @@ await scenario("small quest beside running quests waits for none, makes none joi
 
   // Small quest even names "builds on quest 1" in text — still waits for none and lands first!
   const qSmall = c.post(p, { title: "Tiny copy fix", goal: `Tiny change builds on quest ${qOther.n} and updates tiny.txt`, small: true })
-  quests.setQuestModel(qSmall, "party", p.models.party)
   const doneSmall = await c.waitFor(qSmall.id, x => x.state === "delivered" && !!x.cleaned)
   need(!doneSmall.behind?.length, "Small quest must never wait behind other quests.")
   need(c.store.get("quest", qOther.id)?.state === "judging" && c.store.get("quest", qSame.id)?.state === "working",

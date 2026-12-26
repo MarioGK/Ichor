@@ -1,7 +1,7 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { quests, scenario, passCheck } from "../trial-kit.ts"
+import { scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("small quest fails its second look and goes the normal way", async c => {
   const p = c.project({ push: "alone" }, { "btn.txt": "blue\n" })
@@ -50,7 +50,6 @@ await scenario("small quest fails its second look and goes the normal way", asyn
   }))
 
   const q = c.post(p, { title: "Make button green", goal: "btn.txt says green", small: true })
-  quests.setQuestModel(q, "party", p.models.party)
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   need(smallJudgeRounds === 2, `Expected 2 quick looks before leaving the lane, saw ${smallJudgeRounds}.`)
   need(repairRuns === 1, `Expected 1 repair between round 1 and round 2 look, saw ${repairRuns}.`)

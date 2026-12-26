@@ -654,7 +654,7 @@ export async function bring(s: Server | undefined, ids: string[] | undefined): P
 const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[]) =>
   pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid })
 
-/** The models that wrote the quest, which its Angel should not be. */
+/** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
 const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
 
 export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>

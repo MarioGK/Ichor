@@ -1,7 +1,7 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { quests, models, scenario } from "../trial-kit.ts"
+import { models, scenario } from "../trial-kit.ts"
 
 await scenario("small quest is built, looked at once and delivered", async c => {
   const fallbackJudge = "claudeAgent/claude-sonnet-5-6:high"
@@ -31,7 +31,6 @@ await scenario("small quest is built, looked at once and delivered", async c => 
   }))
 
   const q = c.post(p, { title: "Change greeting word", goal: "Change world to Ichor in copy.txt", small: true, wished: Date.now() - 5_000 })
-  quests.setQuestModel(q, "party", p.models.party)
   need(q.small === true && !q.hero && q.state === "working", `Small quest must skip Leader and enter working immediately: ${JSON.stringify(q)}`)
   need(!(q.events ?? []).some(e => e.what === "taken"), "Small quest must not emit a taken event.")
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
@@ -59,7 +58,6 @@ await scenario("small quest is built, looked at once and delivered", async c => 
   }))
   try {
     const q2 = c.post(p, { title: "Medium limit fallback", goal: "Update copy.txt", small: true })
-    quests.setQuestModel(q2, "party", p.models.party)
     const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
     need(judgeModels.join(",") === "claudeAgent/claude-opus-5-6:medium,claudeAgent/claude-sonnet-5-6:medium",
       `Limit on medium-effort look must charge allowed model and switch to fallback at medium, saw ${judgeModels.join(",")}`)

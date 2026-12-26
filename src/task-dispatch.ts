@@ -2,7 +2,6 @@ import { canRun, modelList } from "./catalog.ts"
 import { makerOf, splitModel } from "./model-list.ts"
 import { allow, allowedFor } from "./models.ts"
 import { assessTask } from "./task-assessment.ts"
-import { routeTask } from "./task-routing.ts"
 import { positiveCatalogServers } from "./task-routing-match.ts"
 import { rulesOf } from "./taught.ts"
 import { choose } from "./teach.ts"
@@ -35,9 +34,7 @@ export function planTask(p: Project | undefined, raw: { model?: unknown; rule?: 
     const rule = choose(rulesOf(p), { rule: raw.rule, model: legacyModel }, `${task.title} ${task.brief}`, modelList().models, allowedFor(p, "party"))
     if (rule.rule) choice = { ...rule, modelSource: "rule" }
     else if (named) choice = ownerModel(named)
-    const decision = routeTask(p, { ...task, ...assessment, ...choice })
-    if ("wait" in decision) choice.modelWhy = decision.wait
-    else choice = { ...choice, ...chosenFields(choice, decision) }
+    choice.modelWhy = "The builder is checked against current settings at launch."
   }
   return { ...assessment, ...choice }
 }
@@ -56,16 +53,8 @@ export function chosenFields(t: Choice & Preference, decision: Choice, q?: Quest
   return { ...fields(decision), plannedChoice: temporary ? original : undefined }
 }
 
-// The fast lane has no Leader to assess instructions added while waiting.
-// Check each independently so an earlier copy edit cannot mask a new risk.
 export function currentAssessment(t: Work, q: Quest) {
-  const assessment = assessTask(t, t, q.small)
-  if (!q.small || assessment.risk === "high") return assessment
-  for (const brief of q.words ?? []) {
-    const extra = assessTask({}, { title: "", brief }, true)
-    if (extra.risk === "high") return extra
-  }
-  return assessment
+  return assessTask(t, { ...t, files: [...(q.files ?? []), ...(t.files ?? [])] }, q.small)
 }
 
 export function currentTask(t: Work, q: Quest) {

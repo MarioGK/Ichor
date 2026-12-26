@@ -259,7 +259,7 @@ export const modelGuide = (p: Project, wish = "") => {
 ${rules}
 For each task set "rule" to the R number whose kind of work it is, and "model" to its model. Rule not usable now: still name it, leave "model" empty; Ichor takes the next that fits. A model that the person names in this quest wins: set "model", leave "rule" empty. No rule fits: leave both empty. When one is at its limit, Ichor takes the next that fits. Leave "judge" empty for the usual Angel; whoever built something never checks it.${p.routing?.trim() ? " These rules win over the owner's older words." : ""}`
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `${tiers}${p.routing?.trim() ? "The owner's text about models decides which to name." : `Leave "model" empty unless the person explicitly names a model in this quest, so Ichor picks from each task's "hard" and "risk" assessment.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
+    ? `${tiers}${p.routing?.trim() ? "The owner's text about models decides which to name." : `Leave "model" empty unless the person explicitly names a model in this quest, so Ichor uses the chosen model until its limit.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
     : undefined
 }
 

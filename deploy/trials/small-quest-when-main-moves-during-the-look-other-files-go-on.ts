@@ -2,7 +2,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { need, root } from "../trial-root.ts"
-import { quests, gitCmd, scenario, passCheck } from "../trial-kit.ts"
+import { gitCmd, scenario, passCheck } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("small quest when main moves during the look: other files go on without a second look, same file tests the join", async c => {
@@ -29,7 +29,6 @@ await scenario("small quest when main moves during the look: other files go on w
     },
   }))
   const q1 = c.post(p1, { title: "Small other file move", goal: "Update a.txt to a1", small: true })
-  quests.setQuestModel(q1, "party", p1.models.party)
   const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned)
   need(j1 === 1 && checks1 === 0, `Other file moved on main must need 1 look and 0 checks, saw judge=${j1} checks=${checks1}.`)
   need(done1.commit === c.mainCommit(p1), "Merged commit must be on main.")
@@ -59,7 +58,6 @@ await scenario("small quest when main moves during the look: other files go on w
     },
   }))
   const q2 = c.post(p2, { title: "Small same file move", goal: "Update top of shared.txt", small: true })
-  quests.setQuestModel(q2, "party", p2.models.party)
   const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
   const tests2 = (done2.events ?? []).filter(e => e.what === "step" && e.step === "test")
   need(j2 === 1 && checks2 === 0, `Same file moved on main must get 1 look and 0 helper checks, saw judge=${j2} checks=${checks2}.`)

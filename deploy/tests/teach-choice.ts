@@ -1,6 +1,6 @@
 /**
  * The rules of "Teach" count: the Leader is told them, the same plan answer follows a changed rule,
- * a limit leads to the next fitting model, and the Angel is not the model that built the quest.
+ * a limit leads to the next fitting model, and the chosen Angel stays until its limit.
  */
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -43,7 +43,7 @@ try {
 
   // 2. Without any rules it lists the allowed models without telling the Leader to use the first party model for simple work.
   const none = { ...p, teach: [] }
-  const expected = "Party (scout, builder, tester): x/ant, x/bee, x/cee\nAngel: x/ant, x/bee\nLeave \"model\" empty unless the person explicitly names a model in this quest, so Ichor picks from each task's \"hard\" and \"risk\" assessment. Leave \"model\" or \"judge\" (the model of the Angel) empty to use the usual model of that tier."
+  const expected = "Party (scout, builder, tester): x/ant, x/bee, x/cee\nAngel: x/ant, x/bee\nLeave \"model\" empty unless the person explicitly names a model in this quest, so Ichor uses the chosen model until its limit. Leave \"model\" or \"judge\" (the model of the Angel) empty to use the usual model of that tier."
   need(prompts.modelGuide(none) === expected, `Without rules the model text changed:\n${prompts.modelGuide(none)}`)
   need(!prompts.modelGuide(none)!.includes("x/ant for simple parts"), "Without rules the guide must not push the first party model for simple work.")
   need(!prompts.leader(none, quest, x).includes('"rule"'), "Without rules a task has no rule to name.")
