@@ -1129,6 +1129,12 @@ async function starting(p: Kept, snapshot: Project) {
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
+  function acceptStart() {
+    if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) return false
+    // A successful turn in any lane ends the outage for wakes queued at its start.
+    for (const m of open) if (m.wake && m.id !== wakeNote?.id) wakeStarted(p.id, m)
+    return true
+  }
   const chosen = pick(p, "god")
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
@@ -1191,7 +1197,7 @@ async function starting(p: Kept, snapshot: Project) {
         }
       }, r => {
         if (changed()) { leftRun = r; return }
-        if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) { stopped = r; return }
+        if (!acceptStart()) { stopped = r; return }
         saveNotesWent(p, notes, turnWent)
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
@@ -1246,7 +1252,7 @@ async function starting(p: Kept, snapshot: Project) {
       addLeaving(p.id, run)
       return
     }
-    if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) {
+    if (!acceptStart()) {
       await t3.stop(run).catch(() => {})
       return
     }

@@ -189,7 +189,9 @@ case "$1 $2" in
     if [ -e "$HOME/fail" ]; then echo private-detail >&2; exit 1; fi
     echo '{"threadId":"fresh"}' ;;
   "thread send") cat >"$HOME/sent"; echo '{}' ;;
-  "thread show") echo '{"thread":{"status":"running","link":"http://t3/x","branch":"b","runCount":1},"messages":[]}' ;;
+  "thread show")
+    if [ -e "$HOME/answer" ]; then cat "$HOME/answer"; exit 0; fi
+    echo '{"thread":{"status":"running","link":"http://t3/x","branch":"b","runCount":1},"messages":[]}' ;;
   *) echo '{}' ;;
 esac
 `, { mode: 0o755 })
@@ -283,6 +285,54 @@ for (const id of ["fresh", "reused"]) {
   assert.deepEqual(replies(id), [])
 }
 console.log("Fresh and reused starts cleared the delay without a later question.")
+
+for (const id of ["chat-fresh", "chat-reused"]) {
+  server(30)
+  fixture(id)
+  const chat = `older-${id}`
+  save("message", { id: chat, project: id, from: "you", note: "open", text: "Hello", at: now - 1 })
+  if (id === "chat-fresh") {
+    const other = "replaced-during-chat"
+    stuckTick(save("quest", { ...quest(id), id: other, n: all("quest").length + 1, help: undefined }))
+    await start(id, true)
+    assert.match(say(quest(id)).now, /T3 Code/i)
+    await start(id, false, () => {
+      const q = quest(other), n = q.help!.n + 1
+      stuckTick(save("quest", { ...q, help: { ...q.help!, n, blocked: { n, ticks: 2, since: now, why: "New delay" } } }))
+    })
+    assert.equal(quest(other).help?.blocked?.why, "New delay")
+  } else {
+    save("project", { ...project(id), god: { server: "local", model, thread: id, link: "l", started: now - 10, ended: now } })
+    spent(model)
+    await ticks(id, 29)
+    assert.equal(quest(id).help?.blocked?.ticks, 29)
+    limited.clear()
+    await ticks(id)
+    assert.equal(project(id).god?.thread, id)
+  }
+  assert.deepEqual(project(id).reading, [chat])
+  assert.equal(note(id).note, "open")
+  assert.equal(quest(id).help?.blocked, undefined)
+  assert.doesNotMatch(say(quest(id)).now, /T3 Code|model.*limit/i)
+
+  const answer = { reply: "Hello.", notes: [{ id: chat.slice(-6), became: "answer" }] }
+  writeFileSync(join(dir, "answer"), JSON.stringify({
+    thread: { status: "completed", link: "http://t3/x", runCount: 2 },
+    messages: [{ role: "assistant", text: JSON.stringify(answer) }],
+  }))
+  await ticks(id)
+  rmSync(join(dir, "answer"))
+  assert.equal(get("message", chat)?.note, "done")
+  now += 1_000
+  spent(model)
+  await ticks(id)
+  limited.clear()
+  assert.equal(quest(id).help?.blocked?.ticks, 1)
+  assert.equal(quest(id).help?.blocked?.since, now)
+  assert.equal(needsYou(quest(id)), false)
+  assert.equal(replies(id).some(m => m.asks), false)
+}
+console.log("An older chat recovered on fresh and reused threads. A later outage began at attempt one.")
 
 for (const id of ["superseded", "closed", "late-success"]) {
   server(30)
