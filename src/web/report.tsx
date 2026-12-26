@@ -8,15 +8,16 @@ import { shortModel } from "./promises.tsx"
 
 const long = (text: string) => text.length > 600 || text.split("\n").length > 10
 
-export const ReportView = memo(function ReportView({ report, canAct, tell, linkOf }: {
+export const ReportView = memo(function ReportView({ report, canAct, tell, linkOf, cite }: {
   report: Report
   /** Only the owner, in a workspace that runs, may make quests of the suggestions. */
   canAct: boolean
   tell: (what: string, text?: string) => boolean
   /** Where the quest with this number is shown. */
   linkOf?: (n: number) => string | undefined
+  cite?: { "data-cite"?: string }
 }) {
-  return <section className="report" aria-label="The answer" data-target="report">
+  return <section className="report" aria-label="The answer" data-target="report" {...cite}>
     <p className="report-short">{report.short}</p>
     {report.text && (long(report.text)
       ? <details className="report-fold"><summary><Icon name="down" size={16} />Read the full report</summary><Markdown text={report.text} /></details>

@@ -201,7 +201,7 @@ export function Menu({
                   archived: !!p.archived,
                 })
                 const fallback = s.lastMessage
-                  ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || "Attached a file"}`
+                  ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || (s.lastMessage.cites?.length ? "Cited a passage" : "Attached a file")}`
                   : "No messages yet"
                 const askLine = !!sl?.ask
                 const ask = pc.needsYou

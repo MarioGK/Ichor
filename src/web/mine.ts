@@ -1,6 +1,6 @@
 /** One's own message stands in the chat at once, with the id that it keeps. What takes longer than a second is in the outbox, which says so. */
 import { useEffect, useMemo, useState } from "react"
-import type { Message } from "../types.ts"
+import type { Cite, Message } from "../types.ts"
 import type { State } from "./live.ts"
 import { useOutbox } from "./outbox.ts"
 
@@ -29,6 +29,23 @@ export function useWithMine(live: State): Message[] {
       id: m.id, project: m.target.project ?? "", from: "you", by: m.person, text: m.text, at: Math.max(m.at, last + 1 + n),
       ...(m.media && { media: m.media }),
       ...(m.re && { re: { ...(m.re.message && { message: m.re.message }), ...(m.re.quest && { quest: m.re.quest }), from: m.re.quest && !m.re.message ? "quest" : live.message.find(x => x.id === m.re!.message)?.from === "god" ? "god" : "you", text: m.re.text } }),
+      ...(m.cites?.length && {
+        cites: m.cites.map((c): Cite => ({
+          ...(c.message && { message: c.message }),
+          ...(c.quest && { quest: c.quest }),
+          ...(c.project && { project: c.project }),
+          from: c.quest && !c.message ? "quest" : live.message.find(x => x.id === c.message)?.from === "god" ? "god" : "you",
+          ...(c.part && { part: c.part }),
+          ...(c.task && { task: c.task }),
+          ...(c.agent && { agent: c.agent }),
+          ...(c.turn !== undefined && { turn: c.turn }),
+          ...(c.change && { change: c.change }),
+          where: c.where,
+          text: c.text,
+          ...(c.of !== undefined && { of: c.of }),
+          ...(c.note?.trim() && { note: c.note.trim() }),
+        })),
+      }),
     }))]
   }, [live.message, key])
 }
