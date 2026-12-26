@@ -33,6 +33,9 @@ const { godStep, godFailed } = await import("../../src/god.ts")
 const { stuckTick, fixChatId, wakeNoteId } = await import("../../src/stuck.ts")
 const { say, needsYou } = await import("../../src/status.ts")
 const { spent, limited } = await import("../../src/models.ts")
+const { waitTiming } = await import("../../src/waits.ts")
+// These child processes measure wake ticks independently of the conversation delay.
+waitTiming.delayMs = 0
 await openStore()
 
 const model = "claudeAgent/x"
