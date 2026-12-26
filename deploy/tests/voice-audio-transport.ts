@@ -67,8 +67,8 @@ try {
   const message = typed + "\n" + brought.text
   const run = mkRun(mkThread("required").threadId)
   const send = () => t3.send(run, message, { guard: () => true, answers: true }, sound)
-  const launch = () => t3.start(srv, project, {
-    title: "[Q4][T4][BUILDER] Required audio", branch: "ichor/required-launch", base: "origin/main", model, message, sound,
+  const launch = (guard?: () => boolean) => t3.start(srv, project, {
+    title: "[Q4][T4][BUILDER] Required audio", branch: "ichor/required-launch", base: "origin/main", model, message, sound, guard,
   })
   const att = sound.attachments[0]!
   for (const attachments of [[], [{ ...att, name: "bad\n.wav" }], Array(2).fill({ ...att, sizeBytes: 26 * MiB })]) {
@@ -81,6 +81,7 @@ try {
   st.failUpload = true
   await assert.rejects(send(), AudioUnavailable)
   await assert.rejects(launch(), AudioUnavailable)
+  await assert.rejects(launch(() => true), AudioUnavailable)
   assert.equal(st.mcpLaunchCalls + st.mcpSendCalls, 0)
   st.failUpload = false
   const reject = () => Response.json({ jsonrpc: "2.0", id: 500, error: { code: -32602, message: "invalid attachment" } })
