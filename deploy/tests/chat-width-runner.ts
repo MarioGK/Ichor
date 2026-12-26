@@ -1,6 +1,6 @@
 /** Exercise the command as a black box. Only --repeat and --historical need a real browser. */
 import assert from "node:assert/strict"
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 const root = resolve(import.meta.dir, "../..")
@@ -165,12 +165,31 @@ function readings(out: string, engine: string, historical: boolean) {
   return local
 }
 
+// The proof home has no login environment. Playwright's full Chrome also
+// links CUPS, which may be installed outside the system nix-ld library set.
+function chromiumLibraries() {
+  const lib = "/run/current-system/sw/share/nix-ld/lib"
+  if (!existsSync(join(lib, "ld.so"))) return
+  process.env.NIX_LD ||= join(lib, "ld.so")
+  const paths = new Set((process.env.NIX_LD_LIBRARY_PATH || lib).split(":"))
+  paths.add(lib)
+  if (![...paths].some(path => existsSync(join(path, "libcups.so.2")))) {
+    const cups = readdirSync("/nix/store").find(name =>
+      name.includes("-cups-") && existsSync(join("/nix/store", name, "lib/libcups.so.2")))
+    if (cups) paths.add(join("/nix/store", cups, "lib"))
+  }
+  process.env.NIX_LD_LIBRARY_PATH = [...paths].join(":")
+}
+
 async function real(historical: boolean) {
   const bin = process.env.ICHOR_CHROME?.trim()
   assert(bin, "Set ICHOR_CHROME to the installed Chromium executable")
   const chrome = resolve(bin)
   // Keep the selected launcher name (headless shell uses different flags).
   realpathSync(chrome)
+  // Bun.spawn defaults to the environment at Bun startup. Both the version
+  // probe and ChromiumBrowser.launch must inherit these paths from command().
+  chromiumLibraries()
   const cwd = historical ? historicalTree() : root
   for (let i = 1; i <= (historical ? 1 : 3); i++) {
     const { code, out, err } = await command(cwd, chrome, "run-" + i, 165_000)

@@ -1,7 +1,6 @@
 /** bun deploy/tests/chat-width.ts — exact widths, including local table and sign overflow. */
 import { Database } from "bun:sqlite"
-import { existsSync, mkdirSync, rmSync } from "node:fs"
-import { readdir } from "node:fs/promises"
+import { mkdirSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
 import type { Message } from "../../src/types.ts"
 import { withPhoneLifecycle, type PhoneLifecycle } from "../phone-lifecycle.ts"
@@ -178,22 +177,6 @@ async function stage<T>(name: string, ms: number, run: () => Promise<T>): Promis
   }
 }
 
-// The proof home has no login environment. Playwright's full Chrome also
-// links CUPS, which may be installed outside the system nix-ld library set.
-async function chromiumLibraries() {
-  const lib = "/run/current-system/sw/share/nix-ld/lib"
-  if (!existsSync(join(lib, "ld.so"))) return
-  process.env.NIX_LD ||= join(lib, "ld.so")
-  const paths = new Set((process.env.NIX_LD_LIBRARY_PATH || lib).split(":"))
-  paths.add(lib)
-  if (![...paths].some(path => existsSync(join(path, "libcups.so.2")))) {
-    const cups = (await readdir("/nix/store")).find(name =>
-      name.includes("-cups-") && existsSync(join("/nix/store", name, "lib/libcups.so.2")))
-    if (cups) paths.add(join("/nix/store", cups, "lib"))
-  }
-  process.env.NIX_LD_LIBRARY_PATH = [...paths].join(":")
-}
-
 async function discover(life: PhoneLifecycle, kind: "chromium" | "webkit") {
   const explicit = kind === "chromium" && process.env.ICHOR_CHROME?.trim()
   // The shared finders use synchronous version probes. Keep those off the
@@ -201,7 +184,6 @@ async function discover(life: PhoneLifecycle, kind: "chromium" | "webkit") {
   const helper = `import {findChromium, findWebKit} from ${JSON.stringify(resolve(import.meta.dir, "../phone.ts"))};
     console.log(JSON.stringify(${kind === "chromium" ? "findChromium()" : "findWebKit().bin"} ?? null))`
   if (explicit) {
-    await chromiumLibraries()
     life.check()
     const proc = Bun.spawn([resolve(explicit), "--version"], { detached: true, stdout: "ignore", stderr: "ignore" })
     const stop = life.child(proc.pid, proc.exited)
