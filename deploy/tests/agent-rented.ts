@@ -200,11 +200,12 @@ type MockInstance = {
   failInstall: boolean
 }
 
-type ExecEntry = { inst: string; kind: "setup" | "measure" | "install-agent" | "skills" | "ping" | "park" | "other"; at: number; script: string }
+type ExecEntry = { inst: string; kind: "setup" | "probe" | "measure" | "install-agent" | "skills" | "ping" | "park" | "other"; at: number; script: string }
 type ApiEntry = { what: "create" | "start" | "sleep" | "delete"; inst: string; at: number }
 
 const instances = new Map<string, MockInstance>()
 const execLog: ExecEntry[] = []
+const answerModel = Promise.withResolvers<void>()
 const apiLog: ApiEntry[] = []
 let seq = 0
 let nextFailInstall = false
@@ -245,6 +246,13 @@ const away = Bun.serve({
       if (/pkill|t3 serve|npm install|t3 thread list/.test(decoded)) {
         execLog.push({ inst: instId, kind: "setup", at: Date.now(), script: decoded })
         return Response.json({ exit_code: 0, stdout: "", stderr: "" })
+      }
+
+      // Let the real agent and skills finish while the first model probe is still outstanding.
+      if (decoded.includes("@answers $k") && decoded.includes("@silent $k")) {
+        execLog.push({ inst: instId, kind: "probe", at: Date.now(), script: decoded })
+        await answerModel.promise
+        return Response.json({ exit_code: 0, stdout: "@answers claudeAgent/a\n", stderr: "" })
       }
 
       // Measure script (only reaches /exec if agent is disconnected; never touch port 3773).
@@ -430,6 +438,7 @@ Object.assign(process.env, {
 
 const store = await import("../../src/store.ts")
 const servers = await import("../../src/servers.ts")
+const { canRun } = await import("../../src/catalog.ts")
 const agents = await import("../../src/agents.ts")
 const homeFolder = await import("../../src/home.ts")
 const skills = await import("../../src/skills.ts")
@@ -594,6 +603,15 @@ try {
   need(inst1AgentExec && inst1AgentExec.script.includes("ICHOR_CODE="), "Agent install did not pass ICHOR_CODE in env")
   need(inst1Execs.every(e => !e.script.includes(key1)), "Agent key must NEVER appear in any a37.exec payload")
   need(!inst1Execs.some(e => e.kind === "skills"), `Skills should have used connected agent, not exec: ${JSON.stringify(inst1Execs.map(e => e.kind))}`)
+
+  // The machine is ready, but a conversation restricted to it still needs its model's answer.
+  const model = p1.models.god
+  await until("Missing model probe", () => execLog.some(e => e.inst === inst1Id && e.kind === "probe"))
+  const pending = servers.place(p1, undefined, model, s => s.id === srv1Id && canRun(s, model), true)
+  need("full" in pending && pending.cause === "room" && !pending.none && pending.full.includes("still checks"),
+    `Pending model probe was not reported as a wait: ${JSON.stringify(pending)}`)
+  answerModel.resolve()
+  await until("The machine did not register the model answer", () => canRun(srv1Id, model))
 
   // ============================================================================
   // 3. With agent connected, measuring uses NO exec and an idle machine gets NO exec
