@@ -21,6 +21,7 @@ import { collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx
 import { serverGlance } from "../../src/web/game/glance.ts"
 import { HistoryPage, HistoryTable } from "../../src/web/game/history.tsx"
 import { Menu } from "../../src/web/game/menu.tsx"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { Servers } from "../../src/web/game/servers.tsx"
 import { loadAllBeings } from "../../src/web/game/sigil/being.ts"
 import { projectGodGlance, World } from "../../src/web/game/world.tsx"
@@ -756,19 +757,32 @@ function readNeedsBarCount(html: string): number {
 
 function readServersNumbers(html: string): {
   headAgents: number
-  byMachine: Record<string, { state: string; agents: number; rows: number }>
+  headOther: number
+  headLine: string
+  byMachine: Record<string, { state: string; agents: number; other: number; rows: number; live: boolean; hasLiveDot: boolean }>
 } {
-  const lineText = stripTags(extractByClass(html, "sv-line"))
-  const headAgents = parseAgents(lineText)
-  const byMachine: Record<string, { state: string; agents: number; rows: number }> = {}
+  const headLine = stripTags(extractByClass(html, "sv-line"))
+  const headAgents = parseAgents(headLine)
+  const headOther = parseCount(headLine, /(\d+)\s+other\s+work\b/i)
+  const byMachine: Record<string, { state: string; agents: number; other: number; rows: number; live: boolean; hasLiveDot: boolean }> = {}
   const cards = [...html.matchAll(/<article\b[^>]*class="sv-machine[^"]*"[\s\S]*?<\/article>/gi)].map(m => m[0])
   for (const card of cards) {
     const name = stripTags(card.match(/<h3 class="sv-mname">([\s\S]*?)<\/h3>/i)?.[1] ?? "")
-    const state = stripTags(card.match(/<span class="sv-mstate"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "")
+    const stateMatch = card.match(/<span class="sv-mstate"([^>]*)>([\s\S]*?)<\/span>/i)
+    const state = stripTags(stateMatch?.[2] ?? "")
+    const live = !!(stateMatch?.[1] && /data-live="true"/.test(stateMatch[1]))
+    const hasLiveDot = card.includes('class="sv-live-dot"')
     const rows = [...card.matchAll(/class="sv-m-agent"/g)].length
-    byMachine[name] = { state, agents: parseAgents(state), rows }
+    byMachine[name] = {
+      state,
+      agents: parseAgents(state),
+      other: parseCount(state, /(\d+)\s+other\s+work\b/i),
+      rows,
+      live,
+      hasLiveDot,
+    }
   }
-  return { headAgents, byMachine }
+  return { headAgents, headOther, headLine, byMachine }
 }
 
 function readHistoryNumbers(pageHtml: string, fullTableHtml: string): {
@@ -1162,8 +1176,11 @@ for (const [name, actual] of [["Menu", menuAll], ["Start", worldAll]] as const) 
   need(actual.agents === EXPECTED.all.agents, `${name} All Gods agents=${actual.agents}, expected ${EXPECTED.all.agents}`)
 }
 need(serversRead.headAgents === EXPECTED.all.agents, `Servers head agents=${serversRead.headAgents}, expected ${EXPECTED.all.agents}`)
+need(serversRead.headOther === 0, `Owner Servers head must have 0 other work, got ${serversRead.headOther}`)
 need(serversRead.byMachine.north?.agents === EXPECTED.all.northAgents, `Servers north agents=${serversRead.byMachine.north?.agents}, expected ${EXPECTED.all.northAgents} (must ignore stale load.turns=9)`)
 need(serversRead.byMachine.south?.agents === EXPECTED.all.southAgents, `Servers south agents=${serversRead.byMachine.south?.agents}, expected ${EXPECTED.all.southAgents}`)
+need(serversRead.byMachine.north?.state === "5 agents" && serversRead.byMachine.north.live && serversRead.byMachine.north.hasLiveDot, `Owner north label must stay "5 agents" and live, got ${JSON.stringify(serversRead.byMachine.north)}`)
+need(serversRead.byMachine.south?.state === "3 agents" && serversRead.byMachine.south.live && serversRead.byMachine.south.hasLiveDot, `Owner south label must stay "3 agents" and live, got ${JSON.stringify(serversRead.byMachine.south)}`)
 need(serversRead.byMachine.north?.rows === Math.min(4, EXPECTED.all.northAgents), `Servers north preview rows mismatch`)
 need(serversRead.byMachine.south?.rows === EXPECTED.all.southAgents, `Servers south agent rows=${serversRead.byMachine.south?.rows}, expected ${EXPECTED.all.southAgents}`)
 need(northGlance.running.length === EXPECTED.all.northAgents, `serverGlance(north).running.length=${northGlance.running.length}, expected ${EXPECTED.all.northAgents}`)
@@ -1471,6 +1488,157 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
     `Member needs mismatch across pages: menu=${mMenu.needs}, board=${mBoard.needs}, chat=${mChatHead.status.needs}, gold=${mGold.length}`)
   need(mGold.some((g: { targetId: string }) => g.targetId === "m-l-member-ask") && !mGold.some((g: { targetId: string }) => g.targetId === "m-l-question"),
     "Member gold bar must include member-addressed question and exclude owner question")
+
+  // Member Servers: agents and other work stay split on each machine and add up to the head
+  const memberRoutines = live.routine.filter(r => r.project === lantern.id)
+  const memberServers: Server[] = live.server.map(s => ({ ...s, ssh: null, other: 1 }))
+  const memberServersLive: State = {
+    ...memberLive,
+    routine: memberRoutines,
+    server: memberServers,
+  }
+  const mServersHtml = renderToStaticMarkup(createElement(Servers, { live: memberServersLive, tasks, now: NOW }))
+  const mServersRead = readServersNumbers(mServersHtml)
+  const mNorth = mServersRead.byMachine.north
+  const mSouth = mServersRead.byMachine.south
+  need(mServersRead.headAgents === EXPECTED.lantern.agents && mServersRead.headOther === 2 && mServersRead.headLine.includes("2 other work"),
+    `Member Servers head must show ${EXPECTED.lantern.agents} agents and 2 other work, got: "${mServersRead.headLine}"`)
+  need(mNorth?.state === `${EXPECTED.lantern.northAgents} agents · 1 other work` && mNorth.live && mNorth.hasLiveDot,
+    `Member north label must be "${EXPECTED.lantern.northAgents} agents · 1 other work" and live, got ${JSON.stringify(mNorth)}`)
+  need(mSouth?.state === `${EXPECTED.lantern.southAgents} agents · 1 other work` && mSouth.live && mSouth.hasLiveDot,
+    `Member south label must be "${EXPECTED.lantern.southAgents} agents · 1 other work" and live, got ${JSON.stringify(mSouth)}`)
+  need((mNorth?.agents ?? 0) + (mSouth?.agents ?? 0) === mServersRead.headAgents,
+    `Member machine agents (${mNorth?.agents}+${mSouth?.agents}) must add up to head (${mServersRead.headAgents})`)
+  need((mNorth?.other ?? 0) + (mSouth?.other ?? 0) === mServersRead.headOther,
+    `Member machine other work (${mNorth?.other}+${mSouth?.other}) must add up to head (${mServersRead.headOther})`)
+
+  // Member Servers edge cases: 1 agent + 1 other work, 1 agent only, only other work, idle (sg.state), away
+  const forgeMemberServers: Server[] = [
+    { ...live.server[0]!, ssh: null, other: 1 },
+    { ...live.server[1]!, ssh: null },
+    { id: "west", ssh: null, on: true, other: 1, load: { at: ago(0.2), online: true, cores: 8, load1: 1.2, freeGb: 16, totalGb: 32, diskGb: 90, turns: 1 } },
+    { id: "east", ssh: null, on: true, load: { at: ago(0.2), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 90, turns: 0 } },
+    { id: "down", ssh: null, on: true, load: { at: ago(0.2), online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 90, turns: 0, error: "This server does not answer." } },
+  ]
+  const forgeMemberLive: State = {
+    ...live,
+    me: memberMe,
+    project: [forge],
+    quest: forgeQuests,
+    message: forgeMsgs,
+    routine: [],
+    server: forgeMemberServers,
+  }
+  const fmRead = readServersNumbers(renderToStaticMarkup(createElement(Servers, { live: forgeMemberLive, tasks, now: NOW })))
+  need(fmRead.byMachine.north?.state === "1 agent · 1 other work" && fmRead.byMachine.north.live && fmRead.byMachine.north.hasLiveDot,
+    `Member 1 agent + 1 other work label mismatch: ${JSON.stringify(fmRead.byMachine.north)}`)
+  need(fmRead.byMachine.south?.state === "1 agent" && fmRead.byMachine.south.live && fmRead.byMachine.south.hasLiveDot,
+    `Member 1 agent only label mismatch: ${JSON.stringify(fmRead.byMachine.south)}`)
+  need(fmRead.byMachine.west?.state === "1 other work" && fmRead.byMachine.west.live && fmRead.byMachine.west.hasLiveDot,
+    `Member only-other-work machine must show "1 other work" and live dot, got ${JSON.stringify(fmRead.byMachine.west)}`)
+  need(fmRead.byMachine.east?.state === "Free" && !fmRead.byMachine.east.live && !fmRead.byMachine.east.hasLiveDot,
+    `Idle member machine must show sg.state ("Free") without live dot, got ${JSON.stringify(fmRead.byMachine.east)}`)
+  need(fmRead.byMachine.down?.state === "Away" && !fmRead.byMachine.down.live && !fmRead.byMachine.down.hasLiveDot,
+    `Away member machine must show "Away" without live dot, got ${JSON.stringify(fmRead.byMachine.down)}`)
+  const fmAgentsSum = Object.values(fmRead.byMachine).reduce((n, m) => n + m.agents, 0)
+  const fmOtherSum = Object.values(fmRead.byMachine).reduce((n, m) => n + m.other, 0)
+  need(fmAgentsSum === fmRead.headAgents && fmRead.headAgents === EXPECTED.forge.agents,
+    `Forge member machine agents sum (${fmAgentsSum}) must equal head (${fmRead.headAgents})`)
+  need(fmOtherSum === fmRead.headOther && fmRead.headOther === 2,
+    `Forge member machine other work sum (${fmOtherSum}) must equal head (${fmRead.headOther})`)
+}
+
+// Quest page Now section & Board LiveWorkers: say "agents", never "active"
+{
+  const runQuest = lanternQuests.find(q => q.id === "q-l-run-1")!
+  const runTasks = tasks.filter(t => t.quest === runQuest.id)
+  const questHtml = renderToStaticMarkup(createElement(QuestPageView, {
+    q: runQuest,
+    tasks: runTasks,
+    quests: lanternQuests,
+    allTasks: tasks,
+    hero: live.leader.find(l => l.id === runQuest.hero),
+    project: lantern,
+    leaders: live.leader,
+    users: live.user,
+    media: [],
+    backTo: `w/${lantern.id}/board`,
+    backLabel: "Back to the quest board",
+    backShort: "Board",
+    now: NOW,
+    tell: () => true,
+  }))
+  const nowSec = extractByClass(questHtml, "gq-now")
+  const nowText = stripTags(nowSec)
+  need(nowSec.length > 0 && nowText.includes("2 agents"), `QuestPageView .gq-now must say "2 agents", got: "${nowText}"`)
+  need(!/\b\d+\s+active\b/i.test(nowText), `QuestPageView .gq-now must never say "N active", got: "${nowText}"`)
+
+  const makeManyAgents = (questId: string, n: number, count: number) => {
+    const q: Quest = {
+      id: questId,
+      n,
+      project: lantern.id,
+      title: `Quest with ${count} agents`,
+      goal: `Run ${count} agents at once.`,
+      state: "working",
+      hero: "lead-1",
+      round: 1,
+      at: ago(30),
+      events: [{ at: ago(30), what: "posted" }, { at: ago(20), what: "begun", n: 1, server: "north" }],
+    }
+    const qTasks: Task[] = Array.from({ length: count }, (_, i): Task => ({
+      id: `${questId}-t-${i + 1}`,
+      quest: questId,
+      n: i + 1,
+      title: `Work part ${i + 1}`,
+      brief: `Do part ${i + 1}.`,
+      role: "builder",
+      after: [],
+      state: "running",
+      tries: 1,
+      run: {
+        server: i % 2 === 0 ? "north" : "south",
+        thread: `th-${questId}-${i + 1}`,
+        link: "",
+        model: "atelier/spark:medium",
+        started: ago(10 - i),
+      },
+    }))
+    return { q, qTasks }
+  }
+
+  const five = makeManyAgents("q-l-five", 20, 5)
+  const six = makeManyAgents("q-l-six", 21, 6)
+  const manyTasks = [...five.qTasks, ...six.qTasks]
+  const manyLive: State = {
+    ...live,
+    project: [lantern],
+    quest: [five.q, six.q],
+    task: manyTasks,
+    message: [],
+    routine: [],
+  }
+  const fiveHtml = renderToStaticMarkup(createElement(BoardMod.BoardView, {
+    project: lantern,
+    view: "board",
+    quest: five.q.id,
+    live: manyLive,
+    tasks: manyTasks,
+    now: NOW,
+  }))
+  const sixHtml = renderToStaticMarkup(createElement(BoardMod.BoardView, {
+    project: lantern,
+    view: "board",
+    quest: six.q.id,
+    live: manyLive,
+    tasks: manyTasks,
+    now: NOW,
+  }))
+  const fiveWorkers = stripTags(extractByClass(fiveHtml, "gb-workers"))
+  const sixWorkers = stripTags(extractByClass(sixHtml, "gb-workers"))
+  need(fiveWorkers.includes("+1 more agent") && !fiveWorkers.includes("+1 more agents"), `Board with 5 agents must say "+1 more agent", got: "${fiveWorkers}"`)
+  need(sixWorkers.includes("+2 more agents"), `Board with 6 agents must say "+2 more agents", got: "${sixWorkers}"`)
+  need(!/more\s+active/i.test(stripTags(fiveHtml)) && !/more\s+active/i.test(stripTags(sixHtml)), `Board LiveWorkers must never say "more active"`)
 }
 
 // Guest privacy: never sees needsYou, agents, servers, or models; Board keeps "For owner"
