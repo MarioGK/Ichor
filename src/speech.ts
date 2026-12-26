@@ -710,6 +710,7 @@ async function callProxy(
     signal?: AbortSignal
   },
 ): Promise<WhisperVerbose> {
+  if (opts.file.size > PROXY_MAX_BYTES) throw new VoiceTooBigError("A recording piece may be at most 25 MB.")
   const endpoint = `${s.url.replace(/\/+$/, "")}/audio/transcriptions`
   const headers: Record<string, string> = s.token ? { authorization: `Bearer ${s.token}` } : {}
 
@@ -845,7 +846,7 @@ export async function transcribePiece(
       }
 
       return {
-        text: hide(result.text).trim().slice(0, 20_000),
+        text: hide(result.text).trim(),
         lang: result.lang || hint,
       }
     } finally {

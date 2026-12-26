@@ -5,6 +5,7 @@ import { kindOfFile } from "./file-kind.ts"
 import { MOST } from "./limits.ts"
 import { get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
+import { recordingWords } from "./voice-results.ts"
 import { decodeWav } from "./wav.ts"
 
 export { MOST }
@@ -108,7 +109,7 @@ export function parseAudioQuery(q: URLSearchParams): { seconds?: number; peaks?:
   return out
 }
 
-type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean; of?: string }
+type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean; take?: string; of?: string }
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
@@ -124,10 +125,13 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     size,
   )
   const type = detected.type
+  let words: string | undefined
   let seconds: number | undefined
   let peaks: number[] | undefined
   if (type === "audio/wav") {
-    const metrics = wavMetrics(await file.bytes())
+    const bytes = await file.bytes()
+    if (x.voiceDone && x.take) words = recordingWords(x.by, x.project, x.take, bytes)
+    const metrics = wavMetrics(bytes)
     if (metrics) { seconds = metrics.seconds; peaks = metrics.peaks }
   }
   if (type.startsWith("audio/")) {
@@ -143,6 +147,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     kind: detected.kind,
     ...(detected.odd !== undefined && { odd: detected.odd }),
     ...(detected.macros && { macros: true }),
+    ...(words && { words }),
     ...(type.startsWith("audio/") && x.voiceDone && { voice: true }),
     ...(seconds !== undefined && { seconds }),
     ...(peaks !== undefined && { peaks }),

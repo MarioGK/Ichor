@@ -380,7 +380,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     s.timeout(r, 255)
     const audioMeta = parseAudioQuery(q)
     const voiceMode = q.get("voice")
-    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...audioMeta, voiceDone: voiceMode === "done" })
+    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...audioMeta, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
     return Response.json(await voice.recorded(file, me, project, voiceMode))
   }
