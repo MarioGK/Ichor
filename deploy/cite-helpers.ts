@@ -106,60 +106,99 @@ export async function seen(page: BrowserPage, expression: string, label: string)
   throw new Error(`Never seen: ${label}`)
 }
 
-/** What is measured, once it stays the same: while a page still settles its text moves, and a drag would take the letters beside it. */
-export async function still<T>(measure: () => Promise<T>): Promise<T> {
-  let was = await measure()
-  for (let same = 0, n = 0; same < 3 && n < 60; n++) {
-    await Bun.sleep(60)
-    const now = await measure()
-    same = now && JSON.stringify(now) === JSON.stringify(was) ? same + 1 : 0
-    was = now
-  }
-  return was
-}
+type DiffDrag = { end: string; startCol?: string; endCol?: string }
+type DragPoints = { x1: number; y1: number; x2: number; y2: number; wanted: string }
 
-/** Performs a real mouse drag over the first visible element matching `selector` containing `needle`. */
-export async function mouseDragSubstring(page: BrowserPage, selector: string, needle: string) {
-  type Points = { x1: number; y1: number; x2: number; y2: number } | null
-  const measure = () => page.eval<Points>(`(() => {
-    const els = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => e.getClientRects().length > 0);
-    for (const el of els) {
-      if (!el.textContent || !el.textContent.includes(${JSON.stringify(needle)})) continue;
-      if (document.activeElement && document.activeElement.matches?.("input, textarea, select") && !el.contains(document.activeElement)) {
-        document.activeElement.blur();
-      }
-      el.scrollIntoView({ block: "center" });
-      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let n;
-      while ((n = w.nextNode())) {
-        const idx = n.data.indexOf(${JSON.stringify(needle)});
-        if (idx >= 0) {
-          const r = document.createRange();
-          r.setStart(n, idx);
-          r.setEnd(n, idx + ${needle.length});
-          const rects = [...r.getClientRects()].filter(b => b.width > 0 && b.height > 0);
-          if (!rects.length) continue;
-          const first = rects[0];
-          const last = rects[rects.length - 1];
-          return {
-            x1: Math.round(first.left + 1),
-            y1: Math.round(first.top + first.height / 2),
-            // A little past the end, else the last letter is left out where letters are narrow.
-            x2: Math.ceil(last.right + 2),
-            y2: Math.round(last.top + last.height / 2),
-          };
+function measureDrag(page: BrowserPage, selector: string, needle: string, diff?: DiffDrag) {
+  return page.eval<DragPoints>(`(async () => {
+    const { selector, needle, diff } = ${JSON.stringify({ selector, needle, diff })};
+    const root = () => diff ? document.querySelector(selector)?.shadowRoot : document;
+    // Highlighted diff words can span multiple syntax tokens.
+    function letter(text, column, last) {
+      const scope = column ? root()?.querySelector(column) : root();
+      for (const el of scope?.querySelectorAll(diff ? "[data-line]" : selector) ?? []) {
+        if (!diff && !el.getClientRects().length) continue;
+        const index = el.textContent.indexOf(text);
+        if (index < 0) continue;
+        let offset = index + (last ? text.length - 1 : 0);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (offset < node.length) {
+            const range = document.createRange();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + 1);
+            return range;
+          }
+          offset -= node.length;
         }
       }
     }
-    return null;
+    if (document.activeElement?.matches("input, textarea, select")) document.activeElement.blur();
+    const start = () => letter(needle, diff?.startCol, false);
+    start()?.startContainer.parentElement.scrollIntoView({ block: "center" });
+    let previous, count = 0;
+    const timeout = new Promise((_, reject) => setTimeout(() => {
+      reject(new Error("No stable drag points for " + needle + " in " + selector + ": " + previous));
+    }, 5000));
+    await Promise.race([document.fonts.ready, timeout]);
+    for (;;) {
+      await Promise.race([new Promise(resolve => requestAnimationFrame(resolve)), timeout]);
+      const first = start();
+      const last = letter(diff?.end ?? needle, diff?.endCol, true);
+      const a = first?.getBoundingClientRect();
+      const b = last?.getBoundingClientRect();
+      if (!a?.width || !a.height || !b?.width || !b.height) {
+        count = 0;
+        continue;
+      }
+      const points = {
+        x1: a.left + Math.min(1, a.width / 4), y1: a.top + a.height / 2,
+        x2: b.right - Math.min(1, b.width / 4), y2: b.top + b.height / 2,
+      };
+      const key = JSON.stringify(points);
+      count = key === previous ? count + 1 : 1;
+      previous = key;
+      if (count < 3) continue;
+      // For cross-column and multiline drags compare the full DOM range before
+      // the product filters the starting side or expands to whole patch lines.
+      first.setEnd(last.endContainer, last.endOffset);
+      const wanted = diff && diff.end !== needle ? first.toString() : needle;
+      if (wanted) return { ...points, wanted };
+    }
   })()`)
-  const pts = await still(measure)
-  need(pts, `Could not measure drag points for ${JSON.stringify(needle)} inside ${selector}`)
-  await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.x1, y: pts.y1 })
-  await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: pts.x1, y: pts.y1, button: "left", buttons: 1, clickCount: 1 })
-  await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round((pts.x1 + pts.x2) / 2), y: Math.round((pts.y1 + pts.y2) / 2), button: "left", buttons: 1 })
-  await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.x2, y: pts.y2, button: "left", buttons: 1 })
-  await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: pts.x2, y: pts.y2, button: "left", buttons: 0, clickCount: 1 })
+}
+
+export function shadowSelectionText(page: BrowserPage, selector: string) {
+  return page.eval<string>(`(() => {
+    const sr = document.querySelector(${JSON.stringify(selector)})?.shadowRoot;
+    if (!sr) return "";
+    const sel = window.getSelection();
+    const r = sel.getComposedRanges?.({ shadowRoots: [sr] })[0];
+    if (!r || r.collapsed) return sr.getSelection?.()?.toString() || "";
+    const live = document.createRange();
+    live.setStart(r.startContainer, r.startOffset);
+    live.setEnd(r.endContainer, r.endOffset);
+    return live.toString();
+  })()`)
+}
+
+/** Drag with real mouse events. For diffs, selector names the shadow host. */
+export async function mouseDragSubstring(page: BrowserPage, selector: string, needle: string, diff?: DiffDrag) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { wanted, ...pts } = await measureDrag(page, selector, needle, diff)
+    await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.x1, y: pts.y1 })
+    await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: pts.x1, y: pts.y1, button: "left", buttons: 1, clickCount: 1 })
+    await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: (pts.x1 + pts.x2) / 2, y: (pts.y1 + pts.y2) / 2, button: "left", buttons: 1 })
+    await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.x2, y: pts.y2, button: "left", buttons: 1 })
+    await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: pts.x2, y: pts.y2, button: "left", buttons: 0, clickCount: 1 })
+    const selected = diff
+      ? await shadowSelectionText(page, selector)
+      : await page.eval<string>(`window.getSelection().toString()`)
+    if (selected === wanted) return
+    if (attempt === 3) throw new Error(`Drag failed in ${selector}: ${JSON.stringify({ wanted, selected, pts })}`)
+    await page.eval(`window.getSelection().removeAllRanges()`)
+  }
 }
 
 /** Installs an error / CSP / console.error recorder before navigation so tests catch every runtime issue. */

@@ -33,7 +33,10 @@ import {
   need,
   parseShotsDir,
   replaceSeedDoc,
-  selectSubstring, still, seen } from "../cite-helpers.ts"
+  seen,
+  selectSubstring,
+  shadowSelectionText,
+} from "../cite-helpers.ts"
 import { leaders, NOW, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage, type SeedDoc } from "../page.ts"
 
@@ -517,10 +520,12 @@ try {
         eq(stored.cites![2]!.text, "cite-places-proof-output-7741", "s1 cite 3 proof text")
 
         // 1e. Way back: tap Plan risk cite -> opens QuestPage, unfolds Plan, lights up exact words; Back returns to chat!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[0].click();
-        })()`)
+        const openCard = async (index: number) => {
+          const cards = `document.querySelectorAll('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}] .cite-card-main')`
+          await page.waitFor(`${cards}.length === 3`, "s1 sent message and all three cards rendered")
+          await page.eval(`${cards}[${index}].click()`)
+        }
+        await openCard(0)
         await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 plan risk jumped and lit up")
         const litPlan = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litPlan.includes("wrap long command lines"), `s1 lit plan text mismatch: ${litPlan}`)
@@ -538,10 +543,7 @@ try {
         await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned to chat")
 
         // Way back to Proof output -> opens Proof row, loads /media/proofout1, lights up exact output!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[2].click();
-        })()`)
+        await openCard(2)
         await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 proof output jumped and lit up")
         const litProof = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litProof.includes("cite-places-proof-output-7741"), `s1 lit proof mismatch: ${litProof}`)
@@ -549,10 +551,7 @@ try {
         await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned from proof")
 
         // Way back to Goal (long, cut, behind Show all) -> expands Show all and lights up!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[1].click();
-        })()`)
+        await openCard(1)
         await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 long goal expanded Show all and lit up")
         await page.eval(`history.back()`)
         await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned from goal")
@@ -563,10 +562,7 @@ try {
         await ichor.restart()
         await page.reload()
         await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Fix these three quest page items."))`, "s1 chat reloaded after goal rewrite", 20_000)
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[1].click();
-        })()`)
+        await openCard(1)
         await page.waitFor(`document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s1 gone/changed banner appeared on quest page")
         const goneBannerText = await page.eval<string>(`document.querySelector(".cite-gone-banner-text")?.textContent || ""`)
         need(goneBannerText.includes("First paragraph describing why"), `s1 gone banner missing kept passage: ${goneBannerText}`)
@@ -1184,8 +1180,8 @@ try {
 
         await mouseDragSubstring(page, ".ag-said", "AGENT_SAID_901")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 mouse float on agent message")
-        const draggedAgent = await page.eval<string>(`window.getSelection().toString().trim()`)
-        need(draggedAgent.includes("SAID_901"), `s5 dragged agent text unexpected: ${JSON.stringify(draggedAgent)}`)
+        const draggedAgent = await page.eval<string>(`window.getSelection().toString()`)
+        eq(draggedAgent, "AGENT_SAID_901", "s5 dragged Agent text")
         await clickVisible(page, ".cite-float", "s5 click Cite on agent message")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s5 away bar count 1")
         await page.type("Double check mobile alignment.")
@@ -1212,8 +1208,8 @@ try {
         await assertNoOverflow(page, "s5 god turn desktop 1440px")
         await mouseDragSubstring(page, ".ag-said", "GOD_TURN_903")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 mouse float on god turn")
-        const draggedGod = await page.eval<string>(`window.getSelection().toString().trim()`)
-        need(draggedGod.includes("TURN_903"), `s5 dragged god turn text unexpected: ${JSON.stringify(draggedGod)}`)
+        const draggedGod = await page.eval<string>(`window.getSelection().toString()`)
+        eq(draggedGod, "GOD_TURN_903", "s5 dragged God text")
         await clickVisible(page, ".cite-float", "s5 click Cite on god turn")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "4"`, "s5 away bar count 4")
         await page.type("Why did you pick quest 31?")
@@ -1390,64 +1386,37 @@ try {
       })
       const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
 
-      const waitShadowLines = () => page.waitFor(`(() => {
-        const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
-        const sr = part?.querySelector("diffs-container")?.shadowRoot;
-        return Boolean(sr && sr.querySelectorAll("[data-line]").length >= 4);
-      })()`, "s6 diff shadow lines rendered", 25_000)
-
-      const dragInShadow = async (startSub: string, endSub: string, startCol?: string, endCol?: string) => {
-        const measure = () => page.eval<{ sx: number; sy: number; ex: number; ey: number } | null>(`(() => {
-          const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
-          const sr = part?.querySelector("diffs-container")?.shadowRoot;
-          if (!sr) return null;
-          const findBox = (sub, colSel, doScroll) => {
-            const root = colSel ? sr.querySelector(colSel) : sr;
-            if (!root) return null;
-            const rows = [...root.querySelectorAll("[data-line]")];
-            for (const row of rows) {
-              const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-              let text = "";
-              const nodes = [];
-              let n;
-              while ((n = walker.nextNode())) {
-                nodes.push([n, text.length, text.length + n.data.length]);
-                text += n.data;
-              }
-              const idx = text.indexOf(sub);
-              if (idx < 0) continue;
-              const end = idx + sub.length;
-              const a = nodes.find(([, s, e]) => idx >= s && idx < e);
-              const b = nodes.find(([, s, e]) => end > s && end <= e);
-              if (!a || !b) continue;
-              if (doScroll) row.scrollIntoView({ block: "center" });
-              const r = document.createRange();
-              r.setStart(a[0], idx - a[1]);
-              r.setEnd(b[0], end - b[1]);
-              const rect = r.getBoundingClientRect();
-              if (rect.width > 0 && rect.height > 0) return rect;
-            }
-            return null;
-          };
-          const a = findBox(${JSON.stringify(startSub)}, ${JSON.stringify(startCol ?? null)}, true);
-          const b = findBox(${JSON.stringify(endSub)}, ${JSON.stringify(endCol ?? null)}, false);
-          if (!a || !b) return null;
-          return {
-            sx: Math.round(a.left + 2),
-            sy: Math.round(a.top + a.height / 2),
-            ex: Math.round(b.right - 1),
-            ey: Math.round(b.top + b.height / 2),
-          };
-        })()`)
-        const pts = await still(measure)
-        need(pts, `Could not locate shadow text "${startSub}".."${endSub}"`)
-        await Bun.sleep(40)
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.sx, y: pts.sy })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: pts.sx, y: pts.sy, button: "left", buttons: 1, clickCount: 1 })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round((pts.sx + pts.ex) / 2), y: Math.round((pts.sy + pts.ey) / 2), button: "left", buttons: 1 })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.ex, y: pts.ey, button: "left", buttons: 1 })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: pts.ex, y: pts.ey, button: "left", buttons: 0, clickCount: 1 })
+      const diffHost = '[data-file-card="src/calc.ts"] .chg-part[data-cite-diff] diffs-container'
+      // Highlighting replaces the initial text nodes, dropping any drag in progress.
+      const waitShadowLines = async () => {
+        await page.waitFor(`(() => {
+          const sr = document.querySelector(${JSON.stringify(diffHost)})?.shadowRoot;
+          return sr?.querySelectorAll("[data-line]").length >= 4 &&
+            sr.querySelector('[data-line] span[style*="--diffs-token-"]');
+        })()`, "s6 highlighted diff lines", 25_000)
+        await page.eval(`new Promise((resolve, reject) => {
+          const sr = document.querySelector(${JSON.stringify(diffHost)}).shadowRoot;
+          let quiet;
+          const observer = new MutationObserver(reset);
+          const limit = setTimeout(() => {
+            observer.disconnect();
+            clearTimeout(quiet);
+            reject(new Error("s6 diff kept changing"));
+          }, 10000);
+          function reset() {
+            clearTimeout(quiet);
+            quiet = setTimeout(() => {
+              observer.disconnect();
+              clearTimeout(limit);
+              resolve();
+            }, 500);
+          }
+          observer.observe(sr, { subtree: true, childList: true, characterData: true });
+          reset();
+        })`)
       }
+      const dragInShadow = (start: string, end: string, startCol?: string, endCol?: string) =>
+        mouseDragSubstring(page, diffHost, start, { end, startCol, endCol })
 
       try {
         await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-chg-1/changes/quest", `document.querySelector('[data-file-card="src/calc.ts"]')`, "s6 changes view")
@@ -1457,23 +1426,8 @@ try {
         // 6a. Single-line mouse selection inside shadow root (split mode additions column)
         await dragInShadow("BETA_NEW_4", "BETA_NEW_4", "[data-additions]", "[data-additions]")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 float on single shadow line")
-        const draggedShadow0 = await seen(page, `(() => {
-          const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
-          const sr = part?.querySelector("diffs-container")?.shadowRoot;
-          if (!sr) return "";
-          const sel = window.getSelection();
-          if (sel && typeof sel.getComposedRanges === "function") {
-            const r = sel.getComposedRanges({ shadowRoots: [sr] })[0];
-            if (r && !r.collapsed) {
-              const live = document.createRange();
-              live.setStart(r.startContainer, r.startOffset);
-              live.setEnd(r.endContainer, r.endOffset);
-              return live.toString().trim();
-            }
-          }
-          return sr.getSelection?.()?.toString().trim() || "";
-        })()`, "s6 words of the drag")
-        need(draggedShadow0.includes("NEW_4") && !draggedShadow0.includes("\n"), `s6 dragged shadow single-line text unexpected: ${JSON.stringify(draggedShadow0)}`)
+        const draggedShadow0 = await shadowSelectionText(page, diffHost)
+        eq(draggedShadow0, "BETA_NEW_4", "s6 dragged shadow single-line text")
         await clickVisible(page, ".cite-float", "s6 cite single shadow line")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s6 away bar count 1")
         await page.type("Check rate value.")
