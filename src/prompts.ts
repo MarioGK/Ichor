@@ -297,7 +297,8 @@ export const replan = (p: Project, q: Quest, x: {
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
     const parked = (t as { parked?: { thread: string } }).parked
-    const refs = [t.run?.branch ? `origin/${t.run.branch}` : "", parked ? `parked ${parkedRef(parked)}` : ""].filter(Boolean)
+    const ref = parked ? parkedRef(parked) : ""
+    const refs = [t.run?.branch ? `origin/${t.run.branch}` : "", ref ? `parked ${ref}, its uncommitted work: git fetch origin ${ref}` : ""].filter(Boolean)
     const branch = refs.length ? ` (${refs.join(", ")})` : ""
     const brief = t.brief ? `: ${t.brief}` : ""
     const doneMeans = t.done_means ? ` (Done means: ${t.done_means})` : ""

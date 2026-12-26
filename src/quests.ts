@@ -411,7 +411,7 @@ function mainFrom(q: Kept): MergeFrom {
 // --- Threads ---
 
 type Pause = { at: number; runCount?: number; text: string }
-type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; paused?: number; pause?: Pause }
+type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause }
 const sending = new Map<string, Promise<unknown>>()
 const looks = new Map<string, LookEntry>()
 /** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
@@ -426,8 +426,8 @@ export type WaitAnswer = {
   paused?: () => boolean
 }
 
-/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. The God does not `pause`: a person waits for it. */
-export async function patient(r: KeptRun, pause = true): Promise<Seen> {
+/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. Only the God uses this, because a person waits; the others go through `patientAnswer()`. */
+export async function patient(r: KeptRun): Promise<Seen> {
   const now = Date.now(), last = looks.get(r.thread)
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
   if (sending.has(r.thread)) return busy()
@@ -437,11 +437,9 @@ export async function patient(r: KeptRun, pause = true): Promise<Seen> {
   if (sending.has(r.thread)) return busy()
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
-  const paused = pause && look.state === "done" && look.text && !limitHit(look) && !t3.answer(look.text) ? (last?.look.runCount === look.runCount ? last?.paused : undefined) ?? now : undefined
-  looks.set(r.thread, { at: now, look, started: r.started, lost, empty, paused })
+  looks.set(r.thread, { at: now, look, started: r.started, lost, empty })
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
-  if (paused && now - paused < pauseTiming.ms) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
   const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
   if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
@@ -481,12 +479,12 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     && look.runCount > r.asked.count
   if (look.state === "busy") {
     looks.set(r.thread, { at, look, started: r.started })
-    if (sendingArrived) opts.keep({ ...r, asked: { state: "sent", count: r.asked!.count } })
+    if (sendingArrived) opts.keep({ ...r, asked: { ...r.asked!, state: "sent" } })
     return look
   }
   let curRun: KeptRun = r
   if (sendingArrived) {
-    const upgraded: KeptRun = { ...r, asked: { state: "sent", count: r.asked!.count } }
+    const upgraded: KeptRun = { ...r, asked: { ...r.asked!, state: "sent" } }
     if (opts.keep(upgraded)) curRun = upgraded
   }
   const sameTurn = curRun.seenCount === undefined || look.runCount === undefined || look.runCount <= curRun.seenCount
@@ -521,11 +519,11 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     return busy(look)
   }
   const count = curRun.asked?.count ?? look.runCount
-  const marked: KeptRun = { ...curRun, asked: { state: "sending", count } }
+  const marked: KeptRun = { ...curRun, asked: { state: "sending", count, since: curRun.asked?.since ?? curRun.started } }
   if (!opts.keep(marked)) return busy(look)
   try {
     await tellRun(marked, () => prompts.askAnswer(), next => {
-      const sent: KeptRun = { ...next, asked: { state: "sent", count } }
+      const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
     })
     return busy(look)
@@ -1621,7 +1619,7 @@ fi`
   if (get("project", q.project)?.archived || now?.state !== "planning" || !now.leader || !unchanged(now.leader, r)) return
   if (l.state === "busy") {
     if (l.link && l.link !== r.link) save("quest", { ...now, leader: { ...now.leader, link: l.link } })
-    if (!now.slow?.leader && Date.now() - r.started > HOUR.plan) {
+    if (!now.slow?.leader && Date.now() - (r.asked?.since ?? r.started) > HOUR.plan) {
       const why = `The Leader took longer than ${Math.round(HOUR.plan / 60_000)} minutes, so another one plans.`
       if (move(now, { leader: undefined, slow: { ...now.slow, leader: true }, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
@@ -2209,7 +2207,7 @@ async function taskStep(questId: string, id: string) {
   if (!now) return
   if (l.state === "busy") {
     if (l.link && l.link !== r.link) save("task", { ...now, run: { ...now.run!, link: l.link } })
-    if (now.role !== "scout" && !now.slow && Date.now() - r.started > HOUR.write) await tooSlow(q, now, r)
+    if (now.role !== "scout" && !now.slow && Date.now() - (r.asked?.since ?? r.started) > HOUR.write) await tooSlow(q, now, r)
     return
   }
   const done = over(r, l.link)
@@ -2670,7 +2668,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
   if (get("project", q.project)?.archived || now?.state !== "judging" || !!now.short || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") {
     if (l.link && l.link !== r.link) save("quest", { ...now, judge: { ...now.judge, link: l.link } })
-    if (!now.slow?.judge && Date.now() - r.started > HOUR.angel) {
+    if (!now.slow?.judge && Date.now() - (r.asked?.since ?? r.started) > HOUR.angel) {
       const why = `The Angel took longer than ${Math.round(HOUR.angel / 60_000)} minutes, so another one looks.`
       if (move(now, { judge: undefined, slow: { ...now.slow, judge: true }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
