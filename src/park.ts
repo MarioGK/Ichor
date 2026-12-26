@@ -38,14 +38,28 @@ park() {
   c=$(git rev-parse HEAD)
   [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
   # Everything that the repository does not have yet, also from commits in between.
-  bad=$(git -c core.quotePath=false rev-list --objects "$c" --not --remotes | while read -r oid path; do
-    [ -n "$path" ] && [ "$(git cat-file -t "$oid")" = blob ] || continue
+  bad=$(set -o pipefail
+  git -c core.quotePath=false rev-list --objects "$c" --not --remotes | while read -r oid path; do
+    [ -n "$path" ] || continue
+    kind=$(git cat-file -t "$oid") || exit 2
+    [ "$kind" = blob ] || continue
     case "\${path##*/}" in
       *.example|*.sample|*.template) ;;
-      .env|.env.*|*.pem|*.key|*.p12|*.pfx|id_rsa|id_ed25519|.netrc|credentials.json) printf '%s ' "$path"; continue ;;
+      .env|.env.*|*.pem|*.key|*.p12|*.pfx|id_rsa|id_ed25519|.netrc|credentials.json) printf '%s\\n' "$path"; continue ;;
     esac
-    git cat-file blob "$oid" | grep -aqE -e "$KEYS" && printf '%s ' "$path"
-  done)
+    # Only the exact three reviewed redaction examples in Ichor's smoke test.
+    # Hash all matching lines together, including their surrounding text. Any new match blocks the push.
+    if [ "$path" = deploy/smoke.ts ]; then
+      digest=$(git cat-file blob "$oid" | { LC_ALL=C grep -aE -e "$KEYS" || [ "$?" = 1 ]; } | sha256sum) || exit 2
+      case "$digest" in
+        da6471285b6b810c607fbd38d528cde8b301c1d6f90dcc5c5bcc5236b7d21b0e" "*) continue ;;
+      esac
+    fi
+    git cat-file blob "$oid" | LC_ALL=C grep -aE -e "$KEYS" >/dev/null
+    codes=("\${PIPESTATUS[@]}")
+    [ "\${codes[0]}" = 0 ] && [ "\${codes[1]}" -le 1 ] || exit 2
+    if [ "\${codes[1]}" = 0 ]; then printf '%s\\n' "$path"; fi
+  done | awk '!seen[$0]++ { printf "%s ", $0 }') || { no "Git could not check all files for keys"; return; }
   [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
   ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
   [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
