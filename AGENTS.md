@@ -6,6 +6,12 @@ Where new code goes, so that quests do not meet in the same file, is in `docs/de
 
 The word people see is "Angel"; only code and data say "judge" (state `judging`, role `judge`, `models.judge`), so every new text says Angel.
 
+## Keep the product handbook current across threads
+
+Before planning or changing behavior, read [the product handbook](docs/product/README.md) and the affected guides. Preserve existing features and recovery paths unless the request changes them. Put the relevant documentation files in the task scope and assign one writer per shared page.
+
+Update affected guides in the same change as the behavior, with links to implementation and proof. Link new pages from the handbook. For a refactor, fix moved links and check accuracy. After integrating other threads’ changes, reconcile both versions of shared sections, regenerate tables with `bun deploy/product-docs.ts --write` when needed and run `bun deploy/tests/product-docs.ts`. Reviewers and Angels check that the guide matches the actual result and that earlier features still work.
+
 ## From done to live, without asking
 
 The owner wants finished work on `main` and live by itself. Do not ask whether to commit, push or deploy.

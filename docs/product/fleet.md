@@ -1,0 +1,30 @@
+# Servers and threads
+
+[Handbook](README.md) · [Model selection](models.md)
+
+## Where work runs
+
+| Work | Eligible destination |
+| --- | --- |
+| Owner and member God conversations | Dedicated `beta-gods` environment in the `ichor-gods` container on beta |
+| Angel review, including quick review | The same dedicated environment |
+| Leaders, builders, scouts, helpers, merges, test commands, care and model probes | Eligible workers such as gamma and delta, plus permitted rentals where supported |
+| Ichor application, deployment follower and resource reporting | Application container on beta |
+
+The role of the work decides placement. A merge using the Angel’s model still belongs on a worker. A review can use evidence produced by worker commands. If beta’s dedicated environment is full, offline, disabled, preparing the project or missing a permitted provider, the God or Angel waits. Adding a worker cannot clear that restriction.
+
+Check **Servers** for load, disk, memory and availability, then the workspace’s allowed machines. Writing agents start in waves. Heavy commands have a separate [workshop queue](delivery.md). The application’s own load on the page is informational.
+
+## Thread continuity
+
+Ichor follows agent activity and falls back to direct thread lookups when its server feed is unavailable or disagrees. For a native T3 move, verify the linked destination is the dedicated environment. A handoff gives the imported conversation a new ID. [Adoption](../../src/god-handoff.ts) checks the old God lane, matching branch and imported thread before updating the saved link. A matching title alone is insufficient. Check both owner and member lanes before retrying a move.
+
+Cleanup settles finished Ichor threads and removes work folders only when their contents are safely saved elsewhere. Inspect the remaining items on the quest before removing anything manually.
+
+## Rented machines
+
+Set Agent 37 size, price and spending limits globally and per workspace. **Wake now** displays the price and checks wallet, memory and limits. **Sleep after work** drains active jobs. New demand can wake a machine again. A compatible awake rental can take work when capacity is comparable. Two active builders approaching checks with no free workshop can warm an existing machine after the configured wait, at most once per workspace per half hour. Only actual demand creates new capacity.
+
+An idle workspace can release account memory for another after 30 seconds. Disks and credentials stay separate. Quiet machines sleep within two minutes unless pending checks extend the window. The [relay](../../src/relay.ts) scopes Git and provider access. Treat a connected rental as having network access. **Terminal & logs** runs short commands in a fresh shell on an awake machine. Only the requesting owner session gets output. Commands can change files, so keep credentials out of them.
+
+Verify [server roles](../../src/server-role.ts), [Angel placement](../../src/engine/angel-place.ts), [God routing](../../deploy/tests/gods-home.ts), [review dispatch](../../deploy/tests/angel-project-dispatch.ts), [rental lifecycle](../../deploy/tests/rent-life.ts) and [console privacy](../../deploy/tests/rent-wire.ts).

@@ -25,11 +25,12 @@ try {
   const configured = structuredClone(p)
   save("project", p)
   const at = Date.now()
-  const first = "a37-bde7bd", second = "a37-d0cd3b", own = "home"
+  const first = "a37-bde7bd", second = "a37-d0cd3b", own = "beta-gods"
   const fleet = [first, second, own]
   for (const id of fleet) {
     save("server", {
-      id, on: true, ssh: "fake.invalid",
+      id, on: true, ssh: id === own ? own : "fake.invalid",
+      ...(id === own && { only: "gods" as const, proxied: true as const }),
       load: { at, online: true, cores: 8, load1: id === first ? 2 : 0, freeGb: 16, totalGb: 16, diskGb: 50 },
       ...(id !== own && { rented: { instance: id, project: p.id, made: at, state: "awake", shop: true,
         answers: { "codex/gpt-6.3-astra": at, "opencode/cliproxy/example": at, "codex/other": at, "antigravity/gemini-4-neon": at } } }),
@@ -38,7 +39,7 @@ try {
   const quest = "review"
   const start = { title: "[Q14][ANGEL R1] Questions", base: "origin/main", branch: "review-1", message: () => "Review" }
   const calls: string[] = [], starts: string[] = [], successes: string[] = []
-  const disabled = new Set([first, second])
+  const disabled = new Set<string>()
   let missing = "", late = "", unresolved = "", recovered = false
   const ok = (out = "") => ({ ok: true, out, err: "" })
   byAgent.run = async (s, script, env) => {
@@ -84,46 +85,36 @@ try {
     console.log(result.wait)
   }
 
-  // Both reported projects deny the provider even though the machines answered the model probe.
-  await waiting(/disabled.*Enable/, { ...only(first, second), models: { ...p.models, judge: proxy } })
-  for (const id of [first, second]) assert.ok(calls.includes(`check ${id} isolated opencode`))
-  const mapped = await run({ ...only(first, second), models: { ...p.models, judge: "antigravity/gemini-4-neon:medium" } })
-  assert.ok("wait" in mapped && /disabled/.test(mapped.wait))
-  for (const id of [first, second]) assert.ok(calls.includes(`check ${id} isolated opencode`))
-  assert.deepEqual(starts, [])
+  // Neither a workspace restriction nor a positive worker probe can move a review off beta.
+  for (const judge of [proxy, "antigravity/gemini-4-neon:medium"]) {
+    await waiting(/Enable the selected provider/, { ...only(first, second), models: { ...p.models, judge } })
+    assert.deepEqual(calls, [`check ${own} isolated opencode`])
+  }
   const success = await run()
-  assert.ok("thread" in success && success.server === own && success.thread === "eligible-home" && success.model === astra)
-  assert.deepEqual(starts, [`home ${astra}`])
+  assert.ok("thread" in success && success.server === own && success.thread === "eligible-beta-gods" && success.model === astra)
+  assert.deepEqual(starts, [`${own} ${astra}`])
   assert.deepEqual(successes, [own])
   console.log(success.server, success.model, success.thread)
 
   const server = get("server", own)!
   save("server", { ...server, load: { ...server.load!, freeGb: 0 } })
-  await waiting(/memory/i)
+  await waiting(/full/i)
   save("server", server)
   unresolved = first
   const confirmed = await run()
   assert.ok("thread" in confirmed && confirmed.server === own)
   assert.ok(!calls.includes("ready " + first))
   unresolved = own
-  await waiting(/confirm project access/)
-  assert.deepEqual(calls.filter(c => c.startsWith("check home")), Array(2).fill(`check home isolated codex`))
+  await waiting(/confirm provider access/)
+  assert.deepEqual(calls.filter(c => c.startsWith("check beta-gods")), Array(2).fill(`check beta-gods isolated codex`))
   unresolved = ""
   missing = own
   const prepared = await run(only(own))
   assert.ok("thread" in prepared)
-  assert.deepEqual(calls.slice(0, 3), [`check home isolated codex`, "ready home", `check home isolated codex`])
+  assert.deepEqual(calls.slice(0, 3), [`check beta-gods isolated codex`, "ready beta-gods", `check beta-gods isolated codex`])
 
-  disabled.delete(first)
-  late = first
-  const retried = await run()
-  assert.ok("thread" in retried && retried.server === own)
-  assert.deepEqual(starts, [`${first} ${astra}`, `home ${astra}`])
-  assert.deepEqual(successes, [own])
-  late = ""
   recovered = true
   const existing = await run()
-  assert.ok(!calls.some(c => c.startsWith("check " + first)), "Late refusal must be remembered")
   assert.ok("thread" in existing && existing.thread === "existing")
   assert.deepEqual(starts, [])
   recovered = false
@@ -131,10 +122,11 @@ try {
   save("quest", { id: quest, n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging",
     round: 1, at, small: true, own: { judge: "codex/gpt-6.3-astra:high" } })
   disabled.add(own)
-  disabled.delete(second)
+  await waiting(/Enable the selected provider/)
+  disabled.delete(own)
   const small = await run(p, proxy)
-  assert.ok("thread" in small && small.server === second && small.model === astra && small.picked === "codex/gpt-6.3-astra:high")
-  assert.deepEqual(starts, [`${second} ${astra}`])
+  assert.ok("thread" in small && small.server === own && small.model === astra && small.picked === "codex/gpt-6.3-astra:high")
+  assert.deepEqual(starts, [`${own} ${astra}`])
   assert.equal(limited.size, 0)
 
   spent(astra, "usage limit")
@@ -143,8 +135,18 @@ try {
   assert.deepEqual(starts, [])
   const fallback = await run()
   assert.ok("thread" in fallback && fallback.model === third)
-  assert.ok(calls.includes(`check ${second} isolated opencode`))
-  assert.deepEqual(starts, [`${second} ${third}`])
+  assert.ok(calls.includes(`check ${own} isolated opencode`))
+  assert.deepEqual(starts, [`${own} ${third}`])
+  assert.deepEqual([...limited.keys()], ["codex/gpt-6.3-astra"])
+  // A late refusal is remembered without trying workers or recording a model limit.
+  late = own
+  const refused = await run()
+  assert.ok("wait" in refused && refused.cause === "room")
+  assert.deepEqual(starts, [`${own} ${third}`])
+  late = ""
+  const retry = await run()
+  assert.ok("wait" in retry)
+  assert.deepEqual(starts, [])
   assert.deepEqual([...limited.keys()], ["codex/gpt-6.3-astra"])
   console.log("Only a real limit permits fallback. Disabled alternatives are skipped.")
 } finally {
