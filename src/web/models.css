@@ -337,6 +337,18 @@
   padding: 0 var(--space-half);
 }
 
+.mp-partial {
+  color: var(--dim);
+  font-size: var(--size-2);
+  overflow-wrap: anywhere;
+  padding-inline: var(--space-2);
+}
+.mp-partial summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
 .mp-typed-current {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

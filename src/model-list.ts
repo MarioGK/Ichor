@@ -110,6 +110,9 @@ export const OPEN_CODE_CHOICE = "OpenCode offers only DeepSeek V4.1 Flash throug
 /** This is a model selection policy. A thinking level does not change the provider route. */
 export function modelRouteAllowed(value: string): boolean {
   const { provider, key } = splitModel(value)
+  // Rental Codex clients also list the proxy's Go catalog. Those aliases
+  // bypass the chosen account and duplicate Flash in provider searches.
+  if (/^codex\/opencode-go\//i.test(key)) return false
   return provider.toLowerCase() !== "opencode" || key === OPEN_CODE_GLM || GO_FLASH_ROUTES.includes(key)
 }
 
