@@ -90,6 +90,13 @@ function joinedSourcesMap(): ReadonlyMap<string, string[]> {
   return (joinedByTarget = out)
 }
 
+function parseWakeTodo(text: string): string {
+  const withoutPrefix = text.replace(WAKE_PREFIX, "")
+  const whyIdx = withoutPrefix.indexOf("\nWhy now: ")
+  const todo = whyIdx >= 0 ? withoutPrefix.slice(0, whyIdx) : withoutPrefix
+  return hide(todo).trim()
+}
+
 function privateNoteSig(m: Message): PrivateNoteSig | undefined {
   if (!isPrivateNote(m)) return undefined
   if (m.todo) {
@@ -97,7 +104,7 @@ function privateNoteSig(m: Message): PrivateNoteSig | undefined {
     const rawOrig = td?.from ? get("message", td.from) : undefined
     const origDoc = rawOrig && !rawOrig.wake && rawOrig.project === m.project ? rawOrig : undefined
     const orig = origDoc ? hide(origDoc.text).trim() : ""
-    const todo = td?.text ? hide(td.text).trim() : hide(m.text.replace(WAKE_PREFIX, "")).trim()
+    const todo = td?.text ? hide(td.text).trim() : parseWakeTodo(m.text)
     return orig || todo ? { orig, todo, fromWake: true } : undefined
   }
   const orig = hide(m.text).trim()
