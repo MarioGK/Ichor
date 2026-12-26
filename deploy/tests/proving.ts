@@ -1207,7 +1207,7 @@ console.log("final tail marker");
   eq(rIso.proofs[0]!.now!.last, "own-project-ran", "executed afresh for own project")
   eq(countLines(countIso), 1, "project isolation ran once")
 
-  // 18g. Bounded timeouts (most: 1) never cache for before:true baseline runs: fresh hang passes once, same-limit re-run executes baseline afresh.
+  // 18g. Bounded timeouts (most: 1) never prove before:true or cache across same-limit re-runs: cutoff is unproven ("none"), re-run executes baseline afresh.
   const baseSleepLog = `${root}/cache-before-bounded-base.txt`
   const baseSleepCmd = `if [ "$(git rev-parse HEAD)" = "${c1}" ]; then echo base >> "${baseSleepLog}"; n=$(wc -l < "${baseSleepLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then sleep 5; fi; fi; echo ok`
   const rBefore1 = await prove(project, {
@@ -1217,7 +1217,8 @@ console.log("final tail marker");
     wants: [{ run: baseSleepCmd, before: true }],
   })
   need("proofs" in rBefore1, "bounded before first prove returned proofs")
-  eq(rBefore1.proofs[0]!.state, "ok", "fresh baseline hang satisfies before:true on first run")
+  eq(rBefore1.proofs[0]!.state, "none", "workshop cutoff on baseline cannot prove before:true")
+  need(/Not proven/.test(rBefore1.proofs[0]!.why ?? ""), `bounded baseline cutoff explains not proven: ${rBefore1.proofs[0]!.why}`)
   eq(rBefore1.proofs[0]!.now!.code, 0, "current commit exited 0 on first run")
   eq(rBefore1.proofs[0]!.before!.late, true, "first baseline timed out under most:1")
   eq(rBefore1.proofs[0]!.before!.code, null, "first baseline timeout has null exit")
@@ -1236,6 +1237,39 @@ console.log("final tail marker");
   need(!rBefore2.proofs[0]!.before!.late, "second baseline is not marked late")
   need(rBefore2.proofs[0]!.why?.toLowerCase().includes("before"), `second prove explains baseline passed: ${rBefore2.proofs[0]!.why}`)
   eq(countLines(baseSleepLog), 2, "same-limit re-run executed baseline a second time")
+
+  // 18h. A real baseline hang at the command's own timeout (without most) still satisfies before:true, without caching the timeout on re-run.
+  const baseHangLog = `${root}/cache-before-hang-base.txt`
+  const baseHangCmd = `if [ "$(git rev-parse HEAD)" = "${c1}" ]; then echo base >> "${baseHangLog}"; n=$(wc -l < "${baseHangLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then sleep 5; fi; fi; echo ok`
+  const prevSecHang = timing.seconds
+  timing.seconds = 1
+  try {
+    const rHang1 = await prove(project, {
+      commit: c2,
+      base: c1,
+      wants: [{ run: baseHangCmd, before: true, minutes: 2 }],
+    })
+    need("proofs" in rHang1, "unbounded before hang first prove returned proofs")
+    eq(rHang1.proofs[0]!.state, "ok", "fresh baseline hang at command timeout satisfies before:true")
+    eq(rHang1.proofs[0]!.now!.code, 0, "current commit exited 0 on hang test")
+    eq(rHang1.proofs[0]!.before!.late, true, "first baseline hung at command timeout")
+    eq(rHang1.proofs[0]!.before!.code, null, "first baseline hang has null exit")
+    eq(countLines(baseHangLog), 1, "hang test executed baseline once")
+    saveQuest("q-cache-before-hang", 113, rHang1.proofs)
+
+    const rHang2 = await prove(project, {
+      commit: c2,
+      base: c1,
+      wants: [{ run: baseHangCmd, before: true, minutes: 2 }],
+    })
+    need("proofs" in rHang2, "unbounded before hang second prove returned proofs")
+    eq(rHang2.proofs[0]!.state, "bad", "re-run after baseline hang executes afresh and fails when baseline now passes")
+    eq(rHang2.proofs[0]!.before!.code, 0, "second baseline executed afresh and exited 0")
+    need(!rHang2.proofs[0]!.before!.late, "second baseline is not marked late")
+    eq(countLines(baseHangLog), 2, "re-run after baseline hang executed baseline a second time")
+  } finally {
+    timing.seconds = prevSecHang
+  }
 }
 
 // --- 19. Fresh retry counts, final published passing retry, and no third ordinary attempt on rented servers ---
