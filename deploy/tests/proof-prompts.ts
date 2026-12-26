@@ -261,6 +261,23 @@ const badHomeCmds = [
   "echo hi | xargs -i env - bun x",
   "stdbuf -oL env - bun x",
   "ionice -c 3 env -u HOME printenv HOME",
+  "bun exec 'HOME=/tmp printenv HOME'",
+  'bun exec "env - bun x"',
+  "bun --cwd /tmp exec 'unset HOME && printenv HOME'",
+  "bun exec -- 'HOME=/tmp printenv HOME'",
+  "find README.md -exec env HOME=/tmp printenv HOME \\;",
+  "find . -execdir bash -c 'HOME=/tmp bun test' \\;",
+  "find . -ok env - bun x {} +",
+  "find . -name -exec -o -exec env -u HOME printenv HOME \\;",
+  "flock /dev/null env -i printenv HOME",
+  "flock -w 5 /dev/null env -u HOME bun test",
+  "flock /dev/null -c 'HOME=/tmp printenv HOME'",
+  "flock -nc 'HOME=/tmp printenv HOME' /dev/null",
+  "flock --command='unset HOME && printenv HOME' /dev/null",
+  "unshare --user env - bun x",
+  "sudo env -i printenv HOME",
+  "sudo HOME=/tmp printenv HOME",
+  "systemd-run --user --scope env - bun x",
 ]
 for (const cmd of badHomeCmds) {
   need(changesHome(cmd), `changesHome must reject: ${cmd}`)
@@ -314,6 +331,14 @@ const okHomeCmds = [
   'echo src/a.ts | xargs -I {} grep -n "HOME=" {}',
   'stdbuf -oL grep -n "HOME=" src/a.ts',
   'ionice -c 3 grep -n "HOME=" src/a.ts',
+  `bun exec "grep -n 'HOME=' src/a.ts"`,
+  "find README.md -exec grep -n 'HOME=' {} +",
+  "find . -name '*HOME=*'",
+  "flock /dev/null grep -n 'HOME=' src/a.ts",
+  `flock /dev/null -c "grep -n 'HOME=' src/a.ts"`,
+  "unshare --user grep -n 'HOME=' src/a.ts",
+  "sudo grep -n 'HOME=' src/a.ts",
+  "systemd-run --user --scope grep -n 'HOME=' src/a.ts",
 ]
 for (const cmd of okHomeCmds) {
   need(!changesHome(cmd), `changesHome must allow: ${cmd}`)
@@ -391,6 +416,38 @@ need(
     ["bun run check", 'nice grep -n "HOME=" src/a.ts', 'echo src/a.ts | xargs grep -n "HOME="'],
   ).length === 0,
   "nice and xargs literal grep searches must be allowed in plan proof and tests",
+)
+const homeExecTaskErr = planProofProblems([
+  { n: 1, title: "B1", brief: "Edit", role: "builder", proof: [{ run: "bun exec 'HOME=/tmp printenv HOME'", before: true }] },
+  { n: 2, title: "B2", brief: "Edit", role: "builder", proof: [{ run: "find README.md -exec env HOME=/tmp printenv HOME \\;", before: true }] },
+  { n: 3, title: "B3", brief: "Edit", role: "builder", proof: [{ run: "flock /dev/null env -i printenv HOME", before: true }] },
+])
+need(
+  homeExecTaskErr.length === 3
+    && homeExecTaskErr[0]!.includes("task 1, proof 1") && homeExecTaskErr[0]!.includes("HOME")
+    && homeExecTaskErr[1]!.includes("task 2, proof 1") && homeExecTaskErr[1]!.includes("HOME")
+    && homeExecTaskErr[2]!.includes("task 3, proof 1") && homeExecTaskErr[2]!.includes("HOME"),
+  `bun exec, find -exec and flock HOME-changing task proofs must be rejected: ${JSON.stringify(homeExecTaskErr)}`,
+)
+const homeExecTestsErr = planProofProblems(
+  [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: `bun exec "grep -n 'HOME=' src/a.ts"`, before: true }] }],
+  20,
+  ["bun exec 'HOME=/tmp printenv HOME'", "find README.md -exec env HOME=/tmp printenv HOME \\;", "flock /dev/null env -i printenv HOME"],
+)
+need(
+  homeExecTestsErr.length === 3
+    && homeExecTestsErr[0]!.includes("tests[1]") && homeExecTestsErr[0]!.includes("HOME")
+    && homeExecTestsErr[1]!.includes("tests[2]") && homeExecTestsErr[1]!.includes("HOME")
+    && homeExecTestsErr[2]!.includes("tests[3]") && homeExecTestsErr[2]!.includes("HOME"),
+  `bun exec, find -exec and flock HOME-changing plan tests must be rejected: ${JSON.stringify(homeExecTestsErr)}`,
+)
+need(
+  planProofProblems(
+    [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "find README.md -exec grep -n 'HOME=' {} +", before: true }] }],
+    20,
+    [`bun exec "grep -n 'HOME=' src/a.ts"`, "find README.md -exec grep -n 'HOME=' {} +", "flock /dev/null grep -n 'HOME=' src/a.ts"],
+  ).length === 0,
+  "bun exec, find -exec and flock literal grep searches must be allowed in plan proof and tests",
 )
 
 console.log("All proof-prompts checks passed.")
