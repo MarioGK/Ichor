@@ -7,16 +7,19 @@
  * with a controllable fake STT proxy and fake model proxy, and drives Chromium with its fake microphone
  * (--use-file-for-fake-audio-capture) across two browsers side by side (max 2 at once), plus WebKit when installed.
  *
- * Usage: bun deploy/voice-message-page.ts [--shots <dir>]
+ * Usage: bun deploy/voice-message-page.ts [--shots <dir>] [--hearing-follow-up]
  */
 import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
-import { computePeaks, encodeWav, SAMPLE_RATE } from "../src/web/voice/wav.ts"
-import { findWebKit } from "./phone.ts"
+import { computePeaks, decodeWav, encodeWav, SAMPLE_RATE } from "../src/web/voice/wav.ts"
+import { webKitRecovery } from "./voice-message-webkit.ts"
 
+const hearingFollowUp = process.argv.includes("--hearing-follow-up")
+const longSentence = "Copper pelicans juggle seven velvet compasses."
+const longWords = Array(500).fill(longSentence).join(" ")
 const REPO = resolve(import.meta.dir, "..")
 
 let shotsDir = join(homedir(), "ichor", "shots", "voice-message")
@@ -206,6 +209,19 @@ class CDP {
     throw new Error(`Timed out waiting for: ${what}\nDiag: ${JSON.stringify(diag)}`)
   }
 
+  async touch(selector: string, fraction = 0.5) {
+    const point = await this.eval(`(() => {
+      const el = document.querySelector('${selector}');
+      el.scrollIntoView({block:"center", behavior:"instant"});
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width * ${fraction}, y = r.top + r.height / 2;
+      if (!el.contains(document.elementFromPoint(x, y))) throw Error("Covered: " + el.className);
+      return { x, y };
+    })()`)
+    await this.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] })
+    await this.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  }
+
   async reload() {
     // The old document already satisfies the tray and speed checks.
     await this.eval("window.__beforeReload = true")
@@ -275,7 +291,7 @@ async function launchChrome(chromeBin: string, wavPath: string, userDataDir: str
   return { proc, cdp }
 }
 
-// --- Seed database, media files, model catalog & hearing cache ---
+// --- Seed database, media files, model catalog ---
 
 function seedAll(homeDir: string) {
   mkdirSync(join(homeDir, "media"), { recursive: true, mode: 0o700 })
@@ -298,8 +314,13 @@ function seedAll(homeDir: string) {
   // Attached file currently hearing (Media.hearing set)
   writeFileSync(join(homeDir, "media", "mv_hearing_4"), wav2)
 
-  // 25-minute recording metadata (seconds: 1500, 64 peaks)
-  writeFileSync(join(homeDir, "media", "mv_long25_5"), wav1)
+  // One spoken sentence every three seconds, including the last three.
+  const probe = decodeWav(readFileSync(join(REPO, "src/hearing-probe.wav")))
+  need(probe.sampleRate === SAMPLE_RATE && probe.samples.length <= SAMPLE_RATE * 3, "Unexpected speech fixture")
+  const longPcm = new Float32Array(1500 * SAMPLE_RATE)
+  for (let i = 0; i < longPcm.length; i += SAMPLE_RATE * 3) longPcm.set(probe.samples, i)
+  const longWav = encodeWav(longPcm, SAMPLE_RATE)
+  writeFileSync(join(homeDir, "media", "mv_long25_5"), longWav)
 
   // 200-char filename sound attachment
   writeFileSync(join(homeDir, "media", "mv_longname_6"), wav2)
@@ -389,7 +410,7 @@ function seedAll(homeDir: string) {
     { id: "mv_words_2", name: "voice-2026-12-25T10-01-00.wav", type: "audio/wav", size: wav2.byteLength, by: "owner", at: now - 110_000, project: "proj-atlas", kind: "sound", voice: true, words: "This model took the words.", seconds: 3.5, peaks: peaks2 },
     { id: "mv_attach_3", name: "standup-notes.wav", type: "audio/wav", size: wav1.byteLength, by: "owner", at: now - 100_000, project: "proj-atlas", kind: "sound", words: "Line one of the standup transcript.\nLine two discusses mobile audio seeking.\nLine three covers Safari inline playback.\nLine four verifies remembered speed.\nLine five ensures folding works after four lines.\nLine six holds the final verification detail.", seconds: 4, peaks: peaks1 },
     { id: "mv_hearing_4", name: "late-upload.wav", type: "audio/wav", size: wav2.byteLength, by: "owner", at: now - 90_000, project: "proj-atlas", kind: "sound", hearing: now - 5_000, seconds: 3.5 },
-    { id: "mv_long25_5", name: "voice-2026-12-25T10-05-00.wav", type: "audio/wav", size: wav1.byteLength, by: "owner", at: now - 80_000, project: "proj-atlas", kind: "sound", voice: true, words: "Twenty-five minute planning session.", seconds: 1500, peaks: peaks1 },
+    { id: "mv_long25_5", name: "voice-2026-12-25T10-05-00.wav", type: "audio/wav", size: longWav.byteLength, by: "owner", at: now - 80_000, project: "proj-atlas", kind: "sound", voice: true, words: longWords, seconds: 1500, peaks: computePeaks(longPcm) },
     { id: "mv_longname_6", name: longFileName, type: "audio/wav", size: wav2.byteLength, by: "owner", at: now - 70_000, project: "proj-atlas", kind: "sound", words: "Long filename check.", seconds: 3.5, peaks: peaks2 },
     { id: "mv_quest_7", name: "quest-brief.wav", type: "audio/wav", size: wav1.byteLength, by: "owner", at: now - 260_000, project: "proj-atlas", kind: "sound", words: "Quest voice brief words.", seconds: 4, peaks: peaks1 },
     { id: "mv_gone_8", name: "missing-clip.wav", type: "audio/wav", size: 12_000, by: "owner", at: now - 60_000, project: "proj-atlas", kind: "sound", seconds: 5 },
@@ -458,7 +479,8 @@ function seedAll(homeDir: string) {
       project: "proj-atlas",
       from: "you",
       by: "owner",
-      text: "Twenty-five minute planning session.",
+      text: longSentence,
+      went: [{ media: "mv_long25_5", way: "words", model: "antigravity/gemini-4-neon:high", why: "Transcribed by the speech proxy" }],
       media: ["mv_long25_5"],
       at: now - 80_000,
     },
@@ -493,7 +515,7 @@ function seedAll(homeDir: string) {
   })()
   db.close()
 
-  // Seed models.json + hearing.json so GET /models returns "Hears sound" on Gemini Neon and "words" on Claude Opus 5.6
+  // Keep the real picker free of cached hearing results.
   writeFileSync(join(homeDir, "models.json"), JSON.stringify({
     v: 1,
     servers: [{
@@ -538,20 +560,43 @@ function seedAll(homeDir: string) {
       ],
     }],
   }), { mode: 0o600 })
+}
 
-  writeFileSync(join(homeDir, "hearing.json"), JSON.stringify({
-    v: 1,
-    servers: {
-      gamma: {
-        t3Version: "0.0.18",
-        readAt: now - 60_000,
-        models: {
-          "antigravity/gemini-4-neon": { maker: true, t3: true, real: "heard", at: now - 60_000, ms: 900 },
-          "claudeAgent/claude-opus-5-6": { maker: false, t3: false, real: "not", at: now - 60_000, ms: 850 },
-        },
-      },
-    },
-  }), { mode: 0o600 })
+async function openPicker(cdp: CDP) {
+  await cdp.eval(`document.querySelector(".mp-head-btn, .mp-trigger")?.click()`)
+  await cdp.waitFor("model selector open with rows", `document.querySelectorAll(".mp-panel .mp-row").length >= 2`, 8_000)
+  await cdp.eval(`document.querySelector('button[aria-label="Details for Gemini Neon"]').click()`)
+  await cdp.waitFor("model details open", `!!document.querySelector(".mp-hist-box")`)
+}
+
+// Exercise the future hearing UI in a separate profile with synthetic catalog evidence only.
+async function hearingPicker(cdp: CDP, url: string) {
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (args[0] !== "/models") return response;
+      const list = await response.json();
+      for (const model of list.models) {
+        const heard = model.key === "antigravity/gemini-4-neon";
+        model.sound = {way: heard ? "sound" : "words", maker: heard, t3: heard,
+          real: heard ? "heard" : "not", why: heard ? "Hears sound directly" : "Did not hear", at: Date.now()};
+      }
+      return Response.json(list);
+    };
+  })()` })
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await cdp.send("Page.navigate", { url })
+  await cdp.waitFor("signed in", `location.hash.includes("proj-atlas") || !!document.querySelector(".say .voice-btn")`)
+  await cdp.eval(`location.hash = "w/proj-atlas/chat"`)
+  await cdp.waitFor("model selector", `!!document.querySelector(".mp-head-btn")`)
+  await openPicker(cdp)
+  const marks = await cdp.eval<string[]>(`[...document.querySelectorAll(".mp-sound-mark")].map(e => e.textContent.trim())`)
+  need(marks.length === 1 && marks[0] === "Hears sound", `Model sound mark check failed: ${JSON.stringify(marks)}`)
+  await cdp.waitFor("model sound details visible", `!!document.querySelector(".mp-sound-line") && document.querySelector(".mp-sound-retry")?.textContent.trim() === "Try again"`, 6_000)
+  const soundDetail = await cdp.eval<string>(`document.querySelector(".mp-sound-line").textContent || ""`)
+  need(soundDetail.includes("Maker says it hears sound") && soundDetail.includes("real try heard sound"), `Unexpected model sound detail: ${soundDetail}`)
+  await cdp.screenshot(join(shotsDir, "desktop-1440-hearing-follow-up.png"))
 }
 
 async function main() {
@@ -587,7 +632,10 @@ async function main() {
       const url = new URL(req.url)
       if (url.pathname === "/v1/audio/transcriptions" && req.method === "POST") {
         const file = (await req.formData()).get("file")
-        if (file instanceof File && file.name === "late-upload.wav") await hearing
+        if (file instanceof File && file.name === "late-upload.wav") {
+          await hearing
+          return Response.json({ text: "The standup moved to Thursday", language: "en" })
+        }
         if (sttMode === "slow") {
           return Response.json({ error: { message: "temporarily busy" } }, { status: 503, headers: { "retry-after": "2" } })
         }
@@ -645,6 +693,15 @@ async function main() {
     need(await fetch(`${ichorUrl}/health`).then(r => r.ok, () => false), "src/main.ts did not become healthy")
     const key = readFileSync(join(homeDir, "key"), "utf8").trim()
 
+    if (hearingFollowUp) {
+      const { proc, cdp } = await launchChrome(chromeBin, micWav, join(tmp, "profile-hearing"))
+      procs.push(proc)
+      cdps.push(cdp)
+      await hearingPicker(cdp, `${ichorUrl}/open/${key}`)
+      console.log("PASS isolated hearing follow-up with simulated model results, badge, details and Try again.")
+      return
+    }
+
     // Launch at most 2 browsers side by side: Phone (360/390) + Desktop (1440)
     const [phoneCh, deskCh] = await Promise.all([
       launchChrome(chromeBin, micWav, join(tmp, "profile-phone")),
@@ -663,20 +720,10 @@ async function main() {
 
       // 1. Tap to record -> Stop -> listen before sending in tray -> WAV + peaks + instant blob: playback
       sttText = "Listen before sending works cleanly"
-      await cdp.eval(`(() => {
-        const btn = document.querySelector(".say .voice-btn");
-        const r = btn.getBoundingClientRect();
-        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-      })()`)
+      await cdp.touch(".say .voice-btn")
       await cdp.waitFor("phone tap recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
       await Bun.sleep(1_700)
-      await cdp.eval(`(() => {
-        const btn = document.querySelector(".say .voice-stop");
-        const r = btn.getBoundingClientRect();
-        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 2, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-      })()`)
+      await cdp.touch(".say .voice-stop")
       await cdp.waitFor("tray sound player ready", `!!document.querySelector(".tray .chip-sound .vm-play") && document.querySelector(".tray .chip-sound")?.getAttribute("data-state") === "ready"`, 10_000)
 
       const trayCheck = await cdp.eval(`(() => {
@@ -706,6 +753,7 @@ async function main() {
       // Play in tray before sending
       await cdp.eval(`document.querySelector(".tray .chip-sound .vm-play").click()`)
       await cdp.waitFor("tray player playing", `document.querySelector(".tray .chip-sound .vm-player")?.getAttribute("data-playing") === "true"`, 5_000)
+      await cdp.waitFor("preview clock advances", `document.querySelector(".tray audio")?.currentTime > 0.05`)
       await cdp.screenshot(join(shotsDir, "phone-390-tray-player.png"))
       await cdp.eval(`document.querySelector(".tray .chip-sound .vm-play").click()`)
 
@@ -761,44 +809,70 @@ async function main() {
       // Reload while upload is failed: recording survives via IndexedDB, fails once more, then Try again succeeds!
       await cdp.reload()
       await cdp.waitFor("reloaded failed recording shows Try again", `document.querySelector(".tray .chip-sound")?.getAttribute("data-wrong") === "true" && !!document.querySelector(".tray .chip-sound .chip-retry") && (document.querySelector(".say textarea")?.value || "").toLowerCase().includes("survived failed upload")`, 15_000)
-      await cdp.eval(`document.querySelector(".tray .chip-sound .chip-retry").click()`)
+      await cdp.touch(".tray .chip-sound .chip-retry")
       await cdp.waitFor("retry upload succeeded", `document.querySelector(".tray .chip-sound")?.getAttribute("data-state") === "ready"`, 10_000)
       offFetch()
       await cdp.send("Fetch.disable")
 
+      need(failMediaCount === 0, "Expected both the initial upload and reload to fail")
       // Send in one tap!
       const beforeMsgs = await cdp.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
-      await cdp.eval(`document.querySelector(".say .send").click()`)
+      await cdp.touch(".say .send")
       await cdp.waitFor("voice message sent to chat", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${beforeMsgs}`, 10_000)
 
+      await cdp.waitFor("retried recording and words together", `[...document.querySelectorAll(".gchat-msg[data-from=me]")]
+        .some(row => row.querySelector(".vm-player") && row.textContent.toLowerCase().includes("survived failed upload"))`)
       // 4b. Send while words are still waiting (voice=later): playable in tray before upload, 1-tap Send, late words arrive!
       sttMode = "slow"
       sttText = "Late words arrived after send"
-      await cdp.eval(`(() => {
-        const btn = document.querySelector(".say .voice-btn");
-        const r = btn.getBoundingClientRect();
-        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 4, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 4, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-      })()`)
+      await cdp.touch(".say .voice-btn")
       await cdp.waitFor("late recording active", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
       await Bun.sleep(1_600)
-      await cdp.eval(`(() => {
-        const btn = document.querySelector(".say .voice-stop");
-        const r = btn.getBoundingClientRect();
-        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 5, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 5, pointerType: "touch", clientX: r.left + 12, clientY: r.top + 12 }));
-      })()`)
+      await cdp.touch(".say .voice-stop")
       await cdp.waitFor("pending recording playable in tray before upload", `document.querySelector(".tray .chip-sound")?.getAttribute("data-state") === "pending" && (document.querySelector(".tray .chip-sound audio")?.getAttribute("src") || "").startsWith("blob:")`, 10_000)
+      const earlierMedia = await cdp.eval<string[]>(`[...document.querySelectorAll(".gchat-msg [data-media-id]")].map(el => el.dataset.mediaId)`)
       const beforeLateMsgs = await cdp.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
-      await cdp.eval(`document.querySelector(".say .send").click()`)
+      await cdp.touch(".say .send")
       await cdp.waitFor("late voice message sent in one tap", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${beforeLateMsgs}`, 10_000)
+      const lateId = await cdp.waitFor("pending player on the new message", `
+        [...document.querySelectorAll(".gchat-msg[data-from=me] [data-media-id]")]
+          .find(el => !${JSON.stringify(earlierMedia)}.includes(el.dataset.mediaId) &&
+            el.querySelector(".vm-words-status")?.textContent.includes("Writing down the words"))?.dataset.mediaId`)
       sttMode = "normal"
-      await cdp.waitFor("late words arrived on sent message", `(document.body.textContent || "").toLowerCase().includes("late words arrived after send")`, 40_000)
+      await cdp.waitFor("late words arrived once beside the correct player", `(() => {
+        const card = document.querySelector('[data-media-id="${lateId}"]');
+        const row = card?.closest(".gchat-msg");
+        const phrase = "late words arrived after send";
+        return row && !card.querySelector(".vm-words-status") &&
+          row.textContent.toLowerCase().includes(phrase) &&
+          [...document.querySelectorAll(".gchat-msg")].map(m => m.textContent).join(" ").toLowerCase().split(phrase).length === 2;
+      })()`, 40_000)
 
       // 5. Touch seek on chat player + 360px, 390px, open keyboard (390x420), and light-preference dark-only check
       for (const [w, h, label] of [[360, 640, "360x640"], [390, 844, "390x844"], [390, 420, "390x420-keyboard"]] as const) {
         await cdp.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true })
+        const long = '[data-media-id="mv_long25_5"]'
+        if (h === 420) await cdp.touch(".say textarea")
         await Bun.sleep(150)
+        if (h !== 420) {
+          await cdp.touch(long + " .vm-play")
+          await cdp.waitFor("actual 25-minute audio playing", `(() => {
+            const audio = document.querySelector('${long} audio');
+            return !audio.paused && audio.duration === 1500 && audio.currentTime > 0.05;
+          })()`)
+          await cdp.touch(long + " .vm-speed")
+          const fraction = w === 360 ? 0.9 : 0.97
+          await cdp.touch(long + " .vm-slider", fraction)
+          await cdp.waitFor("waveform moved playback near the end", `(() => {
+            const audio = document.querySelector('${long} audio');
+            return !audio.seeking && !audio.paused && audio.playbackRate === ${w === 360 ? 1.5 : 2} &&
+              Math.abs(audio.currentTime - ${1500 * fraction}) < 25;
+          })()`)
+          const position = await cdp.eval<number>(`document.querySelector('${long} audio').currentTime`)
+          await cdp.waitFor("playback continues after seek", `document.querySelector('${long} audio').currentTime > ${position + 0.2}`)
+          await cdp.touch(long + " .vm-play")
+          await cdp.screenshot(join(shotsDir, `phone-${w}-seek.png`))
+        }
         const layout = await cdp.eval(`(() => {
           const wide = document.documentElement.scrollWidth > innerWidth + 1;
           const ta = document.querySelector(".say textarea");
@@ -808,8 +882,9 @@ async function main() {
           const smallBtns = [...document.querySelectorAll(".vm-play, .vm-speed, .vm-slider, .fc-media-dl")]
             .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height < 43.5; })
             .map(el => el.className);
-          return { wide, font, sendCovered, smallBtns };
+          return { wide, font, sendCovered, smallBtns, focused: document.activeElement === ta };
         })()`)
+        if (h === 420) need(layout.focused, "Keyboard simulation lost composer focus")
         need(!layout.wide, `Horizontal overflow at ${label}: ${JSON.stringify(layout)}`)
         need(layout.font >= 16, `Textarea font < 16px at ${label}: ${layout.font}`)
         need(!layout.sendCovered, `Send button covered at ${label}: ${JSON.stringify(layout)}`)
@@ -957,6 +1032,16 @@ async function main() {
       need(chatChecks.m5Time25, "25-minute recording must display 25:00")
       need(chatChecks.m6Present && !chatChecks.wide, `Long filename or layout check failed: ${JSON.stringify(chatChecks)}`)
 
+      await cdp.waitFor("recovered attached speech", `document.querySelector('[data-media-id="mv_hearing_4"] .vm-words')?.textContent.toLowerCase().includes("standup moved to thursday")`)
+      const long = '[data-media-id="mv_long25_5"]'
+      need(await cdp.eval(`document.querySelector('${long}').closest(".gchat-msg").querySelector(".vm-went")?.textContent === "Gemini Neon got the words via the speech proxy"`), "Proxy line missing")
+      need(await cdp.eval(`document.querySelector('${long} .vm-words')?.dataset.folded === "true"`), "Long voice transcript missing or unfolded")
+      await cdp.eval(`document.querySelector('${long} .vm-words-toggle').click()`)
+      await cdp.waitFor("complete expanded transcript", `document.querySelector('${long} .vm-words-toggle')?.getAttribute("aria-expanded") === "true" &&
+        document.querySelector('${long} .vm-words:not([data-folded])')?.textContent === ${JSON.stringify(longWords)}`)
+      await cdp.eval(`document.querySelector('${long} .vm-words-toggle').click()`)
+      await cdp.waitFor("long transcript folded again", `document.querySelector('${long} .vm-words')?.dataset.folded === "true"`)
+
       // Expand folded words -> Show less
       await cdp.eval(`document.querySelector('[data-media-id="mv_attach_3"] .vm-words-toggle').click()`)
       await cdp.waitFor("words expanded", `document.querySelector('[data-media-id="mv_attach_3"] .vm-words')?.getAttribute("data-folded") === null`)
@@ -967,19 +1052,11 @@ async function main() {
 
       await cdp.screenshot(join(shotsDir, "desktop-1440-chat.png"))
 
-      // 7. Model selector: "Hears sound" mark + details line + owner Try again button
-      await cdp.eval(`document.querySelector(".mp-head-btn, .mp-trigger")?.click()`)
-      await cdp.waitFor("model selector open with rows", `!!document.querySelector(".mp-panel") && document.querySelectorAll(".mp-row").length >= 2`, 8_000)
-      const modelCheck = await cdp.eval(`(() => {
-        const marks = [...document.querySelectorAll(".mp-sound-mark")].map(e => e.textContent?.trim());
-        const neonHistBtn = document.querySelector('[aria-label="Details for Gemini Neon"]');
-        neonHistBtn?.click();
-        return { marks, hasHistBtn: !!neonHistBtn };
-      })()`)
-      need(modelCheck.marks.length === 1 && modelCheck.marks[0] === "Hears sound", `Model sound mark check failed: ${JSON.stringify(modelCheck)}`)
-      await cdp.waitFor("model sound details visible", `!!document.querySelector(".mp-sound-line") && !!document.querySelector(".mp-sound-retry")`, 6_000)
-      const soundDetail = await cdp.eval<string>(`document.querySelector(".mp-sound-line").textContent || ""`)
-      need(soundDetail.includes("Maker says it hears sound") && soundDetail.includes("real try heard sound"), `Unexpected model sound detail: ${soundDetail}`)
+      await openPicker(cdp)
+      need(await cdp.eval(`fetch("/models").then(r => r.json()).then(list =>
+        list.models.length >= 2 && list.models.every(model => !model.sound))`), "Paused catalog returned hearing claims")
+      need(!await cdp.eval(`document.querySelector(".mp-sound-mark, .mp-sound-line, .mp-sound-retry") !== null`),
+        "Paused picker advertised a hearing result or offered a probe")
       await cdp.screenshot(join(shotsDir, "desktop-1440-models.png"))
       await cdp.eval(`document.querySelector(".mp-close")?.click()`)
 
@@ -999,19 +1076,19 @@ async function main() {
 
     await Promise.all([runPhone(phoneCh.cdp), runDesktop(deskCh.cdp)])
 
-    const webkit = findWebKit()
-    const webkitNote = webkit.bin
-      ? `WebKit binary found at ${webkit.bin} (full WebKit audit runs via bun run phone).`
-      : webkit.why
+    for (const cdp of cdps.splice(0)) cdp.close()
+    for (const proc of [phoneCh.proc, deskCh.proc]) proc.kill("SIGTERM")
+    await Promise.race([Promise.all([phoneCh.proc.exited, deskCh.proc.exited]), Bun.sleep(1500)])
+    const webkitNote = await webKitRecovery(`${ichorUrl}/open/${key}`)
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1)
     console.log(
-      `PASS voice-message-page.ts in ${elapsed}s (360, 390, 390x420 keyboard, 1440): ` +
+      `PASS voice-message-page.ts in ${elapsed}s (360, 390, 390x420 simulated keyboard, 1440): ` +
       `tap/hold record, listen before sending (blob: WAV + 64 peaks), reload before sending, remove keeps words, ` +
       `failed upload -> Try again -> reload survival, play/pause, preload=none, speed 1x/1.5x/2x remembered, ` +
       `mouse/touch/keyboard seek with role=slider & spoken time, two players stop each other, missing file error, ` +
       `folded words, Media.hearing, 25-min player, long name, many messages, Message.went, Quest Run.went, ` +
-      `Model selector "Hears sound" + details + Try again, 0 CSP/page errors. Shots: ${shotsDir}. ` +
+      `Paused model selector, 0 CSP/page errors. Shots: ${shotsDir}. ` +
       `WebKit: ${webkitNote} ` +
       `Real iPhone not tried (unproven on device: microphone permission prompt, playback with mute switch on, locked screen, incoming call).`,
     )
@@ -1019,7 +1096,7 @@ async function main() {
     finishHearing()
     for (const c of cdps) c.close()
     for (const p of procs) {
-      try { p.kill("SIGTERM") } catch {}
+      if (p.exitCode === null) try { p.kill("SIGTERM") } catch {}
     }
     await Promise.allSettled(procs.map(p => Promise.race([p.exited, Bun.sleep(1_500)])))
     for (const p of procs) {
