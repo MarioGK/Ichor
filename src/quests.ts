@@ -613,7 +613,7 @@ function claim(p: Project, q: Quest) {
   if (!tasks.length) ev.push({ what: "step", step: "branch" })
   else if (now.moved || tasks.every(t => t.state === "done")) ev.push({ what: "step", step: "join" })
   const nextState: QuestState = tasks.length ? "working" : "planning"
-  const resuming = nextState === "working" && (now.began !== undefined || hasBegun(now, tasks))
+  const resuming = nextState === "working" && (now.began !== undefined || hasBegun(now, tasks)) && !hasLiveAgent({ ...now, leader: undefined, judge: undefined }, tasks)
   return move(q, { hero: hero.id, state: nextState, resuming: resuming || undefined, why: undefined }, ...ev)
 }
 
@@ -835,7 +835,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
 
   if (q.pushed && q.commit) {
-    if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
+    if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), resuming: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
     else {
       if (opts.clearHelp || opts.help) writeQuest(q, helpUpdate)
       deliver(p, fresh(q) ?? q)
@@ -851,13 +851,13 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     set({
       ...helpUpdate,
       state: "planning",
-      resuming: undefined,
       advice: opts.forSmaller,
       leader: undefined,
       absentAsked: undefined,
       judge: undefined,
       short: undefined,
       provedCommit: undefined,
+      resuming: undefined,
       tries: 0,
       ended: undefined,
       why: undefined,
@@ -883,6 +883,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   const leftTexts = leftProblems(q)
   const openTasks = tasks.filter(t => t.state !== "done")
+  const repairFiles = q.left?.files?.length ? [...new Set([...(q.files ?? []), ...q.left.files])] : undefined
 
   if (opts.parkStuck && (cause === "rounds" || leftTexts.length > 0)) {
     const problems = leftTexts.length ? leftTexts : (repairText ? [repairText] : [])
@@ -894,11 +895,13 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
         save("task", { ...rt, brief: nextBrief, ...(nextModel && { model: nextModel }) } as KeptTask)
       }
     }
+    const afterTasks = tasksOf(q)
+    const resuming = afterTasks.length > 0 && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
     claim(p, set({
       ...helpUpdate,
       ...planUpdate,
+      ...(repairFiles && { files: repairFiles }),
       state: "posted",
-      resuming: undefined,
       leader: q.leader,
       judge: undefined,
       short: undefined,
@@ -909,6 +912,9 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       tries: 0,
       starts: (q.starts ?? 0) + 1,
       pushed: undefined,
+      resuming: resuming || undefined,
+      behind: undefined,
+      behindStuck: undefined,
       ended: undefined,
       why: undefined,
       closed: false,
@@ -968,18 +974,23 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     createdTask = true
   }
 
-  const clearBegan = !opts.keepReplanned && !tasks.some(t => t.state === "done") && !hasBegun(q, tasks)
+  const afterTasks = tasksOf(q)
+  const clearBegan = !opts.keepReplanned && !afterTasks.some(t => t.state === "done") && !hasBegun(q, afterTasks)
+  const nextRound = opts.keepReplanned ? q.round : 1
+  const nextReplanned = opts.keepReplanned ? q.replanned : undefined
+  const nextBegun = (!clearBegan && q.began !== undefined) || hasBegun({ ...q, round: nextRound, replanned: nextReplanned }, afterTasks)
+  const resuming = afterTasks.length > 0 && nextBegun && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
   claim(p, set({
     ...helpUpdate,
     ...planUpdate,
+    ...(repairFiles && { files: repairFiles }),
     state: "posted",
-    resuming: undefined,
-    leader: tasks.length || leftTexts.length || createdTask ? q.leader : undefined,
+    leader: afterTasks.length || leftTexts.length || createdTask ? q.leader : undefined,
     absentAsked: undefined,
     judge: undefined,
     short: undefined,
     provedCommit: undefined,
-    round: opts.keepReplanned ? q.round : 1,
+    round: nextRound,
     merges: 0,
     ...(opts.keepReplanned ? {} : { found: [], replanned: undefined, lostTasks: undefined }),
     left: undefined,
@@ -988,6 +999,9 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     pushed: undefined,
     resetBranch: undefined,
     ...(clearBegan && { began: undefined }),
+    resuming: resuming || undefined,
+    behind: undefined,
+    behindStuck: undefined,
     ended: undefined,
     why: undefined,
     closed: false,
@@ -1004,8 +1018,9 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
   const dropWaits = () => { for (const t of tasksOf(q)) taskWaits.delete(t.id) }
   if (what === "go" && q.state === "asking") {
-    const resuming = q.began !== undefined || hasBegun(q, tasksOf(q))
-    set({ state: "working", ...(resuming && { resuming: true }), ...(q.ready === undefined && { ready: Date.now() }), why: undefined }, ...closeWait(q), { what: "go" })
+    const goTasks = tasksOf(q)
+    const resuming = (q.began !== undefined || hasBegun(q, goTasks)) && !hasLiveAgent(q, goTasks)
+    set({ state: "working", ...(q.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined }, ...closeWait(q), { what: "go" })
   }
   else if (what === "push" && q.state === "push?") set({ state: "pushing", why: undefined }, ...closeWait(q), { what: "pushing" })
   else if (what === "stop" && q.state !== "delivered" && q.state !== "stopped") {
@@ -1657,8 +1672,10 @@ fi`
   // Scouts change nothing, so their files hold up nobody.
   const files = lookOnly(all_) ? [] : [...new Set([...(keepBranch ? latest.files ?? [] : []), ...tasks.flatMap(t => t.role === "scout" ? [] : t.files)])]
   const nextState: QuestState = ask ? "asking" : "working"
-  const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, tasksOf(latest)))
-  const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, state: nextState, ...(resuming && { resuming: true }), ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
+  const nextLeader = over(r, l.link)
+  const storedTasks = tasksOf(latest)
+  const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, storedTasks)) && !hasLiveAgent({ ...latest, leader: nextLeader }, storedTasks)
+  const next = move(latest, { leader: nextLeader, absentAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   const rest = now.clock?.again ? clean(a.rest, 8_000) : ""

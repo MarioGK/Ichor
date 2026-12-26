@@ -17,7 +17,7 @@ import {
   syncFirstPlan,
 } from "../../src/first.ts"
 import { decideLine, WAIT_PLACE, type LineQuest } from "../../src/line.ts"
-import { act, tick } from "../../src/quests.ts"
+import { act, reopenQuest, tick, type Kept } from "../../src/quests.ts"
 import { member, seen } from "../../src/member.ts"
 import { claimTiming, clearFirstClaim, firstClaimActive, place, SHORT_MEMORY } from "../../src/servers.ts"
 import { canBeFirst, line as statusLine, say, type Status } from "../../src/status.ts"
@@ -336,7 +336,113 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   act(store.get("quest", q202.id)!, "stop")
   eq(store.get("quest", q202.id)!.first, undefined, "stop clears first mark")
   eq(store.get("quest", q201.id)!.firstFor, undefined, "stop clears firstFor on moved-up quests")
-  // Clear store quests from section 4 before section 5.
+
+  // Reopening a previously started stuck quest (owner Try again or God repair) sets `resuming` so it reacquires its file reservation before dispatching.
+  const runActive = { server: "srv-a", thread: "thr-active", link: "http://t3/a", model: "m/p:low", branch: "ichor/q402-1", started: NOW - 5_000 }
+  const runEnded = { server: "srv-a", thread: "thr-old", link: "http://t3/old", model: "m/p:low", branch: "ichor/q401-1", started: NOW - 20_000, ended: NOW - 15_000 }
+  const qOwnerRun = store.save("quest", {
+    id: "sq-402", n: 402, project: p1.id, title: "Running checkout", goal: "Edit checkout.ts",
+    state: "working", round: 1, at: NOW - 5_000, began: NOW - 5_000, files: ["checkout.ts"], first: { at: NOW, with: [] },
+  } as Kept) as Kept
+  store.save("task", {
+    id: "sq-402-1", quest: qOwnerRun.id, n: 1, title: "Edit checkout", brief: "Edit", after: [], state: "running", tries: 1, run: runActive,
+  })
+  const qStuckRetry = store.save("quest", {
+    id: "sq-401", n: 401, project: p1.id, title: "Stuck checkout", goal: "Edit checkout.ts",
+    state: "stuck", round: 1, at: NOW - 20_000, began: NOW - 20_000, files: ["checkout.ts"],
+    events: [{ at: NOW - 20_000, what: "begun", n: 1 }],
+  } as Kept) as Kept
+  store.save("task", {
+    id: "sq-401-1", quest: qStuckRetry.id, n: 1, title: "Edit checkout", brief: "Edit", after: [], state: "stuck", tries: 2, run: runEnded,
+  })
+  const lineFromStore = (qs: Kept[]): LineQuest[] => qs.map(q => {
+    const ts = store.all("task").filter(t => t.quest === q.id)
+    const begun = !!q.replanned || q.round > 1 || q.began !== undefined
+      || ts.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
+      || (q.events ?? []).some(e => e.what === "begun" || e.what === "done")
+    const liveAgent = begun && (
+      !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended)
+      || ts.some(t => t.state === "running" && ((!!t.run && !t.run.ended) || (!!t.check && !t.check.ended)))
+    )
+    return {
+      id: q.id, n: q.n, project: q.project, state: q.state, at: q.at, ended: q.ended, ready: q.ready, pushed: q.pushed,
+      files: q.files, tasks: ts.length, begun, liveAgent, resuming: q.resuming, replanned: !!q.replanned,
+      anyway: q.anyway, behind: q.behind, first: q.first, firstFor: q.firstFor,
+    }
+  })
+
+  act(qStuckRetry, "again")
+  const retried = store.get("quest", qStuckRetry.id) as Kept
+  eq(retried.state, "working", "Try again returns stuck quest to working")
+  eq(retried.resuming, true, "Try again on previously started quest sets resuming")
+  const retryDec = decideLine(lineFromStore([qOwnerRun, retried]), { now: NOW, agentsFit: () => 4 })
+  need(retryDec[0]?.id === retried.id && retryDec[0].action === "files" && retryDec[0].blockers.join() === "402",
+    `Try again must wait behind running checkout writer: ${JSON.stringify(retryDec)}`)
+  const retryReleased = decideLine(lineFromStore([{ ...qOwnerRun, state: "delivered", ended: NOW }, retried]), { now: NOW, agentsFit: () => 4 })
+  need(retryReleased[0]?.id === retried.id && retryReleased[0].action === "admit",
+    `Try again admits once running writer finishes: ${JSON.stringify(retryReleased)}`)
+
+  // God repair reopening a stuck rounds quest must also set resuming and wait for active writer.
+  const qGodRepair = store.save("quest", {
+    id: "sq-403", n: 403, project: p1.id, title: "Stuck rounds checkout", goal: "Edit checkout.ts",
+    state: "stuck", round: 3, at: NOW - 30_000, began: NOW - 30_000, files: ["checkout.ts"],
+    left: { findings: [1], files: ["checkout.ts"] },
+    findings: [{ n: 1, text: "Fix checkout edge case", weight: "must", open: true, rounds: [3] }],
+  } as Kept) as Kept
+  store.save("task", {
+    id: "sq-403-1", quest: qGodRepair.id, n: 1, title: "Initial build", brief: "Edit", after: [], state: "done", tries: 1, run: runEnded,
+  })
+  reopenQuest(p1, qGodRepair, { keepReplanned: true, parkStuck: true, repairText: "Fix checkout edge case", cause: "rounds" })
+  const godReopened = store.get("quest", qGodRepair.id) as Kept
+  eq(godReopened.state, "working", "God repair returns stuck quest to working")
+  eq(godReopened.resuming, true, "God repair sets resuming before dispatch")
+  const godDec = decideLine(lineFromStore([qOwnerRun, godReopened]), { now: NOW, agentsFit: () => 4 })
+  need(godDec[0]?.id === godReopened.id && godDec[0].action === "files" && godDec[0].blockers.join() === "402",
+    `God repair must wait behind running checkout writer: ${JSON.stringify(godDec)}`)
+
+  // Stopping and retrying a quest that never started leaves resuming unset and still goes through normal file admission.
+  const qUnbegun = store.save("quest", {
+    id: "sq-404", n: 404, project: p1.id, title: "Unbegun checkout", goal: "Edit checkout.ts",
+    state: "stopped", round: 1, at: NOW - 10_000, files: ["checkout.ts"],
+  } as Kept) as Kept
+  store.save("task", {
+    id: "sq-404-1", quest: qUnbegun.id, n: 1, title: "Edit checkout", brief: "Edit", after: [], state: "waiting", tries: 0,
+  })
+  act(qUnbegun, "again")
+  const unbegunRetried = store.get("quest", qUnbegun.id) as Kept
+  eq(unbegunRetried.began, undefined, "unbegun Try again keeps began unset")
+  eq(unbegunRetried.resuming, undefined, "unbegun Try again uses normal admission instead of resuming")
+  const unbegunDec = decideLine(lineFromStore([qOwnerRun, unbegunRetried]), { now: NOW, agentsFit: () => 4 })
+  need(unbegunDec[0]?.id === unbegunRetried.id && unbegunDec[0].action === "files" && unbegunDec[0].blockers.join() === "402",
+    `unbegun Try again still waits behind running checkout writer: ${JSON.stringify(unbegunDec)}`)
+
+  // Delivered multi-file history regression: four delivered [checkout.ts, tax.ts] quests must not let marked Q5 run beside identical running Q6.
+  const pairFiles = ["checkout.ts", "tax.ts"]
+  const hist4 = [411, 412, 413, 414].map(n => store.save("quest", {
+    id: `sq-${n}`, n, project: p1.id, title: `Delivered ${n}`, goal: "Checkout + tax",
+    state: "delivered", round: 1, at: NOW - 50_000 + n, ended: NOW - 40_000 + n, files: pairFiles,
+  } as Kept) as Kept)
+  const qRunPair = store.save("quest", {
+    id: "sq-416", n: 416, project: p1.id, title: "Running pair", goal: "Checkout + tax",
+    state: "working", round: 1, at: NOW - 2_000, began: NOW - 2_000, files: pairFiles,
+  } as Kept) as Kept
+  store.save("task", {
+    id: "sq-416-1", quest: qRunPair.id, n: 1, title: "Pair work", brief: "Edit", after: [], state: "running", tries: 1, run: runActive,
+  })
+  const qMarkPair = store.save("quest", {
+    id: "sq-415", n: 415, project: p1.id, title: "Marked pair", goal: "Checkout + tax",
+    state: "working", round: 1, at: NOW - 1_000, files: pairFiles, first: { at: NOW, with: [] },
+  } as Kept) as Kept
+  store.save("task", {
+    id: "sq-415-1", quest: qMarkPair.id, n: 1, title: "Pair work", brief: "Edit", after: [], state: "waiting", tries: 0,
+  })
+  const pairStoreDec = decideLine(lineFromStore([...hist4, qRunPair, qMarkPair]), { now: NOW, agentsFit: () => 4 })
+  need(pairStoreDec[0]?.id === qMarkPair.id && pairStoreDec[0].action === "files" && pairStoreDec[0].blockers.join() === "416",
+    `marked identical multi-file plan must wait behind running Q416 after delivered history: ${JSON.stringify(pairStoreDec)}`)
+
+  // Clear store quests, tasks, leaders, and projects from section 4 before section 5.
+  for (const t of store.all("task")) store.remove("task", t.id)
+  for (const l of store.all("leader")) store.remove("leader", l.id)
   for (const q of store.all("quest")) store.remove("quest", q.id)
   for (const p of store.all("project")) store.remove("project", p.id)
 }
