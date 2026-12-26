@@ -3,10 +3,13 @@ import { readFileSync } from "node:fs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { CathedralReview } from "../../src/web/atlas/cathedral-model.ts"
-import { CathedralPanel } from "../../src/web/atlas/cathedral-panel.tsx"
 import { proofHref, questHref } from "../../src/web/places.ts"
 import type { Project, Quest } from "../../src/types.ts"
 import { project, quests } from "../made-up.ts"
+
+const panel = "../../src/web/atlas/cathedral-panel.tsx"
+assert.ok(await Bun.file(new URL(panel, import.meta.url)).exists(), "The Atlas must provide a Cathedral review panel")
+const { CathedralPanel } = await import("../../src/web/atlas/cathedral-panel.tsx")
 
 function render(reviews: readonly CathedralReview[], target: Project = project) {
   return renderToStaticMarkup(createElement(CathedralPanel, {
