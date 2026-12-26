@@ -103,10 +103,10 @@ export function inner(address: string, projects: readonly Space[], quests: reado
   const n = /^\d+(?=-|$)/.exec(second)?.[0], numbered = second === "quest" && !!rest[0]
   if (!n && !numbered) return here(found, "w", id, second, ...rest)
   // Older links may include a title after the number. Ignore it, even after a rename.
-  const q = n && p ? quests.find(q => q.n === Number(n) && q.project === p.id) ?? quests.find(q => q.n === Number(n) && projects.some(p => p.id === q.project)) : undefined
+  const q = n && p ? quests.find(q => q.n === Number(n) && q.project === p.id) : undefined
   const [sub = "", ...more] = n ? rest : rest.slice(1)
   const tail = sub === "changes" && more.length > 1 ? [sub, more[0]!, gather(more.slice(1))] : [sub, ...more]
-  const to = here(found && (!!q || numbered), "w", encodeURIComponent(q?.project ?? decode(id)), "quest", q ? encodeURIComponent(q.id) : n ?? rest[0]!, ...tail)
+  const to = here(found && (!!q || numbered), "w", id, "quest", q ? encodeURIComponent(q.id) : n ?? rest[0]!, ...tail)
   return { ...to, to: to.to + query }
 }
 
