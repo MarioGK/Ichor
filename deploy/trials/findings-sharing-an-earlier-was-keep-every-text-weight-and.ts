@@ -114,7 +114,7 @@ await scenario("findings sharing an earlier was keep every text, weight and roun
         }
         if (j2 === 2) {
           const mustItem = { text: "Save still drops concurrent edits", stops: "must", was: 1 }
-          const laterItem = { text: "Align save button icon", stops: "later", was: 1 }
+          const laterItem = { text: "Improve save button wording", stops: "later", was: 1 }
           return json({
             passed: true,
             evidence: ["r2"],
@@ -135,10 +135,10 @@ await scenario("findings sharing an earlier was keep every text, weight and roun
     const q2 = c.post(p2, { title: `Must and later same was (${order})`, goal: "save.txt works" })
     const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
     need(done2.round === 3 && j2 === 3 && r2 === 2, `${order}: expected round=3 j=3 r=2, saw round=${done2.round} j=${j2} r=${r2}.`)
-    need(repairPrompts2[1]!.includes("Save still drops concurrent edits") && !repairPrompts2[1]!.includes("Align save button icon"),
+    need(repairPrompts2[1]!.includes("Save still drops concurrent edits") && !repairPrompts2[1]!.includes("Improve save button wording"),
       `${order}: round 2 repair must get must text and not later text:\n${repairPrompts2[1]}`)
     const fMust = done2.findings?.find(f => f.text === "Save still drops concurrent edits")
-    const fLater = done2.findings?.find(f => f.text === "Align save button icon")
+    const fLater = done2.findings?.find(f => f.text === "Improve save button wording")
     need(fMust && fMust.weight === "must" && !fMust.open, `${order}: expected closed must finding, got ${JSON.stringify(done2.findings)}`)
     need(fLater && fLater.weight === "later" && fLater.open && fLater.n !== fMust.n,
       `${order}: expected open later finding with its own number, got ${JSON.stringify(done2.findings)}`)

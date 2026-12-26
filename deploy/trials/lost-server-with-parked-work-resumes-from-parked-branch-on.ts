@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { t3, assertPartsAddUp, freshLoad, scenario, passCheck } from "../trial-kit.ts"
+import { finishFakeThread, t3, assertPartsAddUp, freshLoad, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("lost server with parked work resumes from parked branch on another server", async c => {
   const p = c.project({ push: "alone" })
@@ -47,6 +47,8 @@ await scenario("lost server with parked work resumes from parked branch on anoth
     need(parked.ok, `Parking failed: ${parked.why}`)
     // Simulate server loss: removing the server makes t3.look fail immediately as lost.
     c.store.remove("server", firstServer)
+    // Fake servers share one thread directory. The lost worker cannot keep running there.
+    finishFakeThread(runningTask.run!.thread, "")
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(done.state === "delivered", "Quest must deliver on surviving server.")
     need(sawParkedFile, "Second try must start with uncommitted wip.txt from parked work.")
