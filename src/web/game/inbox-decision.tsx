@@ -4,13 +4,12 @@ import type { Need } from "../../needs.ts"
 import { looksSecret } from "../../secret.ts"
 import { releaseMove } from "../../notice.ts"
 import type { Project, Quest } from "../../types.ts"
-import { useMe } from "../live.ts"
 import { Icon, questPath } from "../ui.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { RejectQuest } from "./reject-quest.tsx"
 import { GoLiveCard } from "./golive.tsx"
 import { Button, Field, Plate } from "./kit.tsx"
-import { getQuestionDraft, questionDraftKey, setQuestionDraft } from "./question.tsx"
+import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
 import type { Move } from "./types.ts"
 import css from "./inbox-decision.css" with { type: "text" }
 
@@ -18,6 +17,7 @@ injectStyleOnce("inbox-decision", css)
 
 export type InboxDecisionProps = {
   need: Need
+  draftKey: string
   quest?: Quest
   project?: Project
   since: string
@@ -123,8 +123,7 @@ function InlineNote({ draftKey, label, placeholder, submitLabel, connected, erro
   </form>
 }
 
-export function InboxDecision({ need, quest, project, since, connected, error, act }: InboxDecisionProps) {
-  const me = useMe()
+export function InboxDecision({ need, draftKey, quest, project, since, connected, error, act }: InboxDecisionProps) {
   const [writing, setWriting] = useState(false)
   const [busyId, setBusyId] = useState<string | undefined>()
   const workspace = project?.name ?? "Ichor"
@@ -158,7 +157,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
       }}
       header={<DecisionHeader workspace={workspace} title={title} since={since} href={href} linkLabel="Open quest" />}
       composer={writing ? <InlineNote
-        draftKey={questionDraftKey(`act:${quest.id}`, me?.id)}
+        draftKey={draftKey}
         label="What to change"
         placeholder="What should be different?"
         submitLabel="Send change"
@@ -232,7 +231,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
 
     {writing && quest && (isPlan || isStuck) && (
       <InlineNote
-        draftKey={questionDraftKey(`act:${quest.id}`, me?.id)}
+        draftKey={draftKey}
         label={isPlan ? "What to change" : "Note for the Leader"}
         placeholder={isPlan ? "What should change in the plan?" : "What should the Leader try?"}
         submitLabel={isPlan ? "Send change" : "Send note"}

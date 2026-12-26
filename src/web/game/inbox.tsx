@@ -215,7 +215,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       <HelpAnswer quest={quest} />
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
-    return <InboxDecision need={n} quest={quest} project={project} since={since}
+    return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project} since={since}
       connected={connected} error={live.wrong} act={runAct} />
   }
 
