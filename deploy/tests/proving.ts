@@ -10,6 +10,7 @@
  * - side-by-side concurrency timing, picture/page wants -> state none, server failures / rented exclusion -> wait
  * - every state of verdict(), proofText(), provenRows(), provenCount(), and proofLine() (owner + guest)
  */
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Project, Proof, ProofRun, Quest, Server, Task } from "../../src/types.ts"
@@ -902,60 +903,47 @@ console.log("final tail marker");
   need(/no fault of this quest/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
 }
 
-// --- 17. Failing proof runs once more alone on the server before failing ---
+// --- 17. Failing proof gets one fresh retry before failing ---
 {
-  // 17a. A proof that fails only while another proof runs on the same server passes on its alone retry.
-  const aloneDir = `${root}/retry-alone`
-  mkdirSync(aloneDir, { recursive: true })
-  const logFile = `${root}/retry-alone-counts.txt`
-  const seenFile = `${root}/retry-alone-seen`
-  const busyCmd = [
-    `f="${aloneDir}/busy"; touch "$f"`,
-    `for i in $(seq 1 200); do [ -f "${seenFile}" ] && break; sleep 0.05; done`,
-    `sleep 0.35; rm -f "$f"; echo busy-done`,
-  ].join("; ")
+  // 17a. A flaky proof gets one fresh retry (AGAIN=1) and passes with the retry's output.
+  const retryLog = `${root}/retry-fresh-attempts.txt`
+  const seenFile = `${root}/retry-fresh-seen`
+  const steadyCmd = `echo steady-done`
   const flakyCmd = [
-    `f="${aloneDir}/flaky-$$"; touch "$f"`,
-    `if [ ! -f "${seenFile}" ]; then for i in $(seq 1 200); do [ -f "${aloneDir}/busy" ] && break; sleep 0.05; done; fi`,
-    `n=$(ls -1 "${aloneDir}" | wc -l | tr -d '[:space:]')`,
-    `echo "$n" >> "${logFile}"`,
-    `touch "${seenFile}"; rm -f "$f"`,
-    `[ "$n" -eq 1 ] && echo passed-alone || { echo "too busy: $n"; exit 1; }`,
+    `if [ ! -f "${seenFile}" ]; then echo "first:\${AGAIN:-}" >> "${retryLog}"; touch "${seenFile}"; echo "first-failed" >&2; exit 1; fi`,
+    `echo "retry:\${AGAIN:-}" >> "${retryLog}"; echo passed-fresh`,
   ].join("; ")
 
-  const both = await prove(project, { commit: c2, wants: [{ run: busyCmd }, { run: flakyCmd }] })
+  const both = await prove(project, { commit: c2, wants: [{ run: steadyCmd }, { run: flakyCmd }] })
   need("proofs" in both, `the job returned no proofs: ${"wait" in both ? both.wait : ""}`)
-  const rBusy = { proofs: [both.proofs[0]!] }, rFlaky = { proofs: [both.proofs[1]!] }
-  eq(rBusy.proofs[0]!.state, "ok", "busy proof passed")
-  eq(rFlaky.proofs[0]!.state, "ok", `flaky proof must pass when retried alone: ${rFlaky.proofs[0]!.why ?? ""}`)
-  eq(rFlaky.proofs[0]!.now?.code, 0, "retried flaky proof exited 0")
-  eq(rFlaky.proofs[0]!.now?.last, "passed-alone", "retried proof output comes from the alone run")
-  const counts = readFileSync(logFile, "utf8").trim().split("\n").map(Number)
-  eq(counts.length, 2, `flaky proof must run twice (concurrent fail + alone pass), ran ${counts.length}: ${JSON.stringify(counts)}`)
-  need(counts[0]! >= 2, `first run must have overlapped with busy proof, saw count ${counts[0]}`)
-  eq(counts[1], 1, `retry must run completely alone on the server, saw count ${counts[1]}`)
+  eq(both.proofs[0]!.state, "ok", "steady proof passed")
+  eq(both.proofs[0]!.now?.last, "steady-done", "steady proof kept its output")
+  eq(both.proofs[1]!.state, "ok", `flaky proof must pass on its fresh retry: ${both.proofs[1]!.why ?? ""}`)
+  eq(both.proofs[1]!.now?.code, 0, "retried flaky proof exited 0")
+  eq(both.proofs[1]!.now?.last, "passed-fresh", "retried proof output comes from the fresh retry")
+  const attempts = readFileSync(retryLog, "utf8").trim().split("\n").filter(Boolean)
+  eq(attempts.join(","), "first:,retry:1", `flaky proof must run once initially and once fresh with AGAIN=1, saw ${JSON.stringify(attempts)}`)
 
-  // 17b. A genuine failure runs once more alone and still fails (exactly 2 runs total, never loops).
+  // 17b. A genuine failure runs once more fresh and still fails (exactly 2 runs total, never loops).
   const realFailLog = `${root}/real-fail-count.txt`
   const rRealFail = await prove(project, {
     commit: c2,
-    wants: [{ run: `echo attempt >> "${realFailLog}"; echo real-bug >&2; exit 2` }],
+    wants: [{ run: `echo "try:\${AGAIN:-}" >> "${realFailLog}"; echo real-bug >&2; exit 2` }],
   })
   need("proofs" in rRealFail, "real failure returns proofs")
   eq(rRealFail.proofs[0]!.state, "bad", "real failure stays bad")
   eq(rRealFail.proofs[0]!.now?.code, 2, "real failure preserves exit code 2")
   const failRuns = readFileSync(realFailLog, "utf8").trim().split("\n").filter(Boolean)
-  eq(failRuns.length, 2, `real failure must run exactly twice (first + once alone), ran ${failRuns.length}`)
+  eq(failRuns.join(","), "try:,try:1", `real failure must run exactly twice (initial + fresh retry), ran ${JSON.stringify(failRuns)}`)
 
-  // 17c. A before:true proof whose `now` fails only when running alongside `before` passes when `now` retries alone.
-  const pairDir = `${root}/retry-before-pair`
-  mkdirSync(pairDir, { recursive: true })
+  // 17c. A before:true proof whose `now` fails on its first try passes on a fresh retry while preserving `before`.
+  const pairLog = `${root}/retry-before-pair.log`
+  const pairSeen = `${root}/retry-before-seen`
   const pairCmd = [
-    `f="${pairDir}/p-$$"; touch "$f"; sleep 0.2`,
-    `n=$(ls -1 "${pairDir}" | wc -l | tr -d '[:space:]')`,
-    `sleep 0.2; rm -f "$f"`,
+    `echo "$(git rev-parse HEAD):\${AGAIN:-}" >> "${pairLog}"`,
     `${bunExe} tests/add.test.js || exit 1`,
-    `[ "$n" -eq 1 ] || { echo "contended with before: $n"; exit 1; }`,
+    `if [ ! -f "${pairSeen}" ]; then touch "${pairSeen}"; echo "first-now-flaky" >&2; exit 1; fi`,
+    `echo "now-retried-ok"`,
   ].join("; ")
   const rPair = await prove(project, {
     commit: c2,
@@ -963,9 +951,15 @@ console.log("final tail marker");
     wants: [{ run: pairCmd, before: true, files: ["tests/add.test.js"] }],
   })
   need("proofs" in rPair, "before+now pair returns proofs")
-  eq(rPair.proofs[0]!.state, "ok", `before+now proof must pass after now retries alone: ${rPair.proofs[0]!.why ?? ""}`)
-  eq(rPair.proofs[0]!.now?.code, 0, "now exited 0 alone")
+  eq(rPair.proofs[0]!.state, "ok", `before+now proof must pass after fresh retry of now: ${rPair.proofs[0]!.why ?? ""}`)
+  eq(rPair.proofs[0]!.now?.code, 0, "now exited 0 on fresh retry")
+  eq(rPair.proofs[0]!.now?.last, "now-retried-ok", "now output comes from fresh retry")
   eq(rPair.proofs[0]!.before?.code, 1, "before exited 1 on old code")
+  const pairRuns = readFileSync(pairLog, "utf8").trim().split("\n").filter(Boolean)
+  eq(pairRuns.filter(l => l === `${c1}:`).length, 1, `before must run once without AGAIN, saw ${JSON.stringify(pairRuns)}`)
+  eq(pairRuns.filter(l => l === `${c2}:`).length, 1, `now initial must run once without AGAIN, saw ${JSON.stringify(pairRuns)}`)
+  eq(pairRuns.filter(l => l === `${c2}:1`).length, 1, `now retry must run once with AGAIN=1, saw ${JSON.stringify(pairRuns)}`)
+  eq(pairRuns.length, 3, `before+now retry must run 3 times total, saw ${JSON.stringify(pairRuns)}`)
 
   // 17d. A before:true proof that passes on BOTH old and new code is NOT retried.
   const bothLog = `${root}/pass-both-count.txt`
@@ -978,6 +972,400 @@ console.log("final tail marker");
   eq(rBoth.proofs[0]!.state, "bad", "pass-both is bad")
   const bothHits = readFileSync(bothLog, "utf8").trim().split("\n").filter(Boolean)
   eq(bothHits.length, 2, `pass-both must run only once for now + once for before (no retry), got ${bothHits.length}`)
+}
+
+// --- 18. Cache reuse: matching exits 0 and 3 reuse; wrong exits, late/null runs, different expectations and other projects execute afresh ---
+{
+  const countLines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0
+  const c2Tree = git(["rev-parse", `${c2}^{tree}`], workRepo)
+  const nowKeyFor = (cmd: string, sec = 300, pid = project.id) =>
+    createHash("sha256").update(JSON.stringify(["now", pid, c2Tree, cmd, sec])).digest("hex")
+  const seedRun = (key: string, over: Partial<ProofRun> = {}): ProofRun => ({
+    key,
+    commit: c2,
+    tree: c2Tree,
+    code: 0,
+    ms: 50,
+    at: 100,
+    server: localServer.id,
+    last: "seeded",
+    ...over,
+  })
+  const saveQuest = (id: string, n: number, proofs: Proof[], pid = project.id): Quest => save("quest", {
+    id,
+    n,
+    project: pid,
+    title: `Cache ${id}`,
+    goal: "Cache test",
+    state: "working",
+    round: 1,
+    at: Date.now(),
+    proofs,
+  })
+
+  // 18a. Matching completed exit 0 reuses stored execution on the same commit.
+  const count0 = `${root}/cache-exit0-count.txt`
+  const cmd0 = `echo run >> "${count0}"; echo exit0-ok`
+  const r0a = await prove(project, { commit: c2, wants: [{ run: cmd0 }] })
+  need("proofs" in r0a, "exit 0 initial prove succeeded")
+  eq(r0a.proofs[0]!.state, "ok", "exit 0 initial proof ok")
+  eq(countLines(count0), 1, "exit 0 ran once")
+  saveQuest("q-cache-exit0", 101, r0a.proofs)
+  const r0b = await prove(project, { commit: c2, wants: [{ run: cmd0 }] })
+  need("proofs" in r0b, "exit 0 cached prove succeeded")
+  eq(r0b.proofs[0]!.state, "ok", "exit 0 cached proof ok")
+  eq(r0b.proofs[0]!.now!.at, r0a.proofs[0]!.now!.at, "exit 0 reused stored ProofRun on same commit")
+  eq(countLines(count0), 1, "exit 0 did not execute again on same commit")
+
+  // 18b. Explicit nonzero exit 3 reuses stored execution on same commit and same tree, while exit 0 on the same key executes afresh.
+  const count3 = `${root}/cache-exit3-count.txt`
+  const cmd3 = `echo run >> "${count3}"; n=$(wc -l < "${count3}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then echo got-three; exit 3; fi; echo got-zero; exit 0`
+  const r3a = await prove(project, { commit: c2, wants: [{ run: cmd3, exit: 3 }] })
+  need("proofs" in r3a, "exit 3 initial prove succeeded")
+  eq(r3a.proofs[0]!.state, "ok", "exit 3 initial proof ok")
+  eq(r3a.proofs[0]!.now!.code, 3, "exit 3 code recorded")
+  eq(countLines(count3), 1, "exit 3 ran once")
+  saveQuest("q-cache-exit3", 102, r3a.proofs)
+
+  const r3b = await prove(project, { commit: c2, wants: [{ run: cmd3, exit: 3 }] })
+  need("proofs" in r3b, "exit 3 same-commit prove succeeded")
+  eq(r3b.proofs[0]!.state, "ok", "exit 3 same-commit ok")
+  eq(r3b.proofs[0]!.now!.at, r3a.proofs[0]!.now!.at, "exit 3 reused stored ProofRun on same commit")
+  eq(countLines(count3), 1, "exit 3 did not re-run on same commit")
+
+  const r3c = await prove(project, { commit: c3, wants: [{ run: cmd3, exit: 3 }] })
+  need("proofs" in r3c, "exit 3 same-tree prove succeeded")
+  eq(r3c.proofs[0]!.state, "ok", "exit 3 same-tree ok")
+  eq(r3c.proofs[0]!.now!.at, r3a.proofs[0]!.now!.at, "exit 3 reused stored ProofRun on same tree")
+  eq(countLines(count3), 1, "exit 3 did not re-run on same tree")
+
+  const r3As0 = await prove(project, { commit: c2, wants: [{ run: cmd3 }] })
+  need("proofs" in r3As0, "different expectation on same key returned proofs")
+  eq(r3As0.proofs[0]!.state, "ok", "expecting 0 after stored exit 3 executed afresh and passed")
+  eq(r3As0.proofs[0]!.now!.key, r3a.proofs[0]!.now!.key, "expecting 0 uses the same key as exit 3")
+  eq(r3As0.proofs[0]!.now!.code, 0, "fresh execution recorded exit 0")
+  eq(r3As0.proofs[0]!.now!.last, "got-zero", "fresh execution output preserved")
+  eq(countLines(count3), 2, "expecting 0 on stored exit 3 key executed afresh once")
+
+  // Reverse direction: stored exit 0 on key is not reused when expecting exit 3.
+  const count03 = `${root}/cache-0to3-count.txt`
+  const cmd03 = `echo run >> "${count03}"; echo always-zero; exit 0`
+  const r03a = await prove(project, { commit: c2, wants: [{ run: cmd03 }] })
+  need("proofs" in r03a && r03a.proofs[0]!.state === "ok", "stored exit 0 initial run ok")
+  eq(countLines(count03), 1, "stored exit 0 ran once")
+  saveQuest("q-cache-0to3", 103, r03a.proofs)
+  const r03b = await prove(project, { commit: c2, wants: [{ run: cmd03, exit: 3 }] })
+  need("proofs" in r03b, "expecting 3 after stored exit 0 returned proofs")
+  eq(r03b.proofs[0]!.state, "bad", "expecting 3 when command exits 0 is bad")
+  eq(r03b.proofs[0]!.now!.key, r03a.proofs[0]!.now!.key, "same key for exit 0 and exit 3")
+  eq(countLines(count03), 3, "expecting 3 bypassed stored exit 0 and ran initial + 1 fresh retry")
+
+  // 18c. Stored wrong exit executes afresh on the same commit.
+  const countWrong = `${root}/cache-wrong-count.txt`
+  const cmdWrong = `echo run >> "${countWrong}"; n=$(wc -l < "${countWrong}" | tr -d '[:space:]'); if [ "$n" -le 2 ]; then echo bad-$n; exit 2; fi; echo good-$n; exit 0`
+  const rWrong1 = await prove(project, { commit: c2, wants: [{ run: cmdWrong }] })
+  need("proofs" in rWrong1, "wrong exit first prove returned proofs")
+  eq(rWrong1.proofs[0]!.state, "bad", "wrong exit first prove is bad")
+  eq(rWrong1.proofs[0]!.now!.code, 2, "wrong exit recorded code 2")
+  eq(countLines(countWrong), 2, "wrong exit ran initial + 1 retry")
+  saveQuest("q-cache-wrong", 104, rWrong1.proofs)
+
+  const rWrong2 = await prove(project, { commit: c2, wants: [{ run: cmdWrong }] })
+  need("proofs" in rWrong2, "wrong exit second prove returned proofs")
+  eq(rWrong2.proofs[0]!.state, "ok", "stored wrong exit was bypassed and passed on fresh run")
+  eq(rWrong2.proofs[0]!.now!.code, 0, "fresh run exited 0")
+  eq(rWrong2.proofs[0]!.now!.last, "good-3", "fresh run output came from 3rd execution")
+  eq(countLines(countWrong), 3, "stored wrong exit executed afresh on first attempt")
+
+  // 18d. Stored real timeout (via timing.seconds) is never reused; executes afresh on the same commit.
+  const countLate = `${root}/cache-late-count.txt`
+  const cmdLate = `echo run >> "${countLate}"; n=$(wc -l < "${countLate}" | tr -d '[:space:]'); if [ "$n" -le 2 ]; then sleep 5; fi; echo fast-now; exit 0`
+  const prevSecCache = timing.seconds
+  timing.seconds = 1
+  try {
+    const rLate1 = await prove(project, { commit: c2, wants: [{ run: cmdLate, minutes: 2 }] })
+    need("proofs" in rLate1, "timeout first prove returned proofs")
+    eq(rLate1.proofs[0]!.state, "bad", "timeout first prove is bad")
+    eq(rLate1.proofs[0]!.now!.late, true, "timeout first prove marked late")
+    eq(rLate1.proofs[0]!.now!.code, null, "timeout first prove has null exit")
+    eq(countLines(countLate), 2, "timeout first prove ran initial + 1 retry")
+    saveQuest("q-cache-late", 105, rLate1.proofs)
+
+    const rLate2 = await prove(project, { commit: c2, wants: [{ run: cmdLate, minutes: 2 }] })
+    need("proofs" in rLate2, "timeout second prove returned proofs")
+    eq(rLate2.proofs[0]!.state, "ok", "stored timeout was bypassed and passed on fresh run")
+    eq(rLate2.proofs[0]!.now!.code, 0, "fresh run after timeout exited 0")
+    eq(rLate2.proofs[0]!.now!.last, "fast-now", "fresh run after timeout produced new output")
+    eq(countLines(countLate), 3, "stored timeout executed afresh on first attempt")
+  } finally {
+    timing.seconds = prevSecCache
+  }
+
+  // 18e. Seeded null exit (without late) and late:true (even with code 0) are never reused.
+  const countNull = `${root}/cache-null-count.txt`
+  const countLateCode0 = `${root}/cache-late0-count.txt`
+  const cmdNull = `echo run >> "${countNull}"; echo after-null`
+  const cmdLateCode0 = `echo run >> "${countLateCode0}"; echo after-late0`
+  saveQuest("q-cache-seeded-invalid", 106, [
+    { id: "P1", what: { run: cmdNull }, state: "bad", now: seedRun(nowKeyFor(cmdNull), { code: null, at: 111, last: "null-run" }) },
+    { id: "P2", what: { run: cmdLateCode0 }, state: "bad", now: seedRun(nowKeyFor(cmdLateCode0), { code: 0, late: true, at: 222, last: "late-zero" }) },
+  ])
+  const rSeededBad = await prove(project, { commit: c2, wants: [{ run: cmdNull }, { run: cmdLateCode0 }] })
+  need("proofs" in rSeededBad, "seeded invalid cache prove returned proofs")
+  eq(rSeededBad.proofs[0]!.state, "ok", "null exit bypassed and ran fresh")
+  eq(rSeededBad.proofs[0]!.now!.key, nowKeyFor(cmdNull), "null exit key matched seeded key")
+  need(rSeededBad.proofs[0]!.now!.at !== 111, "null exit did not reuse seeded run")
+  eq(rSeededBad.proofs[0]!.now!.last, "after-null", "null exit ran command")
+  eq(countLines(countNull), 1, "null exit executed once")
+  eq(rSeededBad.proofs[1]!.state, "ok", "late code 0 bypassed and ran fresh")
+  eq(rSeededBad.proofs[1]!.now!.key, nowKeyFor(cmdLateCode0), "late code 0 key matched seeded key")
+  need(rSeededBad.proofs[1]!.now!.at !== 222, "late code 0 did not reuse seeded run")
+  eq(rSeededBad.proofs[1]!.now!.last, "after-late0", "late code 0 ran command")
+  eq(countLines(countLateCode0), 1, "late code 0 executed once")
+
+  // 18f. Invalid matches preceding valid matches across quest and task now/before records, plus project isolation.
+  const countOrder1 = `${root}/cache-order1-count.txt`
+  const cmdOrder1 = `echo run >> "${countOrder1}"; echo should-not-run-1`
+  const keyOrder1 = nowKeyFor(cmdOrder1)
+  const qOrder1 = saveQuest("q-order-1", 107, [
+    { id: "P1", what: { run: cmdOrder1 }, state: "bad", now: seedRun(keyOrder1, { code: 1, at: 301 }), before: seedRun(keyOrder1, { code: null, late: true, at: 302 }) },
+    { id: "P2", what: { run: cmdOrder1 }, state: "bad", now: seedRun(keyOrder1, { code: 3, at: 303 }) },
+  ])
+  save("task", {
+    id: "t-order-1-bad",
+    quest: qOrder1.id,
+    n: 1,
+    title: "Invalid task match",
+    brief: "b",
+    after: [],
+    state: "done",
+    tries: 1,
+    proofs: [{ id: "P1", n: 1, what: { run: cmdOrder1 }, state: "bad", now: seedRun(keyOrder1, { code: null, at: 304 }) }],
+  })
+  save("task", {
+    id: "t-order-1-good",
+    quest: qOrder1.id,
+    n: 2,
+    title: "Valid task before match",
+    brief: "b",
+    after: [],
+    state: "done",
+    tries: 1,
+    proofs: [{ id: "P1", n: 2, what: { run: cmdOrder1 }, state: "ok", now: seedRun(keyOrder1, { code: 2, at: 305 }), before: seedRun(keyOrder1, { code: 0, at: 777001, last: "from-task-before" }) }],
+  })
+  const rOrder1 = await prove(project, { commit: c2, wants: [{ run: cmdOrder1 }] })
+  need("proofs" in rOrder1, "ordered cache search 1 returned proofs")
+  eq(rOrder1.proofs[0]!.state, "ok", "ordered cache search 1 ok")
+  eq(rOrder1.proofs[0]!.now!.at, 777001, "scanned past invalid quest/task matches to valid task before run")
+  eq(rOrder1.proofs[0]!.now!.last, "from-task-before", "reused valid task before run")
+  eq(countLines(countOrder1), 0, "valid later match avoided execution")
+
+  const countOrder2 = `${root}/cache-order2-count.txt`
+  const cmdOrder2 = `echo run >> "${countOrder2}"; echo should-not-run-2; exit 3`
+  const keyOrder2 = nowKeyFor(cmdOrder2)
+  saveQuest("q-order-other-proj", 108, [
+    { id: "P1", what: { run: cmdOrder2, exit: 3 }, state: "ok", now: seedRun(keyOrder2, { code: 3, at: 999999, last: "from-other-project" }) },
+  ], "other-project")
+  const qOrder2 = saveQuest("q-order-2", 109, [
+    { id: "P1", what: { run: cmdOrder2, exit: 3 }, state: "bad", now: seedRun(keyOrder2, { code: 0, at: 401 }), before: seedRun(keyOrder2, { code: 3, late: true, at: 402 }) },
+  ])
+  save("task", {
+    id: "t-order-2-good",
+    quest: qOrder2.id,
+    n: 1,
+    title: "Valid nonzero task match",
+    brief: "b",
+    after: [],
+    state: "done",
+    tries: 1,
+    proofs: [{ id: "P1", n: 1, what: { run: cmdOrder2, exit: 3 }, state: "ok", now: seedRun(keyOrder2, { code: 3, at: 777002, last: "from-task-now-3" }) }],
+  })
+  const rOrder2 = await prove(project, { commit: c2, wants: [{ run: cmdOrder2, exit: 3 }] })
+  need("proofs" in rOrder2, "ordered cache search 2 returned proofs")
+  eq(rOrder2.proofs[0]!.state, "ok", "ordered cache search 2 ok")
+  eq(rOrder2.proofs[0]!.now!.code, 3, "ordered cache search 2 code 3")
+  eq(rOrder2.proofs[0]!.now!.at, 777002, "ignored other project and invalid quest records, reused valid task now run")
+  eq(rOrder2.proofs[0]!.now!.last, "from-task-now-3", "reused valid nonzero task now run")
+  eq(countLines(countOrder2), 0, "valid nonzero match avoided execution")
+
+  const countIso = `${root}/cache-iso-count.txt`
+  const cmdIso = `echo run >> "${countIso}"; echo own-project-ran`
+  saveQuest("q-iso-other-only", 110, [
+    { id: "P1", what: { run: cmdIso }, state: "ok", now: seedRun(nowKeyFor(cmdIso), { code: 0, at: 888888, last: "other-only" }) },
+  ], "other-project")
+  const rIso = await prove(project, { commit: c2, wants: [{ run: cmdIso }] })
+  need("proofs" in rIso, "project isolation prove returned proofs")
+  eq(rIso.proofs[0]!.state, "ok", "project isolation prove ok")
+  need(rIso.proofs[0]!.now!.at !== 888888, "never reused cached run from another project")
+  eq(rIso.proofs[0]!.now!.last, "own-project-ran", "executed afresh for own project")
+  eq(countLines(countIso), 1, "project isolation ran once")
+
+  // 18g. Bounded timeouts (most: 1) never prove before:true or cache across same-limit re-runs: cutoff is unproven ("none"), re-run executes baseline afresh.
+  const baseSleepLog = `${root}/cache-before-bounded-base.txt`
+  const baseSleepCmd = `if [ "$(git rev-parse HEAD)" = "${c1}" ]; then echo base >> "${baseSleepLog}"; n=$(wc -l < "${baseSleepLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then sleep 5; fi; fi; echo ok`
+  const rBefore1 = await prove(project, {
+    commit: c2,
+    base: c1,
+    most: 1,
+    wants: [{ run: baseSleepCmd, before: true }],
+  })
+  need("proofs" in rBefore1, "bounded before first prove returned proofs")
+  eq(rBefore1.proofs[0]!.state, "none", "workshop cutoff on baseline cannot prove before:true")
+  need(/Not proven/.test(rBefore1.proofs[0]!.why ?? ""), `bounded baseline cutoff explains not proven: ${rBefore1.proofs[0]!.why}`)
+  eq(rBefore1.proofs[0]!.now!.code, 0, "current commit exited 0 on first run")
+  eq(rBefore1.proofs[0]!.before!.late, true, "first baseline timed out under most:1")
+  eq(rBefore1.proofs[0]!.before!.code, null, "first baseline timeout has null exit")
+  eq(countLines(baseSleepLog), 1, "first prove executed baseline once")
+  saveQuest("q-cache-before-bounded", 112, rBefore1.proofs)
+
+  const rBefore2 = await prove(project, {
+    commit: c2,
+    base: c1,
+    most: 1,
+    wants: [{ run: baseSleepCmd, before: true }],
+  })
+  need("proofs" in rBefore2, "bounded before second prove returned proofs")
+  eq(rBefore2.proofs[0]!.state, "bad", "same-limit re-run must not reuse cached baseline timeout and must fail when baseline now passes")
+  eq(rBefore2.proofs[0]!.before!.code, 0, "second baseline executed afresh and exited 0")
+  need(!rBefore2.proofs[0]!.before!.late, "second baseline is not marked late")
+  need(rBefore2.proofs[0]!.why?.toLowerCase().includes("before"), `second prove explains baseline passed: ${rBefore2.proofs[0]!.why}`)
+  eq(countLines(baseSleepLog), 2, "same-limit re-run executed baseline a second time")
+
+  // 18h. A real baseline hang at the command's own timeout (without most) still satisfies before:true, without caching the timeout on re-run.
+  const baseHangLog = `${root}/cache-before-hang-base.txt`
+  const baseHangCmd = `if [ "$(git rev-parse HEAD)" = "${c1}" ]; then echo base >> "${baseHangLog}"; n=$(wc -l < "${baseHangLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then sleep 5; fi; fi; echo ok`
+  const prevSecHang = timing.seconds
+  timing.seconds = 1
+  try {
+    const rHang1 = await prove(project, {
+      commit: c2,
+      base: c1,
+      wants: [{ run: baseHangCmd, before: true, minutes: 2 }],
+    })
+    need("proofs" in rHang1, "unbounded before hang first prove returned proofs")
+    eq(rHang1.proofs[0]!.state, "ok", "fresh baseline hang at command timeout satisfies before:true")
+    eq(rHang1.proofs[0]!.now!.code, 0, "current commit exited 0 on hang test")
+    eq(rHang1.proofs[0]!.before!.late, true, "first baseline hung at command timeout")
+    eq(rHang1.proofs[0]!.before!.code, null, "first baseline hang has null exit")
+    eq(countLines(baseHangLog), 1, "hang test executed baseline once")
+    saveQuest("q-cache-before-hang", 113, rHang1.proofs)
+
+    const rHang2 = await prove(project, {
+      commit: c2,
+      base: c1,
+      wants: [{ run: baseHangCmd, before: true, minutes: 2 }],
+    })
+    need("proofs" in rHang2, "unbounded before hang second prove returned proofs")
+    eq(rHang2.proofs[0]!.state, "bad", "re-run after baseline hang executes afresh and fails when baseline now passes")
+    eq(rHang2.proofs[0]!.before!.code, 0, "second baseline executed afresh and exited 0")
+    need(!rHang2.proofs[0]!.before!.late, "second baseline is not marked late")
+    eq(countLines(baseHangLog), 2, "re-run after baseline hang executed baseline a second time")
+  } finally {
+    timing.seconds = prevSecHang
+  }
+}
+
+// --- 19. Fresh retry counts, final published passing retry, and no third ordinary attempt on rented servers ---
+{
+  const countLines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0
+  const c2Tree = git(["rev-parse", `${c2}^{tree}`], workRepo)
+  const nowKeyFor = (cmd: string) =>
+    createHash("sha256").update(JSON.stringify(["now", project.id, c2Tree, cmd, 300])).digest("hex")
+
+  // 19a. Transient failure bypasses stored failure, succeeds on 2nd execution, and publishes ok as final onUpdate result.
+  const transLog = `${root}/retry-transient-count.txt`
+  const transCmd = `echo run >> "${transLog}"; n=$(wc -l < "${transLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then echo flake-fail >&2; exit 1; fi; echo flake-pass`
+  save("quest", {
+    id: "q-retry-trans-seed",
+    n: 111,
+    project: project.id,
+    title: "Seeded failure",
+    goal: "Retry test",
+    state: "working",
+    round: 1,
+    at: Date.now(),
+    proofs: [{ id: "P1", what: { run: transCmd }, state: "bad", now: { key: nowKeyFor(transCmd), commit: c2, tree: c2Tree, code: 1, ms: 20, at: 500, server: localServer.id, last: "old-fail" } }],
+  })
+  const updates: Proof[][] = []
+  const rTrans = await prove(project, {
+    commit: c2,
+    wants: [{ run: transCmd }],
+    onUpdate: ps => updates.push(ps.map(p => ({ ...p }))),
+  })
+  need("proofs" in rTrans, "transient retry prove returned proofs")
+  eq(rTrans.proofs[0]!.state, "ok", "transient failure succeeded on 2nd execution")
+  eq(rTrans.proofs[0]!.now!.code, 0, "transient passing retry exited 0")
+  eq(rTrans.proofs[0]!.now!.last, "flake-pass", "transient passing retry output preserved")
+  eq(countLines(transLog), 2, "transient command ran exactly twice (fail then pass)")
+  need(updates.length >= 2, "onUpdate received initial and final states")
+  need(!updates.some(u => u[0]?.state === "bad"), "transient failure did not publish bad before retry finished")
+  eq(updates.at(-1)![0]!.state, "ok", "final published onUpdate state is ok")
+  eq(updates.at(-1)![0]!.now?.last, "flake-pass", "final published onUpdate preserves passing retry run")
+
+  // 19b. Rented server with stay:true or no own server gets exactly 1 fresh retry (2 total executions, never 3), while independent own-server confirmation still works when needed.
+  const { byAgent, run: runServer } = await import("../../src/servers.ts")
+  const prevAgent = byAgent.run
+  const rentedServer: Server = save("server", {
+    id: "rented-retry",
+    ssh: null,
+    on: true,
+    load: freshLoad(),
+    rented: { instance: "inst-retry", state: "awake", made: Date.now(), shop: true },
+  })
+  byAgent.run = async (s, script, env, input, ms) => {
+    if (!s.rented) return undefined
+    return runServer({ ...s, rented: undefined, ssh: null }, script, env, input, ms)
+  }
+  try {
+    const stayFailLog = `${root}/rented-stay-fail.txt`
+    const stayFlakeLog = `${root}/rented-stay-flake.txt`
+    const stayFailCmd = `echo run >> "${stayFailLog}"; echo persistent-rented >&2; exit 2`
+    const stayFlakeCmd = `echo run >> "${stayFlakeLog}"; n=$(wc -l < "${stayFlakeLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then echo flake-rented >&2; exit 1; fi; echo steady-rented`
+    const rStay = await prove(project, {
+      commit: c2,
+      on: rentedServer,
+      stay: true,
+      wants: [{ run: stayFailCmd }, { run: stayFlakeCmd }],
+    })
+    need("proofs" in rStay, `rented stay prove returned proofs${"wait" in rStay ? `: ${rStay.wait}` : ""}`)
+    eq(rStay.proofs[0]!.state, "bad", "rented stay persistent failure is bad")
+    eq(rStay.proofs[0]!.now!.code, 2, "rented stay persistent failure exit code 2")
+    eq(rStay.proofs[0]!.now!.server, rentedServer.id, "rented stay stayed on rented server")
+    eq(countLines(stayFailLog), 2, "rented stay persistent failure ran exactly twice (no 3rd ordinary attempt)")
+    eq(rStay.proofs[1]!.state, "ok", "rented stay transient command succeeded on 2nd execution")
+    eq(rStay.proofs[1]!.now!.last, "steady-rented", "rented stay transient command kept passing retry output")
+    eq(countLines(stayFlakeLog), 2, "rented stay transient command ran exactly twice")
+
+    // Without any eligible own server (stay unset), rented server still gets 1 fresh retry and no 3rd attempt.
+    save("server", { ...get("server", localServer.id)!, on: false })
+    const noOwnLog = `${root}/rented-no-own-fail.txt`
+    const noOwnCmd = `echo run >> "${noOwnLog}"; echo persistent-no-own >&2; exit 2`
+    const rNoOwn = await prove(project, {
+      commit: c2,
+      on: rentedServer,
+      wants: [{ run: noOwnCmd }],
+    })
+    need("proofs" in rNoOwn, `rented no-own prove returned proofs${"wait" in rNoOwn ? `: ${rNoOwn.wait}` : ""}`)
+    eq(rNoOwn.proofs[0]!.state, "bad", "rented no-own persistent failure is bad")
+    eq(rNoOwn.proofs[0]!.now!.server, rentedServer.id, "rented no-own stayed on rented server")
+    eq(countLines(noOwnLog), 2, "rented no-own persistent failure ran exactly twice (no 3rd ordinary attempt)")
+
+    // Restore own server and confirm independent own-server confirmation still runs when needed.
+    save("server", { ...localServer, on: true, load: freshLoad() })
+    const rConfirm = await prove(project, {
+      commit: c2,
+      on: rentedServer,
+      wants: [{ run: `[ -z "\${ICHOR_RENTED:-}" ] && echo confirmed-on-own || { echo rented-only >&2; exit 1; }` }],
+    })
+    need("proofs" in rConfirm, `rented own confirmation returned proofs${"wait" in rConfirm ? `: ${rConfirm.wait}` : ""}`)
+    eq(rConfirm.proofs[0]!.state, "ok", "rented-only failure passed independent own-server confirmation")
+    eq(rConfirm.proofs[0]!.now!.server, localServer.id, "independent confirmation ran on own server")
+    eq(rConfirm.proofs[0]!.now!.last, "confirmed-on-own", "independent confirmation output came from own server")
+  } finally {
+    byAgent.run = prevAgent
+    remove("server", rentedServer.id)
+    save("server", { ...localServer, on: true, load: freshLoad() })
+  }
 }
 
 // A test leaves a program behind that has not even the mark any more, such as an Ichor of its own. It is ended with the run.
