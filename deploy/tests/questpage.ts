@@ -387,13 +387,19 @@ for (const q of quests) {
   has(renderPage(byKey.paused_working), "paused", "Resume", "Add something", "Stop")
   has(renderPage(byKey.stopped), "stopped", "Try again")
   const behindHtml = renderPage(byKey.working_behind)
-  has(behindHtml, "working_behind", "Start anyway", "Add something", "Pause", "Stop")
+  has(behindHtml, "working_behind", "This one first", "Add something", "Pause", "Stop")
+  need(!button(behindHtml, "Start anyway"), "working_behind: Start anyway must stay inside closed Details")
   need(behindHtml.includes("quest 14"), "working_behind: must name the quest it waits for")
+  const behindDetailsHtml = renderPage(byKey.working_behind, { target: "details" })
+  has(behindDetailsHtml, "working_behind Details", "Start anyway")
 
-  const planBehindHtml = renderPage({ ...byKey.planning!, leader: undefined, behind: [14], behindStuck: [14] },
-    { quests: quests.map(x => x.n === 14 && x.project === project.id ? { ...x, state: "stuck" as const } : x) })
-  has(planBehindHtml, "planning behind", "Start anyway")
+  const planBehindQ = { ...byKey.planning!, leader: undefined, behind: [14], behindStuck: [14] }
+  const planBehindQuests = quests.map(x => x.n === 14 && x.project === project.id ? { ...x, state: "stuck" as const } : x)
+  const planBehindHtml = renderPage(planBehindQ, { quests: planBehindQuests })
+  has(planBehindHtml, "planning behind", "This one first")
+  need(!button(planBehindHtml, "Start anyway"), "planning behind: Start anyway must stay inside closed Details")
   need(planBehindHtml.includes("quest 14") && /stuck/i.test(planBehindHtml), "planning behind: must say quest 14 is stuck")
+  has(renderPage(planBehindQ, { quests: planBehindQuests, target: "details" }), "planning behind Details", "Start anyway")
 
   const wantsHtml = renderPage(byKey.working_wants)
   need(wantsHtml.includes("anvil (high)") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"),

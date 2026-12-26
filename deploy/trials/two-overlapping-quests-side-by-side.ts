@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { json, byRole, type RecordedTurn } from "../trial-t3.ts"
 import { scenario, passCheck } from "../trial-kit.ts"
+import { sharedInfrastructure } from "../trial-help.ts"
 
 await scenario("two overlapping quests side by side", async c => {
   const roleOf = (title: string): "leader" | "builder" | "check" | "repair" | "judge" => {
@@ -29,6 +30,7 @@ await scenario("two overlapping quests side by side", async c => {
       ? { "shared.txt": "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n" }
       : { "shared.txt": "header\n" }
     const p = c.project({ push: "alone" }, seed)
+    sharedInfrastructure(c, p)
     let releaseA!: () => void, releaseB1!: () => void
     const b1Started = new Promise<void>(r => { releaseA = r })
     const aReachedMain = new Promise<void>(r => { releaseB1 = r })

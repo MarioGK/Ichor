@@ -7,7 +7,7 @@ import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts
 import type { Settings, Tier } from "../types.ts"
 import { holds, order, useAllTasks, useLive } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
-import { findModels, HOME, listFor, markOf, railOf, startRail } from "./model-rail.ts"
+import { findModels, HOME, listFor, markOf, providerLabels, railOf, startRail } from "./model-rail.ts"
 import "./models.css"
 import { TeachLink } from "./teach/link.tsx"
 import { clock, Icon, short } from "./ui.tsx"
@@ -470,17 +470,19 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
   const rect = btn.getBoundingClientRect()
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const width = Math.min(600, vw - 16)
+  const width = Math.min(vh <= 520 ? 700 : 600, vw - 16)
   const left = Math.max(8, Math.min(rect.left, vw - width - 8))
   const below = vh - rect.bottom - 14
   const above = rect.top - 14
-  if (below >= 340) {
+  // Keep room for a limited current model and a favourite, even beside a header trigger.
+  const minimum = vh <= 520 ? Math.min(440, vh - 16) : 340
+  if (below >= minimum) {
     const top = Math.max(8, Math.round(rect.bottom + 6))
     const avail = Math.max(0, vh - top - 8)
     const height = Math.min(440, avail)
     return { top, left: Math.round(left), width: Math.round(width), height, maxHeight: height }
   }
-  if (above >= 340) {
+  if (above >= minimum) {
     const bottom = Math.max(8, Math.round(vh - rect.top + 6))
     const avail = Math.max(0, vh - bottom - 8)
     const height = Math.min(440, avail)
@@ -544,6 +546,7 @@ export function ModelPick({
 
   const [open, setOpen] = useState(!!defaultOpen)
   const [phone, setPhone] = useState(isPhoneViewport)
+  const [editingSearch, setEditingSearch] = useState(false)
   const [query, setQuery] = useState("")
   const [rail, setRail] = useState<string>(() => startRail(cat.models, inUseValues))
   const [railFocus, setRailFocus] = useState<string>(() => startRail(cat.models, inUseValues))
@@ -600,6 +603,7 @@ export function ModelPick({
   const trimmedQuery = query.trim()
   const searching = trimmedQuery.length > 0
 
+  const providers = useMemo(() => open ? providerLabels(cat.models) : undefined, [open, cat.models])
   const railEntries = useMemo(() => railOf(cat.models), [cat.models])
   const showRail = cat.models.length > 0 && !searching
   const effectiveRail = railEntries.some(e => e.id === rail)
@@ -655,6 +659,7 @@ export function ModelPick({
     }
     const p = isPhoneViewport()
     setPhone(p)
+    setEditingSearch(false)
     setPos(p ? undefined : computeDesktopPos(triggerRef.current))
     setQuery("")
     setHistoryKey(undefined)
@@ -929,7 +934,7 @@ export function ModelPick({
     const chosen = selectable[idx]
     if (!chosen) return false
     setActive(idx)
-    pickModelRow(chosen)
+    pickModelRow(chosen, true)
     return true
   }
 
@@ -1045,7 +1050,7 @@ export function ModelPick({
     } else if (e.key === "Enter") {
       if (activeModel) {
         e.preventDefault()
-        pickModelRow(activeModel)
+        pickModelRow(activeModel, true)
       }
     } else if ((e.key === "ArrowLeft" && !query && showRail) || (e.key === "Tab" && e.shiftKey && showRail)) {
       e.preventDefault()
@@ -1062,7 +1067,8 @@ export function ModelPick({
         }
       } else if (showLevels) {
         e.preventDefault()
-        focusSelectedLevel()
+        if (phone) searchRef.current?.blur()
+        requestAnimationFrame(focusSelectedLevel)
       }
     }
   }
@@ -1106,6 +1112,7 @@ export function ModelPick({
     id={panelId}
     className={`mp-panel${phone ? " mp-sheet" : " mp-popover"}`}
     role="dialog"
+    data-search-focus={phone && editingSearch ? true : undefined}
     aria-modal={phone ? "true" : undefined}
     aria-label={ariaLabel}
     tabIndex={-1}
@@ -1132,6 +1139,8 @@ export function ModelPick({
           spellCheck={false}
           placeholder="Search models…"
           value={query}
+          onFocus={() => { if (phone) setEditingSearch(true) }}
+          onBlur={() => setEditingSearch(false)}
           onChange={e => { setQuery(e.target.value); setActive(0); if (bodyRef.current) bodyRef.current.scrollTop = 0 }}
           onKeyDown={onSearchKey}
         />
@@ -1223,6 +1232,8 @@ export function ModelPick({
                 const isAct = can && idx === safeActive
                 const isDraft = m.key === draftKey
                 const isCurrent = m.key === valueParts.key
+                const provider = providers?.get(m.key)
+                const rowName = provider ? `${m.name} ${provider}` : m.name
                 const gf = goodFor(m)
                 const st = stats[m.key]
                 const hl = historyLine(st)
@@ -1236,6 +1247,7 @@ export function ModelPick({
                     id={optId}
                     className="mp-row"
                     role="option"
+                    aria-label={provider ? rowName : undefined}
                     aria-selected={isDraft}
                     aria-disabled={!can || undefined}
                     data-active={isAct || undefined}
@@ -1243,6 +1255,10 @@ export function ModelPick({
                     data-current={isCurrent || undefined}
                     data-disabled={!can || undefined}
                     data-limited={lim ? "1" : undefined}
+                    // Keep the tapped result in place until click, when pickModelRow dismisses search.
+                    onMouseDown={e => {
+                      if (phone && editingSearch && can && !(e.target as Element).closest("button")) e.preventDefault()
+                    }}
                     onMouseMove={() => { if (can && idx >= 0 && active !== idx) setActive(idx) }}
                     onClick={() => {
                       if (!can) return
@@ -1257,6 +1273,7 @@ export function ModelPick({
                         {isDraft && <span className="mp-check" aria-hidden="true" />}
                         {showMaker && <span className="mp-maker">{m.maker}</span>}
                       </div>
+                      {provider && <span className="mp-provider">{provider}</span>}
                       {gf && <p className="mp-good">{gf}</p>}
                       {can
                         ? (lim && <span className="mp-limit">{lim}</span>)
@@ -1267,7 +1284,7 @@ export function ModelPick({
                         type="button"
                         className="quiet mp-hist-btn"
                         aria-expanded={histOpen}
-                        aria-label={`Details for ${m.name}`}
+                        aria-label={`Details for ${rowName}`}
                         onClick={e => { e.stopPropagation(); setHistoryKey(k => k === m.key ? undefined : m.key) }}
                       >
                         Details
@@ -1276,7 +1293,7 @@ export function ModelPick({
                         type="button"
                         className="icon-button mp-star"
                         aria-pressed={m.star}
-                        aria-label={m.star ? `Remove ${m.name} from favourites` : `Add ${m.name} to favourites`}
+                        aria-label={m.star ? `Remove ${rowName} from favourites` : `Add ${rowName} to favourites`}
                         onClick={e => { e.stopPropagation(); order("model.star", { model: m.key, on: !m.star }) }}
                       >
                         <Icon name="live" size={16} className="mp-star-icon" />
@@ -1284,7 +1301,7 @@ export function ModelPick({
                       {can && idx >= 0 && idx < 9 && <kbd className="mp-kbd" aria-hidden="true">{idx + 1}</kbd>}
                     </div>
                   </div>
-                  {histOpen && <div className="mp-hist-box" role="region" aria-label={`Details for ${m.name}`}>
+                  {histOpen && <div className="mp-hist-box" role="region" aria-label={`Details for ${rowName}`}>
                     {gf && <p className="mp-hist-good">{gf}</p>}
                     {recent ? <RecentDetails report={recent} model={m.key} /> : <>
                     {hl && <p className="mp-hist-line">{hl}</p>}
