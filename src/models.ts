@@ -55,10 +55,9 @@ function limitUntil(m: string, now: number): number | undefined {
 export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 
 /** The agent did not work, because its model has nothing left. */
-export function limitHit(l: t3.Look) {
-  if (l.state !== "failed") return false
-  // Prefer T3's error. Only use the provider message when T3 gave no detail.
-  return LIMIT.test(!l.why || l.why === 'The agent ended with "failed".' ? l.text : l.why)
+export function limitHit(l: t3.Look & { lost?: boolean }) {
+  // text is the last assistant turn, even when T3 reports a failure without an error.
+  return l.state === "failed" && !l.lost && LIMIT.test(l.why ?? "")
 }
 
 export function deepSeek(model: string) {

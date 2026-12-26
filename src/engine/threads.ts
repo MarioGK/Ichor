@@ -372,7 +372,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined } : {}
   if (limitHit(l)) {
     const lm = limitModelOf(r)
-    spent(lm, `${l.why ?? ""} ${l.text}`)
+    spent(lm, l.why)
     const why = `The model ${lm} has reached its limit.`
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
   }

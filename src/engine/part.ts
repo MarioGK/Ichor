@@ -330,7 +330,7 @@ export async function taskStep(questId: string, id: string) {
   const done = over(r, l.link)
   if (limitHit(l)) {
     const lm = limitModelOf(r)
-    spent(lm, `${l.why ?? ""} ${l.text}`)
+    spent(lm, l.why)
     const s = serverOf(r)
     if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])

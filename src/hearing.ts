@@ -487,7 +487,7 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
       }
 
       if (limitHit(lastLook)) {
-        spent(key, `${lastLook.why ?? ""} ${lastLook.text}`)
+        spent(key, lastLook.why)
         return saveResult({
           real: "unknown",
           at: Date.now(),

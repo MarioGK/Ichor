@@ -69,6 +69,12 @@ need(model(pick(p, "party")) === neon, "When the limit is over the chosen model 
 // 4. What T3 Code really answered on 25 December counts as a limit.
 need(limitHit({ state: "failed", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.\n", why: "You have reached your Antigravity quota for this period.", link: "" }), "The words of Antigravity must count as a limit")
 
+const failed = { state: "failed" as const, text: "HTTP 429 regression test", link: "" }
+need(!limitHit(failed), "A missing error must not turn assistant text into a provider limit.")
+need(!limitHit({ ...failed, why: 'The agent ended with "failed".' }), "A generic failure is not a provider limit.")
+need(!limitHit({ ...failed, lost: true, why: "HTTP 429" }), "A lost server is not a provider limit.")
+need(limitHit({ ...failed, why: "Rate limit exceeded (429)" }), "A provider error must count.")
+
 // 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
 const { angelRoom, MOST_SHOTS, taskRoom } = await import("../../src/proof.ts")
 const shots: { by: string; n?: number }[] = []

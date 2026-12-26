@@ -72,16 +72,43 @@ await scenario("DeepSeek routing waits for listed capacity and sends a spelling 
   need(c.mainFile(p, "copy.txt") === "Hello\n", "The spelling correction was lost.")
 })
 
+await scenario("DeepSeek routing switches Astra only on a provider error, never on assistant text", async c => {
+  const text = "Syntax error while writing the HTTP 429 regression test."
+  for (const limited of [false, true]) {
+    const p = c.project({ ...options, models: { ...defaultModels, party: astra, judge: astra },
+      allowed: { party: [strong], judge: [strong] } })
+    const start = c.turns.length
+    c.agent(byRole({
+      builder: [{ status: "failed", text, ...(limited && { error: { code: 429, message: "Rate limit exceeded" } }) }, write],
+      judge: passed,
+    }))
+    try {
+      const q = c.post(p, wish)
+      const done = await c.waitFor(q.id, x => x.state === "delivered")
+      const expected = limited ? strong : astra
+      const turns = c.turns.slice(start).map(t => t.model)
+      need(turns.join() === [astra, expected, expected].join(), JSON.stringify(turns))
+      need(models.atLimit(astra) === limited, "Only a provider error may mark Astra limited.")
+      const task = c.tasks(q.id)[0]!
+      need(task.tries === (limited ? 1 : 2) && (task.stands?.why === "limit") === limited, JSON.stringify(task))
+      const recorded = done.events?.some(e => e.cause === "limit" || e.why?.includes("reached its limit"))
+      need(!!recorded === limited, JSON.stringify(done.events))
+    } finally {
+      models.clearLimits()
+    }
+  }
+})
+
 await scenario("DeepSeek routing parks on 429 and resumes without an expensive retry", async c => {
   await catalog()
   const p = c.project({ ...options, models: { ...defaultModels, party: cheap }, allowed: { party: [cheap], judge: [astra] } })
   let recovered = ""
   c.agent(byRole({
     builder: [
-      t => { t.write("copy.txt", "parked\n"); return { status: "failed", text: "usage limit reached (429)" } },
+      t => { t.write("copy.txt", "parked\n"); return { status: "failed", text: "", error: "usage limit reached (429)" } },
       t => { recovered = readFileSync(join(t.worktree, "copy.txt"), "utf8"); return write(t) },
     ],
-    judge: [{ status: "failed", text: "usage limit reached (429)" }, passed],
+    judge: [{ status: "failed", text: "", error: "usage limit reached (429)" }, passed],
   }))
   const q = c.post(p, wish)
   try {

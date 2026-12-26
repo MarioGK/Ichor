@@ -551,7 +551,7 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
         throw new Error("The agent took longer than ten minutes.")
       }
       if (limitHit(l)) {
-        spent(run.model, `${l.why ?? ""} ${l.text}`)
+        spent(run.model, l.why)
         throw new Error(`${run.model} reached its limit.`)
       }
       if (l.state === "failed") throw new Error(l.why ?? "The agent failed.")

@@ -105,6 +105,7 @@ type FakeThread = {
   model: string
   provider: string
   status: string
+  error?: string
   link: string
   runCount: number
   settled: boolean
@@ -185,6 +186,7 @@ const controlServer = Bun.serve({
           runCount: th.runCount,
         },
         messages: msgs,
+        error: th.error,
       })
     }
     if (p === "/thread/start") {
@@ -301,6 +303,7 @@ const controlServer = Bun.serve({
             provider: ms.instanceId,
             model: ms.model,
             status: probe?.status ?? "completed",
+            error: probe?.error,
             link: `http://127.0.0.1/threads/${threadId}`,
             runCount: 1,
             settled: false,
@@ -530,7 +533,7 @@ try {
   // Configure fake probe responses
   t3State.probeReplyForModel.set("antigravity/gemini-4-neon", { text: "Copper pelicans juggle seven velvet compasses." })
   t3State.probeReplyForModel.set("antigravity/claude-opus-5-5", { text: "I do not have audio input capability." })
-  t3State.probeReplyForModel.set("claudeAgent/claude-opus-5-6", { status: "failed", text: "Rate limit exceeded: 429 too many requests" })
+  t3State.probeReplyForModel.set("claudeAgent/claude-opus-5-6", { status: "failed", text: "", error: "Rate limit exceeded: 429 too many requests" })
 
   // Probe Gemini -> heard!
   const rGemini = await probeModel(localServer, "antigravity/gemini-4-neon", { pollMs: 10 })

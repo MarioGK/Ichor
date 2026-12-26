@@ -1722,7 +1722,7 @@ async function reading(p: Kept) {
   // A model with nothing left and a server that is gone are not the fault of the notes.
   if (limitHit(l)) {
     const lm = limitModelOf(run)
-    spent(lm, `${l.why ?? ""} ${l.text}`)
+    spent(lm, l.why)
     noteGodEnd(now.id, run.started, "failed", `The model ${lm} has reached its limit.`)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
