@@ -3,8 +3,9 @@
  * engine push? notice reading with retries, Angel prompt fields, and guest isolation.
  * Uses its own temporary HOME and ICHOR_HOME and real small Git repositories with invented names.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { isolateHome } from "./_home.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -87,41 +88,11 @@ function unpackCloneObjects(cloneDir: string) {
 }
 
 // --- Isolated environment before importing src/ ---
-// Bun.spawn without `env` (used by src/servers.ts) inherits the startup OS environ,
-// not later mutations to process.env, so re-exec once with HOME and ICHOR_HOME set.
-
-let tmp = process.env.ICHOR_TOUCHED_ROOT
-if (!tmp) {
-  tmp = mkdtempSync("/tmp/ichor-touched-test-")
-  const unitHome = join(tmp, "unit")
-  mkdirSync(unitHome, { recursive: true })
-  const env: Record<string, string> = {
-    PATH: process.env.PATH!,
-    HOME: unitHome,
-    ICHOR_HOME: unitHome,
-    ICHOR_TEST: "1",
-    ICHOR_TOUCHED_ROOT: tmp,
-    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
-  }
-  let exit = 1
-  try {
-    const child = Bun.spawnSync([process.execPath, import.meta.path], {
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-      env,
-    })
-    exit = child.exitCode ?? 1
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
-  process.exit(exit)
-}
-
-const reposDir = join(tmp, "repos")
-const unitHome = join(tmp, "unit")
-mkdirSync(reposDir, { recursive: true })
-mkdirSync(unitHome, { recursive: true })
+const { reposDir, unitHome } = isolateHome({
+  script: import.meta.path,
+  envVar: "ICHOR_TOUCHED_ROOT",
+  prefix: "ichor-touched-test-",
+})
 
 let code = 0
 

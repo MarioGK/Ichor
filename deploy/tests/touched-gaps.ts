@@ -10,16 +10,9 @@
  *    commit already at origin/main base) never report "No stored data or payments are touched":
  *    they report unsure (or fail readTouched cleanly).
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-
-// Programs that Ichor starts see the home this process began with, not one that is set later. So the test starts itself again in a home of its own.
-if (!process.env.ICHOR_GAPS_HOME) {
-  const own = mkdtempSync("/tmp/ichor-gaps-home-")
-  const child = Bun.spawnSync([process.execPath, import.meta.path], { env: { ...process.env, HOME: own, ICHOR_HOME: own, ICHOR_GAPS_HOME: own, PATH: `${dirname(process.execPath)}:${process.env.PATH}` }, stdout: "inherit", stderr: "inherit" })
-  rmSync(own, { recursive: true, force: true })
-  process.exit(child.exitCode ?? 1)
-}
+import { isolateHome } from "./_home.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -76,16 +69,12 @@ function commitBranch(work: string, branch: string, files: Record<string, string
   return gitExec(work, ["rev-parse", "HEAD"])
 }
 
-const tmp = mkdtempSync("/tmp/ichor-touched-gaps-")
-const reposDir = join(tmp, "repos")
-const unitHome = process.env.HOME!
-mkdirSync(reposDir, { recursive: true })
-mkdirSync(unitHome, { recursive: true })
-delete process.env.TS_KEY
-delete process.env.TS_KEY_FILE
-process.env.HOME = unitHome
-process.env.ICHOR_HOME = unitHome
-process.env.ICHOR_TEST = "1"
+// --- Isolated environment before importing src/ ---
+const { reposDir, unitHome } = isolateHome({
+  script: import.meta.path,
+  envVar: "ICHOR_TOUCHED_GAPS_ROOT",
+  prefix: "ichor-touched-gaps-",
+})
 
 let code = 0
 
@@ -224,19 +213,20 @@ try {
     const cloneDir = join(unitHome, "ichor", "git", proj.id)
     const packDir = join(cloneDir, ".git", "objects", "pack")
     if (existsSync(packDir)) {
-      const packs = readdirSync(packDir).filter(f => f.endsWith(".pack"))
-      for (const packFile of packs) {
-        const movedPack = join(tmp, packFile)
-        const idxFile = packFile.replace(/\.pack$/, ".idx")
-        renameSync(join(packDir, packFile), movedPack)
-        rmSync(join(packDir, idxFile), { force: true })
+      const packs: Buffer[] = []
+      for (const name of readdirSync(packDir)) {
+        const full = join(packDir, name)
+        if (name.endsWith(".pack")) packs.push(readFileSync(full))
+        rmSync(full, { force: true })
+      }
+      for (const buf of packs) {
         const unpacked = Bun.spawnSync(["git", "unpack-objects", "-q"], {
           cwd: cloneDir,
-          stdin: readFileSync(movedPack),
+          stdin: buf,
           stdout: "pipe",
           stderr: "pipe",
+          env: { PATH: process.env.PATH!, GIT_CONFIG_NOSYSTEM: "1", HOME: cloneDir },
         })
-        rmSync(movedPack, { force: true })
         if (unpacked.exitCode !== 0) throw new Error(`git unpack-objects failed: ${unpacked.stderr.toString()}`)
       }
     }
@@ -244,9 +234,14 @@ try {
     const blobSha = gitExec(r.work, ["rev-parse", `${commit}:src/app.ts`])
     const relObj = join("objects", blobSha.slice(0, 2), blobSha.slice(2))
     const cloneObj = join(cloneDir, ".git", relObj)
-    // Whether the object lies loose here depends on how this version of Git fetched it, so what counts is that it cannot be read afterwards.
+    need(existsSync(cloneObj), `Expected loose blob in clone at ${cloneObj}`)
     rmSync(cloneObj, { force: true })
-    const still = Bun.spawnSync(["git", "cat-file", "-e", blobSha], { cwd: cloneDir, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdout: "ignore", stderr: "ignore" })
+    const still = Bun.spawnSync(["git", "cat-file", "-e", blobSha], {
+      cwd: cloneDir,
+      env: { PATH: process.env.PATH!, GIT_CONFIG_NOSYSTEM: "1", HOME: cloneDir, GIT_NO_LAZY_FETCH: "1" },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
     need(still.exitCode !== 0, `The blob ${blobSha} can still be read, so nothing is broken here`)
 
     const res = await touched.readTouched(proj, commit)
@@ -297,7 +292,5 @@ try {
 } catch (e) {
   code = 1
   console.error("FAIL deploy/tests/touched-gaps.ts:", e)
-} finally {
-  rmSync(tmp, { recursive: true, force: true })
 }
 process.exit(code)
