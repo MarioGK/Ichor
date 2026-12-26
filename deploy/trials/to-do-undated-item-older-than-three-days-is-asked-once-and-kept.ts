@@ -62,7 +62,7 @@ await scenario("to-do: undated item older than three days is asked once and kept
   // Just before 3 days -> NOT asked yet.
   fakeNow += 3 * DAY - HOUR
   for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
-  need(oldWakePrompts.length === 0 && !c.store.get("todo", tOld.id)?.due, "Must not ask before 3 days.")
+  need((oldWakePrompts.length as number) === 0 && !c.store.get("todo", tOld.id)?.due, "Must not ask before 3 days.")
 
   // Past 3 days -> asked ONCE, God says "keep", stays open with asked set!
   fakeNow += 2 * HOUR
@@ -85,6 +85,6 @@ await scenario("to-do: undated item older than three days is asked once and kept
   need(c.store.get("todo", tEnd.id) === undefined, "Ended to-do must be removed after a week.")
   fakeNow = Date.UTC(2026, 8, 1, 9, 0, 0) + 12 * DAY
   for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
-  need(c.store.get("todo", tOld.id)?.state === "open" && oldWakePrompts.length === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
+  need(c.store.get("todo", tOld.id)?.state === "open" && (oldWakePrompts.length as number) === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
     "Kept undated to-do must stay open and never be asked a second time.")
 })
