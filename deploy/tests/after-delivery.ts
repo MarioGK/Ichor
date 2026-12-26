@@ -4,30 +4,34 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { Proof, Task } from "../../src/types.ts"
 import type { Joined } from "../../src/together.ts"
 
+import { fakeTs } from "../fake-ts.ts"
+
 const phase = process.argv[2]
 if (!phase) {
   const home = mkdtempSync("/tmp/ichor-after-delivery-")
+  const ts = fakeTs()
   try {
     for (const step of ["first", "restart"]) {
       const child = Bun.spawn([process.execPath, import.meta.path, step], {
-        env: { HOME: home, PATH: process.env.PATH!, ICHOR_HOME: home, ICHOR_TEST: "1" },
+        env: { ...ts.env, HOME: home, PATH: process.env.PATH!, ICHOR_HOME: home, ICHOR_TEST: "1" },
         stdout: "inherit", stderr: "inherit",
       })
       assert.equal(await child.exited, 0, step)
     }
-  } finally { rmSync(home, { recursive: true, force: true }) }
+  } finally { await ts.close(); rmSync(home, { recursive: true, force: true }) }
   process.exit(0)
 }
 
 assert.ok(phase === "first" || phase === "restart")
-assert.ok(process.env.ICHOR_HOME?.startsWith("/tmp/ichor-after-delivery-") && !process.env.TS_KEY && !process.env.TS_KEY_FILE)
-const { all, get, save, show, home } = await import("../../src/store.ts")
+assert.ok(process.env.ICHOR_HOME?.startsWith("/tmp/ichor-after-delivery-") && process.env.TS_KEY === "fake-ts-key" && process.env.TS_URL?.startsWith("http://127.0.0.1:") && !process.env.TS_KEY_FILE)
+const { all, get, save, home, openStore, settled } = await import("../../src/store.ts")
 const { busy, fails } = await import("../../src/quests.ts")
 const { afterTick, afterTiming, landed } = await import("../../src/engine/land.ts")
 const { cutScope } = await import("../../src/proof-scope.ts")
 const { collectQuestProofs, startFirst, mergeQuestProofs } = await import("../../src/proving.ts")
 const { takeShop, shopJobs } = await import("../../src/shop.ts")
 
+await openStore()
 const test = "bun test", phone = "bun run phone", proxy = "bun deploy/voice-proxy.ts", live = "bun deploy/voice-live.ts"
 const first = "a".repeat(40), second = "b".repeat(40), tree = "c".repeat(40)
 const project = (id: string) => get("project", id)!
@@ -66,7 +70,7 @@ function queue(id: string) {
 }
 
 afterTiming.waitMs = -1
-show("server", { id: "local", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
+save("server", { id: "local", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
 const calls = (id: string) => readFileSync(`${home}/calls`, "utf8").trim().split("\n").filter(line => line.startsWith(id + " "))
 async function tick(id: string, bad: string[] = [], during?: () => void) {
   const p = project(id)
@@ -182,3 +186,5 @@ if (phase === "restart") {
   assert.equal(project("stale").after?.state, "ok")
   console.log("Merged coverage, later landing, legacy retry and stale result passed.")
 }
+await settled()
+process.exit(0)

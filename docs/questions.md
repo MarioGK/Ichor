@@ -20,7 +20,7 @@ Ichor allows an automatic answer repeat **only** for one closed, versioned, boun
 
 ### Verifiable authority and structured formats
 
-Authority is issued **only** at the authenticated owner WebSocket dispatch and bearer API boundaries in `src/main.ts` and persisted in the private `owner-actions.db` receipt store (mode `0600`). A bare `"owner"` string, supplied `Me`-like object, `message.from`, missing `by`, copied receipt, Git author, `memory.from`, quest prose, quote, or model output never creates authority.
+Authority is issued **only** at the authenticated owner WebSocket dispatch and bearer API boundaries in `src/main.ts` and persisted in the server-only `private-store` receipt tables (`owner_receipts` and `owner_source_bindings` inside `private_kv`, excluded from `src/schema.ts`, WebSockets, `/api/state`, and member views). A bare `"owner"` string, supplied `Me`-like object, `message.from`, missing `by`, copied receipt, Git author, `memory.from`, quest prose, quote, or model output never creates authority.
 
 Three applicable source kinds are checked on every evaluation:
 

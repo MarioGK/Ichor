@@ -1,16 +1,16 @@
 /**
- * Server-issued authenticated owner action receipts stored in a private SQLite DB (0600).
+ * Server-issued authenticated owner action receipts stored in server-only private-store tables
+ * (`owner_receipts`, `owner_source_bindings` inside `private_kv`, never in `store.ts` docs).
  * Authority is established only at authenticated owner socket dispatch and bearer API
  * boundaries in src/main.ts (verified against auth.ts live sessions or bearer key).
  * Never trusts caller-supplied "owner" strings, Me-like objects, message.from, or copied IDs.
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
-import { chmodSync } from "node:fs"
-import { Database } from "bun:sqlite"
 import { bearer, live, type Me } from "./auth.ts"
+import { privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
-import { get, home as ichorHome, newId } from "./store.ts"
+import { get, newId } from "./store.ts"
 import type { Message, Question } from "./types.ts"
 
 export type OwnerActionKind = "answer" | "say" | "memory.add" | "memory.forget" | "home.save" | "home.takeBack"
@@ -70,82 +70,91 @@ type BindingRow = {
   at: number
 }
 
-const dbPath = `${ichorHome}/owner-actions.db`
-const db = new Database(dbPath, { create: true })
-chmodSync(dbPath, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-if (process.env.ICHOR_TEST) db.run("PRAGMA synchronous = OFF")
-db.run(`CREATE TABLE IF NOT EXISTS receipts (
-  id TEXT PRIMARY KEY,
-  action TEXT NOT NULL,
-  actor TEXT NOT NULL,
-  project TEXT NOT NULL DEFAULT '',
-  quest TEXT NOT NULL DEFAULT '',
-  question TEXT NOT NULL DEFAULT '',
-  target_id TEXT NOT NULL DEFAULT '',
-  path TEXT NOT NULL DEFAULT '',
-  revision TEXT NOT NULL DEFAULT '',
-  value_hash TEXT NOT NULL,
-  meta TEXT NOT NULL DEFAULT '',
-  revoked INTEGER NOT NULL DEFAULT 0,
-  at INTEGER NOT NULL
-)`)
-db.run(`CREATE INDEX IF NOT EXISTS idx_receipts_target ON receipts (action, target_id, project)`)
-db.run(`CREATE INDEX IF NOT EXISTS idx_receipts_question ON receipts (action, quest, question)`)
-db.run(`CREATE TABLE IF NOT EXISTS source_bindings (
-  source TEXT NOT NULL,
-  source_id TEXT NOT NULL,
-  project TEXT NOT NULL DEFAULT '',
-  revision TEXT NOT NULL,
-  content_hash TEXT NOT NULL,
-  action_id TEXT NOT NULL,
-  active INTEGER NOT NULL DEFAULT 1,
-  at INTEGER NOT NULL,
-  PRIMARY KEY (source, source_id, project, revision)
-)`)
-db.run(`CREATE INDEX IF NOT EXISTS idx_bindings_lookup ON source_bindings (source, source_id, project, active)`)
+const receipts = privateTable<ReceiptRow>("owner_receipts")
+const sourceBindings = privateTable<BindingRow>("owner_source_bindings")
 
-const qInsertReceipt = db.query(
-  `INSERT INTO receipts (id, action, actor, project, quest, question, target_id, path, revision, value_hash, meta, revoked, at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-)
-const qReceiptById = db.query<ReceiptRow, [string]>(`SELECT * FROM receipts WHERE id = ?`)
-const qNoteReceipt = db.query<ReceiptRow, [string, string]>(
-  `SELECT * FROM receipts WHERE action = 'say' AND target_id = ? AND project = ? AND revoked = 0 ORDER BY at DESC LIMIT 1`,
-)
-const qAnswerByNote = db.query<ReceiptRow, [string]>(
-  `SELECT * FROM receipts WHERE action = 'answer' AND target_id = ? AND revoked = 0 ORDER BY at DESC LIMIT 1`,
-)
-const qRevokeReceipt = db.query(`UPDATE receipts SET revoked = 1 WHERE id = ?`)
-const qInsertBinding = db.query(
-  `INSERT INTO source_bindings (source, source_id, project, revision, content_hash, action_id, active, at)
-   VALUES (?, ?, ?, ?, ?, ?, 1, ?)
-   ON CONFLICT(source, source_id, project, revision) DO UPDATE SET
-     content_hash = excluded.content_hash,
-     action_id = excluded.action_id,
-     active = 1,
-     at = excluded.at`,
-)
-const qDeactivateSource = db.query(
-  `UPDATE source_bindings SET active = 0 WHERE source = ? AND source_id = ? AND project = ?`,
-)
-const qDeactivateByPath = db.query(
-  `UPDATE source_bindings SET active = 0 WHERE source = 'folder' AND source_id = ?`,
-)
-const qDeactivateByRevision = db.query(
-  `UPDATE source_bindings SET active = 0 WHERE source = 'folder' AND revision = ?`,
-)
-const qBindingLookup = db.query<BindingRow, [string, string, string, string]>(
-  `SELECT * FROM source_bindings WHERE source = ? AND source_id = ? AND project = ? AND revision = ? AND active = 1 LIMIT 1`,
-)
-const qAnyFolderBinding = db.query<{ n: number }, [string]>(
-  `SELECT COUNT(*) AS n FROM source_bindings WHERE source = 'folder' AND source_id = ?`,
-)
-const qRevokeReceiptsForSource = db.query(
-  `UPDATE receipts SET revoked = 1 WHERE id IN (
-     SELECT action_id FROM source_bindings WHERE source = ? AND source_id = ? AND project = ?
-   )`,
-)
+const bindingKey = (source: string, sourceId: string, project: string, revision: string): string =>
+  JSON.stringify([source, sourceId, project, revision])
+
+const isStr = (v: unknown): v is string => typeof v === "string"
+const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
+
+function isValidReceipt(r: ReceiptRow | undefined): r is ReceiptRow {
+  return !!r && r.revoked === 0 && isFiniteNum(r.at)
+    && isStr(r.id) && isStr(r.action) && isStr(r.actor) && isStr(r.project)
+    && isStr(r.quest) && isStr(r.question) && isStr(r.target_id)
+    && isStr(r.path) && isStr(r.revision) && isStr(r.value_hash) && isStr(r.meta)
+}
+
+function isValidBinding(b: BindingRow | undefined): b is BindingRow {
+  return !!b && b.active === 1 && isFiniteNum(b.at)
+    && isStr(b.source) && isStr(b.source_id) && isStr(b.project)
+    && isStr(b.revision) && isStr(b.content_hash) && isStr(b.action_id)
+}
+
+function insertReceipt(row: Omit<ReceiptRow, "revoked">): void {
+  if (receipts.has(row.id)) throw new Error(`Owner action receipt already exists: ${row.id}`)
+  receipts.set(row.id, { ...row, revoked: 0 })
+}
+
+function receiptById(id: string): ReceiptRow | undefined {
+  const r = receipts.get(id)
+  return isValidReceipt(r) && r.id === id ? r : undefined
+}
+
+function latestReceipt(pred: (r: ReceiptRow) => boolean): ReceiptRow | undefined {
+  let best: ReceiptRow | undefined
+  for (const [k, r] of receipts.entries()) {
+    if (isValidReceipt(r) && r.id === k && pred(r) && (!best || r.at > best.at)) best = r
+  }
+  return best
+}
+
+const noteReceipt = (noteId: string, projectId: string) =>
+  latestReceipt(r => r.action === "say" && r.target_id === noteId && r.project === projectId)
+
+const answerByNote = (noteId: string) =>
+  latestReceipt(r => r.action === "answer" && r.target_id === noteId)
+
+function markReceiptRevoked(id: string): void {
+  const r = receipts.get(id)
+  if (!r || r.revoked === 1) return
+  receipts.set(id, { ...r, revoked: 1 })
+}
+
+function upsertBinding(row: Omit<BindingRow, "active">): void {
+  sourceBindings.set(bindingKey(row.source, row.source_id, row.project, row.revision), { ...row, active: 1 })
+}
+
+function deactivateBindings(pred: (b: BindingRow) => boolean): void {
+  for (const [k, b] of sourceBindings.entries()) {
+    if (b.active !== 0 && pred(b)) sourceBindings.set(k, { ...b, active: 0 })
+  }
+}
+
+const deactivateSource = (source: string, sourceId: string, project: string) =>
+  deactivateBindings(b => b.source === source && b.source_id === sourceId && b.project === project)
+
+const deactivateByPath = (path: string) =>
+  deactivateBindings(b => b.source === "folder" && b.source_id === path)
+
+const deactivateByRevision = (revision: string) =>
+  deactivateBindings(b => b.source === "folder" && b.revision === revision)
+
+function lookupBinding(source: string, sourceId: string, project: string, revision: string): BindingRow | undefined {
+  const b = sourceBindings.get(bindingKey(source, sourceId, project, revision))
+  if (!isValidBinding(b)) return undefined
+  if (b.source !== source || b.source_id !== sourceId || b.project !== project || b.revision !== revision) return undefined
+  return b
+}
+
+function revokeReceiptsForSource(source: string, sourceId: string, project: string): void {
+  for (const b of sourceBindings.all()) {
+    if (b.source === source && b.source_id === sourceId && b.project === project) {
+      markReceiptRevoked(b.action_id)
+    }
+  }
+}
 
 const als = new AsyncLocalStorage<ActiveOwnerAction>()
 
@@ -257,7 +266,8 @@ export function bindOwnerNote(noteId: string, projectId: string, text: string, r
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via, ...(noteReply && { replyTo: noteReply }) })
-  qInsertReceipt.run(ctx.id, "say", ctx.actor, projectId, "", "", noteId, "", contentHash(text), contentHash(text), meta, Date.now())
+  const h = contentHash(text)
+  insertReceipt({ id: ctx.id, action: "say", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: noteId, path: "", revision: h, value_hash: h, meta, at: Date.now() })
   return ctx.id
 }
 
@@ -269,8 +279,8 @@ export function verifiedOwnerNote(noteId: string, projectId: string): boolean {
   if (!noteId || !projectId) return false
   const m = get("message", noteId)
   if (!m || m.project !== projectId || !isRawOwnerNoteRecord(m)) return false
-  const r = qNoteReceipt.get(noteId, projectId)
-  if (!r || r.revoked) return false
+  const r = noteReceipt(noteId, projectId)
+  if (!r || r.revoked !== 0) return false
   if (r.value_hash !== contentHash(m.text)) return false
   const linked = (m as Message & { ownerAction?: string }).ownerAction
   if (linked !== undefined && linked !== r.id) return false
@@ -315,7 +325,7 @@ export function ownerActionFor(
     if (!verifiedOwnerNote(noteId, q.project)) return undefined
     const m = get("message", noteId)
     if (!m || !noteMatchesAnswer(m, trimmed, question)) return undefined
-    const used = qAnswerByNote.get(noteId)
+    const used = answerByNote(noteId)
     if (used) {
       if (used.quest === questId && used.question === questionId && used.value_hash === valHash) {
         return used.id
@@ -323,9 +333,10 @@ export function ownerActionFor(
       return undefined
     }
     const id = `oa-${newId()}`
-    const noteReceipt = qNoteReceipt.get(noteId, q.project)!
-    const meta = JSON.stringify({ via: "note", noteId, noteReceipt: noteReceipt.id })
-    qInsertReceipt.run(id, "answer", noteReceipt.actor, q.project, questId, questionId, noteId, "", valHash, valHash, meta, Date.now())
+    const nr = noteReceipt(noteId, q.project)
+    if (!nr) return undefined
+    const meta = JSON.stringify({ via: "note", noteId, noteReceipt: nr.id })
+    insertReceipt({ id, action: "answer", actor: nr.actor, project: q.project, quest: questId, question: questionId, target_id: noteId, path: "", revision: valHash, value_hash: valHash, meta, at: Date.now() })
     return id
   }
 
@@ -339,8 +350,8 @@ export function ownerActionFor(
   if (!rawMatch) return undefined
 
   if (ctx.issuedId) {
-    const existing = qReceiptById.get(ctx.issuedId)
-    if (existing && !existing.revoked && existing.quest === questId && existing.question === questionId && existing.value_hash === valHash) {
+    const existing = receiptById(ctx.issuedId)
+    if (existing && existing.revoked === 0 && existing.quest === questId && existing.question === questionId && existing.value_hash === valHash) {
       return existing.id
     }
     return undefined
@@ -349,7 +360,7 @@ export function ownerActionFor(
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
-  qInsertReceipt.run(ctx.id, "answer", ctx.actor, q.project, questId, questionId, "", "", valHash, valHash, meta, Date.now())
+  insertReceipt({ id: ctx.id, action: "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: valHash, value_hash: valHash, meta, at: Date.now() })
   return ctx.id
 }
 
@@ -372,15 +383,16 @@ export function commitCanonicalOwnerAnswer(
     if (!verifiedOwnerNote(noteId, q.project)) return undefined
     const m = get("message", noteId)
     if (!m || !noteMatchesAnswer(m, effectiveText, question)) return undefined
-    const used = qAnswerByNote.get(noteId)
+    const used = answerByNote(noteId)
     if (used) {
       if (used.quest === questId && used.question === questionId && used.value_hash === effHash) return used.id
       return undefined
     }
     const id = `oa-${newId()}`
-    const noteReceipt = qNoteReceipt.get(noteId, q.project)!
-    const meta = JSON.stringify({ via: "note", noteId, noteReceipt: noteReceipt.id })
-    qInsertReceipt.run(id, "answer", noteReceipt.actor, q.project, questId, questionId, noteId, "", effHash, effHash, meta, Date.now())
+    const nr = noteReceipt(noteId, q.project)
+    if (!nr) return undefined
+    const meta = JSON.stringify({ via: "note", noteId, noteReceipt: nr.id })
+    insertReceipt({ id, action: "answer", actor: nr.actor, project: q.project, quest: questId, question: questionId, target_id: noteId, path: "", revision: effHash, value_hash: effHash, meta, at: Date.now() })
     return id
   }
   const ctx = als.getStore()
@@ -389,8 +401,8 @@ export function commitCanonicalOwnerAnswer(
   if (ctx.quest !== questId || ctx.question !== questionId) return undefined
   if (ctx.textHash !== contentHash(rawText) && ctx.textHash !== contentHash(rawText.trim())) return undefined
   if (ctx.consumed && ctx.issuedId) {
-    const existing = qReceiptById.get(ctx.issuedId)
-    if (existing && !existing.revoked && existing.quest === questId && existing.question === questionId && existing.value_hash === effHash) {
+    const existing = receiptById(ctx.issuedId)
+    if (existing && existing.revoked === 0 && existing.quest === questId && existing.question === questionId && existing.value_hash === effHash) {
       return existing.id
     }
     return undefined
@@ -399,7 +411,7 @@ export function commitCanonicalOwnerAnswer(
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
-  qInsertReceipt.run(ctx.id, "answer", ctx.actor, q.project, questId, questionId, "", "", effHash, effHash, meta, Date.now())
+  insertReceipt({ id: ctx.id, action: "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: effHash, value_hash: effHash, meta, at: Date.now() })
   return ctx.id
 }
 
@@ -413,8 +425,8 @@ export function validOwnerAnswer(questId: string, questionId: string): boolean {
   const question = q.questions?.find(x => x.id === questionId) as Question | undefined
   if (!question || question.state !== "answered" || question.by !== "owner") return false
   if (!question.ownerAction || typeof question.answer !== "string") return false
-  const r = qReceiptById.get(question.ownerAction)
-  if (!r || r.revoked) return false
+  const r = receiptById(question.ownerAction)
+  if (!r || r.revoked !== 0) return false
   if (r.action !== "answer" || r.project !== q.project || r.quest !== questId || r.question !== questionId) return false
   const effective = question.correction ? question.correction.text : question.answer
   if (effective !== question.answer) return false
@@ -435,9 +447,10 @@ export function bindOwnerMemory(projectId: string, memoryId: string, text: strin
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
-  qInsertReceipt.run(ctx.id, "memory.add", ctx.actor, projectId, "", "", memoryId, "", h, h, meta, Date.now())
-  qDeactivateSource.run("memory", memoryId, projectId)
-  qInsertBinding.run("memory", memoryId, projectId, h, h, ctx.id, Date.now())
+  const now = Date.now()
+  insertReceipt({ id: ctx.id, action: "memory.add", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: memoryId, path: "", revision: h, value_hash: h, meta, at: now })
+  deactivateSource("memory", memoryId, projectId)
+  upsertBinding({ source: "memory", source_id: memoryId, project: projectId, revision: h, content_hash: h, action_id: ctx.id, at: now })
   return ctx.id
 }
 
@@ -447,8 +460,8 @@ export function revokeOwnerMemory(projectId: string, memoryId: string): boolean 
   if (!ctx || ctx.action !== "memory.forget") return false
   if (ctx.project && ctx.project !== projectId) return false
   if (ctx.memoryId && ctx.memoryId !== memoryId) return false
-  qRevokeReceiptsForSource.run("memory", memoryId, projectId)
-  qDeactivateSource.run("memory", memoryId, projectId)
+  revokeReceiptsForSource("memory", memoryId, projectId)
+  deactivateSource("memory", memoryId, projectId)
   return true
 }
 
@@ -468,15 +481,16 @@ export function bindOwnerFolderWrite(
   if (!commit || !HEX_SHA.test(commit)) return undefined
   if (ctx.paths && !ctx.paths.includes(path)) return undefined
   if (removed || content === undefined) {
-    qDeactivateByPath.run(path)
+    deactivateByPath(path)
     return undefined
   }
   const id = `oa-${newId()}`
   const h = contentHash(content)
   const meta = JSON.stringify({ via: ctx.via, commit, path })
-  qInsertReceipt.run(id, "home.save", ctx.actor, projectId, "", "", path, path, commit, h, meta, Date.now())
-  qDeactivateByPath.run(path)
-  qInsertBinding.run("folder", path, projectId, commit, h, id, Date.now())
+  const now = Date.now()
+  insertReceipt({ id, action: "home.save", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: path, path, revision: commit, value_hash: h, meta, at: now })
+  deactivateByPath(path)
+  upsertBinding({ source: "folder", source_id: path, project: projectId, revision: commit, content_hash: h, action_id: id, at: now })
   return id
 }
 
@@ -485,8 +499,8 @@ export function revokeOwnerFolderTakeBack(version: string, affectedPaths: readon
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "home.takeBack") return false
   if (ctx.version && ctx.version !== version) return false
-  qDeactivateByRevision.run(version)
-  for (const path of affectedPaths) qDeactivateByPath.run(path)
+  deactivateByRevision(version)
+  for (const path of affectedPaths) deactivateByPath(path)
   return true
 }
 
@@ -499,8 +513,8 @@ export function verifiedQuestAnswer(
   const q = get("quest", questId)
   const question = q?.questions?.find(x => x.id === questionId)
   if (!q || !question || !question.ownerAction || typeof question.answer !== "string") return undefined
-  const r = qReceiptById.get(question.ownerAction)
-  if (!r || r.revoked) return undefined
+  const r = receiptById(question.ownerAction)
+  if (!r || r.revoked !== 0) return undefined
   return {
     actionId: r.id,
     answer: question.answer,
@@ -519,10 +533,10 @@ export function verifiedMemoryEntry(
   const entry = p?.memory?.find(m => m.id === memoryId)
   if (!entry || entry.text !== text) return undefined
   const h = contentHash(text)
-  const b = qBindingLookup.get("memory", memoryId, projectId, h)
-  if (!b || !b.active || b.content_hash !== h) return undefined
-  const r = qReceiptById.get(b.action_id)
-  if (!r || r.revoked || r.action !== "memory.add" || r.project !== projectId || r.target_id !== memoryId || r.value_hash !== h) {
+  const b = lookupBinding("memory", memoryId, projectId, h)
+  if (!b || b.active !== 1 || b.content_hash !== h) return undefined
+  const r = receiptById(b.action_id)
+  if (!r || r.revoked !== 0 || r.action !== "memory.add" || r.project !== projectId || r.target_id !== memoryId || r.value_hash !== h) {
     return undefined
   }
   return { actionId: r.id, revision: b.revision, at: r.at }
@@ -537,10 +551,10 @@ export function verifiedFolderFile(
 ): { actionId: string; revision: string; at: number } | undefined {
   if (!path || !commit || !HEX_SHA.test(commit)) return undefined
   const h = contentHash(text)
-  const b = qBindingLookup.get("folder", path, projectId, commit)
-  if (!b || !b.active || b.content_hash !== h) return undefined
-  const r = qReceiptById.get(b.action_id)
-  if (!r || r.revoked || r.action !== "home.save" || r.path !== path || r.revision !== commit || r.value_hash !== h) {
+  const b = lookupBinding("folder", path, projectId, commit)
+  if (!b || b.active !== 1 || b.content_hash !== h) return undefined
+  const r = receiptById(b.action_id)
+  if (!r || r.revoked !== 0 || r.action !== "home.save" || r.path !== path || r.revision !== commit || r.value_hash !== h) {
     return undefined
   }
   return { actionId: r.id, revision: b.revision, at: r.at }
@@ -548,12 +562,15 @@ export function verifiedFolderFile(
 
 /** True if any binding (active or inactive) was ever recorded for this folder path. */
 export function hasAnyFolderBinding(path: string): boolean {
-  return (qAnyFolderBinding.get(path)?.n ?? 0) > 0
+  for (const b of sourceBindings.all()) {
+    if (b.source === "folder" && b.source_id === path) return true
+  }
+  return false
 }
 
 /** Revokes a receipt by ID (used when an owner action is explicitly withdrawn). */
 export function revokeReceipt(id: string): void {
-  qRevokeReceipt.run(id)
+  markReceiptRevoked(id)
 }
 
 /**
@@ -565,6 +582,6 @@ export function ownerAnswerSourceId(questId: string, questionId: string): string
   const q = get("quest", questId)
   const question = q?.questions?.find(x => x.id === questionId) as Question | undefined
   if (!question?.ownerAction) return undefined
-  const r = qReceiptById.get(question.ownerAction)
-  return r && !r.revoked ? r.target_id : undefined
+  const r = receiptById(question.ownerAction)
+  return r && r.revoked === 0 ? r.target_id : undefined
 }

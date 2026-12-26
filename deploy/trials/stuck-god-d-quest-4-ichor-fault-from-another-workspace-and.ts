@@ -131,7 +131,7 @@ await scenario("stuck god d: quest 4 ichor fault asks owner once without urgent 
     const qOther = c.post(otherProj, { title: "Quest 4 external", goal: "Preserve shared document links." })
     const countBeforeOther = c.store.all("quest").length
     await c.waitFor(qOther.id, x => x.state === "stuck" && x.help?.state === "asked")
-    need(godCalls === 1, `cross-workspace: expected 1 God wake, got ${godCalls}`)
+    need(Number(godCalls) === 1, `cross-workspace: expected 1 God wake, got ${godCalls}`)
     need(lastWakePrompt.includes(prompts.FIX), "cross-workspace: wake prompt must include FIX")
     need(lastStartMd.includes('Automatic "ichor" quests are disabled.'),
       `cross-workspace: 00-start.md must state automatic ichor quests are disabled:\n${lastStartMd}`)
@@ -153,7 +153,7 @@ await scenario("stuck god d: quest 4 ichor fault asks owner once without urgent 
       reply: "Opened an urgent quest in Ichor.",
     })
     need(replay1.ok, "cross-workspace: replayed applyWakeAnswer should be a safe no-op")
-    need(godCalls === 1, `cross-workspace: repeated ticks must not wake God again, got ${godCalls}`)
+    need(Number(godCalls) === 1, `cross-workspace: repeated ticks must not wake God again, got ${godCalls}`)
     assertAskedWithoutUrgent(
       qOther.id,
       "Ichor cut the repairer brief mid-word",
@@ -170,7 +170,7 @@ await scenario("stuck god d: quest 4 ichor fault asks owner once without urgent 
     const qSelf = c.post(ichorProj, { title: "Quest 4 inside Ichor", goal: "Fix link handling in src/secret.ts." })
     const countBeforeSelf = c.store.all("quest").length
     await c.waitFor(qSelf.id, x => x.state === "stuck" && x.help?.state === "asked")
-    need(godCalls === 2, `same-workspace: expected 2 total God wakes, got ${godCalls}`)
+    need(Number(godCalls) === 2, `same-workspace: expected 2 total God wakes, got ${godCalls}`)
     need(lastWakePrompt.includes(prompts.FIX), "same-workspace: wake prompt must include FIX")
     need(lastStartMd.includes('Automatic "ichor" quests are disabled.'),
       `same-workspace: 00-start.md must state automatic ichor quests are disabled:\n${lastStartMd}`)
@@ -191,7 +191,7 @@ await scenario("stuck god d: quest 4 ichor fault asks owner once without urgent 
       reply: "Opened an urgent quest in Ichor.",
     })
     need(replay2.ok, "same-workspace: replayed applyWakeAnswer should be a safe no-op")
-    need(godCalls === 2, `same-workspace: repeated ticks must not wake God again, got ${godCalls}`)
+    need(Number(godCalls) === 2, `same-workspace: repeated ticks must not wake God again, got ${godCalls}`)
     assertAskedWithoutUrgent(
       qSelf.id,
       "Ichor MIXED pattern",

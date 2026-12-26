@@ -299,5 +299,5 @@ try {
   console.log("Inbox Q73 browser checks passed at 360x640, 390x664 and 1440x900 (Go live above fold, Before/After toggle).")
 } finally {
   await browser.close()
-  await ichor.stop()
+  await ichor.close()
 }

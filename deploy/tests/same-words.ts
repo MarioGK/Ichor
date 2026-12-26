@@ -286,7 +286,7 @@ for (const q of quests) {
     need(pushExit === 0, `Push payload check failed: ${pushErr}`)
     const pushById = JSON.parse(pushOut) as Record<string, {
       need?: { title: string; body: string; kind: string; question?: string }
-      owner?: { title: string; body: string; kind: string; question?: string }
+      owner?: { title: string; body: string; kind: string; url: string }
       guest?: { title: string; body: string }
     }>
 

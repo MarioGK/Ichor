@@ -27,7 +27,7 @@ function rendered(p: Project, expected: "default" | "ask" | "auto") {
   assert.match(MODEL_ITEMS.fallback.help, /borrow a model from another role only if no extra models are listed for this role/)
 }
 
-async function policies(home: string) {
+async function policies() {
   const { orders, setProject } = await import("../../src/orders/project.ts")
   const { get } = await import("../../src/store.ts")
   const { pick, spent } = await import("../../src/models.ts")
@@ -38,10 +38,9 @@ async function policies(home: string) {
     allowed: { party: [next] },
   })
   function read(expected?: Project["fallback"]): Project {
-    const p: Project = stored(home, "project", id)
+    const p = get("project", id)!
     assert.equal(p.fallback, expected)
     assert.equal(Object.hasOwn(p, "fallback"), expected !== undefined)
-    assert.equal(get("project", id)?.fallback, expected)
     return p
   }
   const fit = { wanted: first, fit: [first] }
@@ -117,6 +116,6 @@ process.env.ICHOR_HOME = home
 process.env.ICHOR_TEST = "1"
 process.env.TS_KEY = ""
 try {
-  await phone(await policies(home))
+  await phone(await policies())
 } finally { rmSync(home, { recursive: true, force: true }) }
 process.exit(0)
