@@ -9,7 +9,7 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
@@ -33,11 +33,78 @@ async function freePort(): Promise<number> {
   })
 }
 
-export function findChromium(): string | undefined {
+export type FindChromiumOptions = {
+  homes?: readonly string[]
+  env?: Readonly<Record<string, string | undefined>>
+}
+
+type T3Candidate = { parts: number[] | undefined; path: string }
+
+function parseNumericVersion(name: string): number[] | undefined {
+  if (!/^\d+(?:\.\d+)*$/.test(name)) return undefined
+  return name.split(".").map(Number)
+}
+
+function compareT3Candidates(a: T3Candidate, b: T3Candidate): number {
+  if (a.parts && b.parts) {
+    const len = Math.max(a.parts.length, b.parts.length)
+    for (let i = 0; i < len; i++) {
+      const av = a.parts[i] ?? 0
+      const bv = b.parts[i] ?? 0
+      if (av !== bv) return av > bv ? -1 : 1
+    }
+  } else if (a.parts || b.parts) {
+    return a.parts ? -1 : 1
+  }
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+}
+
+function collectT3Candidates(homes: Iterable<string>): string[] {
+  const seen = new Set<string>()
+  const found: T3Candidate[] = []
+  for (const home of homes) {
+    const root = join(home, ".t3", "tools", "chrome-headless-shell")
+    let platforms: string[]
+    try { platforms = readdirSync(root) } catch { continue }
+    for (const platform of platforms) {
+      const platformDir = join(root, platform)
+      let versions: string[]
+      try { versions = readdirSync(platformDir) } catch { continue }
+      for (const version of versions) {
+        const bin = join(platformDir, version, "chrome-headless-shell")
+        if (seen.has(bin) || !existsSync(bin)) continue
+        seen.add(bin)
+        found.push({ parts: parseNumericVersion(version), path: bin })
+      }
+    }
+  }
+  found.sort(compareT3Candidates)
+  return found.map(c => c.path)
+}
+
+function isWorkingChromium(bin: string): boolean {
+  try {
+    if (!statSync(bin).isFile()) return false
+    const r = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe" })
+    return r.exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+export function findChromium(opts?: FindChromiumOptions): string | undefined {
+  const env = opts?.env ?? process.env
   const homes = new Set<string>()
-  if (process.env.HOME) homes.add(process.env.HOME)
-  try { homes.add(userInfo().homedir) } catch {}
-  homes.add(homedir())
+  if (opts?.homes !== undefined) {
+    for (const h of opts.homes) {
+      const trimmed = h.trim()
+      if (trimmed) homes.add(trimmed)
+    }
+  } else {
+    if (env.HOME) homes.add(env.HOME)
+    try { homes.add(userInfo().homedir) } catch {}
+    homes.add(homedir())
+  }
 
   const subpaths = [
     "chrome-linux64/chrome",
@@ -52,12 +119,20 @@ export function findChromium(): string | undefined {
   ]
 
   const candidates: string[] = []
-  const envChrome = process.env.ICHOR_CHROME?.trim()
-  if (envChrome && existsSync(envChrome)) candidates.push(envChrome)
+  const seen = new Set<string>()
+  const addCandidate = (bin: string) => {
+    if (!seen.has(bin) && existsSync(bin)) {
+      seen.add(bin)
+      candidates.push(bin)
+    }
+  }
+
+  const envChrome = env.ICHOR_CHROME?.trim()
+  if (envChrome) addCandidate(envChrome)
 
   // Ichor runs tests with a home of their own, and on rented machines the browsers lie outside of every home.
   const bases = new Set([...homes].map(h => join(h, ".cache", "ms-playwright")))
-  const kept = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim()
+  const kept = env.PLAYWRIGHT_BROWSERS_PATH?.trim()
   if (kept) bases.add(kept)
 
   for (const base of bases) {
@@ -75,16 +150,15 @@ export function findChromium(): string | undefined {
       })
     for (const d of dirs) {
       for (const sub of subpaths) {
-        const bin = join(base, d, sub)
-        if (existsSync(bin)) candidates.push(bin)
+        addCandidate(join(base, d, sub))
       }
     }
   }
+
+  for (const bin of collectT3Candidates(homes)) addCandidate(bin)
+
   for (const bin of candidates) {
-    try {
-      const r = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe" })
-      if (r.exitCode === 0) return bin
-    } catch {}
+    if (isWorkingChromium(bin)) return bin
   }
 }
 

@@ -2,7 +2,6 @@
  * Pure decisions about the line of quests: who waits for whom, how many may run, and in which order. No store, no git.
  */
 import { firstGroup, orderGroup } from "./first.ts"
-import { cleanPath, covers, IGNORED_PATH, touches } from "./leaders.ts"
 import { WAIT_PLACE } from "./status.ts"
 import type { QuestState } from "./types.ts"
 
@@ -53,7 +52,6 @@ export type LineQuest = {
 export type LineDecision =
   | { id: string; action: "admit" }
   | { id: string; action: "named"; blockers: number[]; stuck: number[] }
-  | { id: string; action: "files"; blockers: number[] }
   | { id: string; action: "room" }
 
 const isEnded = (state: QuestState) => state === "delivered" || state === "stopped"
@@ -66,7 +64,7 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
   return !q.anyway && !!(q.behind?.length)
 }
 
-/** Pause, stop and stuck let any still-live writer finish before releasing its files. */
+/** Paused, stopped and stuck quests work as long as an agent of theirs still does. */
 export function reallyWorking(
   q: Pick<LineQuest, "state" | "replanned" | "begun" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived" | "small">,
 ): boolean {
@@ -114,71 +112,11 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
     .sort((a, b) => a.n - b.n)
 }
 
-const sameFiles = (a: readonly string[], b: readonly string[]) =>
-  a.length > 0 && b.length > 0
-  && a.every(x => b.some(y => touches(x, y)))
-  && b.every(x => a.some(y => touches(x, y)))
-
-/** Only the last twelve delivered plans establish common paths. */
-function fileConflicts(quests: readonly LineQuest[]) {
-  const rawPaths = new Map<LineQuest, string[]>()
-  const rawFiles = (q: LineQuest) => {
-    let list = rawPaths.get(q)
-    if (!list) {
-      list = [...new Set((q.files ?? []).map(cleanPath).filter(f => f && f !== "."))]
-      rawPaths.set(q, list)
-    }
-    return list
-  }
-  const paths = new Map<LineQuest, string[]>()
-  const files = (q: LineQuest) => {
-    let list = paths.get(q)
-    if (!list) {
-      list = rawFiles(q).filter(f => !IGNORED_PATH.test(f))
-      paths.set(q, list)
-    }
-    return list
-  }
-  const samples = new Map<string, LineQuest[]>()
-  const commonPaths = new Map<string, Map<string, boolean>>()
-  const common = (project: string, path: string) => {
-    let cached = commonPaths.get(project)
-    if (!cached) {
-      cached = new Map()
-      commonPaths.set(project, cached)
-    }
-    const known = cached.get(path)
-    if (known !== undefined) return known
-    let sample = samples.get(project)
-    if (!sample) {
-      sample = quests.filter(q => q.project === project && q.state === "delivered" && files(q).length)
-        .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
-        .slice(0, 12)
-      samples.set(project, sample)
-    }
-    const matching = sample.filter(q => files(q).some(f => touches(f, path)))
-    // A queue targeting the same files cannot make them common, even as its first writers finish.
-    const oldest = Math.min(...quests.filter(q => q.project === project && !isEnded(q.state)
-      && files(q).some(f => touches(f, path))).map(q => q.at))
-    const sameQueue = matching.length > 0
-      && matching.every(q => sameFiles(files(q), files(matching[0]!)) && q.ended !== undefined && q.ended >= oldest)
-    const result = !sameQueue && matching.length >= 4 && matching.length * 3 > sample.length
-      && matching.some(q => files(q).some(f => !touches(f, path))
-        || q.ended === undefined || q.ended < oldest)
-    cached.set(path, result)
-    return result
-  }
-  return (q: LineQuest, other: LineQuest) => {
-    if (q.project !== other.project) return false
-    const left = files(q), right = files(other)
-    if (!left.length && !right.length) return rawFiles(q).some(a => rawFiles(other).some(b => touches(a, b)))
-    if (!left.length || !right.length) return false
-    if (sameFiles(left, right)) return true
-    return left.some(a => right.some(b => touches(a, b) && !common(q.project, covers(a, b) ? b : a)))
-  }
-}
-
-/** Reserve special files in priority order, including dependencies and starts in this pass. */
+/**
+ * Who may begin now: a quest that builds on another waits for it, and all others only for memory. The same files are no reason to wait: that
+ * held 17 quests, and the oldest wish of the owner, behind quests that were minutes old (26 December 2026). Git joins most of it, and what
+ * clashes is solved once, at the end.
+ */
 export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number },
@@ -195,10 +133,9 @@ export function decideLine(
   const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
   const candidates = [...inGroup, ...others]
 
-  const reserved = allQuests.filter(reallyWorking)
-  const conflicts = fileConflicts(allQuests)
+  const working = allQuests.filter(reallyWorking)
   const decisions: LineDecision[] = []
-  let starting = reserved.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
+  let starting = working.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
 
   const fitCache = new Map<string, number>()
   const fitOf = (project: string) => {
@@ -210,13 +147,10 @@ export function decideLine(
   for (const q of candidates) {
     const named = q.anyway ? [] : namedBlockers(q, allQuests)
     const inPriority = group.groupIds.has(q.id)
-    if (inPriority) reserved.push(q)
     if (named.length) {
-      const namedIds = new Set(named.map(o => o.id))
       if (
         inPriority
         && named.every(o => o.state === "pushing")
-        && !reserved.some(o => o !== q && !namedIds.has(o.id) && conflicts(q, o))
         && hasPlace(fitOf(q.project), starting)
       ) {
         starting++
@@ -229,19 +163,10 @@ export function decideLine(
       })
       continue
     }
-    const blockers = reserved.filter(o => o !== q && conflicts(q, o))
-    if (blockers.length) {
-      if (inPriority && blockers.every(o => o.state === "pushing") && hasPlace(fitOf(q.project), starting)) {
-        starting++
-      }
-      decisions.push({ id: q.id, action: "files", blockers: blockers.map(o => o.n).sort((a, b) => a - b) })
-      continue
-    }
     if (!q.anyway && !hasPlace(fitOf(q.project), starting)) {
       decisions.push({ id: q.id, action: "room" })
       continue
     }
-    if (!inPriority) reserved.push(q)
     decisions.push({ id: q.id, action: "admit" })
     starting++
   }
