@@ -1408,6 +1408,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
+    case "skills":
+      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
     case "folder":
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
