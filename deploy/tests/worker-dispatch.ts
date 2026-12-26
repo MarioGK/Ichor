@@ -16,7 +16,7 @@ const model = "codex/gpt-6.3-astra:medium"
 const p: Project = { id: "dispatch", name: "Dispatch", url: "https://example.invalid/project.git", branch: "main",
   rule: "only", servers: ["one", "two", "down"], push: "ask",
   models: { god: model, leader: model, party: model, judge: model, helper: model } }
-const q: Kept = { id: "q", n: 19, project: p.id, title: "Write", goal: "Write", state: "working", at: Date.now(), round: 1 }
+const q: Kept = { id: "q", n: 19, project: p.id, title: "Write", goal: "Write", state: "working", at: Date.now(), began: Date.now(), round: 1 }
 const task = (n: number): KeptTask => ({ id: "part" + n, n, title: "Part " + n, role: "builder", brief: "Write",
   quest: q.id, tries: 0, after: [], state: "waiting" })
 const server = (id: string): Server => ({ id, ssh: "fake.invalid", on: true,
@@ -91,7 +91,7 @@ const run = (s: Server, x: { branch: string; model: string }): Run =>
   ({ server: s.id, thread: "same-thread", model: x.model, branch: x.branch, started: Date.now(), link: "" })
 const params = { title: "[Q19] Original", base: "origin/parked", branch: "original-work", had: 2,
   message: (_: string, extra?: string) => extra ?? "Write", extra: async (s: Server) => s.id }
-const start = (t: KeptTask) => agent(p, "party", q.id, { ...params, task: t, n: t.n, model })
+const start = (n: number, prepare?: () => Promise<string>) => agent(p, "party", q.id, { ...params, prepare, task: get("task", "part" + n)!, n, model })
 const calls: string[] = []
 byAgent.run = async () => { throw Error("Unexpected Git or T3 command during dispatch") }
 const launch = spyOn(t3, "start")
@@ -101,24 +101,30 @@ if (phase === "dispatch") {
   for (const id of p.servers) save("server", server(id))
   for (let n = 1; n <= 6; n++) save("task", task(n))
   const slow = Promise.withResolvers<void>()
+  let pickups = 0
   launch.mockImplementation(async (s, _, x) => {
     const release = reserve(s.id, x.title)
     try {
       await Promise.resolve() // T3 enters its wave after the engine hands off the reservation.
       calls.push(s.id)
       assert.equal(x.message, s.id)
+      assert.equal(x.base, "origin/prepared")
       assert.ok(x.guard?.())
       if (calls.length === 1) await slow.promise
       await x.beforeSubmit!()
+      assert.equal([part(), get("task", "part2") as KeptTask].find(t => t.workerStart?.server === s.id)?.workerStart?.base, x.base)
       throw new t3.WorkerStartRefused("No thread was created.")
     } finally { release() }
   })
-  const first = start(task(1)), second = start(task(2))
+  const prepare = async () => { pickups++; return "origin/prepared" }
+  const first = start(1, prepare), second = start(2, prepare)
+  await Promise.resolve() // The builder queue claims this batch in a microtask.
   assert.deepEqual(["one", "two", "down"].map(id => crowd(id).agents), [1, 1, 0])
-  assert.ok("wait" in await start(task(1)))
+  assert.ok("wait" in await start(1))
   assert.ok("wait" in await second)
   slow.resolve()
   assert.ok("wait" in await first)
+  assert.equal(pickups, 2)
   assert.deepEqual(calls.sort(), ["one", "one", "two", "two"])
   assert.equal(part().tries, 0)
   assert.equal(part().workerStart, undefined)
@@ -146,7 +152,7 @@ if (phase === "dispatch") {
       throw Error("Stale start")
     })
     const before = launch.mock.calls.length
-    assert.ok("wait" in await start(task(3)))
+    assert.ok("wait" in await start(3))
     assert.equal(launch.mock.calls.length, before + 1)
     assert.equal((get("task", "part3") as KeptTask).workerStart, undefined)
     save("quest", q)
@@ -158,16 +164,16 @@ if (phase === "dispatch") {
     assert.equal(x.guard?.(), false)
     throw new t3.SendCancelled()
   })
-  assert.ok("wait" in await start(task(3)))
+  assert.ok("wait" in await start(3))
   assert.equal((get("task", "part3") as KeptTask).workerStart, undefined)
   save("quest", q)
   launch.mockImplementation(async () => { throw new t3.WorkerStartUnknown() })
   const before = launch.mock.calls.length
-  assert.ok("wait" in await start(task(4)))
+  assert.ok("wait" in await start(4))
   const uncertain = (get("task", "part4") as KeptTask).workerStart
   assert.ok(uncertain)
   const lookup = spyOn(t3, "findWorkerStart").mockResolvedValue(null)
-  assert.ok("wait" in await start(task(4)))
+  assert.ok("wait" in await start(4))
   assert.equal(launch.mock.calls.length, before + 1)
   assert.equal(lookup.mock.calls[0]?.[0].id, uncertain.server)
   console.log("Concurrent claims, delayed refusal, offline worker, exhausted pool, immediate retry and stale guards")
@@ -215,6 +221,6 @@ launch.mockImplementation(async (s, _, x) => {
   if (phase === "unknown") throw new t3.WorkerStartUnknown()
   return run(s, x)
 })
-const result = phase === "returned" ? await agent(p, "leader", q.id, params) : await start(part())
+const result = phase === "returned" ? await agent(p, "leader", q.id, params) : await start(1)
 assert.equal("wait" in result, phase === "unknown")
 process.exit(42)

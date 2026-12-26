@@ -230,7 +230,7 @@ try {
     eq(store.get("todo", tAfter.id)!.due?.why, "stopped", "`with` to-do due why is stopped")
     eq(store.get("todo", tAnnounce.id)!.due?.why, "stopped", "`after` to-do due why is stopped")
 
-    // Close both stopped wakes: one by explicit drop, one by steer (implicit -> done).
+    // Close both stopped wakes: one by explicit drop, one by steer (still open).
     const wStop1 = store.get("message", store.get("todo", tAfter.id)!.due!.note!)!
     const wStop2 = store.get("message", store.get("todo", tAnnounce.id)!.due!.note!)!
     const qSteerTarget = store.save("quest", { id: "q-steer-1", n: 99, project: p.id, title: "Other quest", goal: "g", state: "working", round: 1, at: T0 })
@@ -248,7 +248,7 @@ try {
       notes: [{ id: wStop2.id.slice(-6), became: "steer", quest: 99 }],
       steer: [{ quest: 99, do: "add", text: "Include schedules announcement" }],
     }, mkRun(T0 + 4 * HOUR + 20_000), T0 + 4 * HOUR + 20_000)
-    eq(store.get("todo", tAnnounce.id)!.state, "done", "steer on wake close marks to-do done")
+    eq(store.get("todo", tAnnounce.id)!.state, "open", "steer alone cannot prove delivery")
     void qSteerTarget
 
     // --- 6. 3 days without a date -> asked ONCE, stays open on answer; 7 days under Done -> removed ---
@@ -311,7 +311,7 @@ try {
     eq(wNow.length, 2, "two now to-dos wake immediately")
     eq(store.get("todo", tFuture.id)!.due, undefined, "future to-do not due early")
 
-    // Answer one with asks:true -> stays open without date; answer the other with asks:false -> closes done!
+    // Answer one with asks:true -> stays open without date; answer the other with asks:false -> still needs proof.
     const wPast = store.get("message", store.get("todo", tPast.id)!.due!.note!)!
     const wLive = store.get("message", store.get("todo", tLiveNow.id)!.due!.note!)!
     god.apply(pOther, [wPast], {
@@ -329,7 +329,7 @@ try {
       asks: false,
       notes: [{ id: wLive.id.slice(-6), became: "answer" }],
     }, mkRun(base + 3_000), base + 3_000)
-    eq(store.get("todo", tLiveNow.id)!.state, "done", "answer without asks closes to-do done")
+    eq(store.get("todo", tLiveNow.id)!.state, "open", "ordinary answer cannot prove completion")
 
     // Advance clock to future time -> tFuture wakes with why: "time"!
     const wTime = todos.todosDue(base + 3 * HOUR)
@@ -463,7 +463,7 @@ try {
     need(store.all("message").some(m => m.project === p20.id && m.id.startsWith("todo-limit-") && m.text.includes("Distinct work item #21")),
       "chat must say which item was not noted")
 
-    // Next turn of God hears which item was not noted, and clears it after a usable answer!
+    // Next turn of God hears which item was not noted, and keeps it until actually saved.
     const mNext = god.wish(p20, { text: "Status?", by: owner.id, at: base + 10_000 })
     const nextBuilt = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 10_000)
     need(nextBuilt.message.includes("Distinct work item #21"), `God's next turn must name unnoted item:\n${nextBuilt.message}`)
@@ -473,8 +473,20 @@ try {
       notes: [{ id: mNext.id.slice(-6), became: "answer" }],
     }, mkRun(base + 10_000, { heardNews: nextBuilt.heardNews, heardMissed: nextBuilt.heardMissed }), base + 10_000)
     const afterNext = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 20_000)
-    need(!afterNext.message.includes("Not noted (20 open limit reached): Distinct work item #21"),
-      "missed item notice cleared after usable turn")
+    need(afterNext.heardMissed?.includes("Distinct work item #21"),
+      "unrelated answer must preserve unsaved work")
+    todos.setOwnerTodo({ id: open20[0]!.id, state: "done" }, base + 21_000)
+    const retry = god.wish(p20, { text: "There is space now.", by: owner.id, at: base + 22_000 })
+    const available = store.get("project", p20.id)!
+    const b = god.buildTurn(available, [retry], "", { on: false, skills: [] }, afterNext.told)
+    god.apply(available, [retry], {
+      reply: "Saved the remaining item.",
+      notes: [{ id: retry.id, became: "answer" }],
+      todo: [{ note: retry.id, text: "Distinct work item #21" }],
+    }, mkRun(base + 22_000, { heardNews: b.heardNews, heardMissed: b.heardMissed }), base + 22_000)
+    need(store.all("todo").some(t => t.project === p20.id && t.state === "open" && t.text === "Distinct work item #21"),
+      "the remaining commitment should fit after the owner frees a slot")
+    need(!store.get("project", p20.id)?.todoMissed?.length, "saved commitment should leave the overflow list")
   }
 
   // --- 10. Owner order: add/change/top/tick/drop, closes open wake, sets news/touched, never starts turn, heard once even after Start fresh ---
@@ -657,7 +669,8 @@ try {
     const wakeReply = store.all("message").find(m => m.project === pShared.id && m.id.startsWith(`reply-${wakeMsg.id}-`))!
     need(wakeReply && wakeReply.text.includes("SECRET_WAKE_REPLY"), "wake reply saved")
 
-    // 2) Fill the list to 20 open items and overflow the 21st mentioning @Sam + secret text.
+    // The reply did not fulfill the wake. Only 19 more entries fit.
+    eq(store.get("todo", tdWake.id)?.state, "open", "ordinary wake reply keeps its slot")
     const mFill = god.wish(store.get("project", pShared.id)!, { text: "Track twenty-one items.", by: owner.id, at: base + 3_000 })
     const batch = Array.from({ length: 20 }, (_, i) => ({ text: `Shared owner item #${i + 1}` }))
     batch.push({ text: "@Sam SECRET_OVERFLOW_TODO" })
@@ -667,8 +680,11 @@ try {
       notes: [{ id: mFill.id.slice(-6), became: "answer" }],
       todo: batch,
     }, mkRun(base + 3_000), base + 3_000)
-    const limitMsg = store.all("message").find(m => m.project === pShared.id && m.id.startsWith("todo-limit-"))!
-    need(limitMsg && limitMsg.text.includes("SECRET_OVERFLOW_TODO"), "todo-limit message saved")
+    const notices = store.all("message").filter(m => m.project === pShared.id && m.id.startsWith("todo-limit-"))
+    eq(notices.length, 2, "one private notice per unsaved item")
+    need(notices.every(m => m.todoOnly) && notices.some(m => m.text.includes("Shared owner item #20")), "first overflow stays private")
+    const limitMsg = notices.find(m => m.text.includes("@Sam SECRET_OVERFLOW_TODO"))
+    need(limitMsg, "todo-limit message saved for the member mention")
 
     // Both messages must be blocked by member() and shared.view().
     eq(member.member(gSeen, "message", wakeReply), undefined, "member() must hide wake reply")
@@ -771,7 +787,7 @@ try {
     eq(firedWakes.length, 4, "at, after(delivered), after(stopped), and with(stopped) each wake once")
     eq(store.get("todo", tWith.id)!.state, "done", "with(delivered) closed on delivery")
 
-    // Answer all four wakes so they close under Done/Dropped.
+    // Only the explicit drop closes work. The owner then completes the other three.
     for (let i = 0; i < firedWakes.length; i++) {
       const w = firedWakes[i]!
       const drop = w.todo?.id === tStopWith.id
@@ -781,6 +797,10 @@ try {
         notes: [{ id: w.id.slice(-6), became: "answer" }],
         ...(drop ? { todo: [{ id: w.todo!.id.slice(-6), do: "drop" }] } : {}),
       }, mkRun(base + HOUR + (i + 1) * 1_000), base + HOUR + (i + 1) * 1_000)
+    }
+    for (const id of [tAt.id, tAfter.id, tStopAfter.id]) {
+      eq(store.get("todo", id)!.state, "open", "an answer alone leaves work open")
+      todos.setOwnerTodo({ id, state: "done" }, base + HOUR + 5_000)
     }
     todos.setOwnerTodo({ id: tFutureKeep.id, state: "done" }, base + HOUR + 5_000)
 

@@ -31,6 +31,7 @@ export const checking = (server: string): Wait => ({
 
 export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
   const key = attemptKey(q, t)
+  let expected = t
   const quest = () => get("quest", q.id) as Kept | undefined
   const task = () => t && get("task", t.id) as KeptTask | undefined
   const pending = () => (t ? task() : quest())?.workerStart
@@ -43,6 +44,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       && !stepIsHeld(now, "task", part.n)
       : now.state === "planning" && !now.leader && !stepIsHeld(now, "leader")
   }
+  const unchanged = () => task() === expected && current()
   function eligible(s: Server, model: string) {
     const project = get("project", p.id), server = get("server", s.id)
     // Placement already counted the reservation. Recheck the measurement
@@ -56,15 +58,18 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
   }
   function write(workerStart?: WorkerStart) {
     const part = task(), now = quest()
-    if (part) save("task", { ...part, workerStart } as KeptTask)
-    else if (!t && now) save("quest", { ...now, workerStart } as Kept)
+    if (part) {
+      // Only our own intent writes may advance the queued task snapshot.
+      const next = save("task", { ...part, workerStart } as KeptTask)
+      if (part === expected) expected = next
+    } else if (!t && now) save("quest", { ...now, workerStart } as Kept)
   }
   const confirm = () => t ? confirmWrite("task", t.id) : confirmWrite("quest", q.id)
   function submission(data: Omit<WorkerStart, "key" | "token">, allowed: () => boolean) {
     const record = { ...data, key, token: newId() }
     let submitted = false
     const owns = () => pending()?.token === record.token
-    const guard = () => current() && (owns() || (!submitted && !pending())) && allowed()
+    const guard = () => unchanged() && (owns() || (!submitted && !pending())) && allowed()
     // A preflight lookup can itself be ambiguous. Pin that identity too.
     const uncertain = async () => {
       if (!pending() && current()) {
@@ -82,7 +87,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     }
     return { guard, beforeSubmit, cancel, uncertain, submitted: () => submitted }
   }
-  return { current, eligible, submission, pending }
+  return { current, unchanged, eligible, submission, pending }
 }
 
 export type WorkerSlot = ReturnType<typeof workerSlot>
