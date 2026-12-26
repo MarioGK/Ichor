@@ -445,6 +445,10 @@ export type QuestHelpTried = {
   do: string
   text?: string
   at: number
+  /** Reason key counted for this try. */
+  key?: string
+  /** True when the hour ended the quest before an agent began, so this try does not count. */
+  lost?: boolean
 }
 
 export type QuestHelpCaseStep = "plan" | "build" | "repair" | "check" | "judge" | "prepare" | "leader" | "task"
