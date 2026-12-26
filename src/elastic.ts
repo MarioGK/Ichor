@@ -700,6 +700,8 @@ export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; l
 
 /** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
+  // A machine that tested the image is given back at once, also when a new version of Ichor cut the test off.
+  if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && old.rented.instance) step(l, () => leave(old)); return }
   const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
