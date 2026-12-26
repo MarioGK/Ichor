@@ -227,9 +227,10 @@ export default async (t: Trial) => {
       && c.store.get("message", ownerNote.id)?.note === "done", 60_000)
 
     need(sharedTurns.length === 2, `Owner and member notes in a shared workspace must get separate turns, saw ${sharedTurns.length}`)
-    const guestTurn = sharedTurns.find(m => m.includes("Guest tries Blue"))!
-    const ownerTurn = sharedTurns.find(m => m.includes("Owner picks Green"))!
-    need(!guestTurn.includes("Owner picks Green") && !ownerTurn.includes("Guest tries Blue"), "Member and owner notes must never share a turn.")
+    const openOf = (m: string) => m.split("Open notes (handle every one):").at(-1) ?? ""
+    const guestTurn = sharedTurns.find(m => openOf(m).includes("Guest tries Blue"))!
+    const ownerTurn = sharedTurns.find(m => openOf(m).includes("Owner picks Green"))!
+    need(!!guestTurn && !!ownerTurn && !openOf(guestTurn).includes("Owner picks Green") && !openOf(ownerTurn).includes("Guest tries Blue"), "Member and owner notes must never share a turn.")
     need(!guestTurn.includes(prompts.DECIDE), `Member turn must not receive DECIDE:\n${guestTurn}`)
     need(ownerTurn.includes(prompts.DECIDE) && ownerTurn.includes("Which room color?"), `Owner turn must receive DECIDE + workspace question:\n${ownerTurn}`)
     need(!guestTurn.includes("PRIVATE_ONLY_QUESTION") && !ownerTurn.includes("PRIVATE_ONLY_QUESTION"), "Shared God must see only questions of its own workspace.")
