@@ -2,14 +2,23 @@
 import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
+import {
+  canReuseCachedRun,
+  cloneProofRun,
+  failedLines,
+  formatProofsList,
+  formatProofText,
+  inconclusiveBeforeReason,
+} from "./proof-evidence.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
-import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
+import type { Project, Proof, ProofFile, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
+export { failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun } from "./proof-evidence.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
 const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
@@ -134,21 +143,45 @@ async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone =
   }
 }
 
-/** Looks up a finished `ProofRun` with the same key already stored on a task or quest of this project. */
-function findCachedRun(projectId: string, key: string): ProofRun | undefined {
+type RunSpec = {
+  role: "now" | "before"
+  key: string
+  checkout: string
+  requested: string
+  tree: string
+  newCommit: string
+  files: string[]
+  fileManifest: ProofFile[]
+  cmd: string
+  limitSec: number
+  expectedExit?: number
+}
+
+/** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
+function findCachedRun(
+  projectId: string,
+  spec: Pick<RunSpec, "role" | "key" | "tree" | "fileManifest" | "expectedExit">,
+): { run: ProofRun; from: string } | undefined {
+  const usable = (r: ProofRun | undefined): r is ProofRun =>
+    !!r && r.key === spec.key && canReuseCachedRun(r, {
+      role: spec.role,
+      tree: spec.tree,
+      files: spec.fileManifest,
+      expectedExit: spec.expectedExit,
+    })
   const quests = all("quest").filter(q => q.project === projectId)
   for (const q of quests) {
     for (const pr of q.proofs ?? []) {
-      if (pr.now?.key === key) return pr.now
-      if (pr.before?.key === key) return pr.before
+      if (usable(pr.now)) return { run: pr.now, from: `quest:${q.id}:${pr.id}` }
+      if (usable(pr.before)) return { run: pr.before, from: `quest:${q.id}:${pr.id}` }
     }
   }
   const questIds = new Set(quests.map(q => q.id))
   for (const t of all("task")) {
     if (!questIds.has(t.quest)) continue
     for (const pr of t.proofs ?? []) {
-      if (pr.now?.key === key) return pr.now
-      if (pr.before?.key === key) return pr.before
+      if (usable(pr.now)) return { run: pr.now, from: `task:${t.id}:${pr.id}` }
+      if (usable(pr.before)) return { run: pr.before, from: `task:${t.id}:${pr.id}` }
     }
   }
 }
@@ -280,11 +313,13 @@ find "$root" -maxdepth 1 -mindepth 1 -type d \\( -name 'wt-*' -o -name 'tmp-*' \
   fetch_ref "$COMMIT"
   for b in \${BASES:-}; do fetch_ref "$b"; done
 )
+cs=$(git -C "$d" rev-parse --verify "\${COMMIT}^{commit}")
 ct=$(git -C "$d" rev-parse --verify "\${COMMIT}^{tree}")
-printf '@commit-tree %s\\n' "$ct"
+printf '@commit-sha %s\\n@commit-tree %s\\n' "$cs" "$ct"
 for b in \${BASES:-}; do
+  bs=$(git -C "$d" rev-parse --verify "\${b}^{commit}")
   bt=$(git -C "$d" rev-parse --verify "\${b}^{tree}")
-  printf '@base-tree %s %s\\n' "$b" "$bt"
+  printf '@base-sha %s %s\\n@base-tree %s %s\\n' "$b" "$bs" "$b" "$bt"
 done
 if [ -n "\${CHECK_FILES:-}" ]; then
   while IFS= read -r f; do
@@ -351,7 +386,17 @@ find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
-  known() { for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done; return 1; }
+  # For before runs, ignore timed-out and legacy server caches without provenance (@prov 2).
+  known() {
+    local f
+    if [ "\${ROLE:-now}" = before ]; then
+      f="$root/done/$KEY"
+      [ -s "$f" ] && grep -qx '@prov 2' "$f" 2>/dev/null || return 1
+      printf %s "$f"; return 0
+    fi
+    for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done
+    return 1
+  }
   if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
     # The same command began before Ichor was started again and has not ended in all this time either.
     for i in 1 2 3; do
@@ -361,7 +406,7 @@ if [ -z "\${AGAIN:-}" ]; then
     rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
     printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
   fi
-  if had=$(known); then cat "$had"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
+  if had=$(known); then printf '@cached 1\\n'; cat "$had"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 else
   # Who asks for the same after a restart waits for this second try, and does not begin it again.
   flock -n 8 || true
@@ -436,14 +481,26 @@ cleanup() {
 }
 trap cleanup EXIT
 
-git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT"
+if ! git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT" 2>"$out"; then
+  printf '@bad-checkout '
+  base64 < "$out" | tr -d '\\n\\r'
+  printf '\\n@proof-done\\n'
+  exit 0
+fi
+head_sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null || printf '%s' "$CHECKOUT")
+head_tree=$(git -C "$wt" rev-parse 'HEAD^{tree}' 2>/dev/null || true)
+copied=()
 if [ -n "\${FILES:-}" ]; then
   while IFS= read -r f; do
     [ -z "$f" ] && continue
-    if ! git -C "$wt" checkout "$NEW_COMMIT" -- ":(literal)$f" 2>/dev/null; then
-      printf '@bad-file %s\\n@proof-done\\n' "$f"
+    if ! git -C "$wt" checkout "$NEW_COMMIT" -- ":(literal)$f" 2>"$out"; then
+      printf '@commit %s\\n@tree %s\\n@bad-file %s\\n@bad-detail ' "$head_sha" "$head_tree" "$f"
+      base64 < "$out" | tr -d '\\n\\r'
+      printf '\\n@proof-done\\n'
       exit 0
     fi
+    bsha=$(git -C "$d" rev-parse --verify "\${NEW_COMMIT}:\${f}" 2>/dev/null || git -C "$wt" hash-object -- "$f" 2>/dev/null || true)
+    copied+=("$bsha $f")
   done <<< "$FILES"
 fi
 
@@ -515,6 +572,10 @@ fi
 sz=$(wc -c < "$out" | tr -d '[:space:]')
 cap=${SERVER_CAP}
 answer() {
+printf '@prov 2\\n@commit %s\\n@tree %s\\n' "$head_sha" "$head_tree"
+if [ "\${#copied[@]}" -gt 0 ]; then
+  for cf in "\${copied[@]}"; do printf '@copied %s\\n' "$cf"; done
+fi
 printf '@code %s\\n@late %s\\n@ms %s\\n@size %s\\n' "$code" "$late" "$ms" "$sz"
 if [ "$sz" -le $((cap * 2)) ]; then
   printf '@all '
@@ -555,15 +616,27 @@ else
 fi
 printf '@proof-done\\n'
 }
-# What was cut off says nothing for one that gives it longer. But it is kept: tests that were cut off at four minutes began again after each release
-# of Ichor and never came to an end (quests 38 and 57, 26 December 2026).
-to="$root/done/$KEY"; [ "$late" -eq 0 ] || to="$to.$LIMIT"
-answer > "$to.new"
-mv "$to.new" "$to"
-cat "$to"`
+# What was cut off says nothing for one that gives it longer. But it is kept for now runs: tests that were cut off at four minutes began again after each release
+# of Ichor and never came to an end (quests 38 and 57, 26 December 2026). Inconclusive before runs are never cached on disk.
+inconclusive=0
+if [ "$late" -ne 0 ] || [ -z "$code" ]; then
+  inconclusive=1
+else
+  case "$code" in 124|126|127|128|137|143) inconclusive=1 ;; esac
+fi
+if [ "\${ROLE:-now}" = before ] && [ "$inconclusive" -eq 1 ]; then
+  answer
+else
+  to="$root/done/$KEY"; [ "$late" -eq 0 ] || to="$to.$LIMIT"
+  answer > "$to.new"
+  mv "$to.new" "$to"
+  cat "$to"
+fi`
 
 type PrepInfo = {
+  commitSha: string
   commitTree: string
+  baseShas: Map<string, string>
   baseTrees: Map<string, string>
   files: Map<string, string>
   missing: Set<string>
@@ -594,8 +667,10 @@ async function prepRepo(
     const isGit = /\b(git|fatal:|repository|ref|object|fetch|clone)\b/i.test(detail)
     return { wait: isGit ? `Git waits: ${detail}` : `Server ${server.id} failed: ${detail}`, cause: isGit ? "git" : "room" }
   }
+  const commitSha = /^@commit-sha ([0-9a-f]+)$/m.exec(r.out)?.[1] ?? commit
   const commitTree = /^@commit-tree ([0-9a-f]+)$/m.exec(r.out)?.[1]
   if (!commitTree) return { wait: `Server ${server.id} gave no commit tree.`, cause: "room" }
+  const baseShas = new Map([...r.out.matchAll(/^@base-sha (\S+) ([0-9a-f]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const baseTrees = new Map([...r.out.matchAll(/^@base-tree (\S+) ([0-9a-f]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const files = new Map<string, string>()
   const missing = new Set<string>()
@@ -626,21 +701,62 @@ async function prepRepo(
   const trials = scanTrials && (trialBlobs.size || trialScenarios.size)
     ? { blobs: trialBlobs, scenarios: trialScenarios }
     : undefined
-  return { commitTree, baseTrees, files, missing, ...(trials ? { trials } : {}) }
+  return { commitSha, commitTree, baseShas, baseTrees, files, missing, ...(trials ? { trials } : {}) }
+}
+
+async function makeErrorRun(
+  p: Project,
+  serverId: string,
+  spec: RunSpec,
+  error: string,
+  rawDetail = "",
+  actualCommit?: string,
+  actualTree?: string,
+): Promise<ProofRun> {
+  const cleanErr = hide(error).trim()
+  const detailText = rawDetail ? sanitizeOutput({ all: rawDetail }) : ""
+  const body = detailText && detailText !== cleanErr ? `${cleanErr}\n${detailText}` : cleanErr
+  const commit = actualCommit || spec.checkout
+  const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
+  const header = [
+    `$ ${hiddenCmd}`,
+    `error · 0.0s · ${serverId} · ${(commit || spec.requested || "unknown").slice(0, 8)}`,
+  ].join("\n")
+  const docText = body ? `${header}\n\n${body}` : `${header}\n`
+  let outId: string | undefined
+  try {
+    const media = await keep(new TextEncoder().encode(docText), {
+      name: `proof-${(commit || "error").slice(0, 8)}.txt`,
+      by: "ichor",
+      project: p.id,
+      type: "text/plain",
+    })
+    outId = media.id
+  } catch (e) {
+    console.warn("Proof error output could not be stored:", e instanceof Error ? e.message : String(e))
+  }
+  return {
+    key: spec.key,
+    commit,
+    requested: spec.requested,
+    tree: actualTree || spec.tree,
+    code: null,
+    error: cleanErr,
+    ...(spec.role === "before" ? { files: spec.fileManifest.map(f => ({ ...f })), from: spec.newCommit } : {}),
+    reused: false,
+    cache: "fresh",
+    ms: 0,
+    at: Date.now(),
+    server: serverId,
+    last: lastNonEmptyLine(body) || cleanErr.slice(0, 200),
+    ...(outId ? { out: outId } : {}),
+  }
 }
 
 async function executeRun(
   server: Server,
   p: Project,
-  spec: {
-    key: string
-    checkout: string
-    tree: string
-    newCommit: string
-    files: string[]
-    cmd: string
-    limitSec: number
-  },
+  spec: RunSpec,
   job: string,
   alone = false,
   /** What was found out before does not count. */
@@ -651,6 +767,7 @@ async function executeRun(
   return withServerSlot(server.id, async () => {
     const env: Record<string, string> = {
       ID: repoId(p.id),
+      ROLE: spec.role,
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
       CMD: spec.cmd,
@@ -671,8 +788,23 @@ async function executeRun(
       const detail = r.err || "The connection ended before the command finished."
       return { wait: `Server ${server.id} failed: ${detail}`, cause: "room" }
     }
+    const decodeB64 = (b64: string) => new TextDecoder("utf-8", { fatal: false }).decode(Buffer.from(b64, "base64"))
+    const actualCommit = /^@commit ([0-9a-f]+)$/m.exec(r.out)?.[1] || spec.checkout
+    const actualTree = /^@tree ([0-9a-f]+)$/m.exec(r.out)?.[1] || spec.tree
+
+    const badCheckout = /^@bad-checkout (.*)$/m.exec(r.out)?.[1]
+    if (badCheckout !== undefined) {
+      const detail = decodeB64(badCheckout)
+      const err = `Could not check out commit ${spec.requested.slice(0, 12)}.`
+      return { run: await makeErrorRun(p, server.id, spec, err, detail, actualCommit, actualTree) }
+    }
     const badFile = /^@bad-file (.*)$/m.exec(r.out)?.[1]
-    if (badFile) return { bad: `File "${badFile}" could not be checked out from the new commit.` }
+    if (badFile) {
+      const detailB64 = /^@bad-detail (.*)$/m.exec(r.out)?.[1] ?? ""
+      const detail = detailB64 ? decodeB64(detailB64) : ""
+      const err = `File "${badFile}" could not be checked out from the new commit.`
+      return { run: await makeErrorRun(p, server.id, spec, err, detail, actualCommit, actualTree) }
+    }
 
     const lateStr = /^@late ([01])$/m.exec(r.out)?.[1]
     const codeStr = /^@code (.*)$/m.exec(r.out)?.[1]
@@ -686,8 +818,28 @@ async function executeRun(
       return { wait: `Server ${server.id} gave an invalid exit code.`, cause: "room" }
     }
     const ms = Number(msStr)
+    const fromServerCache = /^@cached 1$/m.test(r.out)
 
-    const decodeB64 = (b64: string) => new TextDecoder("utf-8", { fatal: false }).decode(Buffer.from(b64, "base64"))
+    const copiedFiles: ProofFile[] = []
+    if (spec.role === "before") {
+      for (const line of r.out.split("\n")) {
+        if (!line.startsWith("@copied ")) continue
+        const rest = line.slice(8)
+        const sp = rest.indexOf(" ")
+        if (sp >= 0) {
+          const blob = rest.slice(0, sp)
+          const path = rest.slice(sp + 1)
+          if (path) {
+            const expectedBlob = spec.fileManifest.find(f => f.path === path)?.blob
+            copiedFiles.push({ path, ...(blob || expectedBlob ? { blob: blob || expectedBlob } : {}) })
+          }
+        }
+      }
+    }
+    const finalFiles = spec.role === "before"
+      ? (copiedFiles.length ? copiedFiles : spec.fileManifest.map(f => ({ ...f })))
+      : undefined
+
     const allMatch = /^@all (.*)$/m.exec(r.out)
     let outputText: string
     if (allMatch) {
@@ -702,14 +854,14 @@ async function executeRun(
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
     const header = [
       `$ ${hiddenCmd}`,
-      `exit ${code === null ? "timeout" : code} · ${(ms / 1000).toFixed(1)}s · ${server.id} · ${spec.checkout.slice(0, 8)}`,
+      `exit ${code === null ? "timeout" : code} · ${(ms / 1000).toFixed(1)}s · ${server.id} · ${actualCommit.slice(0, 8)}`,
     ].join("\n")
     const docText = outputText ? `${header}\n\n${outputText}` : `${header}\n`
 
     let outId: string | undefined
     try {
       const media = await keep(new TextEncoder().encode(docText), {
-        name: `proof-${spec.checkout.slice(0, 8)}.txt`,
+        name: `proof-${actualCommit.slice(0, 8)}.txt`,
         by: "ichor",
         project: p.id,
         type: "text/plain",
@@ -721,10 +873,14 @@ async function executeRun(
 
     const proofRun: ProofRun = {
       key: spec.key,
-      commit: spec.checkout,
-      tree: spec.tree,
+      commit: actualCommit,
+      requested: spec.requested,
+      tree: actualTree,
       code,
       ...(late ? { late: true } : {}),
+      ...(finalFiles !== undefined ? { files: finalFiles, from: spec.newCommit } : {}),
+      reused: fromServerCache,
+      cache: fromServerCache ? "server" : "fresh",
       ms,
       at: Date.now(),
       server: server.id,
@@ -738,21 +894,28 @@ async function executeRun(
 function runOrReuse(
   server: Server,
   p: Project,
-  spec: {
-    key: string
-    checkout: string
-    tree: string
-    newCommit: string
-    files: string[]
-    cmd: string
-    limitSec: number
-  },
+  spec: RunSpec,
   job: string,
 ): Promise<RunResult> {
-  const cached = findCachedRun(p.id, spec.key)
-  if (cached) return Promise.resolve({ run: cached })
+  const cached = findCachedRun(p.id, spec)
+  if (cached) {
+    return Promise.resolve({
+      run: cloneProofRun(cached.run, {
+        requested: spec.requested,
+        reused: true,
+        cache: "store",
+        cacheFrom: cached.from,
+      }),
+    })
+  }
   const existing = inflight.get(spec.key)
-  if (existing) return existing
+  if (existing) {
+    return existing.then(res =>
+      "run" in res
+        ? { run: cloneProofRun(res.run, { requested: spec.requested, reused: true, cache: "inflight" }) }
+        : res,
+    )
+  }
   const promise = executeRun(server, p, spec, job).finally(() => {
     if (inflight.get(spec.key) === promise) inflight.delete(spec.key)
   })
@@ -762,13 +925,16 @@ function runOrReuse(
 
 function nowFailed(what: Prove, now: ProofRun): boolean {
   const expected = what.exit ?? 0
-  return !!now.late || now.code === null || now.code !== expected
+  return !!now.error || !!now.late || now.code === null || now.code !== expected
 }
 
 /** Pure verdict for a proof run (and optional run on the code from before). */
 export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state: "ok" | "bad"; why?: string } {
   const expected = what.exit ?? 0
   const mins = clampMinutes(what.minutes)
+  if (now.error) {
+    return { state: "bad", why: hide(now.error) }
+  }
   if (now.late || now.code === null) {
     return { state: "bad", why: `Stopped after ${mins} ${mins === 1 ? "minute" : "minutes"} (time limit).` }
   }
@@ -777,11 +943,17 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   }
   if (what.before) {
     if (!before) return { state: "bad", why: "It did not run on the code from before." }
-    if (!before.late && before.code !== null && before.code === expected) {
+    const badBefore = inconclusiveBeforeReason(before, mins, expected)
+    if (badBefore) return { state: "bad", why: badBefore }
+    if (before.code === expected) {
       return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
     }
-  } else if (before && !before.late && before.code !== null && before.code === expected) {
-    return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
+  } else if (before) {
+    const badBefore = inconclusiveBeforeReason(before, mins, expected)
+    if (badBefore) return { state: "bad", why: badBefore }
+    if (before.code === expected) {
+      return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
+    }
   }
   return { state: "ok" }
 }
@@ -908,15 +1080,7 @@ export async function prove(
       id: string
       what: Prove
       before?: ProofRun
-      spec: {
-        key: string
-        checkout: string
-        tree: string
-        newCommit: string
-        files: string[]
-        cmd: string
-        limitSec: number
-      }
+      spec: RunSpec
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
     const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
@@ -932,51 +1096,142 @@ export async function prove(
           const proof: Proof = { id, ...taskN, what, state: "none" }
           return { proof }
         }
+        const cmd = w.run
+        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
+        const expectedExit = w.exit ?? 0
         const pathErr = pathErrors.get(i)
         if (pathErr) {
-          const proof: Proof = { id, ...taskN, what, state: "bad", why: pathErr }
+          const prepBase = baseOf(i)
+          const actualBase = prepBase ? (prep.baseShas.get(prepBase) ?? prepBase) : ""
+          const baseTree = prepBase ? (prep.baseTrees.get(prepBase) ?? "") : ""
+          const beforeErr = await makeErrorRun(
+            p,
+            server.id,
+            {
+              role: "before",
+              key: sha256(JSON.stringify(["before", p.id, baseTree, (w.files ?? []).map(f => [f, "invalid"]), cmd, lim])),
+              checkout: actualBase,
+              requested: prepBase ?? "",
+              tree: baseTree,
+              newCommit: prep.commitSha,
+              files: [],
+              fileManifest: (w.files ?? []).map(path => ({ path })),
+              cmd,
+              limitSec: lim,
+              expectedExit,
+            },
+            pathErr,
+          )
+          const proof: Proof = { id, ...taskN, what, state: "bad", before: beforeErr, why: pathErr }
           publish(i, proof)
           return { proof }
         }
 
-        const cmd = w.run
-        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
         const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
-        const nowSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim }
+        const nowSpec: RunSpec = {
+          role: "now",
+          key: nowKey,
+          checkout: prep.commitSha,
+          requested: x.commit,
+          tree: prep.commitTree,
+          newCommit: prep.commitSha,
+          files: [],
+          fileManifest: [],
+          cmd,
+          limitSec: lim,
+          expectedExit,
+        }
 
         if (w.before) {
           const prepBase = baseOf(i), baseTree = prepBase && prep.baseTrees.get(prepBase)
           if (!prepBase || !baseTree) {
-            const proof: Proof = { id, ...taskN, what, state: "bad", why: "No base commit was given for the code from before." }
+            const err = "No base commit was given for the code from before."
+            const beforeErr = await makeErrorRun(
+              p,
+              server.id,
+              {
+                role: "before",
+                key: sha256(JSON.stringify(["before", p.id, "", [], cmd, lim])),
+                checkout: prepBase ?? "",
+                requested: prepBase ?? "",
+                tree: "",
+                newCommit: prep.commitSha,
+                files: [],
+                fileManifest: [],
+                cmd,
+                limitSec: lim,
+                expectedExit,
+              },
+              err,
+            )
+            const proof: Proof = { id, ...taskN, what, state: "bad", before: beforeErr, why: err }
             publish(i, proof)
             return { proof }
           }
+          const actualBase = prep.baseShas.get(prepBase) ?? prepBase
           const files = resolveBeforeFiles(cmd, cleanFilesByWant.get(i) ?? [], prep.trials)
           const blobOf = (f: string) => prep.files.get(f) ?? prep.trials?.blobs.get(f)
           const missing = files.find(f => !blobOf(f))
           if (missing) {
-            const proof: Proof = { id, ...taskN, what, state: "bad", why: `File "${missing}" is not in the new commit.` }
+            const err = `File "${missing}" is not in the new commit.`
+            const manifest: ProofFile[] = files.map(f => {
+              const blob = blobOf(f)
+              return blob ? { path: f, blob } : { path: f }
+            })
+            const beforeErr = await makeErrorRun(
+              p,
+              server.id,
+              {
+                role: "before",
+                key: sha256(JSON.stringify(["before", p.id, baseTree, files.map(f => [f, blobOf(f) ?? "missing"]), cmd, lim])),
+                checkout: actualBase,
+                requested: prepBase,
+                tree: baseTree,
+                newCommit: prep.commitSha,
+                files,
+                fileManifest: manifest,
+                cmd,
+                limitSec: lim,
+                expectedExit,
+              },
+              err,
+            )
+            const proof: Proof = { id, ...taskN, what, state: "bad", before: beforeErr, why: err }
             publish(i, proof)
             return { proof }
           }
           const { files: _oldFiles, ...whatNoFiles } = what
           const resolvedWhat: Prove = files.length ? { ...whatNoFiles, files } : whatNoFiles
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
+          const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           const beforeKey = sha256(JSON.stringify(["before", p.id, baseTree, fileEntries, cmd, lim]))
+          const beforeSpec: RunSpec = {
+            role: "before",
+            key: beforeKey,
+            checkout: actualBase,
+            requested: prepBase,
+            tree: baseTree,
+            newCommit: prep.commitSha,
+            files,
+            fileManifest,
+            cmd,
+            limitSec: lim,
+            expectedExit,
+          }
 
           const [nowRes, beforeRes] = await Promise.all([
             runOrReuse(server, p, nowSpec, job),
-            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim }, job),
+            runOrReuse(server, p, beforeSpec, job),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
           if ("bad" in nowRes) {
-            const proof: Proof = { id, ...taskN, what: resolvedWhat, state: "bad", why: nowRes.bad }
+            const proof: Proof = { id, ...taskN, what: resolvedWhat, state: "bad", ...("run" in beforeRes ? { before: beforeRes.run } : {}), why: nowRes.bad }
             publish(i, proof)
             return { proof }
           }
           if ("bad" in beforeRes) {
-            const proof: Proof = { id, ...taskN, what: resolvedWhat, state: "bad", why: beforeRes.bad }
+            const proof: Proof = { id, ...taskN, what: resolvedWhat, state: "bad", now: nowRes.run, why: beforeRes.bad }
             publish(i, proof)
             return { proof }
           }
@@ -992,7 +1247,7 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (nowFailed(resolvedWhat, nowRes.run)) {
+          if (nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
             return { proof, retry: { index: i, id, what: resolvedWhat, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
@@ -1017,7 +1272,7 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
-        if (nowFailed(what, nowRes.run)) {
+        if (nowFailed(what, nowRes.run) && !nowRes.run.error) {
           return { proof, retry: { index: i, id, what, spec: nowSpec } }
         }
         publish(i, proof)
@@ -1048,8 +1303,20 @@ export async function prove(
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
     const long_ = server.rented && !x.stay && !alike ? retries.filter(slow) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
-    const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) =>
-      executeRun(at, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree, newCommit: main!, files: [] }, job, alone, false, beside)
+    const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) => {
+      const mainSha = prep.baseShas.get(main!) ?? main!
+      return executeRun(at, p, {
+        ...r.spec,
+        role: "now",
+        key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])),
+        checkout: mainSha,
+        requested: main!,
+        tree,
+        newCommit: mainSha,
+        files: [],
+        fileManifest: [],
+      }, job, alone, false, beside)
+    }
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */
     const alsoOnMain = async (r: RetrySpec, run_: ProofRun, there: Promise<RunResult>) => {
       const got = await there
@@ -1140,76 +1407,8 @@ export async function prove(
   }
 }
 
-const FAILED = /^\s*(?:FAIL|FAILED|Failed|Error|error|ERROR|fatal|panic|Traceback|AssertionError|TypeError|ReferenceError|SyntaxError|Uncaught|not ok|✗|✖|✘|×|\(fail\))\b|^\s*[✗✖✘×]|\berror (?:TS\d+|CS\d+|\[E\d+\])|: error:|^E\s{2,}\S|\b(?:ERROR|FATAL)\b|\bTimed out\b|\bdid not (?:arrive|start)\b/
-/** A summary that counts nothing, or a test whose name only speaks of errors. */
-const NO_FAILURE = /^\s*(?:PASS|ok|✓|✔)\b|^\s*[✓✔]|\b0 (?:failed|failures|errors)\b|^\s*(?:FAIL|Failed)\s*:?\s*0\b/
-
-/** The lines of an output that say what failed, each once and in order, in at most `most` characters. */
-export function failedLines(output: string, most: number): string {
-  const seen = new Set<string>(), out: string[] = []
-  let left = most
-  for (const raw of output.split(/\r?\n/)) {
-    const line = raw.replace(/\x1b\[[0-9;]*m/g, "").trim().slice(0, 300)
-    if (!line || seen.has(line) || !FAILED.test(line) || NO_FAILURE.test(line)) continue
-    if (line.length + 1 > left || out.length >= 20) break
-    seen.add(line); out.push(line); left -= line.length + 1
-  }
-  return out.join("\n")
-}
-
-/** Formats command, exit code, time and the end of stored output for sending back to an agent. */
-export async function proofText(proof: Proof, most = 3_000): Promise<string> {
-  const limit = Math.max(0, Math.floor(most))
-  if (!limit) return ""
-  const lines: string[] = []
-  if (proof.what.run) lines.push(`$ ${hide(proof.what.run).replace(/\r?\n/g, " ")}`)
-  else if (proof.what.page) lines.push(`Page: ${proof.what.page}`)
-  else if (proof.what.picture) lines.push(`Picture: ${proof.what.picture}`)
-
-  if (proof.now) {
-    const status = proof.now.late || proof.now.code === null ? "timed out" : `exit ${proof.now.code}`
-    lines.push(`Now: ${status} in ${(proof.now.ms / 1000).toFixed(1)}s`)
-  }
-  if (proof.before) {
-    const status = proof.before.late || proof.before.code === null ? "timed out" : `exit ${proof.before.code}`
-    lines.push(`Before: ${status} in ${(proof.before.ms / 1000).toFixed(1)}s`)
-  }
-  if (proof.why) lines.push(`Why: ${proof.why}`)
-
-  const head = lines.join("\n")
-  if (head.length >= limit) return head.slice(0, limit)
-
-  let body = ""
-  const mediaId = proof.now?.out ?? proof.before?.out
-  if (mediaId) {
-    const got = await read(mediaId).catch(() => undefined)
-    if (got) {
-      const full = new TextDecoder("utf-8", { fatal: false }).decode(got.bytes)
-      // Drop our 2-line storage header (`$ cmd\nexit ...`) so we don't repeat it.
-      const sep = full.indexOf("\n\n")
-      body = sep >= 0 ? full.slice(sep + 2) : ""
-    }
-  }
-  if (!body && proof.now?.last) body = proof.now.last
-  body = hide(body).trimEnd()
-  if (!body) return head
-
-  const avail = limit - head.length - 1
-  if (avail <= 0) return head
-  if (body.length <= avail) return `${head}\n${body}`
-
-  // A long output often ends with things that passed. The lines that say what failed come first, else nobody knows what to repair.
-  const failed = failedLines(body, Math.floor(avail * 0.45))
-  const prefix = failed ? `What failed:\n${failed}\n...\n` : "...\n"
-  const tailBudget = Math.max(0, avail - prefix.length)
-  if (!tailBudget) return head
-  let tail = body.slice(-tailBudget)
-  if (body[body.length - tailBudget - 1] !== "\n") {
-    const nl = tail.indexOf("\n")
-    if (nl >= 0 && nl < tail.length - 1) tail = tail.slice(nl + 1)
-  }
-  return `${head}\n${prefix}${tail}`.slice(0, limit)
-}
+/** Formats command, exit code, provenance and separately labelled sanitized old/new output for sending back to an agent. */
+export const proofText = formatProofText
 
 // --- Parsing, validation, merging and prompt formatting of proofs ---
 
@@ -1378,44 +1577,4 @@ export function formatProveList(wants?: readonly Prove[]): string {
 }
 
 /** Formats proofs made by Ichor for the Judge or helper check (at most `maxEach` chars per proof). */
-export async function formatProofs(proofs?: readonly Proof[], maxEach = 600): Promise<string> {
-  if (!proofs?.length) return ""
-  const blocks = await Promise.all(proofs.map(async pr => {
-    const limit = Math.max(40, Math.floor(maxEach))
-    if (pr.what.run) {
-      const nowPart = pr.now
-        ? `now: ${pr.now.late || pr.now.code === null ? "timeout" : `exit ${pr.now.code}`} (${(pr.now.ms / 1000).toFixed(1)}s)`
-        : `state: ${pr.state}`
-      const beforePart = pr.before
-        ? `, before: ${pr.before.late || pr.before.code === null ? "timeout" : `exit ${pr.before.code}`} (${(pr.before.ms / 1000).toFixed(1)}s)`
-        : ""
-      const cmd = hide(pr.what.run).replace(/\r?\n/g, " ")
-      const head = `[${pr.id}] $ ${cmd} — ${nowPart}${beforePart}${pr.why ? ` (${pr.why})` : ""}`
-      if (head.length >= limit) return head.slice(0, limit)
-      let tail = ""
-      if (pr.now?.out) {
-        const got = await read(pr.now.out).catch(() => undefined)
-        if (got) {
-          const full = new TextDecoder("utf-8", { fatal: false }).decode(got.bytes)
-          const sep = full.indexOf("\n\n")
-          tail = hide(sep >= 0 ? full.slice(sep + 2) : "").trim()
-        }
-      }
-      if (!tail && pr.now?.last) tail = hide(pr.now.last).trim()
-      if (!tail) return head
-      const avail = limit - head.length - 1
-      if (avail <= 4) return head
-      if (tail.length <= avail) return `${head}\n${tail}`
-      const slice = tail.slice(-(avail - 4))
-      const nl = slice.indexOf("\n")
-      const cleanTail = nl >= 0 && nl < slice.length - 1 ? slice.slice(nl + 1) : slice
-      return `${head}\n...\n${cleanTail}`.slice(0, limit)
-    }
-    if (pr.what.picture) {
-      return `[${pr.id}] picture: ${pr.what.picture} (${pr.shot ? "saved" : "none"}${pr.what.why ? `; ${pr.what.why}` : ""})`.slice(0, limit)
-    }
-    const st = typeof pr.status === "number" ? `HTTP ${pr.status}` : pr.state
-    return `[${pr.id}] page: ${pr.what.page} (${st}${pr.what.why ? `; ${pr.what.why}` : ""})`.slice(0, limit)
-  }))
-  return blocks.join("\n")
-}
+export const formatProofs = formatProofsList

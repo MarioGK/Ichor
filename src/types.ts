@@ -448,13 +448,35 @@ export type Prove = {
   page?: string
   why?: string
 }
+/** Copied file path and git blob ID from the candidate commit for a `before` proof run. */
+export type ProofFile = {
+  path: string
+  blob?: string
+}
+/** Where a `ProofRun` came from. */
+export type ProofCache = "fresh" | "store" | "inflight" | "server"
 /** One command run made by Ichor itself at a commit. */
 export type ProofRun = {
   key: string
+  /** Actual checked-out commit SHA (or ref if unresolved). */
   commit: string
+  /** Requested checkout ref or commit before git resolution. */
+  requested?: string
   tree: string
   code: number | null
   late?: boolean
+  /** Checkout, missing-file, or infrastructure error preventing a valid run. */
+  error?: string
+  /** Exact copied file paths and blob IDs for a `before` run (empty array when none copied). */
+  files?: ProofFile[]
+  /** Candidate commit SHA that `files` were copied from. */
+  from?: string
+  /** True when this run was reused from cache or in-flight deduplication. */
+  reused?: boolean
+  /** Cache source for this run. */
+  cache?: ProofCache
+  /** Origin record when reused from the store (e.g. `quest:<id>:<proofId>` or `task:<id>:<proofId>`). */
+  cacheFrom?: string
   ms: number
   at: number
   server: string
