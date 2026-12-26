@@ -147,10 +147,14 @@ export function habitsDue(now = Date.now()): Message[] {
       continue
     }
 
-    const prevOpen = (last !== undefined && get("message", habitMessageId(h.id, last))?.note === "open")
-      || all("message").some(m => m.habit === h.id && m.note === "open")
-    if (prevOpen) {
-      save("habit", { ...h, ...(last !== undefined && { last }), next, skipped: "Skipped because the last run is still open on the God's board." })
+    const lastNote = last === undefined ? undefined : get("message", habitMessageId(h.id, last))
+    // Run now uses a separate message ID. It still blocks the next scheduled run.
+    const previous = lastNote?.note === "open" ? lastNote : all("message").find(m => m.habit === h.id && m.note === "open")
+    if (previous) {
+      const skipped = previous.state === "failed"
+        ? "Skipped because the last run failed and is still open on the God's board. To retry it, use Start fresh in the God and keep open messages. This restarts the whole conversation."
+        : "Skipped because the last run is still open on the God's board. The routine resumes at the next scheduled time after it closes."
+      save("habit", { ...h, last, next, skipped })
       continue
     }
 
