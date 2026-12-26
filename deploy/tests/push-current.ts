@@ -130,16 +130,16 @@ try {
     events: [...quest.events!, { at: now, what: "waits", cause: "room" }],
   })
   await close(owner, renewed.tag)
-  now += 58 * 60_000
+  now += 28 * 60_000
   disk(false)
   await silent()
   now += 8 * hour
-  // A 06:00 warning must skip 07:00 that day even with quiet hours off.
+  // A 05:30 warning must skip 07:00 that day even with quiet hours off.
   push.setPrefs(auth.live(owner.hash)!, owner.endpoint, { quiet: false })
   const returned = await newWait()
   assert.notEqual(returned.tag, renewed.tag)
-  await silent(now + hour)
-  const morning = now + 24 * hour
+  await silent(day + 127 * hour)
+  const morning = day + 151 * hour
   await silent(morning - 1)
   assert.equal((await alert(owner, morning)).tag, returned.tag)
   await silent(morning + hour)
@@ -197,6 +197,8 @@ try {
 
   // Existing replies can still contain the approval at index zero.
   for (const [id, text, approval] of [
+    ["shred", "May I permanently shred all the backups?", "Proceed"],
+    ["explicit", "What next?", "Delete it"],
     ["clear", "May I clear the records?", "Yes"],
     ["style", "May I use blue?", "Yes"],
     ["apagar", "Posso apagar o banco de dados antigo?", "Sim"],
@@ -231,14 +233,25 @@ try {
   assert.deepEqual(replies(), [[project.id, "owner", "No"]])
   await close(owner, deletion.tag)
 
-  now += 24 * hour
-  ask("color", "ann", "Which color for the Delete button?", ["Blue", "Green"])
-  await silent()
-  const color = await alert(member, now + 120_000)
-  assert.deepEqual(color.actions, [{ action: "0", title: "Blue" }, { action: "1", title: "Green" }])
-  assert.equal(await tap(member, color, "0"), true)
-  assert.deepEqual(replies(), [[project.id, "owner", "No"], [project.id, "ann", "Blue"]])
-  await close(member, color.tag)
+  for (const [id, text, first, second] of [
+    ["color", "Which color for the Delete button?", "Blue", "Green"],
+    ["language", "Which language should I use?", "English", "Portuguese"],
+    ["meeting", "When should I schedule the meeting?", "Today", "Tomorrow"],
+    ["indent", "Should I use tabs or spaces?", "Tabs", "Spaces"],
+    ["header", "Which color should the header be?", "Blue", "Green"],
+  ] as const) {
+    now += 24 * hour
+    ask(id, "ann", text, [first, second])
+    await silent()
+    const choice = await alert(member, now + 120_000)
+    assert.deepEqual(choice.actions, [{ action: "0", title: first }, { action: "1", title: second }])
+    assert.equal(await tap(member, choice, "1"), true)
+    assert.deepEqual(replies(), [[project.id, "owner", "No"], [project.id, "ann", second]])
+    await close(member, choice.tag)
+    // wish timestamps replies with the real clock, ahead of every simulated question.
+    store.remove("message", id)
+    store.remove("message", store.all("message").find(m => m.from === "you" && m.by === "ann")!.id)
+  }
   push.stop()
   console.log("Only the intended person receives the question. Only the current safe button writes one reply.")
 } finally {

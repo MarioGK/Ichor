@@ -460,7 +460,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const url = `/#w/${m.project}/chat/${m.id}`
       const answers: NeedAnswer[] = []
       for (const [index, answer] of (m.answers ?? []).entries()) {
-        const label = quickAnswer(answer)
+        const label = quickAnswer(answer, m.text)
         if (!label || answers.some(a => a.label === label)) continue
         const choice: NeedAnswer = { label, do: "say", text: label }
         if (index !== answers.length) choice.sourceIndex = index
