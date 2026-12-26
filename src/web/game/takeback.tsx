@@ -214,7 +214,7 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
                   value={draft}
                   onChange={e => setDraft(e.target.value)}
                 />
-                <Dictation field={field} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={textRef} onSend={send} />
+                <Dictation field={field} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={textRef} />
                 <div className="tb-answers">
                   <Button type="submit" kind="main" loading={waiting} disabled={!draft.trim()}>Send</Button>
                   <Button kind="quiet" onClick={closeText}>Cancel</Button>
