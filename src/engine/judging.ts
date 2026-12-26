@@ -1,7 +1,9 @@
 /** Step 4: the Angel tries it. */
 import { HOUR, replacedWhy } from "../clock.ts"
+import { FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW } from "../angel-review.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
+import { FLASH_ANGEL } from "../model-sets.ts"
 import { formatProofsList } from "../proof-evidence.ts"
 import { limitHit } from "../models.ts"
 import { angelRoom, pictures } from "../proof.ts"
@@ -164,10 +166,12 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       if (!proven) return
       cur = proven
     }
-    // A passing command already has a sanitized tail. Keep proof IDs, commands and
-    // exits, with full dual-log excerpts for comparisons and failures.
+    // Flash gets proof IDs, commands and exits for passing checks. A failure still carries its logs.
+    const flash = p.models.judge === FLASH_ANGEL
     const proofsText = (await Promise.all((cur.proofs ?? []).map(pr =>
-      pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
+      flash && pr.state === "ok"
+        ? formatProofsList([pr], 360, undefined, true)
+        : pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
         ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
         : formatProofs([pr], 600)
     ))).join("\n")
@@ -178,29 +182,38 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, ...(beforeJudge.small && { effort: "medium" }), instead: beforeJudge.instead, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge, avoid: builtWith(q.id),
       message: files => beforeJudge.small
         ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
-        : prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
+        : prompts.judge(p, beforeJudge, { tasks: flash ? [] : tasksOf(beforeJudge), ...(!flash && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model }] : []
-    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
+    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
+      ...(flash && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
+    }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }
   const att = await attend(p, { who: "judge", questId: q.id })
   if (att.handled) return
   const { q: now, run: r, look: l } = att
+  const flash = r.model === FLASH_ANGEL || r.picked === FLASH_ANGEL
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
-    if (cur.small && !cur.slow?.told && Date.now() - runSince(r) > HOUR.look) {
-      save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
-      tellRun(r, () => prompts.LOOK_NOW, keepJudge(cur)).catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
-      return
-    }
     // Its time begins anew once the question has arrived.
     if (sending.has(r.thread)) return
-    const overMs = Date.now() - runSince(r) - (cur.small ? HOUR.look : HOUR.angel)
+    const finalLook = cur.small || (flash && !!cur.passed)
+    const nudgeAt = finalLook ? HOUR.look : flash ? FLASH_REVIEW_MINUTES * 60_000 : undefined
+    const elapsed = Date.now() - runSince(r)
+    if (nudgeAt && !cur.slow?.told && elapsed > nudgeAt) {
+      save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
+      tellRun(r, () => flash ? FLASH_REVIEW_NOW : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge" })
+        .catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
+      return
+    }
+    const replaceAt = nudgeAt ? 2 * nudgeAt : HOUR.angel
+    // Sending the nudge starts a fresh interval for the same thread.
+    const overMs = elapsed - (nudgeAt ?? HOUR.angel)
     if (!cur.slow?.judge && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
-      const why = replacedWhy("judge", cur.small ? 2 * HOUR.look : HOUR.angel)
+      const why = replacedWhy("judge", replaceAt)
       if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true, told: undefined }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
     return
@@ -219,6 +232,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   if (!applied.musts.length && !a.passed && !rawFindings.length) {
+    if (flash) return unusable(now, "judge", r, l, "The Angel rejected the change without identifying a material failure")
     // Some say why only in their notes: that is what has to be repaired.
     const why = clean(texts(a.notes, FINDINGS_MAX, FINDING_MAX).join("\n"), FINDING_MAX)
     rawFindings = [{ text: why || "The Angel did not say why.", weight: "must" }]

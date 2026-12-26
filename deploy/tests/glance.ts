@@ -206,7 +206,7 @@ const sampleServers: Server[] = [
   eq(gWork.state, "Being built", "working_tasks state")
   eq(gWork.now.length, 2, "working_tasks 2 running builders")
   need(!gWork.now[0]!.does.toLowerCase().startsWith("a builder"), `builder does must not double name: ${gWork.now[0]!.does}`)
-  need(gWork.left.some(l => l.text === "The Angel tries everything"), `left uses Angel: ${JSON.stringify(gWork.left)}`)
+  need(gWork.left.some(l => l.text === "The Angel verifies the change"), `left uses Angel: ${JSON.stringify(gWork.left)}`)
   // made-up project has push: "ask", so it says "You put it live"; push: "alone" says "Goes live".
   need(gWork.left.some(l => l.text === "You put it live"), `ask project says You put it live: ${JSON.stringify(gWork.left)}`)
   need(gWork.eta !== undefined && gWork.eta.mid !== undefined, "working_tasks has mid ETA")
@@ -226,7 +226,7 @@ const sampleServers: Server[] = [
 
   const gJudge = allFromGod.get(byKey.judging!.id)!
   need(gJudge.state.startsWith("Angel"), `judging state says Angel: ${gJudge.state}`)
-  need(gJudge.now.some(d => d.who === "Angel" && d.does.startsWith("The Angel tries everything")), `judging now says Angel: ${JSON.stringify(gJudge.now)}`)
+  need(gJudge.now.some(d => d.who === "Angel" && d.does.startsWith("The Angel verifies the change")), `judging now says Angel: ${JSON.stringify(gJudge.now)}`)
   need(gJudge.eta !== undefined && gJudge.eta.mid === undefined, "judging omits mid (at-most only)")
   need(gJudge.eta!.why?.toLowerCase().includes("at most"), `judging eta.why says at most: ${gJudge.eta!.why}`)
 

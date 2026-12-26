@@ -163,8 +163,8 @@ export function buildDoing(
           does: q.small
             ? "The Angel is looking at this small change"
             : q.round > 1
-              ? `The Angel tries everything, round ${q.round}`
-              : "The Angel tries everything",
+              ? `The Angel verifies the change, round ${q.round}`
+              : "The Angel verifies the change",
           since: q.judge.started,
           ...meta(q.judge),
         })
