@@ -419,6 +419,8 @@ export type Finding = {
   weight: "must" | "later"
   rounds: number[]
   open: boolean
+  /** It was made into this quest. */
+  quest?: number
   /** Wish numbers from `asked` that were missing with this finding. */
   wishes?: number[]
 }
