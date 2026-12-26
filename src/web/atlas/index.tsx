@@ -607,6 +607,7 @@ export default function Atlas({ project }: { project: Project }) {
     return {
       kind: "quest",
       quest,
+      tasks: tasks.filter(t => t.quest === questId),
       status: detail.status,
       glance: detail.glance,
       eta: detail.eta,

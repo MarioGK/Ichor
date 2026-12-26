@@ -82,8 +82,8 @@ await scenario("a stuck quest holds overlapping quests until Start anyway or Try
 
     const st = statusMod.say(waiting, c.tasks(q2.id), { title: n => c.store.all("quest").find(o => o.project === p.id && o.n === n)?.title })
     need(st.now === `Comes after quest ${q1.n}, which is stuck.`, `Unexpected stuck status now: ${st.now}`)
-    need(st.you.includes(`Help quest ${q1.n}`) && st.you.includes(`First stuck (${mode})`) && st.you.includes("Start anyway"), `Unexpected stuck status you: ${st.you}`)
-    need(st.act?.what === "anyway" && st.act.label === "Start anyway", `Expected Start anyway action, got ${JSON.stringify(st.act)}`)
+    need(st.you.includes(`Help quest ${q1.n}`) && st.you.includes(`First stuck (${mode})`) && st.you.endsWith(" on.") && !st.you.includes("Start anyway"), `Unexpected stuck status you: ${st.you}`)
+    need(st.act?.what === "first" && st.act.label === "This one first", `Expected This one first action, got ${JSON.stringify(st.act)}`)
 
     let extraSaves = 0
     const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === q2.id) extraSaves++ })

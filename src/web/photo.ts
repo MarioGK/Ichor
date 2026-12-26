@@ -853,6 +853,43 @@ type PixelStats = {
   sharp: number
   sharpRatioOfNonFlat: number
   runEq: number
+  tiles: number
+  textTiles: number
+}
+
+type TileMetrics = {
+  pairs: number
+  hPairs: number
+  vPairs: number
+  exactEq: number
+  nearEq6: number
+  midTex: number
+  sharp: number
+  vSharp: number
+  nearRun: number
+  textRows: number
+  height: number
+}
+
+/** Recognizes repeated sharp text strokes on a flat background inside one native 128x128 tile. */
+function isTextTile(t: TileMetrics): boolean {
+  if (t.pairs <= 0 || t.hPairs <= 0 || t.vPairs <= 0) return false
+  const exactEq = t.exactEq / t.pairs
+  const nearEq6 = t.nearEq6 / t.pairs
+  const sharp = t.sharp / t.pairs
+  const vSharp = t.vSharp / t.vPairs
+  const nearRun = t.nearRun / t.hPairs
+  const sharpRatio = t.sharp / Math.max(1, t.sharp + t.midTex)
+  const minTextRows = Math.min(8, Math.max(2, Math.floor(t.height / 4)))
+  return (
+    exactEq >= 0.10 &&
+    nearEq6 >= 0.65 &&
+    nearRun >= 0.30 &&
+    sharp >= 0.006 &&
+    vSharp >= 0.002 &&
+    sharpRatio >= 0.25 &&
+    t.textRows >= minTextRows
+  )
 }
 
 /** Measures native 1:1 tiles across an image to distinguish crisp screenshots from continuous-tone photos. */
@@ -867,7 +904,7 @@ function measurePixels(source: CanvasImageSource, width: number, height: number)
   c.width = tw
   c.height = th
   const ctx = c.getContext("2d", { willReadFrequently: true })
-  if (!ctx) return { colors24: 0, exactEq: 1, nearEq6: 1, midTex: 0, sharp: 0, sharpRatioOfNonFlat: 0, runEq: 1 }
+  if (!ctx) return { colors24: 0, exactEq: 1, nearEq6: 1, midTex: 0, sharp: 0, sharpRatioOfNonFlat: 0, runEq: 1, tiles: 0, textTiles: 0 }
 
   const colors = new Set<number>()
   let pairs = 0
@@ -877,8 +914,11 @@ function measurePixels(source: CanvasImageSource, width: number, height: number)
   let sharp = 0
   let runEq = 0
   let hPairs = 0
+  let tiles = 0
+  let textTiles = 0
 
   try {
+    const minRowFlat = Math.ceil((tw - 1) * 0.40)
     for (let ry = 0; ry < rows; ry++) {
       for (let rx = 0; rx < cols; rx++) {
         const ox = Math.floor(((rx + 0.5) / cols) * Math.max(0, width - tw))
@@ -886,34 +926,80 @@ function measurePixels(source: CanvasImageSource, width: number, height: number)
         ctx.clearRect(0, 0, tw, th)
         ctx.drawImage(source, ox, oy, tw, th, 0, 0, tw, th)
         const d = ctx.getImageData(0, 0, tw, th).data
+        let tPairs = 0
+        let tHPairs = 0
+        let tVPairs = 0
+        let tExactEq = 0
+        let tNearEq6 = 0
+        let tMidTex = 0
+        let tSharp = 0
+        let tVSharp = 0
+        let tNearRun = 0
+        let tTextRows = 0
         for (let y = 0; y < th; y++) {
           let run = 0
+          let nearRun = 0
+          let rowNearEq6 = 0
+          let rowSharpEdges = 0
+          let prevEdgeSign = 0
           for (let x = 0; x < tw; x++) {
             const i = (y * tw + x) * 4
             const r = d[i]!, g = d[i + 1]!, b = d[i + 2]!
             colors.add((r << 16) | (g << 8) | b)
             if (x + 1 < tw) {
               const j = i + 4
-              const diff = Math.abs(r - d[j]!) + Math.abs(g - d[j + 1]!) + Math.abs(b - d[j + 2]!)
+              const nr = d[j]!, ng = d[j + 1]!, nb = d[j + 2]!
+              const diff = Math.abs(r - nr) + Math.abs(g - ng) + Math.abs(b - nb)
               pairs++
               hPairs++
-              if (diff === 0) { exactEq++; run++ } else { run = 0 }
+              tPairs++
+              tHPairs++
+              if (diff === 0) { exactEq++; tExactEq++; run++ } else { run = 0 }
               if (run >= 8) runEq++
-              if (diff <= 6) nearEq6++
-              else if (diff < 40) midTex++
-              else sharp++
+              if (diff <= 6) {
+                nearEq6++; tNearEq6++; rowNearEq6++; nearRun++; prevEdgeSign = 0
+                if (nearRun >= 8) tNearRun++
+              } else {
+                nearRun = 0
+                if (diff < 40) {
+                  midTex++; tMidTex++; prevEdgeSign = 0
+                } else {
+                  sharp++; tSharp++
+                  const lumDelta = (nr + ng + nb) - (r + g + b)
+                  const sign = lumDelta > 0 ? 1 : lumDelta < 0 ? -1 : 2
+                  if (sign !== prevEdgeSign) rowSharpEdges++
+                  prevEdgeSign = sign
+                }
+              }
             }
             if (y + 1 < th) {
               const j = i + tw * 4
               const diff = Math.abs(r - d[j]!) + Math.abs(g - d[j + 1]!) + Math.abs(b - d[j + 2]!)
               pairs++
-              if (diff === 0) exactEq++
-              if (diff <= 6) nearEq6++
-              else if (diff < 40) midTex++
-              else sharp++
+              tPairs++
+              tVPairs++
+              if (diff === 0) { exactEq++; tExactEq++ }
+              if (diff <= 6) { nearEq6++; tNearEq6++ }
+              else if (diff < 40) { midTex++; tMidTex++ }
+              else { sharp++; tSharp++; tVSharp++ }
             }
           }
+          if (rowSharpEdges >= 4 && rowNearEq6 >= minRowFlat) tTextRows++
         }
+        tiles++
+        if (isTextTile({
+          pairs: tPairs,
+          hPairs: tHPairs,
+          vPairs: tVPairs,
+          exactEq: tExactEq,
+          nearEq6: tNearEq6,
+          midTex: tMidTex,
+          sharp: tSharp,
+          vSharp: tVSharp,
+          nearRun: tNearRun,
+          textRows: tTextRows,
+          height: th,
+        })) textTiles++
       }
     }
   } finally {
@@ -929,14 +1015,23 @@ function measurePixels(source: CanvasImageSource, width: number, height: number)
     sharp: sharp / denom,
     sharpRatioOfNonFlat: sharp / Math.max(1, sharp + midTex),
     runEq: runEq / Math.max(1, hPairs),
+    tiles,
+    textTiles,
   }
 }
 
+function hasLocalTextEvidence(s: PixelStats): boolean {
+  const needed = Math.min(2, s.tiles)
+  return needed > 0 && s.textTiles >= needed
+}
+
 function isClearlyPhotoPng(s: PixelStats): boolean {
+  if (hasLocalTextEvidence(s)) return false
   return s.colors24 >= 4000 && s.exactEq < 0.75 && s.runEq < 0.35 && s.sharp < 0.03
 }
 
 function isLikelyScreenshot(s: PixelStats): boolean {
+  if (hasLocalTextEvidence(s)) return true
   return s.runEq >= 0.35 && s.nearEq6 >= 0.70 && s.sharp >= 0.01 && s.sharpRatioOfNonFlat >= 0.30
 }
 
