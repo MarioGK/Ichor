@@ -1,9 +1,14 @@
 /**
- * Live headless Chromium verification for the Blood Atlas:
- * - 60 quests at 4x CPU throttle runs at >= 55 fps (avg frame <= 18.2ms)
- * - prefers-reduced-motion disables animations and hides vein sparks
- * - 360 / 390 / 1440 dark & light: zero horizontal overflow, 44x44 touch targets, ~40px quest sigils
- * - distinct geometric frames/badges for Angel, Stuck, Needs owner, Waiting, Building, Planned, Live (B&W readable)
+ * Live headless Chromium verification for the Blood Atlas world map:
+ * 1. 0, 1, 8 and 20 cities x 3 and 150 quests at 360x414, 390x440 and 788x720:
+ *    every city in sight, zero card overlaps, none under controls, no cut names, full name present,
+ *    rendered text >= 12px on screen, every button >= 44x44, zero horizontal scroll.
+ * 2. Touch (1-finger pan without opening, tap opens exact city, 2-finger pinch zoom, Whole world),
+ *    mouse drag & click, wheel zoom, control buttons, and keyboard (arrows, +/-, 0, Home).
+ * 3. 20 cities and 150 quests at 390x640 and 4x CPU throttle measured WHILE panning and zooming:
+ *    >= 55 fps with ICHOR_PERF, >= 30 fps without.
+ * 4. prefers-reduced-motion: city glow stands still and Whole world arrives by the very next frame.
+ * 5. City buttons keep their world coordinates when quests are added.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -28,58 +33,129 @@ const harnessEntry = join(tmpDir, "harness.tsx")
 
 const harnessSrc = `
 import { createRoot } from "react-dom/client"
-import { useState } from "react"
-import { AtlasMapView } from ${JSON.stringify(join(repo, "src/web/atlas/map.tsx"))}
-import { AtlasSheetView } from ${JSON.stringify(join(repo, "src/web/atlas/sheet.tsx"))}
+import { useEffect, useMemo, useState } from "react"
+import { WorldMap } from ${JSON.stringify(join(repo, "src/web/atlas/world-map.tsx"))}
+import { worldModel } from ${JSON.stringify(join(repo, "src/web/atlas/cities.ts"))}
+import { counts } from ${JSON.stringify(join(repo, "src/web/counts.ts"))}
 import { atlasModel } from ${JSON.stringify(join(repo, "src/web/atlas/model.ts"))}
-import { layoutAtlas } from ${JSON.stringify(join(repo, "src/web/atlas/layout.ts"))}
-import { leaders, NOW, project, quests, tasks } from ${JSON.stringify(join(repo, "deploy/made-up.ts"))}
-import atlasCss from ${JSON.stringify(join(repo, "src/web/atlas/atlas.css"))} with { type: "text" }
+import { madeUpWorld } from ${JSON.stringify(join(repo, "deploy/made-up-worlds.ts"))}
+import { NOW } from ${JSON.stringify(join(repo, "deploy/made-up.ts"))}
 
-const bigQuests = Array.from({ length: 60 }, (_, i) => {
-  const base = quests[i % quests.length]!
-  return {
-    ...base,
-    id: "q60-" + i,
-    n: i + 1,
-    title: base.title + " #" + (i + 1),
-    state: base.state === "stopped" ? "working" : base.state,
+declare global {
+  interface Window {
+    __selectLog: Array<{ kind: "city" | "citadel" | "clear"; id: string | null }>
+    __clearLog: () => void
+    __addQuests: (count: number) => void
+    __worldMeta: {
+      cities: Array<{ id: string; name: string }>
+      leaderFields: string[]
+    }
   }
-})
-const leaderAvatars = Object.fromEntries(leaders.map(l => [l.id, l.avatar]))
-const leaderNames = Object.fromEntries(leaders.map(l => [l.id, l.name]))
+}
+
+window.__selectLog = []
 
 function App() {
   const params = new URLSearchParams(location.search)
-  const w = Number(params.get("w") || 390)
-  const h = Number(params.get("h") || 620)
-  const mode = params.get("mode") || "60"
-  const [selected, setSelected] = useState<string | null>(null)
-  const qs = mode === "states"
-    ? quests.filter(q => ["q-asking", "q-working", "q-judging", "q-stuck-rounds", "q-push-ask", "q-deliv-1", "q-working-behind", "q-posted"].includes(q.id))
-    : bigQuests
-  const model = atlasModel({ project, quests: qs, tasks, messages: [], sending: [], leaders, now: NOW })
-  const layout = layoutAtlas({ width: w, height: h, campaigns: model.campaigns, places: model.places, links: model.links })
+  const cityCount = Number(params.get("cities") ?? 8)
+  const questCount = Number(params.get("quests") ?? 3)
+  const w = Number(params.get("w") ?? 390)
+  const h = Number(params.get("h") ?? 440)
+
+  const base = useMemo(() => madeUpWorld({ cities: cityCount, quests: questCount }), [cityCount, questCount])
+  const [extraQuests, setExtraQuests] = useState<typeof base.quests>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const quests = useMemo(() => (extraQuests.length ? [...base.quests, ...extraQuests] : base.quests), [base.quests, extraQuests])
+
+  const scope = useMemo(
+    () => counts({ projects: [base.project], quests, tasks: base.tasks, leaders: base.leaders, now: NOW }).forProject(base.project.id),
+    [base.project, base.tasks, base.leaders, quests],
+  )
+
+  const model = useMemo(
+    () => atlasModel({ project: base.project, quests, tasks: base.tasks, messages: [], sending: [], leaders: base.leaders, now: NOW }),
+    [base.project, base.tasks, base.leaders, quests],
+  )
+
+  const world = useMemo(
+    () => worldModel({ project: base.project, quests, leaders: base.leaders, scope, model, now: NOW }),
+    [base.project, quests, base.leaders, scope, model],
+  )
+
+  useEffect(() => {
+    const rawCities = Array.isArray((world as { cities?: unknown }).cities)
+      ? ((world as { cities: Array<{ id?: string; name?: string }> }).cities)
+      : []
+    window.__worldMeta = {
+      cities: rawCities
+        .filter(c => typeof c.id === "string" && typeof c.name === "string")
+        .map(c => ({ id: c.id!, name: c.name! })),
+      leaderFields: [...new Set(base.leaders.map(l => l.field).filter(Boolean))],
+    }
+    window.__clearLog = () => {
+      window.__selectLog = []
+      setSelectedId(null)
+    }
+    window.__addQuests = (count: number) => {
+      const states = ["working", "asking", "posted", "delivered"] as const
+      setExtraQuests(prev => {
+        const startN = base.quests.length + prev.length + 100
+        const added = Array.from({ length: count }, (_, i) => {
+          const leader = base.leaders.length ? base.leaders[i % base.leaders.length] : undefined
+          const st = states[i % states.length]!
+          const n = startN + i
+          return {
+            id: "q-added-" + n,
+            n,
+            project: base.project.id,
+            title: "Added quest #" + n,
+            goal: "Verify city stays at the same world position.",
+            state: st,
+            round: 1,
+            at: NOW - (i + 1) * 60_000,
+            ...(leader ? { hero: leader.id } : {}),
+            ...(st === "delivered" ? { ended: NOW - i * 30_000 } : {}),
+            events: [{ at: NOW - (i + 1) * 60_000, what: "posted" as const }],
+          }
+        })
+        return [...prev, ...added]
+      })
+    }
+  }, [base.leaders, base.project.id, base.quests.length, world])
+
   return (
-    <main className="atlas" style={{ width: w + "px", height: h + "px" }}>
-      <style>{atlasCss}</style>
-      <div className="atlas-stage-col" style={{ width: "100%", height: "100%" }}>
-        <AtlasMapView
-          project={project}
-          model={model}
-          layout={layout}
-          leaderAvatars={leaderAvatars}
-          leaderNames={leaderNames}
-          selectedId={selected}
-          focusedId={null}
-          liveWave={1}
-          onSelectPlace={p => setSelected(p.id)}
-          onSelectEntry={id => setSelected(id)}
-          onSelectCitadel={() => setSelected("citadel")}
-          onClearSelection={() => setSelected(null)}
-          onFocusPlace={() => {}}
-        />
-      </div>
+    <main
+      className="atlas"
+      style={{
+        width: w + "px",
+        height: h + "px",
+        position: "relative",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        background: "var(--ground)",
+      }}
+    >
+      <WorldMap
+        project={base.project}
+        world={world}
+        selectedId={selectedId}
+        announcement=""
+        onSelectCity={(c: string | { id: string }) => {
+          const id = typeof c === "string" ? c : c.id
+          window.__selectLog.push({ kind: "city", id })
+          setSelectedId(id)
+        }}
+        onSelectCitadel={() => {
+          window.__selectLog.push({ kind: "citadel", id: "citadel" })
+          setSelectedId("citadel")
+        }}
+        onClearSelection={() => {
+          window.__selectLog.push({ kind: "clear", id: null })
+          setSelectedId(null)
+        }}
+      />
     </main>
   )
 }
@@ -99,7 +175,8 @@ need(built.success, `atlas-perf build failed: ${built.logs.map(l => l.message).j
 
 const styleCss = readFileSync(join(repo, "src/web/style.css"), "utf8")
 const kitCss = readFileSync(join(repo, "src/web/game/kit.css"), "utf8")
-const mainJs = built.outputs.find(o => o.path.endsWith("harness.js"))!
+const mainJs = built.outputs.find(o => o.path.endsWith("harness.js"))
+need(mainJs, "atlas-perf build did not emit harness.js")
 const assetMap = new Map<string, Blob>()
 for (const o of built.outputs) {
   assetMap.set("/" + o.path.slice(tmpDir.length + 1), o)
@@ -133,13 +210,18 @@ let wsUrl = ""
   for await (const chunk of proc.stderr as unknown as AsyncIterable<Uint8Array>) {
     buf += dec.decode(chunk)
     const m = buf.match(/ws:\/\/\S+/)
-    if (m) { wsUrl = m[0]; break }
+    if (m) {
+      wsUrl = m[0]
+      break
+    }
   }
 }
 need(wsUrl, "Chromium did not expose CDP websocket")
 
 const ws = new WebSocket(wsUrl)
-await new Promise<void>(r => { ws.onopen = () => r() })
+await new Promise<void>(r => {
+  ws.onopen = () => r()
+})
 let seq = 0
 const pending = new Map<number, (v: any) => void>()
 ws.onmessage = e => {
@@ -157,90 +239,704 @@ const send = (method: string, params: object = {}, sessionId?: string) =>
     ws.send(JSON.stringify({ id, method, params, sessionId }))
   })
 
+type CamSnapshot = { x: number; y: number; z: number }
+type SelectEntry = { kind: "city" | "citadel" | "clear"; id: string | null }
+
 try {
   const { targetId } = await send("Target.createTarget", { url: "about:blank" })
   const { sessionId: sid } = await send("Target.attachToTarget", { targetId, flatten: true })
   await send("Page.enable", {}, sid)
   await send("Runtime.enable", {}, sid)
-  const evalJs = async (expr: string) =>
-    (await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sid)).result?.value
 
-  // 1. State distinctness & 40px quest sigil check at 960x680
-  await send("Emulation.setDeviceMetricsOverride", { width: 960, height: 680, deviceScaleFactor: 1, mobile: false }, sid)
-  await send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?mode=states&w=960&h=680` }, sid)
-  for (let i = 0; i < 40 && !(await evalJs(`document.querySelectorAll(".atlas-place-node").length >= 6`)); i++) await Bun.sleep(100)
-  await Bun.sleep(500)
-  const stateCheck = await evalJs(`(() => {
-    const frames = new Set([...document.querySelectorAll(".atlas-state-frame")].map(e => e.getAttribute("data-frame") + ":" + e.tagName))
-    const badges = new Set([...document.querySelectorAll(".atlas-state-badge")].map(e => e.getAttribute("data-badge")))
-    const sigils = [...document.querySelectorAll(".atlas-quest-sigil")]
-    const sigilW = sigils.map(e => e.getBoundingClientRect().width)
-    const minSigil = Math.min(...sigilW)
-    const taps = [...document.querySelectorAll(".atlas-place-node .atlas-tap")].map(e => {
-      const r = e.getBoundingClientRect()
-      return Math.min(r.width, r.height)
-    })
-    return {
-      frames: [...frames],
-      badges: [...badges],
-      sigilCount: sigils.length,
-      minSigil: Math.round(minSigil),
-      minTap: Math.round(Math.min(...taps)),
-      citadelArt: !!document.querySelector(".atlas-citadel-art"),
-      overflow: document.documentElement.scrollWidth - innerWidth,
+  const evalJs = async <T = any>(expr: string): Promise<T> => {
+    const res = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sid)
+    if (res?.exceptionDetails) {
+      throw new Error(`Page error: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "unknown"}`)
     }
-  })()`)
-  need(stateCheck.citadelArt, "Missing forged Citadel artwork")
-  need(stateCheck.minTap >= 44, `Touch tap target < 44px: ${stateCheck.minTap}`)
-  need(stateCheck.minSigil >= 34, `Quest sigil too small on screen: ${stateCheck.minSigil}px`)
-  need(stateCheck.badges.includes("angel") && stateCheck.badges.includes("you") && stateCheck.badges.includes("stuck") && stateCheck.badges.includes("waiting"),
-    `Missing distinct B&W state badges: ${JSON.stringify(stateCheck.badges)}`)
-  need(stateCheck.frames.length >= 4, `Expected >= 4 distinct frame geometries, got ${JSON.stringify(stateCheck.frames)}`)
-  need(stateCheck.overflow <= 0, `Horizontal overflow: ${stateCheck.overflow}`)
+    return res?.result?.value as T
+  }
 
-  // 2. Reduced motion disables animations & hides vein spark
-  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] }, sid)
-  await Bun.sleep(150)
-  const reduced = await evalJs(`(() => {
-    const spark = document.querySelector(".atlas-vein-spark")
-    const pulse = document.querySelector(".atlas-vein-pulse")
-    const wave = document.querySelector(".atlas-live-wave")
-    return {
-      sparkDisplay: spark ? getComputedStyle(spark).display : "none",
-      pulseAnim: pulse ? getComputedStyle(pulse).animationName : "none",
-      waveAnim: wave ? getComputedStyle(wave).animationName : "none",
+  const waitFrames = () => evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
+
+  const openWorld = async (opts: { cities: number; quests: number; w: number; h: number; mobile: boolean; dpr: number }) => {
+    await send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: opts.w, height: opts.h, deviceScaleFactor: opts.dpr, mobile: opts.mobile },
+      sid,
+    )
+    await send("Emulation.setTouchEmulationEnabled", { enabled: opts.mobile, maxTouchPoints: opts.mobile ? 5 : 1 }, sid)
+    await send(
+      "Page.navigate",
+      { url: `http://127.0.0.1:${server.port}/?cities=${opts.cities}&quests=${opts.quests}&w=${opts.w}&h=${opts.h}` },
+      sid,
+    )
+    const readyExpr = `Boolean(
+      document.querySelector(".atlas-stage") &&
+      document.querySelector(".atlas-world") &&
+      document.querySelector("button.atlas-citadel") &&
+      document.querySelector(".atlas-controls") &&
+      document.querySelectorAll("button.atlas-city[data-place]").length === ${opts.cities}
+    )`
+    let ready = false
+    for (let i = 0; i < 80; i++) {
+      if (await evalJs<boolean>(readyExpr)) {
+        ready = true
+        break
+      }
+      await Bun.sleep(50)
     }
-  })()`)
-  need(reduced.sparkDisplay === "none", `Reduced motion must hide vein sparks, got ${reduced.sparkDisplay}`)
-  need(reduced.pulseAnim === "none" && reduced.waveAnim === "none", `Reduced motion must disable animations: ${JSON.stringify(reduced)}`)
+    need(ready, `WorldMap did not render cleanly for cities=${opts.cities}, quests=${opts.quests} at ${opts.w}x${opts.h}`)
+    await waitFrames()
+    await Bun.sleep(60)
+  }
 
-  // 3. 60 quests at 4x CPU throttle -> >= 55 fps!
-  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] }, sid)
-  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 640, deviceScaleFactor: 2, mobile: true }, sid)
+  const readCam = () =>
+    evalJs<CamSnapshot>(`(() => {
+      const el = document.querySelector(".atlas-world")
+      const m = new DOMMatrix(getComputedStyle(el).transform)
+      return { x: m.e, y: m.f, z: Math.hypot(m.a, m.b) }
+    })()`)
+
+  const readLog = () => evalJs<SelectEntry[]>(`window.__selectLog`)
+  const clearLog = () => evalJs(`window.__clearLog()`)
+
+  const findControlCenter = (name: string) =>
+    evalJs<{ x: number; y: number } | null>(`(() => {
+      const want = ${JSON.stringify(name.toLowerCase())}
+      const btns = [...document.querySelectorAll(".atlas-controls button")]
+      const match = btns.find(b => {
+        const label = (b.getAttribute("aria-label") || b.textContent || "").trim().toLowerCase()
+        return label === want || label.includes(want)
+      })
+      if (!match) return null
+      const r = match.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+
+  const findVisibleCity = () =>
+    evalJs<{ id: string; x: number; y: number } | null>(`(() => {
+      const st = document.querySelector(".atlas-stage").getBoundingClientRect()
+      const ctrlBtns = [...document.querySelectorAll(".atlas-controls button")].map(b => b.getBoundingClientRect())
+      const cities = [...document.querySelectorAll("button.atlas-city[data-place]")]
+      for (const c of cities) {
+        const r = c.getBoundingClientRect()
+        const cx = r.left + r.width / 2
+        const cy = r.top + r.height / 2
+        if (cx < st.left + 8 || cx > st.right - 8 || cy < st.top + 8 || cy > st.bottom - 8) continue
+        const hitCtrl = ctrlBtns.some(cr => cx >= cr.left && cx <= cr.right && cy >= cr.top && cy <= cr.bottom)
+        if (hitCtrl) continue
+        return { id: c.getAttribute("data-place"), x: cx, y: cy }
+      }
+      return null
+    })()`)
+
+  const camClose = (a: CamSnapshot, b: CamSnapshot) =>
+    Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.z - b.z) < 0.02
+
+  // -------------------------------------------------------------------------
+  // 1. Layout & visibility checks across 0, 1, 8, 20 cities x 3, 150 quests x 3 viewports
+  // -------------------------------------------------------------------------
+  const cityCounts = [0, 1, 8, 20]
+  const questCounts = [3, 150]
+  const viewports = [
+    { w: 360, h: 414, mobile: true, dpr: 2 },
+    { w: 390, h: 440, mobile: true, dpr: 2 },
+    { w: 788, h: 720, mobile: false, dpr: 1 },
+  ]
+
+  let layoutChecks = 0
+  let minTextPx = Infinity
+  let minBtnPx = Infinity
+
+  for (const vp of viewports) {
+    for (const cCount of cityCounts) {
+      for (const qCount of questCounts) {
+        await openWorld({ cities: cCount, quests: qCount, ...vp })
+        const label = `${cCount}c/${qCount}q @ ${vp.w}x${vp.h}`
+
+        const audit = await evalJs<{
+          overflow: number
+          cityCount: number
+          outOfSight: string[]
+          overlaps: string[]
+          underControls: string[]
+          cutNames: string[]
+          missingNames: string[]
+          smallText: string[]
+          minText: number
+          smallButtons: string[]
+          minBtn: number
+          missingControls: string[]
+        }>(`(() => {
+          const st = document.querySelector(".atlas-stage").getBoundingClientRect()
+          const cities = [...document.querySelectorAll("button.atlas-city[data-place]")]
+          const citadel = document.querySelector("button.atlas-citadel")
+          const controls = document.querySelector(".atlas-controls")
+          const ctrlButtons = [...document.querySelectorAll(".atlas-controls button")]
+          const ctrlLabels = ctrlButtons.map(b => (b.getAttribute("aria-label") || b.textContent || "").trim().toLowerCase())
+          const missingControls = ["zoom out", "whole world", "zoom in"].filter(
+            want => !ctrlLabels.some(l => l === want || l.includes(want))
+          )
+
+          const ctrlBoxes = []
+          if (controls) {
+            const pe = getComputedStyle(controls).pointerEvents
+            if (pe !== "none") {
+              const cr = controls.getBoundingClientRect()
+              if (cr.width > 0 && cr.height > 0) ctrlBoxes.push(cr)
+            }
+          }
+          for (const b of ctrlButtons) {
+            const br = b.getBoundingClientRect()
+            if (br.width > 0 && br.height > 0) ctrlBoxes.push(br)
+          }
+
+          const rectsOverlap = (a, b, tol = 0.5) =>
+            a.left < b.right - tol && b.left < a.right - tol && a.top < b.bottom - tol && b.top < a.bottom - tol
+
+          const cards = [
+            ...cities.map(el => ({ id: el.getAttribute("data-place") || "city", el, r: el.getBoundingClientRect() })),
+            ...(citadel ? [{ id: "citadel", el: citadel, r: citadel.getBoundingClientRect() }] : []),
+          ]
+
+          const outOfSight = []
+          const underControls = []
+          for (const card of cards) {
+            const r = card.r
+            if (r.left < st.left - 1.5 || r.top < st.top - 1.5 || r.right > st.right + 1.5 || r.bottom > st.bottom + 1.5) {
+              outOfSight.push(card.id + "(" + Math.round(r.left) + "," + Math.round(r.top) + "," + Math.round(r.right) + "," + Math.round(r.bottom) + " vs " + Math.round(st.width) + "x" + Math.round(st.height) + ")")
+            }
+            for (const cr of ctrlBoxes) {
+              if (rectsOverlap(r, cr, 0.5)) {
+                underControls.push(card.id)
+                break
+              }
+            }
+          }
+
+          const overlaps = []
+          for (let i = 0; i < cards.length; i++) {
+            for (let j = i + 1; j < cards.length; j++) {
+              if (rectsOverlap(cards[i].r, cards[j].r, 0.5)) {
+                overlaps.push(cards[i].id + "<->" + cards[j].id)
+              }
+            }
+          }
+
+          const metaNameById = new Map((window.__worldMeta?.cities || []).map(c => [c.id, c.name]))
+          const cutNames = []
+          const missingNames = []
+          const allCityText = cities.map(b => (b.textContent || "").replace(/\\s+/g, " ").trim())
+
+          for (const btn of cities) {
+            const pid = btn.getAttribute("data-place") || ""
+            const fullText = (btn.textContent || "").replace(/\\s+/g, " ").trim()
+            const expectedName = metaNameById.get(pid)
+            if (expectedName && !fullText.includes(expectedName)) {
+              missingNames.push(pid + ": expected '" + expectedName + "' in '" + fullText + "'")
+            }
+            const els = [btn, ...btn.querySelectorAll("*")]
+            for (const el of els) {
+              if (el.closest(".atlas-sr-only") || el.closest("[aria-hidden='true']") || el.classList.contains("atlas-city-glow")) continue
+              const cs = getComputedStyle(el)
+              const clipsX = cs.overflowX !== "visible"
+              const clipsY = cs.overflowY !== "visible"
+              const hasText = [...el.childNodes].some(n => n.nodeType === 3 && (n.textContent || "").trim().length > 0)
+              if (!hasText && !clipsX && !clipsY) continue
+              if ((hasText || clipsX) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
+                cutNames.push(pid + ": scrollWidth " + el.scrollWidth + " > clientWidth " + el.clientWidth)
+              }
+              if ((hasText || clipsY) && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1) {
+                cutNames.push(pid + ": scrollHeight " + el.scrollHeight + " > clientHeight " + el.clientHeight)
+              }
+            }
+          }
+          for (const field of window.__worldMeta?.leaderFields || []) {
+            if (!allCityText.some(t => t.includes(field))) {
+              missingNames.push("field '" + field + "' missing from city cards")
+            }
+          }
+
+          const effectiveScale = (el) => {
+            let s = 1
+            for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
+              const tr = getComputedStyle(cur).transform
+              if (tr && tr !== "none") {
+                const m = new DOMMatrix(tr)
+                const sc = Math.hypot(m.a, m.b)
+                if (sc > 0) s *= sc
+              }
+            }
+            return s
+          }
+
+          let minText = Infinity
+          const smallText = []
+          const walker = document.createTreeWalker(document.querySelector("main.atlas"), NodeFilter.SHOW_TEXT)
+          let node
+          while ((node = walker.nextNode())) {
+            if (!(node.textContent || "").trim()) continue
+            const el = node.parentElement
+            if (!el || el.tagName === "STYLE" || el.tagName === "SCRIPT") continue
+            if (el.closest(".atlas-sr-only") || el.closest("[aria-hidden='true']")) continue
+            const cs = getComputedStyle(el)
+            if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) continue
+            const r = el.getBoundingClientRect()
+            if (r.width === 0 || r.height === 0) continue
+            const px = parseFloat(cs.fontSize) * effectiveScale(el)
+            if (px < minText) minText = px
+            if (px < 11.9) {
+              smallText.push((el.textContent || "").trim().slice(0, 24) + "=" + px.toFixed(1) + "px")
+            }
+          }
+
+          let minBtn = Infinity
+          const smallButtons = []
+          for (const btn of document.querySelectorAll("main.atlas button")) {
+            if (btn.closest(".atlas-sr-only")) continue
+            const cs = getComputedStyle(btn)
+            if (cs.display === "none" || cs.visibility === "hidden") continue
+            const r = btn.getBoundingClientRect()
+            const dim = Math.min(r.width, r.height)
+            if (dim < minBtn) minBtn = dim
+            if (r.width < 43.5 || r.height < 43.5) {
+              smallButtons.push((btn.getAttribute("aria-label") || btn.getAttribute("data-place") || btn.textContent || "btn").trim().slice(0, 24) + "=" + Math.round(r.width) + "x" + Math.round(r.height))
+            }
+          }
+
+          return {
+            overflow: document.documentElement.scrollWidth - innerWidth,
+            cityCount: cities.length,
+            outOfSight,
+            overlaps,
+            underControls,
+            cutNames,
+            missingNames,
+            smallText,
+            minText: Number.isFinite(minText) ? minText : 12,
+            smallButtons,
+            minBtn: Number.isFinite(minBtn) ? minBtn : 44,
+            missingControls,
+          }
+        })()`)
+
+        need(audit.missingControls.length === 0, `${label}: missing controls ${audit.missingControls.join(", ")}`)
+        need(audit.overflow <= 0, `${label}: horizontal overflow ${audit.overflow}px`)
+        need(audit.outOfSight.length === 0, `${label}: cards out of sight: ${audit.outOfSight.join(", ")}`)
+        need(audit.overlaps.length === 0, `${label}: overlapping cards: ${audit.overlaps.join(", ")}`)
+        need(audit.underControls.length === 0, `${label}: cards under controls: ${audit.underControls.join(", ")}`)
+        need(audit.cutNames.length === 0, `${label}: cut names: ${audit.cutNames.slice(0, 5).join("; ")}`)
+        need(audit.missingNames.length === 0, `${label}: missing full names: ${audit.missingNames.slice(0, 5).join("; ")}`)
+        need(audit.smallText.length === 0, `${label}: text < 12px on screen: ${audit.smallText.slice(0, 5).join(", ")}`)
+        need(audit.smallButtons.length === 0, `${label}: buttons < 44x44: ${audit.smallButtons.slice(0, 5).join(", ")}`)
+
+        if (audit.minText < minTextPx) minTextPx = audit.minText
+        if (audit.minBtn < minBtnPx) minBtnPx = audit.minBtn
+        layoutChecks++
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 2A. Touch interactions (1-finger pan, tap opens city, 2-finger pinch zoom, Whole world)
+  // -------------------------------------------------------------------------
+  await openWorld({ cities: 8, quests: 150, w: 390, h: 440, mobile: true, dpr: 2 })
+  {
+    const initial = await readCam()
+    const dragCity = await findVisibleCity()
+    need(dragCity, "No visible city found for touch drag test")
+    await clearLog()
+
+    // One-finger drag starting right on a city moves the world and opens nothing
+    const stepX = dragCity.x > 195 ? -10 : 10
+    const stepY = dragCity.y > 220 ? -6 : 6
+    await send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: Math.round(dragCity.x), y: Math.round(dragCity.y), id: 1 }],
+    }, sid)
+    for (let step = 1; step <= 6; step++) {
+      await send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: Math.round(dragCity.x + step * stepX), y: Math.round(dragCity.y + step * stepY), id: 1 }],
+      }, sid)
+      await Bun.sleep(16)
+    }
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+    await Bun.sleep(100)
+
+    const afterDrag = await readCam()
+    const dragLog = await readLog()
+    need(Math.hypot(afterDrag.x - initial.x, afterDrag.y - initial.y) > 20,
+      `Touch 1-finger drag did not move world: ${JSON.stringify(initial)} -> ${JSON.stringify(afterDrag)}`)
+    need(dragLog.filter(e => e.kind === "city" || e.kind === "citadel").length === 0,
+      `Touch drag should open nothing, got ${JSON.stringify(dragLog)}`)
+
+    // Tap opens exactly the tapped city
+    const tapCity = await findVisibleCity()
+    need(tapCity, "No visible city found for touch tap test")
+    await clearLog()
+    await send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: Math.round(tapCity.x), y: Math.round(tapCity.y), id: 2 }],
+    }, sid)
+    await Bun.sleep(20)
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+    await Bun.sleep(120)
+
+    const tapLog = (await readLog()).filter(e => e.kind === "city")
+    need(tapLog.length === 1 && tapLog[0]?.id === tapCity.id,
+      `Touch tap expected city '${tapCity.id}', got ${JSON.stringify(tapLog)}`)
+
+    // Two-finger pinch zooms
+    const beforePinch = await readCam()
+    const midX = 195
+    const midY = 200
+    await send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: midX - 35, y: midY, id: 10 },
+        { x: midX + 35, y: midY, id: 11 },
+      ],
+    }, sid)
+    for (let step = 1; step <= 6; step++) {
+      const spread = 35 + step * 14
+      await send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [
+          { x: midX - spread, y: midY, id: 10 },
+          { x: midX + spread, y: midY, id: 11 },
+        ],
+      }, sid)
+      await Bun.sleep(16)
+    }
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+    await Bun.sleep(100)
+
+    const afterPinch = await readCam()
+    need(afterPinch.z > beforePinch.z * 1.15,
+      `Two-finger pinch did not zoom in: ${beforePinch.z.toFixed(3)} -> ${afterPinch.z.toFixed(3)}`)
+
+    // Tap 'Whole world' button brings it back to where it opened
+    const wholeBtn = await findControlCenter("Whole world")
+    need(wholeBtn, "Whole world button not found")
+    await send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: Math.round(wholeBtn.x), y: Math.round(wholeBtn.y), id: 20 }],
+    }, sid)
+    await Bun.sleep(20)
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+    await Bun.sleep(360)
+
+    const afterWhole = await readCam()
+    need(camClose(afterWhole, initial),
+      `Touch 'Whole world' did not return to initial fit: ${JSON.stringify(initial)} vs ${JSON.stringify(afterWhole)}`)
+  }
+
+  // -------------------------------------------------------------------------
+  // 2B. Mouse, wheel, control buttons, and keyboard at 788x720
+  // -------------------------------------------------------------------------
+  await openWorld({ cities: 8, quests: 150, w: 788, h: 720, mobile: false, dpr: 1 })
+  {
+    const initial = await readCam()
+
+    // Mouse drag starting on a city moves the world and opens nothing
+    const dragCity = await findVisibleCity()
+    need(dragCity, "No visible city for mouse drag test")
+    await clearLog()
+    const mStepX = dragCity.x > 394 ? -12 : 12
+    const mStepY = dragCity.y > 360 ? -8 : 8
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: dragCity.x, y: dragCity.y, button: "left", buttons: 1, clickCount: 1 }, sid)
+    for (let step = 1; step <= 6; step++) {
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: dragCity.x + step * mStepX,
+        y: dragCity.y + step * mStepY,
+        button: "left",
+        buttons: 1,
+      }, sid)
+      await Bun.sleep(16)
+    }
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: dragCity.x + 6 * mStepX,
+      y: dragCity.y + 6 * mStepY,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    }, sid)
+    await Bun.sleep(100)
+
+    const afterMouseDrag = await readCam()
+    const mouseDragLog = await readLog()
+    need(Math.hypot(afterMouseDrag.x - initial.x, afterMouseDrag.y - initial.y) > 20,
+      `Mouse drag did not move world: ${JSON.stringify(initial)} -> ${JSON.stringify(afterMouseDrag)}`)
+    need(mouseDragLog.filter(e => e.kind === "city" || e.kind === "citadel").length === 0,
+      `Mouse drag should open nothing, got ${JSON.stringify(mouseDragLog)}`)
+
+    // Mouse click opens exact city
+    const clickCity = await findVisibleCity()
+    need(clickCity, "No visible city for mouse click test")
+    await clearLog()
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: clickCity.x, y: clickCity.y, button: "left", buttons: 1, clickCount: 1 }, sid)
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: clickCity.x, y: clickCity.y, button: "left", buttons: 0, clickCount: 1 }, sid)
+    await Bun.sleep(100)
+    const clickLog = (await readLog()).filter(e => e.kind === "city")
+    need(clickLog.length === 1 && clickLog[0]?.id === clickCity.id,
+      `Mouse click expected city '${clickCity.id}', got ${JSON.stringify(clickLog)}`)
+
+    // Wheel zooms at pointer
+    const beforeWheel = await readCam()
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 394, y: 360, deltaX: 0, deltaY: -240 }, sid)
+    await Bun.sleep(100)
+    const afterWheel = await readCam()
+    need(afterWheel.z > beforeWheel.z * 1.1,
+      `Mouse wheel did not zoom in: ${beforeWheel.z.toFixed(3)} -> ${afterWheel.z.toFixed(3)}`)
+
+    // Control buttons: Whole world, Zoom in, Zoom out, Whole world
+    const clickCtrl = async (name: string) => {
+      const pt = await findControlCenter(name)
+      need(pt, `Control button '${name}' not found`)
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", buttons: 1, clickCount: 1 }, sid)
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", buttons: 0, clickCount: 1 }, sid)
+      await Bun.sleep(360)
+    }
+
+    await clickCtrl("Whole world")
+    need(camClose(await readCam(), initial), "Button 'Whole world' did not return to initial fit")
+
+    await clickCtrl("Zoom in")
+    const afterBtnIn = await readCam()
+    need(afterBtnIn.z > initial.z * 1.2, `Button 'Zoom in' failed: ${initial.z} -> ${afterBtnIn.z}`)
+
+    await clickCtrl("Zoom out")
+    const afterBtnOut = await readCam()
+    need(afterBtnOut.z < afterBtnIn.z * 0.9, `Button 'Zoom out' failed: ${afterBtnIn.z} -> ${afterBtnOut.z}`)
+
+    await clickCtrl("Whole world")
+    need(camClose(await readCam(), initial), "Button 'Whole world' after zoom did not return to fit")
+
+    // Keyboard: focus inside stage (city button), ArrowRight, +, -, 0, ArrowLeft, Home
+    await evalJs(`(() => {
+      const target = document.querySelector("button.atlas-city[data-place]") || document.querySelector(".atlas-stage")
+      if (target instanceof HTMLElement) target.focus()
+    })()`)
+
+    const pressKey = async (key: string, code: string, vk: number, text?: string) => {
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) }, sid)
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk }, sid)
+      await Bun.sleep(360)
+    }
+
+    await pressKey("ArrowRight", "ArrowRight", 39)
+    const afterArrow = await readCam()
+    need(Math.abs(afterArrow.x - initial.x) > 40,
+      `Keyboard ArrowRight did not pan: ${initial.x.toFixed(1)} -> ${afterArrow.x.toFixed(1)}`)
+
+    await pressKey("+", "Equal", 187, "+")
+    const afterPlus = await readCam()
+    need(afterPlus.z > afterArrow.z * 1.2,
+      `Keyboard '+' did not zoom in: ${afterArrow.z.toFixed(3)} -> ${afterPlus.z.toFixed(3)}`)
+
+    await pressKey("-", "Minus", 189, "-")
+    const afterMinus = await readCam()
+    need(afterMinus.z < afterPlus.z * 0.9,
+      `Keyboard '-' did not zoom out: ${afterPlus.z.toFixed(3)} -> ${afterMinus.z.toFixed(3)}`)
+
+    await pressKey("0", "Digit0", 48, "0")
+    need(camClose(await readCam(), initial), "Keyboard '0' did not restore Whole world")
+
+    await pressKey("ArrowLeft", "ArrowLeft", 37)
+    need(Math.abs((await readCam()).x - initial.x) > 40, "Keyboard ArrowLeft did not pan")
+    await pressKey("Home", "Home", 36)
+    need(camClose(await readCam(), initial), "Keyboard 'Home' did not restore Whole world")
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. 20 cities & 150 quests at 390x640 and 4x CPU measured WHILE moving and zooming
+  // -------------------------------------------------------------------------
   await send("Emulation.setCPUThrottlingRate", { rate: 4 }, sid)
-  await send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?mode=60&w=390&h=640` }, sid)
-  for (let i = 0; i < 60 && !(await evalJs(`document.querySelectorAll(".atlas-place-node").length >= 4`)); i++) await Bun.sleep(100)
-  await Bun.sleep(600)
+  await openWorld({ cities: 20, quests: 150, w: 390, h: 640, mobile: true, dpr: 2 })
+  await Bun.sleep(300)
 
-  const perf = await evalJs(`new Promise(resolve => {
+  await evalJs(`(() => {
+    window.__perfDone = false
     const times = []
-    let prev = performance.now()
-    function step(now) {
-      times.push(now - prev)
-      prev = now
-      if (times.length >= 60) {
-        const avg = times.reduce((a, b) => a + b, 0) / times.length
-        const fps = 1000 / avg
-        resolve({ avg, fps, max: Math.max(...times), frames: times.length, overflow: document.documentElement.scrollWidth - innerWidth })
-      } else requestAnimationFrame(step)
-    }
-    requestAnimationFrame(step)
-  })`)
-  need(perf.overflow <= 0, `60-quest 390px overflow: ${perf.overflow}`)
-  // Other checks hold the machine at the same time. ICHOR_PERF=1 asks for the strict limit.
-  need(perf.fps >= (process.env.ICHOR_PERF ? 55 : 30), `60-quest @ 4x CPU is not smooth: ${perf.fps.toFixed(1)} fps (avg=${perf.avg.toFixed(1)}ms, max=${perf.max.toFixed(1)}ms)`)
+    const xs = []
+    const zs = []
+    let prev = 0
+    window.__perfPromise = new Promise(resolve => {
+      function step(now) {
+        if (prev > 0) times.push(now - prev)
+        prev = now
+        const el = document.querySelector(".atlas-world")
+        const m = new DOMMatrix(getComputedStyle(el).transform)
+        xs.push(m.e)
+        zs.push(Math.hypot(m.a, m.b))
+        if (window.__perfDone && times.length >= 30) {
+          const avg = times.reduce((a, b) => a + b, 0) / times.length
+          const minZ = Math.min(...zs)
+          const maxZ = Math.max(...zs)
+          resolve({
+            avg,
+            fps: 1000 / avg,
+            max: Math.max(...times),
+            frames: times.length,
+            movedDist: Math.max(...xs) - Math.min(...xs),
+            zoomRatio: minZ > 0 ? maxZ / minZ : 1,
+            overflow: document.documentElement.scrollWidth - innerWidth,
+          })
+        } else {
+          requestAnimationFrame(step)
+        }
+      }
+      requestAnimationFrame(step)
+    })
+  })()`)
 
-  console.log(`All atlas-perf checks passed (sigil=${stateCheck.minSigil}px, tap=${stateCheck.minTap}px, B&W badges=${stateCheck.badges.join(",")}, reduced-motion=off, 60q@4xCPU=${perf.fps.toFixed(1)}fps avg=${perf.avg.toFixed(1)}ms max=${perf.max.toFixed(1)}ms).`)
+  // Actively pan with one finger
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 260, y: 300, id: 50 }] }, sid)
+  for (let i = 1; i <= 24; i++) {
+    await send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: Math.round(260 - i * 6), y: Math.round(300 - i * 3), id: 50 }],
+    }, sid)
+    await Bun.sleep(16)
+  }
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+
+  // Actively zoom in and out with two fingers
+  await send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 155, y: 300, id: 60 }, { x: 235, y: 300, id: 61 }],
+  }, sid)
+  for (let i = 1; i <= 18; i++) {
+    const spread = i <= 10 ? 40 + i * 10 : 140 - (i - 10) * 10
+    await send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 195 - spread, y: 300, id: 60 }, { x: 195 + spread, y: 300, id: 61 }],
+    }, sid)
+    await Bun.sleep(16)
+  }
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+
+  const perf = await evalJs<{
+    avg: number
+    fps: number
+    max: number
+    frames: number
+    movedDist: number
+    zoomRatio: number
+    overflow: number
+  }>(`(() => { window.__perfDone = true; return window.__perfPromise })()`)
+
+  await send("Emulation.setCPUThrottlingRate", { rate: 1 }, sid)
+
+  need(perf.overflow <= 0, `20c/150q @ 390x640 overflow: ${perf.overflow}`)
+  need(perf.movedDist > 20 && perf.zoomRatio > 1.15,
+    `Perf measurement did not move & zoom the world (moved=${perf.movedDist.toFixed(1)}px, zoomRatio=${perf.zoomRatio.toFixed(3)})`)
+  const minFps = process.env.ICHOR_PERF ? 55 : 30
+  need(perf.fps >= minFps,
+    `20c/150q @ 4x CPU while moving/zooming is not smooth: ${perf.fps.toFixed(1)} fps < ${minFps} (avg=${perf.avg.toFixed(1)}ms, max=${perf.max.toFixed(1)}ms)`)
+
+  // -------------------------------------------------------------------------
+  // 4. prefers-reduced-motion: glow stands still & Whole world arrives by next frame
+  // -------------------------------------------------------------------------
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] }, sid)
+  await openWorld({ cities: 8, quests: 150, w: 390, h: 440, mobile: true, dpr: 2 })
+  {
+    const glowCheck = await evalJs<{ count: number; moving: string[] }>(`(() => {
+      const glows = [...document.querySelectorAll(".atlas-city-glow")]
+      const moving = []
+      for (const g of glows) {
+        const cs = getComputedStyle(g)
+        const cssRunning = cs.animationName !== "none" && cs.animationPlayState !== "paused" && cs.animationDuration !== "0s"
+        const webRunning = g.getAnimations().some(a => a.playState === "running")
+        if (cssRunning || webRunning) moving.push(cs.animationName)
+      }
+      return { count: glows.length, moving }
+    })()`)
+    need(glowCheck.moving.length === 0,
+      `prefers-reduced-motion must stop .atlas-city-glow animations, still running: ${JSON.stringify(glowCheck.moving)}`)
+
+    const initial = await readCam()
+    // Move away using Zoom in button (instant under reduced motion)
+    await evalJs(`(() => {
+      const btn = [...document.querySelectorAll(".atlas-controls button")].find(b =>
+        /zoom in/i.test((b.getAttribute("aria-label") || b.textContent || "").trim())
+      )
+      btn?.click()
+    })()`)
+    await waitFrames()
+    const zoomed = await readCam()
+    need(zoomed.z > initial.z * 1.2, `Reduced-motion Zoom in did not jump: ${initial.z} -> ${zoomed.z}`)
+
+    // Click Whole world and check on the VERY NEXT animation frame
+    const nextFrame = await evalJs<CamSnapshot>(`new Promise(resolve => {
+      const btn = [...document.querySelectorAll(".atlas-controls button")].find(b =>
+        /whole world/i.test((b.getAttribute("aria-label") || b.textContent || "").trim())
+      )
+      btn.click()
+      requestAnimationFrame(() => {
+        const el = document.querySelector(".atlas-world")
+        const m = new DOMMatrix(getComputedStyle(el).transform)
+        resolve({ x: m.e, y: m.f, z: Math.hypot(m.a, m.b) })
+      })
+    })`)
+    need(camClose(nextFrame, initial),
+      `Reduced-motion 'Whole world' must finish by next frame: expected ${JSON.stringify(initial)}, got ${JSON.stringify(nextFrame)}`)
+  }
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] }, sid)
+
+  // -------------------------------------------------------------------------
+  // 5. City buttons keep their places in the world when quests are added
+  // -------------------------------------------------------------------------
+  await openWorld({ cities: 8, quests: 3, w: 788, h: 720, mobile: false, dpr: 1 })
+  let maxCityDrift = 0
+  {
+    const readWorldSpots = () =>
+      evalJs<Record<string, { cx: number; cy: number; lx: number; ly: number }>>(`(() => {
+        const worldEl = document.querySelector(".atlas-world")
+        const wr = worldEl.getBoundingClientRect()
+        const m = new DOMMatrix(getComputedStyle(worldEl).transform)
+        const z = Math.hypot(m.a, m.b) || 1
+        const out = {}
+        for (const btn of document.querySelectorAll("button.atlas-city[data-place]")) {
+          const r = btn.getBoundingClientRect()
+          out[btn.getAttribute("data-place")] = {
+            cx: (r.left + r.width / 2 - wr.left) / z,
+            cy: (r.top + r.height / 2 - wr.top) / z,
+            lx: (r.left - wr.left) / z,
+            ly: (r.top - wr.top) / z,
+          }
+        }
+        return out
+      })()`)
+
+    const before = await readWorldSpots()
+    const beforeIds = Object.keys(before).sort()
+    need(beforeIds.length === 8, `Expected 8 cities before adding quests, got ${beforeIds.length}`)
+
+    await evalJs(`window.__addQuests(24)`)
+    await waitFrames()
+    await Bun.sleep(100)
+
+    const after = await readWorldSpots()
+    const afterIds = Object.keys(after).sort()
+    need(JSON.stringify(beforeIds) === JSON.stringify(afterIds),
+      `City set changed when quests were added: ${JSON.stringify(beforeIds)} -> ${JSON.stringify(afterIds)}`)
+
+    for (const id of beforeIds) {
+      const a = before[id]!
+      const b = after[id]!
+      const drift = Math.min(Math.hypot(b.cx - a.cx, b.cy - a.cy), Math.hypot(b.lx - a.lx, b.ly - a.ly))
+      if (drift > maxCityDrift) maxCityDrift = drift
+      need(drift <= 2, `City '${id}' jumped by ${drift.toFixed(1)}px in world space when quests were added`)
+    }
+  }
+
+  console.log(
+    `All atlas-perf checks passed (layouts=${layoutChecks}, minText=${minTextPx.toFixed(1)}px, minBtn=${Math.round(minBtnPx)}px, 20c/150q@4xCPU=${perf.fps.toFixed(1)}fps avg=${perf.avg.toFixed(1)}ms max=${perf.max.toFixed(1)}ms, reduced-motion=ok, maxCityDrift=${maxCityDrift.toFixed(2)}px).`,
+  )
 } finally {
   ws.close()
   proc.kill()
