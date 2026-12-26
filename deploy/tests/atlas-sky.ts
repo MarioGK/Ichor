@@ -27,24 +27,65 @@ try {
       await page.eval("document.fonts.ready.then(() => true)")
       await Bun.sleep(350)
       const result = await page.eval<{
-        covered: string[], bar: [number, number, number, number], targets: boolean, pins: number, sun: boolean
+        covered: string[], bar: [number, number, number, number], targets: boolean, pins: number, sun: boolean,
+        river: { y: number, peakX: number, peak: [number, number, number], bank: [number, number, number], contrast: number, redPixels: number, blueWater: number }[]
       }>(`(() => {
         const stage = document.querySelector(".atlas-stage").getBoundingClientRect()
         const bar = document.querySelector(".atlas-controls")
         const r = bar.getBoundingClientRect()
         const canvas = document.querySelector(".atlas-realm")
+        const ctx = canvas.getContext("2d")
         const sky = canvas.getBoundingClientRect()
         const home = Number(canvas.dataset.homeHeight)
         const originalHeight = home * sky.height / canvas.height
         const x = sky.left + sky.width / 2, y = sky.top + originalHeight * ${HORIZON * SUN_HEIGHT}
         const radius = originalHeight * ${HORIZON * SUN_RADIUS}
-        const [red, green] = canvas.getContext("2d").getImageData(canvas.width / 2, home * ${HORIZON * SUN_HEIGHT}, 1, 1).data
+        const [red, green] = ctx.getImageData(canvas.width / 2, home * ${HORIZON * SUN_HEIGHT}, 1, 1).data
+        const homeW = Math.round(canvas.width * (home / canvas.height))
+        const mid = canvas.width / 2
+        const sampleRows = [
+          Math.round(home * 0.45),
+          Math.round(home * 0.58),
+          Math.round(home * 0.72),
+          Math.round(home + (canvas.height - home) * 0.45),
+        ]
+        const river = sampleRows.map(rawY => {
+          const row = Math.max(0, Math.min(canvas.height - 1, rawY))
+          const est = Math.round(mid + Math.sin((row - home * 0.42) / 23) * homeW * 0.08 + Math.sin(row / 14) * homeW * 0.045)
+          const bankW = Math.round(4 + 10 * row / canvas.height + 4 * Math.sin(row / 11))
+          const scan = Math.max(bankW + 14, 28)
+          const left = Math.max(0, est - scan)
+          const right = Math.min(canvas.width - 1, est + scan)
+          const data = ctx.getImageData(left, row, right - left + 1, 1).data
+          let peak = { r: 0, g: 0, b: 0, score: -999, i: 0 }
+          let darkBank = { r: 255, g: 255, b: 255, lum: 999 }
+          let blueWater = 0
+          let redPixels = 0
+          for (let i = 0; i < data.length; i += 4) {
+            const pr = data[i], pg = data[i + 1], pb = data[i + 2]
+            const score = pr - Math.max(pg, pb)
+            if (score > peak.score) peak = { r: pr, g: pg, b: pb, score, i: i / 4 }
+            if (pr >= 90 && pr > pg * 1.8 && pr > pb * 1.5) redPixels++
+            if (pb > pr + 8 && pb > 45) blueWater++
+            const lum = pr + pg + pb
+            if (lum < darkBank.lum) darkBank = { r: pr, g: pg, b: pb, lum }
+          }
+          return {
+            y: row,
+            peakX: left + peak.i,
+            peak: [peak.r, peak.g, peak.b],
+            bank: [darkBank.r, darkBank.g, darkBank.b],
+            contrast: peak.r - darkBank.r,
+            redPixels,
+            blueWater,
+          }
+        })
         const pins = [...document.querySelectorAll("button[data-pin]")]
         const covered = pins.filter(el => [el, el.querySelector("img")].some(part => {
           const b = part.getBoundingClientRect()
           return Math.hypot(Math.max(b.left-x, 0, x-b.right), Math.max(b.top-y, 0, y-b.bottom)) < radius + 3
         })).map(el => el.dataset.place)
-        return { covered, pins: pins.length, sun: red > 225 && green > 115,
+        return { covered, pins: pins.length, sun: red > 225 && green > 115, river,
           bar: [r.width, r.height, stage.right-r.right, stage.bottom-r.bottom],
           targets: bar.children.length === 3 && [...bar.children].every(el => el.offsetWidth >= 44 && el.offsetHeight >= 44) }
       })()`)
@@ -53,6 +94,15 @@ try {
       if (width >= 390) assert.equal(result.pins, 8, "Keep seven cities and the Citadel on the landscape")
       assert.deepEqual(result.covered, [], "Buildings and labels must clear the sun")
       assert.equal(result.sun, result.pins > 0, "Show the sunset on the landscape and only ground under the dense grid")
+      for (const sample of result.river) {
+        const [pr, pg, pb] = sample.peak
+        assert.ok(pr >= 140 && pr > pg * 1.7 && pr > pb * 1.5, `River bend at y=${sample.y} must show crimson blood current (${sample.peak})`)
+        assert.ok(sample.redPixels >= 4, `River bend at y=${sample.y} must have red-dominant blood width (${sample.redPixels}px)`)
+        assert.equal(sample.blueWater, 0, `River bend at y=${sample.y} must not contain blue water pixels`)
+        assert.ok(sample.bank[0] <= 42 && sample.contrast >= 100, `River bend at y=${sample.y} must show dark bank contrast (${sample.bank} vs ${sample.peak})`)
+      }
+      const riverXs = result.river.map(s => s.peakX)
+      assert.ok(Math.max(...riverXs) - Math.min(...riverXs) >= 8, `Sampled river bends must follow distinct curves (${riverXs})`)
       const [w, h, right, bottom] = result.bar
       assert.ok(result.targets && w <= 136 && h <= 44 && right >= 0 && right <= 10 && bottom >= 0 && bottom <= 10)
       const activate = async (label: string) => {
