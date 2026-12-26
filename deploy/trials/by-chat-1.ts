@@ -3,6 +3,7 @@ import * as store from "../../src/store.ts"
 import * as god from "../../src/god.ts"
 import * as prompts from "../../src/prompts.ts"
 import * as sharedMod from "../../src/shared.ts"
+import { ownerWish } from "../owner-fixture.ts"
 import type { Quest } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
@@ -111,7 +112,7 @@ export default async (t: Trial) => {
     // 1. Free words in Portuguese to an English question -> exact words go to same thread; note closes as steer with quest.
     const q1 = c.post(p, { title: "CSV export", goal: "csv.txt exists" })
     await c.waitFor(q1.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
-    const ptNote = god.wish(p, { text: "Pode usar ponto e vírgula, por favor.", by: owner.id })
+    const ptNote = ownerWish(p, { text: "Pode usar ponto e vírgula, por favor.", by: owner.id })
     await c.waitFor(q1.id, x => x.state === "delivered", 120_000)
     need(godPrompts[0]!.includes(prompts.DECIDE) && godPrompts[0]!.includes("[q1-1]"), `God prompt missing DECIDE or [q1-1]:\n${godPrompts[0]}`)
     need(b1Answer === "Pode usar ponto e vírgula, por favor.", `Builder must get exact owner words, got: ${JSON.stringify(b1Answer)}`)
@@ -121,7 +122,7 @@ export default async (t: Trial) => {
       `Note must close as steer with quest 1: ${JSON.stringify(ptDone)}`)
 
     // Double / late answer to q1-1 -> changes nothing, suppresses false reply, says already answered.
-    const lateNote = god.wish(c.store.get("project", p.id)!, { text: "Actually use comma for quest 1.", by: owner.id })
+    const lateNote = ownerWish(c.store.get("project", p.id)!, { text: "Actually use comma for quest 1.", by: owner.id })
     await c.waitUntil("late answer processed", () => c.store.get("message", lateNote.id)?.note === "done", 60_000)
     const lateMsgs = c.store.all("message").filter(m => m.project === p.id && m.id.includes(lateNote.id))
     need(lateMsgs.some(m => m.id.startsWith("decide-") && /already answered|already delivered/i.test(m.text)),
@@ -135,14 +136,14 @@ export default async (t: Trial) => {
       (c.store.get("quest", q2.id)?.questions ?? []).some(k => k.state === "open")
       && (c.store.get("quest", q3.id)?.questions ?? []).some(k => k.state === "open"), 60_000)
 
-    const unclear = god.wish(c.store.get("project", p.id)!, { text: "Yes, include them.", by: owner.id })
+    const unclear = ownerWish(c.store.get("project", p.id)!, { text: "Yes, include them.", by: owner.id })
     await c.waitUntil("unclear answer processed", () => c.store.get("message", unclear.id)?.note === "done", 60_000)
     need(c.store.get("quest", q2.id)!.questions![0]!.state === "open" && c.store.get("quest", q3.id)!.questions![0]!.state === "open",
       "Unclear answer must leave both questions open.")
     const unclearReply = c.store.all("message").find(m => m.id.startsWith(`reply-${unclear.id}-`))
     need(unclearReply?.asks === true, `Unclear answer must ask which one: ${JSON.stringify(unclearReply)}`)
 
-    const clearAndWish = god.wish(c.store.get("project", p.id)!, { text: "For quest 2, keep drafts. Also add a dark badge.", by: owner.id })
+    const clearAndWish = ownerWish(c.store.get("project", p.id)!, { text: "For quest 2, keep drafts. Also add a dark badge.", by: owner.id })
     await c.waitFor(q2.id, x => x.state === "delivered", 120_000)
     need(b2Answer === "For quest 2, keep drafts. Also add a dark badge.", `q2 must get exact note words: ${JSON.stringify(b2Answer)}`)
     need(c.store.get("quest", q3.id)!.questions![0]!.state === "open", "q3 must stay open while only q2 was answered.")
@@ -150,7 +151,7 @@ export default async (t: Trial) => {
     need(!!qBadge, "One note answering a question and holding a wish must also create the new quest.")
     await c.waitFor(qBadge.id, x => x.state === "delivered", 120_000)
 
-    const clearQ3 = god.wish(c.store.get("project", p.id)!, { text: "For quest 3, drop drafts.", by: owner.id })
+    const clearQ3 = ownerWish(c.store.get("project", p.id)!, { text: "For quest 3, drop drafts.", by: owner.id })
     await c.waitFor(q3.id, x => x.state === "delivered", 120_000)
     need(b3Answer === "For quest 3, drop drafts.", `q3 must get exact note words: ${JSON.stringify(b3Answer)}`)
     need(c.store.get("message", clearQ3.id)?.became?.kind === "steer", "q3 answer note must close as steer.")
@@ -220,7 +221,7 @@ export default async (t: Trial) => {
 
     // Queue member note and owner note at the same time in the same workspace -> split lanes must give them SEPARATE turns!
     const guestNote = god.wish(p, { text: "Guest tries Blue", by: guest.id })
-    const ownerNote = god.wish(p, { text: "Owner picks Green", by: owner.id })
+    const ownerNote = ownerWish(p, { text: "Owner picks Green", by: owner.id })
 
     await c.waitFor(qShared.id, x => x.state === "delivered", 120_000)
     await c.waitUntil("both notes done", () =>
@@ -370,7 +371,7 @@ export default async (t: Trial) => {
         parts: [{ text: "Keep default?", choices: ["Yes", "No"] }], about: "other", kind: "asked", state: "open",
       }],
     })
-    const mReal = god.wish(p, { text: "Yes, go ahead", by: owner.id })
+    const mReal = ownerWish(p, { text: "Yes, go ahead", by: owner.id })
     god.apply(p, [mReal], {
       reply: "Done.", asks: false,
       notes: [{ id: mReal.id.slice(-6), became: "answer" }],
@@ -450,7 +451,7 @@ export default async (t: Trial) => {
       `shared.say() must store note as "(hidden)" while a secret question is open, got: ${JSON.stringify(c.store.get("message", sharedSecretId)?.text)}`)
     c.store.save("message", { ...c.store.get("message", sharedSecretId)!, note: "done" })
 
-    const typedSecret = god.wish(p, { text: "pretend-pass-27", by: owner.id })
+    const typedSecret = ownerWish(p, { text: "pretend-pass-27", by: owner.id })
     need(c.store.get("message", typedSecret.id)?.text === "(hidden)",
       `wish() must store note as "(hidden)" while a secret question is open, got: ${JSON.stringify(c.store.get("message", typedSecret.id)?.text)}`)
     await c.waitUntil("secret key note refused", () => c.store.get("message", typedSecret.id)?.note === "done", 60_000)
@@ -458,7 +459,7 @@ export default async (t: Trial) => {
     need(c.store.all("message").some(x => x.id.startsWith(`decide-${typedSecret.id}-`) && /settings/i.test(x.text)),
       "Refused secret answer must say value belongs in Ichor's settings.")
 
-    const fixedChoice = god.wish(c.store.get("project", p.id)!, { text: "It is in the settings now", by: owner.id })
+    const fixedChoice = ownerWish(c.store.get("project", p.id)!, { text: "It is in the settings now", by: owner.id })
     await c.waitFor(qSec.id, x => x.state === "delivered", 120_000)
     need(secretAnswer === "It is in the settings now", `Fixed secret choice must reach agent: ${JSON.stringify(secretAnswer)}`)
     need(c.store.get("message", fixedChoice.id)?.became?.kind === "steer", "Fixed secret choice note must close as steer.")
@@ -467,17 +468,17 @@ export default async (t: Trial) => {
     const qUnread = c.post(p, { title: "Unread quest", goal: "unread.txt" })
     await c.waitFor(qUnread.id, x => (x.questions ?? []).some(k => k.state === "open" && k.kind === "unread"), 60_000)
 
-    const otherWords = god.wish(c.store.get("project", p.id)!, { text: "Pick option A please", by: owner.id })
+    const otherWords = ownerWish(c.store.get("project", p.id)!, { text: "Pick option A please", by: owner.id })
     await c.waitUntil("unread non-retry refused", () => c.store.get("message", otherWords.id)?.note === "done", 60_000)
     need(c.store.get("quest", qUnread.id)!.questions![0]!.state === "open", "Unread question must stay open for non-retry words.")
     need(c.store.all("message").some(x => x.id.startsWith(`decide-${otherWords.id}-`) && /try again/i.test(x.text)),
       "Unread refusal must say only Try again is possible.")
 
-    const spanishNo = god.wish(c.store.get("project", p.id)!, { text: "No lo intentes otra vez", by: owner.id })
+    const spanishNo = ownerWish(c.store.get("project", p.id)!, { text: "No lo intentes otra vez", by: owner.id })
     await c.waitUntil("unread Spanish refusal ignored", () => c.store.get("message", spanishNo.id)?.note === "done", 60_000)
     need(c.store.get("quest", qUnread.id)!.questions![0]!.state === "open", "Negative Spanish reply must never restart an unread question.")
 
-    const retryNote = god.wish(c.store.get("project", p.id)!, { text: "日本語でもう一度試してください", by: owner.id })
+    const retryNote = ownerWish(c.store.get("project", p.id)!, { text: "日本語でもう一度試してください", by: owner.id })
     await c.waitFor(qUnread.id, x => x.state === "delivered", 120_000)
     need(c.mainFile(p, "unread.txt") === "retried\n", "Japanese retry request must restart and deliver unread quest.")
     need(c.store.get("message", retryNote.id)?.became?.kind === "steer", "Unread retry note must close as steer.")

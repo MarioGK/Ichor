@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from "node:fs"
 import * as store from "../../src/store.ts"
 import * as quests from "../../src/quests.ts"
 import * as askMod from "../../src/ask.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import { t3Home } from "../trial-kit.ts"
 import { need } from "../trial-root.ts"
 import type { Trial } from "../trial.ts"
@@ -154,7 +155,7 @@ export default async (t: Trial) => {
         const question = openQ.questions![0]!
         quests.add(openQ, "EXTRA_ADD_EXACT")
         rmSync(threadFile(firstThread), { force: true })
-        need(askMod.answerQuestion(q.id, question.id, "Green-exact", "owner").ok, "Answer failed.")
+        need(ownerAnswer(q.id, question.id, "Green-exact", "owner").ok, "Answer failed.")
 
         const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
         need(secondThread && secondThread !== firstThread, "Must start replacement builder.")
@@ -196,7 +197,7 @@ export default async (t: Trial) => {
         const question = openQ.questions![0]!
         // Probe succeeds; actual `thread send` fails with missing thread and removes thread file.
         writeFileSync(sendErrFile(firstThread), JSON.stringify({ left: 1, msg: "The thread is no longer available.", deleteThread: true }))
-        need(askMod.answerQuestion(q.id, question.id, "Yes-after-probe", "owner").ok, "Answer failed.")
+        need(ownerAnswer(q.id, question.id, "Yes-after-probe", "owner").ok, "Answer failed.")
 
         const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
         need(secondThread && secondThread !== firstThread, "Send-time gone must replace builder.")
@@ -235,7 +236,7 @@ export default async (t: Trial) => {
         const openQ = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
         const question = openQ.questions![0]!
         writeFileSync(sendErrFile(firstThread), JSON.stringify({ left: 1, msg: "ssh: connection reset by peer (file was not found)" }))
-        need(askMod.answerQuestion(q.id, question.id, "Yes-original", "owner").ok, "Answer failed.")
+        need(ownerAnswer(q.id, question.id, "Yes-original", "owner").ok, "Answer failed.")
 
         const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
         need(!otherThread, `Temporary send failure must NOT replace agent, got ${otherThread}`)

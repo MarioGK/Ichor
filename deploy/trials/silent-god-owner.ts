@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { gitWait, wait } from "../../src/engine/waits.ts"
 import { writeQuest } from "../../src/engine/record.ts"
 import type { Quest, QuestHelp } from "../../src/types.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import { askMod, needsMod, quests, scenario, store, type ScenarioContext } from "../trial-kit.ts"
 import { need } from "../trial-root.ts"
 
@@ -86,7 +87,7 @@ await scenario("silent god owner overlapping agent questions survive restart and
   ask(2)
   check(2, 2, 2)
   restart()
-  need(askMod.answerQuestion(current().id, first, "Blue", "owner").ok, "Answer refused")
+  need(ownerAnswer(current().id, first, "Blue", "owner").ok, "Answer refused")
   check(2, 1, 2)
   need(ask(1) !== first, "The second occurrence reused the old question")
   check(3, 2, 3)

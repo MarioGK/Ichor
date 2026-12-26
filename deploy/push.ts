@@ -470,7 +470,8 @@ try {
 
   // Answering the question closes the notification on every device (server close push + client shouldCloseNotification).
   if (!askMod) throw new Error("Agent question module src/ask.ts is missing.")
-  const ansWs = askMod.answerQuestion(qAgentWs.id, askQId, "Summary", "owner")
+  const { ownerAnswer } = await import("./owner-fixture.ts")
+  const ansWs = ownerAnswer(qAgentWs.id, askQId, "Summary", "owner")
   need(ansWs.ok, `answerQuestion failed: ${ansWs.why}`)
   need(push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${askQId}`).length === 0,
     "Answered agent question must leave zero open needs.")
