@@ -10,6 +10,7 @@ import { wish } from "./god.ts"
 import { mark, missed, told, toldOwner } from "./feed.ts"
 import { forOwner } from "./owner-view.ts"
 import { member, roleOf, seen, type Seen } from "./member.ts"
+import { previewDoc } from "./report-preview.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
@@ -54,14 +55,16 @@ function newest(messages: Message[]) {
   return messages.sort((a, b) => b.at - a.at).filter(m => { const n = (count.get(m.project) ?? 0) + 1; count.set(m.project, n); return n <= PAGE }).reverse()
 }
 
+const ownerDoc = <K extends Kind>(kind: K, doc: Docs[K]): Docs[K] => previewDoc(kind, forOwner(kind, doc))
+
 /** Every document that somebody starts with. */
 export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   const s = me.owner ? undefined : seen(me)
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
     if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
-    if (s) docs = docs.flatMap(d => (partOf(s, k, d) as Docs[Kind]) ?? [])
-    else docs = docs.map(d => forOwner(k, d))
+    if (s) docs = docs.flatMap(d => { const v = partOf(s, k, d) as Docs[Kind] | undefined; return v ? [previewDoc(k, v)] : [] })
+    else docs = docs.map(d => ownerDoc(k, d))
     if (k === "message") docs = newest(docs as Message[])
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
@@ -94,10 +97,11 @@ const TYPING_MS = 4_000
 function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
   const known = new Map<string, { kind: Kind; id: string; text: string }>()
   const tell = (kind: Kind, doc: { id: string }) => {
-    const text = JSON.stringify(doc), key = `${kind} ${doc.id}`, old = known.get(key)?.text
+    const shown = previewDoc(kind, doc as Docs[Kind])
+    const text = JSON.stringify(shown), key = `${kind} ${shown.id}`, old = known.get(key)?.text
     if (old === text) return
-    known.set(key, { kind, id: doc.id, text })
-    send(told(kind, doc, parts ? old : undefined, text))
+    known.set(key, { kind, id: shown.id, text })
+    send(told(kind, shown, parts ? old : undefined, text))
   }
   const gone = (kind: Kind, id: string) => { if (known.delete(`${kind} ${id}`)) send(JSON.stringify({ kind, gone: id })) }
   const look = (s: Seen, kind: Kind, id: string, doc: Docs[Kind] | undefined) => {
@@ -138,7 +142,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   // A page of an older version says no `since`, and gets whole documents.
   const parts = typeof since === "string"
   const feed = me.owner ? undefined : memberFeed(me, send, parts)
-  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) })) }
+  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) })) }
   const docs = feed ? feed.start() : docsFor(me), sees = () => feed?.sees() ?? "owner"
   const less = missed(since, sees(), docs, me.owner)
   peers.add(peer)
@@ -157,7 +161,7 @@ const people = new Map<string, string>()
 listen(c => {
   if (c.kind === "message" && (("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   let text: string | undefined
-  const owners = "gone" in c ? c : { kind: c.kind, doc: forOwner(c.kind, c.doc) } as Change
+  const owners = "gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) } as Change
   const whole = () => (text ??= toldOwner(owners))
   // What was told before has to be right, also while no page of the owner is open.
   whole()
