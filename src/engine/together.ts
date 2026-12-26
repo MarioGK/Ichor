@@ -1,4 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { isLeftover } from "../leftovers.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
@@ -90,7 +91,11 @@ export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait>
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   // Kept with the quest while the test runs, so without the long lists of files.
-  if (j) j.said = g.out.split("\n").filter(l => /^@(?!file )/.test(l)).join("\n")
+  if (j) j.said = [
+    ...g.out.split("\n").filter(l => /^@(?!file |package |manager |check )/.test(l)),
+    ...(j.checks ?? []).map(run => `@check ${run}`),
+    ...(j.checkScript ? [`@check-script ${j.checkScript}`] : []),
+  ].join("\n")
   if (!j) throw new Error(`The finished quests could not be put together: ${g.err}`)
   return j
 }
@@ -108,16 +113,26 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
   const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
+  const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
+  const covered = merged ? coveredChecks(j.tree, group.flatMap(q => (fresh(q) ?? q).proofs ?? []), j) : undefined
   const plans = group.map(q => {
     const now = fresh(q) ?? q
-    const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing, j.older)
+    const collected = collectQuestProofs(tasksOf(now), now.proofs)
+    const plan = merged ? mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript) : startFirst(collected, j.starts, landing, j.older)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       // That it fails on the old code is shown once. After that only the new version counts.
       const { before: _b, files: _f, ...now_ } = full
-      const shown = plan.entries[plan.runIndexes[i]!]?.before
-      const w: Prove = landing || (shown && (shown.late || shown.code !== (full.exit ?? 0))) ? now_ : full
-      const key = `${proveKey(w)}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${w.minutes ?? ""}`
+      const entry = plan.entries[plan.runIndexes[i]!]!
+      const shown = entry.before
+      const proven = shown && !shown.late && shown.code !== null && shown.code !== (full.exit ?? 0)
+      // mergeQuestProofs carries a saved baseline over the fresh run. Keep only genuine failures.
+      if (!proven) delete entry.before
+      const w: Prove = proven ? now_ : full
+      const command = merged && !w.before ? checkKey(w, j) : proveKey(w)
+      const hit = !w.before && covered?.get(command)
+      if (hit) return { id: entry.id, what: full, state: hit.state, now: hit.now }
+      const key = `${command}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${merged ? "" : w.minutes ?? ""}`
       let k = at.get(key)
       if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
       if (failed.has(plan.runIds[i]!)) first.add(k)
@@ -126,13 +141,18 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     })
     return { q, plan, where }
   })
-  const share = (proofs?: Proof[]) => new Map(plans.map(({ q, plan, where }) => [q.id, mergeQuestProofs(plan, proofs && where.map(k => proofs[k]!), q.proofs)]))
+  const share = (proofs?: Proof[]) => new Map(plans.map(({ q, plan, where }) => {
+    const results = where.map((k, i): Proof => typeof k !== "number" ? k : proofs?.[k] ?? {
+      id: plan.runIds[i]!, what: plan.runWants[i]!, state: "runs",
+    })
+    return [q.id, mergeQuestProofs(plan, results, q.proofs)] as const
+  }))
   const show = (proofs?: Proof[]) => {
     const all_ = share(proofs)
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on && { on }), ...((!on || group.every(q => q.small)) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
@@ -147,7 +167,7 @@ export function tellParts(q: Kept, proofs: Proof[]) {
   }
 }
 
-export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean) {
+export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean, newer = false) {
   const bad = proofs.filter(pr => pr.state === "bad")
   const budget = Math.max(400, Math.floor(6_000 / bad.length))
   const texts_ = await Promise.all(bad.map(async pr => await proofText(pr, budget) || pr.why || "Proof failed."))
@@ -155,7 +175,7 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
   const now = fresh(q)
   if (get("project", p.id)?.archived || now?.state !== q.state || now.commit !== q.commit) return
   tellParts(now, proofs)
-  const kept = save("quest", { ...now, proofs } as Kept) as Kept
+  const kept = save("quest", { ...now, proofs, ...(newer && { joinedMain: true }) } as Kept) as Kept
   const applied = applyFindings(kept.findings, texts_.map(text => ({ text, weight: "must" as const, was: proofWas(text, kept.findings) })), kept.round, new Set(), !landing)
   repair(kept, texts_, undefined, false, {
     files,
@@ -182,7 +202,7 @@ export async function suspectsOf(proofs: Map<string, Proof[]>, group: Kept[], fi
 }
 
 /** Tests these quests together in a workshop that is held. When it fails, the guilty one is found by files or by halving, and only that one goes back. */
-export async function sift(p: Project, on: Server, group: Kept[]): Promise<void> {
+export async function sift(p: Project, on: Server, group: Kept[], quick = false): Promise<void> {
   const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.commit === q.commit }
   const ready = group.filter(same)
   if (!ready.length) return
@@ -197,6 +217,8 @@ export async function sift(p: Project, on: Server, group: Kept[]): Promise<void>
   for (const q of ready) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = ready.filter(q => (j.in.includes(q.n) || j.there.includes(q.n)) && same(q))
   if (!inside.length) return
+  // The saved join goes through the normal workshop queue on the next tick.
+  if (quick && j.newer) return
   const nums = inside.map(q => q.n)
   for (const q of inside) {
     const now = fresh(q)!, others = nums.filter(n => n !== q.n)
@@ -222,12 +244,12 @@ export async function sift(p: Project, on: Server, group: Kept[]): Promise<void>
     }
     return
   }
-  if (inside.length === 1) { if (same(inside[0]!)) await testFailed(p, fresh(inside[0]!)!, proofs.get(inside[0]!.id)!, false); return }
+  if (inside.length === 1) { if (same(inside[0]!)) await testFailed(p, fresh(inside[0]!)!, proofs.get(inside[0]!.id)!, false, j.newer); return }
   const [likely, others] = halves(inside, await suspectsOf(proofs, inside, j.files))
   // What they said together says nothing about each one yet.
   for (const q of inside) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, trying: undefined } as Kept)
-  await sift(p, on, others)
-  await sift(p, on, likely)
+  await sift(p, on, others, quick)
+  await sift(p, on, likely, quick)
 }
 
 /** Gives a free workshop to all quests of a workspace that are built and joined, at most TOGETHER_MOST at once. */
@@ -241,10 +263,10 @@ export function testTick(p: Project) {
   if (!ready.length) return
   // One line of a page has one short test. It waits for no workshop and for no other test: two small quests waited four minutes for 40 seconds
   // of work (26 December 2026).
-  const small = ready.filter(q => q.small && !q.clash && !q.turn?.with?.length), quick = small.length ? lightShop(p) : undefined
+  const small = ready.filter(q => q.small && !q.joinedMain && !q.trying && !q.clash && !q.turn?.with?.length), quick = small.length ? lightShop(p) : undefined
   if (quick && !("wait" in quick)) {
     for (const q of small) testing.add(q.id)
-    once(`test ${small[0]!.id}`, async () => { try { await sift(p, quick.server, small) } finally { for (const q of small) testing.delete(q.id) } },
+    once(`test ${small[0]!.id}`, async () => { try { await sift(p, quick.server, small, true) } finally { for (const q of small) testing.delete(q.id) } },
       (why, n) => { if (n < 6) wait(fresh(small[0]!), why); else stuck(fresh(small[0]!) ?? small[0]!, why, "error") })
     return
   }
