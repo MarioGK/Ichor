@@ -147,10 +147,16 @@ try {
     assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q4").length`), 1)
     const idle = `!${status}.playing && !${status}.queued && !${status}.audio.active && ${status}.audio.state === "suspended"`
     assert.equal(live.get("user", "me").feast, ended + 1)
-    await page.eval('location.hash = "w/Lantern"')
-    await page.waitFor(`document.querySelector('.atlas-world') && ${status}.played.at(-1)?.questId === "q3"`,
-      { label: "Older Storage delivery blooms on World after Pages" })
+    assert.equal(await page.eval(`${status}.played.some(m => m.questId === "q3")`), false)
+    // Let the hashchange delivery retry run before checking for an idle stage.
+    await page.eval(`new Promise(resolve => {
+      addEventListener("hashchange", () => setTimeout(resolve, 0), { once: true })
+      location.hash = "w/Lantern"
+    })`)
+    await page.waitFor(`!!document.querySelector('.atlas-world .atlas-city[data-members~="q3"]')`)
     await page.waitFor(idle)
+    assert.equal(await page.eval(`${status}.played.at(-1)?.questId`), "q3",
+      "Older Storage delivery blooms on World after Pages")
     assert.equal(await page.eval(`${status}.audio.played`), 1)
     assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q3").length`), 1)
     console.log("Pages bloomed with sound, then Storage bloomed once in silence on World")
