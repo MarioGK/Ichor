@@ -9,11 +9,13 @@ import { useEffect, useId, useMemo, useRef, useState } from "react"
 import type { SkillOn, SkillRow, SkillsView } from "../skills.ts"
 import { isOwner } from "../rights.ts"
 import { feel } from "./effects/feel.ts"
+import folderCss from "./folder.css" with { type: "text" }
 import { DiffView } from "./folder.tsx"
 import { Button } from "./game/kit.tsx"
 import { ArtIcon } from "./game/world.tsx"
 import { Icon } from "./icons.tsx"
 import { onSkills, order, useLive, type SkillText, type State } from "./live.ts"
+import skillsCss from "./skills.css" with { type: "text" }
 import { clock, day, go, short } from "./ui.tsx"
 
 export const SKILLS_SEARCH_THRESHOLD = 6
@@ -969,7 +971,10 @@ export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: 
     }
   }
 
-  return (
+  return <>
+    {/* The skill reader shares the folder's tabs and diff view. */}
+    <style>{folderCss}</style>
+    <style>{skillsCss}</style>
     <SkillsContent
       view={view}
       loading={loading}
@@ -1000,5 +1005,5 @@ export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: 
       onConfirmTake={handleConfirmTake}
       onBack={onBack}
     />
-  )
+  </>
 }
