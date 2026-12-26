@@ -960,33 +960,36 @@ export async function godStep(project_: Project) {
 }
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
-function waits(p: Project, m: Note, why: string, owner = false, reason = wakeReason.start) {
-  if (m.wake) return blockWake(p.id, m, reason, owner)
+function waits(p: Project, m: Note, why: string, owner = false) {
+  if (m.wake) return blockWake(p.id, m, wakeReason.start, owner)
   tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
     ...(owner && { asks: true, about: m.id }),
     ...(m.todo && { todoOnly: true }),
   })
 }
 
-// A model or placement block prevents every queued wake from starting, regardless of lane.
-function projectWait(p: Project, first: Note, reason: string, owner = false, chat?: string) {
+// Model, placement and T3 start failures block every wake queued for this attempt.
+function projectWait(p: Project, first: Note, reason: string, owner = false, chat?: string, queued = openNotes(p)) {
   if (!first.wake && chat !== undefined) waits(p, first, chat, owner)
-  for (const m of openNotes(p)) if (m.wake) blockWake(p.id, m, reason, owner)
+  for (const m of queued) if (m.wake) blockWake(p.id, m, reason, owner)
 }
 
 // once() passes the same project snapshot to godStep and its failure callback.
-// Preserve the attempted note across that handoff even when the queue changes.
-const failedStarts = new WeakMap<Project, Note>()
+// Keep the original queue so a replacement wake cannot inherit a late failure.
+const failedStarts = new WeakMap<Project, { first: Note; queued: Note[] }>()
 
 export function godFailed(p: Project, why: string) {
   const attempted = failedStarts.get(p)
   failedStarts.delete(p)
   const cur = project(p.id)
   if (!cur || cur.archived) return
-  const m = attempted ?? openNotes(cur).find(m => (m.missed ?? 0) < MISSES)
+  const queued = attempted?.queued ?? openNotes(cur)
+  const m = attempted?.first ?? queued.find(m => (m.missed ?? 0) < MISSES)
     ?? nextCarried(cur)?.notes[0]
-  if (!m || (attempted && get("message", m.id)?.note !== "open")) return
-  waits(cur, m, why, false, attempted && /limit|quota/i.test(why) ? wakeReason.model : wakeReason.start)
+  if (!m) return
+  const chat = attempted && get("message", m.id)?.note !== "open" ? undefined : why
+  const reason = attempted && /limit|quota/i.test(why) ? wakeReason.model : wakeReason.start
+  projectWait(cur, m, reason, false, chat, queued)
 }
 
 /** Notes one line in the chat when the God's model changes; keeps only the last before the next message. */
@@ -1062,6 +1065,7 @@ async function starting(p: Kept, snapshot: Project) {
   if (project(p.id)?.archived) return
   settleNotes(p)
   const carried = nextCarried(project(p.id) ?? p)
+  const open = openNotes(p)
   let lane: string
   let notes: Note[]
   let allNotes: Note[]
@@ -1078,7 +1082,6 @@ async function starting(p: Kept, snapshot: Project) {
     allClosed = carried.allClosed
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
-    const open = openNotes(p)
     const candidate = open.find(m => (m.missed ?? 0) < MISSES)
     if (!candidate) return
     first = candidate
@@ -1201,7 +1204,7 @@ async function starting(p: Kept, snapshot: Project) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    failedStarts.set(snapshot, first)
+    failedStarts.set(snapshot, { first, queued: open })
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
     throw e
   }

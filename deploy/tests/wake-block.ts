@@ -113,7 +113,7 @@ await ticks("limit", 10)
 asked("limit")
 console.log("Only model limited for 40 ticks, one question on attempt 30.")
 
-for (const id of ["queued-limit", "queued-room"]) {
+for (const id of ["queued-limit", "queued-room", "queued-start"]) {
   if (id === "queued-room") {
     limited.clear()
     server(0)
@@ -126,15 +126,19 @@ for (const id of ["queued-limit", "queued-room"]) {
   const q = quest(other)
   stuckTick(save("quest", { ...q, help: { ...q.help!, n: q.help!.n + 1 } }))
 
-  await ticks(id, 29)
+  const attempts = async (count: number) => {
+    if (id !== "queued-start") return ticks(id, count)
+    for (let i = 0; i < count; i++) godFailed(project(id), "T3 Code failed to start")
+  }
+  await attempts(29)
   assert.equal(replies(id).length, 1)
   assert.ok(replies(id)[0]!.id.startsWith(`waits-${chat}-`))
   for (const key of [id, other]) {
     assert.equal(quest(key).help?.blocked?.ticks, 29)
-    assert.match(say(quest(key)).now, id === "queued-limit" ? /model.*limit/i : /server.*room/i)
+    assert.match(say(quest(key)).now, id === "queued-limit" ? /model.*limit/i : id === "queued-room" ? /server.*room/i : /T3 Code/i)
     assert.equal(needsYou(quest(key)), false)
   }
-  await ticks(id, 11)
+  await attempts(11)
   assert.equal(get("message", chat)?.note, "open")
   assert.equal(replies(id).length, 3)
   assert.equal(get("message", fixChatId(other, stale.wake!.n)), undefined)
@@ -145,7 +149,7 @@ for (const id of ["queued-limit", "queued-room"]) {
     assert.equal(needsYou(quest(key)), true)
   }
 }
-console.log("Older chat kept its notice and both current wakes asked once under model and server blocks.")
+console.log("Older chat kept its notice and both current wakes asked once under model, server and T3 blocks.")
 
 fixture("missing", "")
 await ticks("missing")
@@ -228,6 +232,30 @@ asked("failed")
 await ticks("failed", 3)
 asked("failed")
 console.log("Thrown T3 failure counted once against the attempted wake despite a new first note.")
+
+const queued = "behind-chat"
+fixture(queued)
+save("message", { id: "older", project: queued, from: "you", note: "open", text: "Hello", at: now - 1 })
+await start(queued, true, () => {
+  const q = quest(queued)
+  stuckTick(save("quest", { ...q, help: { ...q.help!, n: q.help!.n + 1 } }))
+})
+assert.equal(quest(queued).help?.blocked, undefined, "A replacement wake inherited a late chat failure")
+await start(queued, true)
+assert.equal(quest(queued).help?.blocked?.ticks, 1)
+assert.match(say(quest(queued)).now, /T3 Code/i)
+assert.equal(needsYou(quest(queued)), false)
+assert.equal(replies(queued).length, 1)
+assert.ok(replies(queued)[0]!.id.startsWith("waits-older-"))
+now += 310_000
+server(30)
+await start(queued, true)
+await start(queued, true)
+assert.equal(replies(queued).length, 2)
+assert.equal(get("message", "older")?.note, "open")
+assert.equal(get("message", fixChatId(queued, quest(queued).help!.n))?.asks, true)
+assert.equal(needsYou(quest(queued)), true)
+console.log("A failed chat start reached the queued wake and asked once after 310 seconds.")
 
 for (const id of ["fresh", "reused"]) {
   fixture(id)
