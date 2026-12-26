@@ -449,8 +449,17 @@ try {
     await ctx.waitFor(`document.querySelector(".gq-page .qp-tabs")`, "quest page loaded")
 
     // Check 4 tabs in order + keyboard navigation (ArrowRight -> Agents -> Changes -> Proof)
-    const tabLabels = await ctx.evalPage<string[]>(`[...document.querySelectorAll('.qp-tabs [role=tab]')].map(b => b.textContent.trim())`)
+    const tabLabels = await ctx.evalPage<string[]>(`[...document.querySelectorAll('.qp-tabs [role=tab]')].map(b => b.firstElementChild.textContent.trim())`)
     need(tabLabels.join(",") === "Quest,Agents,Changes,Proof", `Unexpected tab labels: ${tabLabels.join(",")}`)
+    const styledCount = `(() => {
+      const count = document.querySelector('.qp-tabs .chg-count')
+      const add = count?.querySelector('.chg-add')
+      const del = count?.querySelector('.chg-del')
+      return add && del && getComputedStyle(count).gap === "5px" &&
+        getComputedStyle(count).fontVariantNumeric === "tabular-nums" &&
+        getComputedStyle(add).color !== getComputedStyle(del).color
+    })()`
+    await ctx.waitFor(styledCount, "Styled line counts before opening Changes")
 
     // Quest tab has NO diff-worker requests yet!
     need(!requests.some(u => u.includes("/diff-worker/")), "Quest tab must not load diff worker before opening Changes")
@@ -476,19 +485,32 @@ try {
     await ctx.waitFor(`location.pathname.endsWith("/agents") && document.querySelector("[data-agent-list]")`, "Escape from Agent page returned to Agents tab")
 
     // Open Changes tab -> @pierre/diffs renders streak.ts and badge.ts!
+    const styledChanges = `(() => {
+      const view = document.querySelector(".qp-changes-tab .chg")
+      const toggle = view?.querySelector(".chg-file-toggle")
+      return toggle && getComputedStyle(view).display === "grid" &&
+        getComputedStyle(toggle).flexBasis === "200px" && toggle.getBoundingClientRect().height >= 36
+    })()`
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="changes"]').click()`)
     await ctx.waitFor(`location.pathname.includes("/changes/") && document.querySelector(".chg-file") && document.body.innerText.includes("src/streak.ts")`, "Changes tab loaded with real git diff")
     await ctx.waitFor(`document.querySelector("diffs-container")`, "@pierre/diffs rendered inside Changes tab")
+    await ctx.waitFor(styledChanges, "Changes grid and file controls styled on first open")
     await Bun.sleep(250)
     if (shotsDir) await ctx.shot(join(shotsDir, "q15-changes-desktop-dark.png"))
 
     // Reload Changes tab address
+    await ctx.evalPage("window.beforeChangesReload = true")
     await ctx.cdp("Page.reload", {})
-    await ctx.waitFor(`document.querySelector('.qp-tabs [data-tab="changes"][aria-selected="true"]') && document.querySelector(".chg-file")`, "Changes tab survived reload")
+    await ctx.waitFor(`!window.beforeChangesReload && document.querySelector('.qp-tabs [data-tab="changes"][aria-selected="true"]') && document.querySelector(".chg-file")`, "Changes tab survived reload")
+    await ctx.waitFor(styledChanges, "Changes grid and file controls styled after reload")
 
     // Open Proof tab -> shows Judge evidence and helper check
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="proof"]').click()`)
     await ctx.waitFor(`location.pathname.endsWith("/proof") && document.body.innerText.includes("Verified streak counts") && document.body.innerText.includes("Checked: bun test passed")`, "Proof tab loaded")
+    await ctx.waitFor(`!document.querySelector(".chg") && ${styledCount}`, "Line counts stay styled after leaving Changes")
+    await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="changes"]').click()`)
+    await ctx.waitFor(styledChanges, "Changes grid and file controls styled on reopening")
+    await ctx.waitFor(`document.querySelector("diffs-container")`, "Diff rendered again after reopening Changes")
 
     // Jump targets: #w/lantern/quest/q-working/threads -> Agents; /shots or /evidence -> Proof; /task/q-working-4 -> Quest with task 4 open
     await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working/threads"`)
