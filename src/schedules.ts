@@ -33,6 +33,8 @@ export const scheduleHooks = {
 }
 
 const no = (why: string): never => { throw new Error(why) }
+/** Whether care comes here by itself. With "Care at night" off it runs only when the owner presses Run now. */
+const byItself = (p: Project) => !p.archived && p.care !== false
 const isScheduleId = (v: unknown): v is ScheduleId => typeof v === "string" && (SCHEDULE_IDS as readonly string[]).includes(v)
 
 function normalizePlaces(places?: Record<string, SchedulePlace>): Record<string, SchedulePlace> | undefined {
@@ -208,10 +210,10 @@ function advanceSlot(id: ScheduleId, now: number): number | undefined {
 
   if (id === "memory" || id === "learn") {
     const kind = CARE_KIND[id]
-    const active = all("project").filter(p => !p.archived)
+    const active = all("project").filter(byItself)
     const activeIds = new Set(active.map(p => p.id))
 
-    // Drop stale active waits for archived or removed workspaces.
+    // Drop stale active waits for workspaces that are archived, removed or have care switched off.
     if (places) {
       for (const pid of Object.keys(places)) {
         if (!activeIds.has(pid) && places[pid]?.waits) {
@@ -289,7 +291,7 @@ function recordNothingToDo(id: "memory" | "learn", p: Project, kind: "tidy" | "i
 async function stepCareWorkspace(id: "memory" | "learn", slot: number, projectId: string, now: number): Promise<void> {
   const kind = CARE_KIND[id]
   const p = get("project", projectId)
-  if (!p || p.archived) return
+  if (!p || !byItself(p)) return
 
   const st = slotStatus(p.id, kind, slot)
   if (st === "done" || st === "running" || st === "gave-up") return
@@ -384,7 +386,7 @@ export async function look(now = Date.now()): Promise<void> {
       if (slot !== undefined) readyCare.push({ id, slot })
     }
     if (!readyCare.length) return
-    const active = all("project").filter(p => !p.archived).sort((a, b) => a.id.localeCompare(b.id))
+    const active = all("project").filter(byItself).sort((a, b) => a.id.localeCompare(b.id))
     if (!active.length) {
       for (const { id, slot } of readyCare) {
         patchSchedule(id, s => (s.last !== undefined && s.last >= slot ? s : { ...s, last: now, said: "Nothing to do." }))

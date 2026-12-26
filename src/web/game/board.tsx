@@ -15,7 +15,8 @@
  * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
  *   when a quest moves into Live today.
  */
-import { can } from "../../rights.ts"
+import { sends } from "../device.ts"
+import { can, isOwner } from "../../rights.ts"
 import { Leaders, TavernView } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
 import {
@@ -31,7 +32,6 @@ import {
 import {
   badge,
   needsYou,
-  openWait,
   say,
   steps,
   usual,
@@ -46,23 +46,28 @@ import type {
   Message,
   Project,
   Quest,
-  Run,
+  Routine,
+  Settings,
   Server,
   Suggest,
   Task,
   Tier,
   User,
 } from "../../types.ts"
+import type { Need } from "../../needs.ts"
+import { counts, liveCounts, needsLabel, type AgentEntry, type Counts } from "../counts.ts"
 import { feel, vibrateMoment } from "../effects/feel.ts"
 import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
-import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks, useOwner } from "../live.ts"
+import { order, useAllTasks, useLeader, useLive, useOwner, useProjectArchived, useRole, useTasks, type State } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
+import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
+import { useKeptText } from "../kept-text.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
-import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
+import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
 import { useGlide } from "./glide.ts"
@@ -221,70 +226,6 @@ function projectServersFor(project: Project | undefined, servers: readonly Serve
   const set = new Set(project.servers ?? [])
   if (project.rule === "only") return enabled.filter(s => set.has(s.id))
   return enabled.filter(s => !set.has(s.id))
-}
-
-/** Extracts currently active workers (Doing[]) for a quest. */
-export function activeDoingOf(q: Quest, qTasks: readonly Task[], hero?: Leader): Doing[] {
-  if (over(q) || q.state === "paused" || q.state === "stuck") return []
-  const out: Doing[] = []
-  const short = isShortCheck(q)
-  if (q.leader && !q.leader.ended) {
-    out.push({
-      key: `${q.id}:leader`,
-      who: hero?.name ?? "Leader",
-      sigil: hero?.avatar,
-      kind: "leader",
-      does: q.state === "planning" ? "Writing the plan" : "Leading the party",
-      since: q.leader.started,
-      model: q.leader.model,
-      server: q.leader.server,
-    })
-  }
-  for (const t of qTasks) {
-    if (t.check && !t.check.ended) {
-      out.push({
-        key: `${q.id}:c:${t.id}`,
-        who: `Helper #${t.n}`,
-        kind: "checker",
-        does: `Checking ${t.plain || t.title}`,
-        since: t.check.started,
-        model: t.check.model,
-        server: t.check.server,
-      })
-    } else if (t.state === "running" && t.run && !t.run.ended) {
-      out.push({
-        key: `${q.id}:t:${t.id}`,
-        who: `${roleNames[t.role ?? "builder"]} #${t.n}`,
-        kind: "builder",
-        does: t.plain || t.title,
-        since: t.run.started,
-        model: t.run.model,
-        server: t.run.server,
-      })
-    }
-  }
-  if (short && q.judge && !q.judge.ended) {
-    out.push({
-      key: `${q.id}:short`,
-      who: "Short check",
-      kind: "checker",
-      does: "Checking merged work",
-      since: q.judge.started,
-      model: q.judge.model,
-      server: q.judge.server,
-    })
-  } else if (q.judge && !q.judge.ended) {
-    out.push({
-      key: `${q.id}:judge`,
-      who: q.round > 1 ? `Angel R${q.round}` : "Angel",
-      kind: "judge",
-      does: "Trying the whole quest",
-      since: q.judge.started,
-      model: q.judge.model,
-      server: q.judge.server,
-    })
-  }
-  return out
 }
 
 export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonly QuestStep[]): { value: number; parts: ProgressParts } {
@@ -490,6 +431,9 @@ export function computeBoardTelemetry({
   notes,
   usualMap,
   model,
+  agents,
+  runningQuests,
+  routines,
   now,
 }: {
   quests: readonly Quest[]
@@ -499,32 +443,34 @@ export function computeBoardTelemetry({
   notes: readonly Message[]
   usualMap?: Usual
   model?: EtaModel
+  agents?: readonly AgentEntry[]
+  runningQuests?: readonly Quest[]
+  routines?: readonly Routine[]
   now: number
 }): BoardTelemetry {
-  // 1. Active agents by server & model
+  // 1. Active agents by server & model (taken from src/web/counts.ts)
+  const fallbackCounts = agents && runningQuests
+    ? undefined
+    : counts({
+        projects: project ? [project] : [],
+        quests,
+        tasks: [...tasksByQuest.values()].flat(),
+        routines,
+        now,
+      })
+  const fallbackScope = fallbackCounts ? (project ? fallbackCounts.forProject(project.id) : fallbackCounts.all) : undefined
+  const activeAgentList = agents ?? fallbackScope!.agents
+  const runningList = runningQuests ?? fallbackScope!.runningQuests
   const byServer = new Map<string, { count: number; models: Map<string, number> }>()
-  let activeAgents = 0
-  const recordRun = (run: Run | undefined) => {
-    if (!run || run.ended !== undefined) return
-    activeAgents++
-    const srv = run.server || "local"
+  for (const a of activeAgentList) {
+    const srv = a.server || "local"
     let entry = byServer.get(srv)
     if (!entry) byServer.set(srv, entry = { count: 0, models: new Map() })
     entry.count++
-    const m = shortModel(run.model || "") || "default"
+    const m = a.model || "default"
     entry.models.set(m, (entry.models.get(m) ?? 0) + 1)
   }
-
-  for (const q of quests) {
-    if (over(q) || q.state === "paused" || q.state === "stuck") continue
-    recordRun(q.leader)
-    recordRun(q.judge)
-    if (q.short?.by && q.short.by.thread !== q.judge?.thread) recordRun(q.short.by)
-    for (const t of tasksByQuest.get(q.id) ?? []) {
-      recordRun(t.run)
-      recordRun(t.check)
-    }
-  }
+  const activeAgents = activeAgentList.length
 
   const serverPairs = [...byServer.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
   const agentsText = activeAgents === 0
@@ -563,7 +509,8 @@ export function computeBoardTelemetry({
           if (!s.load) return `${s.id}: enabled`
           if (!s.load.online) return `${s.id}: offline${s.load.error ? ` (${s.load.error})` : ""}`
           const pct = Math.round((s.load.load1 / Math.max(1, s.load.cores)) * 100)
-          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${s.load.turns !== undefined ? `, ${s.load.turns} at work` : ""})`
+          const srvAgents = byServer.get(s.id)?.count ?? 0
+          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${srvAgents > 0 ? `, ${srvAgents} ${srvAgents === 1 ? "agent" : "agents"}` : ""})`
         })
         .join(" · ")
   const loadTone: Tone = offlineServers.length > 0 || (loadPct !== undefined && loadPct >= 85) ? "bad" : "calm"
@@ -597,11 +544,9 @@ export function computeBoardTelemetry({
     ? `Median time from wish to live across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
-  // 6. Soonest ETA among actively running quests
+  // 6. Soonest ETA among actively running quests (from src/web/counts.ts)
   let nextLive: { eta: Eta; quest: Quest } | undefined
-  for (const q of quests) {
-    if (!busy(q) || q.wants || openWait(q).open) continue
-    if (!q.anyway && q.behind?.length) continue
+  for (const q of runningList) {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const g = questGlance(q, {
       tasks: qTasks,
@@ -658,64 +603,35 @@ function buildSummarySentence({
   youCount,
   runCount,
   waitCount,
-  chains,
   todayCount,
   nextLive,
   guest,
-  openSuggestions,
-  limitWaits = 0,
 }: {
   youCount: number
   runCount: number
   waitCount: number
-  chains: readonly WaitChainGroup[]
+  chains?: readonly WaitChainGroup[]
   todayCount: number
   nextLive?: { eta: Eta; quest: Quest }
   guest?: boolean
-  openSuggestions: number
-  /** Quests that stand still because a model has nothing left. */
+  openSuggestions?: number
   limitWaits?: number
 }): string {
   const parts: string[] = []
-  const totalNeeds = youCount + (guest ? 0 : openSuggestions)
-  if (totalNeeds > 0) {
-    parts.push(guest ? `${totalNeeds} for the owner` : `${totalNeeds} ${totalNeeds === 1 ? "needs" : "need"} you`)
+  if (youCount > 0) {
+    parts.push(guest ? `${youCount} for the owner` : needsLabel(youCount))
   }
   if (runCount > 0) parts.push(`${runCount} running`)
-  if (!runCount && limitWaits > 0) {
-    parts.push(`${limitWaits} ${limitWaits === 1 ? "waits" : "wait"} until a model has its limit back`)
-  } else if (!guest && nextLive) {
+  if (waitCount > 0) parts.push(`${waitCount} waiting`)
+  if (!guest && nextLive && runCount > 0) {
     parts.push(`next live in ${formatAboutEta(nextLive.eta)}`)
-  } else {
-    const biggestChain = chains.find((c): c is Extract<WaitChainGroup, { kind: "chain" }> => c.kind === "chain")
-    if (biggestChain) parts.push(`${biggestChain.quests.length} wait for Quest ${biggestChain.blockerN}`)
-    else if (waitCount > 0) parts.push(`${waitCount} ${guest ? "queued" : "waiting"}`)
+  } else if (parts.length < 3 && todayCount > 0) {
+    parts.push(`${todayCount} live today`)
   }
-  if (parts.length < 3 && todayCount > 0) parts.push(`${todayCount} live today`)
   if (!parts.length) return "All quiet on this board."
-  if (!guest && !totalNeeds) parts.push("nothing for you to do")
+  if (!guest && !youCount) parts.push("nothing for you to do")
   const joined = parts.join(", ")
   return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
-}
-
-// ==========================================================================
-// 3. SMALL GEOMETRIC GLYPHS
-// ==========================================================================
-
-function SearchGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4.2-4.2" />
-    </svg>
-  )
-}
-
-function ChainGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M6 5h12v5H6z M12 10v4 M4 14h16v5H4z" />
-    </svg>
-  )
 }
 
 // ==========================================================================
@@ -807,14 +723,14 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
   return (
     <article
       className="gb-row suggest-card"
-      data-row={s.state === "open" ? "you" : "done"}
+      data-row={s.state === "open" ? "wait" : "done"}
       data-state={s.state}
       data-kind={s.kind}
       data-expanded={open || undefined}
       aria-label={`${suggestStateLabel(s.state)}: ${suggestTitleOf(s)}`}
     >
       <div className="gb-row-top">
-        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: s.state === "open" ? "var(--gold)" : "var(--dim)" }}>
+        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: s.state === "open" ? "var(--silver)" : "var(--dim)" }}>
           <Glyph name="bolt" size={18} />
         </span>
 
@@ -836,7 +752,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
         {s.state === "open" && (
           <div className="gb-row-act">
             <Button
-              kind="you"
+              kind="main"
               size="sm"
               loading={busyAct === "do"}
               disabled={!connected || !!busyAct}
@@ -889,7 +805,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 </div>
               )}
               <details className="suggest-fold">
-                <summary>Read the skill</summary>
+                <summary className="fold-sum"><Icon name="down" size={14} />Read the skill</summary>
                 <pre className="suggest-skill-text">{toValue}</pre>
               </details>
             </div>
@@ -1138,7 +1054,11 @@ function CardActionRow({
   hidePrimary?: boolean
 }) {
   const [write, setWrite] = useState<"change" | "add">()
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useKeptText(`quest ${q.id}`)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const type = (t: string) => { draftRef.current = t; setDraft(t) }
   const mainAction = status.act?.what
 
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
@@ -1153,18 +1073,21 @@ function CardActionRow({
   const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = canOrders && can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
 
+  const voice = useQuestVoice(q, write, setWrite, changes, !!adds)
+
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
-  if (!hasAny && !write) return null
+  if (!hasAny && !write) return voice.offers
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const text = draft.trim()
-    if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
-      setDraft("")
+  const send = () => {
+    const text = draftRef.current.trim()
+    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      notifySent(voice.field, text)
+      type("")
       setWrite(undefined)
     }
   }
+  const submit = (e: FormEvent) => { e.preventDefault(); send() }
 
   return (
     <>
@@ -1237,16 +1160,17 @@ function CardActionRow({
       {write && (
         <form className="gb-inline-form" onSubmit={submit}>
           <textarea
+            ref={areaRef}
             name="text"
             rows={3}
             autoFocus
             maxLength={8000}
             value={draft}
-            onChange={e => setDraft(e.target.value)}
+            onChange={e => type(e.target.value)}
             aria-label={write === "change" ? "What to change" : "What to add"}
             placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (sends(e)) {
                 e.preventDefault()
                 e.currentTarget.form?.requestSubmit()
               }
@@ -1256,6 +1180,7 @@ function CardActionRow({
               }
             }}
           />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={type} textarea={areaRef} onSend={send} hideOffer />
           <div className="gb-actions">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send
@@ -1266,6 +1191,7 @@ function CardActionRow({
           </div>
         </form>
       )}
+      {voice.offers}
     </>
   )
 }
@@ -1314,6 +1240,8 @@ export type QuestCardViewProps = {
   titleOf?: (n: number) => string | undefined
   owner: boolean
   locked?: boolean
+  /** Overrides say().group when counts.ts classifies an archived-room quest as waiting. */
+  groupOverride?: StatusGroup
   full?: boolean
   chosen?: boolean
   selected?: boolean
@@ -1340,6 +1268,7 @@ export const QuestCardView = memo(function QuestCardView({
   titleOf,
   owner,
   locked,
+  groupOverride,
   full,
   chosen,
   selected,
@@ -1382,10 +1311,10 @@ export const QuestCardView = memo(function QuestCardView({
   )
 
   const href = `#${questPath(q)}`
-  const showNeeds = canAct && status.needs
-  const rowKind: StatusGroup = status.group
+  const rowKind: StatusGroup = groupOverride ?? status.group
+  const showNeeds = canAct && status.needs && rowKind === "you"
   const isOpen = !expandable || expanded
-  const primaryAct = canAct ? status.act : undefined
+  const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
   const showPrimaryOnRow = expandable && !!primaryAct
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
@@ -1397,6 +1326,11 @@ export const QuestCardView = memo(function QuestCardView({
     setExpanded(next)
   }
 
+  const helpView = owner && (
+    (q.state === "stuck" && (q.help?.state === "looking" || q.help?.state === "asked"))
+    || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
+  ) ? q.help!.state : undefined
+
   const rowSummary = (
     <>
       <div className="gb-row-head">
@@ -1404,7 +1338,7 @@ export const QuestCardView = memo(function QuestCardView({
         <span className="gb-row-title">{q.title}</span>
       </div>
 
-      {rowKind === "run" ? (
+      {rowKind === "run" && !helpView ? (
         <RunningPartySummary
           hero={owner ? hero : undefined}
           workers={owner ? glance.now : []}
@@ -1428,6 +1362,7 @@ export const QuestCardView = memo(function QuestCardView({
       data-group={status.group}
       data-row={rowKind}
       data-needs={showNeeds || undefined}
+      data-help={helpView}
       data-full={full || undefined}
       data-chosen={chosen || undefined}
       data-selected={selected || chosen || undefined}
@@ -1687,7 +1622,7 @@ const ChainPlate = memo(function ChainPlate({
         {bq && <QuestArt q={bq} size={28} />}
         <div className="gb-chain-main">
           <div className="gb-chain-title">
-            <ChainGlyph />
+            <Icon name="queue" size={14} />
             <span>
               <strong className="gk-num">{chain.quests.length}</strong> wait for Quest {chain.blockerN}
             </span>
@@ -1835,6 +1770,56 @@ export function OpenNotesSection({
   )
 }
 
+function BoardNeedRow({
+  need,
+  projectName,
+  onGo,
+}: {
+  need: Need
+  projectName?: string
+  onGo?: (to: string) => void
+}) {
+  const hash = need.url.indexOf("#")
+  const routePath = hash >= 0 ? need.url.slice(hash + 1) : need.url.replace(/^\/+/, "")
+  const prefix = projectName ? `${projectName}: ` : ""
+  const title = prefix && need.title.startsWith(prefix) ? need.title.slice(prefix.length) : need.title
+  const actionLabel = need.kind === "question" ? "Answer" : "Open"
+  const open = () => {
+    feel("open")
+    if (onGo) onGo(routePath)
+    else go(routePath)
+  }
+
+  return (
+    <article
+      className="gb-row gb-need-item"
+      data-row="you"
+      data-needs="true"
+      data-need={need.key}
+      data-need-kind={need.kind}
+    >
+      <div className="gb-row-top">
+        <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: "var(--silver)" }}>
+          <Glyph name="bolt" size={18} />
+        </span>
+
+        <button type="button" className="gb-row-main" onClick={open}>
+          <span className="gb-row-head">
+            <span className="gb-row-title">{title}</span>
+          </span>
+          {need.body && <span className="gb-row-why">{need.body}</span>}
+        </button>
+
+        <div className="gb-row-act">
+          <Button kind="you" size="sm" tip={need.body || need.title} onClick={open}>
+            {actionLabel}
+          </Button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
 // ==========================================================================
 // 9. PURE QUESTS BOARD VIEW (QuestsView)
 // ==========================================================================
@@ -1847,7 +1832,11 @@ export type QuestsViewProps = {
   projects?: Project[]
   servers?: Server[]
   notes: Message[]
+  messages?: Message[]
   suggestions?: Message[]
+  routines?: Routine[]
+  settings?: Settings
+  counts?: Counts
   users?: User[]
   me?: User
   chosen: string
@@ -1859,6 +1848,7 @@ export type QuestsViewProps = {
   now?: number
   onHistory?: () => void
   onOpenQuest?: (q: Quest) => void
+  onGo?: (to: string) => void
   onSuggest?: (id: string, what: "do" | "no") => boolean
   tell?: (id: string, what: string, text?: string) => boolean
   renderCard?: (q: Quest, ctx: { project?: Project; usualMap?: Usual; titleOf: (n: number) => string | undefined }) => ReactNode
@@ -1872,7 +1862,11 @@ export const QuestsView = memo(function QuestsView({
   projects,
   servers = [],
   notes,
+  messages,
   suggestions = [],
+  routines,
+  settings,
+  counts: countsProp,
   users,
   me,
   chosen,
@@ -1884,6 +1878,7 @@ export const QuestsView = memo(function QuestsView({
   now: overrideNow,
   onHistory,
   onOpenQuest,
+  onGo,
   onSuggest,
   tell,
   renderCard,
@@ -2026,6 +2021,45 @@ export const QuestsView = memo(function QuestsView({
     [guest, isOwnerHere, suggestions],
   )
 
+  const allCounts = useMemo(() => {
+    if (countsProp) return countsProp
+    const projList = projects ?? (project ? [project] : [])
+    const viewerOwner = me ? isOwner(me) : !guest
+    const viewerMember = !guest && !viewerOwner ? me?.id : undefined
+    return counts({
+      projects: projList,
+      quests: allQuests ?? quests,
+      tasks,
+      messages: messages ?? notes,
+      users: users ?? (me ? [me] : []),
+      leaders,
+      routines,
+      settings,
+      guest,
+      owner: viewerOwner,
+      ...(viewerMember ? { member: viewerMember } : {}),
+      now: refNow,
+    })
+  }, [countsProp, projects, project, allQuests, quests, tasks, messages, notes, users, me, leaders, routines, settings, guest, refNow])
+
+  const scope = useMemo(() => {
+    if (project) return allCounts.forProject(project.id)
+    return allCounts.all
+  }, [allCounts, project])
+
+  const otherNeeds = useMemo(() => (guest ? [] : scope.otherNeeds), [guest, scope.otherNeeds])
+
+  const remainingNotes = useMemo(() => {
+    if (!otherNeeds.length) return notes
+    const unreadIds = new Set(
+      otherNeeds
+        .filter(n => n.kind === "unread" && n.key.startsWith("note:"))
+        .map(n => n.key.slice(5)),
+    )
+    if (!unreadIds.size) return notes
+    return notes.filter(m => !unreadIds.has(m.id))
+  }, [notes, otherNeeds])
+
   const allGrouped = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const doneNewest = (a: Quest, b: Quest) =>
@@ -2033,6 +2067,7 @@ export const QuestsView = memo(function QuestsView({
 
     const buckets: Record<StatusGroup, Quest[]> = { you: [], run: [], wait: [], done: [] }
     const statusById = new Map<string, Status>()
+    const groupById = new Map<string, StatusGroup>()
     for (const q of quests) {
       const p = projectById.get(q.project)
       const tMap = titleByProject.get(q.project)
@@ -2044,15 +2079,17 @@ export const QuestsView = memo(function QuestsView({
         title: tMap ? n => tMap.get(n) : undefined,
         now: overrideNow,
       })
+      const group: StatusGroup = allCounts.questGroup.get(q.id) ?? (q.state === "delivered" || q.state === "stopped" ? "done" : "wait")
       statusById.set(q.id, st)
-      buckets[st.group].push(q)
+      groupById.set(q.id, group)
+      buckets[group].push(q)
     }
     buckets.you.sort(latest)
     buckets.run.sort(latest)
     buckets.wait.sort(latest)
     buckets.done.sort(doneNewest)
-    return { buckets, statusById }
-  }, [quests, projectById, titleByProject, tasksByQuest, guest, overrideNow])
+    return { buckets, statusById, groupById }
+  }, [quests, projectById, titleByProject, tasksByQuest, guest, overrideNow, allCounts.questGroup])
 
   const telemetry = useMemo(() => {
     if (guest) return undefined
@@ -2064,9 +2101,12 @@ export const QuestsView = memo(function QuestsView({
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
       model: project ? etaModelByProject.get(project.id) : undefined,
+      agents: scope.agents,
+      runningQuests: scope.runningQuests,
+      routines,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, refNow])
+  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []
@@ -2238,20 +2278,23 @@ export const QuestsView = memo(function QuestsView({
     quests.length > 0,
   )
 
+  const filteredOtherNeeds = useMemo(() => {
+    if (guest || (stateFilter !== "all" && stateFilter !== "you") || leaderFilter !== "all") return []
+    if (!qNorm) return otherNeeds
+    return otherNeeds.filter(n => `${n.title} ${n.body}`.toLowerCase().includes(qNorm))
+  }, [guest, stateFilter, leaderFilter, qNorm, otherNeeds])
+
   const summaryLine = useMemo(
     () =>
       buildSummarySentence({
-        youCount: allGrouped.buckets.you.length,
-        runCount: allGrouped.buckets.run.length,
-        waitCount: allGrouped.buckets.wait.length,
-        chains: allWaitGroups,
+        youCount: guest ? scope.forOwner : scope.needsYou,
+        runCount: scope.running,
+        waitCount: scope.waiting,
         todayCount: allTodayWins.length,
         nextLive: telemetry?.nextLive,
         guest,
-        openSuggestions: openSuggestions.length,
-        limitWaits: allGrouped.buckets.wait.filter(q => openWait(q).cause === "limit").length,
       }),
-    [allGrouped.buckets, allWaitGroups, allTodayWins.length, telemetry?.nextLive, guest, openSuggestions.length],
+    [scope.forOwner, scope.needsYou, scope.running, scope.waiting, allTodayWins.length, telemetry?.nextLive, guest],
   )
 
   const handleTell = useCallback(
@@ -2286,6 +2329,7 @@ export const QuestsView = memo(function QuestsView({
         titleOf={titleOf}
         owner={owner}
         locked={!!p?.archived}
+        groupOverride={allGrouped.groupById.get(q.id)}
         full
         expandable
         defaultExpanded={q.id === chosen}
@@ -2302,7 +2346,7 @@ export const QuestsView = memo(function QuestsView({
   }
 
   // Empty board state
-  if (!quests.length && !notes.length && !openSuggestions.length) {
+  if (!quests.length && !notes.length && !otherNeeds.length && !openSuggestions.length) {
     return (
       <div className="gb-root board-quests">
         {owner && telemetry && (
@@ -2329,17 +2373,17 @@ export const QuestsView = memo(function QuestsView({
   }
 
   const youTitle = guest ? "Waits for the owner" : "Needs you"
-  const youTotal = allGrouped.buckets.you.length + openSuggestions.length
-  const totalMatches = filtered.you.length + filtered.run.length + filtered.wait.length + filtered.done.length
-  const hasMainCol = filtered.you.length > 0 || openSuggestions.length > 0 || notes.length > 0 || filtered.run.length > 0
+  const youTotal = guest ? scope.forOwner : scope.needsYou
+  const totalMatches = filtered.you.length + filteredOtherNeeds.length + filtered.run.length + filtered.wait.length + filtered.done.length
+  const hasMainCol = filtered.you.length > 0 || filteredOtherNeeds.length > 0 || openSuggestions.length > 0 || remainingNotes.length > 0 || filtered.run.length > 0
   const hasSideCol = waitGroups.length > 0 || todayWins.length > 0 || olderDone.length > 0
   const splitDesktop = hasMainCol && hasSideCol
 
   const filterTabs: { id: StateFilter; label: string; count?: number; tone?: Tone }[] = [
-    { id: "all", label: "All", count: quests.length + openSuggestions.length },
+    { id: "all", label: "All", count: quests.length + otherNeeds.length },
     { id: "you", label: guest ? "For owner" : "Needs you", count: youTotal, tone: youTotal > 0 ? "you" : undefined },
-    { id: "run", label: "Running", count: allGrouped.buckets.run.length, tone: allGrouped.buckets.run.length > 0 ? "run" : undefined },
-    { id: "wait", label: "Waiting", count: allGrouped.buckets.wait.length },
+    { id: "run", label: "Running", count: scope.running, tone: scope.running > 0 ? "run" : undefined },
+    { id: "wait", label: "Waiting", count: scope.waiting },
     { id: "done", label: "Done", count: allGrouped.buckets.done.length },
   ]
 
@@ -2411,7 +2455,7 @@ export const QuestsView = memo(function QuestsView({
 
           <div className="gb-filter-inputs">
             <div className="gb-search-wrap">
-              <span className="gb-search-icon"><SearchGlyph /></span>
+              <span className="gb-search-icon"><Icon name="search" size={14} /></span>
               <input
                 ref={searchInputRef}
                 type="search"
@@ -2505,10 +2549,10 @@ export const QuestsView = memo(function QuestsView({
         />
       ) : (
         <div className="gb-deck" ref={deckRef} data-split={splitDesktop || undefined}>
-          {/* PRIMARY COMMAND COLUMN: Needs you (+ suggestions), Running (the heart!), Open notes */}
+          {/* PRIMARY COMMAND COLUMN: Needs you, Suggestions (own section), Running, Open notes */}
           {hasMainCol && (
             <div className="gb-col-main">
-              {(filtered.you.length > 0 || (openSuggestions.length > 0 && (stateFilter === "all" || stateFilter === "you"))) && (
+              {(filtered.you.length > 0 || filteredOtherNeeds.length > 0) && (
                 <section className="gb-section" aria-label={youTitle}>
                   <div className="gb-section-head">
                     <h2
@@ -2518,23 +2562,43 @@ export const QuestsView = memo(function QuestsView({
                     >
                       <span>{youTitle}</span>
                       <span className="gb-ftab-n" data-tone="you">
-                        {filtered.you.length + (stateFilter === "all" || stateFilter === "you" ? openSuggestions.length : 0)}
+                        {filtered.you.length + filteredOtherNeeds.length}
                       </span>
                     </h2>
                   </div>
                   <div className="gb-rows">
                     {filtered.you.map(q => rowNode(q))}
-                    {(stateFilter === "all" || stateFilter === "you")
-                      && openSuggestions.map(m => (
-                        <SuggestionCardView
-                          key={m.id}
-                          m={m}
-                          project={projectById.get(m.project)}
-                          connected={connected}
-                          compact
-                          onAct={onSuggest}
-                        />
-                      ))}
+                    {filteredOtherNeeds.map(n => (
+                      <BoardNeedRow
+                        key={n.key}
+                        need={n}
+                        projectName={n.project ? projectById.get(n.project)?.name : project?.name}
+                        onGo={onGo}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {openSuggestions.length > 0 && stateFilter === "all" && !qNorm && (
+                <section className="gb-section" aria-label="Suggestions">
+                  <div className="gb-section-head">
+                    <h2 className="gb-section-title group-head" data-group="suggestions">
+                      <span>Suggestions</span>
+                      <span className="gb-ftab-n">{openSuggestions.length}</span>
+                    </h2>
+                  </div>
+                  <div className="gb-rows">
+                    {openSuggestions.map(m => (
+                      <SuggestionCardView
+                        key={m.id}
+                        m={m}
+                        project={projectById.get(m.project)}
+                        connected={connected}
+                        compact
+                        onAct={onSuggest}
+                      />
+                    ))}
                   </div>
                 </section>
               )}
@@ -2553,9 +2617,9 @@ export const QuestsView = memo(function QuestsView({
                 </section>
               )}
 
-              {notes.length > 0 && stateFilter === "all" && !qNorm && (
+              {remainingNotes.length > 0 && stateFilter === "all" && !qNorm && (
                 <OpenNotesSection
-                  notes={notes}
+                  notes={remainingNotes}
                   projects={projects ?? (project ? [project] : undefined)}
                   users={users}
                   me={me}
@@ -2702,22 +2766,37 @@ export const QuestsView = memo(function QuestsView({
 // 10. BOARD SHELL (Drop-in replacement for src/web/board.tsx's Board)
 // ==========================================================================
 
+export type BoardProps = {
+  project?: Project
+  view: string
+  quest: string
+  live?: State
+  tasks?: Task[]
+  now?: number
+  onGo?: (to: string) => void
+}
+
 export function Board({
   project,
   view,
   quest,
-}: {
-  project?: Project
-  view: string
-  quest: string
-}) {
-  const live = useLive()
-  const allTasks = useAllTasks()
+  live: propLive,
+  tasks: propTasks,
+  now: propNow,
+  onGo,
+}: BoardProps) {
+  const liveStore = useLive()
+  const allTasksStore = useAllTasks()
+  const live = propLive ?? liveStore
+  const allTasks = propTasks ?? allTasksStore
+  const nav = onGo ?? go
   const guest = live.me?.role === "guest"
   const archived = !!project?.archived
   const tab = !guest && project && BOARD_TABS.some(t => t.id === view) ? view : "board"
   const base = `w/${project!.id}`
   const projectId = project?.id
+
+  const allCounts = liveCounts(live, allTasks, propNow)
 
   const notes = useMemo(
     () =>
@@ -2756,7 +2835,7 @@ export function Board({
           className="back"
           aria-label="Back to the map"
           icon={<Glyph name="back" size={16} />}
-          onClick={() => go(base)}
+          onClick={() => nav(base)}
         >
           Map
         </Button>
@@ -2772,7 +2851,7 @@ export function Board({
             <Tabs
               items={BOARD_TABS}
               value={tab}
-              onChange={id => go(`${base}/${id}`)}
+              onChange={id => nav(`${base}/${id}`)}
               label="Board sections"
             />
           </div>
@@ -2808,7 +2887,11 @@ export function Board({
           projects={live.project}
           servers={live.server}
           notes={notes}
+          messages={live.message}
           suggestions={suggestions}
+          routines={live.routine}
+          settings={live.settings[0]}
+          counts={allCounts}
           users={live.user}
           me={live.me}
           chosen={quest}
@@ -2816,8 +2899,10 @@ export function Board({
          
           project={project}
           connected={live.state === "open"}
-          onHistory={project ? () => go(`w/${project.id}/history`) : undefined}
-          onOpenQuest={q => go(questPath(q))}
+          now={propNow}
+          onGo={nav}
+          onHistory={project ? () => nav(`w/${project.id}/history`) : undefined}
+          onOpenQuest={q => nav(questPath(q))}
         />}
       </div>
 
@@ -2826,3 +2911,5 @@ export function Board({
     </div>
   )
 }
+
+export const BoardView = Board

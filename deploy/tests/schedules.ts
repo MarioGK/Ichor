@@ -7,6 +7,7 @@
  * - restart in a slot repeats nothing; "Nothing to do" counts as done and is said so
  * - waiting reasons (quest building, God in a turn, no own server room), 6-hour fallback, skip at next slot
  * - failed once retries once more in the same slot (and stops after 2 failures)
+ * - "Care at night" off for a workspace: only Run now runs there
  * - one run at a time per workspace; threads never waits for care
  * - routine pruning to at most 40 newest per kind and workspace
  * - runNow("habit:<id>") with new id and open-note guard; takeBack dispatch
@@ -316,6 +317,19 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     need(maxConcurrentInProj === 1, `Expected at most 1 care run at a time per workspace, saw ${maxConcurrentInProj}`)
     need(threadsRanWhileCareBlocked, "Threads job waited for care instead of running independently.")
     need(get("schedule", "threads")!.said === "Settled 0 threads", `Bad threads said: ${get("schedule", "threads")!.said}`)
+
+    // 8b. "Care at night" off for one workspace: nothing by itself, no wait and no skip, and Run now still works.
+    const pOff = save("project", { ...p, id: "p-care-off", name: "Care off", url: "https://example.invalid/care-off.git", care: false })
+    await schedules.look(Date.parse("2026-11-12T03:00:00Z"))
+    const offRuns = () => all("routine").filter(r => r.project === pOff.id)
+    need(!offRuns().length, `Care ran by itself although it is off: ${JSON.stringify(offRuns())}`)
+    for (const id of ["memory", "learn"] as const) {
+      need(!get("schedule", id)!.places?.[pOff.id], `${id} must not say that a workspace with care off waits or was skipped.`)
+    }
+    schedules.runNow("memory", pOff.id)
+    eq(offRuns().length, 1, "Run now must still work with care off")
+    await Bun.sleep(5)
+    remove("project", pOff.id)
 
     // 9. Prune routines to at most 40 newest per kind and workspace.
     for (let i = 0; i < 45; i++) {

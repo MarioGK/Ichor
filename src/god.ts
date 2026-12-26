@@ -20,7 +20,7 @@ import { hide, looksSecret } from "./secret.ts"
 import { place, takes } from "./servers.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
-import { applyWakeAnswer, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
+import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, TurnDone, When } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
@@ -353,7 +353,12 @@ const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Qu
 function settleNotes(p: Project) {
   for (const m of openNotes(p)) {
     if (m.wake) {
-      if (!isWakeActive(m)) close(m, "dropped", get("quest", m.wake.quest), "Quest is no longer stuck")
+      if (!isWakeActive(m)) {
+        const q = get("quest", m.wake.quest)
+        const why = q && q.state !== "stuck" && q.help?.case ? "The step already moved on" : "Quest is no longer stuck"
+        close(m, "dropped", q, why)
+        if (q && q.state !== "stuck" && q.help?.case && q.help.n === m.wake.n) dropQuestCase(q, why)
+      }
       continue
     }
     const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))

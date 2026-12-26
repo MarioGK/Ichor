@@ -59,15 +59,18 @@ type Common<T> = {
   usual?: T
   /** What has to be confirmed before a dangerous change, or nothing. */
   ask?: (v: T) => string | undefined
+  /** It also changes with another setting beside it. */
+  follows?: boolean
   children?: ReactNode
 }
 /** What every row with a value does. `text` says a value in words. */
-function useRow<T>({ s, value, save, usual, ask, children }: Common<T>, text: (v: T) => string) {
-  const id = useId(), k = useKeeper(`${useContext(Space)}/${s.id}`, value, save)
-  const [asked, setAsked] = useState<{ v: T; why: string }>()
-  const put = (v: T) => { const why = same(v, k.has) ? undefined : ask?.(v); if (why) setAsked({ v, why }); else { setAsked(undefined); void k.keep(v) } }
+function useRow<T>({ s, value, save, usual, ask, follows, children }: Common<T>, text: (v: T) => string) {
+  const id = useId(), k = useKeeper(`${useContext(Space)}/${s.id}`, value, save, follows)
+  // The sentence is made anew each time it shows: a limit of money in it may have changed meanwhile.
+  const [asked, setAsked] = useState<{ v: T }>()
+  const put = (v: T) => { const why = same(v, k.has) ? undefined : ask?.(v); if (why) setAsked({ v }); else { setAsked(undefined); void k.keep(v) } }
   const below = <>
-    {asked && <div className="st-note" data-bad="" role="alert"><p>{asked.why}</p><div className="orders">
+    {asked && <div className="st-note" data-bad="" role="alert"><p>{ask?.(asked.v)}</p><div className="orders">
       <Button kind="main" size="sm" onClick={() => { setAsked(undefined); void k.keep(asked.v) }}>Yes, change it</Button>
       <Button size="sm" onClick={() => { setAsked(undefined); k.drop() }}>No</Button></div></div>}
     {children}
@@ -85,10 +88,10 @@ export function Switch(p: Common<boolean>) {
 }
 
 export type Option<T extends string> = readonly [value: T, label: string, what?: string]
-/** One of a few. They are all seen at once; from six on it is a list to open. */
+/** One of a few. They are all seen at once; from nine on it is a list to open. */
 export function Choice<T extends string>({ options, ...p }: Common<T> & { options: readonly Option<T>[] }) {
   const { id, k, put, row } = useRow(p, v => options.find(o => o[0] === v)?.[1] ?? v)
-  if (options.length > 5) return <Row {...row}><select id={id} aria-describedby={`${id}-w`} value={k.now.shown} onChange={e => put(e.target.value as T)}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>
+  if (options.length > 8) return <Row {...row}><select id={id} aria-describedby={`${id}-w`} value={k.now.shown} onChange={e => put(e.target.value as T)}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>
   return <Row {...row} id={undefined}>
     <div className="st-choice" role="radiogroup" aria-label={p.s.name} aria-description={p.s.what} data-tall={options.some(o => o[2]) || undefined}>
       {options.map(([v, l, what]) => <label key={v} data-on={k.now.shown === v || undefined}>

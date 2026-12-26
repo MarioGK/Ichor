@@ -44,32 +44,16 @@ export function proofShotIds(q: Quest, tasks: Task[]): Set<string> {
   return ids
 }
 
-/** Distinct geometric mark per proof state (never colour alone); green only for `proven`. */
+/** Distinct forged icon per proof state (never colour alone); green only for `proven`. */
 export function ProofMark({ state, size = 18 }: { state: Row["state"]; size?: number }) {
+  const name =
+    state === "proven" ? "check"
+      : state === "picture" ? "picture"
+      : state === "not" ? "alert"
+      : state === "runs" ? "now"
+      : "clock"
   return <span className="proof-mark" data-proof={state} aria-hidden="true">
-    <svg width={size} height={size} viewBox="0 0 18 18">
-      {state === "proven" && <>
-        <path className="pm-shape" d="M9 1.5L16.5 9 9 16.5 1.5 9z" />
-        <path className="pm-glyph" d="M5.6 9.2l2.2 2.2 4.6-4.8" />
-      </>}
-      {state === "picture" && <>
-        <rect className="pm-shape" x="2.2" y="3.2" width="13.6" height="11.6" rx="1.6" />
-        <path className="pm-glyph" d="M4.2 12.6l3-3.2 2.2 2.1 2-2.4 2.4 3.5" />
-        <circle className="pm-dot" cx="12.2" cy="6.6" r="1.1" />
-      </>}
-      {state === "not" && <>
-        <path className="pm-shape" d="M9 1.5L15.2 4.8v8.4L9 16.5 2.8 13.2V4.8z" />
-        <path className="pm-glyph" d="M6.6 6.6l4.8 4.8 M11.4 6.6l-4.8 4.8" />
-      </>}
-      {state === "runs" && <>
-        <path className="pm-shape" d="M9 1.5L16.5 9 9 16.5 1.5 9z" />
-        <path className="pm-core" d="M9 5.5L12.5 9 9 12.5 5.5 9z" />
-      </>}
-      {state === "waits" && <>
-        <circle className="pm-shape" cx="9" cy="9" r="6.8" />
-        <path className="pm-glyph" d="M9 5.3v3.9l2.6 1.6" />
-      </>}
-    </svg>
+    <Icon name={name} size={size} />
   </span>
 }
 

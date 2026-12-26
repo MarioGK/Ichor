@@ -78,20 +78,28 @@ writeCgroup(cgroupDir, {
 })
 
 const r1 = readOwnUse({ dir: cgroupDir, now: 1_000_000 })
-ok("reads cgroup files accurately", !!r1
+ok("reads cgroup files accurately and omits busy on first reading", !!r1
   && r1.use.name === "beta"
   && r1.use.cores === 4
   && r1.use.usedBytes === 491184128
   && r1.use.maxBytes === TWO_GB
   && r1.use.fixedBytes === 491184128 - 40000000 - 60000000 - 11184128
   && r1.use.short === false
-  && r1.use.busy === 0,
+  && !("busy" in r1.use),
   r1 ? JSON.stringify(r1.use) : "undefined")
 
 // Second reading 2000 ms later with +1,600,000 usage_usec => 0.8 busy cores
 writeCgroup(cgroupDir, { cpuStat: "usage_usec 11600000\n" })
 const r2 = readOwnUse({ dir: cgroupDir, now: 1_002_000, prev: r1?.sample })
-ok("computes busy cores from two readings", !!r2 && Math.abs(r2.use.busy - 0.8) < 1e-6, r2?.use.busy)
+ok("computes busy cores from two readings", !!r2 && typeof r2.use.busy === "number" && Math.abs(r2.use.busy - 0.8) < 1e-6, r2?.use.busy)
+
+// Earlier sample with the same usage_usec => measured 0 is still sent as 0
+const rZero = readOwnUse({ dir: cgroupDir, now: 1_003_000, prev: r2?.sample })
+ok("measured zero CPU is sent as 0", !!rZero && "busy" in rZero.use && rZero.use.busy === 0, rZero ? JSON.stringify(rZero.use) : "undefined")
+
+// Earlier sample with higher usage_usec => key busy is omitted
+const rBack = readOwnUse({ dir: cgroupDir, now: 1_003_500, prev: { at: 1_003_000, usageUsec: 99_999_999 } })
+ok("omits busy when usage_usec goes backwards", !!rBack && !("busy" in rBack.use), rBack ? JSON.stringify(rBack.use) : "undefined")
 
 // Lots of file cache (93% used, 74% cache => 19% fixed) must NOT warn
 writeCgroup(cgroupDir, {
@@ -149,6 +157,29 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   const ownShort: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.4, usedBytes: 1992294400, maxBytes: TWO_GB, fixedBytes: TWO_GB - 210 * 1024 * 1024, short: true }
   const htmlShort = renderToStaticMarkup(createElement(OwnServerCard, { own: ownShort, now }))
   ok("short memory shows red frame and exact left MB", htmlShort.includes('data-short="true"') && htmlShort.includes("210 MB left") && htmlShort.includes("stops and starts again"))
+
+  const ownMeasuring: OwnUse = { name: "beta", at: now - 1_000, cores: 4, usedBytes: 491184128, maxBytes: TWO_GB, fixedBytes: 380000000, short: false }
+  let htmlMeasuring = ""
+  let measuringErr = ""
+  try {
+    htmlMeasuring = renderToStaticMarkup(createElement(OwnServerCard, { own: ownMeasuring, now }))
+  } catch (e) {
+    measuringErr = e instanceof Error ? e.message : String(e)
+  }
+  ok("card without busy shows measuring state without 0.0",
+    !measuringErr
+    && htmlMeasuring.includes("CPU · being measured")
+    && htmlMeasuring.includes('data-measuring="true"')
+    && htmlMeasuring.includes("468 MB of 2 GB")
+    && !htmlMeasuring.includes("CPU · 0.0")
+    && !htmlMeasuring.includes('aria-label="CPU · '),
+    measuringErr || htmlMeasuring)
+
+  const ownZero: OwnUse = { ...ownMeasuring, busy: 0 }
+  const htmlZero = renderToStaticMarkup(createElement(OwnServerCard, { own: ownZero, now }))
+  ok("card with measured busy 0 shows CPU 0.0 / 4 without measuring state",
+    htmlZero.includes("CPU · 0.0 / 4") && !htmlZero.includes("data-measuring"),
+    htmlZero)
 }
 
 // ============================================================================
@@ -166,6 +197,7 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   process.env.ICHOR_HOME = unitStoreHome
   process.env.ICHOR_TEST = "1"
   process.env.ICHOR_CGROUP = cgroupDir
+  process.env.ICHOR_OWN_EVERY_MS = "200"
   delete process.env.TS_KEY
   delete process.env.TS_KEY_FILE
 
@@ -191,6 +223,10 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
 
   ok("hearOwn sends to owner and member immediately", await until(() => ownerGot.length > 0 && memberGot.length > 0, 3_000))
   ok("hearOwn sends nothing to guest in no God", guestGot.length === 0)
+  const firstOwner = ownerGot[0] ? JSON.parse(ownerGot[0]).own : undefined
+  ok("hearOwn first message to owner omits busy", !!firstOwner && !("busy" in firstOwner), ownerGot[0])
+  const gotBusy = await until(() => ownerGot.some(t => typeof JSON.parse(t).own?.busy === "number"), 3_000)
+  ok("hearOwn later message to owner includes numeric busy", gotBusy, ownerGot[ownerGot.length - 1])
   ok("all('server') never contains beta", !all("server").some(s => s.id === "beta") && all("server").length === 2)
   const placed1 = place(proj)
   ok("place() never picks beta when working servers exist", "id" in placed1 && placed1.id !== "beta", "id" in placed1 ? placed1.id : placed1.full)
@@ -203,6 +239,14 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   ok("place() never picks beta even when all working servers are off", "full" in placedOff && !("id" in placedOff))
 
   off1(); off2(); off3()
+
+  // After all pages have left, listening again has no earlier sample => first message omits busy again
+  const ownerAgain: string[] = []
+  const offAgain = hearOwn({ id: "owner", owner: true, session: "" } as never, t => ownerAgain.push(t))
+  await until(() => ownerAgain.length > 0, 1_000)
+  const firstAgain = ownerAgain[0] ? JSON.parse(ownerAgain[0]).own : undefined
+  ok("hearOwn after all pages leave omits busy on first message again", !!firstAgain && !("busy" in firstAgain), ownerAgain[0])
+  offAgain()
 }
 
 // ============================================================================
@@ -276,8 +320,11 @@ try {
   ok("hello.docs.server never includes beta", !ownerHello?.docs?.server?.some((s: any) => s.id === "beta"))
 
   const ownerOwn = await wsOwner.wait(m => m.own)
-  const memOwn = await wsMem.wait(m => m.own)
   ok("owner receives { own } matching cgroup files", !!ownerOwn && ownerOwn.name === "beta" && ownerOwn.cores === 4 && ownerOwn.usedBytes === 491184128 && ownerOwn.maxBytes === TWO_GB)
+  ok("owner first { own } omits busy", !!ownerOwn && !("busy" in ownerOwn), JSON.stringify(ownerOwn))
+  const ownerOwnBusy = await wsOwner.wait(m => m.own && typeof m.own.busy === "number" ? m.own : undefined, 6_000)
+  ok("owner later receives { own } with numeric busy", !!ownerOwnBusy && typeof ownerOwnBusy.busy === "number", JSON.stringify(ownerOwnBusy))
+  const memOwn = await wsMem.wait(m => m.own && typeof m.own.busy === "number" ? m.own : undefined, 6_000)
   const ownKeys = memOwn ? Object.keys(memOwn).sort().join(",") : ""
   const memOwnJson = JSON.stringify(memOwn ?? {})
   ok("member receives { own } with exact fields and no address/path/container id",
@@ -328,6 +375,7 @@ try {
     await withPage({ viewport: { width: 1440, height: 900, scale: 1, mobile: false, touch: false }, chromeBin }, async page => {
       await ichor.signIn(page, "servers")
       await page.waitFor(`!!document.querySelector('[data-own="true"]')`, { timeout: 8_000, label: "beta card rendered" })
+      await page.waitFor(`(document.querySelector('[data-own="true"]')?.textContent || '').includes('/ 4')`, { timeout: 8_000, label: "beta card measured CPU" })
 
       // Check initial card content, no button, sums exclude beta
       const init = await page.eval<{
@@ -369,7 +417,7 @@ try {
       })
       const liveChanged = await page.waitFor<boolean>(`(() => {
         const t = document.querySelector('[data-own="true"]')?.textContent || '';
-        return t.includes('700 MB of 2 GB') && !t.includes('CPU · 0.0 / 4');
+        return t.includes('700 MB of 2 GB') && /CPU · (?!0\\.0)\\d/.test(t);
       })()`, { timeout: 5_000, label: "beta card live update within 5s" }).catch(() => false)
       ok("beta card updates live within 5s without reload", liveChanged)
 
@@ -454,6 +502,48 @@ try {
       await Bun.sleep(2_200)
       const emptyOwnCards = await page.eval<number>(`document.querySelectorAll('[data-own="true"]').length`)
       ok("missing cgroup files show no beta card on page", emptyOwnCards === 0, `cards=${emptyOwnCards}`)
+
+      // Measuring state on real page: long interval keeps the first reading unmeasured (take before 15s stale)
+      writeCgroup(cgroupDir, {
+        memMax: String(TWO_GB),
+        memCurrent: "491184128",
+        memStat: "active_file 40000000\ninactive_file 60000000\nslab_reclaimable 10000000\n",
+        cpuMax: "400000 100000",
+        cpuStat: "usage_usec 24200000\n",
+      })
+      await ichorEmpty.close()
+      await ichor.close()
+      const ichorSlow = await startIchor({
+        docs,
+        env: { ICHOR_CGROUP: cgroupDir, ICHOR_OWNER: "owner@example.invalid", ICHOR_OWN_EVERY_MS: "60000" },
+        beforeStart: seedSessions,
+      })
+      try {
+        await page.cdp("Network.clearBrowserCookies")
+        await page.setViewport({ width: 360, height: 800, scale: 2, mobile: true, touch: true })
+        await ichorSlow.signIn(page, "servers")
+        await page.waitFor(`!!document.querySelector('[data-own="true"]')`, { timeout: 8_000, label: "beta card rendered in measuring state" })
+        const meas = await page.eval<{ text: string; measuring: boolean }>(`(() => {
+          const card = document.querySelector('[data-own="true"]');
+          return {
+            text: card?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+            measuring: !!card?.querySelector('[data-measuring="true"]'),
+          };
+        })()`)
+        ok("beta card first renders CPU as being measured without 0.0",
+          meas.measuring
+          && meas.text.includes("CPU · being measured")
+          && meas.text.includes("468 MB of 2 GB")
+          && meas.text.includes("Live")
+          && !meas.text.includes("CPU · 0.0"),
+          meas.text)
+
+        await checkViewport(360, 800, true, "measuring phone 360", OUT_DIR ? join(OUT_DIR, "measuring-360.png") : undefined)
+        await checkViewport(390, 844, true, "measuring phone 390")
+        await checkViewport(1440, 900, false, "measuring desktop 1440")
+      } finally {
+        await ichorSlow.close()
+      }
     })
   }
 } finally {

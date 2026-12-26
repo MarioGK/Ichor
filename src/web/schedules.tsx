@@ -309,7 +309,7 @@ function ScheduleCard({
     const out: { pid: string; name: string; waits?: { since: number; why: string }; skipped?: { at: number; why: string } }[] = []
     for (const [pid, pl] of Object.entries(schedule.places ?? {})) {
       const p = projectById.get(pid)
-      if (p?.archived) continue
+      if (p?.archived || p?.care === false) continue
       if (pl.waits || pl.skipped) {
         out.push({ pid, name: p?.name ?? pid, waits: pl.waits, skipped: pl.skipped })
       }
@@ -331,6 +331,7 @@ function ScheduleCard({
       : undefined)
 
   const needsWorkspace = meta.id === "memory" || meta.id === "learn"
+  const careOff = needsWorkspace ? activeProjects.filter(p => p.care === false).map(p => p.name) : []
   const canRunNow = connected && !running && (!needsWorkspace || activeProjects.length > 0)
 
   const openEditor = () => {
@@ -418,6 +419,10 @@ function ScheduleCard({
         </p>
       </div>
 
+      {careOff.length > 0 && (
+        <p className="sched-skip-line">Off for {careOff.join(", ")}: only when you press Run now.</p>
+      )}
+
       {placeEntries.length > 0 && (
         <div className="sched-notices">
           {placeEntries.map(pl => (
@@ -479,7 +484,7 @@ function ScheduleCard({
       )}
 
       <details className="sched-fold">
-        <summary>Last runs ({runs.length})</summary>
+        <summary className="fold-sum"><Icon name="down" size={14} />Last runs ({runs.length})</summary>
         {!runs.length ? (
           <p className="dim" style={{ marginTop: 8 }}>Nothing has run yet.</p>
         ) : meta.id === "threads" ? (

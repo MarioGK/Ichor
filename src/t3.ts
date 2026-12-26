@@ -5,6 +5,7 @@ import { optionFor } from "./catalog.ts"
 import { pickLevel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
 /**
@@ -59,6 +60,7 @@ async function ready(s: Server, p: Project) {
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
+    ${STRUCTURE}
     [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
@@ -343,11 +345,11 @@ export async function send(r: Run, text: string, s = at(r)) {
   throw new Error(`The server ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
+export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number; updatedAt?: string }
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
-export async function look(r: Run): Promise<Look> {
-  const h = r.link ? hear.heard(r) : undefined
+export async function look(r: Run, fresh = false): Promise<Look> {
+  const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
   hear.compare(r, before, real)
@@ -363,13 +365,13 @@ async function reallyLook(r: Run): Promise<Look> {
   const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, runCount, why: "The agent waits for an answer to a question. Open the agent to give it." }
+  if (pendingRequestCount) return { state: "failed", text, link, runCount, updatedAt, why: "The agent waits for an answer to a question. Open the agent to give it." }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
+  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, updatedAt, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
   // A message that was just sent has not begun its turn yet.
-  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount }
-  return { state: "done", text, link, runCount }
+  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
+  return { state: "done", text, link, runCount, updatedAt }
 }
 
 export type Settled = { ok: boolean; why?: string }

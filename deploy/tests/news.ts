@@ -10,10 +10,10 @@
  *      second owner id signing in later never moves an existing news mark)
  *    - `news` order: clamps to Date.now(), monotonic (never goes back), keeps other marks
  *    - `look` order: keeps `news` key while still dropping stale `w:`/`r:` and unknown keys
- *    - Guest calling `news` is refused
+ *    - Member access to `news` and "Since you left" is tested in deploy/tests/news-members.ts
  *    - Sign-in (`/open/<key>`) keeps `news` mark
  * 3. Browser checks (real production bundle, throwaway ICHOR_HOME, Chromium):
- *    - None (no card), One (1 row), Thirty (5 rows then Show all 30 -> Show fewer, Got it reachable when expanded)
+ *    - None (no card), One (1 row), Long sentences (three 90-char sentences with Try it at 360x640 & 390x844), Thirty (5 rows then Show all 30 -> Show fewer, Got it reachable when expanded)
  *    - Try it link only where q.look is non-empty and safe URL exists, target=_blank rel=noreferrer, never inside <button>
  *    - Row tap opens quest page; no Good / Not right buttons; no Live today; no delivery toast; no While you were away in chat
  *    - Offline: Got it keeps card and shows disconnected message; reconnect makes Got it work again
@@ -142,7 +142,7 @@ if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 }
 
 // ============================================================================
-// 2. SERVER CHECKS (no browser: feast baseline, news order, look order, guest refusal, sign-in)
+// 2. SERVER CHECKS (no browser: feast baseline, news order, look order, sign-in)
 // ============================================================================
 
 async function openWs(baseUrl: string, cookieVal: string): Promise<{
@@ -220,7 +220,6 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
   const T_NEW = now - 60_000
   const OWNER_TOK = "srv-owner-tok-1234567890"
   const OWNER2_TOK = "srv-owner2-tok-1234567890"
-  const GUEST_TOK = "srv-guest-tok-1234567890"
 
   // 2A. First-time baseline when existing owner docs have prior `feast` (and early-return check)
   const ichor1 = await startIchor({
@@ -228,21 +227,18 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     docs: [
       { kind: "user", doc: { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: T_OLD, feast: T_OLD, looked: { "w:p1": T_OLD, "w:stale-proj": T_OLD, "r:stale-room": T_OLD, "junk": T_OLD } } },
       { kind: "user", doc: { id: "ts-owner", name: "Mario", email: "owner@example.com", role: "owner", at: T_OLD, feast: T_MID } },
-      { kind: "user", doc: { id: "guest-1", name: "Maya", email: "maya@example.com", role: "guest", at: T_OLD } },
-      { kind: "project", doc: { ...baseProject, id: "p1", name: "Lantern", url: "https://example.invalid/p1.git", archived: undefined, members: ["guest-1"] } },
+      { kind: "project", doc: { ...baseProject, id: "p1", name: "Lantern", url: "https://example.invalid/p1.git", archived: undefined } },
       { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
     ],
     sessions: [
       { token: OWNER_TOK, user: "owner", email: "owner@example.com", via: "ts" },
       { token: OWNER2_TOK, user: "ts-owner", email: "owner@example.com", via: "ts" },
-      { token: GUEST_TOK, user: "guest-1", email: "maya@example.com", via: "ts" },
     ],
   })
 
   try {
     const ownerWs = await openWs(ichor1.url, OWNER_TOK)
     const owner2Ws = await openWs(ichor1.url, OWNER2_TOK)
-    const guestWs = await openWs(ichor1.url, GUEST_TOK)
 
     // Send feast with at === T_OLD (would early-return without first-time seeding!).
     // Highest prior feast across owner docs is T_MID (on ts-owner), so news must seed to T_MID.
@@ -284,12 +280,6 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     const clamped = readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY] ?? 0
     need(clamped <= Date.now() + 5_000 && clamped < farFuture, `news mark must be clamped to now, got ${clamped}`)
 
-    // Guest is refused
-    guestWs.send({ order: "news", at: T_NEW })
-    const refused = await guestWs.nextMsg(m => "wrong" in m)
-    need(String(refused.wrong).includes("Only the owner"), `guest must be refused, got: ${JSON.stringify(refused)}`)
-    eq(readUserDoc(ichor1.homeDir, "guest-1")?.looked?.[NEWS_KEY], undefined, "guest has no news mark")
-
     // Sign-in via key link (`keep()`) preserves `looked.news`
     const openResp = await fetch(`${ichor1.url}/open/${encodeURIComponent(ichor1.key)}`, { redirect: "manual" })
     eq(openResp.status, 303, "/open/<key> succeeds")
@@ -297,7 +287,6 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
 
     ownerWs.close()
     owner2Ws.close()
-    guestWs.close()
   } finally {
     await ichor1.close()
   }
@@ -320,7 +309,7 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     await ichor2.close()
   }
 
-  console.log("Server checks passed (first-time baseline, monotonic/clamped news, look preservation, guest refusal, sign-in).")
+  console.log("Server checks passed (first-time baseline, monotonic/clamped news, look preservation, sign-in).")
 }
 
 // ============================================================================
@@ -329,7 +318,24 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
 
 const chromeBin = findChromium()
 if (!chromeBin) {
-  console.log("Chromium not installed; skipping browser checks in deploy/tests/news.ts.")
+  const newsCss = readFileSync(join(REPO, "src/web/game/news.css"), "utf8")
+  const phoneStart = newsCss.search(/@media\s*\(\s*max-width\s*:\s*759px\s*\)\s*\{/)
+  need(phoneStart >= 0, "src/web/game/news.css must have @media (max-width: 759px) phone block")
+  const openBrace = newsCss.indexOf("{", phoneStart)
+  let depth = 0
+  let phoneEnd = -1
+  for (let i = openBrace; i < newsCss.length; i++) {
+    if (newsCss[i] === "{") depth++
+    else if (newsCss[i] === "}") {
+      depth--
+      if (depth === 0) { phoneEnd = i; break }
+    }
+  }
+  need(phoneEnd > openBrace, "src/web/game/news.css phone block must be closed")
+  const phoneBlock = newsCss.slice(openBrace + 1, phoneEnd)
+  const getsRule = /\.nw-row-gets\s*\{([^}]*)\}/.exec(phoneBlock)
+  need(getsRule && /-webkit-line-clamp\s*:\s*4(?:\s*;|\s*$)/.test(getsRule[1]!), "src/web/game/news.css phone block .nw-row-gets must set -webkit-line-clamp: 4")
+  console.log("Chromium not installed; verified phone .nw-row-gets -webkit-line-clamp: 4 and skipped browser checks in deploy/tests/news.ts.")
   process.exit(0)
 }
 
@@ -747,6 +753,92 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
       }
     }
 
+    // ---- LONG SENTENCES (three 90-char sentences with Try it at 360x640 & 390x844) ----
+    {
+      const longQuests = [
+        {
+          id: "q-long-1",
+          n: 51,
+          title: "Reading lists on phone",
+          goal: "Open saved reading lists quickly on a weak connection.",
+          built: "Your saved reading lists now open straight away on the phone, even with a weak connection.",
+          at: ago(90),
+          ended: ago(10),
+        },
+        {
+          id: "q-long-2",
+          n: 52,
+          title: "Instant shared comments",
+          goal: "Show new workspace comments immediately.",
+          built: "Everyone who shares a workspace now sees new comments right away without loading it again.",
+          at: ago(80),
+          ended: ago(20),
+        },
+        {
+          id: "q-long-3",
+          n: 53,
+          title: "Immediate photo attachments",
+          goal: "Show attached photos right under the message.",
+          built: "Photographs you attach on the phone now appear immediately underneath your latest message.",
+          at: ago(70),
+          ended: ago(30),
+        },
+      ] as const
+      for (const q of longQuests) eq(q.built.length, 90, `${q.id}: built must be 90 chars`)
+
+      const longDocs: SeedDoc[] = longQuests.map(q => ({
+        kind: "quest",
+        doc: {
+          id: q.id,
+          n: q.n,
+          project: "lantern",
+          title: q.title,
+          goal: q.goal,
+          built: q.built,
+          look: "Open Lantern to try it.",
+          state: "delivered",
+          round: 1,
+          at: q.at,
+          ended: q.ended,
+        },
+      }))
+
+      const ichorLong = await startIchor({
+        ownerEmail: "owner@example.com",
+        docs: [...commonDocs, ...baseUsers(BASE_MARK), ...longDocs],
+      })
+      try {
+        const page = await browser.newPage({ width: 360, height: 640, mobile: true, theme: "dark", isolated: true })
+        await page.goto(`${ichorLong.url}/open/${encodeURIComponent(ichorLong.key)}`)
+        await page.waitFor(`document.querySelectorAll("[data-news] .nw-row").length === 3`, "All Gods shows Since you left (long sentences)")
+        await Bun.sleep(150)
+
+        for (const [w, h] of [[360, 640], [390, 844]] as const) {
+          await auditNewsPage(page, `long-${w}x${h}-dark`, w, h, true, "dark")
+          const rows = await page.eval<{ id: string; text: string; hasTry: boolean }[]>(`(() =>
+            [...document.querySelectorAll("[data-news] .nw-row")].map(r => ({
+              id: r.getAttribute("data-news-quest") || "",
+              text: (r.querySelector(".nw-row-gets")?.textContent || "").trim(),
+              hasTry: Boolean(r.querySelector(".nw-try")),
+            }))
+          )()`)
+          eq(rows.length, longQuests.length, `long-${w}x${h}: shows all 3 rows`)
+          for (let i = 0; i < longQuests.length; i++) {
+            const row = rows[i]!
+            const exp = longQuests[i]!
+            eq(row.id, exp.id, `long-${w}x${h}: row ${i + 1} quest id`)
+            eq(row.text, exp.built, `long-${w}x${h}: row ${i + 1} shows full 90-char sentence`)
+            eq(row.hasTry, true, `long-${w}x${h}: row ${i + 1} has Try it`)
+          }
+          if (shotsDir) phoneSheetTiles.push({ label: `Long sentences · ${w}x${h} dark`, buf: await captureBuf(page), width: w, height: h })
+        }
+
+        await page.close()
+      } finally {
+        await ichorLong.close()
+      }
+    }
+
     // ---- 3C. THIRTY + TWO DEVICES + OFFLINE + NEW ARRIVAL ----
     {
       const thirtyQuests: SeedDoc[] = Array.from({ length: 30 }, (_, idx) => {
@@ -966,7 +1058,7 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
     if (shotsDir) {
       await composeSheet(browser, join(shotsDir, "news-phone-sheet.png"), {
         cols: 4,
-        title: "Since you left — None, One, Thirty at 360px and 390px (dark & light)",
+        title: "Since you left — None, One, Long sentences, Thirty at 360px and 390px",
         tiles: phoneSheetTiles,
       })
       if (desktop1440Buf) {

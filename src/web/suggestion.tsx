@@ -1,6 +1,7 @@
 /** Suggestion card rendered in God chat and on the Schedules page when care proposes a change, rule edit, skill, or wish. */
 import { useEffect, useState } from "react"
 import type { Message, Project, Suggest, Tier } from "../types.ts"
+import { Icon } from "./icons.tsx"
 import { order, useLive } from "./live.ts"
 
 const tierLabel = (t: Tier): string =>
@@ -120,7 +121,7 @@ export function SuggestionCard({ m }: { m: Message }) {
             </div>
           )}
           <details className="suggest-fold">
-            <summary>Read the skill</summary>
+            <summary className="fold-sum"><Icon name="down" size={14} />Read the skill</summary>
             <pre className="suggest-skill-text">{s.text}</pre>
           </details>
         </div>
