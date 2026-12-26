@@ -22,7 +22,7 @@ export function recordingUploads(
 ) {
   function sendFile(chat: string, key: string, target: Target, file: Blob, name: string, opts?: UploadOpts) {
     const x = new XMLHttpRequest()
-    const where = `project=${encodeURIComponent(target.project!)}`
+    const where = `project=${encodeURIComponent(target.project!)}${target.questChat ? `&questChat=${encodeURIComponent(target.questChat)}` : ""}`
     const mode = opts?.voice ? `&voice=${encodeURIComponent(opts.voice)}` : ""
     const take = opts?.takeId ? `&take=${encodeURIComponent(opts.takeId)}` : ""
     const sec = typeof opts?.seconds === "number" && Number.isFinite(opts.seconds) && opts.seconds > 0

@@ -12,6 +12,7 @@ import { all, get, newId, save } from "../store.ts"
 import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "../todos.ts"
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
+import { applyQuestChat } from "./apply-quest-chat.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { wish } from "./notes.ts"
@@ -225,6 +226,10 @@ export function applyStep(
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  if (notes.some(m => m.questChat !== undefined) || allTurnNotes.some(m => m.questChat !== undefined)
+    || notes.some(m => !turn.notes.includes(m.id) && get("message", m.id)?.questChat !== undefined)) {
+    return applyQuestChat(p, notes, a, run, turn)
+  }
   const original = allTurnNotes.length ? allTurnNotes : notes
   const consumed = new Set<string>()
   // Match the whole reference. A foreign ID can end in a valid turn tag.
@@ -587,6 +592,7 @@ export function applyStep(
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,
+      ...(first.questChat && { questChat: first.questChat, ownerOnly: true }),
       project: p.id,
       from: "god",
       text: finalReply,

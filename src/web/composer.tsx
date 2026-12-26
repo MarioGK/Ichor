@@ -294,7 +294,7 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
 }
 
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping, renderOutbox }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void; renderOutbox?: (onEdit: (m: OutboxItem) => void) => ReactNode }) {
-  const b = useSyncExternalStore(subscribe, () => box(chat))
+  const b = useSyncExternalStore(subscribe, () => box(chat), () => box(chat))
   const cites = useDraftCites(chat)
   const form = useRef<HTMLFormElement>(null)
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)

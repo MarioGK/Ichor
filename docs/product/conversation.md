@@ -30,6 +30,16 @@ The [God’s instructions](../../src/prompts.ts) keep related edits together and
 
 If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
+## Chat with the God about any quest
+
+Owners can open **Chat** directly from any quest header—across open, waiting, asking, stuck, paused, stopped and delivered states—or go to `#w/WORKSPACE/quest/QUEST/chat`. The control stays separate from **Agents** and from **Add something** / **Change something**, and is hidden from members and guests.
+
+Each quest chat is isolated by both workspace `project` and `Message.questChat` equal to that quest's ID, using the stable draft and outbox key `quest-chat:${person}:${project}:${quest}` and wire target `{ project, questChat }`. Ordinary workspace chat excludes quest-chat messages and streams, and each quest chat excludes other quests and workspaces. The existing quest summary stays accessible in place beside the chat on desktop, and behind a reachable **Summary** toggle button (`aria-expanded`, 44 px minimum height) on narrow screens.
+
+Discussion alone lets the owner ask questions, brainstorm alternatives and draft plans without creating quests or changing running work. Explicit requests update the appropriate existing quest when possible. Pending sends, failures, retries, dictation, voice uploads and attachments retain optional `questChat` through `localStorage` outbox normalization, reload recovery and voice delivery routes. Archived workspaces hide the composer and show the outbox and archived notice with **Bring it back**.
+
+See [Quest Chat](../../src/web/game/quest-chat.tsx), [Quest Page](../../src/web/game/quest.tsx), [outbox](../../src/web/outbox.ts), [live streams](../../src/web/saying.ts), [workspace chat filtering](../../src/web/game/chat/use-chat-stream.ts) and [focused checks](../../deploy/tests/quest-chat-page.ts).
+
 ## Correct or delete a quest
 
 Ask the God in the workspace conversation to change a wish. A further request can improve its quest or open a linked follow-up. To remove a quest permanently from History, the owner can send **Delete quest 3** using the intended number, or reply **Delete it** directly to a current question such as “Delete quest 3 or keep it as a cancelled record?”

@@ -554,9 +554,10 @@ export function order(name: string, x: object = {}) {
   const body = clean(name, x)
   ws.send(JSON.stringify({ order: name, ...body }))
   if (name === "older") {
-    const o = body as { project?: string; before?: number; to?: string; since?: number }
+    const o = body as { project?: string; before?: number; to?: string; since?: number; questChat?: string }
+    const key = typeof o.questChat === "string" && o.questChat ? `${o.project ?? ""}\0${o.questChat}` : (o.project ?? "")
     asked.push({
-      key: o.project ?? "",
+      key,
       before: o.before,
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
