@@ -182,34 +182,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(decChain.find(d => d.id === "q-14")?.action, "named", "q14 waits for q12")
 }
 
-// Priority cannot preempt running work or let another writer jump ahead.
-{
-  const files = ["checkout.ts"]
-  const q1 = mkLine(1, { begun: true, liveAgent: true, files })
-  const q6 = mkLine(6)
-  const q7 = mkLine(7, { files })
-  const q10 = mkLine(10, { files, first: { at: NOW, with: [] } })
-  const opts = { now: NOW, agentsFit: () => 3 }
-  const blocked = decideLine([q1, q10], opts)[0]
-  need(blocked?.action === "files" && blocked.blockers.join() === "1", "marked quest waits for the checkout.ts builder")
-  eq(decideLine([q1, q7], opts)[0]?.action, "files", "ordinary checkout writers also wait for the running builder")
-  const released = decideLine([{ ...q1, state: "delivered" }, q7, q10], opts)
-  eq(released.find(d => d.id === q10.id)?.action, "admit", "marked quest starts when the builder finishes")
-  eq(released.find(d => d.id === q7.id)?.action, "files", "older waiter cannot start alongside the marked quest")
-
-  const dep = mkLine(8, { files })
-  const marked = mkLine(11, { buildsOn: [8], first: { at: NOW, with: [8] } })
-  const waiting = decideLine([q1, q6, q7, dep, marked], opts)
-  eq(waiting.find(d => d.id === dep.id)?.action, "files", "moved-up dependency waits for the builder")
-  eq(waiting.find(d => d.id === q6.id)?.action, "admit", "unrelated work takes a free place")
-  const next = decideLine([q7, dep, marked], opts)
-  eq(next.find(d => d.id === dep.id)?.action, "admit", "dependency gets the file first")
-  eq(next.find(d => d.id === q7.id)?.action, "files", "same-pass admission protects the dependency")
-  const held = decideLine([q6, q7, { ...q10, buildsOn: [6] }], opts)
-  eq(held.find(d => d.id === q7.id)?.action, "files", "waiting quest cannot jump ahead while the marked quest waits on another file")
-}
-
-// A resume cannot take the marked quest's files while all fourteen new quests wait for room.
+// The marked quest takes the first free place, also before one that goes on.
 {
   const files = ["checkout.ts", "tax.ts"]
   const resume = mkLine(1, { files, begun: true, resuming: true, open: 1 })
@@ -218,42 +191,8 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   const full = decideLine(line, { now: NOW, agentsFit: () => 0 })
   need(!full.some(d => d.action === "admit"), "a resume needs a free place too")
   eq(full.find(d => d.id === marked.id)?.action, "room", "Q15 waits only for room")
-  const held = full.find(d => d.id === resume.id)
-  need(held?.action === "files" && held.blockers.join() === "15", "Q15 holds both files ahead of Q1")
   const next = decideLine(line, { now: NOW, agentsFit: () => 1 })
   eq(next.filter(d => d.action === "admit").map(d => d.id).join(), marked.id, "Q15 takes the first free place")
-}
-
-// A mark reserves special files, including while waiting and within a single admission pass.
-{
-  const files = ["checkout.ts"]
-  const running = mkLine(1, { files, begun: true, liveAgent: true })
-  const older = mkLine(2, { files, tasks: 1 })
-  const first = mkLine(3, { files: ["./checkout.ts"], first: { at: NOW, with: [] } })
-  const opts = { now: NOW, agentsFit: () => 9 }
-  const paused = { ...running, state: "paused" as const }
-  eq(decideLine([paused, older, first], opts)[0]?.action, "files", "paused builder still owns checkout")
-  eq(decideLine([{ ...paused, liveAgent: false }, older, first], opts)[0]?.action, "admit", "paused builder releases checkout on exit")
-
-  const writers = [older, first, mkLine(4, { files }), mkLine(5, { files })]
-  const batch = decideLine(writers, opts)
-  eq(batch[0]?.id, first.id, "marked writer leads the four checkout plans")
-  eq(batch.map(d => d.action).join(), "admit,files,files,files", "four checkout plans cannot make checkout common")
-  const after = decideLine(writers.map(q => q === first ? { ...q, state: "delivered" as const, ended: NOW } : q), opts)
-  eq(after.map(d => d.action).join(), "admit,files,files", "finishing the marked writer still leaves one writer at a time")
-
-  const held = decideLine([running, older, first, mkLine(4)], opts)
-  const wait = held.find(d => d.id === first.id)
-  need(wait?.action === "files" && wait.blockers.join() === "1", "marked checkout waits for the running writer")
-  eq(held.find(d => d.id === older.id)?.action, "files", "older checkout cannot jump ahead")
-  eq(held.find(d => d.id === "q-4")?.action, "admit", "unrelated work can start")
-  const next = decideLine([older, first], opts)
-  eq(next[0]?.id, first.id, "marked checkout comes first")
-  eq(next[0]?.action, "admit", "marked checkout starts once the writer finishes")
-  eq(next[1]?.action, "files", "same pass cannot admit two checkout writers")
-  const chain = decideLine([older, { ...first, after: [4] }, mkLine(4)], opts)
-  eq(chain.find(d => d.id === older.id)?.action, "files", "checkout stays reserved while its dependency runs")
-  eq(decideLine([{ ...first, begun: true, liveAgent: true }, older], opts)[0]?.action, "files", "running mark keeps its files")
 }
 
 // 3. Circles terminate cleanly and `anyway: true` depends on nothing.
@@ -400,13 +339,13 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(retried.state, "working", "Try again returns stuck quest to working")
   eq(retried.resuming, true, "Try again on previously started quest sets resuming")
   const retryDec = decideLine(lineFromStore([qOwnerRun, retried]), { now: NOW, agentsFit: () => 4 })
-  need(retryDec[0]?.id === retried.id && retryDec[0].action === "files" && retryDec[0].blockers.join() === "402",
-    `Try again must wait behind running checkout writer: ${JSON.stringify(retryDec)}`)
+  need(retryDec[0]?.id === retried.id && retryDec[0].action === "admit",
+    `Try again goes on beside another quest on the same file: ${JSON.stringify(retryDec)}`)
   const retryReleased = decideLine(lineFromStore([{ ...qOwnerRun, state: "delivered", ended: NOW }, retried]), { now: NOW, agentsFit: () => 4 })
   need(retryReleased[0]?.id === retried.id && retryReleased[0].action === "admit",
     `Try again admits once running writer finishes: ${JSON.stringify(retryReleased)}`)
 
-  // God repair reopening a stuck rounds quest must also set resuming and wait for active writer.
+  // God repair reopening a stuck rounds quest must also set resuming.
   const qGodRepair = store.save("quest", {
     id: "sq-403", n: 403, project: p1.id, title: "Stuck rounds checkout", goal: "Edit checkout.ts",
     state: "stuck", round: 3, at: NOW - 30_000, began: NOW - 30_000, files: ["checkout.ts"],
@@ -421,8 +360,8 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(godReopened.state, "working", "God repair returns stuck quest to working")
   eq(godReopened.resuming, true, "God repair sets resuming before dispatch")
   const godDec = decideLine(lineFromStore([qOwnerRun, godReopened]), { now: NOW, agentsFit: () => 4 })
-  need(godDec[0]?.id === godReopened.id && godDec[0].action === "files" && godDec[0].blockers.join() === "402",
-    `God repair must wait behind running checkout writer: ${JSON.stringify(godDec)}`)
+  need(godDec[0]?.id === godReopened.id && godDec[0].action === "admit",
+    `So does a repair of the God: ${JSON.stringify(godDec)}`)
 
   // Stopping and retrying a quest that never started leaves resuming unset and still goes through normal file admission.
   const qUnbegun = store.save("quest", {
@@ -437,32 +376,8 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(unbegunRetried.began, undefined, "unbegun Try again keeps began unset")
   eq(unbegunRetried.resuming, undefined, "unbegun Try again uses normal admission instead of resuming")
   const unbegunDec = decideLine(lineFromStore([qOwnerRun, unbegunRetried]), { now: NOW, agentsFit: () => 4 })
-  need(unbegunDec[0]?.id === unbegunRetried.id && unbegunDec[0].action === "files" && unbegunDec[0].blockers.join() === "402",
-    `unbegun Try again still waits behind running checkout writer: ${JSON.stringify(unbegunDec)}`)
-
-  // Delivered multi-file history regression: four delivered [checkout.ts, tax.ts] quests must not let marked Q5 run beside identical running Q6.
-  const pairFiles = ["checkout.ts", "tax.ts"]
-  const hist4 = [411, 412, 413, 414].map(n => store.save("quest", {
-    id: `sq-${n}`, n, project: p1.id, title: `Delivered ${n}`, goal: "Checkout + tax",
-    state: "delivered", round: 1, at: NOW - 50_000 + n, ended: NOW - 40_000 + n, files: pairFiles,
-  } as Kept) as Kept)
-  const qRunPair = store.save("quest", {
-    id: "sq-416", n: 416, project: p1.id, title: "Running pair", goal: "Checkout + tax",
-    state: "working", round: 1, at: NOW - 2_000, began: NOW - 2_000, files: pairFiles,
-  } as Kept) as Kept
-  store.save("task", {
-    id: "sq-416-1", quest: qRunPair.id, n: 1, title: "Pair work", brief: "Edit", after: [], state: "running", tries: 1, run: runActive,
-  })
-  const qMarkPair = store.save("quest", {
-    id: "sq-415", n: 415, project: p1.id, title: "Marked pair", goal: "Checkout + tax",
-    state: "working", round: 1, at: NOW - 1_000, files: pairFiles, first: { at: NOW, with: [] },
-  } as Kept) as Kept
-  store.save("task", {
-    id: "sq-415-1", quest: qMarkPair.id, n: 1, title: "Pair work", brief: "Edit", after: [], state: "waiting", tries: 0,
-  })
-  const pairStoreDec = decideLine(lineFromStore([...hist4, qRunPair, qMarkPair]), { now: NOW, agentsFit: () => 4 })
-  need(pairStoreDec[0]?.id === qMarkPair.id && pairStoreDec[0].action === "files" && pairStoreDec[0].blockers.join() === "416",
-    `marked identical multi-file plan must wait behind running Q416 after delivered history: ${JSON.stringify(pairStoreDec)}`)
+  need(unbegunDec[0]?.id === unbegunRetried.id && unbegunDec[0].action === "admit",
+    `unbegun Try again begins beside another quest on the same file: ${JSON.stringify(unbegunDec)}`)
 
   // Clear store quests, tasks, leaders, and projects from section 4 before section 5.
   for (const t of store.all("task")) store.remove("task", t.id)

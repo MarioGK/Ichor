@@ -693,6 +693,12 @@ try {
   // -------------------------------------------------------------------------
   // 2A. Touch interactions (1-finger pan, tap opens city, 2-finger pinch zoom, Whole world)
   // -------------------------------------------------------------------------
+  let touchPassed = false
+  let mousePassed = false
+  let wheelPassed = false
+  let buttonsPassed = false
+  let keyboardPassed = false
+
   await openWorld({ cities: 8, quests: 150, w: 390, h: 440, mobile: true, dpr: 2 })
   {
     const initial = await readCam()
@@ -783,6 +789,7 @@ try {
     const afterWhole = await readCam()
     need(camClose(afterWhole, initial),
       `Touch 'Whole world' did not return to initial fit: ${JSON.stringify(initial)} vs ${JSON.stringify(afterWhole)}`)
+    touchPassed = true
   }
 
   // -------------------------------------------------------------------------
@@ -836,6 +843,7 @@ try {
     const clickLog = (await readLog()).filter(e => e.kind === "city")
     need(clickLog.length === 1 && clickLog[0]?.id === clickCity.id,
       `Mouse click expected city '${clickCity.id}', got ${JSON.stringify(clickLog)}`)
+    mousePassed = true
 
     // Wheel zooms at pointer
     const beforeWheel = await readCam()
@@ -844,6 +852,7 @@ try {
     const afterWheel = await readCam()
     need(afterWheel.z > beforeWheel.z * 1.1,
       `Mouse wheel did not zoom in: ${beforeWheel.z.toFixed(3)} -> ${afterWheel.z.toFixed(3)}`)
+    wheelPassed = true
 
     // Control buttons: Whole world, Zoom in, Zoom out, Whole world
     const clickCtrl = async (name: string) => {
@@ -867,6 +876,7 @@ try {
 
     await clickCtrl("Whole world")
     need(camClose(await readCam(), initial), "Button 'Whole world' after zoom did not return to fit")
+    buttonsPassed = true
 
     // Keyboard: focus inside stage (city button), ArrowRight, +, -, 0, ArrowLeft, Home
     await evalJs(`(() => {
@@ -902,6 +912,7 @@ try {
     need(Math.abs((await readCam()).x - initial.x) > 40, "Keyboard ArrowLeft did not pan")
     await pressKey("Home", "Home", 36)
     need(camClose(await readCam(), initial), "Keyboard 'Home' did not restore Whole world")
+    keyboardPassed = true
   }
 
   // -------------------------------------------------------------------------
@@ -1087,8 +1098,14 @@ try {
     }
   }
 
+  const interactions = `touch=${touchPassed ? "ok" : "fail"}, mouse=${mousePassed ? "ok" : "fail"}, wheel=${wheelPassed ? "ok" : "fail"}, buttons=${buttonsPassed ? "ok" : "fail"}, keyboard=${keyboardPassed ? "ok" : "fail"}`
+  need(
+    touchPassed && mousePassed && wheelPassed && buttonsPassed && keyboardPassed,
+    `Incomplete interaction checks: ${interactions}`,
+  )
+
   console.log(
-    `All atlas-perf checks passed (layouts=${layoutChecks}, minText=${minTextPx.toFixed(1)}px, minBtn=${minBtnPx}px, minCard=${minCardPx}px, citadel spill counter-test=PASS, 20c/150q@4xCPU=${perf.fps.toFixed(1)}fps avg=${perf.avg.toFixed(1)}ms max=${perf.max.toFixed(1)}ms, reduced-motion=ok, maxCityDrift=${maxCityDrift.toFixed(2)}px).`,
+    `All atlas-perf checks passed (layouts=${layoutChecks}, minText=${minTextPx.toFixed(1)}px, minBtn=${minBtnPx}px, minCard=${minCardPx}px, citadel spill counter-test=PASS (${spillChecks}), interactions=[${interactions}], 20c/150q@4xCPU=${perf.fps.toFixed(1)}fps avg=${perf.avg.toFixed(1)}ms max=${perf.max.toFixed(1)}ms, reduced-motion=ok, maxCityDrift=${maxCityDrift.toFixed(2)}px).`,
   )
 } finally {
   ws.close()

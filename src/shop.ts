@@ -51,6 +51,11 @@ export const shopList = () => shopJobs().map(({ yields: _, ...j }) => j)
 let questAsked = 0
 /** Whether a quest found no free workshop just now. */
 export const questsWait = () => Date.now() - questAsked < ASKS_MS
+/** Says that this work waits for a workshop. Each test says it for itself, also one that is not the next: how many wait decides how soon a machine comes. */
+export function waits(p: Project, what: string) {
+  const now = Date.now(), all = asked.get(p.id) ?? new Map<string, { since: number; last: number }>(), a = all.get(what)
+  asked.set(p.id, all.set(what, { since: a && now - a.last <= ASKS_MS ? a.since : now, last: now }))
+}
 /** Since when each workspace has work for a workshop and found all of them taken. A rented machine may be worth it then. */
 export function shopWaiting(): { project: string; since: number; /** How many different ones wait. */ many: number }[] {
   const now = Date.now()
@@ -103,8 +108,7 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
     }
     // A rented machine would not help here.
     if (own) return
-    const now = Date.now(), all = asked.get(p.id) ?? new Map<string, { since: number; last: number }>(), a = all.get(what)
-    asked.set(p.id, all.set(what, { since: a && now - a.last <= ASKS_MS ? a.since : now, last: now }))
+    waits(p, what)
     return
   }
   asked.get(p.id)?.delete(what)
@@ -114,6 +118,30 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
     if (!at(server.id).includes(job)) return
     jobs.set(server.id, at(server.id).filter(j => j !== job))
     if (server.rented) tested(server.id, Date.now() - job.since)
+  } }
+}
+
+/** Find a free own workshop without holding it during a runtime probe. */
+export function ownShopCandidate(p: Project, skip?: ReadonlySet<string>) {
+  const server = shopServers(p).find(s => !s.rented && !skip?.has(s.id) && open(s))
+  if (!server) {
+    const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !skip?.has(j.server) && !get("server", j.server)?.rented)
+    if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
+  }
+  return server
+}
+
+/** After a probe, reserve only the server that passed it. */
+export function takeOwnShop(p: Project, what: string, skip?: ReadonlySet<string>, checked?: string): Shop | undefined {
+  const server = checked === undefined ? ownShopCandidate(p, skip)
+    : shopServers(p).find(s => s.id === checked && !s.rented && !skip?.has(s.id) && open(s))
+  if (!server) return
+  asked.get(p.id)?.delete(what)
+  const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
+  jobs.set(server.id, [...at(server.id), job])
+  return { server, leave: () => {
+    if (!at(server.id).includes(job)) return
+    jobs.set(server.id, at(server.id).filter(j => j !== job))
   } }
 }
 

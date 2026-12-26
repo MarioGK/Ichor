@@ -1,5 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { agentWorkshop } from "./agent-workshop.ts"
+import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
@@ -153,7 +155,7 @@ function findCachedRun(projectId: string, key: string, expected = 0): ProofRun |
   }
 }
 
-type RunResult = { run: ProofRun } | { wait: string; cause?: WaitCause } | { bad: string }
+type RunResult = { run: ProofRun; failure?: string } | { wait: string; cause?: WaitCause } | { bad: string }
 const inflight = new Map<string, Promise<RunResult>>()
 
 // --- Output sanitization, secret hiding and middle cut ---
@@ -299,7 +301,7 @@ fi
 printf '@prep-ok\\n'`
 
 /** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
-const RUN_SCRIPT = `set -e
+const RUN_SCRIPT = (agent: boolean) => `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
@@ -471,12 +473,12 @@ set_if() { [ -n "\${!1:-}" ] || [ ! -e "$2" ] || keep+=("$1=$2"); }
 set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.config/mise"; set_if MISE_CACHE_DIR "$real/.cache/mise"; set_if MISE_STATE_DIR "$real/.local/state/mise"
 set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
 set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
-set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"
+${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"'}
 t0=$(date +%s%3N)
 set +e
 (
   cd "$wt"
-  own env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" "\${keep[@]}" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
+  own env ${agent ? "-i" : ""} CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" "\${keep[@]}" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null ${agent ? ">>" : ">"}"$out" 2>&1
 )
 trc=$?
 set -e
@@ -500,6 +502,7 @@ elif [ -z "$got" ]; then
   code="$trc"
 fi
 
+${agent ? agentFinish : ""}
 sz=$(wc -c < "$out" | tr -d '[:space:]')
 cap=${SERVER_CAP}
 answer() {
@@ -543,6 +546,7 @@ else
 fi
 printf '@proof-done\\n'
 }
+${agent ? "answer; exit 0" : ""}
 # What was cut off says nothing for one that gives it longer, and real timeouts or unexpected exits never mask a fresh run.
 # Bounded cutoffs are kept: tests cut off at four minutes began again after each release of Ichor (quests 38 and 57, 26 December 2026).
 if [ "$late" -eq 0 ]; then
@@ -646,7 +650,9 @@ async function executeRun(
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
-    const r = await run(server, RUN_SCRIPT, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    const probe = agentProof(p, spec.cmd)
+    const r = await run(server, RUN_SCRIPT(!!probe), env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    if (probe && (!r.ok || /^@agent-unavailable$/m.test(r.out) || !/^@proof-done$/m.test(r.out))) return agentWait
     if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."
@@ -680,6 +686,12 @@ async function executeRun(
       outputText = sanitizeOutput({ head: decodeB64(headB64), tail: decodeB64(tailB64), omittedBytes })
     }
 
+    const evidence = probe ? decodeB64(/^@agent (.*)$/m.exec(r.out)?.[1] ?? "") : ""
+    const unavailable = probe && code === 0 && providerWait(probe, evidence)
+    if (unavailable) return unavailable
+    const failure = !probe || late ? undefined
+      : code !== 0 ? `Agent proof exited with ${code}, expected 0.` : agentFailure(probe, evidence)
+    if (probe) outputText = cutMiddle([outputText, sanitizeOutput({ all: evidence }), failure].filter(Boolean).join("\n"), undefined)
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
     const header = [
       `$ ${hiddenCmd}`,
@@ -712,7 +724,7 @@ async function executeRun(
       last: lastNonEmptyLine(outputText),
       ...(outId ? { out: outId } : {}),
     }
-    return { run: proofRun }
+    return { run: proofRun, failure }
   }, alone && !beside, job === "light")
 }
 
@@ -723,6 +735,7 @@ function runOrReuse(
   job: string,
   expected = spec.expected ?? 0,
 ): Promise<RunResult> {
+  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, false, true)
   const cached = findCachedRun(p.id, spec.key, expected)
   if (cached) return Promise.resolve({ run: cached })
   const existing = inflight.get(spec.key)
@@ -835,9 +848,15 @@ export async function prove(
 
   const baseOf = (i: number) => { const b = x.bases ? x.bases[i] : x.base; return wants[i]!.run && wants[i]!.before && validRef(b) ? b : undefined }
   const qn = x.quest ? get("quest", x.quest)?.n : undefined
-  const shop = x.on ? { server: x.on, leave: () => {} } : x.light ? lightShop(p) : await shopFor(p, qn ? `Quest ${qn}` : "proof")
+  const probes = wants.map(w => agentProof(p, w.run))
+  const onlyAgents = wants.every((w, i) => !w.run?.trim() || probes[i])
+  const label = qn ? `Quest ${qn}` : "proof"
+  const shop = onlyAgents ? await agentWorkshop(p, label, x.on)
+    : x.on ? { server: x.on, leave: () => {} }
+    : x.light ? lightShop(p) : await shopFor(p, label)
   if ("wait" in shop) return shop
   const server = shop.server
+  let extra: Shop | undefined
   // `on` and `light` together: that server is chosen already, and it waits for nobody there.
   const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
   try {
@@ -861,7 +880,20 @@ export async function prove(
     const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
     const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
     const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles])
-    if ("wait" in prep) return prep
+    if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
+
+    // A mixed batch keeps its ordinary workshop. Acquire at most one other
+    // reservation, and only if the live check actually reaches its turn.
+    const prepareAgent = async () => {
+      const selected = await agentWorkshop(p, label, server)
+      if ("wait" in selected) return selected
+      if (selected.server.id === server.id) return { server }
+      extra = selected
+      const ready = await prepRepo(selected.server, p, x.commit, bases, [...uniqueFiles])
+      if ("wait" in ready) return ready.cause === "room" ? agentWait : ready
+      return { server: selected.server }
+    }
+    let agent: ReturnType<typeof prepareAgent> | undefined
 
     const live: Proof[] = wants.map((w, i) => ({
       id: idOf(i),
@@ -908,6 +940,9 @@ export async function prove(
           return { proof }
         }
 
+        const probe = probes[i]
+        const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
+        if ("wait" in target) return target
         const cmd = w.run
         const expected = w.exit ?? 0
         const fullLimit = limitSeconds(w)
@@ -934,9 +969,9 @@ export async function prove(
           const beforeKey = sha256(JSON.stringify(["before", p.id, baseTree, fileEntries, cmd, lim]))
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(server, p, nowSpec, job, expected),
+            runOrReuse(target.server, p, nowSpec, job, expected),
             // Only the current version may reuse a workshop cutoff. A baseline needs a fresh answer.
-            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected }, job, expected),
+            runOrReuse(target.server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected }, job, expected),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -951,8 +986,8 @@ export async function prove(
             return { proof }
           }
 
-          if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run, beforeRes.run)
-          const v = assess(what, nowRes.run, beforeRes.run)
+          if (!probe && tooLong(w, nowRes.run)) return long(i, what, nowRes.run, beforeRes.run)
+          const v = nowRes.failure ? { state: "bad" as const, why: nowRes.failure } : assess(what, nowRes.run, beforeRes.run)
           const proof: Proof = {
             id,
             ...taskN,
@@ -962,14 +997,14 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (nowFailed(what, nowRes.run)) {
+          if (!probe && nowFailed(what, nowRes.run)) {
             return { proof, retry: { index: i, id, what, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
           return { proof }
         }
 
-        const nowRes = await runOrReuse(server, p, nowSpec, job, expected)
+        const nowRes = await runOrReuse(target.server, p, nowSpec, job, expected)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -977,8 +1012,8 @@ export async function prove(
           return { proof }
         }
 
-        if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run)
-        const v = verdict(what, nowRes.run)
+        if (!probe && tooLong(w, nowRes.run)) return long(i, what, nowRes.run)
+        const v = nowRes.failure ? { state: "bad" as const, why: nowRes.failure } : verdict(what, nowRes.run)
         const proof: Proof = {
           id,
           ...taskN,
@@ -987,7 +1022,7 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
-        if (nowFailed(what, nowRes.run)) {
+        if (!probe && nowFailed(what, nowRes.run)) {
           return { proof, retry: { index: i, id, what, spec: nowSpec } }
         }
         publish(i, proof)
@@ -1110,7 +1145,8 @@ export async function prove(
 
     return { proofs }
   } finally {
-    shop.leave()
+    extra?.leave()
+    if (!onlyAgents || server.id !== x.on?.id) shop.leave()
   }
 }
 

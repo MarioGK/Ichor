@@ -8,11 +8,11 @@ Read this before you write code. It says where a new thing goes, so that two que
 
 | Part | Where | What it does | May import |
 |---|---|---|---|
-| Words and sums | `src/status.ts`, `src/words.ts`, `src/clock.ts`, `src/needs.ts` | Decide and say, without waiting for anything | only each other and types |
+| Words and sums | `src/status.ts`, `src/words.ts`, `src/clock.ts`, `src/needs.ts`, `src/need-rules.ts` | Decide and say, without waiting for anything | only each other and types |
 | Store | `src/store.ts`, `src/schema.ts` | Keeps every document | types |
 | Hands | `src/git.ts`, `src/t3.ts`, `src/servers.ts` | Git, agents and commands on the servers | store, words |
 | Engine | `src/quests.ts` | Takes each quest one step further | store, hands, words, and the God to tell it |
-| God | `src/god.ts`, `src/prompts.ts` | Answers people and makes quests | engine, store, words |
+| God | `src/god.ts`, `src/prompts.ts`, `src/prompt-folder.ts` | Answers people and makes quests | engine, store, words |
 | Door | `src/main.ts`, `src/orders/` | Signing in, the API; what the page may ask for | all of `src/`; nothing imports `src/main.ts` |
 | Page | `src/web/` | What one sees | itself, and words and sums |
 | Tests and tools | `deploy/` | Try and ship | everything; nothing imports them |
@@ -54,5 +54,9 @@ Moving by hand throws back every open quest. So each move is a script in `deploy
 2. `bun deploy/moves/run.ts NAME` does it, on the newest main, the same way each time.
 3. `bun deploy/moves/join.ts COMMIT` is `git merge` for a branch that still has the old shape. It brings the branch, and what both came from, into the new shape first. A new piece goes where the piece above it goes.
 4. One move at a time, when few quests are in their last stage. This page changes with it.
+
+Active pure extractions:
+- `deploy/moves/need-rules.ts`: moves `RuleEntry` and `RULE` from `src/needs.ts` to `src/need-rules.ts` and re-exports them from `src/needs.ts`.
+- `deploy/moves/prompt-folder.ts`: moves folder prompt limits and formatting (`FOLDER_LIMIT`, `FOLDER_HEAD`, `FOLDER_BODY_LIMIT`, `cutAtLine`, `FolderInput`, `formatFolder`) from `src/prompts.ts` to `src/prompt-folder.ts` and re-exports public symbols from `src/prompts.ts`.
 
 `deploy/tests/moves.ts` proves it, and `deploy/tests/design.ts` checks what this page says.

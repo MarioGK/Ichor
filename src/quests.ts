@@ -4,22 +4,25 @@
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
 import { coveredChecks, mergedPlan } from "./merged-checks.ts"
+import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
-import { fitAddText } from "./cite.ts"
+import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting, writeTime } from "./clock.ts"
 import { giveBack as giveTryBack } from "./tries.ts"
-import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
+import { saidSoFar } from "./said-so-far.ts"
+import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
+import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
 import { git, type Git } from "./git.ts"
+import { blames, due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
 import { ended, heard } from "./hear.ts"
-import { reviewDecision, reviewPlanProblem, reviewProblem, scoutsOnly } from "./review-only.ts"
 import { scoutFiles } from "./history.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
 import { canRun, modelList } from "./catalog.ts"
-import { decideLine, isActiveState, type LineQuest } from "./line.ts"
+import { decideLine, type LineQuest, isActiveState } from "./line.ts"
 import * as liveTry from "./live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "./takeback.ts"
 import { trying } from "./tryout.ts"
@@ -35,34 +38,32 @@ import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
-import { agentsFit, clearFirstClaim, forgetWaiting, place, reserve, run, takes, type Ran } from "./servers.ts"
-import { questsWait, shopFree, shopWait, takeShop, began, shopSpare, shopFullest } from "./shop.ts"
+import { agentsFit, forgetWaiting, place, run, takes, type Ran, clearFirstClaim, reserve } from "./servers.ts"
+import { began, questsWait, shopFree, shopSpare, shopWait, takeShop, waits as shopWaits, shopFullest } from "./shop.ts"
+import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
-import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey, clockMayReplace } from "./stuck.ts"
+import { clearedCaseHelp, clearQuestHelp, clockMayReplace, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { todosDue } from "./todos.ts"
 import { joinAllWhy, pickRiders, rideWhy, riderFaults, type Car } from "./train.ts"
 import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
-import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier, Shot, Undo, UndoFound } from "./types.ts"
-import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
-import { sortsThroughGod } from "./additions.ts"
-import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
-import { saidSoFar } from "./said-so-far.ts"
-import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
-import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
-import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
 import { readTouched, unsureNotice } from "./touched.ts"
 import { lookUndo, rememberRange, type UndoLater, type UndoRange } from "./undo.ts"
+import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, Shot, StepKind, StuckCause, Task, Tier, Undo, UndoFound } from "./types.ts"
+import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { rulesOf } from "./taught.ts"
 import { choose, fitModels } from "./teach.ts"
+import { fitAddText } from "./cite.ts"
+import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
+import { reviewDecision, reviewPlanProblem, reviewProblem, scoutsOnly } from "./review-only.ts"
 
-export { buildsOnNumbers } from "./first.ts"
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
+export { buildsOnNumbers } from "./first.ts"
 
 const TICK_MS = 1_500
 const LOOK_MS = 2_500
@@ -155,7 +156,7 @@ export type Kept = Quest & {
   /** Tests that were wrong themselves and were put right, in the words of those who did it. The Angel looks at exactly these. */
   testsRighted?: string[]
   /** The Leader or the Angel was replaced once because it took too long. */
-  slow?: { leader?: boolean; judge?: boolean; /** What the Leader that took too long had found. */ said?: string }
+  slow?: { leader?: boolean; judge?: boolean; /** The Angel of a small quest was asked for its answer. */ told?: boolean; /** What the Leader that took too long had found. */ said?: string }
   /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
   passed?: string
   /** It failed together with others, so it is tried by itself before it goes live. */
@@ -709,6 +710,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       }
       return run
     } catch (e) {
+      if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
       if (!LIMIT.test(message(e))) throw e
       spent(pickedModel, message(e))
       const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead, x.fit, x.avoid)
@@ -1939,10 +1941,10 @@ function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
         behindStopped: undefined,
         why: undefined,
       }, ...closeWait(q))
-    } else if (d.action === "named" || d.action === "files") {
+    } else if (d.action === "named") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
-      const why = d.action === "files" ? `Waits for ${questNumsText(d.blockers)} to finish work on the same files.` : buildsOnWhy(blockers)
-      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: d.action === "named", ...(q.ready === undefined && { ready: now }) })
+      const why = buildsOnWhy(blockers)
+      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: true, ...(q.ready === undefined && { ready: now }) })
     } else {
       holdRoom(q, now)
     }
@@ -3437,7 +3439,7 @@ function testTick(p: Project) {
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
-  if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
+  if (!shop) { for (const q of ready) { shopWaits(p, `Test of quest ${q.n}`); wait(q, shopWait(p)) } return }
   for (const q of group) testing.add(q.id)
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
   const lead = group[0]!
@@ -3618,10 +3620,17 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (get("project", q.project)?.archived || now?.state !== "judging" || !!now.short || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...now.judge, link: l.link } }) as Kept : now
-    const overMs = Date.now() - runSince(r) - HOUR.angel
+    if (cur.small && !cur.slow?.told && Date.now() - runSince(r) > HOUR.look) {
+      save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
+      tellRun(r, () => prompts.LOOK_NOW, keepJudge(cur)).catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
+      return
+    }
+    // Its time begins anew once the question has arrived.
+    if (sending.has(r.thread)) return
+    const overMs = Date.now() - runSince(r) - (cur.small ? HOUR.look : HOUR.angel)
     if (!cur.slow?.judge && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
-      const why = replacedWhy("judge")
-      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+      const why = replacedWhy("judge", cur.small ? 2 * HOUR.look : HOUR.angel)
+      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true, told: undefined }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
     return
   }
@@ -4942,7 +4951,17 @@ function once(key: string, f: () => unknown, failed: (why: string, n: number) =>
   }).catch(e => console.error(key, e)).finally(() => busy.delete(key))
 }
 
+/** A server that could not start work gets a small check from time to time, and new work as soon as that passes. */
+function illTick() {
+  for (const { server, project } of illDue()) {
+    const p = get("project", project)
+    if (!p || p.archived) { well(server.id, project); continue }
+    once(`ill ${server.id} ${project}`, async () => { try { await t3.ready(server, p); well(server.id, project) } catch (e) { mark(server.id, project, message(e)) } }, () => {})
+  }
+}
+
 export function tick() {
+  illTick()
   homeTick()
   const { orderedGroupIds, groupIds } = admitLine()
   todosDue()
