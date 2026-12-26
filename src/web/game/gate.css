@@ -8,7 +8,7 @@
   width: 100%;
   display: grid;
   place-items: center;
-  padding: calc(20px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  padding: calc(20px + env(safe-area-inset-top)) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   background: var(--ground);
   color: var(--text);
   overflow-y: auto;
@@ -40,7 +40,7 @@
   justify-items: center;
   text-align: center;
   gap: 14px;
-  padding: 12px 8px;
+  padding: var(--space-3) var(--space-2);
 }
 
 .gt-citadel {
@@ -82,7 +82,7 @@
 }
 
 .gt-title {
-  font-size: 24px;
+  font-size: var(--size-6);
   font-weight: 760;
   letter-spacing: 0.34em;
   margin-right: -0.34em;
@@ -91,7 +91,7 @@
 }
 
 .gt-subtitle {
-  font-size: 19px;
+  font-size: var(--size-5);
   font-weight: 720;
   letter-spacing: -0.015em;
   line-height: 1.25;
@@ -99,7 +99,7 @@
 }
 
 .gt-lead {
-  font-size: 15.5px;
+  font-size: var(--size-4);
   line-height: 1.48;
   color: var(--text);
   opacity: 0.92;
@@ -108,7 +108,7 @@
 }
 
 .gt-dim {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--dim);
   max-width: 38ch;
@@ -122,7 +122,7 @@
   justify-content: center;
   align-items: center;
   width: 100%;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .gt-works {
@@ -136,7 +136,7 @@
 }
 
 .gt-works-head {
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 740;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -152,8 +152,8 @@
 .gt-works li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--space-2);
+  font-size: var(--size-2);
   color: var(--text);
 }
 
@@ -186,7 +186,7 @@
   min-height: 100%;
   display: grid;
   place-items: center;
-  padding: 20px 16px;
+  padding: 20px var(--space-4);
   background: var(--ground);
 }
 
@@ -195,13 +195,13 @@
   gap: 10px;
   width: 100%;
   text-align: left;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .gt-form label {
   display: grid;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -209,12 +209,12 @@
 .gt-input {
   width: 100%;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   color: var(--text);
-  font: 500 16px/1.3 inherit;
+  font: 500 var(--size-4)/1.3 var(--font-body);
 }
 
 .gt-input:focus {
@@ -247,7 +247,7 @@
 
 .gt-archive-info a {
   font-weight: 660;
-  font-size: 14.5px;
+  font-size: var(--size-3);
   color: var(--text);
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -259,7 +259,7 @@
 }
 
 .gt-archive-info small {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
@@ -284,15 +284,15 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
-  border-radius: 3px;
+  padding: 9px var(--space-3);
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   border-left: 3px solid var(--silver);
   background: var(--plate);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.38;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 24px var(--shadow);
 }
 
 .gt-notice[data-tone="bad"] {
@@ -317,7 +317,7 @@
 }
 
 .gt-notice-sub {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
@@ -335,7 +335,7 @@
   width: 36px;
   height: 36px;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: var(--round);
   background: transparent;
   color: var(--dim);
   cursor: pointer;
@@ -357,8 +357,8 @@
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
-  background: rgba(0, 0, 0, 0.7);
+  padding: calc(var(--space-4) + env(safe-area-inset-top)) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  background: var(--scrim);
 }
 
 .gt-share {
@@ -366,13 +366,13 @@
   max-height: min(100%, 86dvh, 620px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   overflow-x: hidden;
   background: var(--plate);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  padding: 16px;
+  border-radius: var(--round);
+  padding: var(--space-4);
   outline: none;
 }
 
@@ -384,17 +384,17 @@
 }
 
 .gt-share-head h2 {
-  font-size: 16px;
+  font-size: var(--size-4);
   font-weight: 720;
 }
 
 .gt-share-err {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.45;
   color: var(--bad-bright);
   background: var(--bad-soft);
   border: 1px solid var(--bad-border);
-  border-radius: 3px;
+  border-radius: var(--round);
   padding: 9px 11px;
   overflow-wrap: anywhere;
 }
@@ -402,19 +402,19 @@
 .gt-share-preview {
   flex: none;
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   max-height: 240px;
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
 }
 
 .gt-share-text {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -433,7 +433,7 @@
   min-width: 0;
   padding: 7px 9px;
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
 }
 
@@ -442,7 +442,7 @@
   height: 40px;
   flex: none;
   object-fit: cover;
-  border-radius: 2px;
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   display: block;
 }
@@ -453,7 +453,7 @@
   flex: none;
   display: inline-grid;
   place-items: center;
-  border-radius: 2px;
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--raise);
   color: var(--silver);
@@ -467,7 +467,7 @@
 }
 
 .gt-share-name {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 640;
   color: var(--text);
   line-height: 1.3;
@@ -475,13 +475,13 @@
 }
 
 .gt-share-meta {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   line-height: 1.25;
 }
 
 .gt-share-skip {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--gold);
   overflow-wrap: anywhere;
@@ -504,9 +504,9 @@
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--round);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -531,7 +531,7 @@
 }
 
 .gt-share-row-info b {
-  font-size: 14px;
+  font-size: var(--size-3);
   font-weight: 660;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -539,14 +539,14 @@
 }
 
 .gt-share-row-info small {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
 .gt-share-foot {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 @keyframes gtSweep {

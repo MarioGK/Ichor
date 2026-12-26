@@ -4,6 +4,7 @@ import { badge, needsYou } from "../status.ts"
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { Button } from "./game/kit.tsx"
 import { Icon, StateIcon } from "./icons.tsx"
 import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
@@ -144,9 +145,7 @@ export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) 
 
 /** For what cannot be taken back: the first click asks, the second does it. */
 export function Sure({ children, ask, onYes, className }: { children: ReactNode; ask: string; onYes: () => void; className?: string }) {
-  const [armed, arm] = useState(false)
-  useEffect(() => { if (!armed) return; const t = setTimeout(() => arm(false), 4000); return () => clearTimeout(t) }, [armed])
-  return <button type="button" className={className} data-armed={armed || undefined} onClick={() => { if (armed) onYes(); arm(!armed) }}>{armed ? ask : children}</button>
+  return <Button className={className} asksFirst confirmLabel={ask} onClick={onYes}>{children}</Button>
 }
 
 export function Known({ title, empty, items, forget, open }: { title?: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; /** Without it nothing can be taken away here. */ forget?: (id: string) => unknown; open?: boolean }) {
@@ -162,7 +161,7 @@ export function Known({ title, empty, items, forget, open }: { title?: string; e
  * A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile.
  * It says "Saved" only when Ichor gives the new value back. `save` answers null when it takes no empty value.
  */
-export function Field({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
+export function SavedField({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
   const [saved, setSaved] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)

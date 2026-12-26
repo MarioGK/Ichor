@@ -7,10 +7,10 @@
 .gl-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
 }
 
 .gl-header {
@@ -21,7 +21,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 780;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -62,7 +62,7 @@
 }
 
 .gl-q {
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 720;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -76,7 +76,7 @@
   align-items: baseline;
   gap: 6px;
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 560;
   line-height: 1.32;
   color: var(--text);
@@ -107,7 +107,7 @@
 .gl-moves .gk-btn {
   min-height: 44px;
   padding: 0 11px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
 }
 
 /* (c) Single tappable Before/After picture with fixed aspect ratio (zero height jump) */
@@ -115,7 +115,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  padding-top: 4px;
+  padding-top: var(--space-1);
   border-top: 1px solid color-mix(in srgb, var(--gold-border) 45%, var(--seam));
   min-width: 0;
 }
@@ -134,7 +134,7 @@
 }
 
 .gl-pair-hint {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   white-space: nowrap;
 }
@@ -177,8 +177,8 @@
 
 .gl-pair-missing {
   display: block;
-  padding: 12px 14px;
-  font-size: 13px;
+  padding: var(--space-3) 14px;
+  font-size: var(--size-2);
   font-weight: 560;
   color: var(--dim);
   text-align: center;
@@ -188,7 +188,7 @@
 
 .gl-pair-state {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.35;
   color: var(--dim);
   white-space: nowrap;
@@ -217,7 +217,7 @@
   gap: 7px;
   min-height: 44px;
   padding: 0 2px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -234,11 +234,11 @@
 .gl-details-head:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--round);
 }
 
 .gl-details-chev {
-  transition: transform 140ms ease;
+  transition: transform var(--move);
 }
 
 .gl-details[open] > .gl-details-head .gl-details-chev {
@@ -247,17 +247,17 @@
 
 .gl-details-body {
   display: grid;
-  gap: 8px;
-  padding: 4px 0 4px;
+  gap: var(--space-2);
+  padding: var(--space-1) 0 var(--space-1);
   min-width: 0;
 }
 
 .gl-details-note {
   margin: 0;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   border-left: 2px solid var(--silver);
   background: var(--plate);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
 }
@@ -272,9 +272,9 @@
 .gl-details-item {
   display: grid;
   gap: 2px;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   border: 1px solid var(--seam);
-  border-radius: 2px;
+  border-radius: var(--round);
   background: var(--plate);
   min-width: 0;
 }
@@ -283,14 +283,14 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   font-weight: 700;
   color: var(--text);
 }
 
 .gl-details-state {
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 660;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -306,9 +306,9 @@
 
 .gl-details-desc {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.38;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -317,7 +317,7 @@
 .gl-details-files {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  gap: var(--space-1) 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -328,10 +328,10 @@
   max-width: 100%;
   padding: 1px 5px;
   border: 1px solid var(--seam-2);
-  border-radius: 2px;
+  border-radius: var(--round);
   background: var(--ground);
   color: var(--silver);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   overflow-wrap: anywhere;
 }
 
@@ -339,24 +339,24 @@
 @media (max-width: 760px) {
   .gl-card {
     gap: 6px;
-    padding: 8px 10px;
+    padding: var(--space-2) 10px;
   }
 
   .gl-rows {
-    gap: 4px;
+    gap: var(--space-1);
   }
 
   .gl-row {
-    padding: 5px 8px;
+    padding: 5px var(--space-2);
     gap: 1px;
   }
 
   .gl-q {
-    font-size: 10.5px;
+    font-size: var(--size-1);
   }
 
   .gl-a {
-    font-size: 13px;
+    font-size: var(--size-2);
     line-height: 1.28;
   }
 
@@ -366,11 +366,11 @@
 
   .gl-moves .gk-btn {
     padding: 0 11px;
-    font-size: 13.5px;
+    font-size: var(--size-3);
   }
 
   .gl-pair-hint {
-    font-size: 11.5px;
+    font-size: var(--size-1);
   }
 }
 

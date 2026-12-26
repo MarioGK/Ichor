@@ -462,7 +462,10 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
       const line = part ? renderToStaticMarkup(createElement(TaskProofLine, { q: view, task: part })) : ""
       const summary = proofLine(view, parts)
       need(!/\bplan(?:ned)?\b/i.test(card + line + summary), "Small proof mentioned a plan")
-      need(card.includes(tally) && card.includes(reason), `Expected ${tally} and ${reason} in ${card}`)
+      const pending = view.state === "working" && (part?.state === "running" || part?.state === "waiting")
+      const heading = pending ? "Checks pending" : tally
+      need(card.includes(heading) && card.includes(reason), `Expected ${heading} and ${reason} in ${card}`)
+      if (pending) need(!card.includes(tally), "A pending check must not look like a failed result")
       need(card.includes('data-proof="proven"') === (count === 1), "Incorrect small proof badge")
       if (taskText) need(line.includes(taskText), `Expected ${taskText} in ${line}`)
       if (view.asked?.length && !count) {

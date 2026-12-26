@@ -52,14 +52,14 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
 .jf-v-beacon {
   display: grid;
   place-items: center;
-  padding: 8px;
+  padding: var(--space-2);
   border: 1.5px solid var(--blood-bright);
   background: color-mix(in srgb, var(--blood) 10%, var(--ground));
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
@@ -72,7 +72,7 @@
 }
 
 .jf-v-title {
-  font-size: 22px;
+  font-size: var(--size-5);
   font-weight: 780;
   line-height: 1.18;
   letter-spacing: -0.02em;
@@ -87,14 +87,14 @@
 }
 
 .jf-v-new {
-  font-size: 15px;
+  font-size: var(--size-4);
   line-height: 1.42;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .jf-v-look {
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
 }
@@ -103,9 +103,9 @@
   display: grid;
   justify-items: center;
   gap: 3px;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   opacity: 0.85;
 }
@@ -116,7 +116,7 @@
 }
 
 .jf-v-beaten-cap {
-  font-size: 10px;
+  font-size: var(--size-1);
   font-weight: 680;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -141,7 +141,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* ==========================================================================
@@ -150,7 +150,7 @@
 
 .jf-arena {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   contain: layout style;
 }
@@ -163,7 +163,7 @@
   display: grid;
   grid-template-columns: 164px minmax(0, 1fr);
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -171,9 +171,9 @@
   display: grid;
   justify-items: center;
   gap: 6px;
-  padding: 8px 6px 10px;
+  padding: var(--space-2) 6px 10px;
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   min-width: 0;
 }
@@ -224,7 +224,7 @@
   padding: 5px;
   border: 1px solid var(--seam-2);
   border-bottom: 2px solid var(--silver);
-  border-radius: 2px;
+  border-radius: var(--round);
   background: var(--plate);
 }
 
@@ -263,11 +263,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .jf-kicker-word {
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 760;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -278,12 +278,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
 .jf-headline {
-  font-size: 18px;
+  font-size: var(--size-5);
   font-weight: 760;
   line-height: 1.22;
   letter-spacing: -0.015em;
@@ -292,7 +292,7 @@
 }
 
 .jf-subline {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.4;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -300,12 +300,12 @@
 
 .jf-moment {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: 2px;
 }
 
 .jf-moment-v {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -315,7 +315,7 @@
 }
 
 .jf-try-host {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   opacity: 0.92;
   font-weight: 600;
   max-width: 24ch;
@@ -329,7 +329,7 @@
 
 .jf-rounds-section {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -344,17 +344,17 @@
   align-items: center;
   gap: 5px;
   min-height: 44px;
-  padding: 0 10px 0 8px;
+  padding: 0 10px 0 var(--space-2);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate-2);
   color: var(--text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  transition: border-color 110ms ease, background-color 110ms ease;
+  transition: border-color var(--move-fast), background-color var(--move-fast);
 }
 
 .jf-round-face:hover,
@@ -386,11 +386,11 @@
 
 .jf-round-detail {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: var(--space-2);
+  padding: 10px var(--space-3);
   border: 1px solid var(--seam-2);
   border-left: 3px solid var(--silver);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   min-width: 0;
 }
@@ -404,25 +404,25 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .jf-round-detail-title {
   display: grid;
   gap: 2px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
 }
 
 .jf-round-detail-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
 .jf-round-why {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.44;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -450,7 +450,7 @@
   padding: 9px 11px;
   border: 1px solid var(--seam);
   border-left: 3px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate-2);
   min-width: 0;
 }
@@ -481,7 +481,7 @@
 }
 
 .jf-wound-num {
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 740;
   color: var(--text);
 }
@@ -490,7 +490,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 680;
 }
 
@@ -499,7 +499,7 @@
 .jf-wound-badge[data-wound="healed"] { color: var(--silver); }
 
 .jf-wound-rounds {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
@@ -508,10 +508,10 @@
   min-height: 32px;
   padding: 0 9px;
   border: 1px solid var(--seam-2);
-  border-radius: 2px;
+  border-radius: var(--round);
   background: var(--raise);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 640;
   cursor: pointer;
 }
@@ -519,7 +519,7 @@
 .jf-wound-jump:hover { border-color: var(--blood-bright); }
 
 .jf-wound-text {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.42;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -533,8 +533,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: var(--space-2);
+  font-size: var(--size-1);
   font-weight: 740;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -543,7 +543,7 @@
 
 .jf-proof-section {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -561,11 +561,11 @@
 
 .jf-proof-cmd {
   display: grid;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: var(--space-1);
+  padding: var(--space-2) 10px;
   border: 1px solid var(--seam);
   border-left: 2px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   min-width: 0;
 }
@@ -578,8 +578,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-family: var(--mono);
+  font-size: var(--size-2);
   font-weight: 640;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -590,8 +590,8 @@
 }
 
 .jf-cmd-out {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: var(--size-1);
   line-height: 1.45;
   color: var(--dim);
   white-space: pre-wrap;
@@ -603,13 +603,13 @@
 .jf-proof-text {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2) 10px;
   border: 1px solid var(--seam);
   border-left: 2px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate-2);
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.42;
   overflow-wrap: anywhere;
 }
@@ -637,14 +637,14 @@
 .jf-shots {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .jf-shot {
   margin: 0;
   border: 1px solid var(--seam);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate-2);
   overflow: hidden;
   min-width: 0;
@@ -676,25 +676,25 @@
   aspect-ratio: 16 / 10;
   background: var(--ground);
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--size-1);
 }
 
 .jf-shot-cap {
   display: grid;
   gap: 2px;
-  padding: 6px 8px;
+  padding: 6px var(--space-2);
   min-width: 0;
 }
 
 .jf-shot-what {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.3;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .jf-shot-who {
-  font-size: 11px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
@@ -708,21 +708,21 @@
 
 .jf-later-list {
   display: grid;
-  gap: 4px;
-  padding-left: 16px;
+  gap: var(--space-1);
+  padding-left: var(--space-4);
   list-style: disc;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--dim);
 }
 
 .jf-later-act {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .jf-dim {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
@@ -745,8 +745,8 @@
   }
 
   .jf-stage {
-    padding: 5px 4px 7px;
-    gap: 4px;
+    padding: 5px var(--space-1) 7px;
+    gap: var(--space-1);
   }
 
   .jf-boss-figure svg,
@@ -770,12 +770,12 @@
   }
 
   .jf-headline {
-    font-size: 16px;
+    font-size: var(--size-4);
   }
 
   .jf-v-top {
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 12px;
+    gap: var(--space-3);
   }
 
   .jf-v-beaten {
@@ -783,8 +783,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    padding: 4px 10px;
+    gap: var(--space-2);
+    padding: var(--space-1) 10px;
   }
 
   .jf-v-beaten svg,
@@ -794,7 +794,7 @@
   }
 
   .jf-v-title {
-    font-size: 18px;
+    font-size: var(--size-5);
   }
 
   .jf-shots {

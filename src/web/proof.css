@@ -9,12 +9,12 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px 12px;
+  gap: 6px var(--space-3);
   min-width: 0;
 }
 
 .proof-count {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
@@ -23,7 +23,7 @@
   color: var(--done);
 }
 .proof-count[data-proof=not] {
-  color: var(--ask);
+  color: var(--wait);
 }
 
 .proof-empty {
@@ -31,14 +31,14 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--dim);
 }
 
 .proof-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -53,7 +53,7 @@
   background: var(--ground);
   border: 1px solid var(--seam);
   border-left: 3px solid var(--seam-2);
-  border-radius: 11px;
+  border-radius: var(--round);
   min-width: 0;
   overflow: hidden;
 }
@@ -61,7 +61,7 @@
   border-left-color: var(--done);
 }
 .proof-row[data-proof=not] {
-  border-left-color: var(--ask);
+  border-left-color: var(--wait);
   border-left-style: dashed;
 }
 .proof-row[data-proof=runs] {
@@ -77,7 +77,7 @@
   column-gap: 10px;
   align-items: start;
   min-height: 44px;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   cursor: pointer;
   list-style: none;
   min-width: 0;
@@ -105,7 +105,7 @@
 }
 .proof-chevron .icon {
   rotate: -90deg;
-  transition: rotate .15s;
+  transition: rotate var(--move);
 }
 .proof-row[open] > .proof-summary .proof-chevron .icon {
   rotate: none;
@@ -114,7 +114,7 @@
 .proof-summary-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -123,7 +123,7 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 600;
   line-height: 1.36;
   color: var(--text);
@@ -140,8 +140,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 7px;
-  font-size: 13px;
+  gap: var(--space-1) 7px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   min-width: 0;
@@ -151,7 +151,7 @@
 
 .proof-badge {
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   white-space: nowrap;
 }
@@ -162,7 +162,7 @@
   color: var(--text);
 }
 .proof-badge[data-proof=not] {
-  color: var(--ask);
+  color: var(--wait);
 }
 .proof-badge[data-proof=runs] {
   color: var(--bright);
@@ -172,12 +172,12 @@
 }
 
 .proof-cmd {
-  font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-1)/1.4 var(--mono);
   background: var(--raise);
   border: 1px solid var(--seam);
   color: var(--text);
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--round);
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -196,7 +196,7 @@
 
 .proof-said {
   display: block;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -214,7 +214,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid var(--seam);
-  border-radius: 7px;
+  border-radius: var(--round);
   overflow: hidden;
   background: var(--raise);
   max-width: 100%;
@@ -226,8 +226,8 @@
   object-fit: cover;
 }
 .proof-thumb-gone {
-  padding: 4px 8px;
-  font-size: 11.5px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--size-1);
   color: var(--dim);
   border-style: dashed;
 }
@@ -247,7 +247,7 @@
   color: var(--text);
 }
 .proof-mark[data-proof=not] {
-  color: var(--ask);
+  color: var(--wait);
 }
 .proof-mark[data-proof=runs] {
   color: var(--bright);
@@ -263,8 +263,8 @@
 .proof-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding: 10px 12px 12px;
+  gap: var(--space-3);
+  padding: 10px var(--space-3) var(--space-3);
   border-top: 1px solid var(--seam);
   background: var(--plate);
   min-width: 0;
@@ -293,12 +293,12 @@
 
 .proof-exact-cmd {
   display: block;
-  font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-2)/1.45 var(--mono);
   background: var(--ground);
   border: 1px solid var(--seam);
   color: var(--text);
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--round);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -309,7 +309,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   min-width: 0;
@@ -323,7 +323,7 @@
   max-width: 100%;
 }
 .proof-facts dt {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 .proof-facts dd {
@@ -332,10 +332,10 @@
   overflow-wrap: anywhere;
 }
 .proof-facts code {
-  font: 11.5px ui-monospace, "SF Mono", Menlo, monospace;
+  font: var(--size-1) var(--mono);
   background: var(--raise);
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--round);
   color: var(--text);
 }
 
@@ -348,8 +348,8 @@
   overscroll-behavior: contain;
   background: var(--ground);
   border: 1px solid var(--seam);
-  border-radius: 8px;
-  font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  border-radius: var(--round);
+  font: var(--size-1)/1.45 var(--mono);
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -362,38 +362,38 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   background: var(--ground);
   border: 1px dashed var(--seam-2);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: var(--round);
+  padding: var(--space-2) 10px;
 }
 
 .proof-retry {
   min-height: 36px;
-  padding: 4px 10px;
-  font-size: 13px;
+  padding: var(--space-1) 10px;
+  font-size: var(--size-2);
   color: var(--text);
   border-color: var(--seam-2);
 }
 
 .proof-detail-why {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.4;
-  color: var(--ask);
+  color: var(--wait);
   overflow-wrap: anywhere;
 }
 
 .proof-note {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   overflow-wrap: anywhere;
 }
 
 .proof-pic-cap {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.4;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -402,10 +402,10 @@
 .proof-more-btn {
   justify-self: start;
   min-height: 44px;
-  padding: 6px 12px;
+  padding: 6px var(--space-3);
   border-color: var(--seam);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--size-3);
 }
 
 /* Task checklist proof line */
@@ -413,8 +413,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 6px;
-  font-size: 12.5px;
+  gap: var(--space-1) 6px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   min-width: 0;
@@ -426,7 +426,7 @@
 }
 
 .task-helper-note {
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   margin-top: 2px;
@@ -441,11 +441,11 @@
   width: fit-content;
   max-width: 100%;
   padding: 5px 10px;
-  border-radius: 9px;
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--ground);
   text-decoration: none;
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -460,9 +460,9 @@
   color: var(--done);
 }
 .card-proof[data-proof=not] {
-  border-color: color-mix(in srgb, var(--ask) 45%, var(--seam));
+  border-color: color-mix(in srgb, var(--wait) 45%, var(--seam));
   border-style: dashed;
-  color: var(--ask);
+  color: var(--wait);
 }
 .card-proof[data-proof=runs] {
   border-color: color-mix(in srgb, var(--bright) 42%, var(--seam));
@@ -472,7 +472,7 @@
 /* Plan proof list while asking */
 .proof-plan-list {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -480,26 +480,26 @@
 }
 .proof-plan-row {
   display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 9px;
+  gap: var(--space-1);
+  padding: var(--space-2) 10px;
+  border-radius: var(--round);
   background: var(--ground);
   border: 1px solid var(--seam);
   min-width: 0;
 }
 .proof-plan-task {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 600;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 .proof-plan-items {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
 }
@@ -515,8 +515,8 @@
   color: var(--dim);
 }
 .proof-plan-missing {
-  font-size: 13px;
-  color: var(--ask);
+  font-size: var(--size-2);
+  color: var(--wait);
   font-weight: 550;
 }
 
@@ -532,10 +532,10 @@
 @media (max-width: 759px) {
   .proof-summary {
     padding: 10px 10px;
-    column-gap: 8px;
+    column-gap: var(--space-2);
   }
   .proof-detail {
-    padding: 10px 10px 12px;
+    padding: 10px 10px var(--space-3);
   }
 }
 
