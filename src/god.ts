@@ -1826,12 +1826,15 @@ function applyStep(
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const notePool = allTurnNotes.length ? allTurnNotes : notes
-  const byTag = new Map(notePool.map(m => [tag(m.id), m]))
-  const noteOf = (x: unknown) => typeof x === "string" ? byTag.get(x.replace(/[^0-9a-f]/gi, "").slice(-6)) : undefined
-  const answeredNote = (id: string) => {
-    // A foreign full id can end in a real tag, and two turn notes can share a tag.
-    const matches = notePool.filter(m => id === m.id || id === tag(m.id) || id === `[${tag(m.id)}]`)
+  // A foreign full id can end in a real tag, and two turn notes can share a tag.
+  const uniqueNote = (id: string, answer = false) => {
+    const matches = notePool.filter(m => id === m.id || id === tag(m.id) || (answer && id === `[${tag(m.id)}]`))
     return matches.length === 1 ? matches[0] : undefined
+  }
+  const noteOf = (raw: unknown) => {
+    if (typeof raw !== "string") return
+    const id = raw.trim().replace(/^\[([^\[\]]+)\]$/, "$1")
+    if (id) return uniqueNote(id)
   }
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
   const reQuestOf = (m: Note) => {
@@ -1886,7 +1889,7 @@ function applyStep(
     if (typeof x?.id !== "string") return []
     const kind = typeof x.became === "string" ? x.became.split(":")[0]!.trim()
       : !Object.hasOwn(x, "became") && x.as === "answer" ? "answer" : ""
-    const m = kind === "answer" ? answeredNote(x.id) : noteOf(x.id)
+    const m = kind === "answer" ? uniqueNote(x.id, true) : noteOf(x.id)
     if (!m) return []
     let qn = Number(x.quest)
     if (kind === "steer" && !byNumber(qn)) {

@@ -101,12 +101,21 @@ try {
     const { id, check } = turn(`invalid outcome ${JSON.stringify(fields)}`)
     check({ notes: [{ id, ...fields }], reply, todo: action })
   }
+  {
+    const { id, check, project } = turn("real note outside the turn")
+    const foreign = god.wish(project, { id: id === "fedcba" ? "654321" : "fedcba", text: "Another wish", at: now })
+    check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
+    equal(get("message", foreign.id)?.note, "open")
+  }
   for (const outcome of [{ as: "answer" }, { became: "answer" }]) {
     const { id, check, project, other } = turn("foreign full id sharing the wake tag")
     const foreign = god.wish(project, { id: `0123456789abcdef01${id}`, text: "Another wish", at: now })
     check({ notes: [{ id: foreign.id, ...outcome }], reply })
+    check({ notes: [{ id: foreign.id, ...outcome }], reply, todo: action })
     equal(get("message", foreign.id)?.note, "open")
-    check({ notes: [{ id: `${id},${other.id.slice(-6)}`, ...outcome }], reply, todo: action })
+    const combined = `${id},${other.id.slice(-6)}`
+    check({ notes: [{ id: combined, ...outcome }], reply })
+    check({ notes: [{ id: combined, ...outcome }], reply, todo: action })
     check({ notes: [{ id: `[${id}]`, ...outcome }], reply }, "answer", "done")
 
     const shared = turn("only a full id distinguishes notes with the same tag", { sharedTag: true })
