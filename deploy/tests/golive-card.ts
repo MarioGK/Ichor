@@ -4,7 +4,7 @@
  * - Verifies all three plain answers from src/notice.ts across harmless, payments, stored data,
  *   unsure, still-reading, and long-words quests.
  * - Verifies Go live, Stop (asksFirst) and Change something appear exactly once per surface
- *   (and no-live workspaces keep "Add it to the project" on conversation & board).
+ *   (and no-live workspaces keep "Add it to the project" on all three surfaces).
  * - Verifies no "safe" anywhere, no file names above closed Details, no green for "nothing found",
  *   no empty frame without a pair, pair pictures not duplicated among other pictures, Angel evidence
  *   stays readable once on the quest page, and guests/archived workspaces see no card.
@@ -291,10 +291,14 @@ for (const q of data.quests) {
   }
 
   // Workspace without live address keeps its existing button words
-  const noLiveChat = renderChatCard(q, { project: noLiveProject })
-  const noLiveBoard = renderBoardCard(q, { project: noLiveProject })
-  need(countMatches(noLiveChat, />Add it to the project</g) === 1, `chat no-live[${q.id}]: must keep "Add it to the project"`)
-  need(countMatches(noLiveBoard, />Add it to the project</g) === 1, `board no-live[${q.id}]: must keep "Add it to the project"`)
+  for (const [label, html] of [
+    ["quest", renderQuestPage(q, { project: noLiveProject })],
+    ["chat", renderChatCard(q, { project: noLiveProject })],
+    ["board", renderBoardCard(q, { project: noLiveProject })],
+  ] as const) {
+    need(countMatches(html, />Add it to the project</g) === 1, `${label} no-live[${q.id}]: must keep "Add it to the project"`)
+    need(!/>Go live</.test(html), `${label} no-live[${q.id}]: must not offer Go live without a live address`)
+  }
 
   // Guest and archived workspaces see NO card and NO buttons
   for (const [label, html] of [

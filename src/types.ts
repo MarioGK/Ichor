@@ -504,6 +504,11 @@ export type Cleanup = {
   at: number
   next?: number
   left: LeftOver[]
+  checkRecheck?: {
+    branch: string
+    at: number
+    results: { server: string; outcome: "removed" | "absent" | "retained"; why: string }[]
+  }
 }
 
 export type QuestHelpThen = {
