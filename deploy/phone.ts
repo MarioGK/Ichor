@@ -29,6 +29,7 @@ import {
 import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
 import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
+import { keyboardChecks } from "./phone-transitions.ts"
 import { findWebKit } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
@@ -225,6 +226,7 @@ export function startOfflineServer(life?: PhoneLifecycle): { url: string; stop: 
 const BOOTSTRAP_SCRIPT = `(() => {
   if (window.__phoneBootstrapped) return;
   window.__phoneBootstrapped = true;
+  window.__phoneURL = location.href;
   window.__phoneErrors = [];
   window.addEventListener("error", e => {
     const msg = e.message || (e.error && e.error.message) || "Script error";
@@ -247,24 +249,11 @@ const BOOTSTRAP_SCRIPT = `(() => {
     }
   } catch {}
   // Helper for WebKit visualViewport height simulation (e.g. search.tsx visualViewport listener).
-  let fakeVVH = null;
   window.__setFakeVV = h => {
-    fakeVVH = h;
     const vv = window.visualViewport;
-    if (!vv) return;
-    if (!window.__vvPatched) {
-      window.__vvPatched = true;
-      const proto = Object.getPrototypeOf(vv);
-      const orig = Object.getOwnPropertyDescriptor(proto, "height") || Object.getOwnPropertyDescriptor(vv, "height");
-      if (orig && orig.get) {
-        try {
-          Object.defineProperty(proto, "height", {
-            get() { return fakeVVH !== null ? fakeVVH : orig.get.call(this); },
-            configurable: true,
-          });
-        } catch {}
-      }
-    }
+    if (!vv) throw new Error("Missing visualViewport");
+    if (h === null) delete vv.height;
+    else Object.defineProperty(vv, "height", { configurable: true, value: h });
     vv.dispatchEvent(new Event("resize"));
   };
 })();`
@@ -1015,7 +1004,7 @@ export class WebKitBrowser {
   private nextId = 1
   private pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void; targetId?: string }>()
   private pageTargets = new Map<string, string>()
-  private pageWaiters = new Map<string, ((tid: string) => void)[]>()
+  private initializing = new Map<string, Promise<Error | undefined>>()
   private pageErrors = new Map<string, string[]>()
   private pageIgnoreHttp = new Map<string, boolean>()
   private pagePrefs = new Map<string, { width: number; height: number; theme: "dark" | "light" }>()
@@ -1066,33 +1055,22 @@ export class WebKitBrowser {
           const tid = msg.params.targetInfo.targetId as string
           const isProvisional = Boolean(msg.params.targetInfo.isProvisional)
           if (!isProvisional) this.pageTargets.set(ppid, tid)
-          void this.initTarget(ppid, tid, Boolean(msg.params.targetInfo.isPaused)).then(() => {
-            if (!isProvisional) {
-              const ws = this.pageWaiters.get(ppid)
-              if (ws) {
-                this.pageWaiters.delete(ppid)
-                for (const fn of ws) fn(tid)
-              }
-            }
-          }).catch(() => {})
+          const ready = this.initTarget(ppid, tid, Boolean(msg.params.targetInfo.isPaused))
+          this.initializing.set(tid, ready.then(() => undefined, e => new Error(`WebKit target ${tid}: ${e}`)))
         } else if (msg.method === "Target.didCommitProvisionalTarget") {
           const ppid = msg.pageProxyId as string
           const tid = msg.params.newTargetId as string
           const oldTid = msg.params.oldTargetId as string | undefined
           this.pageTargets.set(ppid, tid)
           if (oldTid) this.failTarget(oldTid, "WebKit target replaced by navigation")
-          const prefs = this.pagePrefs.get(ppid)
-          if (prefs) {
-            void this.send("Emulation.setDeviceMetricsOverride", {
-              width: prefs.width,
-              height: prefs.height,
-              fixedLayout: true,
-              deviceScaleFactor: 1,
-            }, { pageProxyId: ppid }).catch(() => {})
-          }
+          if (oldTid) this.initializing.delete(oldTid)
         } else if (msg.method === "Target.targetDestroyed") {
           const tid = msg.params?.targetId as string | undefined
-          if (tid) this.failTarget(tid, "WebKit target destroyed")
+          if (tid) {
+            if (this.pageTargets.get(msg.pageProxyId) === tid) this.pageTargets.delete(msg.pageProxyId)
+            this.initializing.delete(tid)
+            this.failTarget(tid, "WebKit target destroyed")
+          }
         }
       }
     })
@@ -1100,20 +1078,23 @@ export class WebKitBrowser {
 
   private async initTarget(pageProxyId: string, targetId: string, paused: boolean) {
     const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark" }
-    if (paused) await this.send("Target.resume", { targetId }, { pageProxyId }).catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Page.enable").catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Runtime.enable").catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Console.enable").catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT }).catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Page.setTouchEmulationEnabled", { enabled: true }).catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
-      name: "PrefersColorScheme",
-      value: prefs.theme === "light" ? "Light" : "Dark",
-    }).catch(() => {})
-    await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
-      name: "PrefersReducedMotion",
-      value: "Reduce",
-    }).catch(() => {})
+    try {
+      await this.sendToTargetId(pageProxyId, targetId, "Page.enable")
+      await this.sendToTargetId(pageProxyId, targetId, "Runtime.enable")
+      await this.sendToTargetId(pageProxyId, targetId, "Console.enable")
+      await this.sendToTargetId(pageProxyId, targetId, "Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT })
+      await this.sendToTargetId(pageProxyId, targetId, "Page.setTouchEmulationEnabled", { enabled: true })
+      await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
+        name: "PrefersColorScheme",
+        value: prefs.theme === "light" ? "Light" : "Dark",
+      })
+      await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
+        name: "PrefersReducedMotion",
+        value: "Reduce",
+      })
+    } finally {
+      if (paused) await this.send("Target.resume", { targetId }, { pageProxyId })
+    }
   }
 
   static async launch(webkitBin: string, life = new PhoneLifecycle()): Promise<WebKitBrowser> {
@@ -1175,7 +1156,14 @@ export class WebKitBrowser {
   private send<T = any>(method: string, params: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): Promise<T> {
     return new Promise((ok, fail) => {
       const id = this.nextId++
-      this.pending.set(id, { ok, fail })
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout`))
+      }, 15_000)
+      timer.unref()
+      this.pending.set(id, {
+        ok: value => { clearTimeout(timer); ok(value) },
+        fail: error => { clearTimeout(timer); fail(error) },
+      })
       this.writer.write(JSON.stringify({ id, method, params, ...extra }) + "\0")
     })
   }
@@ -1192,7 +1180,6 @@ export class WebKitBrowser {
   private sendToTargetId<T = any>(pageProxyId: string, targetId: string, method: string, params: Record<string, unknown> = {}): Promise<T> {
     return new Promise((ok, fail) => {
       const id = this.nextId++
-      const outerId = this.nextId++
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout`))
       }, 15_000)
@@ -1201,33 +1188,44 @@ export class WebKitBrowser {
         ok: v => { clearTimeout(timer); ok(v) },
         fail: e => { clearTimeout(timer); fail(e) },
       })
-      this.writer.write(
-        JSON.stringify({
-          id: outerId,
-          method: "Target.sendMessageToTarget",
-          params: { targetId, message: JSON.stringify({ id, method, params }) },
-          pageProxyId,
-        }) + "\0",
-      )
+      this.send("Target.sendMessageToTarget", {
+        targetId, message: JSON.stringify({ id, method, params }),
+      }, { pageProxyId }).catch(error => {
+        if (this.pending.delete(id)) {
+          clearTimeout(timer)
+          fail(error)
+        }
+      })
     })
   }
 
-  private async sendTarget<T = any>(pageProxyId: string, method: string, params: Record<string, unknown> = {}): Promise<T> {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const targetId = this.pageTargets.get(pageProxyId)
-      if (!targetId) throw new Error(`No WebKit target for pageProxyId=${pageProxyId}`)
-      try {
-        return await this.sendToTargetId<T>(pageProxyId, targetId, method, params)
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e)
-        if (attempt === 0 && (msg.includes("replaced") || msg.includes("destroyed") || msg.includes("timeout"))) {
-          await Bun.sleep(100)
-          continue
-        }
-        throw e
+  private async currentTarget(pageProxyId: string) {
+    const end = Date.now() + 8000
+    while (Date.now() < end) {
+      const id = this.pageTargets.get(pageProxyId)
+      const ready = id && this.initializing.get(id)
+      if (id && ready) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const error = await Promise.race([
+          ready,
+          new Promise<Error>(resolve => {
+            timer = setTimeout(() => resolve(new Error(`WebKit target ${id} initialization timeout`)), end - Date.now())
+          }),
+        ]).finally(() => clearTimeout(timer))
+        if (this.pageTargets.get(pageProxyId) !== id) continue
+        if (error) throw error
+        return id
       }
+      await Bun.sleep(20)
     }
-    throw new Error(`WebKit ${method} failed`)
+    throw new Error(`WebKit targetCreated timeout for ${pageProxyId}`)
+  }
+
+  private async sendTarget<T = any>(pageProxyId: string, method: string, params: Record<string, unknown> = {}): Promise<T> {
+    const id = await this.currentTarget(pageProxyId)
+    const result = await this.sendToTargetId<T>(pageProxyId, id, method, params)
+    if (this.pageTargets.get(pageProxyId) !== id) throw new Error(`WebKit target replaced during ${method}`)
+    return result
   }
 
   async newPage(opts: { ignoreHttpErrors?: boolean } = {}): Promise<PageHandle> {
@@ -1237,13 +1235,19 @@ export class WebKitBrowser {
     this.pageIgnoreHttp.set(pageProxyId, !!opts.ignoreHttpErrors)
     this.pagePrefs.set(pageProxyId, { width: 390, height: 664, theme: "dark" })
 
-    if (!this.pageTargets.get(pageProxyId)) {
-      await new Promise<string>((res, rej) => {
-        const timer = setTimeout(() => rej(new Error("WebKit targetCreated timeout")), 8_000)
-        const arr = this.pageWaiters.get(pageProxyId) ?? []
-        arr.push(tid => { clearTimeout(timer); res(tid) })
-        this.pageWaiters.set(pageProxyId, arr)
-      })
+    const close = async () => {
+      this.pageErrors.delete(pageProxyId)
+      this.pageIgnoreHttp.delete(pageProxyId)
+      this.initializing.delete(this.pageTargets.get(pageProxyId) ?? "")
+      this.pageTargets.delete(pageProxyId)
+      this.pagePrefs.delete(pageProxyId)
+      await this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
+    }
+    try {
+      await this.currentTarget(pageProxyId)
+    } catch (error) {
+      await close()
+      throw error
     }
 
     const evalFn = async <T = any>(expression: string): Promise<T> => {
@@ -1254,6 +1258,24 @@ export class WebKitBrowser {
       })
       if (r.wasThrown) throw new Error(r.result?.description ?? r.result?.value ?? "WebKit eval error")
       return r.result?.value as T
+    }
+
+    const waitFor = async (expr: string, label: string, ms = 25_000) => {
+      const end = Date.now() + ms
+      let lastError: unknown
+      while (Date.now() < end) {
+        try {
+          if (await evalFn<boolean>(`Boolean(${expr})`)) return
+        } catch (error) {
+          lastError = error
+        }
+        await Bun.sleep(40)
+      }
+      const state = await evalFn<unknown[]>(`[location.href, document.readyState, document.querySelector(".gt-screen")?.dataset.gate,
+        ...(window.__phoneErrors || [])]`).catch(e => [String(e)])
+      const errors = this.pageErrors.get(pageProxyId) ?? []
+      throw new Error(`WebKit timed out waiting for: ${label} (target ${this.pageTargets.get(pageProxyId)}, ${state}` +
+        `${lastError ? ", " + lastError : ""}${errors.length ? ", " + errors.join(", ") : ""})`)
     }
 
     const self = this
@@ -1277,6 +1299,11 @@ export class WebKitBrowser {
       },
       async clearCookies() {
         await self.send("Playwright.deleteAllCookies", { browserContextId })
+        const end = Date.now() + 4000
+        while ((await self.send("Playwright.getAllCookies", { browserContextId })).cookies.length) {
+          if (Date.now() >= end) throw new Error("WebKit still has cookies after clearing the context")
+          await Bun.sleep(40)
+        }
       },
       async setViewport(width, height, theme) {
         self.pagePrefs.set(pageProxyId, { width, height, theme })
@@ -1297,41 +1324,32 @@ export class WebKitBrowser {
         })
       },
       async navigate(url) {
+        // A reload after changing cookies can have the same URL and the same target.
+        await evalFn("window.__phoneLeaving = true")
         await self.send("Playwright.navigate", { pageProxyId, url })
-        await Bun.sleep(100)
-        const prefs = self.pagePrefs.get(pageProxyId)
-        if (prefs) {
-          await self.send("Emulation.setDeviceMetricsOverride", {
-            width: prefs.width,
-            height: prefs.height,
-            fixedLayout: true,
-            deviceScaleFactor: 1,
-          }, { pageProxyId }).catch(() => {})
-        }
-        await evalFn(BOOTSTRAP_SCRIPT).catch(() => {})
+        const wanted = JSON.stringify(new URL(url).href)
+        // Ichor rewrites deep links with replaceState. Use the address at bootstrap.
+        await waitFor(`!window.__phoneLeaving && document.readyState !== "loading" &&
+          (window.__phoneURL === ${wanted} || location.href === ${wanted})`, `new document ${url}`)
+        await evalFn(BOOTSTRAP_SCRIPT)
+        await waitFor("window.__phoneBootstrapped && typeof window.__setFakeVV === 'function'", "phone bootstrap")
+        const prefs = self.pagePrefs.get(pageProxyId)!
+        await self.send("Emulation.setDeviceMetricsOverride", {
+          width: prefs.width, height: prefs.height, fixedLayout: true, deviceScaleFactor: 1,
+        }, { pageProxyId })
       },
       eval: evalFn,
-      async waitFor(expr, label, ms = 25_000) {
-        const end = Date.now() + ms
-        while (Date.now() < end) {
-          try {
-            if (await evalFn<boolean>(`Boolean(${expr})`)) return
-          } catch {}
-          await Bun.sleep(40)
-        }
-        throw new Error(`WebKit timed out waiting for: ${label}`)
-      },
+      waitFor,
       async picture() {
         const { width, height } = self.pagePrefs.get(pageProxyId)!
         const r = await self.sendTarget<{ dataURL: string }>(pageProxyId, "Page.snapshotRect", { x: 0, y: 0, width, height, coordinateSystem: "Viewport" })
         return Buffer.from(r.dataURL.split(",")[1]!, "base64")
       },
       async setFakeVisualViewport(height) {
-        await evalFn(BOOTSTRAP_SCRIPT).catch(() => {})
-        await evalFn(`window.__setFakeVV && window.__setFakeVV(${height === null ? "null" : height})`)
+        await evalFn(`window.__setFakeVV(${height === null ? "null" : height})`)
       },
       async takeErrors() {
-        const pageErrs = await evalFn<string[]>(`(() => { const a = (window.__phoneErrors || []).slice(); window.__phoneErrors = []; return a; })()`).catch(() => [])
+        const pageErrs = await evalFn<string[]>(`(() => { const a = (window.__phoneErrors || []).slice(); window.__phoneErrors = []; return a; })()`).catch(e => [`WebKit could not read page errors: ${e}`])
         const arr = self.pageErrors.get(pageProxyId) ?? []
         const out = [...arr, ...pageErrs]
         arr.length = 0
@@ -1342,13 +1360,7 @@ export class WebKitBrowser {
         if (arr) arr.length = 0
         await evalFn(`window.__phoneErrors = []`).catch(() => {})
       },
-      close: async () => {
-        self.pageErrors.delete(pageProxyId)
-        self.pageIgnoreHttp.delete(pageProxyId)
-        self.pageTargets.delete(pageProxyId)
-        self.pagePrefs.delete(pageProxyId)
-        await self.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
-      },
+      close,
     }
   }
 
@@ -1498,56 +1510,9 @@ export async function auditPage(
     faults.push({ engine: page.engine, page: opts.pageName, context: opts.context, kind: f.kind, detail: f.detail })
   }
 
-  if (opts.checkKeyboard) {
-    const fields = await page.eval<{ idx: number; label: string }[]>(FIND_FIELDS_SCRIPT)
-    const remH = Math.max(240, opts.height - 300)
-    for (const f of fields) {
-      await page.setViewport(opts.width, remH, opts.theme, false)
-      if (opts.testVisualViewport && page.setFakeVisualViewport) {
-        await page.setFakeVisualViewport(remH)
-      }
-      // On a busy machine the smaller height arrives late; measuring before that reports a false fault.
-      await page.waitFor(`window.innerHeight <= ${remH}`, "keyboard height", 4_000)
-      await Bun.sleep(25)
-      const kb = await page.eval<{ ok: boolean; faults: string[] }>(buildKeyboardCheckScript(f.idx, remH, opts.width))
-      for (const msg of kb.faults) {
-        faults.push({ engine: page.engine, page: opts.pageName, context: `${opts.context} keyboard`, kind: "keyboard", detail: msg })
-      }
-      await page.eval(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`).catch(() => {})
-      if (opts.testVisualViewport && page.setFakeVisualViewport) {
-        await page.setFakeVisualViewport(null)
-      }
-      await page.setViewport(opts.width, opts.height, opts.theme, opts.safeArea)
-      await Bun.sleep(10)
-    }
-  }
-
-  // On WebKit, also specifically test visualViewport shrink without full layout resize where search.tsx listens to visualViewport.
-  if (opts.testVisualViewport && page.setFakeVisualViewport) {
-    const remH = Math.max(240, opts.height - 300)
-    try {
-      // Finish restoring layout before simulating a keyboard that only resizes
-      // the visual viewport. React processes the resize asynchronously.
-      await page.waitFor(`innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${opts.height}
-        && document.querySelector(".sr-panel")?.getBoundingClientRect().bottom > ${remH} + 2`, "restored Search panel", 4000)
-      await page.setFakeVisualViewport(remH)
-      await page.waitFor(`(() => {
-        const r = document.querySelector(".sr-panel")?.getBoundingClientRect();
-        return innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${remH}
-          && r && r.height > 0 && r.bottom <= ${remH} + 2;
-      })()`, "Search above the keyboard", 4000)
-    } catch (error) {
-      const sizes = await page.eval(`[innerHeight, visualViewport?.height, document.querySelector(".sr-panel")?.getBoundingClientRect().bottom]`)
-      faults.push({
-        engine: page.engine,
-        page: opts.pageName,
-        context: `${opts.context} visualViewport`,
-        kind: "keyboard",
-        detail: `${error} (layout, visualViewport, Search bottom: ${sizes}, keyboard limit ${remH}px)`,
-      })
-    } finally {
-      await page.setFakeVisualViewport(null)
-    }
+  if (opts.checkKeyboard || opts.testVisualViewport) {
+    const fields = opts.checkKeyboard ? await page.eval<{ idx: number; label: string }[]>(FIND_FIELDS_SCRIPT) : []
+    faults.push(...await keyboardChecks(page, opts, fields, buildKeyboardCheckScript))
   }
 
   const errs = await page.takeErrors()
@@ -1840,10 +1805,10 @@ async function runNonRouteChecks(opts: {
   // 1. locked (sign-in gate)
   await httpErrorsPage.clearCookies()
   await httpErrorsPage.setViewport(width, height, theme, safeArea)
-  await httpErrorsPage.navigate(`${much.url}/`)
-  await httpErrorsPage.waitFor(`document.querySelector(".gt-screen a.gk-btn")`, `locked gate (${ctx})`)
-  await Bun.sleep(40)
   await httpErrorsPage.clearErrors()
+  await httpErrorsPage.navigate(`${much.url}/`)
+  await httpErrorsPage.waitFor(`document.querySelector('.gt-screen[data-gate="locked"] a.gk-btn')?.getBoundingClientRect().height > 0
+    && innerWidth === ${width} && innerHeight === ${height}`, `locked gate (${ctx})`)
   checked++
   if (capturePanels && httpErrorsPage.screenshot) capturePanels.push({ label: `locked (${theme})`, png: await httpErrorsPage.screenshot() })
   faults.push(...await auditPage(httpErrorsPage, { pageName: "locked", context: ctx, width, height, theme, safeArea }))
@@ -1871,11 +1836,7 @@ async function runNonRouteChecks(opts: {
 
   // 4. offline page (src/web/sw.js)
   await httpErrorsPage.navigate(`${offlineUrl}/`)
-  // WebKit can lose a navigation on a busy machine, so ask once more before calling the page broken.
-  await httpErrorsPage.waitFor(`document.querySelector("button#try")`, `offline page (${ctx})`, 10_000).catch(async () => {
-    await httpErrorsPage.navigate(`${offlineUrl}/`)
-    await httpErrorsPage.waitFor(`document.querySelector("button#try")`, `offline page (${ctx})`)
-  })
+  await httpErrorsPage.waitFor(`document.querySelector("button#try")`, `offline page (${ctx})`)
   await Bun.sleep(40)
   await httpErrorsPage.clearErrors()
   checked++
@@ -2054,7 +2015,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     // 2. Launch Chromium (and WebKit if available) in parallel.
     const [ch, wk] = await Promise.all([
       ChromiumBrowser.launch(chromeBin, tmp, life),
-      wkInfo.bin ? WebKitBrowser.launch(wkInfo.bin, life).catch(() => undefined) : Promise.resolve(undefined),
+      wkInfo.bin ? WebKitBrowser.launch(wkInfo.bin, life) : Promise.resolve(undefined),
     ])
 
     const ownerDarkPanels: SheetPanel[] = []
