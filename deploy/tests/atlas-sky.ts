@@ -1,13 +1,23 @@
 /** Exercise the seventh city and the compact zoom bar on the real page. */
 import assert from "node:assert/strict"
+import { resolve } from "node:path"
 import { HORIZON, SUN_HEIGHT, SUN_RADIUS } from "../../src/web/atlas/sky.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
 import { findChromium, startIchor, withPage } from "../page-kit.ts"
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  if (process.env.ICHOR_PROOF) throw new Error("Atlas sky proof requires Chromium")
   console.log("Atlas sky skipped (Chromium unavailable).")
   process.exit(0)
+}
+// The proof runner only prepares locked projects. The page bundle needs local dependencies.
+const root = resolve(import.meta.dir, "../..")
+if (process.env.ICHOR_PROOF && !await Bun.file(resolve(root, "node_modules/react/package.json")).exists()) {
+  const install = Bun.spawnSync([process.execPath, "install", "--ignore-scripts", "--no-save"], {
+    cwd: root, stdout: "inherit", stderr: "inherit",
+  })
+  assert.equal(install.exitCode, 0, "Could not prepare Atlas page dependencies")
 }
 const { project, leaders, quests, tasks } = madeUpWorld({ cities: 7, quests: 42 })
 const app = await startIchor({
