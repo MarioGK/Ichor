@@ -123,6 +123,10 @@ try {
   mem.send("say", { id: "a".repeat(24), project: "harbor", text: "Blue or green?" })
   const m1 = await boss.until("The owner does not see a member's words", m => m.doc?.id === "a".repeat(24) && m.doc)
   same([m1.by, m1.note, m1.project], ["mem", "open", "harbor"], "A member's words")
+  boss.told.length = 0; mem.send("typing", { project: "harbor" }); await boss.until("Who writes is not told", hereIs(["boss-ts", "mem"], ["mem"]))
+  const sentAt = Date.now(); boss.told.length = 0; mem.send("say", { id: "ab".repeat(12), project: "harbor", text: "Or white?" })
+  await boss.until("Somebody still writes after the words are here", hereIs(["boss-ts", "mem"]))
+  need(Date.now() - sentAt < 2_500, "It only stopped because the time was over")
   boss.send("say", { id: "b".repeat(24), project: "harbor", text: "Blue, as Mem said.", re: { message: "a".repeat(24) } })
   const m2 = await mem.until("A member does not see the owner's words", m => m.doc?.id === "b".repeat(24) && m.doc)
   same([m2.by, m2.re.by, m2.re.text], ["boss-ts", "mem", "Blue or green?"], "The owner's answer to a member")
@@ -159,7 +163,7 @@ try {
   boss.told.length = mem.told.length = 0
   boss.send("people.add", { project: "harbor", email: "out@example.invalid" })
   await mem.until("The others are not told that somebody came", m => m.doc?.id === "harbor" && m.doc.members?.join() === "mem,out")
-  const out = live("out"); need((await out.until("Somebody new gets nothing", m => m.docs && m)).docs.message.length === 7, "Somebody new does not see the whole chat")
+  const out = live("out"); need((await out.until("Somebody new gets nothing", m => m.docs && m)).docs.message.length === 8, "Somebody new does not see the whole chat")
   await mem.until("The others do not see that somebody is here", hereIs(["boss-ts", "mem", "out"]))
   mem.told.length = 0
   boss.send("people.remove", { project: "harbor", user: "out" })
