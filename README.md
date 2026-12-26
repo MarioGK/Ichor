@@ -14,6 +14,7 @@ bun run check                   # types and all tests; runs after going live and
 bun run phone                   # phone audit across Chromium + WebKit (on gamma); writes $HOME/ichor/shots/phone-sheet.png (`--update-budget` updates deploy/phone-budget.json)
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
+bun deploy/ichor.ts lane WORKSPACE Q81  # minutes of every step from the wish to live; without a number, the small changes
 bun deploy/shots.ts             # before/after sheets and browser checks (needs Chromium)
 bun deploy/atlas-shots.ts       # Blood Atlas browser checks, 4x CPU measurements and pictures (needs Chromium)
 ```
