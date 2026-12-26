@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
+import { clearPrivacyCache, hasPrivateSource, isPrivateNote, joinedGoal, ownerOnlyMessage, safeGoalParts, safeQuestEvents, safeQuestNotes, safeQuestWords, visibleBetter } from "./member-privacy.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -53,9 +54,7 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
-let privateTargets: Set<string> | undefined
-let joinedByTarget: Map<string, string[]> | undefined
-let copiedByProject: Map<string, { words: Set<string>; whys: Set<string> }> | undefined
+export { joinedGoal, ownerOnlyMessage }
 function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
   let all = cache.get(doc)
   if (!all) cache.set(doc, all = new Map())
@@ -95,159 +94,23 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 
-type BetterEntry = NonNullable<Quest["better"]>[number]
-
-const IMPROVED_HEAD = "Improved. These newer words win over everything below that says otherwise:"
-const FOLLOW_UP_GOAL = /^(Builds on quest \d+ \("[\s\S]*?"\), which (?:is nearly live|is live|was stopped)\.) What is wanted now:\n([\s\S]+)$/
-const REST_WHOLE_GOAL = /(\n\nThe whole wish, to understand it \(what quest (\d+) did is no part of this one\):\n)([\s\S]*)$/
-
-const composeGoal = (wish: string, better: readonly Pick<BetterEntry, "text">[]) =>
-  better.length ? `${IMPROVED_HEAD}\n${[...better].reverse().map(b => `- ${b.text}`).join("\n")}\n\n${wish}`.slice(0, 16_000) : wish
-
-function stripFollowUpFallback(q: Quest, text: string): string {
-  const m = FOLLOW_UP_GOAL.exec(text)
-  if (!m) return text
-  const tail = m[2]!.trim()
-  if (!tail) return text
-  const words = q.words
-  const rolledOff = !words?.length || words.length >= 30 || (q.events?.filter(e => e.what === "added").length ?? 0) >= 29
-  return rolledOff || words.some(w => hide(w).trim().startsWith(tail)) ? m[1]! : text
-}
-
-function sanitizeGoalText(q: Quest, text: string, visited: Set<string>): string {
-  let out = stripFollowUpFallback(q, text)
-  const rest = REST_WHOLE_GOAL.exec(out)
-  if (rest) {
-    const parentN = Number(rest[2])
-    const parent = all("quest").find(o => o.project === q.project && o.n === parentN)
-    if (parent && !visited.has(parent.id) && hasPrivateSource(parent)) {
-      const nextVisited = new Set(visited)
-      nextVisited.add(q.id)
-      const parentSafe = safeGoalParts(parent, true, visibleBetter(parent, true), nextVisited).goal
-      out = out.slice(0, rest.index) + rest[1]! + parentSafe
-    }
-  }
-  return out
-}
-
-const isCopiedWordsText = (b: BetterEntry) => {
-  if (b.from) return false
-  const text = b.text.trim()
-  const words = b.words.trim()
-  return !!text && !!words && words.startsWith(text)
-}
-
-const isPrivateBetterText = (b: BetterEntry, hideSource: boolean) => {
-  if (!hideSource || !isCopiedWordsText(b)) return false
-  if (b.notes?.length && !hasPrivateNoteIds(b.notes)) return false
-  if (b.by && get("user", b.by)?.role === "guest") return false
-  return true
-}
-
-function visibleBetter(q: Quest, hideSource: boolean): BetterEntry[] | undefined {
-  if (!q.better) return undefined
-  if (!hideSource) return q.better
-  return q.better.filter(b => !isPrivateBetterText(b, true))
-}
-
-export const joinedGoal = (src: Quest, goal: string) =>
-  `Quest ${src.n} ("${src.title}") is now part of this one. It wants:\n${goal}`
-
-function safeGoalParts(
-  q: Quest,
-  hideSource: boolean,
-  keptBetter: BetterEntry[] | undefined,
-  visited = new Set<string>(),
-): { goal: string; wish?: string; better?: BetterEntry[] } {
-  const baseWish = q.wish !== undefined
-    ? (hideSource ? sanitizeGoalText(q, q.wish, visited) : q.wish)
-    : undefined
-  if (!q.better) {
-    const goal = hideSource ? sanitizeGoalText(q, q.goal, visited) : q.goal
-    return { goal, ...(baseWish !== undefined && { wish: baseWish }) }
-  }
-  const rawKept = keptBetter ?? q.better
-  const dropped = rawKept.length !== q.better.length
-  let changedText = dropped || baseWish !== q.wish
-  const mapped: BetterEntry[] = rawKept.map(b => {
-    let text = b.text
-    if (b.from && !visited.has(b.from)) {
-      const src = get("quest", b.from)
-      if (src && hasPrivateSource(src)) {
-        const nextVisited = new Set(visited)
-        nextVisited.add(q.id)
-        const srcSafe = safeGoalParts(src, true, visibleBetter(src, true), nextVisited).goal
-        // A saved join may contain a shortened, whitespace-collapsed copy of the owner's goal.
-        text = joinedGoal(src, srcSafe)
-        if (text !== b.text) changedText = true
-      }
-    }
-    return {
-      ...pick(b, "at", "by", "from"),
-      text,
-      words: hideSource ? "" : b.words,
-    }
-  })
-  let goal = q.goal
-  let wish = baseWish
-  const improvedFallbackTail = baseWish === undefined && hideSource && goal.startsWith(IMPROVED_HEAD)
-    ? (() => {
-        const sep = goal.indexOf("\n\n")
-        const rawTail = sep >= 0 ? goal.slice(sep + 2) : ""
-        const safeTail = sanitizeGoalText(q, rawTail, visited)
-        return safeTail !== rawTail ? safeTail : undefined
-      })()
-    : undefined
-  if (changedText || improvedFallbackTail !== undefined) {
-    if (baseWish !== undefined) {
-      goal = composeGoal(baseWish, mapped)
-      wish = mapped.length ? baseWish : undefined
-    } else if (goal.startsWith(IMPROVED_HEAD)) {
-      const sep = goal.indexOf("\n\n")
-      const tail = improvedFallbackTail ?? (sep >= 0 ? goal.slice(sep + 2) : "")
-      goal = composeGoal(tail, mapped)
-    }
-  }
-  const better = mapped.length ? mapped : (dropped ? undefined : [])
-  return {
-    goal,
-    ...(wish !== undefined && { wish }),
-    ...(better !== undefined && { better }),
-  }
-}
-
-function eventsOf(q: Quest, hideAddedWhy: boolean): Quest["events"] {
-  if (!q.events) return undefined
-  if (!hideAddedWhy) return deep(q.events)
-  return deep(q.events.map(e => {
-    if (e.what !== "added" || e.why === undefined) return e
-    const { why: _, ...rest } = e
-    return rest
-  }))
-}
-
-function notesOf(q: Quest): string[] | undefined {
-  if (!q.notes?.length) return undefined
-  const kept = q.notes.filter(id => !isPrivateNote(get("message", id)))
-  return kept.length ? deep(kept) : undefined
-}
-
 function questOf(q: Quest): Quest {
   const hideSource = hasPrivateSource(q)
   const keptBetter = visibleBetter(q, hideSource)
   const parts = safeGoalParts(q, hideSource, keptBetter)
-  const notes = notesOf(q)
-  const events = eventsOf(q, hideSource)
+  const words = safeQuestWords(q, hideSource)
+  const notes = safeQuestNotes(q)
+  const events = safeQuestEvents(q, hideSource)
   return {
     ...deep(pick(q, "id", "n", "project", "campaign", "title", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
       "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
     goal: deep(parts.goal),
     ...(parts.wish !== undefined && { wish: deep(parts.wish) }),
-    ...(!hideSource && q.words && { words: deep(q.words) }),
+    ...(words && { words: deep(words) }),
     ...(parts.better !== undefined && { better: deep(parts.better) }),
-    ...(notes && { notes }),
-    ...(events && { events }),
+    ...(notes && { notes: deep(notes) }),
+    ...(events && { events: deep(events) }),
     ...pick(q, "commit"),
     // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
     ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
@@ -331,134 +194,15 @@ const citeOf = (c: Cite): Cite => ({
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
-const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
-
-/** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
-export function ownerOnlyMessage(m: Message): boolean {
-  if (isOwners(m)) return true
-  const visited = new Set<string>([m.id])
-  let ref = m.re?.message
-  while (ref && !visited.has(ref)) {
-    visited.add(ref)
-    const target = get("message", ref)
-    if (!target) break
-    if (isOwners(target)) return true
-    ref = target.re?.message
-  }
-  return false
-}
-
-const isPrivateNote = (m: Message | undefined) => !!m && !m.wake && ownerOnlyMessage(m)
-const hasPrivateNoteIds = (notes: readonly string[] | undefined) => !!notes?.some(id => isPrivateNote(get("message", id)))
-
-function privateQuestTargets(): ReadonlySet<string> {
-  if (privateTargets) return privateTargets
-  const out = new Set<string>()
-  for (const m of all("message")) {
-    if (!isPrivateNote(m)) continue
-    if (m.became?.quest && (m.became.kind === "quest" || m.became.kind === "steer")) out.add(m.became.quest)
-    for (const a of m.became?.also ?? []) {
-      if (a.kind === "quest" || a.kind === "steer") out.add(a.quest)
-    }
-    if (!m.became && m.quest) out.add(m.quest)
-  }
-  return (privateTargets = out)
-}
-
-function joinedSourcesMap(): ReadonlyMap<string, string[]> {
-  if (joinedByTarget) return joinedByTarget
-  const out = new Map<string, string[]>()
-  for (const o of all("quest")) {
-    if (o.joined === undefined) continue
-    const key = `${o.project}\0${o.joined}`
-    const arr = out.get(key)
-    if (arr) arr.push(o.id)
-    else out.set(key, [o.id])
-  }
-  return (joinedByTarget = out)
-}
-
-const cleanWhy300 = (s: string) => hide(s.trim().slice(0, 600)).trim().slice(0, 300)
-
-const hasDirectPrivateNote = (q: Quest) =>
-  hasPrivateNoteIds(q.notes)
-  || privateQuestTargets().has(q.id)
-  || !!q.better?.some(b => hasPrivateNoteIds(b.notes))
-
-function privateParentQuests(q: Quest): Quest[] {
-  const out: Quest[] = []
-  const push = (o: Quest | undefined) => { if (o) out.push(o) }
-  if (q.part?.from) push(get("quest", q.part.from))
-  for (const id of q.joinedFrom ?? []) push(get("quest", id))
-  for (const b of q.better ?? []) if (b.from) push(get("quest", b.from))
-  for (const id of joinedSourcesMap().get(`${q.project}\0${q.n}`) ?? []) push(get("quest", id))
-  const rest = /^Rest of quest (\d+): /.exec(q.title)
-  if (rest) {
-    const parentN = Number(rest[1])
-    if (q.after?.includes(parentN)) push(all("quest").find(o => o.project === q.project && o.n === parentN))
-  }
-  const restGoal = REST_WHOLE_GOAL.exec(q.wish ?? q.goal)
-  if (restGoal) push(all("quest").find(o => o.project === q.project && o.n === Number(restGoal[2])))
-  return out
-}
-
-function hasProvenancePrivateSource(q: Quest | undefined, visited = new Set<string>()): boolean {
-  if (!q || visited.has(q.id)) return false
-  visited.add(q.id)
-  return hasDirectPrivateNote(q) || privateParentQuests(q).some(parent => hasProvenancePrivateSource(parent, visited))
-}
-
-function privateCopiedMap(): ReadonlyMap<string, { words: Set<string>; whys: Set<string> }> {
-  if (copiedByProject) return copiedByProject
-  const out = new Map<string, { words: Set<string>; whys: Set<string> }>()
-  for (const src of all("quest")) {
-    if (!hasProvenancePrivateSource(src)) continue
-    let entry = out.get(src.project)
-    if (!entry) out.set(src.project, entry = { words: new Set(), whys: new Set() })
-    const words = src.words ?? []
-    if (words.length) {
-      const hasPublicStart = !!src.notes?.length && !hasPrivateNoteIds(src.notes) && !FOLLOW_UP_GOAL.test(src.wish ?? src.goal)
-      const startK = hasPublicStart ? 2 : 1
-      for (let k = startK; k <= words.length; k++) {
-        const joined = hide(words.slice(0, k).join("\n\n")).trim().slice(0, 20_000)
-        if (!joined) continue
-        entry.words.add(joined)
-        const why = cleanWhy300(joined)
-        if (why) entry.whys.add(why)
-      }
-    } else if (src.goal.trim()) {
-      const joined = hide(src.goal).trim().slice(0, 20_000)
-      entry.words.add(joined)
-      const why = cleanWhy300(joined)
-      if (why) entry.whys.add(why)
-    }
-  }
-  return (copiedByProject = out)
-}
-
-function hasCopiedFromPrivateQuest(q: Quest): boolean {
-  const sigs = privateCopiedMap().get(q.project)
-  if (!sigs) return false
-  if (q.words?.some(w => sigs.words.has(hide(w).trim().slice(0, 20_000)))) return true
-  if (q.events?.some(e => e.what === "added" && !!e.why && sigs.whys.has(e.why))) return true
-  return false
-}
-
-/** True when any source provenance of `q` is an owner-only note (including closed to-do wakes or previously separated joins), so raw source words stay private. */
-function hasPrivateSource(q: Quest | undefined, visited = new Set<string>()): boolean {
-  if (!q || visited.has(q.id)) return false
-  visited.add(q.id)
-  return hasDirectPrivateNote(q) || hasCopiedFromPrivateQuest(q) || privateParentQuests(q).some(parent => hasPrivateSource(parent, visited))
-}
-
 listen(c => {
   if (c.kind === "message") {
-    privateTargets = undefined
-    copiedByProject = undefined
+    clearPrivacyCache("message")
     if ("gone" in c || isPrivateNote(c.doc) || c.doc.quest || c.doc.became?.quest || c.doc.became?.also?.length) questMade = new WeakMap()
   } else if (c.kind === "quest") {
-    joinedByTarget = undefined
-    copiedByProject = undefined
+    clearPrivacyCache("quest")
+    questMade = new WeakMap()
+  } else if (c.kind === "todo") {
+    clearPrivacyCache("todo")
     questMade = new WeakMap()
   }
 })

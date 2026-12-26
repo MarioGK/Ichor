@@ -1035,7 +1035,7 @@ try {
     id: "m-thirty-fu-wake",
     project: pShared.id,
     from: "you",
-    text: `To-do [30fu]: ${THIRTY_TODO}`,
+    text: `To-do [30fu]: Thirty edit todo ${THIRTY_TODO}`,
     todo: { id: "td-thirty-fu-gone", why: "now" },
     note: "done",
     became: { kind: "steer", quest: "q-thirty-fu" },
@@ -1217,6 +1217,298 @@ try {
   restReconn.off()
   need(!restReconnJson.includes(REST_ORIG) && !restReconnJson.includes(REST_TODO),
     "reconnect snapshot after keepHour split must not leak parent markers")
+
+  // --- 9. Persisted pre-upgrade reply quotes, double-sided rollover after separation, and explicit vs implicit follow-up across edit 29-31 ---
+  // 9a. Pre-upgrade origin/main member reply to a stored implicit wake follow-up (persisted raw [In reply to quest ...] in words & steered events).
+  const PINK_ORIG = "OrchidPink_921"
+  const PINK_TODO = "TulipPink_922"
+  const pinkWords = `Private pink orig ${PINK_ORIG}\nPrivate pink todo ${PINK_TODO}`
+  const pinkCleanRef = `Builds on quest ${qDeliveredQuoted.n} ("Add "Save" button"), which is live.`
+  const mPinkOrig = store.save("message", {
+    id: "m-pink-orig",
+    project: pShared.id,
+    from: "you",
+    by: owner.id,
+    text: `Private pink orig ${PINK_ORIG}`,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    note: "done",
+    at: T0 + 9_997_1,
+  })
+  const tdPink = store.save("todo", {
+    id: "td-pink",
+    project: pShared.id,
+    text: `Private pink todo ${PINK_TODO}`,
+    by: "god",
+    state: "done",
+    from: mPinkOrig.id,
+    order: 1,
+    at: T0 + 9_997_1,
+    changed: T0 + 9_997_2,
+    ended: T0 + 9_997_2,
+  })
+  store.save("message", {
+    id: "m-pink-fu-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [pink]: Private pink todo ${PINK_TODO}`,
+    todo: { id: tdPink.id, why: "now" },
+    note: "done",
+    became: { kind: "steer", quest: "q-pink-fu" },
+    quest: "q-pink-fu",
+    at: T0 + 9_997_2,
+  })
+  const qPinkFu = store.save("quest", {
+    id: "q-pink-fu",
+    n: nextN(),
+    project: pShared.id,
+    title: 'Add "Save" button',
+    goal: `${pinkCleanRef} What is wanted now:\n${pinkWords}`,
+    words: [pinkWords],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_997_2,
+  })
+  const mPinkReply = store.save("message", {
+    id: "m-pink-member-reply",
+    project: pShared.id,
+    from: "you",
+    by: guest.id,
+    text: "Please also build a standalone CSV export.",
+    re: { quest: qPinkFu.id, project: pShared.id, from: "quest", text: qPinkFu.title },
+    note: "done",
+    became: { kind: "quest", quest: "q-pink-csv" },
+    quest: "q-pink-csv",
+    at: T0 + 9_997_3,
+  })
+  const rawPinkQuote = `[In reply to quest ${qPinkFu.n} "${qPinkFu.title}": ${qPinkFu.title}\n${qPinkFu.goal}]`
+  const qPinkCsv = store.save("quest", {
+    id: "q-pink-csv",
+    n: nextN(),
+    project: pShared.id,
+    title: "Standalone CSV export",
+    goal: "Build a standalone CSV export for workspace tables.",
+    words: [`Please also build a standalone CSV export.\n${rawPinkQuote}`],
+    notes: [mPinkReply.id],
+    events: [
+      { at: T0 + 9_997_3, what: "posted" },
+      { at: T0 + 9_997_4, what: "added", why: `Please also build a standalone CSV export.\n${rawPinkQuote}`.slice(0, 300) },
+    ],
+    by: guest.id,
+    state: "planning",
+    round: 1,
+    at: T0 + 9_997_3,
+  })
+  need(JSON.stringify(shared.view(ownerMe, "quest", qPinkCsv)).includes(PINK_ORIG)
+    && JSON.stringify(shared.view(ownerMe, "quest", qPinkCsv)).includes(PINK_TODO),
+    "owner retains stored historical reply words on qPinkCsv")
+  const { mQuest: mPinkCsv } = await assertHiddenFromMember(qPinkCsv, [PINK_ORIG, PINK_TODO], "persisted pre-upgrade member reply CSV quest")
+  need((mPinkCsv.words ?? []).join("\n").includes("Please also build a standalone CSV export.")
+    && (mPinkCsv.words ?? []).join("\n").includes(pinkCleanRef),
+    `member keeps own CSV words and sanitized historical reply quote: ${JSON.stringify(mPinkCsv.words)}`)
+  need(searchMod.search(signedIn, { project: pShared.id, text: "standalone CSV export" }).some(h => h.id === qPinkCsv.id),
+    "member search finds persisted reply CSV quest by public words")
+  const okPinkPubCite = await shared.resolveCites(signedIn, [{ quest: qPinkCsv.id, part: "asked", text: "Please also build a standalone CSV export." }], pShared.id)
+  eq(okPinkPubCite?.length, 1, "member can cite own public text on persisted reply CSV quest")
+  const pinkReconn = shared.connect(signedIn, () => {}, () => {}, null)
+  const pinkReconnJson = JSON.stringify(pinkReconn.start)
+  pinkReconn.off()
+  need(!pinkReconnJson.includes(PINK_ORIG) && !pinkReconnJson.includes(PINK_TODO),
+    "live snapshot must not leak markers from persisted pre-upgrade reply quote")
+
+  // 9b. Pre-upgrade origin/main join -> 20 public improvements on destination -> old apart -> 31 public improvements on reopened source (rollover on BOTH sides).
+  const GOLD_ORIG = "OrchidGold_923"
+  const GOLD_TODO = "TulipGold_924"
+  const mGoldOrig = god.wish(store.get("project", pShared.id)!, {
+    text: `Private gold context ${GOLD_ORIG}.`,
+    by: owner.id,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    at: T0 + 9_997_5,
+  })
+  god.apply(store.get("project", pShared.id)!, [mGoldOrig], {
+    reply: "Noted for double rollover test.",
+    asks: false,
+    notes: [{ id: mGoldOrig.id.slice(-6), became: "answer" }],
+    todo: [{ text: `Private gold task ${GOLD_TODO}`, when: "now" }],
+  }, mkRun(T0 + 9_997_5), T0 + 9_997_5)
+  const goldWakes = todos.todosDue(T0 + 9_997_6).filter(m => m.project === pShared.id)
+  eq(goldWakes.length, 1, "todosDue created gold wake")
+  const goldWake = goldWakes[0]!
+  god.apply(store.get("project", pShared.id)!, [goldWake], {
+    reply: "Created gold wake quest.",
+    asks: false,
+    notes: [{ id: goldWake.id.slice(-6), became: "quest" }],
+    quests: [{ title: "Gold wake helper", goal: "Keep gold filter presets synced.", notes: [goldWake.id.slice(-6)] }],
+  }, mkRun(T0 + 9_997_7), T0 + 9_997_7)
+  const qGoldSrc = store.all("quest").find(q => q.project === pShared.id && q.title === "Gold wake helper")!
+  need(qGoldSrc && (qGoldSrc.words ?? []).join("\n").includes(GOLD_ORIG) && (qGoldSrc.words ?? []).join("\n").includes(GOLD_TODO),
+    "gold wake quest created with both private markers")
+  const goldCopiedWords = (qGoldSrc.words ?? []).join("\n\n")
+  const goldDestBetter = Array.from({ length: 20 }, (_, idx) => ({
+    at: T0 + 9_997_8 + idx,
+    text: `Gold dest public improvement #${idx + 1}`,
+    words: `Gold dest public improvement #${idx + 1}`,
+    by: guest.id,
+  }))
+  const qGoldDest = store.save("quest", {
+    id: "q-gold-dest",
+    n: nextN(),
+    project: pShared.id,
+    title: "Gold filter presets",
+    wish: "Keep filter presets tidy.",
+    goal: `Improved. These newer words win over everything below that says otherwise:\n${[...goldDestBetter].reverse().map(b => `- ${b.text}`).join("\n")}\n\nKeep filter presets tidy.`,
+    better: goldDestBetter,
+    words: ["Keep filter presets tidy.", goldCopiedWords, ...goldDestBetter.map(b => b.words)],
+    events: [
+      { at: T0 + 9_997_7, what: "posted" },
+      { at: T0 + 9_997_8, what: "added", why: goldCopiedWords.slice(0, 300) },
+    ],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_997_7,
+  })
+  // Simulate 31 distinct public improvements on the reopened source, evicting the original private words from qGoldSrc.words.
+  for (let i = 1; i <= 31; i++) {
+    const srcEdit = `Gold source public improvement #${i}`
+    same.improve(store.get("quest", qGoldSrc.id)!, { text: srcEdit, change: srcEdit, by: guest.id })
+  }
+  const qGoldSrcRolled = store.get("quest", qGoldSrc.id)!
+  eq(qGoldSrcRolled.words?.length, 30, "reopened gold source words rolled over at 30")
+  need(!(qGoldSrcRolled.words ?? []).join("\n").includes(GOLD_ORIG) && !(qGoldSrcRolled.words ?? []).join("\n").includes(GOLD_TODO),
+    "reopened gold source no longer holds original wake words in q.words")
+  eq(qGoldDest.joinedFrom, undefined, "pre-upgrade gold destination has no joinedFrom")
+  need(JSON.stringify(shared.view(ownerMe, "quest", qGoldDest)).includes(GOLD_ORIG)
+    && JSON.stringify(shared.view(ownerMe, "quest", qGoldDest)).includes(GOLD_TODO),
+    "owner retains both gold markers on pre-upgrade destination")
+  const { mQuest: mGoldDest } = await assertHiddenFromMember(qGoldDest, [GOLD_ORIG, GOLD_TODO], "double-sided rollover separated join destination")
+  eq(mGoldDest.words, undefined, "double-sided rollover destination omits words for members")
+  need(mGoldDest.goal.includes("Gold dest public improvement #20") && mGoldDest.goal.includes("Keep filter presets tidy."),
+    "double-sided rollover destination keeps public improvements and wish")
+  for (const marker of [GOLD_ORIG, GOLD_TODO]) {
+    await mustThrow(
+      () => shared.resolveCites(signedIn, [{ quest: qGoldDest.id, part: "timeline", text: marker }], pShared.id),
+      shared.BAD_CITE,
+      `double-sided rollover destination timeline cite must reject ${marker}`,
+    )
+  }
+  const goldReconn = shared.connect(signedIn, () => {}, () => {}, null)
+  const goldReconnJson = JSON.stringify(goldReconn.start)
+  goldReconn.off()
+  need(!goldReconnJson.includes(GOLD_ORIG) && !goldReconnJson.includes(GOLD_TODO),
+    "live snapshot after double-sided rollover must not leak gold markers")
+  // Even after the completed todo is pruned by cleanup (KEEP_ENDED_MS), the closed wake message still protects qGoldDest.
+  if (goldWake.todo?.id) store.remove("todo", goldWake.todo.id)
+  await assertHiddenFromMember(qGoldDest, [GOLD_ORIG, GOLD_TODO], "double-sided rollover destination after todo pruning")
+
+  // 9c. Explicit public follow-up description from a private wake must stay visible across edits 28, 29, 30, 31, while implicit origin/main follow-ups stay hidden.
+  const EXPLICIT_ORIG = "EXPLICIT_FU_ORIG_925"
+  const EXPLICIT_TODO = "EXPLICIT_FU_TODO_926"
+  const EXPLICIT_PUBLIC = "Include public accessibility labels."
+  const mExpOrig = god.wish(store.get("project", pShared.id)!, {
+    text: `Private accessibility note ${EXPLICIT_ORIG}.`,
+    by: owner.id,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    at: T0 + 9_998_1,
+  })
+  god.apply(store.get("project", pShared.id)!, [mExpOrig], {
+    reply: "Noted accessibility reminder.",
+    asks: false,
+    notes: [{ id: mExpOrig.id.slice(-6), became: "answer" }],
+    todo: [{ text: `Private accessibility todo ${EXPLICIT_TODO}`, when: "now" }],
+  }, mkRun(T0 + 9_998_1), T0 + 9_998_1)
+  const expWakes = todos.todosDue(T0 + 9_998_2).filter(m => m.project === pShared.id)
+  eq(expWakes.length, 1, "todosDue created explicit follow-up wake")
+  const expWake = expWakes[0]!
+  god.apply(store.get("project", pShared.id)!, [expWake], {
+    reply: "Created follow-up with explicit public accessibility instruction.",
+    asks: false,
+    notes: [{ id: expWake.id.slice(-6), became: "steer", quest: qDeliveredQuoted.n }],
+    steer: [{ quest: qDeliveredQuoted.n, do: "add", text: EXPLICIT_PUBLIC }],
+  }, mkRun(T0 + 9_998_3), T0 + 9_998_3)
+  const qExpFu = store.all("quest").find(q => q.project === pShared.id && q.goal.includes(EXPLICIT_PUBLIC))!
+  need(qExpFu, "explicit public wake follow-up quest created")
+  const expFrames: string[] = []
+  const expSocket = shared.connect(signedIn, text => expFrames.push(text), () => {}, "")
+  for (let i = 1; i <= 31; i++) {
+    const pubEdit = `Explicit-boundary public tweak #${i}`
+    same.improve(store.get("quest", qExpFu.id)!, { text: pubEdit, change: pubEdit, by: guest.id })
+    if (i === 28 || i === 29 || i === 30 || i === 31) {
+      const cur = store.get("quest", qExpFu.id)!
+      need(JSON.stringify(shared.view(ownerMe, "quest", cur)).includes(EXPLICIT_PUBLIC),
+        `owner retains explicit public instruction at edit ${i}`)
+      const { mQuest: mExp } = await assertHiddenFromMember(cur, [EXPLICIT_ORIG, EXPLICIT_TODO], `explicit wake follow-up at edit ${i}`)
+      need(mExp.goal.includes(EXPLICIT_PUBLIC) && mExp.wish?.includes(EXPLICIT_PUBLIC),
+        `member must retain explicit public follow-up instruction at edit ${i}: wish=${mExp.wish} goal=${mExp.goal}`)
+      need(searchMod.search(signedIn, { project: pShared.id, text: EXPLICIT_PUBLIC }).some(h => h.id === cur.id),
+        `member search finds explicit follow-up instruction at edit ${i}`)
+      const okExpCite = await shared.resolveCites(signedIn, [{ quest: cur.id, part: "asked", text: EXPLICIT_PUBLIC }], pShared.id)
+      eq(okExpCite?.length, 1, `member can cite explicit follow-up instruction at edit ${i}`)
+    }
+  }
+  expSocket.off()
+  for (const [i, frame] of expFrames.entries()) {
+    need(!frame.includes(EXPLICIT_ORIG) && !frame.includes(EXPLICIT_TODO), `explicit follow-up live frame ${i} leaked private marker: ${frame}`)
+  }
+
+  // Paired real-store implicit origin/main follow-up (with intact mOrig + td + mWake) checked at edits 28, 29, 30, 31.
+  const IMP_ORIG = "IMPLICIT_BOUNDARY_ORIG_927"
+  const IMP_TODO = "IMPLICIT_BOUNDARY_TODO_928"
+  const impWords = `Private implicit orig ${IMP_ORIG}\nPrivate implicit todo ${IMP_TODO}`
+  const mImpOrig = store.save("message", {
+    id: "m-imp-bound-orig",
+    project: pShared.id,
+    from: "you",
+    by: owner.id,
+    text: `Private implicit orig ${IMP_ORIG}`,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    note: "done",
+    at: T0 + 9_998_5,
+  })
+  const tdImp = store.save("todo", {
+    id: "td-imp-bound",
+    project: pShared.id,
+    text: `Private implicit todo ${IMP_TODO}`,
+    by: "god",
+    state: "done",
+    from: mImpOrig.id,
+    order: 2,
+    at: T0 + 9_998_5,
+    changed: T0 + 9_998_6,
+    ended: T0 + 9_998_6,
+  })
+  store.save("message", {
+    id: "m-imp-bound-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [impb]: Private implicit todo ${IMP_TODO}`,
+    todo: { id: tdImp.id, why: "now" },
+    note: "done",
+    became: { kind: "steer", quest: "q-imp-bound-fu" },
+    quest: "q-imp-bound-fu",
+    at: T0 + 9_998_6,
+  })
+  const qImpFu = store.save("quest", {
+    id: "q-imp-bound-fu",
+    n: nextN(),
+    project: pShared.id,
+    title: 'Add "Save" button',
+    goal: `${thirtyCleanRef} What is wanted now:\n${impWords}`,
+    words: [impWords],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_998_6,
+  })
+  for (let i = 1; i <= 31; i++) {
+    const pubEdit = `Implicit-boundary public tweak #${i}`
+    same.improve(store.get("quest", qImpFu.id)!, { text: pubEdit, change: pubEdit, by: guest.id })
+    if (i === 28 || i === 29 || i === 30 || i === 31) {
+      const cur = store.get("quest", qImpFu.id)!
+      need(JSON.stringify(shared.view(ownerMe, "quest", cur)).includes(IMP_ORIG)
+        && JSON.stringify(shared.view(ownerMe, "quest", cur)).includes(IMP_TODO),
+        `owner retains implicit follow-up markers at edit ${i}`)
+      const { mQuest: mImp } = await assertHiddenFromMember(cur, [IMP_ORIG, IMP_TODO], `implicit wake follow-up at edit ${i}`)
+      eq(mImp.wish, thirtyCleanRef, `member keeps clean implicit follow-up wish at edit ${i}`)
+    }
+  }
 
   // 6d. Positive control: ordinary public steer without explicit steer text still shows its text to members.
   const PUB_IMPLICIT_MARKER = "PUBLIC_IMPLICIT_STEER_999"
