@@ -10,6 +10,7 @@ import { agentHref as internalAgentHref } from "../../places.ts"
 import { ItemActions } from "../../reply.tsx"
 import { useSaying } from "../../saying.ts"
 import type { Usual } from "../../../status.ts"
+import { messageActions } from "./message-actions.ts"
 import { DayMark } from "./needs-bar.tsx"
 import { QuestLine } from "./quest-line.tsx"
 import { StateLine, TodoChangeLine, TodoWakeLine } from "./status-lines.tsx"
@@ -108,7 +109,14 @@ export function renderChatEntry(opts: {
   const info = entryInfo(it)
   const showTools = hoveredKey === it.key || focusedKey === it.key
   const itemProps = {
-    ref: (el: HTMLDivElement | null) => { if (el) itemRefs.current.set(it.key, el); else itemRefs.current.delete(it.key) },
+    ref: (el: HTMLDivElement | null) => {
+      if (!el) { itemRefs.current.delete(it.key); return }
+      itemRefs.current.set(it.key, el)
+      if (it.kind !== "quest") messageActions.set(el, {
+        reply: archived ? undefined : () => startReply(it),
+        copy: () => void doCopy(it),
+      })
+    },
     "data-item": it.key,
     "data-held": heldKey === it.key || undefined,
     tabIndex: activeRovingKey === it.key ? 0 : -1,

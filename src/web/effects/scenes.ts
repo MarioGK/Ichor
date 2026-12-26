@@ -1,4 +1,5 @@
 /** Quest visual scenes, brand geometry (winged mark, crimson bloom, forged silver blades), and offscreen stamps. */
+import { posted } from "./posted.ts"
 import type { Landmarks, MomentDetail, MomentName, Particle, ParticleKind } from "./types.ts"
 
 const TAU = Math.PI * 2
@@ -513,71 +514,10 @@ function makeStill(x: number, y: number, kind: ParticleKind, size: number, rot =
   return { kind, x, y, vx: 12, vy: -8, g: 0, drag: 1, sway: 0, age: 0.4, life: 1, size, rot, vr: 0, hue }
 }
 
-// --- The Ten Scenes ---
+// --- Quest scenes ---
 
 export const SCENES: Record<MomentName, Scene> = {
-  /** 1. posted: soft arterial drop & gentle silver ripple on a newly posted quest. */
-  posted: {
-    length: 1.15,
-    still: 0.52,
-    tick(s) {
-      s.once("drop", 0.08, () => {
-        s.burst("ember", 0, 0, 8, 14, 52, { g: -18, drag: 0.96, life: 0.85, size: 1.9 })
-        s.burst("dust", 0, 0, 6, 10, 38, { drag: 0.95, life: 0.9, size: 2.2 })
-      })
-    },
-    seedStill(s) {
-      s.seedParticles([
-        makeStill(-34, s.up - 16, "ember", 2.0, 0, 0.3),
-        makeStill(38, s.up - 22, "ember", 1.9, 0, 0.7),
-        makeStill(-20, s.up + 24, "dust", 2.4, 0, 0.4),
-        makeStill(26, s.up + 18, "ember", 1.8, 0, 0.2),
-      ])
-    },
-    draw(s, c) {
-      const t = s.t
-      const fade = span(t, 0, 0.16) * (1 - span(t, 0.72, 1.1))
-      if (fade <= 0) return
-      const y = s.up
-      // Soft crimson glow & expanding thin silver-crimson ripple.
-      c.save()
-      c.globalAlpha = fade * (s.light ? 0.55 : 0.7)
-      halo(c, 0, y, 56 + 22 * out3(span(t, 0, 0.8)), s.light ? "rgba(212,19,40,.22)" : "rgba(255,44,68,.32)")
-      c.restore()
-      const r1 = span(t, 0.05, 0.95)
-      ring(
-        c,
-        0,
-        y,
-        14 + 68 * out3(r1),
-        2.2 * (1 - r1),
-        s.light ? `rgba(184,15,36,${0.65 * (1 - r1)})` : `rgba(255,95,112,${0.65 * (1 - r1)})`,
-      )
-      const r2 = span(t, 0.16, 1.05)
-      if (r2 > 0) {
-        ring(
-          c,
-          0,
-          y,
-          10 + 52 * out3(r2),
-          1.4 * (1 - r2),
-          s.light ? `rgba(90,98,114,${0.5 * (1 - r2)})` : `rgba(220,226,238,${0.48 * (1 - r2)})`,
-        )
-      }
-      // Small crimson drop emblem at center.
-      const sc = 0.7 + 0.35 * out3(span(t, 0, 0.35))
-      c.save()
-      c.globalAlpha = fade * 0.92
-      c.translate(0, y)
-      c.scale(sc * 18, sc * 18)
-      ofMark(c)
-      c.fillStyle = s.light ? "#c81026" : "#ff3b4e"
-      c.fill(mark().drop)
-      c.fillStyle = "rgba(255,210,216,.55)"
-      c.fill(mark().shine)
-      c.restore()
-    },
-  },
+  posted,
 
   /** 2. taken: forged silver blades sweep in and clamp shut as a seal around the Leader's sigil. */
   taken: {

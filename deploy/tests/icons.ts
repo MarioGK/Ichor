@@ -1,9 +1,9 @@
 /**
- * Verifies the forged icon set and React icon components (Quest 46 Task 1).
+ * Verifies the pixel icon set and React icon components.
  * Checks all UI icons (core + extended) and all emblems used by StateIcon and RoleIcon:
  *  1. Required added icons (`folder`, `more`, `gauge`) exist in the set.
- *  2. Every path uses only straight-edge commands (`M`, `L`, `H`, `V`, `Z`) — no curves (`C`, `S`, `Q`, `T`, `A`).
- *  3. Every path point lies inside its coordinate grid (`0..24` or `0..64`).
+ *  2. Every path uses whole pixel steps (`M`, `H`, `V`, `Z`).
+ *  3. Every path point lies inside its coordinate grid (`0..24`, `0..32` or `0..64`).
  *  4. No body is thinner than the model voice icon (`mic` in b54bbaed: 1.8-unit stroke on a 24-unit grid):
  *     we rasterise each icon in plain TypeScript on a 240x240 grid (10 px per 24-unit), run exact Euclidean
  *     morphological opening (erode then dilate), and demand:
@@ -37,6 +37,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { QuestState, Role } from "../../src/types.ts"
 import * as coreIcons from "../../src/web/game/sigil/icons.ts"
 import * as moreIcons from "../../src/web/game/sigil/icons-more.ts"
+import { commandIcon, commandMarks, commandSubjects } from "../../src/web/game/sigil/icon-parts.ts"
 import type { Shape } from "../../src/web/game/sigil/icons.ts"
 
 const REPO = resolve(import.meta.dir, "..", "..")
@@ -354,8 +355,24 @@ const failures: string[] = []
 const tables = getCoreShapes()
 
 // 1. Required new icons in icons-more.ts
-for (const req of ["folder", "more", "gauge"]) {
+const copyCommands = ["copy-link", "copy-text", "copy-name", "copy-number", "copy-path", "copy-code"]
+const openCommands = ["open-tab", "open-chat", "open-map", "open-quest", "open-board", "open-settings", "open-files", "open-inbox"]
+for (const req of ["folder", "more", "gauge", ...copyCommands, ...openCommands, "search-here"]) {
   if (!(req in tables.ext)) failures.push(`Missing required icon "${req}" in src/web/game/sigil/icons-more.ts`)
+}
+
+// Independent parts must compose into distinct silhouettes without erasing one another.
+const silhouettes = new Set<string>()
+for (const subject of Object.keys(commandSubjects) as (keyof typeof commandSubjects)[]) {
+  for (const mark of Object.keys(commandMarks) as (keyof typeof commandMarks)[]) {
+    const shapes = commandIcon(subject, mark)
+    const mask = rasterize(shapes, 24, SIDE)
+    const layers = rasterize([["s1", commandSubjects[subject], 1], ["s1", commandMarks[mark], 1]], 24, SIDE)
+    if (!mask.every((pixel, i) => pixel === layers[i])) failures.push(`Command ${subject}/${mark} cuts through a part`)
+    const stamp = raster14Grey(shapes, 24).join(",")
+    if (silhouettes.has(stamp)) failures.push(`Duplicate 14px command silhouette for ${subject}/${mark}`)
+    silhouettes.add(stamp)
+  }
 }
 
 // 2. Collect every UI icon and every emblem used by StateIcon / RoleIcon
@@ -366,10 +383,13 @@ const entries: Entry[] = [
   ...(["planned", "building", "waiting", "judging", "live", "stuck"] as const).map(k => ({
     id: `state:${k}`, shapes: tables.questState[k]!, grid: 64,
   })),
-  ...(["plan", "build"] as const).map(k => ({
+  ...(["plan", "build", "check"] as const).map(k => ({
     id: `step:${k}`, shapes: tables.step[k]!, grid: 64,
   })),
-  { id: "crest:scout", shapes: tables.crest.scout!, grid: 64 },
+  ...Object.entries(tables.crest).map(([name, shapes]) => ({ id: `crest:${name}`, shapes, grid: 64 })),
+  ...coreIcons.ANGEL_STATES.map(name => ({
+    id: `angel:${name}`, shapes: shapesFromSvg(coreIcons.angelSign(name)), grid: 32,
+  })),
 ]
 
 // 3. Path commands, grid bounds, and morphological opening thickness checks
@@ -385,6 +405,7 @@ for (const e of entries) {
   const oob: string[] = []
   for (const [key, d] of e.shapes) {
     if (key === "k") continue
+    if (/[^MHVZ0-9 ]/.test(d)) failures.push(`${e.id}: expected integer, axis-aligned pixel runs`)
     const { polys, badCmds: b } = parsePolys(d)
     for (const c of b) badCmds.add(c)
     for (const poly of polys) {
@@ -482,6 +503,7 @@ if (!existsSync(iconsCssPath)) {
   for (const n of moreIcons.EXTENDED_UI_ICON_NAMES) checkRenderedSingleColor(`extendedUiIcon(${n})`, moreIcons.extendedUiIcon(n))
   for (const n of coreIcons.QUEST_STATE_NAMES) checkRenderedSingleColor(`questState(${n})`, coreIcons.questState(n))
   for (const n of coreIcons.STEP_NAMES) checkRenderedSingleColor(`stepEmblem(${n})`, coreIcons.stepEmblem(n))
+  for (const n of coreIcons.ANGEL_STATES) checkRenderedSingleColor(`angelSign(${n})`, coreIcons.angelSign(n))
   for (const n of coreIcons.CLASS_CREST_NAMES) checkRenderedSingleColor(`classCrest(${n})`, coreIcons.classCrest(n))
 }
 
@@ -584,6 +606,8 @@ if (!existsSync(iconsTsxPath)) {
   }
 
   const groups: Record<string, { label: string; shapes: readonly Shape[]; grid: number }[]> = {
+    "copy commands": copyCommands.filter(name => name in tables.ext).map(label => ({ label, ...resolveUi(label) })),
+    "open commands": openCommands.filter(name => name in tables.ext).map(label => ({ label, ...resolveUi(label) })),
     states: ALL_QUEST_STATES.map(st => ({ label: st, shapes: STATE_ICONS[st].shapes, grid: STATE_ICONS[st].grid })),
     roles: ALL_ROLES.map(r => ({ label: r, shapes: ROLE_ICONS[r].shapes, grid: ROLE_ICONS[r].grid })),
     tabs: ["list", "chat", "quests", "map", "heroes", "trophy", "inbox", "server", "gear", "folder", "gauge"]
@@ -739,7 +763,7 @@ if (failures.length) {
 }
 
 console.log(
-  `Checked ${entries.length} icons (${Object.keys(tables.ui).length} core + ${Object.keys(tables.ext).length} extended + 9 emblems), ` +
-  `${ALL_QUEST_STATES.length} states, ${ALL_ROLES.length} roles: all passed ` +
+  `Checked ${entries.length} icons (${Object.keys(tables.ui).length} core + ${Object.keys(tables.ext).length} extended + 18 emblems), ` +
+  `${ALL_QUEST_STATES.length} states, ${ALL_ROLES.length} roles, ${silhouettes.size} combinations: all passed ` +
   `(min 1.8u=${(worst18.val * 100).toFixed(1)}% [${worst18.id}], min 2.2u=${(worst22.val * 100).toFixed(1)}% [${worst22.id}]).`,
 )

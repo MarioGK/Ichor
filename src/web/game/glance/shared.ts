@@ -1,5 +1,6 @@
 import type { EtaModel } from "../../../eta.ts"
 import type { ModelNames } from "../../../model-words.ts"
+import { workerRole } from "../../../server-role.ts"
 import type {
   Finding,
   Leader,
@@ -87,7 +88,7 @@ export function countSlots(servers?: readonly Server[]): number {
   let online = 0
   for (let i = 0; i < servers.length; i++) {
     const s = servers[i]!
-    if (s.on && (!s.rented || s.rented.state === "awake") && s.load?.online) online++
+    if (s.on && workerRole(s) && (!s.rented || s.rented.state === "awake") && s.load?.online) online++
   }
   // A server that has not reported yet must not make every time longer.
   return Math.max(2, online)

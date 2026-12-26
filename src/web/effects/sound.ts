@@ -88,7 +88,7 @@ export function createChain(ctx: BaseAudioContext, volume: number): AudioChain {
 }
 
 export const SOUND_LENGTH: Record<MomentName, number> = {
-  posted: 0.52,
+  posted: 1.05,
   taken: 0.98,
   task: 0.54,
   judge: 1.28,
@@ -105,7 +105,9 @@ export const SOUND_LENGTH: Record<MomentName, number> = {
   streak: 1.56,
 }
 
-export const MOVE_SOUND_LENGTH: Record<MoveFeel, number> = {
+export type MoveSound = MoveFeel | "god"
+export const MOVE_SOUND_LENGTH: Record<MoveSound, number> = {
+  god: 0.27,
   press: 0.11,
   switch: 0.13,
   open: 0.19,
@@ -126,8 +128,8 @@ export type ActiveSound = {
 // A small pitch step between repeats, shared by every voice so the chord stays in tune.
 // Keep the diagnostic renders reproducible and independent of what was just played.
 const reference = { cents: 0, color: 1, attack: 1, offset: 0 }
-const previous = new Map<MoveFeel | MomentName, number>()
-function variation(name: MoveFeel | MomentName, range: number) {
+const previous = new Map<MoveSound | MomentName, number>()
+function variation(name: MoveSound | MomentName, range: number) {
   const last = previous.get(name)
   const step = last === undefined ? Math.random() : (last + .25 + Math.random() * .5) % 1
   previous.set(name, step)
@@ -255,10 +257,13 @@ export function scheduleMomentSound(
 
   switch (name) {
     case "posted": {
-      // Soft, short parchment-and-ink drop.
-      sub(at, 96, 56, 0.24, 0.24, 1.3)
-      tone(at + 0.01, 220, 0.28, 0.065, 196, 680, 0.016, "triangle")
-      noise(at, 0.16, 420, 0.14, 180, "lowpass", false, 0.1)
+      // The blade sweeps down, strikes at 220 ms and rings as the wings open.
+      noise(at, 0.22, 420, 0.26, 1560, "bandpass", true)
+      sub(at + 0.22, 138, 46, 0.47, 0.58, 2.2)
+      noise(at + 0.22, 0.12, 1450, 0.26, 360, "lowpass")
+      tone(at + 0.22, 328, 0.7, 0.13, 316, 1420, 0.006, "triangle")
+      tone(at + 0.22, 873, 0.38, 0.055, 858, 1600, 0.004, "sine")
+      noise(at + 0.42, 0.25, 1120, 0.11, 420)
       break
     }
     case "taken": {
@@ -459,7 +464,7 @@ export function scheduleMomentSound(
 /** Schedules a short forged UI move sound on the shared warm chain. */
 export function scheduleMoveSound(
   chain: AudioChain,
-  kind: MoveFeel,
+  kind: MoveSound,
   at: number,
   scale = 1,
   voice = variation(kind, 80),
@@ -523,6 +528,12 @@ export function scheduleMoveSound(
   }
 
   switch (kind) {
+    case "god":
+      // A brief gate bell. The second strike carries on small speakers.
+      puff(at, 0.09, 380, 1120, 0.14)
+      click(at, 156, 98, 0.18, 0.31, "sine", 490)
+      click(at + 0.035, 312, 322, 0.19, 0.18, "triangle", 1250)
+      break
     case "press":
       // Crisp iron detent.
       click(at, 138, 62, 0.07, 0.34, "sine", 420)
@@ -680,7 +691,7 @@ subscribePrefs(syncSoundPrefs)
 if (prefs().sound) attachUnlock()
 
 const lastMomentAt = new Map<MomentName, number>()
-const lastMoveAt = new Map<MoveFeel, number>()
+const lastMoveAt = new Map<MoveSound, number>()
 let soundPlayedCount = 0
 let soundCoalescedCount = 0
 
@@ -745,7 +756,7 @@ export function playMomentSound(name: MomentName, scale = 1): ActiveSound | unde
 }
 
 /** Plays a short forged UI move sound, coalesced per kind so ten at once sound like one. */
-export function playMoveSound(kind: MoveFeel, scale = 0.72): ActiveSound | undefined {
+export function playMoveSound(kind: MoveSound, scale = 0.72, god = ""): ActiveSound | undefined {
   if (!soundEligible()) return
   const nowMs = performance.now()
   if (nowMs - (lastMoveAt.get(kind) ?? -1e9) < MOVE_COALESCE_MS) {
@@ -755,7 +766,14 @@ export function playMoveSound(kind: MoveFeel, scale = 0.72): ActiveSound | undef
   const chain = ensureChain()
   if (!chain) return
   lastMoveAt.set(kind, nowMs)
-  return playNow(chain, MOVE_SOUND_LENGTH[kind], at => scheduleMoveSound(chain, kind, at + .008, scale))
+  const voice = variation(kind, kind === "god" ? 30 : 80)
+  // A consistent pitch for each workspace, with a small variation on each visit.
+  if (god) {
+    let seed = 0
+    for (const ch of god) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0
+    voice.cents += (seed % 9 - 4) * 100
+  }
+  return playNow(chain, MOVE_SOUND_LENGTH[kind], at => scheduleMoveSound(chain, kind, at + .008, scale, voice))
 }
 
 /** Plays a quick preview sound from a direct user gesture (e.g. turning sound on or adjusting volume). */

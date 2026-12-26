@@ -1,6 +1,8 @@
 /** Quiet quest controls row, inline composer, dictation, and owner addition status lines. */
 import { useEffect, useRef } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
+import { canRejectPlan } from "../../../reject-quest.ts"
+import { RejectQuest } from "../reject-quest.tsx"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
 import type { Status } from "../../../status.ts"
@@ -74,6 +76,7 @@ export function QuestOrders({
 
   const showQuickAct = canAct && !!status.act && (status.act.what === "first" || (q.state === "paused" && !status.needs))
 
+  const showReject = showStop && canRejectPlan(q)
   const hasRow = showQuickAct || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !showModels && !additions.length) return shown && canAct ? voice.offers : null
 
@@ -160,7 +163,8 @@ export function QuestOrders({
               Pause
             </Button>
           )}
-          {showStop && (
+          {showReject && <RejectQuest q={q} disabled={!!composerMode} />}
+          {showStop && !showReject && (
             <Button
               kind="quiet"
               size="sm"

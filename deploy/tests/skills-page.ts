@@ -583,6 +583,10 @@ try {
   }
 
   const richSkills = makeRichSkillsView(36)
+  for (const id of ["a37-02", "a37-03", "a37-04", "a37-05"]) {
+    richSkills.servers.push({ id, rented: true, online: false, why: "Asleep." })
+    for (const row of richSkills.skills) row.on.push({ server: id, state: "unknown", ours: false, why: "Asleep." })
+  }
   const fixture = makeServersFixture(Date.now())
   const mockJoins: AgentJoinEntry[] = [
     { server: "gamma", at: Date.now() - 86_400_000, from: "10.0.0.5", host: "gamma-box", via: "owner" },
@@ -886,6 +890,9 @@ try {
     for (const [w, h, mobile] of [[360, 740, true], [390, 844, true], [1440, 900, false]] as const) {
       await setViewport(w, h, mobile, theme)
       await measureLayout(`skills ${w}px ${theme}`, mobile)
+      need(await evalPage<boolean>(`document.querySelectorAll(".sk-away-item").length === 1 &&
+        document.querySelector(".sk-away-item").textContent.includes("Connection timed out.")`),
+        `${w}px: only the actual timeout should create a banner`)
       if (mobile) {
         need(await evalPage<boolean>(`Boolean(document.querySelector(".sk-cards")) && !document.querySelector(".sk-table")`),
           `Skills at ${w}px must use cards and no table`)
@@ -894,6 +901,46 @@ try {
       }
       await takeShot(`skills-${w}-${theme}.png`)
     }
+  }
+
+  for (const w of [1440, 390, 360]) {
+    const touch = w < 1080
+    await setViewport(w, touch ? 844 : 900, touch, "dark")
+    await evalPage(`document.querySelector(".sk-toolbar").scrollIntoView({block:"start"})`)
+    await Bun.sleep(150)
+    await takeShot(`skills-servers-${w}.png`)
+    const spill = await evalPage<number>(`(() => {
+      const container = document.querySelector(".sk-table-wrap") || document.querySelector(".sk-card")
+      return container.scrollWidth - container.clientWidth
+    })()`)
+    need(spill <= 1, `${w}px: seven server columns push actions ${spill}px out of view`)
+    const dot = await evalPage<{ x: number; y: number; width: number; sameLine: boolean }>(`(() => {
+      const dots = [...document.querySelector(".sk-dots").querySelectorAll("button")]
+      const rect = dots.at(-1).getBoundingClientRect()
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2,
+        width: document.querySelector(".sk-td-state")?.clientWidth ?? 0,
+        sameLine: dots.length === 7 && dots.every(d => d.getBoundingClientRect().y === rect.y) }
+    })()`)
+    need(dot.sameLine && dot.width <= 248, `${w}px: seven dots must fit on one line in a compact server column, got ${JSON.stringify(dot)}`)
+    if (touch) {
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: dot.x, y: dot.y }] })
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    } else {
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: dot.x, y: dot.y })
+    }
+    await waitFor(`document.querySelector(".gk-tip-title")?.textContent === "a37-05" &&
+      document.querySelector(".gk-tip-pop").textContent.includes("Asleep.")`, "server name and state on hover or tap")
+    await takeShot(`skills-server-name-${w}.png`)
+    if (!touch) {
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10 })
+      await evalPage(`document.querySelector(".sk-dots button").focus()`)
+      await waitFor(`document.querySelector(".gk-tip-title")?.textContent === "gamma" &&
+        document.querySelector(".gk-tip-pop").textContent.includes("Missing")`, "skill status on keyboard focus")
+    }
+    await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    await waitFor(`!document.querySelector(".gk-tip-pop") && document.querySelector(".sk-toolbar")`, "dismiss server details without leaving Skills")
+    console.log(`${w}px: 7 servers, ${spill}px overflow, ${touch ? "tap" : dot.width + "px column, hover and keyboard focus"} revealed server details. Only the timeout raised an alert.`)
   }
 
   // Interactive Skills checks: Read it -> Accept sends shown hash -> skillsRev triggers reload -> Take asks once & shows refusal -> Escape leaves.

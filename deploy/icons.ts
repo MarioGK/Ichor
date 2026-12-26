@@ -4,7 +4,8 @@
  *  2. Every icon used across the pages — before (read live from git history at b54bbaed & 492fb5bc, zero old
  *     paths kept in the repository) vs after (rendered via src/web/icons.tsx + src/web/icons.css), at 14, 16,
  *     18, 24, and 36 px on dark (#000) and light (#fff), plus 14/24 px greyscale, with the voice model beside.
- *  3. Complete forged icon set below (all 33 core + 81 extended UI icons + 9 emblems).
+ *  3. All core and extended UI icons plus the quest emblems, class crests and Angel signs.
+ *  4. Every command subject paired with every action mark.
  *
  * Usage: bun deploy/icons.ts [--out <path-or-dir>]
  * Default output: $HOME/ichor/shots/icons-sheet.png
@@ -16,8 +17,9 @@ import { pathToFileURL } from "node:url"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { QuestState, Role } from "../src/types.ts"
+import { commandIcon, commandMarks, commandSubjects } from "../src/web/game/sigil/icon-parts.ts"
 import { EXTENDED_UI_ICON_NAMES } from "../src/web/game/sigil/icons-more.ts"
-import { CLASS_CREST_SHAPES, QUEST_STATE_SHAPES, STEP_SHAPES, UI_ICON_NAMES, type Shape } from "../src/web/game/sigil/icons.ts"
+import { ANGEL_STATES, angelSign, CLASS_CREST_SHAPES, QUEST_STATE_SHAPES, STEP_SHAPES, UI_ICON_NAMES, type Shape } from "../src/web/game/sigil/icons.ts"
 import { Icon, IconShapes, RoleIcon, StateIcon, type IconName } from "../src/web/icons.tsx"
 import { findChromium } from "./logo-shots.ts"
 
@@ -242,7 +244,7 @@ const compareHtml = compareRows.map(r => `
   </div>
 `).join("")
 
-// All icons of the set (33 core + 81 extended + 9 emblems)
+// Include every distinct emblem. The Angel and Live steps reuse quest states.
 type SetCard = { name: string; render: (sz: number) => string }
 const allSetCards: SetCard[] = [
   ...UI_ICON_NAMES.map(name => ({ name, render: (sz: number) => renderAfterUi(name, sz) })),
@@ -251,11 +253,16 @@ const allSetCards: SetCard[] = [
     name: `emblem:${k}`,
     render: (sz: number) => renderRawShapes(QUEST_STATE_SHAPES[k], 64, sz),
   })),
-  ...(["plan", "build"] as const).map(k => ({
+  ...(["plan", "build", "check"] as const).map(k => ({
     name: `step:${k}`,
     render: (sz: number) => renderRawShapes(STEP_SHAPES[k], 64, sz),
   })),
-  { name: "crest:scout", render: (sz: number) => renderRawShapes(CLASS_CREST_SHAPES.scout, 64, sz) },
+  ...Object.entries(CLASS_CREST_SHAPES).map(([name, shapes]) => ({
+    name: `crest:${name}`, render: (sz: number) => renderRawShapes(shapes, 64, sz),
+  })),
+  ...ANGEL_STATES.map(name => ({
+    name: `Angel:${name}`, render: (size: number) => angelSign(name, { size, tone: "mono" }),
+  })),
 ]
 
 const setGridHtml = allSetCards.map(c => `
@@ -266,6 +273,19 @@ const setGridHtml = allSetCards.map(c => `
       <div class="set-strip light">${c.render(14)}${c.render(18)}${c.render(24)}</div>
     </div>
   </div>
+`).join("")
+
+const subjects = Object.keys(commandSubjects) as (keyof typeof commandSubjects)[]
+const marks = Object.keys(commandMarks) as (keyof typeof commandMarks)[]
+const half = Math.ceil(subjects.length / 2)
+const matrix = [subjects.slice(0, half), subjects.slice(half)].map(rows => `
+  <table>
+    <tr><th></th>${marks.map(mark => `<th>${esc(mark)}</th>`).join("")}</tr>
+    ${rows.map(subject => `<tr><th>${esc(subject)}</th>${marks.map(mark => {
+      const icon = commandIcon(subject, mark)
+      return `<td>${renderRawShapes(icon, 24, 14)}${renderRawShapes(icon, 24, 28)}</td>`
+    }).join("")}</tr>`).join("")}
+  </table>
 `).join("")
 
 const iconsCss = readFileSync(join(REPO, "src/web/icons.css"), "utf8")
@@ -346,11 +366,17 @@ const html = `<!doctype html>
   .set-pair { display: grid; grid-template-columns: 1fr auto }
   .set-strip { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 6px; min-height: 42px }
   .set-strip.light { border-left: 1px solid #23262f; padding: 6px 6px }
+  .matrix { display: grid; grid-template-columns: 1fr 1fr; gap: 20px }
+  .matrix table { border-collapse: collapse; table-layout: fixed; width: 100% }
+  .matrix th { color: #b5bccb }
+  .matrix tr { height: 46px; border-bottom: 1px solid #23262f }
+  .matrix td { background: #08090c; text-align: center }
+  .matrix svg { vertical-align: middle; margin-inline: 4px }
 </style>
 </head>
 <body>
-  <h1>Ichor Forged Interface Icons — Before &amp; After + Complete Set</h1>
-  <div class="sub">One solid colour (white on #000 dark, near-black #15171d on #fff light), straight-edge faceted polygons (M L H V Z only), heavy weight matched to the voice model (1.8u brush). Sizes: 14, 16, 18, 24, 34 px.</div>
+  <h1>Ichor pixel icons</h1>
+  <div class="sub">Hand-drawn on a 12 × 12 grid. Compare at 14, 16, 18, 24 and 34 px.</div>
 
   <div class="model-bar">
     <span class="tag">Model: voice (mic @ ${COMMIT_BASE})</span>
@@ -367,15 +393,17 @@ const html = `<!doctype html>
     ${compareHtml}
   </div>
 
-  <h2>2. Complete Forged Set (${allSetCards.length} icons: ${UI_ICON_NAMES.length} core + ${EXTENDED_UI_ICON_NAMES.length} extended + 9 emblems)</h2>
+  <h2>2. Pixel set · ${UI_ICON_NAMES.length} core + ${EXTENDED_UI_ICON_NAMES.length} extended + 18 emblems</h2>
   <div class="set-grid">${setGridHtml}</div>
+  <h2>3. Command parts · ${subjects.length} subjects × ${marks.length} actions · 14 and 28 px</h2>
+  <div class="matrix">${matrix}</div>
 </body>
 </html>`
 
 const cmpPairs = Math.ceil(compareRows.length / 2)
 const setRows = Math.ceil(allSetCards.length / 6)
 const width = 1640
-const height = 270 + cmpPairs * 52 + 80 + setRows * 76 + 80
+const height = 270 + cmpPairs * 52 + 80 + setRows * 76 + 80 + (half + 1) * 46 + 50
 
 mkdirSync(dirname(outPath), { recursive: true })
 const tmpDir = mkdtempSync(join(tmpdir(), "ichor-icons-sheet-"))

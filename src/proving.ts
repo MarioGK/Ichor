@@ -14,6 +14,7 @@ import {
   verdict,
 } from "./proof-evidence.ts"
 import { orderProofs } from "./proof-order.ts"
+import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
@@ -1130,6 +1131,11 @@ export async function prove(
   const probes = wants.map(w => agentProof(p, w.run))
   const onlyAgents = wants.every((w, i) => !w.run?.trim() || probes[i])
   const label = qn ? `Quest ${qn}` : "proof"
+  // An explicitly held workshop bypasses shopServers. Recheck the assignment
+  // before preparing a checkout, including after a machine changed roles.
+  if (x.on && (!worker(x.on) || !worker(get("server", x.on.id) ?? x.on))) {
+    return { wait: "Tests need a worker. Beta is reserved for Gods and Angels.", cause: "room" }
+  }
   const shop = onlyAgents ? await agentWorkshop(p, label, x.on)
     : x.on ? { server: x.on, leave: () => {} }
     : x.light ? lightShop(p) : await shopFor(p, label)

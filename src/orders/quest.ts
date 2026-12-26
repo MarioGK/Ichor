@@ -1,5 +1,6 @@
 /** Orders of the page: quest. */
 import type { Orders } from "../orders.ts"
+import { canRejectQuest } from "../reject-quest.ts"
 import { act, setQuestModel } from "../quests.ts"
 import { isCaseStillActive } from "../stuck/reasons.ts"
 import { no, text, one, opt, model, quest, WHAT } from "../asked.ts"
@@ -8,6 +9,13 @@ export const orders = {
   quest(x, me) {
     const q = quest(x.id)
     const what = one(x.what, WHAT)
+    // A confirmation belongs to the stage and, when present, the question the owner saw.
+    if (x.rejectState !== undefined || x.rejectQuestion !== undefined) {
+      if (!me.owner || what !== "stop" || !canRejectQuest(q) || q.state !== x.rejectState
+        || (x.rejectQuestion !== undefined && !q.questions?.some(item => item.id === x.rejectQuestion && item.state === "open"))) {
+        no("This quest has changed. Open it again to review it.")
+      }
+    }
     // A late reply must never become a new instruction on a quest that already moved on.
     if (x.helpWake !== undefined || x.helpQuestion !== undefined) {
       const h = q.help

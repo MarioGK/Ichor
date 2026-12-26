@@ -33,7 +33,8 @@ Checked on 25 December 2026 against installed T3 Code build `0.1.18-nightly.2026
 
 ## 3. Different in Ichor
 
-- **Text marks instead of provider logos:** Ichor's icons are single-colour and the UI shows no foreign brand marks.
+- Each maker has a [20 px logo](../src/web/brand/provider-logo.tsx) in its brand colors. New makers use initials until their mark is available. The picker loads all [artwork](../src/web/brand/providers/README.md) locally.
+- **Another one** beside search opens manual entry even while the catalogue is loading.
 - **First list shows the present model, then favourites:** the present model is visible at once on open, even if it is not starred.
 - **Short "good for" line and a Details view:** keeps what quest 21 introduced—plain guidance on what each model suits, with history and servers tucked into Details.
 - **Picking a level closes the picker:** once the level is chosen, the whole choice is complete and needs no extra tap to dismiss.

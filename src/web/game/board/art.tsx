@@ -73,13 +73,14 @@ export const BeingArt = memo(function BeingArt({
   className?: string
 }) {
   const being = hero?.avatar || 1
-  const lv = Math.max(1, Math.min(5, hero?.level ?? 1))
+  const lv = Math.max(1, hero?.level ?? 1)
   const tone: Tone = state === "won" ? "done" : state === "working" || state === "fighting" ? "run" : "calm"
   return (
     <span data-being={hero?.name ?? String(being)} data-being-state={state} className={className} style={{ display: "inline-flex", lineHeight: 0 }}>
       <SigilFrame
         kind="leader"
         being={being}
+        wearer={hero?.id}
         beingState={state}
         level={lv}
         tone={tone}

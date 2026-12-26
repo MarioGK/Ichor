@@ -6,6 +6,10 @@ import type { Media, Message, Project, Quest, ReplyRef, Task, User } from "../ty
 import { CiteIcon } from "./cite.tsx"
 import type { DraftReply } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
+import { injectStyleOnce } from "./style-once.ts"
+import css from "./reply.css" with { type: "text" }
+
+injectStyleOnce("reply", css)
 
 export type { DraftReply }
 

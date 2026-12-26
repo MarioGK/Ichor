@@ -25,15 +25,13 @@
 }
 .atlas-journey[data-west] .atlas-traveler { transform: scaleX(-1); }
 .atlas-journey[aria-expanded="true"] { outline: 1px solid var(--silver); }
-.atlas-journey > svg, .atlas-journey > b {
+.atlas-journey > b {
   background: var(--plate-2);
   padding: calc(var(--space-1) / 2);
   border: 1px solid var(--seam-2);
-}
-.atlas-journey > b {
   position: absolute;
   right: -3px;
-  top: -3px;
+  top: -14px;
   color: var(--text);
   font: bold var(--size-1)/1 var(--mono);
 }
@@ -76,22 +74,42 @@
   width: 32px;
   height: 32px;
 }
+/* A staggered front rank with the Leader at the point. */
 .atlas-journey .atlas-traveler {
   grid-area: 1 / 1;
-  width: 22px;
-  height: 22px;
-  translate: 0 -8px;
+  width: 24px;
+  height: 24px;
 }
-.atlas-journey .atlas-traveler:nth-child(3n+1) { translate: -15px -8px; }
-.atlas-journey .atlas-traveler:nth-child(3n) { translate: 15px -8px; }
-.atlas-journey .atlas-traveler:nth-child(n+4) { margin-top: 32px; }
-.atlas-journey[data-size="4"] .atlas-traveler:last-child { translate: 0 -8px; }
-.atlas-journey[data-size="5"] .atlas-traveler:nth-child(n+4) { margin-left: 15px; }
-.atlas-journey[data-size="3"] .atlas-traveler { margin-top: 14px; }
-.atlas-journey[data-size="3"] .atlas-traveler:nth-child(2) { margin-top: 0; }
-.atlas-journey[data-size="2"] .atlas-traveler { width: 28px; height: 28px; translate: 9px 2px; }
-.atlas-journey[data-size="2"] .atlas-traveler:first-child { translate: -9px -2px; }
-.atlas-journey[data-size="1"] .atlas-traveler { width: 32px; height: 32px; translate: none; }
+.atlas-journey .atlas-traveler:first-child { z-index: 1; }
+.atlas-journey[data-size="1"] .atlas-traveler { width: 36px; height: 36px; }
+.atlas-journey[data-size="2"] .atlas-traveler { width: 32px; height: 32px; translate: 10px -3px; }
+.atlas-journey[data-size="2"] .atlas-traveler:first-child { translate: -10px 2px; }
+.atlas-journey[data-size="3"] .atlas-traveler:first-child { translate: 0 5px; }
+.atlas-journey .atlas-traveler:nth-child(2) { translate: -16px -4px; }
+.atlas-journey .atlas-traveler:nth-child(3) { translate: 16px -4px; }
+.atlas-journey:has(:nth-child(4)) .atlas-traveler:first-child { translate: 0 8px; }
+.atlas-journey:has(:nth-child(4)) .atlas-traveler:nth-child(2) { translate: -17px 5px; }
+.atlas-journey:has(:nth-child(4)) .atlas-traveler:nth-child(3) { translate: 17px 5px; }
+.atlas-journey .atlas-traveler:nth-child(n+4) { translate: 0 -11px; z-index: -1; }
+.atlas-journey .atlas-traveler:nth-child(5) { translate: -16px -11px; }
+.atlas-journey .atlas-traveler:nth-child(6) { translate: 16px -11px; }
+.atlas-journey .atlas-traveler:nth-child(7) { translate: 0 -26px; z-index: -2; }
+.atlas-journey[data-size="5"] .atlas-traveler:nth-child(4) { translate: 9px -11px; }
+.atlas-journey[data-size="5"] .atlas-traveler:nth-child(5) { translate: -9px -11px; }
+.atlas-traveler[data-companion] i {
+  position: relative;
+  background-image: url("/companions-v1.png");
+  background-size: 100% 3600%;
+}
+.atlas-traveler[data-companion] i::before,
+.atlas-traveler[data-companion] i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: inherit;
+  background-position-y: var(--head);
+}
+.atlas-traveler[data-companion] i::after { background-position-y: var(--tool); }
 .atlas-traveler i {
   display: block;
   width: 1200%;
@@ -102,7 +120,7 @@
   --pose: -33.333333%;
   transform: translateX(var(--pose));
 }
-.atlas-journey[data-active] [data-role="builder"] i { --pose: -66.666667%; }
+.atlas-journey[data-active] :is([data-role="builder"], [data-role="checker"]) i { --pose: -66.666667%; }
 .atlas-journey[data-active] [data-role="angel"] i { --pose: 0%; }
 .atlas-journey[data-active] i {
   animation: partyFrames calc(var(--map-journey) / 8) steps(4) infinite;
@@ -123,6 +141,21 @@
 :root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-journey {
   transition: none;
 }
+.atlas-residents, .atlas-residents > div {
+  width: 0;
+  position: absolute;
+  pointer-events: none;
+}
+.atlas-residents .atlas-traveler {
+  width: 40px;
+  height: 40px;
+  translate: -50% -50%;
+}
+.atlas-residents .atlas-traveler i {
+  animation: partyFrames calc(var(--map-journey) / 5) steps(4) infinite;
+}
+.atlas-residents > div:nth-child(2n) i { animation-delay: calc(var(--map-journey) / -12); }
+.atlas-residents > div:nth-child(3n) i { animation-delay: calc(var(--map-journey) / -7); }
 .atlas-journeys[data-strength="none"] .atlas-traveler i,
 .atlas[data-hidden] .atlas-traveler i,
 :root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i {
@@ -130,5 +163,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) .atlas-journey { transition: none; }
-  :root:not([data-motion="anyway"]) .atlas-journey .atlas-traveler i { animation: none; }
+  :root:not([data-motion="anyway"]) .atlas-journeys .atlas-traveler i { animation: none; }
 }

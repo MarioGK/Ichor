@@ -10,6 +10,10 @@ import { Dictation, notifySent } from "../dictation.tsx"
 import { Icon } from "../icons.tsx"
 import { hasText, useKeptText } from "../kept-text.ts"
 import { Button, Glyph, Plate } from "./kit.tsx"
+import { injectStyleOnce } from "../style-once.ts"
+import css from "./takeback.css" with { type: "text" }
+
+injectStyleOnce("takeback", css)
 
 /** An order that nothing answers lets its button be tapped again after this long. */
 const ANSWER_MS = 10_000

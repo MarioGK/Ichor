@@ -1,4 +1,5 @@
 /** Thinking-level column for the model picker. */
+import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import type { KeyboardEvent } from "react"
 import { levelWords } from "../model-words.ts"
@@ -110,7 +111,7 @@ export function LevelColumn({
 
   return <div className="mp-levels" data-tier={tier}>
     <div className="mp-levels-head">
-      <b>{model.name}{provider && ` ${provider}`}</b>
+      <b><ProviderLogo name={model.maker} />{model.name}{provider && ` ${provider}`}</b>
       {levels.length > 0 && <small>How hard it thinks</small>}
     </div>
     {limitText && <p className="mp-limit">{limitText}. You can still choose it.</p>}

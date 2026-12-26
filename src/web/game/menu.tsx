@@ -175,7 +175,7 @@ function MenuView({
       </header>
 
       <SearchTrigger />
-      {owner && <button type="button" className="mn-foot-btn mn-inbox" aria-current={route.at === "inbox" ? "page" : undefined}
+      {owner && <button type="button" className="mn-foot-btn mn-inbox" data-nav="inbox" aria-current={route.at === "inbox" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("inbox") }}>
         <ArtIcon name="inbox" size={18} tone={tone} /><span>Inbox</span>
         {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
@@ -309,7 +309,7 @@ function MenuView({
         {!guest && (
           <button
             type="button"
-            className="mn-foot-btn"
+            className="mn-foot-btn" data-nav="servers"
             aria-current={route.at === "servers" ? "page" : undefined}
             onClick={() => {
               feel("switch")
@@ -338,7 +338,7 @@ function MenuView({
         {owner && (
           <button
             type="button"
-            className="mn-foot-btn"
+            className="mn-foot-btn" data-nav="skills"
             aria-current={route.at === "skills" ? "page" : undefined}
             onClick={() => {
               feel("switch")
@@ -358,7 +358,7 @@ function MenuView({
         {owner && (
           <button
             type="button"
-            className="mn-foot-btn"
+            className="mn-foot-btn" data-nav={route.at === "w" ? `folder/local/${route.id}` : "folder/local"}
             aria-current={route.at === "folder" ? "page" : undefined}
             onClick={() => {
               feel("switch")
@@ -376,7 +376,7 @@ function MenuView({
         {owner && (
           <button
             type="button"
-            className="mn-foot-btn"
+            className="mn-foot-btn" data-nav="schedules"
             aria-current={route.at === "schedules" ? "page" : undefined}
             onClick={() => {
               feel("switch")
@@ -396,7 +396,7 @@ function MenuView({
         {!guest && (
           <button
             type="button"
-            className="mn-foot-btn"
+            className="mn-foot-btn" data-nav="quota"
             aria-current={route.at === "quota" ? "page" : undefined}
             onClick={() => {
               feel("switch")
@@ -410,7 +410,7 @@ function MenuView({
 
         <button
           type="button"
-          className="mn-foot-btn"
+          className="mn-foot-btn" data-nav="settings"
           aria-current={route.at === "settings" ? "page" : undefined}
           onClick={() => {
             feel("switch")
@@ -507,7 +507,7 @@ function PhoneBarView({
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
       <button
         type="button"
-        className="mn-ptab"
+        className="mn-ptab" data-nav="menu"
         aria-current={view === "menu" || (view === "page" && !inboxActive) ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
@@ -526,7 +526,7 @@ function PhoneBarView({
 
       <button
         type="button"
-        className="mn-ptab"
+        className="mn-ptab" data-nav={base}
         aria-current={view === "atlas" ? "page" : undefined}
         disabled={!id}
         onClick={() => { feel("switch"); nav(base) }}
@@ -537,7 +537,7 @@ function PhoneBarView({
 
       <button
         type="button"
-        className="mn-ptab"
+        className="mn-ptab" data-nav={`${base}/chat`}
         aria-current={view === "chat" && !!id ? "page" : undefined}
         disabled={!id}
         onClick={() => { feel("switch"); nav(`${base}/chat`) }}
@@ -549,7 +549,7 @@ function PhoneBarView({
 
       <button
         type="button"
-        className="mn-ptab"
+        className="mn-ptab" data-nav={`${base}/board`}
         aria-current={view === "board" || view === "quest" ? "page" : undefined}
         disabled={!id}
         onClick={() => { feel("switch"); nav(`${base}/board`) }}
@@ -566,7 +566,7 @@ function PhoneBarView({
       {onOpenInbox && (
         <button
           type="button"
-          className="mn-ptab"
+          className="mn-ptab" data-nav="inbox"
           aria-current={inboxActive ? "page" : undefined}
           onClick={() => { feel("switch"); startTransition(() => onOpenInbox()) }}
         >

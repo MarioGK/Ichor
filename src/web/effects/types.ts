@@ -85,7 +85,7 @@ export type MomentInfo = {
 }
 
 export const MOMENTS: readonly MomentInfo[] = [
-  { name: "posted", label: "Posted", small: true, alwaysStatus: false },
+  { name: "posted", label: "Posted", small: true, alwaysStatus: true },
   { name: "taken", label: "Taken", small: true, alwaysStatus: false },
   { name: "task", label: "All parts done", small: true, alwaysStatus: false },
   { name: "judge", label: "Angel begins", small: true, alwaysStatus: false },

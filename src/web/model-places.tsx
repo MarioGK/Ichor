@@ -1,5 +1,6 @@
 /** Model selectors for the God's chat head, quest page overrides, and limit choices. */
 import { FLASH_ANGEL } from "../model-sets.ts"
+import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useMemo } from "react"
 import { label, modelName, splitModel } from "../model-words.ts"
@@ -54,6 +55,7 @@ function GodModel({ project: g, archived, catalog, onPickGod, defaultOpen }: God
   const current = g.models?.god ?? ""
   const shown = displayName(current)
   if (archived) return <span className="mp-head-static" title={shown}>
+    <ProviderLogo model={current} />
     <span className="mp-head-val">{shown}</span>
   </span>
 

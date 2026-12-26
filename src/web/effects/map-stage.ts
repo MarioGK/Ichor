@@ -9,7 +9,7 @@ function priority(d: MomentDetail) {
   if (bloom(d)) return 4
   if (d.name === "asks") return 3
   if (d.name === "stuck") return 2
-  return d.name === "level" || d.name === "streak" ? 1 : 0
+  return d.name === "level" || d.name === "streak" || d.name === "posted" ? 1 : 0
 }
 
 /** The queue has just one waiting slot on the map, even before its first frame. */
@@ -34,7 +34,7 @@ export function volume(d: MomentDetail, place: Place) {
 /** Keep the same animation timeline, including all its beats, in a shorter interval. */
 export function mapDuration(d: MomentDetail, length: number, edge?: MapBox["edge"]) {
   if (edge) return 0.62
-  if (bloom(d)) return length
+  if (bloom(d) || d.name === "posted") return length
   return priority(d) ? 1.24 : 0.86
 }
 

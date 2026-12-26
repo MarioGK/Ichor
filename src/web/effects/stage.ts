@@ -145,7 +145,9 @@ class Stage implements StageView {
       this.visible = box.visible
       const r = this.rect
       const scale = clamp(Math.min(r.width, r.height) / 130, 0.34, 0.52)
-      this.k = bloom(this.detail) ? scale * 1.6 : scale
+      const entrance = this.name === "posted" && !box.wordsWidth && !box.edge
+      this.k = entrance ? 0.86 : bloom(this.detail) ? scale * 1.6 : scale
+      this.up = entrance ? -22 : 0
       this.mid = [r.left + r.width / 2, r.top + r.height / 2]
       this.half = [r.width / 2 / this.k, r.height / 2 / this.k]
       this.round = 12 / this.k
@@ -196,13 +198,21 @@ class Stage implements StageView {
     this.k = this.place.small
       ? clamp(r.height / 140, 0.35, 0.6)
       : clamp(Math.min(r.width / 300, r.height / 165), 0.65, 1.35)
+    // Short quest cards need the crest and title side by side.
+    const row = this.name === "posted" && this.detail.questTitle && r.height < 120
+      && this.visible.height >= 56 && this.visible.width >= 240
+    if (this.name === "posted" && this.words) {
+      if (row) this.words.dataset.title = this.detail.questTitle
+      else delete this.words.dataset.title
+    }
+    if (row) this.k = 0.5
     const k = this.k
-    const cx = r.left + r.width / 2
-    const cy = r.top + r.height / 2
+    const cx = row ? this.visible.left + 60 : r.left + r.width / 2
+    const cy = row ? this.visible.top + this.visible.height / 2 : r.top + r.height / 2
     this.mid = [cx, cy]
     this.half = [r.width / 2 / k, r.height / 2 / k]
     this.round = this.place.middle ? 0 : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 0) / k
-    this.up = this.showWords ? -16 : 0
+    this.up = this.showWords && !row ? -16 : 0
     this.landmarks = readLandmarks(this.place.middle ? null : el, r, k, this.mid, this.up, this.detail.taskN)
     this.syncSigil()
     return true
@@ -368,6 +378,7 @@ class Stage implements StageView {
     const el = this.words!
     const cl = this.mapBox?.wordsClip ?? this.clip
     const vis = this.mapBox ? cl : this.visible
+    const row = el.hasAttribute("data-title")
     const maxW = this.mapBox?.wordsWidth ?? Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
     if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
       delete el.dataset.srOnly
@@ -413,7 +424,7 @@ class Stage implements StageView {
 
     let chosenY: number | undefined
     if (vis.width >= 60 && minY <= maxY) {
-      const idealY = this.place.small ? minY : clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
+      const idealY = row ? this.mid[1] - wH / 2 : this.place.small ? minY : clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
       let aboveY = idealY
       for (let i = 0; i <= masks.length; i++) {
         const hit = masks.find(m => overlaps(aboveY, m))

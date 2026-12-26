@@ -320,12 +320,14 @@ export function room(s: Server, quest?: string, occupancy?: Crowd): number {
 
 /** Whether a server has the memory and disk for one job of compiling and testing. */
 export function shopFits(s: Server): boolean {
+  if (!worker(s)) return false
   const h = serverHeadroom(s)
   return !!h && h.memHead > 0
 }
 
-/** How many more agents fit on one server right now. */
+/** Worker slots. Gods and Angels check their dedicated capacity through room(). */
 export function agentsFitOn(s: Server): number {
+  if (!worker(s)) return 0
   const h = serverHeadroom(s)
   if (!h) return 0
   return Math.max(0, Math.floor(h.memHead / AGENT_GB + 1e-9))

@@ -1,4 +1,5 @@
 /** Shared model catalog hook and reusable searchable model selector (popover on desktop, bottom sheet on phone). */
+import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
@@ -436,7 +437,7 @@ export function ModelPick({
     setOpen(true)
   }
 
-  // Keep draft aligned if catalog finishes loading while open.
+  // Align the selection after loading without closing a manual entry already in progress.
   useEffect(() => {
     const prev = prevModelCountRef.current
     prevModelCountRef.current = cat.models.length
@@ -448,9 +449,8 @@ export function ModelPick({
       setRail(nextRail)
       setRailFocus(nextRail)
       setActive(activeIndexFor(cat.models, nextRail, inUseValues, firstTitle, draftKey))
-      if (!isCustomTyped && !manualText.trim()) setManualOpen(false)
     }
-  }, [open, cat.models, cat.loading, inUseValues, firstTitle, draftKey, isCustomTyped, manualText])
+  }, [open, cat.models, cat.loading, inUseValues, firstTitle, draftKey])
 
   // Do not reload for a new version while the selector is open.
   useEffect(() => {
@@ -598,6 +598,7 @@ export function ModelPick({
   // Scroll active option into view during keyboard navigation.
   useEffect(() => {
     if (!open || !activeOptionId || typeof document === "undefined") return
+    if (document.activeElement === manualRef.current) return
     const row = document.getElementById(activeOptionId)
     const body = bodyRef.current
     if (!row || !body) return
@@ -911,6 +912,12 @@ export function ModelPick({
         />
         {query && <button type="button" className="icon-button mp-clear" aria-label="Clear search" onClick={() => { setQuery(""); setActive(0); if (bodyRef.current) bodyRef.current.scrollTop = 0; searchRef.current?.focus() }}><Icon name="close" size={14} /></button>}
       </div>
+      {/* Keep manual entry fixed while results arrive, so a tap cannot land on a new model row. */}
+      <Button feelKind={false} type="button" className="quiet mp-another-toggle" aria-expanded={manualOpen}
+        onClick={() => {
+          setManualOpen(!manualOpen)
+          if (!manualOpen) requestAnimationFrame(() => manualRef.current?.focus())
+        }}>Another one</Button>
       <button type="button" className="icon-button mp-close" aria-label="Close model selector" onClick={() => close(true)}>
         <Icon name="close" size={16} />
       </button>
@@ -946,12 +953,34 @@ export function ModelPick({
           >
             {entry.id === HOME
               ? <Icon name="live" size={16} />
-              : <span className="mp-mark">{entry.mark}</span>}
+              : <ProviderLogo name={entry.title} fallback={entry.mark} />}
           </button>
         })}
       </div>}
 
       <div ref={bodyRef} className="mp-body">
+        {manualOpen && <div ref={manualBoxRef} className="mp-manual">
+          <div className="joined">
+            <input
+              ref={manualRef}
+              type="text"
+              className="mp-manual-input"
+              maxLength={120}
+              spellCheck={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              placeholder="provider/model:level"
+              aria-label="Type a model as provider/model:level"
+              value={manualText}
+              onChange={e => { setManualText(e.target.value); if (manualErr) setManualErr("") }}
+              onFocus={showManualSoon}
+              onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
+            />
+            {/* A tap must not take focus from the field: the layout would shift before the click. */}
+            <Button feelKind={false} type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</Button>
+          </div>
+          {manualErr && <p className="why" role="alert">{manualErr}</p>}
+        </div>}
         {notes && notes.length > 0 && <div className="mp-place-notes">
           {notes.map((n, i) => <p key={i} className="mp-note mp-place-note">{n}</p>)}
         </div>}
@@ -1031,7 +1060,7 @@ export function ModelPick({
                       pickModelRow(m)
                     }}
                   >
-                    {showMaker && <span className="mp-mark" aria-hidden="true" title={m.maker}>{markOf(m.maker)}</span>}
+                    <ProviderLogo name={m.maker} fallback={markOf(m.maker)} />
                     <div className="mp-row-main">
                       <div className="mp-row-head">
                         <b className="mp-name">{m.name}</b>
@@ -1039,7 +1068,7 @@ export function ModelPick({
                         {showMaker && <span className="mp-maker">{m.maker}</span>}
                         {m.sound?.way === "sound" && <span className="mp-sound-mark">Hears sound</span>}
                       </div>
-                      {provider && <span className="mp-provider">{provider}</span>}
+                      {provider && <span className="mp-provider"><ProviderLogo name={splitModel(m.key).provider} />{provider}</span>}
                       {gf && <p className="mp-good">{gf}</p>}
                       {can
                         ? (lim && <span className="mp-limit">{lim}</span>)
@@ -1108,45 +1137,6 @@ export function ModelPick({
           })}
         </div>}
 
-        <div className="mp-another">
-          <Button feelKind={false}
-            type="button"
-            className="quiet mp-another-toggle"
-            aria-expanded={manualOpen}
-            onClick={() => {
-              setManualOpen(o => {
-                const next = !o
-                if (next) requestAnimationFrame(() => manualRef.current?.focus())
-                return next
-              })
-            }}
-          >
-            Another one
-          </Button>
-          {manualOpen && <div ref={manualBoxRef} className="mp-manual">
-            <div className="joined">
-              <input
-                ref={manualRef}
-                type="text"
-                className="mp-manual-input"
-                maxLength={120}
-                spellCheck={false}
-                autoCapitalize="none"
-                autoComplete="off"
-                placeholder="provider/model:level"
-                aria-label="Type a model as provider/model:level"
-                value={manualText}
-                onChange={e => { setManualText(e.target.value); if (manualErr) setManualErr("") }}
-                onFocus={showManualSoon}
-                onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
-              />
-              {/* A tap must not take focus from the field: the layout would shift before the click. */}
-              <Button feelKind={false} type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</Button>
-            </div>
-            {manualErr && <p className="why" role="alert">{manualErr}</p>}
-          </div>}
-        </div>
-
         {allowNone && value && <div className="mp-none">
           <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => commit("")}>{clearLabel ?? "Clear choice"}</Button>
         </div>}
@@ -1213,6 +1203,7 @@ export function ModelPick({
       disabled={disabled}
       onClick={() => open ? close(true) : openPicker()}
     >
+      {matchedModel ? <ProviderLogo name={matchedModel.maker} /> : value && <ProviderLogo model={value} />}
       <span className="mp-trigger-text">
         <span className="mp-trigger-val">{displayText}</span>
         {isCustomTyped && <span className="mp-tag">Typed by you</span>}

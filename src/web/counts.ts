@@ -32,7 +32,6 @@ export type AgentEntry = Doing & {
   questId?: string
   questN?: number
   routineId?: string
-  level?: number
   href: string
 }
 
@@ -461,7 +460,7 @@ export function counts(input: CountsInput): Counts {
       addAgent(q.leader, `leader:${q.id}`, () => ({
         key: `leader:${q.id}`,
         who: leaderName,
-        ...(hero && { sigil: hero.avatar }),
+        ...(hero && { sigil: hero.avatar, wearer: hero.id }),
         kind: "leader",
         does: q.replanned ? `${leaderName} writes a second plan` : `${leaderName} writes the plan`,
         since: q.leader!.started,
@@ -479,6 +478,7 @@ export function counts(input: CountsInput): Counts {
       if (q.short?.by) {
         addAgent(q.short.by, `short:${q.id}`, () => ({
           key: `short:${q.id}`,
+          wearer: q.id,
           who: "Checker",
           kind: "checker",
           does: "Quick check after other work went live",
@@ -498,6 +498,7 @@ export function counts(input: CountsInput): Counts {
         addAgent(q.judge, `angel:${q.id}`, () => ({
           key: q.short ? `short:${q.id}` : `angel:${q.id}`,
           who: q.short ? "Checker" : "Angel",
+          ...(q.short && { wearer: q.id }),
           kind: q.short ? "checker" : "judge",
           does: q.short
             ? "Quick check after other work went live"
@@ -525,6 +526,7 @@ export function counts(input: CountsInput): Counts {
         if (t.check) {
           addAgent(t.check, `check:${t.id}`, () => ({
             key: `check:${t.id}`,
+            wearer: t.id,
             who: "Checker",
             kind: "checker",
             does: joining ? "Verifies the joined work" : `Checks: ${clip(t.title, MAX_LABEL - 8) || `Part ${t.n}`}`,
@@ -568,7 +570,7 @@ export function counts(input: CountsInput): Counts {
             return {
               key: `task:${t.id}`,
               who,
-              ...(who === leaderName && hero && { sigil: hero.avatar }),
+              ...(who === leaderName && hero ? { sigil: hero.avatar, wearer: hero.id } : { wearer: t.id }),
               kind: who === leaderName && hero ? "leader" : "builder",
               does,
               since: t.run!.started,

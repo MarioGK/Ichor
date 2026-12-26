@@ -21,13 +21,14 @@ export function buildDoing(
   const out: Doing[] = []
   const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server, ...((r.from || r.here) && { here: `${r.from ? `Moved here from ${r.from}. ` : ""}${r.here ?? ""}`.trim() }) }
   const leaderName = leader?.name || "The Leader"
+  const portrait = leader && { sigil: leader.avatar, wearer: leader.id, level: leader.level }
 
   if (q.state === "planning") {
     if (q.leader && !q.leader.ended) {
       out.push({
         key: `leader-${q.leader.thread || q.id}`,
         who: leaderName,
-        ...(leader && { sigil: leader.avatar }),
+        ...portrait,
         kind: "leader",
         does: q.replanned ? `${leaderName} writes a second plan` : `${leaderName} writes the plan`,
         since: q.leader.started,
@@ -55,6 +56,7 @@ export function buildDoing(
           : `Checks: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}`
         out.push({
           key: `check-${t.id}`,
+          wearer: t.id,
           who: "Checker",
           kind: "checker",
           does,
@@ -90,7 +92,7 @@ export function buildDoing(
         out.push({
           key: `task-${t.id}`,
           who,
-          ...(who === leaderName && leader && { sigil: leader.avatar }),
+          ...(who === leaderName && portrait ? portrait : { wearer: t.id }),
           kind: who === leaderName && leader ? "leader" : "builder",
           does,
           since: t.run.started,
@@ -118,7 +120,7 @@ export function buildDoing(
         out.push({
           key: `join-${q.id}`,
           who: leader ? leaderName : "Ichor",
-          ...(leader && { sigil: leader.avatar }),
+          ...portrait,
           kind: leader ? "leader" : "ichor",
           does: `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`,
           since: an.lastEvent?.at ?? q.at,
@@ -149,6 +151,7 @@ export function buildDoing(
       if (!opts.guest && q.short) {
         out.push({
           key: `short-${q.judge.thread || q.id}`,
+          wearer: q.id,
           who: "Checker",
           kind: "checker",
           does: "Quick check after other work went live",
@@ -178,7 +181,7 @@ export function buildDoing(
       out.push({
         key: `prep-judge-${q.id}`,
         who: joining && leader ? leaderName : "Ichor",
-        ...(joining && leader && { sigil: leader.avatar }),
+        ...(joining && portrait),
         kind: joining && leader ? "leader" : "ichor",
         does: joining
           ? `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`

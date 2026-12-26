@@ -11,6 +11,7 @@ import { isActiveState } from "../line.ts"
 import { FLASH_ANGEL } from "../model-sets.ts"
 import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
+import { nextQuestNumber } from "../quest-numbers.ts"
 import { apart, joinInto } from "../same.ts"
 import { hide } from "../secret.ts"
 import { forgetWaiting, clearFirstClaim } from "../servers.ts"
@@ -37,18 +38,8 @@ import { allOf } from "../leftovers.ts"
 
 // --- Posting and steering ---
 
-/** One sequence for all workspaces, including archives. Keep allocation and save synchronous. */
-function nextQuestNumber() {
-  let highest = 0
-  for (const q of all("quest")) {
-    if (Number.isInteger(q.n) && q.n > highest) highest = q.n
-  }
-  if (highest >= Number.MAX_SAFE_INTEGER) throw new Error("No safe quest number remains.")
-  return highest + 1
-}
-
 export function post(p: Project, x: { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number }): Quest {
-  const n = nextQuestNumber(), at = Date.now()
+  const n = nextQuestNumber(all("quest")), at = Date.now()
   const small = x.small === true && !x.hero
   const after = x.after?.length
     ? [...new Set(x.after.filter(k => Number.isInteger(k) && k > 0 && k !== n))].sort((a, b) => a - b)

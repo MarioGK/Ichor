@@ -1,6 +1,7 @@
 // --- LeaderGlance, ServerGlance & text formatter ---
 import { overAt } from "../../../clock.ts"
 import { levelOf } from "../../../level.ts"
+import { workerRole } from "../../../server-role.ts"
 import { needsYou } from "../../../status.ts"
 import type { Leader, Project, Quest, Routine, Server, Task } from "../../../types.ts"
 import { counts } from "../../counts.ts"
@@ -283,6 +284,8 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     tone = "run"
     state = "Busy"
     nowText = `${plural(activeCount, "agent")} ${activeCount === 1 ? "is" : "are"} working on this server.`
+  } else if (!workerRole(server)) {
+    tone = "calm"; state = "Reserved"; nowText = "Reserved for Gods and Angels."
   } else {
     tone = "done"; state = "Free"; nowText = "Ready for new work."
   }
@@ -327,7 +330,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     key: "host",
     name: "Host",
     value: r ? "Rented" : "Own",
-    tip: r ? "Rented automatically when own servers have no room." : "One of your own servers.",
+    tip: r ? "Rented automatically when own servers have no room." : workerRole(server) ? "One of your own servers." : "Reserved for Gods and Angels.",
   })
 
   const value: ServerGlance = {

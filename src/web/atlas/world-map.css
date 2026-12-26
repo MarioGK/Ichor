@@ -186,6 +186,23 @@
   -webkit-user-select: none;
 }
 
+.atlas-crest {
+  position: absolute;
+  display: grid;
+  padding: var(--space-hair);
+  border: 1px solid var(--silver);
+  background: var(--raise);
+  box-shadow: 0 2px 0 var(--ground), 0 -2px 0 var(--ground), 2px 0 0 var(--ground), -2px 0 0 var(--ground);
+  line-height: 0;
+  pointer-events: auto;
+}
+
+.atlas-citadel[data-tone="you"] .atlas-crest { border-color: var(--gold); }
+.atlas-citadel[data-tone="run"] .atlas-crest { border-color: var(--bright); }
+.atlas-crest > * { pointer-events: none; }
+.atlas-crest img { image-rendering: pixelated; }
+.atlas-crest .logo-tile { border-radius: 0; }
+
 /* --- Card text: full names and single-colour icon numbers --- */
 
 .atlas-city-body,
@@ -506,3 +523,14 @@
 }
 .atlas-world[data-overview] [data-pin][data-tone="you"] { color: var(--gold); }
 .atlas-world[data-overview] [data-pin][data-tone="run"] { color: var(--blood-bright); }
+
+/* The upper corners beside the tower are transparent. Let the party on
+   the road behind those pixels receive the tap, without cropping flags. */
+.atlas-citadel[data-pin] .atlas-citadel-frame { pointer-events: none; }
+.atlas-citadel[data-pin] .atlas-citadel-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  clip-path: polygon(30% 0, 70% 0, 70% 48%, 100% 48%, 100% 100%, 0 100%, 0 48%, 30% 48%);
+}

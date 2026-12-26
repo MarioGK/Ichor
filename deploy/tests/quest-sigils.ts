@@ -1,4 +1,4 @@
-/** Verifies 81x14x6 quest sigils, lazy pack loading, 60-different-sigils < 2ms, piece budgets, catalogue, and EN/PT/DE chooseFor. */
+/** Verifies 111x16x6 quest sigils, lazy pack loading, 60-different-sigils < 2ms, piece budgets, catalogue, and EN/PT/DE chooseFor. */
 import {
   ACT_IDS,
   GROUND_IDS,
@@ -46,19 +46,38 @@ await ensureSubjects([...SUBJECT_A_NAMES, ...SUBJECT_B_NAMES])
 assert(isSubjectLoaded("helm") && isSubjectLoaded("compass"), "Artist A subjects should load via ensureSubjects()")
 assert(isSubjectLoaded("owl") && isSubjectLoaded("trophy"), "Artist B subjects should load via ensureSubjects()")
 
-// 2. Craft budgets for all 81 subjects
+// 2. Craft budgets for all 111 subjects
+const silhouettes = new Set<string>()
 for (const s of SUBJECT_IDS) {
   const piece = getSubjectPiece(s)
   assert(piece, `missing piece for ${s}`)
   assert(piece.facets.length >= 2 && piece.facets.length <= 8, `${s}: shape count ${piece.facets.length} outside 2..8`)
   const svg = subjectSvg(s)
+  assert(!silhouettes.has(svg), `${s}: sprite matches another subject`)
+  silhouettes.add(svg)
   assert(svg.length <= 1228, `${s}: solo SVG ${svg.length} bytes > 1.2 KB`)
   assert(!svg.includes("NaN") && !svg.includes("undefined"), `${s}: invalid SVG numbers`)
   assert(!svg.includes("#f2b632"), `${s}: forbidden gold inside picture`)
   assert(!svg.includes("Gradient") && !svg.includes("filter") && !svg.includes("<text"), `${s}: forbidden gradient/filter/text`)
 }
 
-// 3. All 6,804 combinations render cleanly with unique deterministic mask IDs
+// 3. Every icon size uses real stepped artwork, including lazy subjects and the quill's curved facets.
+for (const [subject, act] of [["map", "forge"], ["quill", "mend"], ["helm", "grow"], ["owl", "seal"]] as const) {
+  for (const size of [20, 28, 36, 48, 64]) {
+    for (const ground of GROUND_IDS) {
+      const icons = STATE_IDS.map(state => questSigil(subject, act, ground, state, { size }))
+      assert(new Set(icons).size === STATE_IDS.length, `${subject}+${ground}: lost state differences`)
+      for (const svg of icons) {
+        assert(svg.includes('shape-rendering="crispEdges"'), `${subject} at ${size}px: antialiased edges`)
+        for (const [, path] of svg.matchAll(/ d="([^"]+)"/g)) {
+          assert(!/[LCQA]/i.test(path!), `${subject} at ${size}px: unstepped path ${path}`)
+        }
+      }
+    }
+  }
+}
+
+// All combinations render cleanly with unique deterministic mask IDs
 const maskIds = new Set<string>()
 let comboCount = 0
 for (const g of GROUND_IDS) {

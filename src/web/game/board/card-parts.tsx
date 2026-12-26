@@ -3,6 +3,8 @@
  */
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
+import { canRejectPlan } from "../../../reject-quest.ts"
+import { RejectQuest } from "../reject-quest.tsx"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
@@ -277,7 +279,8 @@ export function CardActionRow({
   const voice = useQuestVoice(q, write, setWrite, changes, !!adds)
 
   const showMainHere = !!act && !hidePrimary
-  const hasAny = showMainHere || hasModelPicker || showResume || showAgain || changes || adds || showPause || showStop
+  const showReject = canOrders && canRejectPlan(q)
+  const hasAny = showMainHere || hasModelPicker || showResume || showAgain || changes || adds || showPause || showStop || showReject
   if (!hasAny && !write && !additions.length) return voice.offers
 
   const send = () => {
@@ -340,7 +343,8 @@ export function CardActionRow({
             Pause
           </Button>
         )}
-        {showStop && (
+        {showReject && <RejectQuest q={q} disabled={!!write} />}
+        {showStop && !showReject && (
           <Button
             kind="danger"
             size="sm"

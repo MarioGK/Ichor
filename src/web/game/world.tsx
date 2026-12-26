@@ -616,7 +616,7 @@ export function World({
                     <span
                       className="wd-being-svg"
                       aria-hidden="true"
-                      ><BeingArt being={a.sigil ?? hashStr(a.who) + 1} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} /></span>
+                      ><BeingArt being={a.sigil ?? a.who} wearer={a.wearer} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} /></span>
                     <span className="wd-being-text">
                       <span className="wd-being-who">{a.who} · {a.projectName}</span>
                       <span className="wd-being-does">{a.does}</span>

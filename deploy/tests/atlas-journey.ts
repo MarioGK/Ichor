@@ -26,8 +26,12 @@ try {
     const position = () => page.eval<number>(distance)
     await page.waitFor("!!document.querySelector('.atlas-focus')")
     assert.equal(await page.eval(`!!${party}`), true, "a working party must travel on the map")
-    const count = `${party}.querySelectorAll('.atlas-traveler').length`
-    assert.equal(await page.eval(count), 1, "one active builder draws one traveler")
+    // The Leader stays with the party, even while it waits for a worker.
+    const companions = `${party}.querySelectorAll('.atlas-traveler:not([data-role="leader"])').length`
+    const leaders = `${party}.querySelectorAll('.atlas-traveler[data-role="leader"]').length`
+    assert.equal(await page.eval(leaders), 1, "the Leader stays with the active builder")
+    assert.equal(await page.eval(companions), 1, "one active builder joins the Leader")
+    assert.ok(await page.eval(`${party}.querySelector('[data-role="builder"]') !== null`))
     const label = "document.querySelector('.atlas-party-name')?.textContent"
     assert.equal(await page.eval(label), "Mara · #1")
     live.change("leader", "Mara", { name: "Vale" })
@@ -37,18 +41,24 @@ try {
       const r = ${party}.getBoundingClientRect()
       return {x: r.left + r.width / 2, y: r.top + r.height / 2}
     })()`)
-    for (const width of [390, 360, 1440]) {
-      await page.setViewport({ width, height: 844, mobile: width < 600 })
+    const resize = async (width: number, scale = 1) => {
+      await page.setViewport({ width, height: 844, mobile: width < 600, scale })
       await page.waitFor(`innerWidth === ${width}`)
       await page.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    }
+    for (const width of [390, 360, 1440]) {
+      await resize(width)
       const center = await point()
+      const hit = await page.eval(`document.elementFromPoint(${center.x}, ${center.y})?.closest("button")?.className`)
+      assert.equal(hit, "atlas-journey", "party center at " + width)
       if (width < 600) await page.tap(center)
       else await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...center })
       await page.waitFor(`${tip}?.textContent.includes("Make search faster")`, { label: "quest details at " + width })
       assert.match(await page.eval<string>(`${tip}.textContent`), /Vale.*1 worker/)
       live.change("task", "t1-2", { state: "running", check: run("checking") })
-      await page.waitFor(`${count} === 2 && ${tip}?.textContent.includes("2 workers")`, { label: "live worker count" })
-      assert.ok(await page.eval(`${tip}.textContent.includes("Checker")`))
+      await page.waitFor(`${companions} === 2 && ${tip}?.textContent.includes("2 workers")`, { label: "live worker count" })
+      assert.ok(await page.eval(`${tip}.textContent.includes("Checker") && ${party}.querySelector('[data-role="checker"]') !== null`))
+      assert.equal(await page.eval(leaders), 1)
       assert.ok(await page.eval(`(() => {
         const { left, right, top, bottom } = ${tip}.getBoundingClientRect()
         const stage = document.querySelector(".atlas-stage").getBoundingClientRect()
@@ -66,16 +76,15 @@ try {
       }
       await page.waitFor(`!${tip}`, { label: "dismiss party details" })
       live.change("task", "t1-2", { state: "waiting" })
-      await page.waitFor(`${count} === 1`)
+      await page.waitFor(`${companions} === 1`)
     }
     await page.setViewport("phone")
     // Reload after the simulated check. Retries retain their furthest checkpoint until a fresh visit.
     await page.reload()
-    await page.waitFor(`${party} && ${count} === 1`)
+    await page.waitFor(`${party} && ${companions} === 1`)
     console.log("Party details update on touch at 390 and 360, hover and keyboard at 1440")
     const start = await position()
-    const x = `${party}.getBoundingClientRect().x`
-    const startX = await page.eval<number>(x)
+    const origin = await point()
     await Bun.sleep(500)
     assert.equal(await position(), start, "work without new progress held its checkpoint")
     if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/journey.png")
@@ -85,20 +94,75 @@ try {
     await page.waitFor(`!${party}.hasAttribute('data-walking')`, { label: "stop at checkpoint" })
     const built = await position()
     assert.ok(built > start)
-    assert.ok(Math.abs(await page.eval<number>(x) - startX) > 1, "party moved on its actual road")
+    const next = await point()
+    assert.ok(Math.hypot(next.x - origin.x, next.y - origin.y) > 1, "party moved on its actual road")
+    // Every sprite, including those next to a transparent fort edge, must be tappable.
+    const visibleTravelers = () => page.eval<number>(`[...${party}.querySelectorAll('.atlas-traveler')].filter(el => {
+      const person = el.querySelector('i')
+      if (!person || !person.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
+      const box = el.getBoundingClientRect()
+      return getComputedStyle(person).backgroundImage !== "none" &&
+        ${party}.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+    }).length`)
+    const waitingParty = async (state: string) => {
+      if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-" + state + ".png")
+      assert.equal(await visibleTravelers(), 1, state + " party keeps its Leader visible")
+      assert.equal(await page.eval(leaders), 1)
+      assert.equal(await page.eval(companions), 0)
+      assert.doesNotMatch(await page.eval<string>(`${party}.getAttribute("aria-label")`), /[1-9]\d* workers?\b/, state + " has no active workers")
+    }
+    await waitingParty("idle")
     live.change("quest", "q1", { state: "paused", before: "working" })
     await page.waitFor(`${party}.dataset.state === 'paused'`)
     assert.equal(await position(), built)
-    assert.equal(await page.eval(count), 0, "no workers while paused")
+    await waitingParty("paused")
     assert.equal(await page.eval(`${party}.getAnimations({subtree:true}).length`), 0)
+    live.change("quest", "q1", { state: "planning", leader: run("replan") })
+    await page.waitFor(`${party}.dataset.state === 'planning' && ${party}.getAttribute("aria-label").includes("1 worker")`)
+    assert.equal(await page.eval(leaders), 1, "the planning Leader is counted exactly once")
+    assert.equal(await page.eval(companions), 0)
+    assert.equal(await position(), built)
     live.change("task", "t1-1", { state: "running" })
     live.change("quest", "q1", { state: "working", round: 2 })
     await page.waitFor(`${party}.dataset.state === 'working'`)
     await Bun.sleep(400)
     assert.equal(await position(), built, "no backtracking on retries")
+    for (let n = 2; n <= 6; ++n) {
+      live.say("task", part(1, n, "running", { run: run("builder-" + n) }))
+      await page.waitFor(`${companions} === ${n} && ${party}.getAttribute("aria-label").includes("${n} workers")`, { label: n + " active builders" })
+    }
+    const rows = await page.eval<string[]>(`(async () => {
+      const styles = [...${party}.querySelectorAll('[data-role="builder"] i')].map(el => getComputedStyle(el))
+      await Promise.all([...new Set(styles.map(style => style.backgroundImage))].map(async background => {
+        const image = new Image()
+        image.src = background.slice(5, -2)
+        await image.decode()
+      }))
+      return styles.map(style => style.backgroundPositionY)
+    })()`)
+    assert.equal(await page.eval(leaders), 1)
+    assert.equal(new Set(rows).size, 6, "six builders have distinct character art")
+    assert.equal(await position(), built, "new workers keep their party's checkpoint")
+    assert.equal(await page.eval(`!!${party}.querySelector("b")`), false, "a party of six needs no overflow badge")
+    for (const width of [360, 390]) {
+      await resize(width, 3)
+      if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-six-" + width + ".png")
+      assert.equal(await visibleTravelers(), 7, "all six builders and the Leader are tappable at " + width)
+    }
+    for (let n = 7; n <= 9; ++n) live.say("task", part(1, n, "running", { run: run("builder-" + n) }))
+    await page.waitFor(`${party}.querySelector("b")?.textContent === "9" && ${companions} === 6`, { label: "compact group, exact total" })
+    assert.match(await page.eval<string>(`${party}.getAttribute("aria-label")`), /9 workers/)
+    assert.equal(await page.eval(leaders), 1)
+    await page.tap(await point())
+    await page.waitFor(`${tip}?.textContent.includes("9 workers")`, { label: "inspect a large party" })
+    if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-nine.png")
+    await page.tap(await point())
+    await page.waitFor(`!${tip}`)
+    console.log("Six distinct builder rows", rows.join(", "), "and a Leader alongside six of nine workers")
     live.change("quest", "q1", { state: "stuck" })
     await page.waitFor(`${party}.dataset.state === 'stuck'`)
     assert.equal(await position(), built, "blocked party stayed put")
+    await waitingParty("blocked")
     live.change("quest", "q1", { state: "judging", judge: run("angel") })
     await page.waitFor(`${party}.querySelector('[data-role="angel"]') && ${distance} > ${built}`)
     live.change("quest", "q1", { state: "delivered", ended: Date.now() })
@@ -107,17 +171,24 @@ try {
     assert.ok(end > built)
     await Bun.sleep(500)
     assert.equal(await position(), end)
-    live.change("quest", "q1", { state: "working" })
-    for (let n = 2; n <= 9; ++n) live.say("task", part(1, n, "running", { run: run("builder-" + n) }))
-    await page.waitFor(`${party}.querySelector("b")?.textContent === "9" && ${count} === 6`, { label: "compact group, exact total" })
-    assert.match(await page.eval<string>(`${party}.getAttribute("aria-label")`), /9 workers/)
-    console.log("Large party shows six travelers and the exact total of nine workers")
+    await waitingParty("delivered")
+    console.log("Idle, paused, blocked and delivered parties keep a visible Leader with no active workers")
     await page.eval('location.hash = "menu"')
     await page.waitFor('!!document.querySelector(".app[data-view=menu]")')
     assert.equal(await page.eval('!!document.querySelector(".wd-page, .atlas")'), false)
     await page.setViewport("desktop")
     await page.waitFor('!!document.querySelector(".app[data-view=menu] .wd-page")', { label: "All Gods beside the rail" })
     console.log("Party checkpoints on work, completion and delivery", start, built, end)
+
+    // Even with the same fixture in memory, a guest opening a saved link gets no party labels.
+    live.quietly("user", "me", { role: "guest" })
+    await page.setViewport("phone")
+    await page.eval(`location.hash = "w/${project}"`)
+    await page.reload()
+    await page.waitFor('!!document.querySelector(".app[data-view=chat] main")')
+    assert.equal(await page.eval('!!document.querySelector(".atlas-map, .atlas-journey")'), false)
+    assert.equal(await page.eval('document.body.innerHTML.includes("Make search faster")'), false)
+    console.log("Guest workspace link shows no map or party title")
   })
 } finally {
   live.close()

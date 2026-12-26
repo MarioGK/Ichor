@@ -1,6 +1,7 @@
 /** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Look, NewReply, Repo, ReposReply } from "../add.ts"
+import { workerName, workerRole } from "../server-role.ts"
 import type { Project } from "../types.ts"
 import { useAddBranch } from "./add-branch.ts"
 import { Button, Sheet, Tip } from "./game/kit.tsx"
@@ -265,7 +266,7 @@ export function AddWorkspace() {
   }, [open, activeOptionId])
 
   const ownServers = useMemo(
-    () => servers.filter(s => !s.rented).sort((a, b) => a.id.localeCompare(b.id)),
+    () => servers.filter(s => !s.rented && workerRole(s)).sort((a, b) => a.id.localeCompare(b.id)),
     [servers],
   )
   const existingWorkspaces = useMemo(
@@ -357,11 +358,12 @@ export function AddWorkspace() {
   const notes = foundLook?.notes?.filter(note => note !== warning)
 
   const modelsSource = existingWorkspaces.find(p => p.id === d.modelsFrom)
+  const chosen = d.servers.filter(workerName)
   const serversSummary = d.rule === "any"
     ? "Any server"
     : d.rule === "only"
-      ? (d.servers.length ? `Only ${d.servers.join(", ")}` : "Only chosen servers")
-      : (d.servers.length ? `Any but ${d.servers.join(", ")}` : "Any server")
+      ? (chosen.length ? `Only ${chosen.join(", ")}` : "Only chosen servers")
+      : (chosen.length ? `Any but ${chosen.join(", ")}` : "Any server")
   const modelsSummary = modelsSource ? `Same as ${modelsSource.name}` : "Balanced"
   const pushSummary = d.push === "alone" ? "Goes live by itself" : "Ask me first"
   const moreSummary = [effectiveName || undefined, effectiveBranch, serversSummary, modelsSummary, pushSummary].filter(Boolean).join(" · ")
@@ -377,7 +379,7 @@ export function AddWorkspace() {
       ...(effectiveName.trim() ? { name: effectiveName.trim() } : {}),
       branch: effectiveBranch,
       rule: d.rule,
-      ...(d.rule !== "any" ? { servers: d.servers } : {}),
+      ...(d.rule !== "any" ? { servers: chosen } : {}),
       push: d.push,
     }
     if (modelsSource) {
@@ -692,11 +694,11 @@ export function AddWorkspace() {
               <label key={s.id} className="check">
                 <input
                   type="checkbox"
-                  checked={d.servers.includes(s.id)}
+                  checked={chosen.includes(s.id)}
                   onChange={e => setDraft({
                     servers: e.target.checked
-                      ? [...d.servers, s.id]
-                      : d.servers.filter(x => x !== s.id),
+                      ? [...chosen, s.id]
+                      : chosen.filter(x => x !== s.id),
                   })}
                 />
                 <span>{s.id}</span>

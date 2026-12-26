@@ -4,6 +4,7 @@ import type { DeepSeekWork, OwnerModelList } from "../../deepseek.ts"
 import { CATALOG_FRESH_MS, makerOf, MODEL_SPEC_RE, splitModel, type Model, type ModelServer, type ServerCatalog } from "../../model-list.ts"
 import { defaultValue } from "../../model-sets.ts"
 import { rentedCan } from "../../rent-models.ts"
+import { workerRole } from "../../server-role.ts"
 import type { Project, Server, TeachRule } from "../../types.ts"
 import { Button } from "../game/kit.tsx"
 import { useLiveSlice } from "../live.ts"
@@ -37,7 +38,7 @@ function catalogIssue(read: ServerCatalog | undefined, now: number) {
 // Match Party placement and serverHeadroom in servers.ts. A listing never reserves a place.
 function blocked(s: Server, now: number) {
   if (!s.on) return "Disabled"
-  if (s.only === "gods") return "Gods and Angels only"
+  if (!workerRole(s)) return "Gods and Angels only"
   if (s.rented && (s.rented.state !== "awake" || s.rented.drain)) return "Not taking work"
   const l = s.load
   if (!l) return "Status unknown"

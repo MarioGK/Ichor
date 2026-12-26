@@ -6,6 +6,7 @@ import { releaseMove } from "../../notice.ts"
 import type { Project, Quest } from "../../types.ts"
 import { Icon, questPath } from "../ui.tsx"
 import { injectStyleOnce } from "../style-once.ts"
+import { RejectQuest } from "./reject-quest.tsx"
 import { GoLiveCard } from "./golive.tsx"
 import { Button, Field, Plate } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
@@ -203,7 +204,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
       <div className="ib-dactions">
         <Button kind="you" size="md" disabled={!connected || writing} loading={busyId === "go"} onClick={() => runMove("go", "go")}>Go</Button>
         <Button kind="quiet" size="md" disabled={!connected} aria-expanded={writing || undefined} onClick={() => setWriting(v => !v)}>Change something</Button>
-        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected || writing} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
+        <RejectQuest q={quest} disabled={!connected || writing || !!busyId} />
       </div>
     )}
 

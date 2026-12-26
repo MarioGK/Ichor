@@ -6,6 +6,7 @@
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, settledPrivate, takePrivateEvent } from "./private-store.ts"
+import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
 import type { Change, Docs, Kind, Project, Quest } from "./types.ts"
 
@@ -85,6 +86,7 @@ export function show<K extends Kind>(kind: K, doc: Docs[K]) {
 }
 
 export function remove(kind: Kind, id: string) {
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
   if (!maps[kind].delete(id)) return
   write(kind, id, null)
   tell({ kind, gone: id })
@@ -188,6 +190,7 @@ async function follow() {
   }
 }
 function forget(kind: Kind, id: string) {
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
   if (!maps[kind].delete(id)) return
   revs.delete(`${kind} ${id}`)
   tell({ kind, gone: id })

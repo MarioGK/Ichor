@@ -26,7 +26,8 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
   const at = { questId: q.id, project: q.project, questN: q.n, questTitle: q.title }, list: MomentDetail[] = []
   const taken = () => list.push({ ...at, name: "taken", leaderId: q.hero, leaderName })
   if (!old) {
-    list.push({ ...at, name: "posted" })
+    // Already-running and completed quests can arrive in a backfill.
+    if (q.state === "posted") list.push({ ...at, name: "posted" })
     if (q.state === "planning") taken()
   } else {
     if (old.state === "posted" && q.state === "planning") taken()

@@ -1,6 +1,7 @@
 // --- Quest owner actions (You), progress, and stats projections ---
 import type { ModelNames } from "../../../model-words.ts"
 import { noticeOf, releaseMove } from "../../../notice.ts"
+import { canRejectPlan } from "../../../reject-quest.ts"
 import { can } from "../../../rights.ts"
 import { inferStuckCause, modelChoiceName, needsYou, shownQuestions, whoLabel } from "../../../status.ts"
 import type { ActionWhat } from "../../../status.ts"
@@ -50,13 +51,16 @@ function allYou(
   }
 
   if (q.state === "asking") {
+    const decline = canRejectPlan(q)
+      ? { id: "stop", say: "Reject quest", tip: "Stop this quest and keep its history.", asksFirst: true }
+      : { id: "stop", say: "Stop", tip: "Cancel this quest without building it.", asksFirst: true }
     if (q.small) {
       return {
         text: "This small change is ready. Start building.",
         moves: [
           { id: "go", say: "Start", tip: "Approve and begin building.", main: true },
           { id: "change", say: "Change", tip: "Ask to revise this change." },
-          { id: "stop", say: "Stop", tip: "Cancel this quest without building it.", asksFirst: true },
+          decline,
         ],
       }
     }
@@ -65,7 +69,7 @@ function allYou(
       moves: [
         { id: "go", say: "Start", tip: "Approve the plan and begin building.", main: true },
         { id: "change", say: "Change", tip: "Ask the Leader to revise the plan." },
-        { id: "stop", say: "Stop", tip: "Cancel this quest without building it.", asksFirst: true },
+        decline,
       ],
     }
   }

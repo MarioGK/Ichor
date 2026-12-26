@@ -39,14 +39,14 @@ try {
       }
       return count
     })()`)
-    assert.equal(rendered, 69)
-    console.log("Chromium rendered 69 variations of 23 cues. No adjacent repeats, clipping or volume jumps.")
+    assert.equal(rendered, 72)
+    console.log("Chromium rendered 72 variations of 24 cues. No adjacent repeats, clipping or volume jumps.")
   })
 } finally { sound.close() }
 
 const moves = await serveModule({
   entry: "src/web/effects/feel.ts",
-  bodyHtml: '<button role="tab">Tab</button><button aria-expanded="false">Open</button><button>Custom</button><button disabled>Disabled</button><input type="text"><input type="checkbox">',
+  bodyHtml: '<button role="tab">Tab</button><button aria-expanded="false">Open</button><button>Custom</button><button disabled>Disabled</button><input type="text"><input type="checkbox"><button class="gk-btn">Retry</button><div role="menuitem">Copy</div><a href="#next">Link</a><button aria-disabled="true">Busy</button><form><button type="submit">Submit</button></form>',
 })
 try {
   await withPage({ viewport: "phone" }, async page => {
@@ -67,9 +67,11 @@ try {
       window.enable = sound => dispatchEvent(new StorageEvent("storage", {
         key: "effects", newValue: JSON.stringify({sound, volume:60})
       }))
-      window.controls = [...document.querySelectorAll("button,input")]
+      window.controls = [...document.querySelectorAll("button,input,a,[role=menuitem]")]
       controls.forEach(el => el.style.cssText = "display:block;width:100px;height:50px")
+      controls[6].onclick = e => e.stopPropagation()
       controls[2].onclick = () => { feel("send"); feel("press") }
+      document.forms[0].onsubmit = e => { e.preventDefault(); feel("send") }
       enable(true)
     })()`)
     const tap = async (i: number) => {
@@ -86,6 +88,11 @@ try {
     assert.deepEqual(await tap(3), [], "disabled button")
     assert.deepEqual(await tap(4), [], "typing field")
     assert.deepEqual(await tap(5), [260, 120], "checkbox")
+    assert.deepEqual(await tap(6), [138], "shared button without its own cue")
+    assert.deepEqual(await tap(7), [138], "menu item")
+    assert.deepEqual(await tap(8), [128], "link")
+    assert.deepEqual(await tap(9), [], "unavailable action")
+    assert.deepEqual(await tap(10), [164.8, 116], "form submission without a second press")
     await page.eval("enable(false)")
     assert.deepEqual(await tap(0), [], "muted tab")
     console.log("Touch controls played one cue per action. Disabled, text entry and muted controls stayed silent.")

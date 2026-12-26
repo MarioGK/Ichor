@@ -263,6 +263,7 @@ export function buildHeroRecord(
 
 export function BeingArt({
   being,
+  wearer,
   level,
   state,
   theme,
@@ -271,6 +272,7 @@ export function BeingArt({
   className,
 }: {
   being: string | BeingSpec
+  wearer?: string
   level: number
   state: BeingState
   theme: BeingTheme
@@ -281,8 +283,8 @@ export function BeingArt({
   const id = resolveBeingId(being)
   const ready = useBeing(id)
   const url = useMemo(
-    () => svgUrl(beingSvg(id, level, state, { theme, size })),
-    [id, level, state, theme, size, ready],
+    () => svgUrl(beingSvg(id, level, state, { wearer, theme, size })),
+    [id, wearer, level, state, theme, size, ready],
   )
   return (
     <span
@@ -565,6 +567,7 @@ export const LeadersView = memo(function LeadersView({
                   <span className="gh-roster-fig">
                     <BeingArt
                       being={r.being}
+                      wearer={r.leader.id}
                       level={r.level}
                       state={r.beingState}
                       theme={theme}
@@ -629,7 +632,7 @@ export const LeadersView = memo(function LeadersView({
                   data-leader={r.leader.id}
                   onClick={() => selectHero(r.leader.id)}
                 >
-                  <BeingArt being={r.being} level={r.level} state="resting" theme={theme} size={36} />
+                  <BeingArt being={r.being} wearer={r.leader.id} level={r.level} state="resting" theme={theme} size={36} />
                   <span className="gh-roster-meta">
                     <span className="gh-roster-name">{r.leader.name}</span>
                     <span className="gh-roster-sub">Level {r.level} · Archived</span>
@@ -678,7 +681,7 @@ export const LeadersView = memo(function LeadersView({
                       aria-pressed={chosenNow}
                       onClick={() => assignBeing(selected.leader.id, b.id)}
                     >
-                      <BeingArt being={b} level={selected.level} state="working" theme={theme} size={48} />
+                      <BeingArt being={b} wearer={selected.leader.id} level={selected.level} state="working" theme={theme} size={48} />
                       <strong>{b.name}</strong>
                       <span>{b.archetype}</span>
                     </button>
@@ -733,8 +736,8 @@ function HeroStage({
   const ready = useBeing(r.being.id)
   const being = getBeingSpec(r.being.id) ?? r.being
   const shadowUrl = useMemo(
-    () => (milestone ? svgUrl(beingSvg(r.being, milestone.target, "resting", { theme: "unlit", size: 52 })) : null),
-    [r.being.id, milestone?.target, ready],
+    () => (milestone ? svgUrl(beingSvg(r.being.id, milestone.target, "resting", { wearer: r.leader.id, theme: "unlit", size: 52 })) : null),
+    [r.being.id, r.leader.id, milestone?.target, ready],
   )
   const pointsTip = "A delivered quest gives 10 points, a hard one 16, a skill that works 5, and a memory that helps 3."
 
@@ -753,6 +756,7 @@ function HeroStage({
             <div className="gh-pedestal-figure">
               <BeingArt
                 being={r.being}
+                wearer={r.leader.id}
                 level={r.level}
                 state={r.beingState}
                 theme={theme}

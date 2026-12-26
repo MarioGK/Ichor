@@ -1,5 +1,7 @@
+import { pixelIcon } from "./pixel-icon.ts"
+
 /**
- * Ichor core forged-silver & arterial-crimson UI icons (24x24) and emblems (64x64).
+ * Ichor pixel UI icons (24x24) and emblems (64x64).
  * Pure functions returning minimal SVG strings. Zero DOM or React dependencies.
  * Kept intentionally lean for first-page paint; extended icons live in ./icons-more.ts,
  * level 1-50 marks in ./levels.ts, composable relics in ./relics.ts, and world art in ./world.ts.
@@ -65,7 +67,7 @@ const ICON_COLOR: Record<SigilTone, string> = { dark: "#f4f5f8", light: "#15171d
 /** An icon in one colour: every part of it solid, and the black parts cut out as real holes. */
 export function renderIcon(viewBox: string, shapes: readonly Shape[], opts: SigilOpts = {}): string {
   const color = ICON_COLOR[opts.tone ?? "dark"]
-  const attrs: string[] = [`xmlns="http://www.w3.org/2000/svg"`, `viewBox="${viewBox}"`]
+  const attrs: string[] = [`xmlns="http://www.w3.org/2000/svg"`, `viewBox="${viewBox}"`, `shape-rendering="crispEdges"`]
   if (opts.size !== undefined) attrs.push(`width="${opts.size}"`, `height="${opts.size}"`)
   if (opts.className) attrs.push(`class="${esc(opts.className)}"`)
   if (opts.label) attrs.push(`role="img"`, `aria-label="${esc(opts.label)}"`)
@@ -77,7 +79,7 @@ export function renderIcon(viewBox: string, shapes: readonly Shape[], opts: Sigi
 }
 
 // ============================================================================
-// 1. CORE UI ICONS (24x24 grid — 23 core icons + 10 game-kit Glyphs = 33)
+// 1. CORE UI ICONS (24x24 grid — 34 hand-drawn icons on a 12-square grid)
 //    Rule: one colour, white (near black on a light page). The parts below are drawn solid and "k" is a hole.
 //    Settings uses `gear` (wrench removed).
 // ============================================================================
@@ -96,305 +98,576 @@ export type UiIconName =
   | "next" | "now" | "you" | "keys"
   | "info" | "empty" | "first"
 
+// The navigation, quest and step badges use the same drawings at different scales.
+const drivePixels = `
+  ............
+  .##...##....
+  .###..###...
+  ..###..###..
+  ...###..###.
+  ....###..###
+  ....###..###
+  ...###..###.
+  ..###..###..
+  .###..###...
+  .##...##....
+  ............
+`
+const tickPixels = `
+  ............
+  ............
+  ..........##
+  .........###
+  ........###.
+  .......###..
+  ##....###...
+  ###..###....
+  .######.....
+  ..####......
+  ...##.......
+  ............
+`
+export const scalesPixels = `
+  .....##.....
+  ....####....
+  .##########.
+  .##########.
+  ..#..##..#..
+  .#.#.##.#.#.
+  .#.#.##.#.#.
+  ####.##.####
+  .##..##..##.
+  .....##.....
+  ...######...
+  ..########..
+`
+
 export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
-  // --- QUIET MOVES & CHROME (pure cut silver, ZERO red) ---
-
-  // Back: forged left chevron blade with chiseled ends
-  back: [
-    ["s1", "M16.5 3.5L19 5L11.5 12H6.5Z"],
-    ["s3", "M6.5 12H11.5L19 19L16.5 20.5Z"],
-  ],
-
-  // Plus: forged iron cross with 45-deg cut bevels
-  plus: [
-    ["s1", "M10.5 3.5H13.5V10.5H20.5V12H12V20.5H10.5V13.5H3.5V10.5H10.5Z"],
-    ["s3", "M12 12H20.5V13.5H13.5V20.5H12Z"],
-  ],
-
-  // Close: crossed forged X-blades with chiseled diagonal tips
-  close: [
-    ["s1", "M4.5 6.5L6.5 4.5L12 10L17.5 4.5L19.5 6.5L14 12L12 10L10 12Z"],
-    ["s3", "M10 12L4.5 17.5L6.5 19.5L12 14L17.5 19.5L19.5 17.5L14 12L12 14Z"],
-  ],
-
-  // Down: forged downward chevron wedge
-  down: [
-    ["s1", "M3.5 7.5L5 5.5L12 13V18Z"],
-    ["s3", "M20.5 7.5L19 5.5L12 13V18Z"],
-  ],
-
-  // Clip: open-ended diagonal forged paperclip (heavy >=2.5u bars, >=2.5u gaps)
-  clip: [
-    ["s1", "M12.5 16L18.5 10V8L15.5 5H12L5.5 11.5V13L6.5 14L13.5 7L15.5 9L7.5 17H5L2.5 14.5V11L11.5 2H16.5L21.5 7V11L14.5 18Z"],
-  ],
-
-  // Stop: solid chamfered forged halt square (single path, no internal seam)
-  stop: [
-    ["s1", "M7 4.5H17L19.5 7V17L17 19.5H7L4.5 17V7Z"],
-  ],
-
-  // Tune: two bold horizontal forged slider rails with chamfered knobs (crisp at 14px)
-  tune: [
-    ["s2", "M2.5 6H12V9H2.5Z M19.5 6H21.5V9H19.5Z M2.5 15H4.5V18H2.5Z M12 15H21.5V18H12Z"],
-    ["s1", "M13.5 3H17.5L19 4.5V10.5L17.5 12H13.5L12 10.5V4.5Z"],
-    ["s3", "M6.5 12H10.5L12 13.5V19.5L10.5 21H6.5L5 19.5V13.5Z"],
-  ],
-
-  // Out: chamfered open-corner portal frame + diagonal exit arrow (pure cut silver)
-  out: [
-    ["s2", "M3 5L5 3H11V6H6V18H18V13H21V19L19 21H5L3 19Z"],
-    ["s1", "M13 3H21V11L18 8V6H16Z M10.5 15.5L8.5 13.5L15.5 6.5L17.5 8.5Z"],
-  ],
-
-  // File: single-path document slab with separate folded corner flap
-  file: [
-    ["s1", "M5 3.5L6.5 2H14V8.5H19V20.5L17.5 22H6.5L5 20.5Z"],
-    ["s3", "M15 2L19 6V7.5H15Z"],
-  ],
-
-  // List: three stacked chiseled bars with cut ends (pure cut silver)
-  list: [
-    ["s1", "M3 4.5H21L19.5 7.5H3Z M3 10.5H18L16.5 13.5H3Z"],
-    ["s3", "M3 16.5H21L19.5 19.5H3Z"],
-  ],
-
-  // --- LIVE, ACTIVE, OR RECORDING CORE ICONS (approved & varied arterial accent) ---
-
-  // Send: razor swept dart spearhead + arterial propulsion notch (approved)
-  send: [
-    ["s1", "M2 10.5L21 3L11.5 12.5Z"],
-    ["s3", "M21 3L13.5 22L11.5 12.5Z"],
-    ["r1", "M9.5 14.5L5.5 18.5L11.5 16.5V12.5Z"],
-  ],
-
-  // Mic: faceted hexagonal capsule in angular cradle + arterial live core (approved)
-  mic: [
-    ["s1", "M9 4.5L12 2.5V14.5L9 12.5Z"],
-    ["s3", "M12 2.5L15 4.5V12.5L12 14.5Z"],
-    ["s2", "M5 10.5H7.5V13L12 16.5L16.5 13V10.5H19V14L13.5 18.5V20H16.5V22H7.5V20H10.5V18.5L5 14Z"],
-    ["r1", "M12 5L10.5 8.5L12 12L13.5 8.5Z"],
-  ],
-
-  // Server: twin stacked forged blade-racks with cutout vents + arterial live indicator bar (approved)
-  server: [
-    ["s1", "M3 4.5L4.5 3H19.5L21 4.5V10H3ZM12.5 5.5V7.5H18.5V5.5Z", 1],
-    ["s2", "M3 14H21V19.5L19.5 21H4.5L3 19.5ZM12.5 16.5V18.5H18.5V16.5Z", 1],
-    ["s3", "M11.5 14H21V19.5L19.5 21H11.5ZM12.5 16.5V18.5H18.5V16.5Z", 1],
-    ["r1", "M5.5 5.5H9.5V7.5H5.5Z"],
-  ],
-
-  // Gear (canonical Settings icon — approved; wrench deleted)
-  gear: [
-    ["s1", "M10 2H14L14.5 4.8L16.2 5.5L18.5 3.8L21.2 6.5L19.5 8.8L16.5 8.8L15 7.5H9L7.5 9V15L8.8 16.5V19.5L6.5 21.2L3.8 18.5L5.5 16.2L4.8 14.5L2 14V10L4.8 9.5L5.5 7.8L3.8 5.5L6.5 2.8L8.8 4.5L9.5 4.8Z"],
-    ["s3", "M19.5 8.8L22 10V14L19.2 14.5L18.5 16.2L20.2 18.5L17.5 21.2L15.2 19.5L14.5 19.2L14 22H10L9.5 19.2L8.8 19.5V16.5H15L16.5 15V8.8Z"],
-    ["r1", "M12 9L9 12L12 15L15 12Z"],
-  ],
-
-  // Quests: forged swallowtail war-pennant on spear-staff + arterial stripe (approved)
-  quests: [
-    ["s1", "M4 3L5.5 2L7 3V22H4Z M8 4H20.5L16.5 9.5H8Z"],
-    ["s3", "M8 9.5H16.5L20.5 15H8Z"],
-    ["r1", "M8 8H16.5L15 11H8Z"],
-  ],
-
-  // Chat: single-path chamfered speech bubble with sharp tail (no seam)
-  chat: [
-    ["s1", "M5 3H19L21 5V15.5L19 17.5H10.5L5.5 21.5V17.5H5L3 15.5V5Z"],
-  ],
-
-  // Inbox: forged receiving hopper tray + arterial incoming wedge-arrow (approved)
-  inbox: [
-    ["s1", "M4.5 9H7.5L5.5 14H9L10.5 16H12V20.5H4.5L2.5 18.5V14Z"],
-    ["s3", "M16.5 9H19.5L21.5 14V18.5L19.5 20.5H12V16H13.5L15 14H18.5Z"],
-    ["r1", "M10.5 3H13.5V9H16.5L12 14L7.5 9H10.5Z"],
-  ],
-
-  // Map: three-panel folded forged atlas + arterial waypoint pin (approved)
-  map: [
-    ["s1", "M2.5 5.5L8.5 3.5V18.5L2.5 20.5Z"],
-    ["s2", "M9.5 3.5L14.5 5.5V20.5L9.5 18.5Z"],
-    ["s3", "M15.5 5.5L21.5 3.5V18.5L15.5 20.5Z"],
-    ["r1", "M12 8L9.5 11.5L12 15L14.5 11.5Z"],
-  ],
-
-  // Heroes: forged horned champion bust with form-following mantle + arterial gorget stripe
-  heroes: [
-    ["s1", "M12 2.5L8 7L10 11.5H14L16 7Z M5 13L10 12.5H14L19 13L21 16.5H3Z"],
-    ["s2", "M3 16.5H21L20.5 21.5H3.5Z"],
-    ["s3", "M14 16.5H21L20.5 21.5H14Z"],
-    ["r1", "M10 12.5H14L12 18.5Z"],
-  ],
-
-  // Trophy: forged angular chalice with twin blade handles + arterial rim glow (approved)
-  trophy: [
-    ["s1", "M6.5 3.5H17.5V7H7L6.5 3.5Z M3 4.5H5.5V9.5L7.5 11.5L6.5 13L3 10.5Z M7.5 18.5H16.5L18 21H6Z"],
-    ["s2", "M7 7H17.5V9L15 13.5L12 15L9 13.5L7 9Z M10.5 14.5H13.5V18.5H10.5Z"],
-    ["s3", "M18.5 4.5H21V10.5L17.5 13L16.5 11.5L18.5 9.5Z M14 7H17.5V9L15 13.5L12 15V13.5Z"],
-    ["r1", "M9 6.5H15L12 12Z"],
-  ],
-
-  // Search: forged octagonal magnifying lens + chiseled handle + arterial lens glint (approved)
-  search: [
-    ["s1", "M7 2.5H13L16.5 6V8H13.5V6.8L11.8 5H8.2L5.5 7.7V11.8L7.2 13.5H9.5V16.5H7L2.5 12V7Z"],
-    ["s3", "M16.5 8V12.5L13 16.5H9.5V13.5H12L13.5 12V8Z M15.5 13.5L21.5 19.5L19.5 21.5L13.5 15.5Z"],
-    ["r1", "M8 7L11 7L7 11V8Z"],
-  ],
-
-  // Voice: symmetrical 5-bar forged soundwave crest + tall arterial center pulse (approved)
-  voice: [
-    ["s1", "M3 9.5L4.5 8L6 9.5V14.5L4.5 16L3 14.5Z M7 6.5L8.5 5L10 6.5V17.5L8.5 19L7 17.5Z"],
-    ["s3", "M14 6.5L15.5 5L17 6.5V17.5L15.5 19L14 17.5Z M18 9.5L19.5 8L21 9.5V14.5L19.5 16L18 14.5Z"],
-    ["r1", "M10.5 4L12 2L13.5 4V20L12 22L10.5 20Z"],
-  ],
-
-  // Picture: chamfered gallery frame + sharp twin peaks + arterial sun (approved)
-  picture: [
-    ["s1", "M3 5L5 3H19L21 5V7H18.5V5.5H5.5V14L3 16.5Z"],
-    ["s3", "M21 7V19L19 21H5L3 19V16.5L5.5 14L9.5 10L13.5 14L16 11.5L18.5 14V7Z"],
-    ["s2", "M5.5 18.5H18.5V14.5L16 12L13.5 14.5L9.5 10.5L5.5 14.5Z"],
-    ["r1", "M15.5 6.5L13.5 8.5L15.5 10.5L17.5 8.5Z"],
-  ],
-
-  // --- 10 GAME-KIT GLYPHS (from origin/ui/game-kit src/web/game/kit.tsx) ---
-
-  // Check: forged verification blade-tick (pure cut silver)
-  check: [
-    ["s1", "M2.5 13L5.5 10L9.5 14L19 4.5L21.5 7L9.5 19Z"],
-    ["s3", "M5.5 10L9.5 14V19L2.5 13Z"],
-  ],
-
-  // Bolt: forged lightning-charge shard with arterial cutting edge (alive / power)
-  bolt: [
-    ["s1", "M13.5 2L4.5 13.5H11.5L9.5 22L19.5 10.5H12.5Z"],
-    ["r1", "M13.5 2L12.5 10.5H19.5L15 15.5L14 11.5H10.5Z"],
-  ],
-
-  // Clock: chamfered octagonal dial with forged hands (pure cut silver)
-  clock: [
-    ["s1", "M7.5 2.5H16.5L21.5 7.5V16.5L16.5 21.5H7.5L2.5 16.5V7.5ZM8.5 5.5L5.5 8.5V15.5L8.5 18.5H15.5L18.5 15.5V8.5L15.5 5.5Z", 1],
-    ["s2", "M10.5 7H13V11.5L16.5 14L15 16L10.5 13Z"],
-  ],
-
-  // Repair: forged diagonal wrench with open jaw at the upper right
-  repair: [
-    ["s1", "M14 2H18L14.5 5.5L18.5 9.5L22 6V10L17.5 14.5H13.5L6.5 21.5L2.5 17.5L9.5 10.5V6.5Z"],
-  ],
-
-  // Next: forged right-pointing step arrow with cut shaft (pure cut silver)
-  next: [
-    ["s1", "M3.5 10.5H15L11.5 6.5L13.5 4.5L21 12H3.5Z"],
-    ["s3", "M3.5 12H21L13.5 19.5L11.5 17.5L15 13.5H3.5Z"],
-  ],
-
-  // Now: twin drive chevrons, lead chevron edged in arterial red (live motion)
-  now: [
-    ["s1", "M3 5H7.5L13 12L7.5 19H3L8.5 12Z"],
-    ["r1", "M11.5 5H16L21.5 12L16 19H11.5L17 12Z"],
-  ],
-
-  // You: stark chamfered diamond beacon with vertical call-blade (owner action; no gold inside SVG!)
-  you: [
-    ["s1", "M12 2L22 12L12 22L2 12ZM12 5.5L5.5 12L12 18.5L18.5 12Z", 1],
-    ["r1", "M10.5 7.5H13.5V13.5H10.5Z M10.5 15H13.5V17.5H10.5Z"],
-  ],
-
-  // Keys: forged shortcut keycap plate with chamfered key rows (pure cut silver)
-  keys: [
-    ["s1", "M2.5 7L4.5 5H19.5L21.5 7V17L19.5 19H4.5L2.5 17ZM5.5 7.5V16.5H18.5V7.5Z", 1],
-    ["s2", "M7 9.5H9V11.5H7Z M11 9.5H13V11.5H11Z M15 9.5H17V11.5H15Z M8 13H16V15H8Z"],
-  ],
-
-  // Info: chamfered octagonal seal with crisp vertical glyph (pure cut silver)
-  info: [
-    ["s2", "M7.5 2.5H16.5L21.5 7.5V16.5L16.5 21.5H7.5L2.5 16.5V7.5ZM8.5 5.5L5.5 8.5V15.5L8.5 18.5H15.5L18.5 15.5V8.5L15.5 5.5Z", 1],
-    ["s1", "M10.5 7H13.5V9.5H10.5Z M10.5 11H13.5V17H10.5Z"],
-  ],
-
-  // Empty: hollow unlit diamond outline (pure cut silver)
-  empty: [
-    ["s2", "M12 2.5L21.5 12L12 21.5L2.5 12ZM12 6.5L6.5 12L12 17.5L17.5 12Z", 1],
-    ["s1", "M12 2.5L2.5 12H6.5L12 6.5Z"],
-  ],
-
-  // First: horizontal front-of-line bar + forged upward arrow (one colour)
-  first: [
-    ["s1", "M4 3.5H20V6.5H4Z M12 8.5L5.5 15H9.5V21H14.5V15H18.5Z"],
-  ],
+  back: pixelIcon(`
+    ............
+    ......###...
+    .....####...
+    ....####....
+    ...####.....
+    ..####......
+    ..####......
+    ...####.....
+    ....####....
+    .....####...
+    ......###...
+    ............
+  `),
+  plus: pixelIcon(`
+    ............
+    .....##.....
+    .....##.....
+    .....##.....
+    .....##.....
+    .##########.
+    .##########.
+    .....##.....
+    .....##.....
+    .....##.....
+    .....##.....
+    ............
+  `),
+  close: pixelIcon(`
+    ............
+    .##......##.
+    .###....###.
+    ..###..###..
+    ...######...
+    ....####....
+    ....####....
+    ...######...
+    ..###..###..
+    .###....###.
+    .##......##.
+    ............
+  `),
+  down: pixelIcon(`
+    ............
+    ............
+    ............
+    ##........##
+    ###......###
+    .###....###.
+    ..###..###..
+    ...######...
+    ....####....
+    .....##.....
+    ............
+    ............
+  `),
+  clip: pixelIcon(`
+    .......###..
+    ......#####.
+    .....###.###
+    ....###...##
+    ...###.##.##
+    ..###.###.##
+    .###.###.###
+    .##.###.###.
+    .##..#.###..
+    .###..###...
+    ..######....
+    ...####.....
+  `),
+  stop: pixelIcon(`
+    ............
+    ..########..
+    .##########.
+    .##########.
+    .##########.
+    .##########.
+    .##########.
+    .##########.
+    .##########.
+    .##########.
+    ..########..
+    ............
+  `),
+  tune: pixelIcon(`
+    ............
+    .......###..
+    ......#####.
+    ############
+    ############
+    .......###..
+    ..###.......
+    ############
+    ############
+    .#####......
+    ..###.......
+    ............
+  `),
+  out: pixelIcon(`
+    ............
+    .###..#####.
+    .###..#####.
+    .##.....###.
+    .##....####.
+    .##...###.#.
+    .##..###....
+    .##...#.....
+    .##......##.
+    .##......##.
+    .##########.
+    ..########..
+  `),
+  file: pixelIcon(`
+    ..######....
+    ..#######...
+    ..##...###..
+    ..##...####.
+    ..##......#.
+    ..#########.
+    ..#########.
+    ..##.....##.
+    ..#########.
+    ..##....###.
+    ..#########.
+    ..#########.
+  `),
+  list: pixelIcon(`
+    ............
+    .##########.
+    .##########.
+    ............
+    ............
+    .#######....
+    .#######....
+    ............
+    ............
+    .##########.
+    .##########.
+    ............
+  `),
+  send: pixelIcon(`
+    ............
+    ..........##
+    ........####
+    ......######
+    ....#######.
+    ..#####.###.
+    ######.###..
+    .###..###...
+    .....###....
+    .....##.....
+    .....#......
+    ............
+  `),
+  mic: pixelIcon(`
+    ....####....
+    ....####....
+    ....####....
+    ....####....
+    .##.####.##.
+    .##.####.##.
+    .##..##..##.
+    ..##.....##.
+    ...#######..
+    ....#####...
+    .....##.....
+    ...######...
+  `),
+  server: pixelIcon(`
+    ............
+    .##########.
+    ############
+    ##....###.##
+    ############
+    ............
+    ............
+    ############
+    ##....###.##
+    ############
+    .##########.
+    ............
+  `),
+  gear: pixelIcon(`
+    .....##.....
+    .##..##..##.
+    .##########.
+    ..########..
+    ####....####
+    ####....####
+    ####....####
+    ####....####
+    ..########..
+    .##########.
+    .##..##..##.
+    .....##.....
+  `),
+  quests: pixelIcon(`
+    .##.........
+    .##.#######.
+    .##.######..
+    .##.#####...
+    .##.####....
+    .##.#####...
+    .##.######..
+    .##.#######.
+    .##.........
+    .##.........
+    .##.........
+    .##.........
+  `),
+  chat: pixelIcon(`
+    ............
+    .##########.
+    ############
+    ############
+    ##........##
+    ############
+    ############
+    .##########.
+    ..###.......
+    ..##........
+    ..#.........
+    ............
+  `),
+  inbox: pixelIcon(`
+    .....##.....
+    .....##.....
+    .....##.....
+    ...######...
+    ....####....
+    .##..##..##.
+    ##........##
+    ##........##
+    #####..#####
+    ############
+    .##########.
+    ............
+  `),
+  map: pixelIcon(`
+    ............
+    ..##....###.
+    .###.##.###.
+    ###..##.###.
+    ###..##..##.
+    ###..##..##.
+    ###..##..##.
+    ###..##..##.
+    ###..##.###.
+    ##...##.##..
+    .....##.....
+    ............
+  `),
+  heroes: pixelIcon(`
+    .....##.....
+    .#..####..#.
+    .##########.
+    ..########..
+    ..#..##..#..
+    ..########..
+    ...##..##...
+    ............
+    ..########..
+    .##########.
+    ###..##..###
+    ##...##...##
+  `),
+  trophy: pixelIcon(`
+    ............
+    ..########..
+    ############
+    ##.##.###.##
+    ##.##.###.##
+    .##########.
+    ...######...
+    ....####....
+    .....##.....
+    .....##.....
+    ...######...
+    ..########..
+  `),
+  search: pixelIcon(`
+    ...#####....
+    ..#######...
+    .###...###..
+    .##.....##..
+    .##.....##..
+    .##.....##..
+    .###...###..
+    ..#########.
+    ...#########
+    ........####
+    .........###
+    ..........##
+  `),
+  voice: pixelIcon(`
+    ............
+    .....##.....
+    .....##.....
+    ..##.##.##..
+    ..##.##.##..
+    #.##.##.##.#
+    #.##.##.##.#
+    ..##.##.##..
+    ..##.##.##..
+    .....##.....
+    .....##.....
+    ............
+  `),
+  picture: pixelIcon(`
+    ............
+    .##########.
+    ############
+    ##........##
+    ##....##..##
+    ##....##..##
+    ##........##
+    ##.##.##..##
+    #########.##
+    ############
+    .##########.
+    ............
+  `),
+  check: pixelIcon(tickPixels),
+  bolt: pixelIcon(`
+    .......###..
+    ......###...
+    .....###....
+    ....###.....
+    ...###......
+    ..########..
+    ..########..
+    ......###...
+    .....###....
+    ....###.....
+    ...###......
+    ...##.......
+  `),
+  clock: pixelIcon(`
+    ....####....
+    ..########..
+    .###....###.
+    .##..##..##.
+    ##...##...##
+    ##...##...##
+    ##...###..##
+    ##....###.##
+    .##......##.
+    .###....###.
+    ..########..
+    ....####....
+  `),
+  repair: pixelIcon(`
+    ......###.#.
+    .....###..##
+    .....##..###
+    .....#######
+    .....######.
+    ....######..
+    ...#####....
+    ..#####.....
+    .#####......
+    ###.##......
+    #####.......
+    .###........
+  `),
+  next: pixelIcon(`
+    ............
+    ....##......
+    ....###.....
+    .....###....
+    ......###...
+    ##########..
+    ##########..
+    ......###...
+    .....###....
+    ....###.....
+    ....##......
+    ............
+  `),
+  now: pixelIcon(drivePixels),
+  you: pixelIcon(`
+    .....##.....
+    ....####....
+    ...##..##...
+    ..##.##.##..
+    .##..##..##.
+    ##...##...##
+    ##........##
+    .##..##..##.
+    ..##....##..
+    ...##..##...
+    ....####....
+    .....##.....
+  `),
+  keys: pixelIcon(`
+    ............
+    ............
+    .##########.
+    ############
+    #.#.#.#.#.##
+    ############
+    ##.#.#.#.#.#
+    ############
+    ##........##
+    .##########.
+    ............
+    ............
+  `),
+  info: pixelIcon(`
+    ....####....
+    ..########..
+    .###....###.
+    .##..##..##.
+    ##........##
+    ##..###...##
+    ##...##...##
+    ##...##...##
+    .##.####.##.
+    .###....###.
+    ..########..
+    ....####....
+  `),
+  empty: pixelIcon(`
+    .....##.....
+    ....####....
+    ...######...
+    ..###..###..
+    .###....###.
+    ###......###
+    ###......###
+    .###....###.
+    ..###..###..
+    ...######...
+    ....####....
+    .....##.....
+  `),
+  first: pixelIcon(`
+    ............
+    .##########.
+    .##########.
+    ............
+    .....##.....
+    ....####....
+    ...######...
+    ..########..
+    .....##.....
+    .....##.....
+    .....##.....
+    ............
+  `),
 }
 
 export const UI_ICON_NAMES = Object.keys(UI_SHAPES) as UiIconName[]
 
-/** Renders one of the 33 core forged UI icons on a 24x24 grid. */
+/** Renders a core pixel icon on a 24x24 grid. */
 export function uiIcon(name: UiIconName, opts?: SigilOpts): string {
   return renderIcon("0 0 24 24", UI_SHAPES[name], opts)
 }
 
 // ============================================================================
 // 2. QUEST STATE EMBLEMS (64x64 grid — 6 states told apart without color)
-//    Approved set preserved; `judging` and `live` are reused by `stepEmblem`
-//    (one meaning, one sign).
+//    `judging` and `live` are reused by `stepEmblem`.
 // ============================================================================
 
 export type QuestStateName = "planned" | "building" | "waiting" | "judging" | "live" | "stuck"
 
 export const QUEST_STATE_SHAPES: Record<QuestStateName, readonly Shape[]> = {
-  // Planned (approved): hollow beveled blueprint diamond frame + small inner seed
-  planned: [
-    ["s1", "M32 4L4 32H14L32 14Z M32 4L46 18L39 25L32 14Z"],
-    ["s2", "M4 32L32 60V50L14 32Z"],
-    ["s3", "M60 32L32 60V50L50 32L39 25L46 18Z"],
-    ["r1", "M32 25L25 32L32 39Z"],
-    ["r2", "M32 25L39 32L32 39Z"],
-  ],
-
-  // Building (approved): twin forged drive chevrons — rear silver, lead arterial blade
-  building: [
-    ["s1", "M7 10H19L34 32H22Z"],
-    ["s3", "M22 32H34L19 54H7Z"],
-    ["s2", "M28 10H36L51 32H43Z"],
-    ["s3", "M43 32H51L36 54H28Z"],
-    ["r1", "M36 10H43L58 32H51Z"],
-    ["r2", "M51 32H58L43 54H36Z"],
-  ],
-
-  // Waiting (approved): forged hourglass with heavy beveled frame & pooled sand cone
-  waiting: [
-    ["s1", "M10 5H32V13H22L32 27L25 32L12 14V13H10Z"],
-    ["s3", "M32 5H54V13H52V14L39 32L32 27L42 13H32Z"],
-    ["s2", "M25 32L32 37L22 51H32V59H10V51H12V50Z"],
-    ["s3", "M39 32L52 50V51H54V59H32V51H42L32 37Z"],
-    ["r1", "M32 40L24 50H32Z"],
-    ["r2", "M32 40L40 50H32Z"],
-  ],
-
-  // Judging (canonical sign for both state & Judge step — heavy scales with open pans!)
-  judging: [
-    ["s1", "M32 4L27 11V51L17 58H32Z"],
-    ["s3", "M32 4L37 11V51L47 58H32Z"],
-    ["s1", "M8 17L12 13H52L56 17L52 21H12Z"],
-    ["s2", "M15 21L3 37L8 46H22L27 37ZM15 30L11 37H19Z", 1],
-    ["s3", "M49 21L37 37L42 46H56L61 37ZM49 30L45 37H53Z", 1],
-    ["r1", "M26 15H38L32 24Z"],
-    ["r2", "M26 15L32 9L38 15Z"],
-  ],
-
-  // Live (canonical sign for both state & Live step — blazing 4-point beacon star!)
-  live: [
-    ["s1", "M32 4L24 22L32 17Z M4 32L22 24L17 32Z"],
-    ["s2", "M4 32L22 40L17 32Z M32 60L24 42L32 47Z"],
-    ["s3", "M32 4L40 22L32 17Z M60 32L42 24L47 32Z M60 32L42 40L47 32Z M32 60L40 42L32 47Z"],
-    ["r1", "M32 19L19 32L32 45Z"],
-    ["r2", "M32 19L45 32L32 45Z"],
-  ],
-
-  // Stuck (approved): fractured octagonal iron seal split cleanly by open diagonal chasm
-  stuck: [
-    ["s1", "M20 6H42L45 9L25 27L29 31L9 45L6 42V20Z"],
-    ["s2", "M22 10H40L22 27L26 31L10 41V22Z"],
-    ["s2", "M55 19L58 22V44L44 58H22L19 55L39 37L35 33Z"],
-    ["s3", "M54 23V42L42 54H24L42 37L38 33L54 23Z"],
-    ["r1", "M49 9L54 14L41 26L38 22Z M23 38L26 42L15 55L10 50Z"],
-  ],
+  planned: pixelIcon(`
+    .....##.....
+    ....####....
+    ...##..##...
+    ..##....##..
+    .##......##.
+    ##...##...##
+    ##...##...##
+    .##......##.
+    ..##....##..
+    ...##..##...
+    ....####....
+    .....##.....
+  `, 64),
+  building: pixelIcon(drivePixels, 64),
+  waiting: pixelIcon(`
+    ............
+    .##########.
+    .##########.
+    .##......##.
+    ..##....##..
+    ...######...
+    ....####....
+    ...##..##...
+    ..##....##..
+    .##..##..##.
+    .##########.
+    .##########.
+  `, 64),
+  judging: pixelIcon(scalesPixels, 64),
+  live: pixelIcon(`
+    .....##.....
+    .....##.....
+    ....####....
+    ....####....
+    ..########..
+    #####..#####
+    #####..#####
+    ..########..
+    ....####....
+    ....####....
+    .....##.....
+    .....##.....
+  `, 64),
+  stuck: pixelIcon(`
+    ...#######..
+    ..#######...
+    .#######..##
+    #######..###
+    ######..####
+    #####....###
+    ###....#####
+    ####..######
+    ###..#######
+    ##..#######.
+    ...#######..
+    ..#######...
+  `, 64),
 }
 
 export const QUEST_STATE_NAMES = Object.keys(QUEST_STATE_SHAPES) as QuestStateName[]
@@ -412,37 +685,36 @@ export function questState(state: QuestStateName, opts?: SigilOpts): string {
 export type StepName = "plan" | "build" | "check" | "judge" | "live"
 
 export const STEP_SHAPES: Record<StepName, readonly Shape[]> = {
-  // Plan (approved): drafting compass with faceted straight-edge arc & heavy legs
-  plan: [
-    ["s1", "M24 11L32 4V21H23L10 58L19 55L29 25H32V21Z"],
-    ["s3", "M32 4L40 11V21H35L45 55L54 58L41 21H32Z"],
-    ["s2", "M6 42L21 53H43L58 42L53 35L41 44H23L11 35Z"],
-    ["r1", "M32 9L26 16L32 23Z"],
-    ["r2", "M32 9L38 16L32 23Z"],
-  ],
-
-  // Build (approved): angled 45-deg forged smith's hammer + arterial impact spark
-  build: [
-    ["s1", "M22 10L31 6L46 21L38 29L27 18L19 18Z"],
-    ["s3", "M46 21L53 28L41 40L34 33L38 29Z"],
-    ["s2", "M28 28L34 34L14 54L8 48Z"],
-    ["s3", "M31 31L34 34L14 54L11 51Z"],
-    ["r1", "M50 10L45 18L53 19L58 12Z"],
-    ["r2", "M58 12L53 19L57 24L59 17Z"],
-  ],
-
-  // Check (approved): broad forged verification blade-tick + arterial cutting tip
-  check: [
-    ["s1", "M6 34L13 27L25 39L48 16V27L25 50Z"],
-    ["s3", "M13 27L25 39V50L6 34Z"],
-    ["r1", "M44 20L52 12L58 18L44 32Z"],
-    ["r2", "M52 12L58 18L48 28L44 24Z"],
-  ],
-
-  // Judge: identical sign to questState("judging")
+  plan: pixelIcon(`
+    .....##.....
+    ....####....
+    ....####....
+    ...######...
+    ...##..##...
+    ...##..##...
+    ..##....##..
+    ..##....##..
+    .##########.
+    .##..##..##.
+    ##........##
+    ##........##
+  `, 64),
+  build: pixelIcon(`
+    ....###.....
+    ...#####....
+    ..#######...
+    ....######..
+    .....######.
+    ....########
+    ...####..###
+    ..####....#.
+    .####.......
+    ####........
+    .##.........
+    ............
+  `, 64),
+  check: pixelIcon(tickPixels, 64),
   judge: QUEST_STATE_SHAPES.judging,
-
-  // Live: identical sign to questState("live")
   live: QUEST_STATE_SHAPES.live,
 }
 
@@ -455,77 +727,95 @@ export function stepEmblem(step: StepName, opts?: SigilOpts): string {
 
 // ============================================================================
 // 4. CLASS CRESTS (64x64 grid: Smith, Scout, Healer, Mason, Seer, Warden)
-//    Approved 5 preserved; Healer redesigned as closing petals + mended suture
-//    (zero cross / zero iron cross).
 // ============================================================================
 
 export type ClassCrestName = "smith" | "scout" | "healer" | "mason" | "seer" | "warden"
 
 export const CLASS_CREST_SHAPES: Record<ClassCrestName, readonly Shape[]> = {
-  // Smith (approved): solid horned forged anvil + arterial forge-spark
-  smith: [
-    ["s1", "M4 30H32V52H11L19 42V38L4 34Z"],
-    ["s3", "M32 30H58L55 39H44L52 52H32Z"],
-    ["s1", "M8 52H32V58H8Z"],
-    ["s3", "M32 52H56V58H32Z"],
-    ["r1", "M32 6L21 17L32 26Z"],
-    ["r2", "M32 6L43 17L32 26Z"],
-  ],
-
-  // Scout (approved): swept falcon-blade wings flanking a compass spear
-  scout: [
-    ["s1", "M32 4L24 23L32 19Z"],
-    ["s3", "M32 4L40 23L32 19Z"],
-    ["s1", "M21 24L5 39L14 43L24 33Z"],
-    ["s2", "M24 33L14 43L20 57L27 45Z"],
-    ["s2", "M43 24L59 39L50 43L40 33Z"],
-    ["s3", "M40 33L50 43L44 57L37 45Z"],
-    ["r1", "M32 25L25 36L32 48Z"],
-    ["r2", "M32 25L39 36L32 48Z"],
-  ],
-
-  // Healer (NEW — closing forged blade-petals cradling a stitched arterial wound seam)
-  healer: [
-    // Left protective blade-petal arching inward (upper-left lit rim + steel body)
-    ["s1", "M24 7C11 15 6 28 9 41C12 50 19 56 28 59L27 51C20 47 16 40 16 32C16 23 20 15 27 11Z"],
-    ["s2", "M27 11C20 15 16 23 16 32C16 40 20 47 27 51L28 45C23 41 21 37 21 32C21 25 23 19 28 15Z"],
-    // Right protective blade-petal closing opposite (mid upper, shadow underside)
-    ["s2", "M40 7C53 15 58 28 55 41C52 50 45 56 36 59L37 51C44 47 48 40 48 32C48 23 44 15 37 11Z"],
-    ["s3", "M37 11C44 15 48 23 48 32C48 40 44 47 37 51L36 45C41 41 43 37 43 32C43 25 41 19 36 15Z"],
-    // Glowing arterial vertical wound seam being closed between the two petals
-    ["r1", "M32 13L29 22V42L32 51L35 42V22Z"],
-    // Three crisp forged silver suture clasps stitching the wound shut
-    ["s1", "M23 21H41L39 25H25Z M22 30H42L40 34H24Z M24 39H40L38 43H26Z"],
-  ],
-
-  // Mason (approved): battlemented tower-arch & keystone courses
-  mason: [
-    ["s1", "M8 10H18V18H26V10H32V26H22V56H8Z"],
-    ["s3", "M32 10H38V18H46V10H56V56H42V26H32Z"],
-    ["s2", "M8 28H22V33H8Z M8 43H22V48H8Z"],
-    ["s2", "M42 28H56V33H42Z M42 43H56V48H42Z"],
-    ["r1", "M32 31L25 43L32 55Z"],
-    ["r2", "M32 31L39 43L32 55Z"],
-  ],
-
-  // Seer (approved): sharp forged all-seeing almond eye
-  seer: [
-    ["s1", "M4 32L18 16H32V23L19 25L12 32Z"],
-    ["s2", "M32 16H46L60 32H52L45 25L32 23Z"],
-    ["s2", "M4 32H12L19 39L32 41V48H18Z"],
-    ["s3", "M60 32L46 48H32V41L45 39L52 32Z"],
-    ["r1", "M32 25L24 32L32 39Z"],
-    ["r2", "M32 25L40 32L32 39Z"],
-  ],
-
-  // Warden (approved): horned bastion shield with unified keel
-  warden: [
-    ["s1", "M10 7L21 12H32V19H21V36L32 47V59L12 46L10 34Z"],
-    ["s3", "M54 7L43 12H32V19H43V36L32 47V59L52 46L54 34Z"],
-    ["s2", "M15 15H30V19H20V35L30 45V52L15 42Z"],
-    ["r1", "M32 21L25 31L28 41L32 45Z"],
-    ["r2", "M32 21L39 31L36 41L32 45Z"],
-  ],
+  smith: pixelIcon(`
+    .....##.....
+    ....####....
+    .....##.....
+    ............
+    ############
+    ############
+    .##########.
+    ...######...
+    ....####....
+    ...######...
+    ..########..
+    .##########.
+  `, 64),
+  scout: pixelIcon(`
+    .....##.....
+    .....##.....
+    ....####....
+    ....####....
+    ###..##..###
+    ####.##.####
+    .###.##.###.
+    ..##.##..##.
+    ..#..##..#..
+    .....##.....
+    .....##.....
+    ............
+  `, 64),
+  healer: pixelIcon(`
+    ............
+    ...##..##...
+    ..###..###..
+    .##..##..##.
+    ##...##...##
+    ##.######.##
+    ##...##...##
+    ##.######.##
+    .##..##..##.
+    ..###..###..
+    ...##..##...
+    ............
+  `, 64),
+  mason: pixelIcon(`
+    ............
+    .##..##..##.
+    .##..##..##.
+    .##########.
+    .##########.
+    .##########.
+    .####..####.
+    .###....###.
+    .###....###.
+    .###....###.
+    .###....###.
+    ............
+  `, 64),
+  seer: pixelIcon(`
+    ............
+    ............
+    ....####....
+    ..########..
+    .###....###.
+    ###..##..###
+    ###..##..###
+    .###....###.
+    ..########..
+    ....####....
+    ............
+    ............
+  `, 64),
+  warden: pixelIcon(`
+    .....##.....
+    ...######...
+    .##########.
+    .##......##.
+    .##..##..##.
+    .##.####.##.
+    .##..##..##.
+    .##......##.
+    ..##....##..
+    ...##..##...
+    ....####....
+    .....##.....
+  `, 64),
 }
 
 export const CLASS_CREST_NAMES = Object.keys(CLASS_CREST_SHAPES) as ClassCrestName[]
@@ -540,64 +830,56 @@ export function classCrest(cls: ClassCrestName, opts?: SigilOpts): string {
 //    Exported as both `judgeSign` (preserved name) and `angelSign` (alias).
 //    Silhouettes at 32px:
 //    - waiting:  a closed drop (folded blade-wings cloak, whole halo, level scales)
-//    - fighting: a wide star of wings (3 blade-wings per side, burning halo & chest, swung scales)
-//    - beaten:   a low wide triangle (kneeling frontal, lowered wings, halo ring in front, ember)
+//    - fighting: flared wings, raised halo and extended arms
+//    - beaten:   a low triangle of folded wings above a lowered halo
 // ============================================================================
 
 export type JudgeState = "waiting" | "fighting" | "beaten"
 export type AngelState = JudgeState
 
 const JUDGE_SIGN_SHAPES: Record<JudgeState, readonly Shape[]> = {
-  // Waiting: CLOSED DROP — whole forged broken-ring halo, faceless helm, level scales, folded blade-wings cloak
-  waiting: [
-    // Whole forged steel broken-ring halo behind helm
-    ["s1", "M15 1.5C10 2 7 5.5 7.5 10L9.5 9.5C9.2 6.2 11.4 3.5 15 3.2Z"],
-    ["s2", "M17 1.5C22 2 25 5.5 24.5 10L22.5 9.5C22.8 6.2 20.6 3.5 17 3.2Z"],
-    // Faceless sleek lancet helm (no horns!) + recessed dim slits
-    ["s1", "M16 3L13 5.8L13.5 11L16 12.6L18.5 11L19 5.8ZM14 7.4L16 8.4L18 7.4L17.4 9.6L16 10.2L14.6 9.6Z", 1],
-    ["r2", "M14.4 8L15.7 8.6V9.2L14.6 8.8Z M17.6 8L16.3 8.6V9.2L17.4 8.8Z"],
-    // Level scales as arms
-    ["s1", "M2.5 13L7 11.8H25L29.5 13L25 14.2H7Z"],
-    ["s2", "M5 14.6L2.8 19.2L5 21L7.2 19.2ZM5 16.5L4 18.8H6Z", 1],
-    ["s3", "M27 14.6L24.8 19.2L27 21L29.2 19.2ZM27 16.5L26 18.8H28Z", 1],
-    // Folded blade-wings cloak forming a clean CLOSED DROP (subtle red core inside)
-    ["r2", "M16 14.5L12 20.5L16 30.2L20 20.5Z"],
-    ["s1", "M9 14.5C7 18.5 8.5 23.5 12.6 28L12.2 23.8C10.5 20.8 10.4 17.5 11.2 14.5Z M11.6 14.5C10.8 19 11.8 24.5 15.4 30.8V14.5Z"],
-    ["s2", "M23 14.5C25 18.5 23.5 23.5 19.4 28L19.8 23.8C21.5 20.8 21.6 17.5 20.8 14.5Z M20.4 14.5C21.2 19 20.2 24.5 16.6 30.8V14.5Z"],
-  ],
-
-  // Fighting: WIDE STAR OF WINGS — burning red halo, 3 curved blade-wings per side wide open + red fire, swung scales
-  fighting: [
-    // Burning red broken-ring halo
-    ["r1", "M15 1C9.5 1.5 6 5.5 6.8 10.5L8.8 9.8C8.3 6.2 10.8 3.2 15 2.8Z M17 1C22.5 1.5 26 5.5 25.2 10.5L23.2 9.8C23.7 6.2 21.2 3.2 17 2.8Z"],
-    // Roaring chest furnace & inner wing fire (recessed so all 6 wing tips break free into a star!)
-    ["r1", "M16 14.2L11.5 21L14 27L16 31L18 27L20.5 21Z"],
-    ["r2", "M12 14.5L4.5 10.5L6.5 14.5L11.8 16.5Z M20 14.5L27.5 10.5L25.5 14.5L20.2 16.5Z M12 18L6 23.2L9.2 24.6L13.5 20.2Z M20 18L26 23.2L22.8 24.6L18.5 20.2Z"],
-    // 3 forged-silver blade-wings per side flaring into a WIDE STAR!
-    ["s1", "M12.2 12.8C7.2 9.5 3.8 5.2 1.5 1.8C2.2 7.2 5.6 11.8 11.8 15Z M11.8 16L0.8 17.5L3.4 20.4L12.4 18.2Z M13 19L5.2 30.5L9.5 29.8L14.5 21.4Z"],
-    ["s2", "M19.8 12.8C24.8 9.5 28.2 5.2 30.5 1.8C29.8 7.2 26.4 11.8 20.2 15Z M20.2 16L31.2 17.5L28.6 20.4L19.6 18.2Z M19 19L26.8 30.5L22.5 29.8L17.5 21.4Z"],
-    // Swung tilted weaponized scale-arms
-    ["s1", "M2 14.5L30 9L29.5 11.2L2.5 16.4Z"],
-    ["s2", "M3.5 16.2L1.5 20L3.5 22L5.8 19.8Z M28.5 11L26.5 14.8L28.5 16.8L30.5 14.6Z"],
-    // Bowed faceless helm w/ 2 burning slits
-    ["s1", "M16 4L12 6.8L13 13.5L16 15.6L19 13.5L20 6.8ZM13.2 8.6L16 10.2L18.8 8.6L18 12.2L16 13.4L14 12.2Z", 1],
-    ["r1", "M13.6 9.4L15.6 10.6V11.8L14 10.8Z M18.4 9.4L16.4 10.6V11.8L18 10.8Z"],
-  ],
-
-  // Beaten (Satisfied): LOW WIDE TRIANGLE — lowered blade-wings, bowed faceless helm, level scales, intact halo ring in front, small ember
-  beaten: [
-    // 3 lowered blade-wings per side sweeping down to the ground in a LOW WIDE TRIANGLE!
-    ["s1", "M12.8 10.5C7.8 13.8 4 19.8 1.5 26.5H5.2C7.2 21.2 9.8 16.5 13.4 13.5Z M12.2 15C8.5 18.2 6.4 22.2 6 26.5H9.4C10 22.8 11.4 19 13.4 16.8Z M12.6 19L10.2 26.5H13L14.5 20.8Z"],
-    ["s2", "M19.2 10.5C24.2 13.8 28 19.8 30.5 26.5H26.8C24.8 21.2 22.2 16.5 18.6 13.5Z M19.8 15C23.5 18.2 25.6 22.2 26 26.5H22.6C22 22.8 20.6 19 18.6 16.8Z M19.4 19L21.8 26.5H19L17.5 20.8Z"],
-    // Level scales balanced calmly across lowered shoulders
-    ["s1", "M2.5 16.5L7.5 15.2H24.5L29.5 16.5L24.5 17.8H7.5Z"],
-    ["s2", "M4.5 18L3 21.5L4.5 23L6 21.5Z M27.5 18L26 21.5L27.5 23L29 21.5Z"],
-    // Bowed faceless helm + dim eye line + small chest ember
-    ["s1", "M16 10.5L13 13L13.5 18L16 19.8L18.5 18L19 13Z"],
-    ["r2", "M14.2 15.8H17.8V16.8H14.2Z M15.4 21H16.6V23.8L16 24.6L15.4 23.8Z"],
-    // Intact forged halo ring resting flat on the ground IN FRONT OF HIM!
-    ["s1", "M15 25.8C9.5 26 5.8 27.2 5.8 28.5C5.8 29.8 9.8 31 16 31C22.2 31 26.2 29.8 26.2 28.5C26.2 27.2 22.5 26 17 25.8V27C21.2 27.2 24 27.8 24 28.5C24 29.2 20.5 29.8 16 29.8C11.5 29.8 8 29.2 8 28.5C8 27.8 10.8 27.2 15 27Z"],
-  ],
+  waiting: pixelIcon(`
+    ...######...
+    ..########..
+    ..##....##..
+    ..##.##.##..
+    .....##.....
+    ############
+    ############
+    .##..##..##.
+    .##..##..##.
+    ..########..
+    ...######...
+    ....####....
+  `, 32),
+  fighting: pixelIcon(`
+    ##..####..##
+    ##.######.##
+    ####....####
+    .##..##..##.
+    ..########..
+    ############
+    ############
+    ...######...
+    ..########..
+    .##..##..##.
+    ##...##...##
+    ##...##...##
+  `, 32),
+  beaten: pixelIcon(`
+    ............
+    ............
+    ....####....
+    ....####....
+    .....##.....
+    ...######...
+    ..########..
+    .##########.
+    #####..#####
+    ##.##..##.##
+    ..########..
+    ..########..
+  `, 32),
 }
 
 export const JUDGE_STATES: readonly JudgeState[] = ["waiting", "fighting", "beaten"]
@@ -605,7 +887,7 @@ export const ANGEL_STATES: readonly AngelState[] = JUDGE_STATES
 
 /** Renders the compact 32x32 Angel of Judgement boss sign (for cards, strips, and atlas markers). */
 export function judgeSign(state: JudgeState, opts?: SigilOpts): string {
-  return renderSvg("0 0 32 32", JUDGE_SIGN_SHAPES[state], opts)
+  return renderIcon("0 0 32 32", JUDGE_SIGN_SHAPES[state], opts)
 }
 
 /** Alias of `judgeSign` for the Angel of Judgement. */

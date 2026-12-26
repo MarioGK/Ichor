@@ -5,7 +5,7 @@ import { useMemo } from "react"
 import { svgUrl, useBeing, useSubject } from "../art.tsx"
 import { frames, type FrameKind } from "../../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../../sigils.ts"
-import { beingSvg, registerBeingPack, resolveBeingId, type BeingState } from "../sigil/being.ts"
+import { beingSvg, resolveBeingId, type BeingState } from "../sigil/being.ts"
 import { ACT_CATALOGUE, chooseFor, subjectFor, SUBJECT_CATALOGUE } from "../sigil/catalogue.ts"
 import {
   classCrest,
@@ -19,7 +19,6 @@ import {
   type StepName,
   type UiIconName,
 } from "../sigil/icons.ts"
-import { PACK_P1 } from "../sigil/packs/p1.ts"
 import {
   ACT_IDS,
   GROUND_IDS,
@@ -41,8 +40,6 @@ import {
   type EmptySceneName,
 } from "../sigil/world.ts"
 import type { Doing, QuestGlance, Tone } from "../types.ts"
-
-registerBeingPack(PACK_P1)
 
 export type CitadelHealth = CitadelState
 
@@ -196,6 +193,7 @@ export type SigilBaseRole =
   | "empty"
 
 export type SigilFrameViewProps = {
+  wearer?: string
   sigil?: number
   src?: string
   kind?: SigilBaseRole
@@ -246,6 +244,7 @@ const FRAME_STROKES: Record<Tone, string> = {
  * - custom `src` or `vacant` or `person`/`ichor`: framed sigil SVG
  */
 export function SigilFrameView({
+  wearer,
   sigil,
   src,
   kind = "leader",
@@ -296,7 +295,7 @@ export function SigilFrameView({
             : active || tone === "run"
               ? "working"
               : "resting")
-      const svg = beingSvg(beingCanonicalId, level ?? 1, st, { theme, size })
+      const svg = beingSvg(beingCanonicalId, level ?? 1, st, { wearer, theme, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: st === "won" }
     }
     if (kind === "citadel" || kind === "workspace") {
@@ -327,7 +326,7 @@ export function SigilFrameView({
       return { url: svgToDataUrl(svg), w, h: size }
     }
     return null
-  }, [beingReady, spec, subjectReady, src, vacant, kind, isBeingKind, beingCanonicalId, tone, theme, size, beingState, active, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
+  }, [beingReady, wearer, spec, subjectReady, src, vacant, kind, isBeingKind, beingCanonicalId, tone, theme, size, beingState, active, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
 
   const litGlow = glow ?? (art?.isLive || tone === "done")
 

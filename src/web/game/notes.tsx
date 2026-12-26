@@ -159,6 +159,7 @@ export const NotesList = memo(function NotesList({
                 {t.kind === "leader" && leaderBeing ? (
                   <BeingArt
                     being={leaderBeing}
+                    wearer={leader?.id}
                     level={leaderLevel}
                     state={leaderActive ? "working" : "resting"}
                     theme={theme}

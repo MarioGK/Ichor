@@ -195,7 +195,7 @@ for (const q of quests) {
   }
 
   const askHtml = renderCard("asking")
-  need(askHtml.includes(">Go<") && askHtml.includes(">Change something<") && askHtml.includes(">Stop<"), "asking: missing actions")
+  need(askHtml.includes(">Go<") && askHtml.includes(">Change something<") && askHtml.includes(">Reject quest<"), "asking: missing actions")
   need(askHtml.includes("Taken for granted") && askHtml.includes("What can go wrong"), "asking: missing review blocks")
   const askEta = eta(byKey.asking!, tasks.filter(t => t.quest === byKey.asking!.id), usualAll, { now: NOW, live: !!project.live })!
   need(askEta.known && hasText(askHtml, askEta.text), `asking: missing eta().text (${askEta.text})`)

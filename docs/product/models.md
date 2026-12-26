@@ -8,7 +8,7 @@ Open the workspace’s **Models** settings. The God handles conversation, a Lead
 
 The Angel is fixed to **DeepSeek V4.1 Flash** through OpenCode Go and CLI Proxy on beta. If access or capacity is unavailable, reviews wait. Presets, saved alternatives and old quest overrides cannot select another reviewer. [Startup](../../src/angel-model.ts) updates existing active workspaces. Verify [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
 
-Search across providers or use favorites. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
+Search across providers or use favorites. The [maker logos](../../src/web/brand/provider-logo.tsx) follow the model from the picker to chat. When a model uses another provider, look for the route beside **via**. Use [Another one](../../deploy/tests/model-picker-fit.ts) beside search to type a model directly. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
 
 The owner can use **Teach models** globally or per workspace to express which work should use which models, try the rules and control allowed choices. The workspace selection, allowed alternatives, quest-specific choices and actual provider availability all matter. Check the model recorded on the task when diagnosing an unexpected choice.
 

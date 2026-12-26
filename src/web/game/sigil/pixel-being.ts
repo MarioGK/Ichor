@@ -1,3 +1,4 @@
+import { dress } from "./wardrobe.ts"
 import { sculptPlanes } from "./render.ts"
 import type { BeingOptions, BeingSpec, BeingState, Sculpt } from "./types.ts"
 
@@ -13,7 +14,7 @@ let ctx: CanvasRenderingContext2D | null | undefined
 
 /** Sample the seven original sculpt layers side by side, with one read per new form.
  * Small eye slits need less coverage to stay visible on a 16 by 16 mask. */
-function portrait(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState, c: CanvasRenderingContext2D) {
+function portrait(spec: BeingSpec, seed: number, sc: Sculpt, level: number, state: BeingState, c: CanvasRenderingContext2D) {
   const planes = sculptPlanes(sc, level, state)
   c.resetTransform()
   c.clearRect(0, 0, 112, 16)
@@ -27,42 +28,12 @@ function portrait(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState,
     for (let row = y; row < y + h; row++) cells.fill(ink, row * 24 + x, row * 24 + x + w)
   }
 
-  // Mantle, pauldrons, gloves, clasp and boots.
-  rect(6, 14, 12, 7, 1)
-  rect(8, 14, 8, 6, 5)
-  for (const x of [5, 15]) {
-    rect(x, 14, 4, 5, 2)
-    rect(x, 14, 4, 2, 3)
-    rect(x, 15, 1, 1, 6)
-    rect(x, 17, 4, 1, 1)
-    rect(x + 1, 18, 2, 2, 4)
-    rect(x === 5 ? 8 : 13, 21, 3, 2, 2)
-  }
-  rect(9, 16, 6, 3, 2)
-  rect(9, 16, 6, 1, 3)
-  rect(11, 17, 2, 2, 6)
+  const dye = dress(cells, spec.role, seed, level)
   if (state === "won") {
     rect(3, 5, 3, 1, 6)
     rect(4, 4, 1, 3, 7)
     rect(18, 3, 3, 1, 6)
     rect(19, 2, 1, 3, 7)
-  }
-  if (level >= 5) rect(9, 20, 6, 1, 3)
-  if (level >= 10) for (const x of [5, 18]) rect(x, 13, 1, 3, 6)
-  if (level >= 20) for (const x of [4, 19]) rect(x, 12, 1, 7, 3)
-
-  if (spec.role === "healer" || spec.role === "seer") {
-    rect(17, 10, 1, 12, 4)
-    rect(16, 9, 3, 3, 3)
-    rect(17, 8, 1, 3, 6)
-  } else if (spec.role === "mason" || spec.role === "smith") {
-    rect(18, 13, 1, 8, 4)
-    rect(16, 11, 5, 3, 2)
-    rect(16, 11, 5, 1, 3)
-  } else {
-    rect(18, 12, 2, 6, 3)
-    rect(19, 11, 1, 6, 6)
-    rect(17, 17, 4, 1, 4)
   }
   const thresholds = [105, 105, 105, 105, 70, 65, 70]
   for (let y = 0; y < 16; y++) {
@@ -80,7 +51,7 @@ function portrait(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState,
     if (!cells[i] || cells[i] === 5) continue
     for (const j of [i - 1, i + 1, i - 24, i + 24]) if (cells[j] === 0) cells[j] = 5
   }
-  const paths = Array<string>(8).fill("")
+  const paths = Array<string>(10).fill("")
   for (let i = 0; i < cells.length;) {
     const ink = cells[i]!
     let end = i + 1
@@ -88,11 +59,11 @@ function portrait(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState,
     if (ink) paths[ink] += `M${i % 24} ${Math.floor(i / 24)}h${end - i}v1h-${end - i}z`
     i = end
   }
-  return paths
+  return { paths, dye }
 }
 
 /** Preserve the vector fallback for print, server rendering and browsers without Canvas. */
-export function pixelBeing(spec: BeingSpec, sc: Sculpt, index: number, level: number, state: BeingState, options: BeingOptions) {
+export function pixelBeing(spec: BeingSpec, sc: Sculpt, index: number, level: number, state: BeingState, options: BeingOptions, seed: number) {
   if (index < 0 || options.theme?.startsWith("mono") || typeof document === "undefined" || typeof Path2D === "undefined") return
   if (ctx === undefined) {
     const canvas = document.createElement("canvas")
@@ -103,16 +74,18 @@ export function pixelBeing(spec: BeingSpec, sc: Sculpt, index: number, level: nu
   if (!ctx) return
   const form = level >= 20 ? 20 : level >= 10 ? 10 : level >= 5 ? 5 : 1
   const unlit = options.theme === "unlit"
-  const key = `${form}-${unlit ? "shadow" : state}`
+  const key = `${seed}-${form}-${unlit ? "shadow" : state}`
   const forms = cache.get(sc) ?? new Map<string, string>()
   let paths = forms.get(key)
   if (!paths) {
     const [hi, mid, lo, eye] = colours[index % colours.length]!.split(" ")
     const accent = spec.finish === "silver" ? "c2b7cd" : spec.finish === "crimson" ? "fd3655" : "ffc472"
-    const palette = unlit ? ["", "373044", "564d6a", "90839d", "635673", "140e21", "90839d", "90839d"]
-      : ["", lo, mid, hi, state === "fighting" ? "ff243e" : accent, "140e21", state === "resting" ? mid : eye, "fffce8"]
-    paths = portrait(spec, sc, form, unlit ? "resting" : state, ctx).map((d, i) => d ? `<path fill="#${palette[i]}" d="${d}"/>` : "").join("")
+    const sprite = portrait(spec, seed, sc, form, unlit ? "resting" : state, ctx)
+    const palette = unlit ? ["", "373044", "564d6a", "90839d", "635673", "140e21", "90839d", "90839d", "564d6a", "90839d"]
+      : ["", lo, mid, hi, state === "fighting" ? "ff243e" : accent, "140e21", state === "resting" ? mid : eye, "fffce8", ...sprite.dye]
+    paths = sprite.paths.map((d, i) => d ? `<path fill="#${palette[i]}" d="${d}"/>` : "").join("")
     cache.set(sc, forms)
+    if (forms.size >= 64) forms.delete(forms.keys().next().value!)
     forms.set(key, paths)
   }
   const size = options.size ? ` width="${options.size}" height="${options.size}"` : ""

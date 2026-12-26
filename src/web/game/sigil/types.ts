@@ -42,6 +42,8 @@ export type BeingSpec = {
 }
 
 export type BeingOptions = {
+  /** Stable identity for clothing, kept out of the SVG. */
+  wearer?: string
   theme?: BeingTheme
   size?: number
   title?: string

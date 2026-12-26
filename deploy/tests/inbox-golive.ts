@@ -201,8 +201,8 @@ for (const q of data.quests) {
     plan: { summary: "Add keyboard navigation.", tests: ["Shortcuts move focus"], assumed: ["Desktop only"], risks: ["Focus loss"] },
   }
   const planHtml = renderInbox(planQ)
-  need(planHtml.includes(">Go<") && planHtml.includes(">Change something<") && planHtml.includes(">Stop<") && planHtml.includes("Plan details"),
-    "Plan decision must offer Go, Change something, Stop, and folded Plan details")
+  need(planHtml.includes(">Go<") && planHtml.includes(">Change something<") && planHtml.includes(">Reject quest<") && planHtml.includes("Plan details"),
+    "Plan decision must offer Go, Change something, Reject quest, and folded Plan details")
 
   const stuckQ: Quest = { ...data.quests[0]!, id: "q-stuck", n: 42, state: "stuck", why: "Tests timed out twice." }
   const stuckHtml = renderInbox(stuckQ)

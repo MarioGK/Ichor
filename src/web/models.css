@@ -273,6 +273,8 @@
   opacity: .45;
 }
 
+.mp-logo { flex: none; object-fit: contain; vertical-align: middle }
+.mp-provider .mp-logo, .mp-levels-head .mp-logo, .ms-chip .mp-logo { margin-inline-end: var(--space-1) }
 .mp-mark {
   flex: none;
   display: inline-grid;
@@ -400,8 +402,10 @@
   min-width: 0;
   position: relative;
 }
-.mp-row > .mp-mark {
+.mp-row > .mp-logo, .mp-row > .mp-mark {
   align-self: flex-start;
+}
+.mp-row > .mp-mark {
   width: 18px;
   height: 18px;
   margin-top: 2px;
@@ -677,15 +681,8 @@
   font-size: var(--size-1);
 }
 
-.mp-another {
-  border-top: 1px solid var(--seam);
-  padding-top: var(--space-2);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-}
 .mp-another-toggle {
-  justify-self: start;
+  flex: none;
   min-height: 32px;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--round);

@@ -174,11 +174,11 @@ for (const q of quests) {
     }))
   }
 
-  // asking: Go, Change something, Stop, plan summary, Taken for granted, What can go wrong
+  // asking: Go, Change something, Reject quest, plan summary, Taken for granted, What can go wrong
   const askHtml = renderCard("asking")
   need(askHtml.includes(">Go<"), "asking: missing Go")
   need(askHtml.includes(">Change something<"), "asking: missing Change something")
-  need(askHtml.includes(">Stop<"), "asking: missing Stop")
+  need(askHtml.includes(">Reject quest<"), "asking: missing Reject quest")
   need(askHtml.includes(byKey.asking!.plan!.summary), "asking: missing plan summary")
   need(askHtml.includes("Taken for granted"), "asking: missing Taken for granted")
   need(askHtml.includes("What can go wrong"), "asking: missing What can go wrong")
@@ -247,11 +247,11 @@ for (const q of quests) {
   const delivHidden = renderCard("delivered", { hideBuilt: true })
   need(!hasText(delivHidden, byKey.delivered!.built!), "delivered (hideBuilt): built summary should be hidden")
 
-  // planning: Pause, Add something, Stop, in-Ichor Open for Leader inside closed Details, and no external T3 Code link
+  // planning: Pause, Add something, Reject quest, in-Ichor Open for Leader inside closed Details, and no external T3 Code link
   const planHtml = renderCard("planning")
   need(planHtml.includes(`href="#w/${project.id}/quest/${byKey.planning!.id}/agent/th-plan-10"`), "planning: Leader in Details must link to in-Ichor agent page")
   need(!planHtml.includes("https://t3.example.invalid/10") && !/T3 Code|t3\.codes/i.test(planHtml), "planning: external T3 Code link or mention must not appear")
-  need(planHtml.includes(">Pause<") && planHtml.includes(">Add something<") && planHtml.includes(">Stop<"), "planning: missing Pause / Add something / Stop")
+  need(planHtml.includes(">Pause<") && planHtml.includes(">Add something<") && planHtml.includes(">Reject quest<"), "planning: missing Pause / Add something / Reject quest")
 }
 
 // Only the owner's running row shortens the Angel's status.

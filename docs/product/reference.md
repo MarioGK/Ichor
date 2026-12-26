@@ -54,7 +54,7 @@ The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience
 | Workspace | Teach models `teach` | owner | Set which models handle work for this God. |
 | Workspace | Going live `live` | owner | Set how God publishes and verifies each quest. |
 | Workspace | People `people` | member | Who shares this God with you. |
-| Workspace | Servers `servers` | member | On which machines the agents of this God work. |
+| Workspace | Servers `servers` | member | Where Leaders, builders and tests can run. |
 | Workspace | Rented machines `rent` | owner | What this God may rent when your own servers are full. |
 | Workspace | Memory `memory` | member | What this God knows about you and the project. |
 | Workspace | Routines and care `routines` | member | What happens again and again by itself. |

@@ -20,6 +20,7 @@ export async function fakeLive(docs: Docs) {
     const b = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/web/index.html")], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
     built = new Map(b.outputs.map(o => [o.path.replace(/^\.?\/?/, "/"), o as Blob]))
     built.set("/party-v1.png", Bun.file(join(import.meta.dir, "../src/web/atlas/party-journey.png")))
+    built.set("/companions-v1.png", Bun.file(join(import.meta.dir, "../src/web/atlas/companions.png")))
     built.set("/weather-v1.webp", Bun.file(join(import.meta.dir, "../src/web/atlas/weather.webp")))
     built.set("/realm-v1.webp", Bun.file(join(import.meta.dir, "../src/web/atlas/realm.webp")))
   }

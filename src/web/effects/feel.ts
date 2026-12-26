@@ -5,7 +5,7 @@
 import { answer, tapped } from "./answer.ts"
 import { metMove } from "./met.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
-import { noteUserGesture, playMoveSound, soundEligible } from "./sound.ts"
+import { noteUserGesture, playMoveSound, soundEligible, type MoveSound } from "./sound.ts"
 import type { MomentName, MoveFeel, Strength } from "./types.ts"
 
 const MOVE_VIBRATE: Record<MoveFeel, number | number[]> = {
@@ -50,27 +50,53 @@ let feelCount = 0
 let feelCoalesced = 0
 let vibrateCount = 0
 
-// Allow the control's own handler (including an explicitly silent one) first choice.
-// Wait until after dispatch, even when a menu stops propagation or disappears.
-let activation: { event: MouseEvent; handled: boolean } | undefined
+// A control, its action and the router can all handle the same click. Play one
+// cue when dispatch finishes, including when a menu stopped propagation.
+type Activation = { event: Event; kind?: MoveSound; handled: boolean; scale: number; god?: string }
+let activation: Activation | undefined
+function queueCue(event: Event, kind?: MoveSound) {
+  const action: Activation = { event, kind, handled: false, scale: prefs().strength === "calm" ? .38 : .56 }
+  activation = action
+  setTimeout(() => {
+    if (activation === action) activation = undefined
+    if (action.kind && (action.handled || !event.defaultPrevented)) playMoveSound(action.kind, action.scale, action.god)
+  }, 0)
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("click", event => {
     if (!event.isTrusted || !soundEligible() || !(event.target instanceof Element)) return
-    const el = event.target.closest("button,a[href],summary,input[type=checkbox],input[type=radio],[role=button],[role=tab],[role=option],[role=switch]")
-    if (!el || el.closest(':disabled,[aria-disabled="true"],.fx-lists')) return
-    const click = activation = { event, handled: false }
+    const el = event.target.closest("button,a[href],summary,select,input:is([type=checkbox],[type=radio],[type=submit],[type=button],[type=file]),[role=button],[role=tab],[role=option],[role=switch],[role=menuitem],[role=link],[role=checkbox],[role=radio],[role=treeitem]")
+    if (!el || el.closest(':disabled,[aria-disabled="true"],.fx-lists,.fx-go')) return
     const expanded = el.getAttribute("aria-expanded")
-    const kind = el.matches("button.gk-btn") ? null // Shared buttons own their sound, including feelKind=false.
-      : expanded !== null ? expanded === "true" ? "close" : "open"
+    queueCue(event, expanded !== null ? expanded === "true" ? "close" : "open"
       : el.matches("summary") ? el.parentElement?.hasAttribute("open") ? "close" : "open"
-      : el.matches("input,[role=switch],[role=option]") ? "tick"
+      : el.matches("input[type=submit]") ? "send"
+      : el.matches("input,[role=switch],[role=option],[role=checkbox],[role=radio]") ? "tick"
       : el.matches("[role=tab],[aria-pressed]") ? "switch"
-      : el.matches("a,[aria-haspopup]") ? "open" : "press"
-    setTimeout(() => {
-      if (activation === click) activation = undefined
-      if (kind && !click.handled && !event.defaultPrevented) playMoveSound(kind, prefs().strength === "calm" ? .38 : .56)
-    }, 0)
+      : el.matches("a,select,[role=link],[aria-haspopup]") ? "open" : "press")
   }, { capture: true, passive: true })
+  // The browser dispatches submit after the click handler has returned.
+  window.addEventListener("submit", event => {
+    if (event.isTrusted && activation?.event.target instanceof Node && event.submitter?.contains(activation.event.target)) activation.event = event
+  }, true)
+  window.addEventListener("keydown", event => {
+    if (event.isTrusted && !event.repeat && (event.altKey || event.key === "Enter" || event.key === "Escape") && soundEligible()) queueCue(event)
+  }, true)
+}
+
+/** Only a gesture in progress can announce navigation. Redirects and live updates are quiet. */
+export function routeSound(from: string, to: string) {
+  const action = activation
+  if (!action?.event.eventPhase) return
+  const god = /^w\/([^/?]+)/.exec(to)?.[1]
+  if (god && god !== /^w\/([^/?]+)/.exec(from)?.[1]) {
+    action.kind = "god"
+    action.god = god
+  } else if (!action.kind && !action.handled) {
+    action.kind = action.event instanceof KeyboardEvent && action.event.key === "Escape" ? "close" : "open"
+  }
+  action.handled = true
 }
 
 function scalePattern(pat: number | number[], strength: Strength): number | number[] | null {
@@ -109,7 +135,10 @@ export function feel(
   if (opts?.gesture !== false) noteUserGesture()
   const click = opts?.gesture !== false && activation?.event.eventPhase ? activation : undefined
   const alreadyAnswered = click?.handled
-  if (click) click.handled = true
+  if (click && !alreadyAnswered) {
+    click.handled = true
+    click.kind = opts?.silent ? undefined : kind
+  }
 
   const now = performance.now()
   const prev = lastFeelAt.get(kind) ?? -1e9
@@ -125,7 +154,8 @@ export function feel(
   const power = POWER[p.strength]
   const scale = p.strength === "wild" ? 0.92 : p.strength === "calm" ? 0.48 : 0.72
 
-  if (!alreadyAnswered && !opts?.silent && p.sound) {
+  if (click && !alreadyAnswered) click.scale = scale
+  if (!click && !opts?.silent && p.sound) {
     playMoveSound(kind, scale)
   }
   if (opts?.vibrate !== false && power > 0) {

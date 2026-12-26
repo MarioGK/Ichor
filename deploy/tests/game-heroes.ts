@@ -924,6 +924,14 @@ try {
 
     const beforeName = await p.evalJs<string>(`document.querySelector(".gh-dossier")?.getAttribute("data-leader") || ""`)
     need(beforeName === "lead-sable", `Initial selected hero should be lead-sable, got ${beforeName}`)
+    // Compare the actual paint, ignoring <svg> dimensions and level metadata.
+    const portrait = async (selector: string) => {
+      const svg = await p.evalJs<string>(`decodeURIComponent(document.querySelector(${JSON.stringify(selector)} + " img").src)`)
+      need(svg.includes("crispEdges") && svg.includes("<path"), `Missing pixel portrait: ${selector}`)
+      return svg.slice(svg.indexOf("<path"))
+    }
+    const sable = await portrait(".gh-hero-giant")
+    need(sable === await portrait(".gh-roster-item[aria-selected=true]"), "Roster and dossier must show the same outfit")
     await p.evalJs(`document.querySelector(".gh-roster-item")?.focus()`)
     await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }, p.sessionId)
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }, p.sessionId)
@@ -940,10 +948,14 @@ try {
     }
     const pickerCount = await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`)
     need(pickerCount === BEING_IDS.length, `Change being sheet must offer all ${BEING_IDS.length} beings, got ${pickerCount}`)
+    need(sable !== await portrait(".gh-picker-cell [data-being=sable]"), "Kestrel previewing Sable must keep Kestrel's outfit")
+    const kiln = await portrait(".gh-picker-cell [data-being=kiln]")
     await p.evalJs(`([...document.querySelectorAll(".gh-picker-cell")].find(b => b.textContent.includes("Kiln"))).click()`)
     await Bun.sleep(120)
     const swappedBeing = await p.evalJs<string>(`document.querySelector(".gh-hero-giant")?.getAttribute("data-being") || ""`)
     need(swappedBeing === "kiln", `Picking Kiln must update the Hero's being to 'kiln', got '${swappedBeing}'`)
+
+    need(kiln === await portrait(".gh-hero-giant"), "Changing the face must preserve the previewed outfit")
 
     // Quiet two-tap Forget on Kestrel's skill
     const armState = await p.evalJs<string>(`(async () => {

@@ -315,6 +315,9 @@
 .add-servers {
   gap: var(--space-1) var(--space-3);
 }
+.add-servers .check {
+  min-height: var(--tap);
+}
 
 /* Footer inside shared Sheet */
 

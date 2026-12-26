@@ -11,7 +11,7 @@ import { isOwner } from "../rights.ts"
 import { feel } from "./effects/feel.ts"
 import folderCss from "./folder.css" with { type: "text" }
 import { DiffView } from "./folder.tsx"
-import { Button, Tabs } from "./game/kit.tsx"
+import { Button, Tabs, Tip } from "./game/kit.tsx"
 import { ArtIcon } from "./game/world.tsx"
 import { Icon } from "./icons.tsx"
 import { onSkills, order, useLiveSlice, type SkillText, type State } from "./live.ts"
@@ -36,14 +36,19 @@ export type SkillGroups = {
   totalShown: number
 }
 
-/** True when an accepted library skill matches every server that should have it. */
-export function isSkillSameEverywhere(row: SkillRow): boolean {
+// The Skills snapshot carries normal machine states in the same field as scan errors.
+const quietStates = new Set(["Asleep.", "Starting...", "Off.", "Offline."])
+
+/** A missing observation on an unavailable machine is not a difference. */
+export function isSkillSameEverywhere(row: SkillRow, away?: ReadonlySet<string>): boolean {
   if (!row.library || !row.accepted || row.bad || row.waiting) return false
-  return row.on.every(o => o.state === "same" || o.state === "not-allowed")
+  return row.on.every(o => o.state === "same" || o.state === "not-allowed"
+    || (o.state === "unknown" && away?.has(o.server)))
 }
 
 /** Filters and splits skills into waiting, differing/attention, and same-everywhere groups. */
-export function groupSkills(skills: readonly SkillRow[], filter: string): SkillGroups {
+export function groupSkills(skills: readonly SkillRow[], filter: string, servers: SkillsView["servers"] = []): SkillGroups {
+  const away = new Set(servers.filter(s => !s.online).map(s => s.id))
   const q = filter.trim().toLowerCase()
   const matches = (row: SkillRow) => {
     if (!q) return true
@@ -65,7 +70,7 @@ export function groupSkills(skills: readonly SkillRow[], filter: string): SkillG
   for (const row of skills) {
     if (row.waiting) waiting.push(row)
     if (!matches(row)) continue
-    if (isSkillSameEverywhere(row)) same.push(row)
+    if (isSkillSameEverywhere(row, away)) same.push(row)
     else differs.push(row)
   }
 
@@ -114,12 +119,22 @@ function useWideLayout(override?: "cards" | "table"): "cards" | "table" {
 
 // --- Subcomponents ---
 
-function SkillStatePill({ entry }: { entry: SkillOn }) {
+/** Both views use the fleet order, so a server always occupies the same position. */
+function SkillDots({ row, servers }: { row: SkillRow; servers: SkillsView["servers"] }) {
+  const entries = new Map(row.on.map(o => [o.server, o]))
   return (
-    <span className="sk-state" data-state={entry.state}>
-      <span className="sk-state-mark" aria-hidden="true" />
-      <span>{SKILL_STATE_WORD[entry.state]}</span>
-    </span>
+    <div className="sk-dots" role="group" aria-label={`Servers for ${row.name}`}>
+      {servers.map(s => {
+        const entry = entries.get(s.id)
+        const state = entry?.state ?? "unknown"
+        const note = entry?.by ? `kept by ${entry.by}` : entry?.why
+        const details = [SKILL_STATE_WORD[state], s.rented ? "Rented" : "Own", note]
+        if (!s.online && (!s.why || note !== s.why)) details.push(s.why || "Away")
+        const text = details.filter(Boolean).join(" · ")
+        return <Tip key={s.id} title={s.id} text={text} label={`${s.id} · ${text}`}
+          mark={<span className="sk-dot" aria-hidden="true" data-state={state} />} />
+      })}
+    </div>
   )
 }
 
@@ -340,7 +355,6 @@ function SkillCard({
   onConfirmTake: (server: string, hash: string) => void
 }) {
   const sources = takeSources(row, servers)
-  const serverById = useMemo(() => new Map(servers.map(s => [s.id, s])), [servers])
 
   return (
     <li className="sk-card" data-bad={row.bad ? "true" : undefined} data-waiting={row.waiting ? "true" : undefined}>
@@ -355,26 +369,7 @@ function SkillCard({
       {row.description && <p className="sk-desc">{row.description}</p>}
       {row.bad && <p className="sk-error" role="alert">{row.bad}</p>}
 
-      {row.on.length > 0 && (
-        <ul className="sk-srv-list" aria-label={`Servers for ${row.name}`}>
-          {row.on.map(o => {
-            const srv = serverById.get(o.server)
-            return (
-              <li key={o.server} className="sk-srv-row">
-                <div className="sk-srv-main">
-                  <span className="sk-srv-name">
-                    {o.server}
-                    {srv?.rented && <span className="sk-srv-kind"> · rented</span>}
-                  </span>
-                  <SkillStatePill entry={o} />
-                </div>
-                {o.by && <p className="sk-srv-note">kept by {o.by}</p>}
-                {!o.by && o.why && <p className="sk-srv-note">{o.why}</p>}
-              </li>
-            )
-          })}
-        </ul>
-      )}
+      {servers.length > 0 && <SkillDots row={row} servers={servers} />}
 
       <WhereChoice
         row={row}
@@ -435,21 +430,15 @@ function SkillTable({
         <thead>
           <tr>
             <th scope="col">Skill</th>
-            {servers.map(s => (
-              <th key={s.id} scope="col">
-                <span className="sk-th-srv">{s.id}</span>
-                <span className="sk-th-sub">
-                  {s.rented ? "Rented" : "Own"}
-                  {!s.online ? " · Away" : ""}
-                </span>
-              </th>
-            ))}
-            <th scope="col">Where it may go</th>
+            <th scope="col" className="sk-th-servers"
+              style={{ width: `clamp(88px, calc(${servers.length} * var(--dot-target) + var(--space-5)), 248px)` }}>
+              Servers
+            </th>
+            <th scope="col" className="sk-th-where">Where it may go</th>
           </tr>
         </thead>
         <tbody>
           {rows.map(row => {
-            const onByServer = new Map(row.on.map(o => [o.server, o]))
             const sources = takeSources(row, servers)
             return (
               <tr key={row.name} data-bad={row.bad ? "true" : undefined}>
@@ -464,22 +453,9 @@ function SkillTable({
                     {row.bad && <p className="sk-error" role="alert">{row.bad}</p>}
                   </div>
                 </td>
-                {servers.map(s => {
-                  const o = onByServer.get(s.id)
-                  return (
-                    <td key={s.id} className="sk-td-state">
-                      {o ? (
-                        <div className="sk-cell-state">
-                          <SkillStatePill entry={o} />
-                          {o.by && <span className="sk-srv-note">kept by {o.by}</span>}
-                          {!o.by && o.why && <span className="sk-srv-note">{o.why}</span>}
-                        </div>
-                      ) : (
-                        <span className="sk-dim">Not known</span>
-                      )}
-                    </td>
-                  )
-                })}
+                <td className="sk-td-state">
+                  <SkillDots row={row} servers={servers} />
+                </td>
                 <td className="sk-td-where">
                   <WhereChoice
                     row={row}
@@ -571,9 +547,10 @@ export function SkillsContent({
 }: SkillsContentProps) {
   const searchId = useId()
   const layout = useWideLayout(layoutProp)
-  const grouped = useMemo(() => groupSkills(view?.skills ?? [], filter), [view?.skills, filter])
+  const grouped = useMemo(() => groupSkills(view?.skills ?? [], filter, view?.servers), [view?.skills, filter, view?.servers])
   const showSearch = (view?.skills.length ?? 0) >= SKILLS_SEARCH_THRESHOLD || filter.length > 0
-  const awayServers = useMemo(() => (view?.servers ?? []).filter(s => !s.online), [view?.servers])
+  const serverErrors = useMemo(() => (view?.servers ?? []).filter(s =>
+    !s.online && s.why && !quietStates.has(s.why)), [view?.servers])
   const canAct = !offline && view?.state !== "off"
 
   const renderGroup = (rows: SkillRow[]) =>
@@ -694,14 +671,13 @@ export function SkillsContent({
                 {view.looked && <><span>·</span><span>Last looked {short(view.looked)}</span></>}
               </p>
 
-              {/* Away servers with last look time */}
-              {awayServers.length > 0 && (
-                <ul className="sk-away-list" aria-label="Servers that are away">
-                  {awayServers.map(srv => (
+              {serverErrors.length > 0 && (
+                <ul className="sk-away-list" aria-label="Server errors">
+                  {serverErrors.map(srv => (
                     <li key={srv.id} className="sk-away-item">
                       <strong>{srv.id}</strong> is away
                       {srv.at ? ` · last looked ${fmtWhen(srv.at)}` : " · not looked at yet"}
-                      {srv.why ? ` — ${srv.why}` : ""}
+                      {` — ${srv.why}`}
                     </li>
                   ))}
                 </ul>
@@ -833,7 +809,8 @@ export function SkillsContent({
                     <details className="sk-fold" open={filter.trim().length > 0 || undefined}>
                       <summary className="fold-sum">
                         <Icon name="down" size={14} />
-                        <strong>Same everywhere</strong>
+                        <strong>{grouped.same.some(row => row.on.some(o => o.state === "unknown"))
+                          ? "No known differences" : "Same everywhere"}</strong>
                         <span>{grouped.same.length} {grouped.same.length === 1 ? "skill" : "skills"}</span>
                       </summary>
                       <div className="sk-fold-body">

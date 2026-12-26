@@ -163,6 +163,11 @@ try {
   await owner.until("A member cannot rename", m => m.doc?.id === "harbor" && m.doc.name === "Harbour" && m.doc.members?.[0] === "mem" && m.doc.routing === "OWNER-ROUTING")
   mem.send("server", { id: "delta", on: false })
   await owner.until("A member cannot switch a server off", m => m.doc?.id === "delta" && m.doc.on === false && m.doc.ssh === "deploy@10.9.8.7")
+  await mem.refused("quest", { id: "h2", what: "stop", rejectState: "asking" }, ONLY)
+  const stale = "This quest has changed. Open it again to review it."
+  await owner.refused("quest", { id: "h2", what: "stop", rejectState: "planning" }, stale)
+  await owner.refused("quest", { id: "h2", what: "stop", rejectState: "asking", rejectQuestion: "closed" }, stale)
+  await owner.refused("quest", { id: "h3", what: "stop", rejectState: "delivered" }, stale)
   mem.send("quest", { id: "h2", what: "stop" })
   await mem.until("A member cannot stop their own quest", m => m.doc?.id === "h2" && m.doc.state === "stopped")
 

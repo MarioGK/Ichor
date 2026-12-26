@@ -5,12 +5,14 @@
  */
 import { memo, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
+import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
 import type { Quest, Question, QuestionPart } from "../../types.ts"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
+import { RejectQuest } from "./reject-quest.tsx"
 
 export { SECRET_CHOICES, SECRET_NOTICE }
 const WARNING = "Never type keys or passwords here. Put them in Settings."
@@ -215,7 +217,7 @@ export type QuestionCardProps = {
   body?: ReactNode
   project?: string
   queued?: boolean
-  quest?: Pick<Quest, "id" | "n" | "title" | "project">
+  quest?: Pick<Quest, "id" | "n" | "title" | "project"> & Partial<Pick<Quest, "state" | "may" | "pushed">>
   /** Workspace name when shown in a room or inbox. */
   projectName?: string
   /** Internal Ichor link to the quest page (omitted for guests). */
@@ -713,6 +715,9 @@ export const QuestionCard = memo(function QuestionCard({
             {replyForm}
           </details> : replyForm
         )}
+
+        {owner && !archived && isOpen && !isSecret && !isFallbackKind && quest && canRejectQuest(quest) &&
+          <div className="gask-actions"><RejectQuest q={quest} question={question.id} disabled={disabled} /></div>}
 
         {/* Guest waiting note */}
         {isOpen && !owner && (

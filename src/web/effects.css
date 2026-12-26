@@ -36,6 +36,30 @@
   text-overflow: ellipsis;
 }
 
+#effect[data-name="posted"] .effect-words {
+  border-color: var(--blood-bright);
+  background: var(--ground);
+  font: 500 var(--size-3)/1.3 var(--pixel);
+}
+
+#effect .effect-words[data-title] {
+  z-index: -1;
+  box-sizing: border-box;
+  width: 100%;
+  padding-inline-start: calc(3 * var(--space-6) + var(--space-3));
+  text-align: left;
+  color: var(--blood-bright);
+}
+
+#effect .effect-words[data-title]::after {
+  content: attr(data-title);
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 650 var(--size-2)/1.35 var(--font-body);
+  color: var(--text);
+}
+
 #effect[data-name="asks"] .effect-words,
 #effect[data-name="stuck"] .effect-words {
   border-color: color-mix(in srgb, var(--gold) 70%, transparent);

@@ -2,9 +2,12 @@
 import { memo, useMemo, type CSSProperties } from "react"
 import { svgUrl } from "../game/art.tsx"
 import { Glyph, type GlyphName } from "../game/kit.tsx"
-import { pixelFort } from "./pixel-fort.ts"
+import { fortParts } from "./fort-parts.ts"
+import type { RealmStyle } from "./growth.ts"
+import { capitalFlagTop, pixelFort } from "./pixel-fort.ts"
 import { type CitadelState } from "../game/sigil/world.ts"
-import { citadelStageFor } from "../game/world.tsx"
+import { citadelStageFor, GodFort } from "../game/world.tsx"
+import { WorkspaceLogo } from "../ui.tsx"
 import {
   citadelCaption,
   placeWords,
@@ -96,6 +99,10 @@ function PlaceNumbers({ layout }: { layout: PlaceLayout }) {
 }
 
 export type CitadelProps = {
+  identity?: string
+  logoId?: string
+  godTone?: CitadelPlace["tone"]
+  realmStyle?: RealmStyle
   place: CitadelPlace
   layout: WorldLayout["citadel"]
   selected: boolean
@@ -104,6 +111,10 @@ export type CitadelProps = {
 }
 
 export const Citadel = memo(function Citadel({
+  identity,
+  logoId,
+  godTone,
+  realmStyle,
   place,
   layout,
   selected,
@@ -117,12 +128,13 @@ export const Citadel = memo(function Citadel({
   const artState: CitadelState = stuckCount > 0 ? "cracked" : place.tone === "run" || place.running > 0 ? "night" : "whole"
   const { damaged } = citadelCaption(live, stuckCount)
   const { box, art, border } = layout
+  const { image, crest, size } = flagLayout(art, artStage)
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => ({
-    baseSrc: svgUrl(pixelFort(-1, artStage, place.tone, false, damaged, live)),
+    baseSrc: svgUrl(pixelFort(-1, artStage, place.tone, false, damaged, live, fortParts(identity ?? place.name, realmStyle))),
     glowSrc: pulses ? svgUrl(pixelFort(-1, artStage, place.tone, true, false)) : undefined,
-  }), [artStage, place.tone, damaged, pulses, live])
+  }), [artStage, place.tone, damaged, pulses, live, identity, place.name, realmStyle])
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()
@@ -157,6 +169,7 @@ export const Citadel = memo(function Citadel({
       >
         <img
           className="atlas-citadel-art"
+          style={image}
           src={baseSrc}
           width={art.w}
           height={art.h}
@@ -166,6 +179,7 @@ export const Citadel = memo(function Citadel({
         {glowSrc && (
           <img
             className="atlas-city-glow"
+            style={image}
             src={glowSrc}
             width={art.w}
             height={art.h}
@@ -173,8 +187,35 @@ export const Citadel = memo(function Citadel({
             draggable={false}
           />
         )}
+        <span className="atlas-crest" style={crest}>
+          {logoId ? <WorkspaceLogo projectId={identity ?? place.name} logoId={logoId} size={size} surface="raise" />
+            : <GodFort id={identity ?? place.name} stage={artStage} damaged={damaged} working={godTone === "run"} needs={godTone === "you"} size={size} />}
+        </span>
       </span>
       <PlaceBody layout={layout} damaged={damaged} />
     </button>
   )
 })
+
+// Keep the gate fixed so the crest moves up as the keep grows. A short
+// grid card has room beside the tower, or just above it in a side column.
+function flagLayout(art: Box, stage: number) {
+  const size = Math.max(14, Math.min(26, Math.round(art.h * .2)))
+  const plate = size + 4
+  const top = (capitalFlagTop(stage) - 1) / 76
+  const spare = art.w - plate
+  if (art.h < 44 && art.y < plate + 2) {
+    return {
+      size,
+      image: { width: spare },
+      crest: { left: spare, top: Math.round((art.h - plate) * top) },
+    }
+  }
+  const inset = art.y >= plate + 2 ? 0 : plate - 1
+  const height = art.h - inset
+  return {
+    size,
+    image: { top: inset, height },
+    crest: { left: Math.round(spare / 2), top: Math.round(height * top) + inset - plate + 1 },
+  }
+}

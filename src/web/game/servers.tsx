@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import type { AgentJoinEntry } from "../../agents.ts"
 import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
+import { workerRole } from "../../server-role.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
 import { liveCounts, type AgentEntry } from "../counts.ts"
@@ -27,7 +28,7 @@ import { Button, formatSince, Meter, Tabs, useClock } from "./kit.tsx"
 import { OwnServerCard } from "./own-server.tsx"
 import { OrdersToday } from "./server-orders.tsx"
 import { testsByServer, testsLabel, type MachineTest } from "./server-work.ts"
-import { angelWords, ArtIcon, hashStr, isSameDay } from "./world.tsx"
+import { angelWords, ArtIcon, isSameDay } from "./world.tsx"
 import serversCss from "./servers.css" with { type: "text" }
 
 export type TodayOrderItem = {
@@ -499,7 +500,8 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const awayOwn = own.filter(s => s.on && s.load && !s.load.online)
   const awakeAll = live.server.filter(s => s.on && s.load?.online && (!s.rented || s.rented.state === "awake"))
   const connected = live.server.filter(s => s.agent?.connected).length
-  const totalFreeGb = awakeAll.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
+  const awakeWorkers = awakeAll.filter(workerRole)
+  const totalFreeGb = awakeWorkers.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
   const otherAgents = live.server.reduce((n, s) => n + (s.other ?? 0), 0)
   const spentToday = settings?.rent_state?.day_usd ?? 0
 
@@ -544,7 +546,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
           <span><strong>{allAgents.length}</strong> active {allAgents.length === 1 ? "thread" : "threads"}</span>
           {tests > 0 && <span><strong>{tests}</strong> {tests === 1 ? "test" : "tests"}</span>}
           {otherAgents > 0 && <span><strong>{otherAgents}</strong> other work</span>}
-          {awakeAll.length > 0 && <span><strong>{totalFreeGb.toFixed(0)} GB</strong> free</span>}
+          {awakeWorkers.length > 0 && <span><strong>{totalFreeGb.toFixed(0)} GB</strong> free on workers</span>}
           {settings?.rent_state && <span><strong>{money(spentToday)}</strong> today</span>}
           {awayOwn.length > 0 && <span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span>}
         </p>
@@ -836,8 +838,8 @@ function ForgeCard({
   const owner = isOwner(live.me), other = s.other ?? 0
   const turns = up ? agents.length + tests.length + other : 0
   const work = [
-    ...tests.map(t => ({ key: t.key, who: "Test", being: hashStr("Tester") + 1, level: 1, at: t.project, does: t.does, here: undefined as string | undefined, since: t.since, href: t.href })),
-    ...agents.map(a => ({ key: a.key, who: a.who, being: a.sigil ?? hashStr(a.who) + 1, level: a.level ?? 1, at: a.projectName, does: a.does, here: a.here, since: a.since, href: a.href })),
+    ...tests.map(t => ({ key: t.key, who: "Test", being: "Tester", wearer: t.key, level: 1, at: t.project, does: t.does, here: undefined as string | undefined, since: t.since, href: t.href })),
+    ...agents.map(a => ({ key: a.key, who: a.who, being: a.sigil ?? a.who, wearer: a.wearer, level: a.level ?? 1, at: a.projectName, does: a.does, here: a.here, since: a.since, href: a.href })),
   ]
   const shown = expandAgents ? work : work.slice(0, SHOWN)
 
@@ -972,7 +974,7 @@ function ForgeCard({
               <span
                 className="sv-being"
                 aria-hidden="true"
-                ><BeingArt being={a.being} level={a.level} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} /></span>
+                ><BeingArt being={a.being} wearer={a.wearer} level={a.level} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} /></span>
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.at}</span>
                 <span className="sv-m-agent-does">{a.does}</span>

@@ -25,6 +25,7 @@ import { territory } from "./territory.ts"
 import { Outposts } from "./outposts.tsx"
 import { tradeRoads } from "./trade-roads.ts"
 import { landmarkLayout } from "./landmarks.ts"
+import { fortParts } from "./fort-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
@@ -87,12 +88,14 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
 })
 
 const CityCard = memo(function CityCard({
+  realmStyle,
   city,
   item,
   selected,
   onSelect,
   onFocus,
 }: {
+  realmStyle?: RealmStyle
   city: City
   item: WorldLayout["cities"][number]
   selected: boolean
@@ -101,8 +104,8 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered)),
-    [city.slot, city.stage, city.tone, city.delivered],
+    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, fortParts(city.founder, realmStyle))),
+    [city.slot, city.stage, city.tone, city.delivered, city.founder, realmStyle],
   )
   const glowSrc = useMemo(
     () => (city.tone === "run" ? svgUrl(pixelFort(city.slot, city.stage, city.tone, true)) : undefined),
@@ -212,6 +215,9 @@ export const WorldView = memo(function WorldView({
   toggleSize,
 }: WorldViewProps) {
   const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
+  const needs = world.citadel.needs || world.cities.some(c => c.needs)
+  const working = world.citadel.running || world.cities.some(c => c.running)
+    || [project.god, project.memberGod].some(run => run && !run.ended)
 
   const noCities = world.cities.length === 0
   const hasQuests =
@@ -257,6 +263,10 @@ export const WorldView = memo(function WorldView({
             <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} links={links} />
 
             <Citadel
+              identity={project.id}
+              logoId={project.logo?.show?.id}
+              godTone={needs ? "you" : working ? "run" : "calm"}
+              realmStyle={realmStyle}
               place={world.citadel}
               layout={layout.citadel}
               selected={selectedId === "citadel"}
@@ -270,6 +280,7 @@ export const WorldView = memo(function WorldView({
                 if (!city) return null
                 return (
                   <CityCard
+                    realmStyle={realmStyle}
                     key={city.id}
                     city={city}
                     item={item}

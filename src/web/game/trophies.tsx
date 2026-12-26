@@ -535,6 +535,7 @@ export const TrophyHallView = memo(function TrophyHallView({
                           <a className="gt-leader-link" href={lHref(latest.leader)}>
                             <BeingArt
                               being={pickBeingForLeader(latest.leader)}
+                              wearer={latest.leader.id}
                               level={latest.leader.level}
                               state="won"
                               theme={tone}
@@ -649,6 +650,7 @@ export const TrophyHallView = memo(function TrophyHallView({
                   <a className="gt-leader-link" href={lHref(liftedRelic.leader)}>
                     <BeingArt
                       being={pickBeingForLeader(liftedRelic.leader)}
+                      wearer={liftedRelic.leader.id}
                       level={liftedRelic.leader.level}
                       state="won"
                       theme={tone}

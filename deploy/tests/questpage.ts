@@ -372,7 +372,7 @@ for (const q of quests) {
   }
 
   const askHtml = renderPage(byKey.asking)
-  has(askHtml, "asking", "Start", "Stop")
+  has(askHtml, "asking", "Start", "Reject quest")
   need(button(askHtml, "Change"), "asking: missing Change")
   need(hasText(askHtml, byKey.asking!.plan!.summary) || hasText(askHtml, "Play a soft chime"), "asking: missing what the plan gives")
   need(askHtml.includes("Taken for granted") && askHtml.includes("Risks") && askHtml.includes("Tests"), "asking: missing Plan subsections")

@@ -404,7 +404,7 @@ try {
         init.text)
       ok("beta card has no button", init.buttons === 0, `buttons=${init.buttons}`)
       ok("sums and the count of machines leave beta out",
-        init.line.includes("2 of 2 awake") && init.line.includes("62 GB free") && init.heading.includes("Machines (2)"),
+        init.line.includes("2/2 awake") && init.line.includes("62 GB free on workers") && init.heading.includes("Machines (2)"),
         `${init.line} | ${init.heading}`)
       ok("normal state has no short-memory warning", init.shortAttr === null && !init.text.includes("memory is short"))
 

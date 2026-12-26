@@ -1,11 +1,25 @@
 import type { CityTone } from "./cities.ts"
 
+export type Paint = (color: string, path: string) => void
+export type Bar = (x: number, y: number, w: number, h: number) => string
+export type FortKit = {
+  roof: string
+  wing: string
+  crown: (paint: Paint, bar: Bar, x: number, tip: number, radius: number, color: string, trim: string) => void
+  flag: (bar: Bar) => string
+  gate: (paint: Paint, trim: string) => void
+}
+
 const roofs = ["#b42543", "#844579", "#4f547e", "#a05934", "#416373"] as const
 
+const capitalHeight = (level: number) => 19 + level*2
+// Central tower at y=61, with a 17px roof and 8px pole on the 64 × 76 grid.
+export const capitalFlagTop = (level: number) => 61 - capitalHeight(level) - 17 - 8
+
 /** One SVG pixel grid for the Atlas and the project list. Only the windows pulse. */
-export function pixelFort(slot: number, stage: number, tone: CityTone, glow = false, damaged = false, delivered = 0): string {
+export function pixelFort(slot: number, stage: number, tone: CityTone, glow = false, damaged = false, delivered = 0, kit?: FortKit): string {
   const capital = slot < 0
-  const roof = roofs[(slot + 1) % roofs.length]!
+  const roof = kit?.roof ?? roofs[(slot + 1) % roofs.length]!
   const ink = "#190f21"
   const level = Math.min(capital ? 8 : 5, Math.max(1, stage))
   const rank = Math.min(4, Math.floor(delivered / (capital ? 50 : 20)) - (capital ? 0 : 1))
@@ -26,21 +40,25 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     }
     paint(ink, recesses)
     paint("#ffbd69", lights)
-    for (let j = 0; j <= 2*a+1; j++) {
-      const d = Math.floor(j / 2)
-      tiles += bar(x-d, tip+j, 2*d+1, 1)
-      edge += bar(x-d, tip+j, 1, 1)
+    const edgeColor = rank >= 3 ? "#ffe491" : "#f68562"
+    if (kit) kit.crown(paint, bar, x, tip, a, color, edgeColor)
+    else {
+      for (let j = 0; j <= 2*a+1; j++) {
+        const d = Math.floor(j / 2)
+        tiles += bar(x-d, tip+j, 2*d+1, 1)
+        edge += bar(x-d, tip+j, 1, 1)
+      }
+      paint(ink, `M${x} ${tip-3}l${a+3} ${a*2+5}h-${a*2+5}Z`)
+      paint(color, tiles)
+      paint(edgeColor, edge)
     }
-    paint(ink, `M${x} ${tip-3}l${a+3} ${a*2+5}h-${a*2+5}Z`)
-    paint(color, tiles)
-    paint(rank >= 3 ? "#ffe491" : "#f68562", edge)
     if (rank >= 2) paint(trim, bar(x-a+1, top-4, 2*a-1, 1))
     if (flag) {
       paint(ink, bar(x, tip-8, 1, 10))
       const flagRow = (offset: number, y: number, w: number, h: number) =>
         bar(x < 32 ? x+1-offset-w : x+offset, tip+y, w, h)
       paint(tone === "you" ? "#ffce70" : tone === "run" ? "#70c5fa" : "#ed3550",
-        flagRow(1, -8, 5, 5) + flagRow(6, -7, 4, 4) + flagRow(10, -8, 2, 3))
+        kit ? kit.flag(flagRow) : flagRow(1, -8, 5, 5) + flagRow(6, -7, 4, 4) + flagRow(10, -8, 2, 3))
       paint("#ffe3ac", flagRow(1, -8, 4, 1))
     }
   }
@@ -52,13 +70,13 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     paint("#9f5152", "M7 62h50v6H7zM12 60h40v11H12z")
     paint("#54253b", "M8 64h48v4H8zM14 63h36v9H14z")
     // The old watch post becomes a keep, then gains a second ward and a curtain wall.
-    const height = capital ? 19 + level*2 : 12 + level*3
+    const height = capital ? capitalHeight(level) : 12 + level*3
     const flank = slot % 2 ? 1 : -1
     for (const side of [-1,1]) {
       if (level >= (side === flank ? 3 : 4)) tower(32+side*22, 64, 3, height-12, roof)
       if (level >= 3 || (level === 2 && (capital || side === flank))) {
         const rise = capital ? (level >= 6 ? 4 : 0) : (side === flank ? 3 : -2)
-        tower(32+side*13, 61, 4, height-8+rise, "#515077", capital ? level >= 7 : level >= 5 && side === flank)
+        tower(32+side*13, 61, 4, height-8+rise, kit?.wing ?? "#515077", capital ? level >= 7 : level >= 5 && side === flank)
       }
     }
     tower(32, 61, capital ? 7 : 6, height, roof, true)
@@ -88,6 +106,7 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     paint(ink, "M29 57h7v10h-7z")
     paint("#ff6c39", "M30 58h5v8h-5z")
     paint("#ffd78b", "M31 58h3v8h-3zM28 67h9v1h-9zM26 69h13v1H26zM24 71h17v1H24z")
+    kit?.gate(paint, trim)
     if (damaged) paint(ink, "M36 28h4l-6 8 4 4-9 10 4-9-3-4Z")
   }
   const view = capital ? "0 0 64 76" : "0 10 64 66"

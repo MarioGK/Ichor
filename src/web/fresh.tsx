@@ -5,6 +5,10 @@ import { dropFits, freshNoteIds } from "../fresh-notes.ts"
 import type { Fresh, Message, Project, Routine } from "../types.ts"
 import { holds, order, useOwner } from "./live.ts"
 import { clock, day, go, Icon, short } from "./ui.tsx"
+import { injectStyleOnce } from "./style-once.ts"
+import css from "./fresh.css" with { type: "text" }
+
+injectStyleOnce("fresh", css)
 
 /** Formats the time shown on a Fresh start line: always includes the clock time. */
 export function freshTime(at: number): string {

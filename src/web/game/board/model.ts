@@ -3,6 +3,7 @@
  */
 import { pickFirst } from "../../../first.ts"
 import type { ModelNames } from "../../../model-words.ts"
+import { workerRole } from "../../../server-role.ts"
 import {
   eta,
   say,
@@ -55,7 +56,7 @@ function median(values: number[]): number | undefined {
 }
 
 function projectServersFor(project: Project | undefined, servers: readonly Server[]): Server[] {
-  const enabled = servers.filter(s => s.on)
+  const enabled = servers.filter(s => s.on && workerRole(s))
   if (!project || project.rule === "any") return enabled
   const set = new Set(project.servers ?? [])
   if (project.rule === "only") return enabled.filter(s => set.has(s.id))

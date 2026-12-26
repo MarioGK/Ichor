@@ -1,7 +1,7 @@
 /**
  * Server-rendered checks for the Blood Atlas world map (citadel, cities, roads, controls, calm CSS):
  * - 0, 1, 8 and 20 cities with 3 and 150 quests: one button per city with its full name,
- *   no single quest title and no quest id as data-place anywhere, one road per city (calm -> run -> you)
+ *   no quest title drawn at rest and no quest id as data-place anywhere, one road per city (calm -> run -> you)
  * - at most one moving glow (.atlas-city-glow) in each running city/citadel and none in calm or gold ones
  * - gold only on places that need the owner
  * - all three controls named ('Zoom out', 'Whole world', 'Zoom in') outside .atlas-world, Whole world disabled when isWhole
@@ -303,7 +303,12 @@ for (const cities of CITY_COUNTS) {
         lastRank = rank
       }
 
-      // No single quest as data-place and no quest title on the world map
+      // The party button names its quest for screen readers. Titles only appear visually on inspection.
+      const visibleText = unescapeHtml(bodyHtml.replace(/<[^>]+>/g, ""))
+      for (const [tag] of bodyHtml.matchAll(/<button\b[^>]*class="atlas-journey"[^>]*>/g)) {
+        const quest = quests.find(q => q.id === readAttr(tag, "data-party"))
+        need(quest && readAttr(tag, "aria-label")?.startsWith(`#${quest.n} ${quest.title}.`), `${label}: wrong accessible quest name on a party`)
+      }
       const allPlaceIds = new Set([...bodyHtml.matchAll(/data-place="([^"]+)"/g)].map(m => m[1]!))
       const expectedPlaces = new Set(["citadel", ...world.cities.map(c => c.id)])
       for (const id of allPlaceIds) {
@@ -321,7 +326,7 @@ for (const cities of CITY_COUNTS) {
       for (const q of quests) {
         need(!allPlaceIds.has(q.id), `${label}: quest id ${q.id} appeared as data-place`)
         if (q.title.length >= 4 && !allowedText.has(q.title) && !world.cities.some(c => c.name.includes(q.title))) {
-          need(!hasText(bodyHtml, q.title), `${label}: quest title "${q.title}" leaked onto world map`)
+          need(!visibleText.includes(q.title), `${label}: quest title "${q.title}" visible on the map before inspection`)
         }
       }
 

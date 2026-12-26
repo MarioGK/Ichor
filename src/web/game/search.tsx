@@ -136,6 +136,8 @@ type SearchEntry = {
   place?: string
   projectId?: string
   sigil?: number
+  wearer?: string
+  level?: number
   at?: number
   asksFirst?: boolean
   run: () => void
@@ -427,6 +429,8 @@ export function buildLocalEntries(opts: {
         place: p.name,
         projectId: p.id,
         sigil: l.avatar,
+        wearer: l.id,
+        level: l.level,
         run: () => onNavigate(`w/${l.project}/leaders/${l.id}`),
       })
     }
@@ -972,7 +976,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
                               <span
                                 style={{ display: "inline-flex", width: 24, height: 24, flex: "none" }}
                                 aria-hidden="true"
-                                ><BeingArt being={entry.sigil} level={2} state={"working"} theme={tone === "light" ? "light" : "dark"} size={24} /></span>
+                                ><BeingArt being={entry.sigil} wearer={entry.wearer} level={entry.level} state={"working"} theme={tone === "light" ? "light" : "dark"} size={24} /></span>
                             ) : (
                               <KindGlyph kind={entry.kind} tone={tone} size={15} />
                             )}

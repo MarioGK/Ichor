@@ -1,0 +1,73 @@
+:is([data-god], [data-nav], [data-party], .atlas-city, .atlas-citadel, [data-quest]:not(main), [data-leader], a[data-place], button[data-place]) {
+  -webkit-touch-callout: none;
+}
+
+dialog.context-menu {
+  position: fixed;
+  inset: var(--menu-y, 0) auto auto var(--menu-x, 0);
+  margin: 0;
+  width: min(264px, calc(100vw - var(--space-4)));
+  max-width: none;
+  max-height: calc(100dvh - var(--space-4));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1);
+  border: 1px solid var(--seam-2);
+  border-top: 2px solid var(--blood-border);
+  border-radius: var(--round);
+  background: var(--plate);
+  color: var(--text);
+  box-shadow: 0 var(--space-2) var(--space-5) var(--shadow);
+}
+.context-menu::backdrop { background: transparent; }
+.context-menu header {
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-2);
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--seam);
+}
+.context-menu strong {
+  flex: 1;
+  font: 600 var(--size-4)/1.25 var(--pixel);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.context-menu .gk-btn {
+  border: 0;
+  padding: var(--space-2);
+  background: transparent;
+  box-shadow: none;
+  color: var(--silver);
+  min-height: var(--tap);
+  font-size: var(--size-3);
+  text-align: left;
+}
+.context-menu header .gk-btn { min-width: var(--tap); }
+.context-menu [role=menuitem] {
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-3);
+}
+.context-menu [role=menuitem] svg { color: var(--dim); }
+.context-menu .gk-btn:is(:focus-visible,:hover) {
+  color: var(--text);
+  background: var(--blood-soft);
+  box-shadow: inset 2px 0 var(--blood-bright);
+  outline: none;
+}
+.context-menu .gk-btn:is(:focus-visible,:hover) svg { color: var(--blood-bright); }
+@media (min-width: 761px) and (pointer: fine) {
+  .context-menu .gk-btn { min-height: var(--space-6); font-size: var(--size-2); }
+  .context-menu header .gk-btn { min-width: var(--space-6); }
+}
+@media (max-width: 760px) {
+  dialog.context-menu {
+    inset: auto var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
+    width: auto;
+    max-height: calc(100dvh - var(--space-5) - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+  }
+  .context-menu::backdrop { background: var(--shadow); }
+}

@@ -72,14 +72,20 @@ try {
           && document.documentElement.scrollWidth <= innerWidth && pane.scrollWidth <= pane.clientWidth
       })()`), `Growth must show eight of fifteen deliveries to level 3 and seven matching city levels at ${width}px with no overflow`)
       const next = '.atlas-growth-options button[aria-pressed="false"]'
+      const forts = () => page.eval<string[]>("[...document.querySelectorAll('.atlas-city-art, .atlas-citadel-art')].map(img => img.src)")
+      const first = await forts()
+      assert.equal(first.length, 8)
       const selection = await page.eval<string>(`${query(next)}.innerText`)
       await activate(page, next, touch)
       await page.waitFor(`${query('.atlas-growth-options button[aria-pressed="true"]')}?.innerText === ${JSON.stringify(selection)}`, { label: "appearance selected" })
       const appearance = await page.eval<string>(`${query("main.atlas")}.dataset.realm`)
       assert.ok(appearance)
+      const restyled = await forts()
+      assert.ok(first.every((url, i) => restyled[i] !== url), "Apply the selected material to every city and the Citadel")
       await page.reload()
       await ready(page)
       await page.waitFor(`${query("main.atlas")}?.dataset.realm === ${JSON.stringify(appearance)}`, { label: "appearance restored" })
+      assert.deepEqual(await forts(), restyled, "Every modular fort must keep its appearance across reloads")
       console.log(`${width}px Atlas next level, seven cities and the selected appearance survived reload.`)
     }
   })

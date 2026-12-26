@@ -90,9 +90,11 @@ function roadTo(home: { box: Box; art: Box }, city: { box: Box; art: Box }) {
   const end = cx - side * city.art.w * .42
   const y = beside ? b.y - 18 : south ? a.y + a.h * .8 : a.y - 10
   const cy = b.y - 8
-  const mx = (start + end) / 2
+  // A full party spans three travelers. Leave that clearance as the road rounds a northern label.
+  const mid = (start + end) / 2
+  const mx = south || y - cy < 48 ? mid : cx - side * Math.max(Math.abs(mid - cx), b.w / 2 + 48)
   const bend = Math.min(beside ? 8 : 48, Math.round(Math.hypot(start-end, y-cy) * .24))
-  return `M ${start} ${y} C ${mx} ${y+bend} ${mx} ${cy-bend} ${end} ${cy}`
+  return `M ${start} ${y} C ${mid} ${y+bend} ${mx} ${cy-bend} ${end} ${cy}`
 }
 
 /** Use the nearest free label position. Large worlds retain the fully measured, pannable layout. */

@@ -5,4 +5,13 @@ export const GOD_HOME = "beta-gods"
 const betaAddress = /^(?:ssh:\/\/)?(?:[^@/]+@)?(?:beta(?:-gods)?(?:\.[a-z0-9-]+\.ts\.net)?|10\.10\.10\.106)(?::\d+)?$/i
 export const forGods = (s: Server) => s.id === GOD_HOME && s.only === "gods" && !s.rented
   && (s.ssh === null || betaAddress.test(s.ssh))
-export const worker = (s: Server) => !s.only && s.id !== GOD_HOME && s.id !== "beta" && !betaAddress.test(s.ssh ?? "")
+/** The same role check is available to worker pickers even when SSH destinations are hidden. */
+export const workerName = (id: string) => id !== GOD_HOME && id !== "beta"
+export const workerRole = (s: Server) => !s.only && workerName(s.id)
+export function worker(s: Server) {
+  if (!workerRole(s)) return false
+  // Also reserve beta's local DNS spelling and absolute host names. Only the
+  // dedicated record above can actually receive conversations or reviews.
+  const ssh = (s.ssh ?? "").replace(/\.(?:local\.?)?(?=(:\d+)?$)/i, "")
+  return !betaAddress.test(ssh)
+}

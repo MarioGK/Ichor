@@ -56,6 +56,8 @@ export function Now({ items, label = "Now", count, now: overrideNow, onSelect, c
             <>
               <SigilFrameView
                 sigil={d.sigil}
+                wearer={d.wearer}
+                level={d.level}
                 being={d.sigil !== undefined ? Math.max(1, d.sigil) : d.who}
                 kind={d.kind}
                 beingState={d.kind === "judge" ? "fighting" : "working"}

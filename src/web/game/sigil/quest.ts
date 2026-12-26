@@ -2,8 +2,8 @@
  * Pure compositional quest sigil engine: (subject, act, ground, state, options) -> SVG string.
  *
  * Two-tier optical sizing:
- *   - size <= 28 px (micro): thin plate border, oversized subject filling the field, Act distilled to ONE bold red cue.
- *   - size >= 32 px or omitted (full): full faceted plate bevels, morphology-driven Act (by subject.form), full State overlay.
+ *   - size <= 28 px (micro): pixel rim, oversized subject filling the field, Act distilled to ONE bold red cue.
+ *   - size >= 32 px or omitted (full): two-tone stepped rim, morphology-driven Act (by subject.form), full State overlay.
  *
  * Lazy pack architecture:
  *   - Core 48 subjects live in subjects.ts; Artist A's subjects live in subjects-a.ts and load on demand via ensureSubjects().
@@ -19,6 +19,7 @@ import {
   type SubjectSockets,
   type Tone,
 } from "./subjects.ts"
+import { steppedAct, steppedPath } from "./quest-pixels.ts"
 import type { SubjectAId } from "./subjects-a.ts"
 import type { SubjectBId } from "./subjects-b.ts"
 import { ACT_B_IDS, buildFullActB, buildMicroActB, type ActBId } from "./acts-b.ts"
@@ -42,7 +43,7 @@ export type SigilTheme = "dark" | "light" | "silhouette"
 
 export interface SigilOptions {
   theme?: SigilTheme
-  /** Rendered pixel size; <= 28 activates micro mode (thinner rim, larger subject, single-cue act). */
+  /** Rendered pixel size; <= 28 activates micro mode (larger subject, single-cue act). */
   size?: number
   /** Optional prefix for deterministic SVG mask IDs. */
   idPrefix?: string
@@ -143,10 +144,6 @@ export const SUBJECTS = CORE_SUBJECTS
 interface GroundPiece {
   id: GroundId
   outer: string
-  bevelHi: string
-  bevelLo: string
-  inner: string
-  microInner: string
   buildingTicks: string
   judgeNotches: string
   seat: readonly [number, number]
@@ -175,28 +172,28 @@ interface Palette {
 const PALETTES: Record<Exclude<SigilTheme, "silhouette">, Record<QuestState, Palette>> = {
   dark: {
     planned: {
-      hi: "#9aa3b2", mid: "#6c7484", lo: "#424854", void: "#08090c",
-      aHi: "#7d8696", aMid: "#565d6b", aLo: "#323742",
-      plate: "#08090c", plateLive: "#08090c",
-      rimHi: "#6c7484", rimLo: "#3c424e", rimActive: "#6c7484",
+      hi: "#b8adbf", mid: "#87788d", lo: "#574c62", void: "#100d15",
+      aHi: "#958498", aMid: "#685873", aLo: "#493d52",
+      plate: "#100d15", plateLive: "#100d15",
+      rimHi: "#87788d", rimLo: "#47394e", rimActive: "#87788d",
     },
     building: {
-      hi: "#e9edf5", mid: "#9aa3b2", lo: "#565d6b", void: "#08090c",
-      aHi: "#f0203a", aMid: "#b3122a", aLo: "#5c0a16",
-      plate: "#08090c", plateLive: "#08090c",
-      rimHi: "#c2cad6", rimLo: "#565d6b", rimActive: "#f0203a",
+      hi: "#fff4ee", mid: "#b8adbf", lo: "#685873", void: "#100d15",
+      aHi: "#ff4865", aMid: "#ba2048", aLo: "#741735",
+      plate: "#100d15", plateLive: "#100d15",
+      rimHi: "#dfced7", rimLo: "#685873", rimActive: "#ff4865",
     },
     judge: {
-      hi: "#e9edf5", mid: "#9aa3b2", lo: "#565d6b", void: "#08090c",
-      aHi: "#f0203a", aMid: "#b3122a", aLo: "#5c0a16",
-      plate: "#08090c", plateLive: "#160609",
-      rimHi: "#e9edf5", rimLo: "#b7c0cf", rimActive: "#f0203a",
+      hi: "#fff4ee", mid: "#b8adbf", lo: "#685873", void: "#100d15",
+      aHi: "#ff4865", aMid: "#ba2048", aLo: "#741735",
+      plate: "#100d15", plateLive: "#28131e",
+      rimHi: "#fff4ee", rimLo: "#bda9c3", rimActive: "#ff4865",
     },
     live: {
-      hi: "#f2f5fa", mid: "#aab3c2", lo: "#5c6473", void: "#08090c",
-      aHi: "#f0203a", aMid: "#b3122a", aLo: "#5c0a16",
-      plate: "#140508", plateLive: "#26070d",
-      rimHi: "#f0203a", rimLo: "#8a0e20", rimActive: "#f0203a",
+      hi: "#fff4ee", mid: "#d4c0d2", lo: "#80677f", void: "#100d15",
+      aHi: "#ff4865", aMid: "#ba2048", aLo: "#741735",
+      plate: "#2b111c", plateLive: "#351524",
+      rimHi: "#ff4865", rimLo: "#961e42", rimActive: "#ff4865",
     },
   },
   light: {
@@ -237,39 +234,27 @@ const SILHOUETTE_PALETTE: Palette = {
 export const GROUNDS: Record<GroundId, GroundPiece> = {
   tile: {
     id: "tile",
-    outer: "M14 5H50L59 14V50L50 59H14L5 50V14Z",
-    bevelHi: "M14 5H50L59 14L56 15.5L48.5 8H15.5L8 15.5V48.5L5 50V14Z",
-    bevelLo: "M59 14V50L50 59H14L5 50L8 48.5L15.5 56H48.5L56 48.5V15.5Z",
-    inner: "M15.5 8H48.5L56 15.5V48.5L48.5 56H15.5L8 48.5V15.5Z",
-    microInner: "M14.5 6.8H49.5L57.2 14.5V49.5L49.5 57.2H14.5L6.8 49.5V14.5Z",
-    buildingTicks: "M5 23V14L14 5H23M59 41V50L50 59H41",
-    judgeNotches: "M5 26.5L10.5 32L5 37.5ZM59 26.5L53.5 32L59 37.5ZM26.5 5L32 10.5L37.5 5ZM26.5 59L32 53.5L37.5 59Z",
+    outer: "M4 32V12H8V8H12V4H52V8H56V12H60V52H56V56H52V60H12V56H8V52H4Z",
+    buildingTicks: "M4 24V12H8V8H12V4H24M60 40V52H56V56H52V60H40",
+    judgeNotches: "M4 28H10V36H4ZM54 28H60V36H54ZM28 4H36V10H28ZM28 54H36V60H28Z",
     seat: [32, 32], scale: 0.92,
     microSeat: [32, 32], microScale: 1.04,
     walls: [8, 56],
   },
   hex: {
     id: "hex",
-    outer: "M32 2.5L58 17.5V46.5L32 61.5L6 46.5V17.5Z",
-    bevelHi: "M32 2.5L58 17.5L55 19.2L32 6L9 19.2V44.8L6 46.5V17.5Z",
-    bevelLo: "M58 17.5V46.5L32 61.5L6 46.5L9 44.8L32 58L55 44.8V19.2Z",
-    inner: "M32 6L55 19.2V44.8L32 58L9 44.8V19.2Z",
-    microInner: "M32 4.5L56.2 18.5V45.5L32 59.5L7.8 45.5V18.5Z",
-    buildingTicks: "M6 27V17.5L21 8.8M58 37V46.5L43 55.2",
-    judgeNotches: "M6 26.5L11.5 32L6 37.5ZM58 26.5L52.5 32L58 37.5ZM32 2.5L27.5 8.5H36.5ZM32 61.5L27.5 55.5H36.5Z",
+    outer: "M6 32V16H12V12H20V8H28V4H36V8H44V12H52V16H58V48H52V52H44V56H36V60H28V56H20V52H12V48H6Z",
+    buildingTicks: "M6 28V16H12V12H20V8H24M58 36V48H52V52H44V56H40",
+    judgeNotches: "M6 28H12V36H6ZM52 28H58V36H52ZM28 4H36V10H28ZM28 54H36V60H28Z",
     seat: [32, 32], scale: 0.9,
     microSeat: [32, 32], microScale: 1.0,
     walls: [9, 55],
   },
   shield: {
     id: "shield",
-    outer: "M11 4.5H53L57 8.5V35L32 61.5L7 35V8.5Z",
-    bevelHi: "M11 4.5H53L57 8.5L54 10L51.5 7.5H12.5L10 10V34L7 35V8.5Z",
-    bevelLo: "M57 8.5V35L32 61.5L7 35L10 34L32 57L54 34V10Z",
-    inner: "M12.5 7.5H51.5L54 10V34L32 57L10 34V10Z",
-    microInner: "M11.8 6.2H52.2L55.2 9.2V34.5L32 59.2L8.8 34.5V9.2Z",
-    buildingTicks: "M7 21V8.5L11 4.5H24M57 26V35L44 48.5",
-    judgeNotches: "M7 21.5L12.5 27L7 32.5ZM57 21.5L51.5 27L57 32.5ZM26.5 4.5L32 10L37.5 4.5ZM32 61.5L27.5 54.5H36.5Z",
+    outer: "M6 32V10H10V6H54V10H58V38H54V44H50V48H44V52H40V56H36V60H28V56H24V52H20V48H14V44H10V38H6Z",
+    buildingTicks: "M6 22V10H10V6H24M58 28V38H54V44H50V48H44V52",
+    judgeNotches: "M6 22H12V30H6ZM52 22H58V30H52ZM28 6H36V12H28ZM28 54H36V60H28Z",
     seat: [32, 30.5], scale: 0.88,
     microSeat: [32, 30.5], microScale: 0.98,
     walls: [10, 54],
@@ -277,26 +262,18 @@ export const GROUNDS: Record<GroundId, GroundPiece> = {
   },
   crest: {
     id: "crest",
-    outer: "M32 1.5L40 9.5L46 7L57 12L60 22L56.5 34L59 41L50 51.5L32 62.5L14 51.5L5 41L7.5 34L4 22L7 12L18 7L24 9.5Z",
-    bevelHi: "M32 1.5L40 9.5L46 7L57 12L60 22L56.5 23L54.2 14.5L45.5 10.5L39.5 13L32 5.5L24.5 13L18.5 10.5L9.8 14.5L7.5 23L10.5 34L8.5 40L5 41L7.5 34L4 22L7 12L18 7L24 9.5Z",
-    bevelLo: "M60 22L56.5 34L59 41L50 51.5L32 62.5L14 51.5L5 41L8.5 40L16.5 49L32 58.5L47.5 49L55.5 40L53.5 34L56.5 23Z",
-    inner: "M32 5.5L39.5 13L45.5 10.5L54.2 14.5L56.5 23L53.5 34L55.5 40L47.5 49L32 58.5L16.5 49L8.5 40L10.5 34L7.5 23L9.8 14.5L18.5 10.5L24.5 13Z",
-    microInner: "M32 3.5L39.8 11.2L45.8 8.8L55.5 13.2L58.2 22.5L55 34L57.2 40.5L48.8 50.2L32 60.5L15.2 50.2L6.8 40.5L9 34L5.8 22.5L8.5 13.2L18.2 8.8L24.2 11.2Z",
-    buildingTicks: "M4 22L7 12L18 7M59 41L50 51.5L38 58.8",
-    judgeNotches: "M7.5 29L13 34L7.5 39ZM56.5 29L51 34L56.5 39ZM32 1.5L28 8H36ZM32 62.5L28 56H36Z",
+    outer: "M8 32V26H4V14H8V10H16V6H20V10H26V8H28V4H36V8H38V10H44V6H48V10H56V14H60V26H56V38H60V44H54V48H48V52H42V56H36V60H28V56H22V52H16V48H10V44H4V38H8Z",
+    buildingTicks: "M4 24V14H8V10H16V6H20M60 40V44H54V48H48V52H42V56H38",
+    judgeNotches: "M8 28H14V36H8ZM50 28H56V36H50ZM28 4H36V10H28ZM28 54H36V60H28Z",
     seat: [32, 33], scale: 0.9,
     microSeat: [32, 33], microScale: 1.0,
     walls: [10, 54],
   },
   diamond: {
     id: "diamond",
-    outer: "M29.5 2H34.5L62 29.5V34.5L34.5 62H29.5L2 34.5V29.5Z",
-    bevelHi: "M29.5 2H34.5L62 29.5L58.5 30.8L33.5 5.8H30.5L5.5 30.8V33.2L2 34.5V29.5Z",
-    bevelLo: "M62 29.5V34.5L34.5 62H29.5L2 34.5L5.5 33.2L30.5 58.2H33.5L58.5 33.2V30.8Z",
-    inner: "M30.5 5.8H33.5L58.5 30.8V33.2L33.5 58.2H30.5L5.5 33.2V30.8Z",
-    microInner: "M30 4H34L60 30V34L34 60H30L4 34V30Z",
-    buildingTicks: "M2 29.5L19 12.5M62 34.5L45 51.5",
-    judgeNotches: "M29.5 2H34.5L32 8.5ZM29.5 62H34.5L32 55.5ZM2 29.5V34.5L8.5 32ZM62 29.5V34.5L55.5 32Z",
+    outer: "M4 32V28H8V24H12V20H16V16H20V12H24V8H28V4H36V8H40V12H44V16H48V20H52V24H56V28H60V36H56V40H52V44H48V48H44V52H40V56H36V60H28V56H24V52H20V48H16V44H12V40H8V36H4Z",
+    buildingTicks: "M4 32V28H8V24H12V20H16V16H20V12M60 32V36H56V40H52V44H48V48H44V52",
+    judgeNotches: "M4 28H10V36H4ZM54 28H60V36H54ZM28 4H36V10H28ZM28 54H36V60H28Z",
     seat: [32, 32], scale: 0.78,
     microSeat: [32, 32], microScale: 0.88,
     walls: [10, 54],
@@ -304,13 +281,9 @@ export const GROUNDS: Record<GroundId, GroundPiece> = {
   },
   arch: {
     id: "arch",
-    outer: "M32 2.5L56 17.5V59H8V17.5Z",
-    bevelHi: "M32 2.5L56 17.5L53 19.2L32 6L11 19.2V56L8 59V17.5Z",
-    bevelLo: "M56 17.5V59H8L11 56H53V19.2Z",
-    inner: "M32 6L53 19.2V56H11V19.2Z",
-    microInner: "M32 4.5L54.2 18.5V57.2H9.8V18.5Z",
-    buildingTicks: "M8 29V17.5L22 8.8M56 44V59H41",
-    judgeNotches: "M8 29L13.5 34.5L8 40ZM56 29L50.5 34.5L56 40ZM32 2.5L27.5 8.5H36.5ZM26.5 59L32 53.5L37.5 59Z",
+    outer: "M8 32V18H14V14H20V10H26V6H38V10H44V14H50V18H56V58H8Z",
+    buildingTicks: "M8 28V18H14V14H20V10H26M56 42V58H40",
+    judgeNotches: "M8 28H14V36H8ZM50 28H56V36H50ZM28 6H36V12H28ZM28 52H36V58H28Z",
     seat: [32, 35], scale: 0.89,
     microSeat: [32, 35], microScale: 0.99,
     walls: [11, 53],
@@ -388,6 +361,17 @@ function buildMendKintsugi(sub: SubjectPiece<string>, p: Palette, micro: boolean
   }
 }
 
+/** A cut through the heart socket. Flip the sprite instead of rotating the
+ * finished paths so its two edges stay on the same pixel grid as the subject. */
+function sever(hx: number, hy: number, cut: number, p: Palette, micro: boolean): ActBuild {
+  const transform = `translate(${hx} ${hy}) scale(1 ${cut > 0 ? -1 : 1})`
+  const maskCut = `<path transform="${transform}" d="M-26 20L18 -24H30L-14 20Z" fill="#000"/>`
+  const front = `<g transform="${transform}">` +
+    `<path d="M-16 16L-14 10L10 -14L16 -16Z" fill="${p.aHi}"/>` +
+    `<path d="M-16 16L16 -16L14 -10L-10 14Z" fill="${micro ? p.aHi : p.aMid}"/></g>`
+  return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
+}
+
 function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: Palette): ActBuild {
   const s = sub.sockets
   const [hx, hy] = s.heart
@@ -446,15 +430,7 @@ function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p:
         front: `<path d="M${wL} ${r1(barY - 2.6)}H${r1(lx + 2)}V${r1(barY + 2.6)}H${wL}ZM${r1(rx - 2)} ${r1(barY - 2.6)}H${wR}V${r1(barY + 2.6)}H${r1(rx - 2)}Z" fill="${p.aHi}"/>`,
       }
     }
-    case "sever": {
-      const deg = cut > 0 ? 42 : -42
-      return {
-        subjectTransform: "", ghostSvg: "",
-        maskCut: `<rect x="${r1(hx - 28)}" y="${r1(hy - 4)}" width="56" height="8" transform="rotate(${deg} ${hx} ${hy})" fill="#000"/>`,
-        back: "",
-        front: `<path d="M${r1(hx - 23)} ${hy}L${r1(hx - 16)} ${r1(hy - 2.8)}H${r1(hx + 16)}L${r1(hx + 23)} ${hy}L${r1(hx + 16)} ${r1(hy + 2.8)}H${r1(hx - 16)}Z" transform="rotate(${deg} ${hx} ${hy})" fill="${p.aHi}"/>`,
-      }
-    }
+    case "sever": return sever(hx, hy, cut, p, true)
     case "seek": {
       return {
         subjectTransform: "", ghostSvg: "",
@@ -690,17 +666,7 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
       return { subjectTransform: `translate(32 32) scale(${k}) translate(-32 -32)`, ghostSvg: "", maskCut, back: "", front }
     }
 
-    case "sever": {
-      const slashDeg = cut > 0 ? 42 : -42
-      const maskCut = `<rect x="${r1(hx - 28)}" y="${r1(hy - 3.3)}" width="56" height="6.6" transform="rotate(${slashDeg} ${hx} ${hy})" fill="#000"/>`
-      const front =
-        `<g transform="rotate(${slashDeg} ${hx} ${hy})">` +
-        `<path d="M${r1(hx - 23)} ${hy}L${r1(hx - 16.5)} ${r1(hy - 2.4)}H${r1(hx + 16.5)}L${r1(hx + 23)} ${hy}Z" fill="${p.aHi}"/>` +
-        `<path d="M${r1(hx - 23)} ${hy}H${r1(hx + 23)}L${r1(hx + 16.5)} ${r1(hy + 2.4)}H${r1(hx - 16.5)}Z" fill="${p.aMid}"/>` +
-        `</g>`
-      return { subjectTransform: "", ghostSvg: "", maskCut, back: "", front }
-    }
-
+    case "sever": return sever(hx, hy, cut, p, false)
     case "seek": {
       const k = 0.86
       const shx = r1(32 + (hx - 32) * k)
@@ -863,22 +829,20 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
   }
 }
 
-function renderStateOverlay(ground: GroundPiece, state: QuestState, p: Palette, silhouette: boolean, micro: boolean): string {
-  if (silhouette) return ""
-  const sw = micro ? 1.8 : 2.4
-  switch (state) {
-    case "planned":
-      return `<path d="${ground.outer}" fill="none" stroke="${p.rimHi}" stroke-width="${micro ? 1.8 : 2}" stroke-dasharray="${micro ? "4 3" : "5 3.5"}" stroke-linejoin="miter"/>`
-    case "building":
-      return `<path d="${ground.buildingTicks}" fill="none" stroke="${p.rimActive}" stroke-width="${micro ? 2.2 : 2.6}" stroke-linejoin="miter"/>`
-    case "judge":
-      return (
-        `<path d="${ground.outer}" fill="none" stroke="${p.rimHi}" stroke-width="${sw}" stroke-linejoin="miter"/>` +
-        (micro ? "" : `<path d="${ground.judgeNotches}" fill="${p.rimActive}"/>`)
-      )
-    case "live":
-      return `<path d="${ground.outer}" fill="none" stroke="${p.rimActive}" stroke-width="${sw}" stroke-linejoin="miter"/>`
+/** All plates start at the left edge and run clockwise, so the top and
+ * bottom halves can use distinct metal colours without an extra bevel path. */
+function pixelFrame(g: GroundPiece, state: QuestState, p: Palette, micro: boolean): string {
+  const width = micro ? 3 : 4
+  const dashed = state === "planned" ? ' stroke-dasharray="6 4"' : ""
+  const rim = state === "building" ? p.rimLo : p.rimHi
+  const plate = state === "live" ? p.plateLive : p.plate
+  const base = `<path d="${g.outer}" fill="${plate}" stroke="${rim}" stroke-width="${width}"${dashed}/>`
+  if (state === "building") {
+    return base + `<path d="${g.outer}" fill="none" stroke="${p.rimHi}" stroke-width="${width}" pathLength="100" stroke-dasharray="50 50"/>` +
+      `<path d="${g.buildingTicks}" fill="none" stroke="${p.rimActive}" stroke-width="${width}"/>`
   }
+  if (state === "judge" && !micro) return base + `<path d="${g.judgeNotches}" fill="${p.rimActive}"/>`
+  return base
 }
 
 function renderFacets(facets: readonly Facet[], p: Palette, arterial = false): string {
@@ -889,7 +853,7 @@ function renderFacets(facets: readonly Facet[], p: Palette, arterial = false): s
     const fill = arterial
       ? (f.t === "void" ? p.void : f.t === "hi" ? p.aHi : f.t === "mid" ? p.aMid : p.aLo)
       : p[f.t]
-    out += `<path d="${f.d}" fill="${fill}"${rule}/>`
+    out += `<path d="${steppedPath(f.d)}" fill="${fill}"${rule}/>`
   }
   return out
 }
@@ -902,7 +866,7 @@ export function subjectSvg(subject: SubjectId | string, options: SigilOptions = 
   const p = theme === "silhouette" ? SILHOUETTE_PALETTE : PALETTES[theme].building
   const sz = options.size ? ` width="${options.size}" height="${options.size}"` : ""
   const title = options.title ? `<title>${options.title}</title>` : ""
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"${sz}>${title}${renderFacets(sub.facets, p)}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges"${sz}>${title}${renderFacets(sub.facets, p)}</svg>`
 }
 
 /**
@@ -931,23 +895,7 @@ export function questSigil(
   const sz = options.size ? ` width="${options.size}" height="${options.size}"` : ""
   const title = options.title ? `<title>${options.title}</title>` : ""
 
-  let groundSvg = ""
-  if (!isSil) {
-    const fillPlate = state === "live" ? p.plateLive : p.plate
-    if (state === "planned") {
-      groundSvg = `<path d="${micro ? g.microInner : g.inner}" fill="${p.plate}"/>`
-    } else if (micro) {
-      groundSvg =
-        `<path d="${g.outer}" fill="${p.rimHi}"/>` +
-        `<path d="${g.microInner}" fill="${fillPlate}"/>`
-    } else {
-      groundSvg =
-        `<path d="${g.outer}" fill="${p.plate}"/>` +
-        `<path d="${g.bevelHi}" fill="${p.rimHi}"/>` +
-        `<path d="${g.bevelLo}" fill="${p.rimLo}"/>` +
-        `<path d="${g.inner}" fill="${fillPlate}"/>`
-    }
-  }
+  const groundSvg = isSil ? "" : pixelFrame(g, state, p, micro)
 
   const tier = micro ? "m" : "f"
   const maskId = `${options.idPrefix ?? "qm"}-${tier}-${subject}-${act}-${ground}`
@@ -982,11 +930,10 @@ export function questSigil(
         actBuilt.secondUseArterial ? renderFacets(sub.facets, p, true) : subFacetsSvg
       }</g></g>`
     : ""
-  const stateSvg = renderStateOverlay(g, state, p, isSil, micro)
 
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"${sz}>` +
-    title + defs + groundSvg + seatOpen + actBuilt.ghostSvg + actBuilt.back + subjectGroup + secondGroup + actBuilt.front + seatClose + stateSvg +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges"${sz}>` +
+    title + steppedAct(defs) + groundSvg + seatOpen + actBuilt.ghostSvg + steppedAct(actBuilt.back) + subjectGroup + secondGroup + steppedAct(actBuilt.front) + seatClose +
     `</svg>`
   )
 }

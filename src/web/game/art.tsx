@@ -54,14 +54,15 @@ export function useSubject(subject: string | undefined): boolean {
   return ready
 }
 
-export function BeingArt({ being, level = 1, state = "working", theme, size }: {
+export function BeingArt({ being, wearer, level = 1, state = "working", theme, size }: {
   being: string | number
+  wearer?: string
   level?: number
   state?: BeingState
   theme: "dark" | "light"
   size: number
 }) {
   const ready = useBeing(being)
-  const svg = useMemo(() => beingSvg(being, level, state, { theme, size }), [being, level, state, theme, size, ready])
+  const svg = useMemo(() => beingSvg(being, level, state, { wearer, theme, size }), [being, wearer, level, state, theme, size, ready])
   return <img src={svgUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} data-being={being} />
 }

@@ -1,6 +1,7 @@
 /** Active / waiting / stuck / asking 3-column Game-HUD layout for the Quest Page. */
 import type { ReactNode, RefObject } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
+import { canRejectQuest } from "../../../reject-quest.ts"
 import { hide } from "../../../secret.ts"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
 import type { Leader, Project, Quest, Task } from "../../../types.ts"
@@ -18,6 +19,7 @@ import { HelpAnswer, hasHelpAnswer } from "../help-answer.tsx"
 import { GoLiveCard } from "../golive.tsx"
 import { Button, FirstMark, Glyph, KeysHelp, Plate, pushToast, Tag, TipAnnouncer, ToastStack, You } from "../kit.tsx"
 import { QuestDetails, QuestFindings } from "../quest-summary.tsx"
+import { requestRejection } from "../reject-quest.tsx"
 import { QuestionCard } from "../question.tsx"
 import { TakeBack } from "../takeback.tsx"
 import type { Move, QuestGlance, Tone } from "../types.ts"
@@ -187,6 +189,7 @@ export function QuestActiveView({
   onSelectPart: (taskId: string) => void
   onTry: (t: TryTarget) => void
 }) {
+  const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
   const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
@@ -299,7 +302,10 @@ export function QuestActiveView({
                   ) : undefined}
                 />
               ) : !answeringHelp && showGenericYou && glance.you ? (
-                <You text={angelWords(glance.you.text)} moves={glance.you.moves.map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) }))} onMove={onMove} />
+                <You text={angelWords(glance.you.text)} moves={glance.you.moves.map(m => rejectPlan && m.id === "stop"
+                  ? { ...m, asksFirst: false }
+                  : { ...m, say: angelWords(m.say), tip: angelWords(m.tip) })}
+                  onMove={m => rejectPlan && m.id === "stop" ? requestRejection(q) : onMove(m)} />
               ) : null}
 
               {pastQuestions.length > 0 && <QuestDetails label={`${pastQuestions.length} past ${pastQuestions.length === 1 ? "question" : "questions"}`}>

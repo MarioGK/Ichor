@@ -459,6 +459,23 @@ async function waitFor(cdp: CDP, expr: string, what: string, timeoutMs = 8_000) 
   throw new Error(`Timed out waiting for: ${what}`)
 }
 
+async function checkProviderLogos(cdp: CDP) {
+  await waitFor(cdp, `(() => {
+    const logos = [...document.querySelectorAll(".mp-panel .mp-logo, .mp-trigger .mp-logo")];
+    return logos.length && logos.every(img => img.complete && img.naturalWidth > 0);
+  })()`, "the local provider logos decode")
+  const ok = await cdp.eval<boolean>(`(() => {
+    const rail = document.querySelector(".mp-panel .mp-rail");
+    const makers = ["Anthropic", "Google", "OpenAI", "OpenCode", "Z.ai"];
+    const marks = makers.map(m => rail.querySelector('[data-rail="maker-' + m + '"] img')?.src);
+    return marks.every(src => src?.startsWith("data:image/svg+xml,")) && new Set(marks).size === makers.length
+      && rail.querySelector('[data-rail="maker-Acme"] .mp-mark')?.textContent === "Ac"
+      && !!document.querySelector(".mp-trigger .mp-logo") && !!document.querySelector(".mp-row .mp-logo")
+      && [...document.querySelectorAll(".mp-logo")].every(img => img.width === 20 && img.height === 20 && img.alt === "");
+  })()`)
+  need(ok, "Maker artwork must be distinct, local, decorative and equally sized, with initials for unknown makers")
+}
+
 async function openMaker(cdp: CDP, maker: string, expectText?: string) {
   const sel = `button.mp-rail-btn[data-rail="maker-${maker}"]`
   const ok = await cdp.eval<boolean>(`(() => {
@@ -837,6 +854,7 @@ async function runBrowserChecks(writeShots: boolean) {
       };
     })()`)
     need(openingChecks.hasRail, "Opening picker must show maker rail .mp-rail")
+    await checkProviderLogos(cdp)
     need(openingChecks.hasInUse && openingChecks.hasFavs && !openingChecks.hasMakerRows,
       `Opening list must show only In use and Favourites, saw ${JSON.stringify(openingChecks)}`)
     need(!openingChecks.rowHasServers && !openingChecks.rowHasHistLine,
@@ -1040,6 +1058,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // Open God selector -> bottom sheet, rows >= 56px, search input >= 16px, body scroll locked!
     await cdp.eval(`document.querySelector('[aria-label^="Model of the God"]').scrollIntoView({ block: "center" }); document.querySelector('[aria-label^="Model of the God"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-sheet")`, "Phone bottom sheet opened")
+    await checkProviderLogos(cdp)
     const phoneChecks = await cdp.eval<{ rowH: number; inputFont: number; locked: boolean; noHoriz: boolean; trigH: number }>(`(() => {
       const sheet = document.querySelector(".mp-sheet");
       const rows = [...sheet.querySelectorAll(".mp-row")];

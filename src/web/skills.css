@@ -471,114 +471,46 @@
   overflow-wrap: anywhere;
 }
 
-/* --- Per-server status rows inside a card --- */
+/* One dot per server, always in fleet order. Keep the full tap height around each mark. */
+.sk-shell { --dot-target: 28px }
 
-.sk-srv-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--seam);
-  min-width: 0;
-}
-
-.sk-srv-row {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.sk-srv-main {
+.sk-dots {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-2);
+}
+
+.sk-card .sk-dots {
+  border-top: 1px solid var(--seam);
+}
+
+.sk-dots .gk-tip-btn {
+  width: var(--dot-target);
   min-width: 0;
+  padding: 0;
 }
 
-.sk-srv-name {
-  font-size: var(--size-3);
-  font-weight: 620;
-  color: var(--text);
-  overflow-wrap: anywhere;
+.sk-dots .gk-tip-btn:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--raise);
 }
 
-.sk-srv-kind {
-  font-weight: 450;
+.sk-dot {
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
   color: var(--dim);
 }
 
-.sk-srv-note {
-  font-size: var(--size-2);
-  color: var(--dim);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
+/* Distinct outlines keep the states legible without colour. */
+.sk-dot[data-state="same"],
+.sk-dot[data-state="unknown"] { border-radius: 50% }
+.sk-dot[data-state="same"] { color: var(--done); background: currentColor }
+.sk-dot[data-state="missing"] { color: var(--bad-bright); border-style: dashed }
+.sk-dot[data-state="different"] { color: var(--blood-bright); background: currentColor; transform: rotate(45deg) }
+.sk-dot[data-state="waiting"] { color: var(--gold); transform: rotate(45deg) }
 
-/* --- State pills (words + distinct geometric marks, never colour alone) --- */
-
-.sk-state {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--size-2);
-  font-weight: 640;
-  color: var(--silver);
-  white-space: nowrap;
-}
-
-.sk-state-mark {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border: 1.5px solid currentColor;
-}
-
-.sk-state[data-state="same"] {
-  color: var(--done);
-}
-
-.sk-state[data-state="same"] .sk-state-mark {
-  background: currentColor;
-  border-radius: 50%;
-}
-
-.sk-state[data-state="different"] {
-  color: var(--gold);
-}
-
-.sk-state[data-state="different"] .sk-state-mark {
-  background: currentColor;
-  transform: rotate(45deg);
-}
-
-.sk-state[data-state="missing"] {
-  color: var(--bad-bright);
-}
-
-.sk-state[data-state="missing"] .sk-state-mark {
-  border-style: dashed;
-}
-
-.sk-state[data-state="waiting"] {
-  color: var(--gold);
-}
-
-.sk-state[data-state="waiting"] .sk-state-mark {
-  transform: rotate(45deg);
-}
-
-.sk-state[data-state="not-allowed"] {
-  color: var(--dim);
-}
-
-.sk-state[data-state="unknown"] {
-  color: var(--dim);
-}
-
-.sk-state[data-state="unknown"] .sk-state-mark {
-  border-radius: 50%;
+@media (max-width: 1079px), (pointer: coarse) {
+  .sk-shell { --dot-target: 40px }
 }
 
 /* --- Where it may go choice --- */
@@ -724,13 +656,13 @@
 .sk-table-wrap {
   width: 100%;
   max-width: 100%;
-  overflow-x: auto;
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
 }
 
 .sk-table {
+  table-layout: fixed;
   width: 100%;
   border-collapse: collapse;
   text-align: left;
@@ -747,33 +679,18 @@
   vertical-align: bottom;
 }
 
-.sk-th-srv {
-  display: block;
-  font-size: var(--size-2);
-  color: var(--text);
-  font-family: var(--mono);
-}
-
-.sk-th-sub {
-  display: block;
-  font-size: var(--size-1);
-  font-weight: 500;
-  color: var(--dim);
-}
+.sk-table .sk-th-servers { text-align: center }
+.sk-th-where { width: 324px }
 
 .sk-table tbody td {
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--seam);
-  vertical-align: top;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
 }
 
 .sk-table tbody tr[data-bad="true"] {
   background: var(--bad-soft);
-}
-
-.sk-td-skill {
-  min-width: 240px;
-  max-width: 360px;
 }
 
 .sk-td-skill-inner {
@@ -781,18 +698,9 @@
   gap: var(--space-1);
 }
 
-.sk-td-state {
-  min-width: 145px;
-}
-
-.sk-cell-state {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.sk-td-where {
-  min-width: 230px;
-}
+.sk-td-state .sk-dots { justify-content: center }
+.sk-td-where .sk-where-btn { padding-inline: var(--space-2) }
+.sk-td-where .sk-take-pick select { max-width: 100% }
 
 /* --- Phone & touch rules (360px, 390px) --- */
 

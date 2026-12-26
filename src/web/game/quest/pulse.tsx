@@ -1,5 +1,5 @@
 /** Sculptural being avatar, live Now/Left pulse rows, and quiet developer telemetry line. */
-import { memo, useEffect, useMemo, useState } from "react"
+import { memo, useMemo } from "react"
 import { clockSay } from "../../../clock.ts"
 import type { QuestStep } from "../../../status.ts"
 import type { Leader, Project, Quest, Task } from "../../../types.ts"
@@ -8,7 +8,8 @@ import { feel } from "../../effects/feel.ts"
 import { taskModel } from "../../promises.tsx"
 import { StitchMark, svgDataUrl } from "../fight.tsx"
 import { formatMs, formatSince, Glyph, Tip, useThemeMode } from "../kit.tsx"
-import { beingSvg, getBeingSpec, loadBeings, type BeingState } from "../sigil/being.ts"
+import { useBeing } from "../art.tsx"
+import { beingSvg, type BeingState } from "../sigil/being.ts"
 import type { SigilTone } from "../sigil/icons.ts"
 import { judge } from "../sigil/world.ts"
 import type { Doing, Line, QuestGlance } from "../types.ts"
@@ -17,12 +18,14 @@ import { angelWords, humanDuration, humanModel } from "./helpers.ts"
 const BeingAvatar = memo(function BeingAvatar({
   who,
   sigil,
+  wearer,
   kind,
   level = 1,
   size = 34,
 }: {
   who: string
   sigil?: number
+  wearer?: string
   kind: Doing["kind"]
   level?: number
   size?: number
@@ -30,28 +33,15 @@ const BeingAvatar = memo(function BeingAvatar({
   const theme = useThemeMode()
   const sigilTone: SigilTone = theme === "light" ? "light" : "dark"
   const seed: string | number = sigil ?? who
-  const [packReady, setPackReady] = useState(() => kind === "judge" || !!getBeingSpec(seed))
-
-  useEffect(() => {
-    if (kind === "judge") return
-    if (getBeingSpec(seed)) {
-      setPackReady(true)
-      return
-    }
-    let alive = true
-    void loadBeings([seed]).then(() => {
-      if (alive) setPackReady(true)
-    })
-    return () => { alive = false }
-  }, [kind, seed])
+  const packReady = useBeing(kind === "judge" ? undefined : seed)
 
   const svg = useMemo(() => {
     if (kind === "judge") {
       return judge("fighting", { size, tone: sigilTone })
     }
     const state: BeingState = kind === "checker" ? "fighting" : "working"
-    return beingSvg(seed, level, state, { size, theme: theme === "light" ? "light" : "dark" })
-  }, [seed, kind, level, size, theme, sigilTone, packReady])
+    return beingSvg(seed, level, state, { wearer, size, theme: theme === "light" ? "light" : "dark" })
+  }, [seed, wearer, kind, level, size, theme, sigilTone, packReady])
 
   return (
     <span
@@ -107,11 +97,11 @@ export const QuestNow = memo(function QuestNow({
             GENERIC_ROLES.has(lowWho) ||
             d.kind === "judge"
           const roleBadge = sameRole ? undefined : d.kind
-          const lv = hero && d.who === hero.name ? hero.level : 1
+          const lv = d.level ?? (hero && d.who === hero.name ? hero.level : 1)
           const tip = [d.model && `Model: ${d.model}`, d.server && `Server: ${d.server}`].filter(Boolean).join(" · ")
           const body = (
             <>
-              <BeingAvatar who={d.who} sigil={d.sigil} kind={d.kind} level={lv} size={34} />
+              <BeingAvatar who={d.who} sigil={d.sigil} wearer={d.wearer} kind={d.kind} level={lv} size={34} />
               <div className="gq-now-body">
                 <div className="gq-now-who">
                   <span className="gq-now-name">{displayWho}</span>

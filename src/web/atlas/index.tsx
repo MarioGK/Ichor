@@ -1,6 +1,6 @@
 /**
  * The Blood Atlas: start page of a God (kit.tsx head, needs strip, world map with cities and Citadel,
- * city pages, 1440px command panel / phone bottom sheet, clean unseen God reply, shared Composer).
+ * city pages, desktop priorities / phone bottom sheet, clean unseen God reply, shared Composer).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isOwner } from "../../rights.ts"
@@ -23,6 +23,7 @@ import { cityCards } from "./city-model.ts"
 import { CityView } from "./city-view.tsx"
 import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { GrowthPanel, useGrowth } from "./growth.tsx"
+import { MapPriorities } from "./map-priorities.tsx"
 import realmCss from "./realm-style.css" with { type: "text" }
 import { QuestProgress } from "./quest-progress.tsx"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
@@ -385,6 +386,7 @@ export default function Atlas({ project }: { project: Project }) {
   }))
 
   const sheetRef = useRef<HTMLElement | null>(null)
+  const workspaceRef = useRef<HTMLDivElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const previousPlace = useRef<string | undefined>(undefined)
@@ -512,6 +514,7 @@ export default function Atlas({ project }: { project: Project }) {
   )
 
   const overviewCity = wide && !selection ? city : undefined
+  const showPriorities = wide && !inCity && !selection
   const panelCity = wide ? city?.id : undefined
   const [workersExpanded, setWorkersExpanded] = useState(false)
   const panelOrigin = useRef<string | undefined>(undefined)
@@ -520,16 +523,20 @@ export default function Atlas({ project }: { project: Project }) {
     setWorkersExpanded(false)
   }, [route, panelCity])
 
-  // The overview buttons are new DOM nodes after either dismissal.
+  // Focus the new detail, then the remounted city or priority row on dismissal.
   useLayoutEffect(() => {
     const row = panelOrigin.current
-    if (!overviewCity || !row) return
+    if (!row) return
+    if (selection) {
+      headingRef.current?.focus({ preventScroll: true })
+      return
+    }
     panelOrigin.current = undefined
-    const button = sheetRef.current?.querySelector<HTMLButtonElement>(`button[data-panel-row="${CSS.escape(row)}"]`)
-    const target = button?.getClientRects().length ? button : headingRef.current
+    const button = workspaceRef.current?.querySelector<HTMLButtonElement>(`button[data-panel-row="${CSS.escape(row)}"]`)
+    const target = button?.getClientRects().length ? button : headingRef.current ?? document.querySelector<HTMLButtonElement>(".atlas-progress")
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }, [overviewCity])
+  }, [selection])
 
   const { citadelOverview, runningCount, needsCount, waiting, today } = useMemo(
     () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
@@ -755,10 +762,6 @@ export default function Atlas({ project }: { project: Project }) {
       return leader ? [leader.name] : []
     })
     sheetData = { kind: "city", city, archived: !!project.archived, leaderNames, overview: citadelOverview }
-  } else if (wide && !inCity) {
-    // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel.
-    const firstNeed = stripEntries.find(e => !e.href)
-    sheetData = (firstNeed ? buildNeedSheet(firstNeed.id) : null) ?? buildCitadelSheet()
   }
 
   const sheetOpen = sheetData !== null
@@ -796,7 +799,7 @@ export default function Atlas({ project }: { project: Project }) {
       moreOpen={selection?.kind === "needs"}
     />
 
-    <div className="atlas-workspace" style={inCity && !city ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
+    <div ref={workspaceRef} className="atlas-workspace" style={inCity && !city ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
       <div className="atlas-stage-col">
         {inCity ? (city || live.seen ? <CityView
           key={route.cityKey}
@@ -841,6 +844,12 @@ export default function Atlas({ project }: { project: Project }) {
         />}
       </div>
 
+      {showPriorities && <MapPriorities
+        needs={stripEntries}
+        project={project}
+        model={model}
+        onSelectQuest={id => selectQuest(id, id)}
+      />}
       <AtlasSheetView
         data={sheetData}
         growthPanel={<GrowthPanel world={world} project={project} growth={realm} />}

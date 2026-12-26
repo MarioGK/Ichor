@@ -764,7 +764,7 @@ function readServersNumbers(html: string): {
   byMachine: Record<string, { state: string; agents: number; other: number; rows: number; live: boolean; hasLiveDot: boolean }>
 } {
   const headLine = stripTags(extractByClass(html, "sv-line"))
-  const headAgents = parseAgents(headLine)
+  const headAgents = parseCount(headLine, /(\d+)\s+active\s+threads?\b/i)
   const headOther = parseCount(headLine, /(\d+)\s+other\s+work\b/i)
   const byMachine: Record<string, { state: string; agents: number; other: number; rows: number; live: boolean; hasLiveDot: boolean }> = {}
   const cards = [...html.matchAll(/<article\b[^>]*class="sv-machine[^"]*"[\s\S]*?<\/article>/gi)].map(m => m[0])
@@ -777,7 +777,7 @@ function readServersNumbers(html: string): {
     const rows = [...card.matchAll(/class="sv-m-agent"/g)].length
     byMachine[name] = {
       state,
-      agents: parseAgents(state),
+      agents: parseCount(state, /(\d+)\s+threads?\b/i),
       other: parseCount(state, /(\d+)\s+other\s+work\b/i),
       rows,
       live,
@@ -1181,8 +1181,8 @@ need(serversRead.headAgents === EXPECTED.all.agents, `Servers head agents=${serv
 need(serversRead.headOther === 0, `Owner Servers head must have 0 other work, got ${serversRead.headOther}`)
 need(serversRead.byMachine.north?.agents === EXPECTED.all.northAgents, `Servers north agents=${serversRead.byMachine.north?.agents}, expected ${EXPECTED.all.northAgents} (must ignore stale load.turns=9)`)
 need(serversRead.byMachine.south?.agents === EXPECTED.all.southAgents, `Servers south agents=${serversRead.byMachine.south?.agents}, expected ${EXPECTED.all.southAgents}`)
-need(serversRead.byMachine.north?.state === "5 agents" && serversRead.byMachine.north.live && serversRead.byMachine.north.hasLiveDot, `Owner north label must stay "5 agents" and live, got ${JSON.stringify(serversRead.byMachine.north)}`)
-need(serversRead.byMachine.south?.state === "3 agents" && serversRead.byMachine.south.live && serversRead.byMachine.south.hasLiveDot, `Owner south label must stay "3 agents" and live, got ${JSON.stringify(serversRead.byMachine.south)}`)
+need(serversRead.byMachine.north?.state === "5 threads" && serversRead.byMachine.north.live && serversRead.byMachine.north.hasLiveDot, `Owner north label must stay "5 threads" and live, got ${JSON.stringify(serversRead.byMachine.north)}`)
+need(serversRead.byMachine.south?.state === "3 threads" && serversRead.byMachine.south.live && serversRead.byMachine.south.hasLiveDot, `Owner south label must stay "3 threads" and live, got ${JSON.stringify(serversRead.byMachine.south)}`)
 need(serversRead.byMachine.north?.rows === Math.min(6, EXPECTED.all.northAgents), `Servers north preview rows mismatch`)
 need(serversRead.byMachine.south?.rows === EXPECTED.all.southAgents, `Servers south agent rows=${serversRead.byMachine.south?.rows}, expected ${EXPECTED.all.southAgents}`)
 need(northGlance.running.length === EXPECTED.all.northAgents, `serverGlance(north).running.length=${northGlance.running.length}, expected ${EXPECTED.all.northAgents}`)
@@ -1573,10 +1573,10 @@ function checkGodRow(state: State, project: Project, expected: number, more: num
   const mSouth = mServersRead.byMachine.south
   need(mServersRead.headAgents === EXPECTED.lantern.agents && mServersRead.headOther === 2 && mServersRead.headLine.includes("2 other work"),
     `Member Servers head must show ${EXPECTED.lantern.agents} agents and 2 other work, got: "${mServersRead.headLine}"`)
-  need(mNorth?.state === `${EXPECTED.lantern.northAgents} agents · 1 other work` && mNorth.live && mNorth.hasLiveDot,
-    `Member north label must be "${EXPECTED.lantern.northAgents} agents · 1 other work" and live, got ${JSON.stringify(mNorth)}`)
-  need(mSouth?.state === `${EXPECTED.lantern.southAgents} agents · 1 other work` && mSouth.live && mSouth.hasLiveDot,
-    `Member south label must be "${EXPECTED.lantern.southAgents} agents · 1 other work" and live, got ${JSON.stringify(mSouth)}`)
+  need(mNorth?.state === `${EXPECTED.lantern.northAgents} threads · 1 other work` && mNorth.live && mNorth.hasLiveDot,
+    `Member north label must be "${EXPECTED.lantern.northAgents} threads · 1 other work" and live, got ${JSON.stringify(mNorth)}`)
+  need(mSouth?.state === `${EXPECTED.lantern.southAgents} threads · 1 other work` && mSouth.live && mSouth.hasLiveDot,
+    `Member south label must be "${EXPECTED.lantern.southAgents} threads · 1 other work" and live, got ${JSON.stringify(mSouth)}`)
   need((mNorth?.agents ?? 0) + (mSouth?.agents ?? 0) === mServersRead.headAgents,
     `Member machine agents (${mNorth?.agents}+${mSouth?.agents}) must add up to head (${mServersRead.headAgents})`)
   need((mNorth?.other ?? 0) + (mSouth?.other ?? 0) === mServersRead.headOther,
@@ -1600,9 +1600,9 @@ function checkGodRow(state: State, project: Project, expected: number, more: num
     server: forgeMemberServers,
   }
   const fmRead = readServersNumbers(renderToStaticMarkup(createElement(Servers, { live: forgeMemberLive, tasks, now: NOW })))
-  need(fmRead.byMachine.north?.state === "1 agent · 1 other work" && fmRead.byMachine.north.live && fmRead.byMachine.north.hasLiveDot,
+  need(fmRead.byMachine.north?.state === "1 thread · 1 other work" && fmRead.byMachine.north.live && fmRead.byMachine.north.hasLiveDot,
     `Member 1 agent + 1 other work label mismatch: ${JSON.stringify(fmRead.byMachine.north)}`)
-  need(fmRead.byMachine.south?.state === "1 agent" && fmRead.byMachine.south.live && fmRead.byMachine.south.hasLiveDot,
+  need(fmRead.byMachine.south?.state === "1 thread" && fmRead.byMachine.south.live && fmRead.byMachine.south.hasLiveDot,
     `Member 1 agent only label mismatch: ${JSON.stringify(fmRead.byMachine.south)}`)
   need(fmRead.byMachine.west?.state === "1 other work" && fmRead.byMachine.west.live && fmRead.byMachine.west.hasLiveDot,
     `Member only-other-work machine must show "1 other work" and live dot, got ${JSON.stringify(fmRead.byMachine.west)}`)

@@ -3,6 +3,7 @@
 import { createElement, useSyncExternalStore } from "react"
 import { Router, type BaseLocationHook, type RouterProps } from "wouter"
 import { inner, isPage, words } from "../address.ts"
+import { routeSound } from "./effects/feel.ts"
 import { liveSnapshot, onLive } from "./live.ts"
 
 const browser = typeof document !== "undefined" && typeof location !== "undefined" && typeof history !== "undefined"
@@ -44,11 +45,12 @@ const tell = () => dispatchEvent(new HashChangeEvent("hashchange"))
 /** Goes to an inner address, or puts it in place of the present one. */
 export function go(to: string, instead = false) {
   to = to.replace(/^#/, "")
-  if (to === where() && sure) return tidy()
+  const previous = where()
+  if (to === previous && sure) return tidy()
   // A place without words, such as a workspace that was made a moment ago, gets them as soon as they are known.
   const url = to ? inWords(to) ?? `/#${to}` : "/"
   if (instead) history.replaceState(null, "", url)
-  else history.pushState(null, "", url)
+  else { history.pushState(null, "", url); routeSound(previous, to) }
   at = to; from = location.href; sure = true
   tell()
 }

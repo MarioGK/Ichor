@@ -209,7 +209,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
           aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}>
           {shown.map(n => <div key={entry(n)} className="ib-item" tabIndex={-1}
             onClickCapture={() => { active.current = entry(n) }}
-            data-entry={entry(n)} data-focused={entry(n) === focus || n.key === focus || undefined}
+            data-entry={entry(n)} data-quest={n.quest} data-focused={entry(n) === focus || n.key === focus || undefined}
             data-decision={!isQuestion(n) || undefined}>{card(n)}</div>)}
         </div>}
       {visible.length > limit && <Button kind="quiet" onClick={() => setLimit(needs.length)}>

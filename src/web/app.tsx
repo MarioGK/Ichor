@@ -15,6 +15,7 @@ import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
+import { RejectQuestHost } from "./game/reject-quest.tsx"
 import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { liveSnapshot, useAllTasks, useLeader, useLiveSlice, useLiveStore, useProject, useTasks, type State } from "./live.ts"
@@ -87,6 +88,8 @@ function labelForBack(to: string, quests: readonly Quest[]): string {
   if (segs[0] === "w") return "Back to the map"
   return "Back"
 }
+
+const ContextMenu = quiet(async () => (await import("./game/context-menu.tsx")).ContextMenu)
 
 /** The word about waiting recordings: not part of the first page, and tried again when the connection is back. */
 const WaitingVoice = quiet(async () => (await import("./dictation.tsx")).WaitingVoiceBanner)
@@ -387,6 +390,8 @@ function App() {
     <ShareHost />
     <Files />
     <SearchPanel project={project} />
+    {owner && <RejectQuestHost />}
+    <ContextMenu project={project?.id} />
     <AddWorkspaceHost />
     <TipAnnouncer />
     <CiteLayer />

@@ -1,6 +1,8 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { sends } from "./device.ts"
+import { canRejectPlan } from "../reject-quest.ts"
+import { RejectQuest } from "./game/reject-quest.tsx"
 import { can } from "../rights.ts"
 import { canBeFirst, say, usual, type ActionWhat, type Usual } from "../status.ts"
 import { snippet } from "../reply.ts"
@@ -426,7 +428,8 @@ export function Orders({
   }, [write, changes, adds, changeVoice, addVoice])
 
   const showWrite = canButtons ? write : undefined
-  const hasRow = showFirst || showResume || showAgain || changes || adds || showPause || showStop
+  const showReject = canButtons && canRejectPlan(q)
+  const hasRow = showFirst || showResume || showAgain || changes || adds || showPause || showStop || showReject
   if (!hasRow && !showWrite && !additions.length) return null
 
   const activeField = showWrite === "change" ? changeField : addField
@@ -451,7 +454,8 @@ export function Orders({
       {changes && <Button feelKind={false} type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</Button>}
       {adds && <Button feelKind={false} type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</Button>}
       {showPause && <Button feelKind={false} type="button" onClick={() => tell("pause")}>Pause</Button>}
-      {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
+      {showReject && <RejectQuest q={q} disabled={!!write} />}
+      {showStop && !showReject && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>}
     {showWrite && <form className="stack" onSubmit={e => { e.preventDefault(); submit() }}>
       <textarea

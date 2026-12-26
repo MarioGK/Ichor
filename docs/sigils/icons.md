@@ -2,24 +2,25 @@
 
 Complete craft rules and single catalogue for every UI icon, emblem, Angel of Judgement encounter art, Citadel stage, Level mark (1–50), Trophy Hall Relic part, Map piece/ground, and Empty Place scene in Ichor.
 
-## Module Map (Pure Functions, Zero First-Page Bloat)
+## Module Map
 
 | Module | Contents | Load boundary |
 |---|---|---|
-| `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
-| `src/web/game/sigil/icons-more.ts` | **82 extended UI icons** (`anyUiIcon`, total **115 UI icons**) | Lazy: Settings, History, Servers, Composer menus |
+| `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **34 core UI icons**, **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
+| `src/web/game/sigil/icons-more.ts` | **108 extended UI icons** (78 standalone, 30 commands) | Shared by `Icon` in the shell and secondary pages |
+| [icon-parts.ts](../../src/web/game/sigil/icon-parts.ts) | **16 subjects × 9 action marks** for the command icons | Only the 30 named combinations are assembled at startup |
 | `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
 | `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
 | `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Angel encounter page, empty views |
 
 ---
 
-## 1. The Ten Craft Rules
+## 1. Craft Rules
 
 0. **Icons have one colour.** The owner: "I want the icons to be only white not multi color". Every UI icon, step, quest-state sign and class crest is solid white (near black on a light page), drawn by `renderIcon`: all parts solid, `k` is a hole. An icon must be clear from its outline alone. Silver and red stay for quest pictures, beings, the Angel, the citadel, relics and maps.
 1. **Grids & snapping:** `24×24` (UI icons), `32×32` (`judgeSign`), `64×64` (emblems, crests, levels, relics, map pieces), `128×128` (Boss Judge), `160×112` (Citadel), `160×96` (empty scenes), `240×240` (map grounds). Snap every coordinate to integer or `.5` units.
-2. **Closed faceted polygons:** No constant-width stroke noodles or rounded line caps; build forged bars, blades, and bevels with 45°/30° cut ends.
-3. **Form-following light:** Upper-left hard light (`s1` `#e9edf5`, `s2` `#9aa3b2`, `s3` `#565d6b`). Half-light/half-dark splits belong on architectural towers (each Citadel tower faceted independently); on relics, emblems, and icons let bevel planes follow the 3D form.
+2. **Closed faceted polygons:** Give illustrated scenes stepped silhouettes. UI icons use horizontal and vertical pixel runs only.
+3. **Form-following light:** For illustrated scenes use upper-left hard light (`s1` `#e9edf5`, `s2` `#9aa3b2`, `s3` `#565d6b`). Half-light/half-dark splits belong on architectural towers and relics. UI icons, emblems and crests stay a single solid colour.
 4. **Strict 7-color palette, zero gold:** `#08090c`, `#e9edf5`, `#9aa3b2`, `#565d6b`, `#f0203a`, `#b3122a`, `#5c0a16`. Gold (`#f2b632`) means *"the owner must act"* and never enters an SVG. Zero pink, zero blur, zero soft gradients, zero `<text>`.
 5. **One solid colour, no red or grey parts in icons:** Every UI icon, quest-state sign, step emblem, and class crest is drawn in one solid colour (white on dark, near-black on light, or `currentColor` via CSS) with zero red and zero grey parts; `k` cuts a real hole. Selective, varied arterial red stays only in multi-colour artwork (quest pictures, beings, the Angel, the citadel, relics, and maps).
 6. **One meaning, one sign:** `stepEmblem("judge") === questState("judging")` (scales with open pans); `stepEmblem("live") === questState("live")` (4-point beacon star); Settings uses `gear` (no separate wrench).
@@ -31,11 +32,13 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 
 ---
 
-## 2. UI Icons Catalogue (115 Drawn: 33 Core + 82 Extended)
+## 2. UI Icons Catalogue (142 icons)
 
-Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `haptics`, `anchor`, `forward`, `settings`-wrench, `approve`, `copied`, `menu-more`, `group`, `skip`, `pause-media`) and added all 13 `origin/ui/game-kit` `Glyph` names (`close`, `down`, `back`, `check`, `bolt`, `clock`, `repair`, `next`, `now`, `you`, `keys`, `info`, `empty`).
+Draw each icon as twelve rows of twelve squares in [pixel-icon.ts](../../src/web/game/sigil/pixel-icon.ts) format. A `#` is ink and a `.` is a hole. A single SVG path combines matching rows into bands. The 24, 32 and 64 unit frames preserve existing view boxes. Keep the main strokes two pixels wide and check the smallest rendition first. The navigation and quest badges share the same checkmark, chevrons and scales.
 
-### Core First-Page Icons (`icons.ts` — 33)
+Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action label. Give icon-only buttons an accessible name. The same command keeps its sign across screens. Render a comparison sheet with `bun deploy/icons.ts`. Run [the icon checks](../../deploy/tests/icons.ts) with `bun deploy/tests/icons.ts`.
+
+### Core First-Page Icons (`icons.ts` — 34)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
@@ -72,8 +75,25 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `ha
 | `keys` | Keyboard shortcuts | Desktop shortcut legend trigger (`kit.tsx`) | Chat composer (`chat`) |
 | `info` | Developer tooltip | Explain a stat or metric (`kit.tsx`) | Error alert (`alert`), note (`note`) |
 | `empty` | Unlit placeholder glyph | Small inline empty indicator (`kit.tsx`), later step (`now.tsx`), waiting task (`tasks.tsx`) | Full empty vignette (`emptyScene`) |
+| `first` | Move to the front | Prioritize a waiting quest | Start immediately (`start-anyway`) |
 
-### Extended Icons (`icons-more.ts` — 82)
+### Command Icons (`icon-parts.ts` — 30)
+
+For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with the same arrow as `open-map`. To register a command, add a named `commandIcon(subject, mark)` pair in [COMMAND_ICONS](../../src/web/game/sigil/icon-parts.ts). Reserve the lower-right six-by-six pixels for the action mark. All 144 combinations are checked for overlap and duplicate silhouettes at 14 px. Only give a combination a name when its meaning is clear.
+
+| Action | Named combinations | Meaning |
+|---|---|---|
+| Copy | `copy-link`, `copy-text`, `copy-name`, `copy-number`, `copy-code`, `copy-path` | Copy the URL, displayed text, name or title, quest number, code, or file path respectively |
+| Open | `open-tab`, `open-chat`, `open-map`, `open-quest`, `open-board`, `open-settings`, `open-files`, `open-inbox` | Open a new tab or go directly to the named destination |
+| Find | `search-here`, `find-map`, `find-user`, `find-file` | Start a search, locate on the map, or find a person or file |
+| Create | `new-note`, `new-folder`, `new-chat` | Create a note, folder or conversation |
+| Navigation | `jump-latest` | Jump to the latest chat message |
+| Quest | `quest-done`, `quest-paused`, `quest-first` | Completed, paused or prioritized quest in a menu. Use `StateIcon` on quest rows |
+| Inbox | `inbox-read` | Mark an inbox item as read |
+| Member | `user-add`, `user-remove` | Invite a person to a God or remove a member |
+| Scope | `make-quest`, `add-scope` | Promote a follow-up to a quest or add to a running quest |
+
+### Standalone Extended Icons (`icons-more.ts` — 78)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
@@ -101,8 +121,6 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `ha
 | `retry` | Try again | Retry a stuck/failed quest or check, or sent-back Angel round (`quest.tsx`) | Reload app (`refresh`), undo (`undo`) |
 | `start-anyway` | Override queue | `Start anyway` on waiting quest | Normal resume (`resume`) |
 | `decline` | Refuse suggestion | `No` on an optional suggestion | Close dialog (`close`), delete (`trash`) |
-| `make-quest` | Promote to quest | `Make a quest of it` follow-up | Generic add (`plus`) |
-| `add-scope` | Append quest scope | `Add something` to running quest | Create new workspace (`plus`) |
 | `change-scope` | Redirect quest | `Change something` on running quest | Rename inline (`edit`) |
 | `tidy` | Care: tidy up | `Tidy up now` workspace maintenance | Delete (`trash`), improve (`improve`) |
 | `improve` | Care: improve | `Improve now` architecture/UX pass | Tidy (`tidy`), rank (`rank`) |
@@ -128,8 +146,6 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `ha
 | `scope-all` | All workspaces | Search across every workspace | Atlas map (`map`) |
 | `calendar` | Weekday picker | Choose days in routines (`habits.tsx`) | ETA (`clock`), history (`history`) |
 | `person` | User / guest | Account identity or member of a God | Heroes roster (`heroes`) |
-| `user-add` | Invite person | Let a person into a God | Add workspace (`plus`) |
-| `user-remove` | Kick member | Take somebody out of a God | Leave yourself (`sign-out`) |
 | `sign-in` | Authenticate | `Sign in with TerraScale` | External link (`out`) |
 | `sign-out` | Leave / log out | Sign out | Close modal (`close`) |
 | `lock` | Access boundary | Signed-out or read-only guest lock | Stuck quest (`stuck`) |
@@ -191,13 +207,13 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `ha
 
 ### The Angel of Judgement (`angel256`/`judge256` 256×256, `angel`/`judge` 128×128, `angelSign`/`judgeSign` 32×32)
 
-Terrible and beautiful, kin of `src/web/brand/icon.svg`: no bull horns, faceless lancet helm with eye slits, broken-ring forged steel halo, three blade-wings per side (forged silver outside, red inside), scales as arms, closed blade body:
+The compact 32 px sign uses the same single-colour pixel grid as the other icons. The full encounter art adds forged silver wings and red highlights.
 
 | State | 32 px outline & visual form | When to use | Never use it for |
 |---|---|---|---|
 | `waiting` | **Closed drop** — wings folded around him like a cloak, whole steel halo, level scales; still, holy, dangerous | Before review starts or between rounds | Passive waiting quest (`waiting`) |
-| `fighting` | **Wide star of wings** — 3 blade-wings per side wide open filling the square, red fire inside chest & wings, burning red halo, swung weapon scales | Active Angel judgement round with open problems | Normal building state |
-| `beaten` | **Low wide triangle** — not broken but satisfied: frontal on one knee, wings lowered to the ground around him, head bowed, intact halo resting as a ring in front of him, level scales, small ember | Judgement passed / Angel grants passage | Stuck or crashed quest |
+| `fighting` | **Wide star of wings** with raised halo and extended arms | Active Angel judgement round with open problems | Normal building state |
+| `beaten` | **Low triangle** with a bowed head and folded wings above a lowered halo | Judgement passed / Angel grants passage | Stuck or crashed quest |
 
 ---
 

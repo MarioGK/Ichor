@@ -1,4 +1,5 @@
 /** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
+import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useMemo, useState } from "react"
 import { recentModelHistory, type ModelStats } from "../model-history.ts"
@@ -157,6 +158,7 @@ export function ModelSettings({
               {allowed.map((m, idx) => {
                 const chipName = displayChip(m)
                 return <li key={m} className="ms-chip">
+                  <ProviderLogo model={m} />
                   <span className="ms-chip-name">{chipName}</span>
                   {allowed.length > 1 && <>
                     <button

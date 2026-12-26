@@ -6,7 +6,8 @@ import { goodAddress } from "../going.ts"
 import { BALANCED, FLASH_ANGEL } from "../model-sets.ts"
 import { archiveProject } from "../quests.ts"
 import { hide } from "../secret.ts"
-import { all, save, newId } from "../store.ts"
+import { worker, workerName } from "../server-role.ts"
+import { all, get, save, newId } from "../store.ts"
 import type { Project } from "../types.ts"
 import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace } from "../asked.ts"
 
@@ -17,7 +18,12 @@ export function setProject(x: Record<string, unknown>) {
   if (x.name !== undefined) change.name = line(x.name, 80)
   if (x.branch !== undefined) change.branch = match(x.branch, /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/, "That is no branch name.")
   if (x.rule !== undefined) change.rule = one(x.rule, ["any", "only", "but"])
-  if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
+  if (x.servers !== undefined) change.servers = list(x.servers, 100, s => {
+    const id = match(s, SERVER, "That is no server.")
+    const server = get("server", id)
+    if (server ? !worker(server) : !workerName(id)) no("Beta is reserved for Gods and Angels. Choose a worker instead.")
+    return id
+  })
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
   // Only the named ones change, so that two people who each change another one keep both.

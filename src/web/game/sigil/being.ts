@@ -154,5 +154,5 @@ export function beingSvg(
   const spec = typeof being === "object" ? being : SPEC_CACHE.get(id)
   const sc = SCULPT_CACHE.get(id)
   if (!spec || !sc) return vacantBeingSvg(id, options)
-  return pixelBeing(spec, sc, BEING_IDS.indexOf(id), level, state, options) ?? renderSculpt(spec, sc, level, state, options)
+  return pixelBeing(spec, sc, BEING_IDS.indexOf(id), level, state, options, hashSeed(options.wearer ?? id)) ?? renderSculpt(spec, sc, level, state, options)
 }

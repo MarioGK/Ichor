@@ -1,5 +1,5 @@
 /**
- * Shared inline SVG icon components backed directly by the forged shape tables
+ * Shared inline SVG icon components backed directly by the pixel shape tables
  * in src/web/game/sigil/icons.ts and icons-more.ts (no copied path strings).
  * One solid colour from CSS (src/web/icons.css) via currentColor; "k" cuts a real hole.
  */
@@ -35,7 +35,7 @@ export function IconShapes({
   if (shapes.some(([key]) => key === "k")) {
     const maskId = `ic-k-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`
     return (
-      <svg className={className} width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
+      <svg className={className} shapeRendering="crispEdges" width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
         <mask id={maskId} maskUnits="userSpaceOnUse" x={0} y={0} width={grid} height={grid}>
           {shapes.map(([key, d, eo], i) => (
             <path key={i} d={d} fill={key === "k" ? "#000" : "#fff"} fillRule={eo ? "evenodd" : undefined} />
@@ -46,7 +46,7 @@ export function IconShapes({
     )
   }
   return (
-    <svg className={className} width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
+    <svg className={className} shapeRendering="crispEdges" width={px} height={px} viewBox={`0 0 ${grid} ${grid}`} aria-hidden="true">
       {shapes.map(([key, d, eo], i) => (
         <path key={i} className={key} d={d} fillRule={eo ? "evenodd" : undefined} />
       ))}
