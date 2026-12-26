@@ -1945,7 +1945,8 @@ const pingInterval = setInterval(() => {
   const now = Date.now()
   for (const conn of [...conns.values()]) {
     if (now - conn.lastRecv > DEAD_MS) {
-      try { conn.ws.close(4001, "Ping timeout.") } catch {}
+      // Not close(): on a silent line it waits for an answer that never comes. onClose runs at once.
+      try { conn.ws.terminate() } catch {}
       continue
     }
     if (now - conn.lastPing >= PING_MS) {
@@ -2288,10 +2289,19 @@ EOF
   fi
   loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
 else
+  # After a fresh boot the pid in keep.pid can belong to another program, so its command line has to fit too.
+  is_agent() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    local line
+    line="$( { tr '\\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null || ps -ww -p "$1" -o args= 2>/dev/null || true)"
+    case "$line" in *"$DIR/versions/"*".ts keep"*) return 0 ;; esac
+    return 1
+  }
   ALIVE=0
   if [ -f "$DIR/keep.pid" ]; then
     PID="$(cat "$DIR/keep.pid" 2>/dev/null || true)"
-    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+    if is_agent "$PID"; then
       ALIVE=1
     fi
   fi
@@ -2303,7 +2313,7 @@ else
       nohup "$BUN" "$DIR/versions/$SHA.ts" keep >>"$DIR/agent.log" 2>&1 </dev/null &
     fi
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-      [ -f "$DIR/keep.pid" ] && kill -0 "$(cat "$DIR/keep.pid" 2>/dev/null || echo 0)" 2>/dev/null && break
+      [ -f "$DIR/keep.pid" ] && is_agent "$(cat "$DIR/keep.pid" 2>/dev/null || true)" && break
       sleep 0.1
     done
   fi
