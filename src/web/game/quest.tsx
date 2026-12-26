@@ -23,6 +23,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
+import { pickFirst } from "../../first.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { sends } from "../device.ts"
 import { LimitModels, QuestModels } from "../model-places.tsx"
@@ -97,6 +98,7 @@ import {
   Button,
   Done,
   Empty,
+  FirstMark,
   formatMs,
   formatSince,
   Glyph,
@@ -1439,7 +1441,6 @@ function QuestOrders({
 
   const youIds = new Set((youMoves ?? []).map(m => m.id))
   const mainAction = status.act?.what
-  const showAnyway = canAct && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canAct && can(q, "resume") && q.state === "paused" && mainAction !== "resume"
   const showAgain = canAct && can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || (q.state === "stopped" && !q.undo))
   const showChanges = canAct && changeable && !youIds.has("change")
@@ -1448,9 +1449,9 @@ function QuestOrders({
   const showStop = canAct && can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = canAct && can(q, "model") && !!(q.wants && !over(q))
 
-  const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
+  const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || status.act.what === "first")
 
-  const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
+  const hasRow = showQuickAct || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !showModels && !additions.length) return shown && canAct ? voice.offers : null
 
   const send = () => {
@@ -1490,11 +1491,6 @@ function QuestOrders({
               }}
             >
               {status.act.label}
-            </Button>
-          )}
-          {showAnyway && (
-            <Button kind="quiet" size="sm" tip="Skip waiting for earlier quests and start now." onClick={() => tell("anyway")}>
-              Start anyway
             </Button>
           )}
           {showResume && (
@@ -1626,7 +1622,7 @@ const useNarrow = () => useSyncExternalStore(
 )
 
 const DETAIL_TARGETS = new Set([
-  "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline", "notes",
+  "details", "anyway", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline", "notes",
 ])
 
 const PROOF_TARGETS = new Set([
@@ -2196,6 +2192,33 @@ export function QuestPageView({
 
   const canAct = !guest && !locked && !!q
 
+  const activeFirst = useMemo(
+    () => (canAct && allQuests?.length ? pickFirst(allQuests) : undefined),
+    [canAct, allQuests],
+  )
+  const isFirst = !!(
+    canAct
+    && q
+    && q.first
+    && !over(q)
+    && (!allQuests?.length || !allQuests.some(x => x.id === q.id) || activeFirst?.id === q.id)
+  )
+  const isMovedUp = !!(
+    canAct
+    && q
+    && q.firstFor !== undefined
+    && !q.first
+    && !over(q)
+    && (!activeFirst || !allQuests?.some(x => x.id === q.id) || (activeFirst.project === q.project && activeFirst.n === q.firstFor))
+  )
+  const effectiveQ = useMemo(() => {
+    if (!q) return undefined
+    if ((q.first && !isFirst) || (q.firstFor !== undefined && !isMovedUp)) {
+      return { ...q, first: undefined, firstFor: undefined }
+    }
+    return q
+  }, [q, isFirst, isMovedUp])
+
   useKeys(
     [
       {
@@ -2259,7 +2282,7 @@ export function QuestPageView({
   )
 
   const computed = useMemo(() => {
-    if (!q) return undefined
+    if (!effectiveQ) return undefined
     const effectiveProject = locked && project ? { ...project, archived: project.archived ?? 1 } : project
     const glanceTasks = allTasks?.length
       ? (() => {
@@ -2267,7 +2290,7 @@ export function QuestPageView({
           return [...tasks, ...allTasks.filter(t => !seen.has(t.id))]
         })()
       : tasks
-    const glance = providedGlance ?? questGlance(q, {
+    const glance = providedGlance ?? questGlance(effectiveQ, {
       tasks: glanceTasks,
       project: effectiveProject,
       quests: allQuests,
@@ -2276,7 +2299,7 @@ export function QuestPageView({
       now: clockNow,
       guest: !!guest,
     })
-    const status = say(q, tasks, {
+    const status = say(effectiveQ, tasks, {
       guest: !!guest,
       ask: project ? project.push === "ask" : undefined,
       live: !!project?.live,
@@ -2284,9 +2307,9 @@ export function QuestPageView({
       title: titleOf,
       now: clockNow,
     })
-    const stepList = steps(q, tasks, clockNow)
+    const stepList = steps(effectiveQ, tasks, clockNow)
     return { glance, status, stepList }
-  }, [q, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance])
+  }, [effectiveQ, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance])
 
   const timeline = useMemo(
     () => q ? buildTimeline(q, tasks, leaders, users, hero) : { items: [], legacy: false, partial: false, undatedFound: [] },
@@ -2392,10 +2415,11 @@ export function QuestPageView({
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
   const hasTimeline = timeline.items.length > 0 || timeline.undatedFound.length > 0 || timeline.partial
+  const canStartAnyway = canAct && can(q, "anyway") && isBehind(q)
   const hasNotes = visibleNotes.length > 0
   const canPickModels = !locked && q.state !== "delivered" && q.state !== "stopped"
   const hasDevDetails = !guest && !!(
-    canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes
+    canStartAnyway || canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes
   )
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
@@ -2599,6 +2623,24 @@ export function QuestPageView({
       </summary>
       {detailsOpen && (
         <div className="gq-fold-body gq-dev-body">
+          {canStartAnyway && (
+            <div className="gq-dev-block gq-start-anyway" data-target="anyway" data-flash={flashed === "anyway" || undefined}>
+              <h3>Start anyway</h3>
+              <p className="gq-dim">Starts this quest now without waiting for the quests it depends on.</p>
+              <div className="gq-dev-act">
+                <Button
+                  kind="quiet"
+                  size="sm"
+                  onClick={() => {
+                    if (tell("anyway")) pushToast("Start anyway sent.", { tone: "run" })
+                  }}
+                >
+                  Start anyway
+                </Button>
+              </div>
+            </div>
+          )}
+
           {q.why && (
             <div className="gq-dev-block" data-target="why" data-flash={flashed === "why" || undefined}>
               <h3>Raw reason</h3>
@@ -3287,6 +3329,8 @@ export function QuestPageView({
       data-state={q.state}
       data-tab={activeTab}
       data-needs={(canAct && status.needs) || undefined}
+      data-first={isFirst || undefined}
+      data-moved-up={isMovedUp || undefined}
       data-guest={guest || undefined}
     >
       {tabsBar}
@@ -3320,6 +3364,7 @@ export function QuestPageView({
                     <span className="gq-crumb-num gk-num">#{q.n}</span>
                   </span>
                   <div className="gq-head-status">
+                    {isFirst && <FirstMark />}
                     <Tag
                       tone={effectiveTone}
                       size="sm"
@@ -3362,10 +3407,12 @@ export function QuestPageView({
                 </div>
 
                 {(() => {
-                  if (!glance.why) return null
-                  const rawWhy = angelWords(glance.why)
-                  const whyText = questEta ? rawWhy.replace(/,\s*which is live in [^.]+\.?$/i, ".") : rawWhy
-                  if (canAct && glance.you) {
+                  const firstLine = (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
+                  const rawWhy = firstLine ?? glance.why
+                  if (!rawWhy) return null
+                  const reason = angelWords(rawWhy)
+                  const whyText = questEta && !firstLine ? reason.replace(/,\s*which is live in [^.]+\.?$/i, ".") : reason
+                  if (!firstLine && canAct && glance.you) {
                     if (q.state === "asking") return null
                     const youNorm = normProse(angelWords(glance.you.text))
                     const whyNorm = normProse(whyText)
@@ -3375,6 +3422,7 @@ export function QuestPageView({
                     <p
                       className="gq-why-banner"
                       data-tone={effectiveTone}
+                      data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined}
                       {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
                     >
                       {whyText}
