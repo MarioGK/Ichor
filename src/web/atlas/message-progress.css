@@ -1,0 +1,274 @@
+/* Live message progress list above the map chat composer. Dark tokens only. */
+
+.atlas-mp {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(196px, 28dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--seam);
+}
+
+.atlas-mp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--size-1);
+  color: var(--dim);
+}
+
+.atlas-mp-title {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.atlas-mp-count {
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  color: var(--dim);
+}
+
+.atlas-mp-offline {
+  margin-left: auto;
+}
+
+.atlas-mp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.atlas-mp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--seam-2);
+  border-radius: var(--round);
+}
+
+.atlas-mp-row[data-stage="sending"],
+.atlas-mp-row[data-stage="processing"] {
+  border-left-color: var(--live);
+}
+
+.atlas-mp-row[data-stage="waiting"] {
+  border-left-color: var(--wait);
+}
+
+.atlas-mp-row[data-stage="clarification"] {
+  background: var(--gold-soft);
+  border-color: var(--gold-border);
+  border-left-color: var(--ask);
+}
+
+.atlas-mp-row[data-stage="failed"] {
+  background: var(--bad-soft);
+  border-color: var(--bad-border);
+  border-left-color: var(--bad);
+}
+
+.atlas-mp-row[data-stage="created"],
+.atlas-mp-row[data-stage="updated"],
+.atlas-mp-row[data-stage="answered"] {
+  border-left-color: var(--done);
+}
+
+.atlas-mp-main {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-hair);
+}
+
+.atlas-mp-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.atlas-mp-preview {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.atlas-mp-status {
+  flex: none;
+}
+
+.atlas-mp-files,
+.atlas-mp-reason {
+  font-size: var(--size-1);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.atlas-mp-row[data-stage="failed"] .atlas-mp-reason {
+  color: var(--bad-bright);
+}
+
+.atlas-mp-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.atlas-mp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  color: var(--text);
+  font-size: var(--size-1);
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background var(--move-fast), border-color var(--move-fast);
+}
+
+.atlas-mp-link:hover {
+  background: var(--raise);
+  border-color: var(--silver);
+  text-decoration: none;
+}
+
+.atlas-mp-link:focus-visible,
+.atlas-mp-history-sum:focus-visible {
+  outline: 2px solid var(--silver);
+  outline-offset: -2px;
+}
+
+.atlas-mp-link-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.atlas-mp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  margin-left: auto;
+}
+
+.atlas-mp-actions .gk-btn,
+.atlas-mp-actions .gchat-retry-btn {
+  min-height: var(--tap);
+}
+
+.atlas-mp-history {
+  min-width: 0;
+}
+
+.atlas-mp-history-sum {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--dim);
+  font-size: var(--size-1);
+  font-weight: 640;
+  cursor: pointer;
+  list-style: none;
+  transition: color var(--move-fast), border-color var(--move-fast);
+}
+
+.atlas-mp-history-sum::-webkit-details-marker {
+  display: none;
+}
+
+.atlas-mp-history-sum:hover {
+  color: var(--text);
+  border-color: var(--seam-2);
+}
+
+.atlas-mp-history-arrow {
+  flex: none;
+  transform: rotate(-90deg);
+  transition: transform var(--move-fast);
+}
+
+.atlas-mp-history[open] .atlas-mp-history-arrow {
+  transform: none;
+}
+
+.atlas-mp-history-list {
+  margin-top: var(--space-1);
+}
+
+.atlas-mp-row[data-stage="sending"] .gk-tag[data-pulse] .gk-tag-dot,
+.atlas-mp-row[data-stage="processing"] .gk-tag[data-pulse] .gk-tag-dot {
+  animation-duration: var(--pulse);
+}
+
+.atlas[data-hidden] .atlas-mp .gk-tag-dot {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-mp * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media (max-height: 560px) {
+  .atlas-mp {
+    max-height: min(124px, 22dvh);
+  }
+}
+
+@media (max-width: 760px) {
+  .atlas-mp {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  .atlas-mp-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

@@ -83,6 +83,73 @@ page.takePiece({ key: "k", project: "p", at: 1, from: 0, text: "Hello the" })
 page.takePiece({ key: "k", project: "p", at: 1, from: 6, text: "there, friend." })
 ok("the real message takes the place of the words", page.replaces({ id: "m1", project: "p", text: "Hello there, friend. And more." }) === "k" && page.wasSaid("m1"))
 ok("another God's message does not", page.replaces({ id: "m2", project: "q", text: "Hello there, friend." }) === undefined && !page.wasSaid("m2"))
+page.endSaying(["k"])
+
+const { messageExpanded: expanded, setMessageExpanded: choose } = page
+ok("a new row has no manual choice", expanded("o", "p", "one") === undefined)
+choose("o", "p", "one", false)
+choose("o", "p", "two", true)
+choose(undefined, "p", "one", true)
+ok("choices are independent for each reader, workspace and message",
+  expanded("o", "p", "one") === false && expanded("o", "p", "two") === true &&
+  expanded(undefined, "p", "one") === true && expanded("in", "p", "one") === undefined &&
+  expanded("o", "q", "one") === undefined)
+
+const prefix = "The first forty characters are the same for these two replies. "
+const first = { key: "first", project: "p", at: 10, text: prefix + "First" }
+const second = { key: "second", project: "p", at: 11, text: prefix + "Second" }
+page.takePiece(first)
+page.takePiece(second)
+choose("o", "p", first.key, false)
+choose("in", "p", first.key, true)
+page.takePiece({ ...first, from: first.text.length, text: " reply" })
+ok("an unrelated reply sharing forty characters claims neither stream",
+  page.replaces({ id: "other", project: "p", text: prefix + "Other" }) === undefined)
+ok("the second reply does not inherit the first choice",
+  page.replaces({ id: "s2", project: "p", text: second.text }) === second.key &&
+  expanded("o", "p", "s2") === undefined)
+const final = { id: "s1", project: "p", text: first.text + " reply", turn: 10 }
+ok("saving transfers both readers' choices even after more pieces",
+  page.replaces(final) === first.key && page.wasSaid("s1") &&
+  expanded("o", "p", "s1") === false && expanded("in", "p", "s1") === true)
+page.endSaying([first.key, second.key])
+choose("o", "p", "s1", true)
+page.takePiece(first)
+page.replaces(final)
+ok("replay cannot reopen a temporary row or overwrite a later choice",
+  !page.sayingKeys().length && expanded("o", "p", "s1") === true)
+
+const third = { ...first, key: "third", at: 12 }
+page.takePiece(third)
+choose("o", "p", third.key, false)
+page.forgetSaying()
+page.takePiece(third)
+page.takePiece(third)
+ok("reconnect and repeated delivery restore a single collapsed row",
+  page.sayingKeys().join() === third.key && expanded("o", "p", third.key) === false)
+page.replaces(final)
+ok("a repeated saved message cannot claim a new stream with identical words",
+  page.replaces({ ...final, id: "s3", turn: 12 }) === third.key && expanded("o", "p", "s3") === false)
+page.forgetSaying()
+
+page.takePiece({ ...first, key: "fourth", at: 13 })
+choose("o", "p", "fourth", false)
+page.endSaying(["fourth"])
+ok("the saved reply can arrive after the end, including a member snapshot without turn",
+  page.replaces({ id: "reply-note-13", project: "p", text: first.text }) === "fourth" &&
+  expanded("o", "p", "reply-note-13") === false)
+page.replaces({ ...final, id: "s5", turn: 14 })
+page.takePiece({ ...first, key: "fifth", at: 14 })
+ok("a snapshot followed by its stale stream shows no extra row", !page.sayingKeys().length)
+
+page.takePiece({ ...first, key: "a", at: 15 })
+page.takePiece({ ...first, key: "b", at: 16 })
+choose("o", "p", "a", false)
+ok("ambiguous identical streams wait for turn identity",
+  page.replaces({ id: "unknown", project: "p", text: first.text }) === undefined &&
+  page.replaces({ ...final, id: "b-saved", turn: 16 }) === "b" &&
+  expanded("o", "p", "b-saved") === undefined)
+page.forgetSaying()
 rmSync(process.env.ICHOR_HOME, { recursive: true, force: true })
 console.log(bad ? `FAIL: ${bad} wrong` : "Saying works.")
 process.exit(bad ? 1 : 0)

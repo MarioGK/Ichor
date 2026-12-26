@@ -1,5 +1,7 @@
 /** The documents of the server, live. */
-import { create } from "zustand"
+import { createStore } from "zustand"
+import { activeAnswer } from "./answer-session.ts"
+import { answerView } from "./answer-view.ts"
 import { useShallow } from "zustand/react/shallow"
 import { historyStart, REACH_MAX } from "../chat-history.ts"
 import type { AgentJoinEntry } from "../agents.ts"
@@ -14,7 +16,7 @@ import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
-import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
+import { endSaying, forgetSaying, replaces, sayingKeys, stillSaying, takePiece, type Piece } from "./saying.ts"
 import { connect, type Outage } from "./connection.ts"
 import { chatMark } from "./seen.ts"
 
@@ -110,7 +112,7 @@ let leaderMapDirty = false
 let projectMapDirty = false
 
 const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
-export const useLiveStore = create<LiveStore>((_set, get, api) => {
+export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) => {
   // Ichor is client-rendered only; let static-markup tests read the live store state.
   api.getInitialState = get
   return {
@@ -122,7 +124,7 @@ export const useLiveStore = create<LiveStore>((_set, get, api) => {
     projectById: new Map<string, Project>(),
     marks: new Map<string, number>(),
   }
-})
+}))
 
 export const liveSnapshot = () => useLiveStore.getState().snap
 /** The quests as last heard, also when the page has not drawn them yet. */
@@ -165,7 +167,7 @@ function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(
 let silent: string[] = []
 function flush() {
   due = undefined
-  if (silent.length) { const keys = silent; silent = []; queueMicrotask(() => endSaying(keys)) }
+  if (silent.length) { const keys = silent; silent = []; endSaying(keys) }
   const cur = useLiveStore.getState()
   const hasPending = Object.keys(pending).length > 0
   const taskOnly = !hasPending && dirty.size === 1 && dirty.has("task") && !rebuildAllTaskQuests
@@ -327,6 +329,7 @@ export function clearWrong() { clearTimeout(clear); set({ wrong: "" }) }
 export function clearNotice() { clearTimeout(clearNote); set({ note: "" }) }
 
 holds.add(hasVolatile)
+holds.add(() => !!activeAnswer())
 attach(payload => {
   if (ws?.readyState !== 1) return false
   try { ws.send(JSON.stringify(payload)); return true } catch { return false }
@@ -335,11 +338,19 @@ attach(payload => {
 function take(m: Incoming, ready?: () => void) {
   const cur = useLiveStore.getState()
   if ("saying" in m) {
-    if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
+    const piece = m.saying
+    if (!takePiece(piece)) { silent.push(piece.key); set({}) }
+    else if (silent.length && stillSaying(piece)) silent = silent.filter(key => key !== piece.key)
   } else if ("quota" in m || "left" in m) emitQuota(m)
   else if ("own" in m) useLiveStore.setState({ ownUse: m.own })
   else if ("hello" in m) {
-    silent = []; forgetSaying()
+    // A hello can include the final reply, followed immediately by resumed streams.
+    // Retire missing rows with the document batch so the reading position never sees an empty gap.
+    if (m.me?.id !== liveMe?.id) forgetSaying()
+    silent = sayingKeys()
+    for (const doc of m.docs.message ?? []) {
+      if (doc.from === "god" && !maps.message.has(doc.id)) replaces(doc)
+    }
     if (version && version !== m.hello) {
       update()
       if (!writing()) return
@@ -504,10 +515,21 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
       unanswered()
       dropAsked()
     },
-    report: outage => set({
-      state: outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed",
-      outage,
-    }),
+    report: outage => {
+      const state = outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed"
+      if (state !== "closed") {
+        // Access was revoked. Re-enter through the gate with a full snapshot, never replay
+        // against the previous person's documents.
+        mark = ""
+        liveMe = undefined
+        forgetSaying()
+        for (const k of names) { maps[k].clear(); dirty.add(k) }
+        rebuildAllTaskQuests = leaderMapDirty = projectMapDirty = true
+        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
+        useLiveStore.setState({ marks: new Map(), ownUse: undefined })
+      }
+      set({ state, outage })
+    },
   })
 }
 

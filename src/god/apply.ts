@@ -13,6 +13,7 @@ import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, 
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
+import { consumeDeletion } from "./delete-quest.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
@@ -224,18 +225,39 @@ export function applyStep(
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-  const notePool = allTurnNotes.length ? allTurnNotes : notes
+  const original = allTurnNotes.length ? allTurnNotes : notes
+  const consumed = new Set<string>()
   // Match the whole reference. A foreign ID can end in a valid turn tag.
   // Only a unique tag printed beside a note can substitute for its full ID.
   const uniqueNote = (id: string, answer = false) => {
-    const matches = notePool.filter(m => id === m.id || id === tag(m.id) || (answer && id === `[${tag(m.id)}]`))
-    return matches.length === 1 ? matches[0] : undefined
+    const matches = original.filter(m => id === m.id || id === tag(m.id) || (answer && id === `[${tag(m.id)}]`))
+    return matches.length === 1 && !consumed.has(matches[0]!.id) ? matches[0] : undefined
   }
   const noteOf = (raw: unknown) => {
     if (typeof raw !== "string") return undefined
     const id = raw.trim().replace(/^\[([^\[\]]+)\]$/, "$1")
     if (!id) return undefined
     return uniqueNote(id)
+  }
+  // Resolve tags against the complete turn before removing any source. A retry
+  // must not turn an ambiguous tag into authority over a different message.
+  const steers = list(a.steer, 20)
+  const deletes = steers.filter(s => s?.do === "delete").map(s => ({ note: noteOf(s.note), n: s.quest }))
+  for (const m of original) {
+    const proposed = deletes.filter(s => s.note?.id === m.id).map(s => s.n)
+    if (deletes.some(s => !s.note) && (original.length === 1 || /\bdelete\b/i.test(m.text))) proposed.push(undefined)
+    if (consumeDeletion(p, m, proposed)) consumed.add(m.id)
+  }
+  const notePool = original.filter(m => !consumed.has(m.id))
+  if (consumed.size || deletes.length) {
+    notes = notes.filter(m => !consumed.has(m.id))
+    if (!notePool.length) return { left: [], turn, nextNotes: [], newlySaved: false }
+    // Do not let an unbound action fall back to the sole remaining note.
+    a = { ...a, reply: undefined, asks: false,
+      answer: parseAnswers(a.answer).filter(x => noteOf(x.note)),
+      steer: steers.filter(s => s?.do !== "delete" && noteOf(s?.note)),
+      quests: list(a.quests, 25).filter(q => list(q?.notes, 100).some(noteOf)),
+    }
   }
   // A wake has its own lane. Re-check ownership and the current occasion
   // before even parsing side effects from a delayed or replayed answer.
@@ -495,17 +517,23 @@ export function applyStep(
 
   // 9. Final turn: close "answer" notes (never close as answered when a refused save stripped the reply), emit final reply, Not saved lines, decision notices, read failure notice, and answer back.
   const saveStrippedReply = followCapable && newlyRefused.length > 0
+  // Decision notices can also close notes as answers. Only collect the notes answered by this reply.
+  const answered: Note[] = []
+  const answerNote = (m: Note) => {
+    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+    if (m.from === "you" && !m.wake && !m.todo && !m.habit && !otherGodNote(m)) answered.push(m)
+  }
   if (!saveStrippedReply) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
       if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || decideNotices.length > 0 || scheduleActivity || firstResults.length > 0)) {
-        doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
+        answerNote(s.m)
       }
     }
     // A supplied note with a bad or missing id never authorizes answering the whole turn.
     if (todoApplied > 0 && (a.notes === undefined || (Array.isArray(a.notes) && !a.notes.length))) {
       for (const m of notes) {
-        if (!closed.has(m.id)) doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+        if (!closed.has(m.id)) answerNote(m)
       }
     }
   }
@@ -557,7 +585,7 @@ export function applyStep(
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
-    save("message", {
+    const savedReply = save("message", {
       id: replyId,
       project: p.id,
       from: "god",
@@ -572,6 +600,15 @@ export function applyStep(
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
     })
+    // A replacement notice or a save receipt is not the answer to another note in this batch.
+    if (reply && !instead && !replacedByFirst && !readFailedWhy && !decideStrippedReply && !newlyRefused.length) {
+      for (const m of answered) {
+        if (savedReply.to && savedReply.to !== m.by) continue
+        const current = get("message", m.id)
+        if (current?.became?.kind !== "answer" || current.became.replyId) continue
+        save("message", { ...current, became: { ...current.became, replyId: savedReply.id } })
+      }
+    }
   }
   // Scan recovery must see the private question before it sees a closed wake.
   if (unresolved) {
