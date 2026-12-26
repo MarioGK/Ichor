@@ -12,9 +12,9 @@ function need(ok: unknown, what: string): asserts ok {
 function eq<T>(got: T, want: T, what: string) {
   if (got !== want) throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
-function mustThrow(fn: () => unknown, wantMsg: string, what: string) {
+async function mustThrow(fn: () => unknown, wantMsg: string, what: string) {
   let caught: unknown
-  try { fn() } catch (e) { caught = e }
+  try { await fn() } catch (e) { caught = e }
   need(caught instanceof Error, `${what}: expected error`)
   eq(caught.message, wantMsg, what)
 }
@@ -66,7 +66,7 @@ try {
   const PUBLIC_TITLE = "Refresh shared status banner"
   const PUBLIC_GOAL = "Update the shared status banner copy for all workspace members."
 
-  const assertHiddenFromMember = (q: Quest, markers: readonly string[], label: string) => {
+  const assertHiddenFromMember = async (q: Quest, markers: readonly string[], label: string) => {
     const gSeen = member.seen(guestMe)
     const mQuest = member.member(gSeen, "quest", q) as Quest | undefined
     const vQuest = shared.view(guestMe, "quest", q)
@@ -80,7 +80,7 @@ try {
       need(!vJson.includes(marker), `${label}: shared.view() leaked ${marker}: ${vJson}`)
       need(!docsJson.includes(marker), `${label}: shared.docsFor() leaked ${marker}`)
       eq(searchMod.search(guestMe, { project: pShared.id, text: marker }).length, 0, `${label}: member search leaked ${marker}`)
-      mustThrow(
+      await mustThrow(
         () => shared.resolveCites(guestMe, [{ quest: q.id, part: "asked", text: marker }], pShared.id),
         shared.BAD_CITE,
         `${label}: member cite validation must reject ${marker}`,
@@ -167,7 +167,7 @@ try {
   eq(store.get("todo", td.id)!.due, undefined, "to-do is no longer due")
 
   // Member views, snapshot, live updates, search, and citation validation hide both markers while keeping public description.
-  const { mQuest } = assertHiddenFromMember(wakeQuest, [ORIG_MARKER, TODO_MARKER], "wake quest")
+  const { mQuest } = await assertHiddenFromMember(wakeQuest, [ORIG_MARKER, TODO_MARKER], "wake quest")
   eq(mQuest.title, PUBLIC_TITLE, "member keeps public title")
   eq(mQuest.goal, PUBLIC_GOAL, "member keeps public goal")
   eq(mQuest.words, undefined, "member quest omits private words")
@@ -179,12 +179,12 @@ try {
     "member search still finds wake quest by public title")
   need(searchMod.search(guestMe, { project: pShared.id, text: "shared status banner copy" }).some(h => h.id === wakeQuest.id),
     "member search still finds wake quest by public goal")
-  const okPublicCite = shared.resolveCites(guestMe, [{ quest: wakeQuest.id, part: "asked", text: PUBLIC_GOAL }], pShared.id)
+  const okPublicCite = await shared.resolveCites(guestMe, [{ quest: wakeQuest.id, part: "asked", text: PUBLIC_GOAL }], pShared.id)
   need(okPublicCite?.length === 1, "member can still cite the public goal")
 
   // Removing the to-do (as after 7-day cleanup) must not re-expose private words.
   store.remove("todo", td.id)
-  assertHiddenFromMember(store.get("quest", wakeQuest.id)!, [ORIG_MARKER, TODO_MARKER], "wake quest after todo removed")
+  await assertHiddenFromMember(store.get("quest", wakeQuest.id)!, [ORIG_MARKER, TODO_MARKER], "wake quest after todo removed")
 
   // --- 2. Previously stored wake quest read after the wake closed (no new write-time fields, no todo doc) ---
   const LEGACY_ORIG = "LEGACY_ORIG_MARKER_301"
@@ -216,7 +216,7 @@ try {
   need(JSON.stringify(shared.view(ownerMe, "quest", legacyQuest)).includes(LEGACY_ORIG)
     && JSON.stringify(shared.view(ownerMe, "quest", legacyQuest)).includes(LEGACY_TODO),
     "owner retains markers on previously stored wake quest")
-  const { mQuest: mLegacy } = assertHiddenFromMember(legacyQuest, [LEGACY_ORIG, LEGACY_TODO], "previously stored wake quest")
+  const { mQuest: mLegacy } = await assertHiddenFromMember(legacyQuest, [LEGACY_ORIG, LEGACY_TODO], "previously stored wake quest")
   eq(mLegacy.title, "Legacy public banner", "member keeps legacy public title")
   eq(mLegacy.goal, "Keep the legacy banner readable.", "member keeps legacy public goal")
 
@@ -254,7 +254,7 @@ try {
     round: 1,
     at: T0 + 4_200,
   })
-  const { mQuest: mMixed } = assertHiddenFromMember(qMixedShift, [MIXED_ORIG, MIXED_TODO], "mixed source shifted indexes")
+  const { mQuest: mMixed } = await assertHiddenFromMember(qMixedShift, [MIXED_ORIG, MIXED_TODO], "mixed source shifted indexes")
   eq(mMixed.title, "Mixed source quest", "member keeps mixed quest title")
   eq(mMixed.goal, "Public goal for mixed source quest.", "member keeps mixed quest goal")
 
@@ -294,7 +294,7 @@ try {
     "shared.view must keep ordinary shared quest words")
   need(searchMod.search(guestMe, { project: pShared.id, text: PUBLIC_WORDS_MARKER }).some(h => h.id === qPublic.id),
     "member search must find ordinary shared quest by its source words")
-  const okPubWordsCite = shared.resolveCites(guestMe, [{ quest: qPublic.id, part: "asked", text: PUBLIC_WORDS_MARKER }], pShared.id)
+  const okPubWordsCite = await shared.resolveCites(guestMe, [{ quest: qPublic.id, part: "asked", text: PUBLIC_WORDS_MARKER }], pShared.id)
   need(okPubWordsCite?.length === 1, "member can cite ordinary shared quest source words")
 
   // --- 5. Copied source words in `better` entries: joinInto + alternate better reconstruction + wake steer ---
@@ -317,7 +317,7 @@ try {
   need((joinedTarget.words ?? []).join("\n").includes(ORIG_MARKER)
     && (joinedTarget.better ?? []).some(b => b.words.includes(TODO_MARKER)),
     "owner joined target retains copied source words")
-  const { mQuest: mJoined } = assertHiddenFromMember(joinedTarget, [ORIG_MARKER, TODO_MARKER], "joined target quest")
+  const { mQuest: mJoined } = await assertHiddenFromMember(joinedTarget, [ORIG_MARKER, TODO_MARKER], "joined target quest")
   need(mJoined.better?.some(b => b.text.includes(PUBLIC_GOAL)), "member keeps public joined description in better.text")
 
   // 5b. Alternate `better` reconstruction in member() when a `better` entry's `by` is an unshared God.
@@ -341,7 +341,7 @@ try {
     round: 1,
     at: T0 + 7_000,
   })
-  const { mQuest: mAlt } = assertHiddenFromMember(qAltBetter, [ALT_ORIG, ALT_TODO], "alternate better reconstruction")
+  const { mQuest: mAlt } = await assertHiddenFromMember(qAltBetter, [ALT_ORIG, ALT_TODO], "alternate better reconstruction")
   eq(mAlt.better?.length, 1, "alternate better preserves entry count")
   eq(mAlt.better?.[0]?.by, undefined, "alternate better strips unshared God writer")
   eq(mAlt.better?.[0]?.text, "Public improvement summary", "alternate better keeps public summary")
@@ -392,7 +392,7 @@ try {
   need((steeredQuest.words ?? []).join("\n").includes(STEER_ORIG)
     && (steeredQuest.words ?? []).join("\n").includes(STEER_TODO),
     "owner steered quest retains both private markers")
-  const { mQuest: mSteered } = assertHiddenFromMember(steeredQuest, [STEER_ORIG, STEER_TODO], "wake-steered quest")
+  const { mQuest: mSteered } = await assertHiddenFromMember(steeredQuest, [STEER_ORIG, STEER_TODO], "wake-steered quest")
   need(mSteered.goal.includes("Include unread badge count in the panel."), "member sees public steering summary")
   const steerLiveJoined = steerLiveFrames.join("\n")
   need(steerLiveJoined.includes("Include unread badge count in the panel."), "live feed delivered public steering update")
@@ -447,7 +447,7 @@ try {
   need(searchMod.search(ownerMe, { project: pShared.id, text: IMPLICIT_ORIG }).some(h => h.id === implicitSteered.id)
     && searchMod.search(ownerMe, { project: pShared.id, text: IMPLICIT_TODO }).some(h => h.id === implicitSteered.id),
     "owner search finds implicit-steered quest by both private markers")
-  const { mQuest: mImplicit } = assertHiddenFromMember(implicitSteered, [IMPLICIT_ORIG, IMPLICIT_TODO], "implicit wake steer without steer text")
+  const { mQuest: mImplicit } = await assertHiddenFromMember(implicitSteered, [IMPLICIT_ORIG, IMPLICIT_TODO], "implicit wake steer without steer text")
   eq(mImplicit.title, "Shared alert feed", "member keeps public title on implicit wake steer")
   eq(mImplicit.goal, "Show workspace alerts in chronological order.", "member keeps original public wish on implicit wake steer")
   const implicitLiveJoined = implicitLiveFrames.join("\n")
@@ -499,7 +499,7 @@ try {
   need(JSON.stringify(shared.view(ownerMe, "quest", qStoredFbMixed)).includes(STORED_FB_ORIG)
     && JSON.stringify(shared.view(ownerMe, "quest", qStoredFbMixed)).includes(STORED_FB_TODO),
     "owner retains stored fallback markers")
-  const { mQuest: mStoredFbMixed } = assertHiddenFromMember(qStoredFbMixed, [STORED_FB_ORIG, STORED_FB_TODO], "existing stored fallback copy with prior public better")
+  const { mQuest: mStoredFbMixed } = await assertHiddenFromMember(qStoredFbMixed, [STORED_FB_ORIG, STORED_FB_TODO], "existing stored fallback copy with prior public better")
   need(mStoredFbMixed.goal.includes("Display the monthly workspace summary card.") && mStoredFbMixed.goal.includes("Show currency symbol"),
     `member must retain public wish and prior public improvement: ${mStoredFbMixed.goal}`)
   eq(mStoredFbMixed.better?.length, 1, "member keeps only the non-private better entry")
@@ -537,7 +537,7 @@ try {
     round: 1,
     at: T0 + 9_450,
   })
-  const { mQuest: mStoredFbOnly } = assertHiddenFromMember(qStoredFbOnly, [STORED_ONLY_ORIG, STORED_ONLY_TODO], "existing stored single fallback copy")
+  const { mQuest: mStoredFbOnly } = await assertHiddenFromMember(qStoredFbOnly, [STORED_ONLY_ORIG, STORED_ONLY_TODO], "existing stored single fallback copy")
   eq(mStoredFbOnly.goal, "Display the weekly digest card.", "member restores clean public wish when only fallback better existed")
   eq(mStoredFbOnly.better, undefined, "member omits empty better after dropping sole private fallback entry")
   eq(mStoredFbOnly.wish, undefined, "member omits redundant wish when no better entries remain")
@@ -582,7 +582,7 @@ try {
   need(fuQuest, "implicit wake steer on delivered quest created follow-up quest")
   need((fuQuest.words ?? []).join("\n").includes(LIVE_FU_ORIG) && (fuQuest.words ?? []).join("\n").includes(LIVE_FU_TODO),
     "owner retains both markers on follow-up quest")
-  const { mQuest: mFu } = assertHiddenFromMember(fuQuest, [LIVE_FU_ORIG, LIVE_FU_TODO], "new follow-up wake steer without steer text")
+  const { mQuest: mFu } = await assertHiddenFromMember(fuQuest, [LIVE_FU_ORIG, LIVE_FU_TODO], "new follow-up wake steer without steer text")
   need(mFu.goal.includes(`Builds on quest ${qDelivered.n} ("Shared changelog"), which is live.`),
     `member keeps public follow-up reference: ${mFu.goal}`)
 
@@ -613,7 +613,7 @@ try {
     at: T0 + 9_910,
   })
   void mStoredFuWake
-  const { mQuest: mStoredFu } = assertHiddenFromMember(qStoredFu, [STORED_FU_ORIG, STORED_FU_TODO], "existing stored follow-up fallback copy")
+  const { mQuest: mStoredFu } = await assertHiddenFromMember(qStoredFu, [STORED_FU_ORIG, STORED_FU_TODO], "existing stored follow-up fallback copy")
   eq(mStoredFu.goal, `Builds on quest ${qDelivered.n} ("Shared changelog"), which is live.`, "member strips copied private tail from stored follow-up goal")
 
   // 6d. Positive control: ordinary public steer without explicit steer text still shows its text to members.
