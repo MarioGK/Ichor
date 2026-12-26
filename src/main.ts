@@ -86,6 +86,8 @@ const safety = {
   "cache-control": "no-store",
   ...(https && { "strict-transport-security": "max-age=31536000" }),
 }
+/** Only the page of the owner may show another page in a frame, and only the one of the quota. */
+const ownerRules = `${safety["content-security-policy"]}; frame-src ${quota.quotaPage}`
 function guard(r: Response) {
   for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
   return r
@@ -667,7 +669,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -720,7 +722,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
   if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
-  if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
+  if (first === "quota" && more === undefined) return await quota.route(r, rest, ours(r), stopping, origin || url.origin)
   if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")

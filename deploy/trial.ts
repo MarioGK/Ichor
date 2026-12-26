@@ -392,7 +392,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   doc.status = reply.status ?? "completed"
   doc.error = reply.error
   doc.pendingRequestCount = reply.pendingRequestCount ?? 0
-  if (doc.status !== "running" && reply.text !== undefined) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
+  if (doc.status !== "running" ? reply.text !== undefined : reply.text) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
   doc.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(threadId), doc)
   console.log(JSON.stringify({ threadId }))

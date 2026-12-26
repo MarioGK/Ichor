@@ -5,7 +5,7 @@
  * Round 2 discipline:
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
- * - Footer: Servers, Quota (dedicated slot between Servers and Settings), Settings.
+ * - Footer: Servers, Quota, Settings.
  * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
@@ -24,7 +24,6 @@ import { projectSummary, useRailOrder } from "../order.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
 import { SigilFrame, Tag } from "./kit.tsx"
-import { QuotaEntry } from "../quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { ArtIcon, godSigilNumber } from "./world.tsx"
 import "./menu.css"
@@ -45,8 +44,6 @@ function useHalfMinute(override?: number): number {
   }, [override])
   return override ?? now
 }
-
-export const QUOTA_EVENT = "ichor:open-quota"
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
   live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
@@ -84,9 +81,6 @@ export type MenuProps = {
   now?: number
   onGo?: (to: string) => void
 }
-
-/** A member sees how much is left, and no accounts. */
-const loadMemberQuota = () => import("../quota-left.tsx")
 
 export function Menu({
   route,
@@ -263,7 +257,7 @@ export function Menu({
         )}
       </div>
 
-      {/* FOOTER: Servers -> Quota (dedicated slot) -> Settings */}
+      {/* FOOTER: Servers -> Quota -> Settings */}
       <footer className="mn-foot">
         {!guest && (
           <button
@@ -332,7 +326,20 @@ export function Menu({
           </button>
         )}
 
-        {!guest && <QuotaEntry load={owner ? undefined : loadMemberQuota} className="mn-foot-btn" icon={<ArtIcon name="cost" size={17} tone={tone} />} />}
+        {!guest && (
+          <button
+            type="button"
+            className="mn-foot-btn"
+            aria-current={route.at === "quota" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("quota")
+            }}
+          >
+            <ArtIcon name="cost" size={17} tone={tone} />
+            <span>Quota</span>
+          </button>
+        )}
 
         <button
           type="button"

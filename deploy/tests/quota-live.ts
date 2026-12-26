@@ -15,7 +15,7 @@ save("project", { id: "p", name: "P", url: "u", branch: "main", rule: "any", ser
 const join = (id: string, owner = false) => { const got: string[] = []; return { got, off: hearQuota({ id, owner, session: "" } as never, t => got.push(t)) } }
 const owners = Array.from({ length: 20 }, () => join("o", true)), member = join("in"), other = join("out")
 void quotas()
-ok("it is read without anybody asking", await until(() => owners[0]!.got.some(t => JSON.parse(t).quota.at)))
+ok("it is read without anybody asking", await until(() => owners[0]!.got.some(t => JSON.parse(t).quota?.reads)) && await until(() => member.got.some(t => JSON.parse(t).left?.at)))
 ok("all pages of the owner get the same", owners.every(p => p.got.at(-1) === owners[0]!.got.at(-1)))
 const before = fake.counts.authFiles, began = Date.now()
 await Bun.sleep(5_000)
