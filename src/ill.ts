@@ -47,14 +47,15 @@ export function blames(id: string, project: string, quest: string | undefined, w
   // Getting the repository has nothing to do with the quest.
   if (REPOSITORY.test(why)) { mark(id, project, why, now); return true }
   if (!NOTHING.test(why)) return false
-  const key = `${id} ${project} ${words(why)}`, who = refused.get(key) ?? new Map<string, { n: number; at: number }>()
+  // Its own name is in the sentence, and another server says the same with another name.
+  const same = words(why.replaceAll(id, "#")), key = `${id} ${project} ${same}`, who = refused.get(key) ?? new Map<string, { n: number; at: number }>()
   for (const [q, r] of who) if (now - r.at > LONG) who.delete(q)
   const me = quest ?? "", mine = (who.get(me)?.n ?? 0) + 1
   refused.set(key, who.set(me, { n: mine, at: now }))
   // Two quests with the same words: it is the server.
   if (who.size > 1) { mark(id, project, why, now); return true }
   // One quest twice: it goes elsewhere. When another server says the same to it, the fault is its own.
-  return mine > 1 && ![...refused].some(([k, w]) => k !== key && k.endsWith(` ${project} ${words(why)}`) && w.has(me))
+  return mine > 1 && ![...refused].some(([k, w]) => k !== key && k.endsWith(` ${project} ${same}`) && w.has(me))
 }
 /** Whether this quest was refused there twice and tries another server first. */
 export const shuns = (id: string, project: string, quest: string | undefined, now = Date.now()) =>
