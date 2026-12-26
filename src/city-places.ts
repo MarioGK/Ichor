@@ -20,6 +20,20 @@ function founders(project: Project, leaders: readonly Leader[]) {
   return first
 }
 
+// Between field edits Atlas may never open. Keep empty fields for the rename transfer.
+export function refreshFounders(project: Project, leaders: readonly Leader[]): Places | undefined {
+  if (!project.places || project.archived) return project.places
+  const first = founders(project, leaders)
+  let places = project.places
+  for (const [key, current] of Object.entries(project.places)) {
+    const leader = first.get(key)
+    if (!leader || current.founder === leader.id) continue
+    if (places === project.places) places = { ...places }
+    places[key] = { ...current, founder: leader.id }
+  }
+  return places
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object") return false
   const proto = Object.getPrototypeOf(value)

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { mergePlaces, proposePlaces } from "../../src/city-places.ts"
 import type { Leader, Project } from "../../src/types.ts"
 import { remember, worldModel, type SlotMemory } from "../../src/web/atlas/cities.ts"
@@ -158,3 +160,35 @@ for (const input of invalid) {
   assert.deepEqual(known, before.known)
 }
 console.log("Malformed proposals refused without changes", invalid.length)
+
+// Save both field edits before opening Atlas, through the same store used by Heroes.
+const home = mkdtempSync(`${tmpdir()}/ichor-atlas-places-`)
+process.env.ICHOR_HOME = home
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  const { all, get, save } = await import("../../src/store.ts")
+  const { saveLeaderEdit, setField } = await import("../../src/leaders.ts")
+  for (const source of ["plan", "Heroes"]) {
+    save("project", shared)
+    for (const leader of leaders) save("leader", leader)
+    function edit(id: string, field: string) {
+      if (source === "plan") return setField(id, field)
+      const leader = get("leader", id)!
+      return saveLeaderEdit(leader, { ...leader, field, named: "owner" })
+    }
+    edit("mw-lead-1", "Design")
+    assert.deepEqual(get("project", project.id)!.places!.interface, successor)
+    edit("mw-lead-extra-1", "Frontend")
+    const closed = get("project", project.id)!
+    const crew = all("leader")
+    const opened = browser(closed, crew)
+    assert.deepEqual(opened.slots, transfer.slots)
+    const merged = mergePlaces(closed, crew, opened.proposal)
+    assert.deepEqual(merged, transferred)
+    assert.equal(browser({ ...closed, places: merged }, crew, original.next).proposal, undefined)
+    console.log(source, "two edits before opening Atlas", opened.slots)
+  }
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

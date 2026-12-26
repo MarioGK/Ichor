@@ -22,7 +22,7 @@ import { hearMain } from "./moved.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
-import { speak } from "./leaders.ts"
+import { saveLeaderEdit, speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
@@ -326,7 +326,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const field = opt(x.field, v => line(v, 80))
     const named = field !== undefined && field !== l.field ? "owner" as const : l.named
     const avatar = opt(x.avatar, v => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= AVATARS ? v as number : no("There is no such face."))
-    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
+    saveLeaderEdit(l, { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
   },
   "leader.forget"(x) {
     const l = hero(x.id)
