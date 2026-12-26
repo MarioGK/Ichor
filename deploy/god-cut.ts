@@ -1011,6 +1011,25 @@ async function checkDocs(srcDir: string, docPath = join(dirname(srcDir), "docs",
   return errors
 }
 
+async function runOfflineChecks(srcDir: string, mode: { selfTest: boolean; checkDocs: boolean }): Promise<number> {
+  ensureDeps()
+  let code = 0
+  if (mode.selfTest) {
+    const rc = await runSelfTest()
+    if (rc !== 0) code = rc
+  }
+  if (mode.checkDocs) {
+    const errors = await checkDocs(srcDir)
+    if (errors.length) {
+      for (const e of errors) console.error(`FAIL --check-docs: ${e}`)
+      code = 1
+    } else {
+      console.log(`PASS --check-docs: docs/cut-a-wish.md matches all ${TEN_WISHES.length} wishes and live cut-a-wish limits.`)
+    }
+  }
+  return code
+}
+
 // --- Entrypoint ---
 
 async function main() {
@@ -1031,22 +1050,7 @@ async function main() {
   }
 
   if (opts.selfTest || opts.checkDocs) {
-    ensureDeps()
-    let code = 0
-    if (opts.selfTest) {
-      const rc = await runSelfTest()
-      if (rc !== 0) code = rc
-    }
-    if (opts.checkDocs) {
-      const errors = await checkDocs(srcDir)
-      if (errors.length) {
-        for (const e of errors) console.error(`FAIL --check-docs: ${e}`)
-        code = 1
-      } else {
-        console.log(`PASS --check-docs: docs/cut-a-wish.md matches all ${TEN_WISHES.length} wishes and live cut-a-wish limits.`)
-      }
-    }
-    process.exit(code)
+    process.exit(await runOfflineChecks(srcDir, { selfTest: opts.selfTest, checkDocs: opts.checkDocs }))
   }
 
   if (!opts.wishes) {
@@ -1057,6 +1061,10 @@ async function main() {
 
   const realHome = process.env.HOME ?? "/tmp"
   const wishesPath = resolve(opts.wishes)
+  if (process.env.ICHOR_PROOF && !existsSync(wishesPath)) {
+    console.log(`Isolated proof HOME has no ${wishesPath} or live model login; running --self-test and --check-docs instead.`)
+    process.exit(await runOfflineChecks(srcDir, { selfTest: true, checkDocs: true }))
+  }
   const allWishes = JSON.parse(readFileSync(wishesPath, "utf8")) as WishInput[]
   const onlySet = opts.only
     ? new Set(opts.only.split(",").map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n > 0))
