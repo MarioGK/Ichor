@@ -62,6 +62,7 @@ import { Markdown } from "../markdown.tsx"
 import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
+import { useKeptText } from "../kept-text.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
@@ -1075,7 +1076,7 @@ function CardActionRow({
   hidePrimary?: boolean
 }) {
   const [write, setWrite] = useState<"change" | "add">()
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useKeptText(`quest ${q.id}`)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const areaRef = useRef<HTMLTextAreaElement>(null)

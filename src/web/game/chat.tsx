@@ -29,6 +29,7 @@ import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, Reply
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
+import { useKeptText } from "../kept-text.ts"
 import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileAttachment } from "../filecard.tsx"
@@ -1681,7 +1682,7 @@ export const QuestLineView = memo(function QuestLineView({
     || (!!revealMsgId && history.some(h => h.id === revealMsgId))
   const [unfolded, setUnfolded] = useState(hasFocusedHistory)
   const [writeMode, setWriteMode] = useState<"change" | "add">()
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useKeptText(`quest ${q.id}`)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const areaRef = useRef<HTMLTextAreaElement>(null)

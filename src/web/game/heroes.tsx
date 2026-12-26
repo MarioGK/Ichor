@@ -9,6 +9,7 @@ import { levelOf, memoryRoom } from "../../level.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
 import { Dictation, notifySent } from "../dictation.tsx"
+import { useKeptText } from "../kept-text.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -1059,7 +1060,7 @@ export const TavernFeed = memo(function TavernFeed({
   const theme = useSvgTheme()
   const [flashed, setFlashed] = useState<string | undefined>()
   const [topicFilter, setTopicFilter] = useState<string>("all")
-  const [text, setText] = useState("")
+  const [text, setText] = useKeptText(`tavern ${project.id}`)
   const textRef = useRef(text)
   textRef.current = text
   const areaRef = useRef<HTMLTextAreaElement>(null)
