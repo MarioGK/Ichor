@@ -37,6 +37,7 @@ try {
     })
   }
   const quest = "review"
+  save("quest", { id: quest, n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging", round: 1, at })
   const start = { title: "[Q14][ANGEL R1] Questions", base: "origin/main", branch: "review-1", message: () => "Review" }
   const calls: string[] = [], starts: string[] = [], successes: string[] = []
   const disabled = new Set<string>()
