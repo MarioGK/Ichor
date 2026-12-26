@@ -2,7 +2,6 @@
  * Every effect has a plain-language caption with its real context, and every caption stays readable long enough.
  * Keys come from the real catalogue, so a new moment, move or motion cannot be left without words.
  */
-import { captionFor, captionMs } from "../../src/web/effects/captions.ts"
 import { MOMENT_FACTS, MOTION_FACTS, MOVE_FACTS, type MomentFact, type MotionFact } from "../../src/web/effects/catalogue.ts"
 import { questMoments, taskMoments } from "../../src/web/effects/happened.ts"
 import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName } from "../../src/web/effects/types.ts"
@@ -82,6 +81,15 @@ for (const fact of MOTION_FACTS) {
   need(fact.label.trim().length > 0 && fact.tells.trim().length > 0 && fact.where.trim().length > 0, `Motion ${fact.look} has no explanation.`)
   need(!vague.test(fact.tells), `Motion ${fact.look} has vague words.`)
 }
+
+// Check the event on both revisions before loading the new caption formatter.
+const questDoc = (n: number, state: string, more: object = {}) => ({
+  id: `q${n}`, n, project: "Lantern", title: "Fix the lamp", goal: "g", state, round: 1, at: 1, files: [], events: [], ...more,
+}) as unknown as Quest
+const asksPlan = questMoments(questDoc(12, "planning"), questDoc(12, "asking", { why: "Plan ready" }), [], "Sable")
+same(asksPlan.map(m => m.name).join(), "asks", "plan decision emission")
+same(asksPlan[0]!.decision, "plan", "decision for a plan question")
+const { captionFor, captionMs } = await import("../../src/web/effects/captions.ts")
 
 let unknownRejected = false
 try { captionFor({ name: "not_a_moment" as unknown as MomentName }) } catch { unknownRejected = true }
@@ -192,9 +200,6 @@ same(captionFor({ ...full, name: "vein", count: 2, questN: undefined, questTitle
 same(captionFor({ ...full, name: "streak", count: 5 }), "Leader Sable passed 5 quests in a row on the first try.", "longer streak")
 
 // --- Emission context is enriched without changing when moments fire ---
-const questDoc = (n: number, state: string, more: object = {}) => ({
-  id: `q${n}`, n, project: "Lantern", title: "Fix the lamp", goal: "g", state, round: 1, at: 1, files: [], events: [], ...more,
-}) as unknown as Quest
 const f = (n: number, open: boolean, weight = "must") => ({ n, text: "x", weight, rounds: [1], open })
 const party = (q: number, n: number, state: string, title: string) => ({ id: `t${q}-${n}`, quest: `q${q}`, n, title, brief: "b", after: [], tries: 0, state }) as unknown as Task
 
@@ -216,9 +221,6 @@ const passed = questMoments(questDoc(12, "judging", { hero: "l1" }), questDoc(12
 same(passed.map(m => m.name).join(), "passed", "passed emission")
 same(captionFor(passed[0]!), 'The Angel passed quest #12 "Fix the lamp" from Leader Sable.', "passed enriched caption")
 
-const asksPlan = questMoments(questDoc(12, "planning"), questDoc(12, "asking", { why: "Plan ready" }), [], "Sable")
-same(asksPlan.map(m => m.name).join(), "asks", "plan decision emission")
-need(asksPlan[0]!.decision === "plan", "a plan question is marked as a plan decision.")
 same(captionFor(asksPlan[0]!), 'Quest #12 "Fix the lamp" waits for your decision to approve the plan.', "plan decision caption")
 const asksRelease = questMoments(questDoc(12, "judging"), questDoc(12, "push?"), [], "Sable")
 same(asksRelease.map(m => m.name).join(), "passed,asks", "release decision emission")
