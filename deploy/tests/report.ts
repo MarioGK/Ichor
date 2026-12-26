@@ -101,7 +101,7 @@ const requests: unknown[] = []
 let respond: () => Promise<Response>
 const io = {
   access: (read: Parameters<typeof readBody>[0]) => reportAccess(read, state),
-  subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } },
+  subscribe: (f: () => void) => { listeners.add(f); return () => void listeners.delete(f) },
   post(init: RequestInit) {
     assert.equal(init.method, "POST")
     assert.equal(init.cache, "no-store")
