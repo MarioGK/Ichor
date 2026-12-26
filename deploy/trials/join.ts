@@ -31,7 +31,7 @@ export type JoinTrialDeps = {
   finishFakeThread: (threadId: string, text: string) => void
 }
 
-export async function runJoinTrials(deps: JoinTrialDeps) {
+export default async function runJoinTrials(deps: JoinTrialDeps) {
   const { scenario, json, byRole, passCheck, gitCmd, finishFakeThread } = deps
   const need: (ok: unknown, what: string) => asserts ok = deps.need
 
