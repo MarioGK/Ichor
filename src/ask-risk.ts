@@ -27,6 +27,8 @@ const EVERYDAY_ASKS = [
 /** True when a question asks the person for a key, password, token, or secret in any supported language. */
 export function asksForSecret(text: string): boolean {
   if (!text) return false
+  // Normalize only the classification input. Keep the displayed question intact.
+  text = text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
   const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
   return SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text) || OTHER_CREDENTIALS.test(scrubbed) || EVERYDAY_ASKS.some(re => re.test(scrubbed))
 }

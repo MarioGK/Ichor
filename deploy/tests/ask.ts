@@ -203,6 +203,10 @@ try {
   for (const text of ["Should I write the token to a cookie?", "Should the login page use a dark theme?", "Should I refactor the login code?", "Are these your key points?"]) {
     need(!asksForSecret(text), `not a request for a credential: ${text}`)
   }
+  for (const text of ["Your Stripe Ｋｅｙ?", "Your API k\u200bey?", "ＰＡＳＳＷＯＲＤ?"]) {
+    need(asksForSecret(text), "typography must not bypass the settings-only answer boundary")
+    need(parseAsk({ ask: [{ question: "Choose", choices: [text] }], about: "other" })?.secret, "protect credential choices too")
+  }
   need(asksForSecret("What is the API key for Stripe?"), "api key detected")
   need(asksForSecret("Please enter the database password."), "password detected")
   need(asksForSecret("Share your GitHub token to continue."), "github token detected")
