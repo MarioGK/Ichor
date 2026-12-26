@@ -15,7 +15,7 @@ export function python(): string | undefined {
 }
 
 /** With `anyAddress` a page may also come through a gateway on another port. */
-export async function startLive(extra: Record<string, unknown[]> = {}, anyAddress = false) {
+export async function startLive(extra: Record<string, unknown[]> = {}, anyAddress = false, env: Record<string, string> = {}) {
   const py = python()
   if (!py) return
   const dir = mkdtempSync("/tmp/ichor-live-"), home = join(dir, "ichor"), t3 = join(dir, "t3"), port = await freePort(), url = `http://127.0.0.1:${port}`
@@ -52,7 +52,7 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
   db.close()
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "inherit",
-    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1" },
+    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...env },
   })
   const close = async () => { app.kill(); await app.exited; t.close(); rmSync(dir, { recursive: true, force: true }) }
   for (const end = Date.now() + 40_000; ; await Bun.sleep(50)) {
@@ -69,7 +69,7 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
     }
     return { told, until, send: (order: string, x: object = {}) => ws.send(JSON.stringify({ order, ...x })), raw: (t: string) => ws.send(t), close: () => ws.close() }
   }
-  return { url, port, write, socket, close }
+  return { url, port, home, write, socket, close }
 }
 export const inJson = (reply: string) => `\`\`\`json\n${JSON.stringify({ reply, asks: false, notes: [{ id: "m1", became: "answer" }], quests: [] })}\n\`\`\``
 /** The same, still being written. */

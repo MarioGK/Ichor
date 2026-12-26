@@ -11,8 +11,9 @@ import { FileName, nameFor } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
 import type { Target } from "../outbox.ts"
 import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
+import { signInHref } from "../where.ts"
 import { SvgArt } from "./art.tsx"
-import { Button, Tag } from "./kit.tsx"
+import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
 import { citadel, emptyScene, mapGround, type EmptySceneName } from "./sigil/world.ts"
 import "./gate.css"
@@ -69,7 +70,7 @@ export function Gate({
           <>
             <p className="gt-lead">{TITLE_SENTENCE}</p>
             <div className="gt-actions">
-              <a className="gk-btn" data-kind="main" data-size="lg" href="/auth/login" onClick={() => feel("send")}>
+              <a className="gk-btn" data-kind="main" data-size="lg" href={signInHref()} onClick={() => feel("send")}>
                 <span className="gk-btn-label">Sign in with TerraScale</span>
               </a>
             </div>
@@ -265,7 +266,7 @@ export function Notices({
             <span className="gt-notice-sub">Showing what was loaded last.</span>
           </div>
           <div className="gt-notice-act">
-            <a className="gk-btn" data-kind="you" data-size="sm" href="/auth/login">
+            <a className="gk-btn" data-kind="you" data-size="sm" href={signInHref()}>
               <span className="gk-btn-label">Sign in</span>
             </a>
           </div>
@@ -556,8 +557,15 @@ export function Share({ live }: { live: State }) {
     if (!pending || busy) return
     setBusy(true)
     feel("send")
-    const { fill } = await import("../composer.tsx")
-    fill(c.id, { project: c.id }, { text: pending.text, files: pending.files.map(f => f.file) })
+    // The message box and all that goes with files comes only now, not with the first page.
+    try {
+      const { fill } = await import("../composer.tsx")
+      fill(c.id, { project: c.id }, { text: pending.text, files: pending.files.map(f => f.file) })
+    } catch {
+      pushToast("Not added yet: no connection. Try again.", { tone: "bad" })
+      setBusy(false)
+      return
+    }
     go(`w/${c.id}/chat`)
     await caches.delete(SHARE_CACHE).catch(() => {})
     shown.current = undefined

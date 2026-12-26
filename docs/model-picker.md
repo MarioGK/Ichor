@@ -38,7 +38,7 @@ Checked on 25 December 2026 against installed T3 Code build `0.1.18-nightly.2026
 - **Short "good for" line and a Details view:** keeps what quest 21 introduced—plain guidance on what each model suits, with history and servers tucked into Details.
 - **Picking a level closes the picker:** once the level is chosen, the whole choice is complete and needs no extra tap to dismiss.
 - **Phone levels as a bottom row of buttons:** keeps them within thumb reach and leaves more vertical room for the model list.
-- **Tap only marks at a limit and in "Allow another model":** picking in those flows triggers an action, so a tap highlights the choice first instead of firing immediately.
+- **Tap only marks at a limit, in "Allow another model" and on the page Teach:** picking in those flows triggers an action, so a tap highlights the choice first instead of firing immediately.
 - **`Alt+1` to `Alt+9` instead of `Ctrl` or `Cmd`:** browsers reserve `Ctrl`/`Cmd`+`1`–`9` for switching tabs.
 - **The mark stands for the maker's name on the desktop:** so that model names fit; screen readers still hear the name, and the phone still shows it.
 - **Details begins with the whole "good for" sentence:** the line in the row may be cut.

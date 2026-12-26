@@ -3,6 +3,7 @@
  * Writes full diagnostic context as files on the God's server (never in the prompt),
  * executes the God's decision safely and idempotently, and falls back to asking the owner.
  */
+import { HOUR } from "./clock.ts"
 import { git } from "./git.ts"
 import { inferCause } from "./history.ts"
 import { alike } from "./leaders.ts"
@@ -222,12 +223,25 @@ function activeCaseOf(q: Quest | undefined): QuestHelpCase | undefined {
   return q && q.state !== "stuck" ? q.help?.case : undefined
 }
 
-function lastEventAt(q: Quest): number {
-  const ev = q.events
-  if (!ev?.length) return q.at
-  let best = ev[0]!.at
-  for (let i = 1; i < ev.length; i++) if (ev[i]!.at > best) best = ev[i]!.at
-  return best
+function withGoOn(q: Pick<Quest, "goOn">, hCase: QuestHelpCase): string[] | undefined {
+  if (hCase.what !== "slow" || !hCase.thread) return q.goOn
+  const prev = q.goOn ?? []
+  return [...prev.filter(k => k !== hCase.key), hCase.key].slice(-50)
+}
+
+/** Whether the hour clock may replace a running agent whose step time exceeded its HOUR limit. */
+export function clockMayReplace(
+  q: Quest,
+  kind: "plan" | "build" | "repair" | "judge",
+  r: Run,
+  overMs: number,
+): boolean {
+  if (!slowHelp.on) return true
+  const key = `${kind}:${r.thread}`
+  if (q.goOn?.includes(key)) return false
+  if (q.help?.case?.what === "slow" && q.help.case.key === key) return false
+  if (q.looked?.includes(key)) return true
+  return overMs >= slowTiming.holdMs
 }
 
 function stepLabel(q: Pick<Quest, "short">, c: Pick<QuestHelpCase, "step" | "n">): string {
@@ -374,7 +388,7 @@ export function isCaseStillActive(q: Quest, c: QuestHelpCase): boolean {
     if (q.wants) return false
     const proofActive = (list?: Quest["proofs"]) => list?.some(pr => pr.state === "waits" || pr.state === "runs") ?? false
     if (proofActive(q.proofs) || qTasks.some(t => proofActive(t.proofs))) return false
-    return lastEventAt(q) === c.since
+    return !(q.events ?? []).some(e => e.what !== "added" && e.at > c.since)
   }
   return false
 }
@@ -783,9 +797,10 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
   }
 
   if (quiet !== "quiet") {
+    const goOn = withGoOn(cur, hCase)
     if (pending.do === "owner") {
-      save("quest", { ...cur, help: clearedCaseHelp(cur.help) })
-      forwardLive?.(cur, hCase, pending.text)
+      const next = save("quest", { ...cur, ...(goOn && { goOn }), help: clearedCaseHelp(cur.help) }) as Kept
+      forwardLive?.(next, hCase, pending.text)
       return
     }
     const line = cutWord(
@@ -793,7 +808,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       FIX_LINE_MAX,
     )
     saveFixChat(p, cur, pending.n, line, false)
-    save("quest", { ...cur, help: clearedCaseHelp(cur.help) })
+    save("quest", { ...cur, ...(goOn && { goOn }), help: clearedCaseHelp(cur.help) })
     return
   }
 
@@ -839,6 +854,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       ...t2,
       brief: nextBrief,
       ...(nextModel && { model: nextModel }),
+      ...(nextModel !== t2.model && { rule: undefined, stands: undefined }),
       state: "waiting",
       run: done,
       tries: Math.max(0, t2.tries - 1),
@@ -1301,6 +1317,14 @@ export async function buildWakeFiles(
         `- Since: ${new Date(hCase.since).toISOString()}`,
         `- Timing: ${hCase.line}`,
       ]
+      const replaceMs = hCase.step === "plan" ? HOUR.plan
+        : (hCase.step === "build" && taskObj?.role !== "scout") || hCase.step === "repair" ? HOUR.write
+        : hCase.step === "judge" ? HOUR.angel
+        : undefined
+      if (replaceMs !== undefined) {
+        const min = Math.round(replaceMs / 60_000)
+        nowParts.push(`- Clock: Ichor replaces this agent after ${min} ${min === 1 ? "minute" : "minutes"}, unless the answer is "wait".`)
+      }
       if (caseRun) {
         nowParts.push(
           `- Server: ${caseRun.server}`,
@@ -1693,7 +1717,8 @@ function applySlowCaseAnswer(
     saveFixChat(p, q, wakeN, chat, false)
     const base = clearedCaseHelp(q.help)!
     const tried = [...(base.tried ?? []), { n: wakeN, do: "wait", text: chat, at: Date.now() }].slice(-12)
-    save("quest", { ...q, help: { ...base, tried } })
+    const goOn = withGoOn(q, hCase)
+    save("quest", { ...q, ...(goOn && { goOn }), help: { ...base, tried } })
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }
@@ -1767,7 +1792,8 @@ function applySlowCaseAnswer(
     saveFixChat(p, q, wakeN, chat, false)
     const base = clearedCaseHelp(q.help)!
     const tried = [...(base.tried ?? []), { n: wakeN, do: "ichor", text: cutWord(`quest ${urgent.n}: ${fixText}`, 200), at: Date.now() }].slice(-12)
-    save("quest", { ...q, help: { ...base, tried } })
+    const goOn = withGoOn(q, hCase)
+    save("quest", { ...q, ...(goOn && { goOn }), help: { ...base, tried } })
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }

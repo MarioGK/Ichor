@@ -2,7 +2,7 @@
 import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "skills" | "folder" | "settings" | "setup" | "history" | "world" | "effects"
+export type PageKind = "chat" | "servers" | "quota" | "skills" | "folder" | "schedules" | "settings" | "setup" | "history" | "world" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -11,6 +11,7 @@ export const routes = [
   { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
+  { name: "workspace-todo", pattern: "w/:workspace/todo", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
   { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
   { name: "workspace-history", pattern: "w/:workspace/history", who: "owner", page: "history", view: "page" },
@@ -19,9 +20,11 @@ export const routes = [
   { name: "workspace-god", pattern: "w/:workspace/god/:turn", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
+  { name: "quota", pattern: "quota", who: "owner", page: "quota", view: "page" },
   { name: "skills", pattern: "skills", who: "owner", page: "skills", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
+  { name: "schedules", pattern: "schedules", who: "owner", page: "schedules", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
   { name: "settings-effects", pattern: "settings/effects", who: "both", page: "effects", view: "page" },
 ] as const satisfies readonly {
@@ -39,13 +42,20 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "servers" | "skills" | "folder" | "settings"
+  at: "home" | "menu" | "w" | "servers" | "quota" | "skills" | "folder" | "schedules" | "settings"
   id: string
   view: string
   quest: string
+  cityKey?: string
   target?: string
   raw?: string
   matched: boolean
+}
+
+/** Shared with the eager router so returning to a city does not load the Atlas model. */
+export function cityPath(projectId: string, key: string, questId?: string): string {
+  const path = `w/${encodeURIComponent(projectId)}/city/${encodeURIComponent(key)}`
+  return questId ? `${path}/${encodeURIComponent(questId)}` : path
 }
 
 /** Encodes a folder file path so its slashes survive the hash route reader. */
@@ -54,8 +64,8 @@ export function folderHref(path?: string): string {
 }
 
 export function canSee(name: RouteName, guest: boolean, member = false): boolean {
-  // The God's own folder and its skills library hold things of all Gods, and what agents say and change is for the owner alone.
-  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || /-(agent|god)$/.test(name))) return false
+  // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
+  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -135,7 +145,7 @@ export function parseRoute(hash: string): Route {
       const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
     }
-    if (head === "menu" || head === "servers" || head === "skills" || head === "settings") {
+    if (head === "menu" || head === "servers" || head === "quota" || head === "skills" || head === "schedules" || head === "settings") {
       return { name: def.name, at: head, id: "", view: "", quest: "", raw, matched: true }
     }
     return { name: def.name, at: "home", id: "", view: "", quest: "", raw, matched: true }
@@ -143,6 +153,12 @@ export function parseRoute(hash: string): Route {
 
   // 2. Recognized sub-paths of table routes (message focus, board/leader/trophies jump, history notes, old tavern links, quest target, settings section).
   const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = segs
+  if (at === "w" && rawId && view === "city" && rawQuest && rest.length <= 1) {
+    return {
+      name: "workspace-atlas", at, view, id: decodeSeg(rawId), cityKey: decodeSeg(rawQuest),
+      quest: decodeSeg(rest[0] ?? ""), raw, matched: true,
+    }
+  }
   const id = at === "w" ? decodeSeg(rawId) : rawId
   const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
   if (at === "w" && id) {
@@ -150,7 +166,7 @@ export function parseRoute(hash: string): Route {
       const name = "workspace-chat" as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }
     }
-    if (["board", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
+    if (["board", "todo", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
       const name = `workspace-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, raw, matched: true }
     }

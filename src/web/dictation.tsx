@@ -5,8 +5,9 @@
  *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
+import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
-import type { Project, Room, Quest } from "../types.ts"
+import type { Project, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
 import { notice, order, useLive } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
@@ -179,7 +180,7 @@ export function VoiceOffer({ field }: { field: string }) {
     () => offersByField.get(field),
     () => undefined,
   )
-  if (!o || live.me?.role === "guest") return null
+  if (!o || !isOwner(live.me)) return null
 
   const accept = () => {
     if (order("word", { word: o.word, heard: o.heard })) {
@@ -566,7 +567,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     sliding: boolean
   } | null>(null)
 
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
   const person = live.me?.id ?? ""
 
   useEffect(() => {
@@ -1329,10 +1330,13 @@ function parseHeardInput(raw: string): string[] {
 
 export function VoiceWords() {
   const live = useLive()
+  const owner = isOwner(live.me)
   const [newWord, setNewWord] = useState("")
   const [newHeard, setNewHeard] = useState("")
   const [formError, setFormError] = useState("")
   const [editing, setEditing] = useState<{ was: string; word: string; heard: string } | null>(null)
+
+  if (!owner) return null
 
   const words = live.settings.find(s => s.id === "main")?.words ?? []
 

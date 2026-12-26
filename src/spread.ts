@@ -37,8 +37,8 @@ const score = (s: Server, quest?: string) => {
 /** The best of the servers that have room (`r` above 0). Own ones come first, a rented one when they are all fully at work. */
 export function best<T extends { s: Server; r: number }>(list: T[], quest?: string): T | undefined {
   const free = list.filter(x => x.r > 0 && x.s.load).map(x => ({ x, v: score(x.s, quest) })).sort((a, b) => b.v - a.v)
-  const own = free.find(f => !f.x.s.rented)
-  return (own && own.v > 0 ? own : free[0])?.x
+  // Who writes hardly uses a processor, and would only keep a rented machine awake. So own servers come first whenever one has room.
+  return (free.find(f => !f.x.s.rented) ?? free[0])?.x
 }
 
 const whole = (n: number) => Math.max(0, Math.round(n))
@@ -46,7 +46,7 @@ const whole = (n: number) => Math.max(0, Math.round(n))
 export function whyHere(s: Server): string {
   const l = s.load
   if (!l) return ""
-  const others = all("server").filter(o => o.id !== s.id && o.on && room(o) > 0).length
+  const others = all("server").filter(o => o.id !== s.id && o.on && !o.only && room(o) > 0).length
   const cores = whole(l.cores - l.load1)
   if (!cores) return others ? `All servers were busy. This one had the most room for its size, with ${whole(l.freeGb)} GB of memory free.` : `Only this server had room: it was busy, but ${whole(l.freeGb)} GB of memory were free.`
   const free = `${cores} of ${l.cores} cores and ${whole(l.freeGb)} GB were free`

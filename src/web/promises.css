@@ -90,42 +90,10 @@
   text-align: center;
 }
 
-/* --- Picture modal dialog --- */
-
-.shot-dialog {
-  margin: auto;
-  padding: 0;
-  border: 1px solid var(--seam-2);
-  border-radius: 15px;
-  background: var(--plate);
-  color: var(--text);
-  max-width: min(92vw, 920px);
-  max-height: 90dvh;
-  overflow: auto;
-  box-shadow: 0 20px 54px #000b;
-}
-.shot-dialog::backdrop { background: #000c }
-.shot-viewer { display: grid; gap: 10px; padding: 12px 14px 14px }
-.shot-viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px }
-.shot-close { min-height: 36px; padding: 6px 12px; font-size: 13.5px }
-.shot-viewer img {
-  display: block;
-  max-width: 100%;
-  max-height: 72dvh;
-  width: auto;
-  height: auto;
-  margin: 0 auto;
-  border-radius: 9px;
-  border: 1px solid var(--seam);
-  background: var(--ground);
-}
-.shot-viewer-cap { font-size: 13.5px; color: var(--text); line-height: 1.4; overflow-wrap: anywhere }
-
 /* --- Touch-friendly button height on phones --- */
 
 @media (max-width: 759px), (pointer: coarse) {
   .anyway,
-  .shot-close,
   .quest .orders button,
   .quest .open,
   .suggest-card .orders button { min-height: 44px }
@@ -208,7 +176,7 @@
 }
 .suggest-row {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
+  grid-template-columns: 98px minmax(0, 1fr);
   gap: 4px 10px;
   align-items: baseline;
   min-width: 0;
@@ -244,6 +212,44 @@
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.suggest-removed {
+  font-style: italic;
+}
+.suggest-fold {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+  margin-top: 2px;
+  min-width: 0;
+}
+.suggest-fold > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--dim);
+  padding: 4px 0;
+}
+.suggest-fold > summary:hover {
+  color: var(--text);
+}
+.suggest-skill-text {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--seam);
+  background: var(--plate);
+  font: 12.5px/1.45 var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}
+@media (max-width: 759px), (pointer: coarse) {
+  .suggest-fold > summary {
+    min-height: 44px;
+    padding-block: 11px;
+  }
 }
 .suggest-why {
   font-size: 13.5px;

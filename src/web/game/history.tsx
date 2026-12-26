@@ -634,7 +634,10 @@ function SpeedTrendChart({
             const retryInfo = q.again.length
               ? ` · ${q.again.length} ${q.again.length === 1 ? "second try" : "second tries"}`
               : " · passed cleanly"
-            const tipText = `${fmtDuration(q.minutes)}${retryInfo}. ${topTwo}. Tap to open row below.`
+            const smallInfo = q.small
+              ? (q.wishToLive !== undefined ? ` · small, wish to live ${fmtDuration(q.wishToLive)}` : " · small")
+              : ""
+            const tipText = `${fmtDuration(q.minutes)}${smallInfo}${retryInfo}. ${topTwo}. Tap to open row below.`
 
             return (
               <Tip key={q.id} text={tipText} title={`#${q.n} · ${q.title}`} tone="calm">
@@ -944,7 +947,8 @@ export function HistoryTable({
                             {unfinished && group !== "done" && (
                               <span className="hist-badge" data-kind={group}>{groupLabel[group]}</span>
                             )}
-                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">Stopped</span>}
+                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">{row.takenBack ? "Taken back" : "Stopped"}</span>}
+                            {row.small && <span className="hist-badge" data-kind="small">Small</span>}
                             <span>{fmtShortDate(row.ended ?? row.at, now)}</span>
                           </div>
                         </div>
@@ -956,6 +960,9 @@ export function HistoryTable({
                       <div className="hist-duration-line">
                         <span className="hist-duration gk-num">{fmtDuration(row.minutes)}</span>
                         {unfinished && <span className="hist-sub">so far</span>}
+                        {row.small && row.wishToLive !== undefined && (
+                          <span className="hist-sub gk-num">wish to live {fmtDuration(row.wishToLive)}</span>
+                        )}
                       </div>
                     </td>
 
@@ -1234,7 +1241,7 @@ export const HistoryView = memo(function HistoryView({
   const filteredRows = useMemo(() => {
     if (filter === "open") return running
     if (filter === "retried") return rows.filter(r => r.again.length > 0)
-    if (filter === "stopped") return rows.filter(r => r.state === "stopped")
+    if (filter === "stopped") return rows.filter(r => r.state === "stopped" && !r.takenBack)
     return rows
   }, [rows, running, filter])
 
@@ -1449,8 +1456,8 @@ export const HistoryView = memo(function HistoryView({
                 ...(rows.some(r => r.again.length > 0)
                   ? [{ id: "retried", label: "Second try", count: rows.filter(r => r.again.length > 0).length, tone: "calm" as Tone }]
                   : []),
-                ...(rows.some(r => r.state === "stopped")
-                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped").length }]
+                ...(rows.some(r => r.state === "stopped" && !r.takenBack)
+                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped" && !r.takenBack).length }]
                   : []),
               ]}
             />

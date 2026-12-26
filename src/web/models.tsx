@@ -9,6 +9,7 @@ import { holds, order, useAllTasks, useLive } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
 import { findModels, HOME, listFor, markOf, railOf, startRail } from "./model-rail.ts"
 import "./models.css"
+import { TeachLink } from "./teach/link.tsx"
 import { clock, Icon, short } from "./ui.tsx"
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
@@ -1360,6 +1361,7 @@ export function ModelPick({
     </div>
 
     <footer className="mp-foot">
+      <TeachLink project={project} />
       <small className="mp-read-at">
         {cat.refreshing ? "Reading the list…" : cat.at > 0 ? `Last read ${short(cat.at)}` : "Not read yet"}
       </small>

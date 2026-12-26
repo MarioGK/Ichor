@@ -1,6 +1,6 @@
 /** Pure route resolution for Atlas, Chat, Board, QuestPage, and Escape/back navigation. */
 import type { Project } from "../../types.ts"
-import { resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
+import { cityPath, resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
 
 export type AppPage = PageKind
 export type AppView = ViewKind
@@ -52,7 +52,10 @@ export function resolveView({
     if (route.at === "home" && page !== "world") {
       lastViews.set(base, "atlas")
     } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
-      lastViews.set(base, route.view || "atlas")
+      if (route.view !== "city") lastViews.set(base, route.view || "atlas")
+      else if (activeRoute === "workspace-atlas" && route.cityKey) {
+        lastViews.set(base, cityPath(route.id, route.cityKey, route.quest))
+      }
     }
   }
 
@@ -60,16 +63,21 @@ export function resolveView({
   const agentOpen = seen && activeRoute === "workspace-agent"
   const godOpen = seen && activeRoute === "workspace-god"
   const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
+  const city = questOpen && prevView?.startsWith(`w/${encodeURIComponent(route.id)}/city/`) ? prevView : undefined
+  const backTo = city ?? (prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
     ? `${base}/${prevView}`
-    : base
-  const backLabel = prevView === "board" ? "Back to the quest board"
+    : base)
+  const backLabel = city ? "Back to the city"
+    : prevView === "board" ? "Back to the quest board"
+    : prevView === "todo" ? "Back to To-do"
     : prevView === "leaders" ? "Back to the Heroes"
     : prevView === "trophies" ? "Back to the Trophy hall"
     : prevView === "history" ? "Back to History"
     : prevView === "chat" ? "Back to the God"
     : "Back to the map"
-  const backShort = prevView === "board" ? "Board"
+  const backShort = city ? "City"
+    : prevView === "board" ? "Board"
+    : prevView === "todo" ? "To-do"
     : prevView === "leaders" ? "Heroes"
     : prevView === "trophies" ? "Trophies"
     : prevView === "history" ? "History"
@@ -109,9 +117,10 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
   if (route.view === "setup" && route.quest) return `w/${route.id}/setup`
   if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w") {
+    if (route.view === "city") return `w/${encodeURIComponent(route.id)}`
     if (route.view && route.view !== "atlas") return `w/${route.id}`
     return undefined
   }
-  if (route.at === "servers" || route.at === "skills" || route.at === "settings") return ""
+  if (route.at === "servers" || route.at === "quota" || route.at === "skills" || route.at === "schedules" || route.at === "settings") return ""
   return undefined
 }
