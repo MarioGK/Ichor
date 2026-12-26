@@ -8,9 +8,10 @@ import { within } from "../pace.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 const shots = process.env.SHOTS
+const required = process.argv.includes("--require-browser")
 if (!findChromium()) {
   console.log("SKIP Atlas effects, screenshots, sound and 4x CPU pan/zoom. Chromium is unavailable.")
-  process.exit(shots ? 1 : 0)
+  process.exit(shots || required ? 1 : 0)
 }
 if (shots) mkdirSync(shots, { recursive: true })
 const status = "window.__ichorEffects.status()"
@@ -65,7 +66,15 @@ async function inspect(page: Page, target: string, edge = false) {
     const t = document.querySelector('${target}').querySelector('.atlas-city-frame,.atlas-citadel-frame,.atlas-sheet-sigil').getBoundingClientRect()
     const pane = document.querySelector('.atlas-stage, .atlas-city-scroll').getBoundingClientRect()
     const labels = '.atlas-city-name,.atlas-citadel-name,.atlas-citadel-caption,.atlas-numbers,.atlas-city-copy,.atlas-city-head,.atlas-controls button,.atlas-city-delivered,.write,.tabbar'
-    const masks = [...document.querySelectorAll(labels)].map(e => [e.className, e.getBoundingClientRect()])
+    const masks = [...document.querySelectorAll(labels)].map(e => {
+      const box = e.getBoundingClientRect()
+      if (e.closest(".atlas-city-scroll")) {
+        const top = Math.max(box.top, pane.top)
+        box.height = Math.max(0, Math.min(box.bottom, pane.bottom) - top)
+        box.y = top
+      }
+      return [e.className, box]
+    })
       .filter(([,m]) => m.width && m.height)
     const inside = (x,y,b) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom
     const blocked = new Set()
@@ -80,7 +89,9 @@ async function inspect(page: Page, target: string, edge = false) {
       for (const [name,m] of masks) if (inside(x,y,m)) blocked.add(name)
     }
     const p = effect.querySelector('p:not([data-sr-only])')?.getBoundingClientRect()
-    if (p) for (const [name,m] of masks) {
+    const controls = [...document.querySelectorAll('.atlas-city-head > *')].map(e => [e.tagName, e.getBoundingClientRect()])
+    if (p) for (const [name,m] of [...masks, ...controls]) {
+      if (name === "atlas-city-head" && effect.dataset.edge && effect.dataset.still) continue
       if (p.left < m.right && p.right > m.left && p.top < m.bottom && p.bottom > m.top) blocked.add("words over "+name)
     }
     return {ink,near,blocked:[...blocked],edge:effect.dataset.edge||"",pass:getComputedStyle(effect).pointerEvents==="none"}
@@ -164,6 +175,8 @@ async function exercise(page: Page, width: number, inside: boolean) {
       if (inside) {
         await page.eval("document.querySelector('.atlas-city-scroll').scrollTop = 800")
         await page.waitFor("!!document.querySelector('#effect[data-edge=top]')")
+        assert.ok(await page.eval(`document.querySelector('#effect p:not([data-sr-only])')?.textContent === "With the Angel"`),
+          "Offscreen Angel words missing")
         await inspect(page, row, true)
         await photo("scroll-edge")
         await page.eval("document.querySelector('.atlas-city-scroll').scrollTop = 0")
@@ -387,7 +400,7 @@ async function performanceRun(page: Page) {
   }
 }
 
-for (const width of shots ? [360, 390, 1440] : [390]) {
+for (const width of shots || required ? [360, 390, 1440] : [390]) {
   for (const inside of [false, true]) await withPage(page => exercise(page, width, inside))
 }
 await within("Atlas pan and pinch during delivery at 4x CPU", threshold, () => withPage(performanceRun),

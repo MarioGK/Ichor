@@ -4,7 +4,7 @@ import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 if (!findChromium()) {
   console.log("Atlas history not proven here. Chromium is unavailable.")
-  process.exit(0)
+  process.exit(process.argv.includes("--require-browser") ? 1 : 0)
 }
 
 const now = Date.now() - 10_000
@@ -163,6 +163,39 @@ async function history(p: Page) {
     "One animated bloom and one delivery sound on reconnect, without return lights")
 }
 
+async function deferred(p: Page, width: number) {
+  const city = await fakeLive({
+    project: [god("Lantern")],
+    leader: [leader("Ash", "Lantern"), leader("Elm", "Lantern", { field: "Storage" })],
+    quest: [q(1, "pushing", { hero: "Elm" }), q(2, "pushing")],
+  })
+  try {
+    await p.setViewport({ width, height: width === 360 ? 800 : 844, scale: 1, mobile: width < 500, touch: true })
+    await p.goto(city.url + "/lantern/city/pages")
+    await p.waitFor(`!!document.querySelector('.atlas-city-card[data-place="q2"]')`)
+    city.change("quest", "q1", { state: "delivered", ended: now })
+    await p.waitFor('received.some(m => m.kind === "quest" && m.doc.id === "q1")')
+    await Bun.sleep(2400)
+    await check(p, "!scenes.length", width + " Storage waits outside Pages")
+    city.change("quest", "q2", { state: "delivered", ended: now + 1 })
+    await p.waitFor('window.__ichorEffects.status().played.at(-1)?.questId === "q2"')
+    await idle(p)
+    if (city.get("user", "me").feast !== now + 1) throw new Error("Pages feast missing")
+    await p.eval('sessionStorage.setItem("tapAfterHello", "1")')
+    await p.goto(city.url + "/lantern")
+    await ready(p)
+    await p.waitFor('scenes.includes("delivered")', { label: width + " Storage bloom in a fresh World document" })
+    await idle(p)
+    await check(p, `scenes.join() === "delivered" && !sounds.length &&
+      window.__ichorEffects.status().played.at(-1)?.questId === "q1" &&
+      !window.__ichorEffects.status().played.at(-1).sound`, width + " Storage alone blooms silently after Pages")
+    await p.reload()
+    await ready(p)
+    await Bun.sleep(1500)
+    await check(p, "!scenes.length && !sounds.length", width + " Neither delivery replays on reload")
+  } finally { city.close() }
+}
+
 async function audio(p: Page) {
   await p.goto(live.url + "/lantern/city/pages")
   await p.waitFor(`!!document.querySelector('.atlas-city-card[data-place="q3"]')`)
@@ -224,5 +257,6 @@ try {
     await p.cdp("Page.addScriptToEvaluateOnNewDocument", { source: observe })
     await history(p)
     await audio(p)
+    for (const width of [360, 390, 1440]) await deferred(p, width)
   })
 } finally { live.close() }

@@ -225,6 +225,51 @@ try {
     assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q3").length`), 1)
     console.log("4x CPU suspended-context sounds", played, "of 10")
   })
+
+  for (const width of [360, 390, 1440]) {
+    const city = await fakeLive({
+      project: [god(project)],
+      leader: [leader("Ash", project)],
+      quest: Array.from({ length: 25 }, (_, i) => quest(i + 1, project, "working", {
+        hero: "Ash",
+        title: "Keep a running quest visible across the workspace and its city on the map",
+      })),
+    })
+    try {
+      await withPage(async page => {
+        await page.setViewport({ width, height: width === 360 ? 800 : 844, scale: 1, mobile: width < 500, touch: true })
+        await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+        await page.goto(city.url + "/lantern/city/pages")
+        await page.waitFor(`document.querySelectorAll('.atlas-city-card[data-group="run"]').length === 25`)
+        const id = await page.eval<string>(`(() => {
+          const list = document.querySelector(".atlas-city-scroll")
+          list.scrollTop = 1400
+          window.beforeTop = list.scrollTop
+          window.beforeFocus = document.activeElement
+          const first = list.querySelector(".atlas-city-card")
+          if (first.getBoundingClientRect().bottom > list.getBoundingClientRect().top) throw new Error("Quest still visible")
+          return first.dataset.place
+        })()`)
+        if (width < 500) assert.equal(await page.eval("beforeTop"), 1400)
+        city.change("quest", id, { state: "judging" })
+        await page.waitFor(`!!document.querySelector('#effect[data-still=true][data-edge=top] p')`)
+        await page.eval(`(() => {
+          const p = document.querySelector("#effect p"), r = p.getBoundingClientRect()
+          const list = document.querySelector(".atlas-city-scroll")
+          if (p.textContent !== "With the Angel" || p.dataset.srOnly || getComputedStyle(p).opacity !== "1" ||
+              r.width <= 1 || r.height <= 1 || r.left < 0 || r.right > innerWidth || r.top < 0 ||
+              r.bottom > list.getBoundingClientRect().top) throw new Error("Offscreen Angel words invisible or clipped")
+          for (const el of document.querySelectorAll(".atlas-city-head > *, .tabbar, .atlas-controls")) {
+            const b = el.getBoundingClientRect()
+            if (r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
+              throw new Error("Words cover " + el.tagName)
+          }
+          if (list.scrollTop !== beforeTop || document.activeElement !== beforeFocus) throw new Error("Moved list or focus")
+        })()`)
+        console.log(width, "With the Angel visible above 25 running quests, controls clear, scroll unchanged at", await page.eval("beforeTop"))
+      })
+    } finally { city.close() }
+  }
 } finally {
   live.close()
 }

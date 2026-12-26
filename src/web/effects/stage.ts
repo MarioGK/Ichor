@@ -358,11 +358,12 @@ class Stage implements StageView {
 
   private positionWords(masks: DOMRect[]) {
     const el = this.words!
-    const vis = this.mapBox ? this.clip : this.visible
-    const cl = this.clip
+    const cl = this.mapBox?.wordsClip ?? this.clip
+    const vis = this.mapBox ? cl : this.visible
     const maxW = Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
     if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
       delete el.dataset.srOnly
+      if (el.style.width) el.style.width = this.mapBox?.wordsClip ? "max-content" : "70px"
       el.style.maxWidth = `${maxW}px`
       this.wordsMaxW = maxW
       this.wordsSize = [el.offsetWidth || 160, el.offsetHeight || 32]

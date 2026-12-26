@@ -9,7 +9,7 @@ import { mapCityLeaders, mapOpen } from "./effects/map-place.ts"
 import { claimedByMap, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
-import { currentFeast, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
+import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
 
 export {
   feel,
@@ -65,7 +65,7 @@ function addPending(item: PendingDelivery) {
   if (bloomedIds.has(item.id)) return
   // A repeated hello cannot turn an earlier silent delivery into an audible one.
   if (pendingDeliveries.some(d => d.id === item.id)) return
-  pendingDeliveries.push({ ...item, silent: !soundEligible(), past: item.past || document.hidden })
+  pendingDeliveries.push({ ...item, silent: item.silent || !soundEligible(), past: item.past || document.hidden })
 }
 
 // Hello precedes the first React commit. Feast wakes us after that commit, then
@@ -75,6 +75,38 @@ let submitted: string | undefined
 
 function unseen(d: PendingDelivery, cutoff: number) {
   return d.ended === undefined || d.ended > cutoff || (d.deferredThrough ?? -1) >= cutoff
+}
+
+// Only save exceptions to this person's feast. Read the quest itself from
+// the live snapshot after hello, so removed or redelivered quests stay out.
+function saveDeferred() {
+  const id = liveSnapshot().me?.id
+  if (!id) return
+  const key = "effects-deferred:" + id
+  const pending = pendingDeliveries.filter(d => d.deferredThrough === localFeast)
+  try {
+    if (pending.length) localStorage.setItem(key, JSON.stringify({
+      through: localFeast, ended: Object.fromEntries(pending.map(d => [d.id, d.ended])),
+    }))
+    else localStorage.removeItem(key)
+  } catch { /* Storage unavailable. Keep the in-memory queue. */ }
+}
+
+function restoreDeliveries() {
+  const { me, quest } = liveSnapshot()
+  if (me) {
+    try {
+      const saved = JSON.parse(localStorage.getItem("effects-deferred:" + me.id) ?? "null")
+      if (saved?.through === localFeast) {
+        for (const q of quest) {
+          if (q.state !== "delivered" || q.ended === undefined || saved.ended?.[q.id] !== q.ended) continue
+          addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended,
+            deferredThrough: localFeast, silent: true, past: true })
+        }
+      }
+    } catch { /* No usable saved deliveries. */ }
+  }
+  flushDeliveries()
 }
 
 function markSeen(list: PendingDelivery[]) {
@@ -90,8 +122,9 @@ function markSeen(list: PendingDelivery[]) {
       d.past = true
     }
     localFeast = newestEnded
+    saveDeferred()
     order("feast", { at: newestEnded })
-  }
+  } else if (list.some(d => d.deferredThrough !== undefined)) saveDeferred()
 }
 
 // Skip deliveries outside the open city before reserving the stage for a lookup.
@@ -305,7 +338,7 @@ if (typeof window !== "undefined") {
 
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
-  useEffect(flushDeliveries, [])
+  useEffect(restoreDeliveries, [])
   const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
   return (
     <>
