@@ -82,6 +82,16 @@ function availableByFamily(list: readonly Pickable[]): Map<Family, Pickable[]> {
   return map
 }
 
+/** The best model that a server can run, of the first of these families that has one. */
+export function bestOf(families: readonly Family[], list: readonly Pickable[]): Pickable | undefined {
+  const byFamily = availableByFamily(list)
+  for (const family of families) {
+    const best = byFamily.get(family)?.[0]
+    if (best) return best
+  }
+  return undefined
+}
+
 /** Picks the wanted level if supported, else the nearest lower supported level; null when none fits. */
 function pickLevel(levels: readonly string[], wanted: string): string | undefined | null {
   if (!levels.length) return undefined
