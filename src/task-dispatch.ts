@@ -62,7 +62,8 @@ export function currentAssessment(t: Work, q: Quest) {
 
 export function currentTask(t: Work, q: Quest) {
   const task = { ...t, ...(t.plannedChoice && fields(t.plannedChoice)) }
-  task.modelSource ??= task.rule ? "rule" : task.model ? "owner" : "automatic"
+  // Older Leaders picked models themselves. A stored model alone proves no owner choice.
+  task.modelSource ??= task.rule ? "rule" : "automatic"
   if (task.modelSource === "automatic") task.model = undefined
   return { ...task, ...currentAssessment(task, q) }
 }

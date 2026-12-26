@@ -54,14 +54,14 @@ function namedRule(rules: readonly TeachRule[], said: unknown): TeachRule | unde
 
 function partTask(
   p: Project,
-  wish: string,
+  brief: string,
   what: string,
   x: Record<string, unknown>,
   rules: readonly TeachRule[],
   list: ReturnType<typeof modelList>["models"],
   may: readonly string[],
 ): Partial<Task> {
-  const assessment = assessTask(x, { title: what, brief: wish })
+  const assessment = assessTask(x, { title: what, brief })
   const namedModel = allow(p, "party", x.model)
   const matched = namedRule(rules, x.rule)
   const hasRule = (typeof x.rule === "number" && Number.isFinite(x.rule)) || (typeof x.rule === "string" && x.rule.trim().length > 0)
@@ -69,14 +69,14 @@ function partTask(
   if (matched) {
     const { model, state } = stateOf(matched, list, may)
     const rule = markOf(matched)
-    if (state === "ok" && model) return { title: what, brief: wish, ...assessment, model, rule, modelSource: "rule" }
+    if (state === "ok" && model) return { title: what, brief, ...assessment, model, rule, modelSource: "rule" }
     const stands: Stands = { for: matched.name, why: state === "allow" ? "allow" : "server" }
-    return { title: what, brief: wish, ...assessment, rule, stands, modelSource: "rule" }
+    return { title: what, brief, ...assessment, rule, stands, modelSource: "rule" }
   }
   if (!hasRule && namedModel) {
-    return { title: what, brief: wish, ...assessment, model: namedModel, modelSource: "owner" }
+    return { title: what, brief, ...assessment, model: namedModel, modelSource: "owner" }
   }
-  return { title: what, brief: wish, ...assessment, modelSource: "automatic" }
+  return { title: what, brief, ...assessment, modelSource: "automatic" }
 }
 
 const formatBlocked = (items: readonly { what: string; wait: Wait }[]) =>
@@ -99,7 +99,9 @@ export function readTryOutcome(p: Project, wish: string, text: string): TryOutco
     if (!what) continue
     seen++
 
-    const routed = routeTask(p, partTask(p, wish, what, x, rules, list, may))
+    // Only a single part owns the entire wish. Other parts have their own risks and card matches.
+    const brief = said.length === 1 ? wish : what
+    const routed = routeTask(p, partTask(p, brief, what, x, rules, list, may))
     if ("wait" in routed) {
       blocked.push({ what, wait: routed })
       continue

@@ -71,6 +71,7 @@ writeFileSync(join(process.env.ICHOR_HOME, "models.json"), JSON.stringify({
 
 const { get, save } = await import("../../src/store.ts")
 const { clearLimits, spent } = await import("../../src/models.ts")
+const { dispatchTask, post, readTasks } = await import("../../src/quests.ts")
 const { assessTask } = await import("../../src/task-assessment.ts")
 const { routeTask } = await import("../../src/task-routing.ts")
 const { finishTry, readTry, readTryOutcome, tryTiming } = await import("../../src/teach-try.ts")
@@ -140,6 +141,33 @@ function checkParity(
 }
 
 try {
+  const mixed = save("project", { ...p, id: "mixed", models: { ...p.models, party: astra },
+    allowed: { party: [deep] }, teach: [{ id: "storage", name: "Storage", model: astra, for: "database migration", examples: [] }] })
+  const wish = "Correct spelling in help text and migrate database storage"
+  const quest = post(mixed, { title: wish, goal: wish })
+  const parts = [
+    { what: "Correct spelling in help text", hard: 1, risk: "low", riskWhy: "Wording only." },
+    { what: "Migrate database storage", hard: 5, risk: "high", riskWhy: "Existing rows must survive." },
+  ]
+  const [copy, storage] = readTasks(parts.map((part, i) => ({ ...part, n: i + 1, title: part.what, brief: part.what })), mixed)
+  need(copy?.model === deep && storage?.model === astra, JSON.stringify([copy, storage]))
+  const preview = () => readTryOutcome(mixed, wish, answer(parts))
+  const ready = preview()
+  need(ready.kind === "done" && ready.parts.length === 2, JSON.stringify(ready))
+  for (const [i, task] of [copy, storage].entries()) {
+    const routed = dispatchTask(mixed, task, quest)
+    need("model" in routed && routed.model === task.model && ready.parts[i]?.model === routed.model
+      && ready.parts[i]?.rule?.id === routed.rule?.id, JSON.stringify({ ready, routed }))
+  }
+  spent(deep, "429")
+  const blocked = preview()
+  const waiting = dispatchTask(mixed, copy, quest)
+  const available = dispatchTask(mixed, storage, quest)
+  need("wait" in waiting && waiting.cause === "limit" && blocked.kind === "wait" && blocked.blocked.length === 1
+    && blocked.what === copy.title && blocked.wait.wait === waiting.wait, JSON.stringify({ blocked, waiting }))
+  need("model" in available && available.model === astra, JSON.stringify(available))
+  clearLimits()
+
   // 1. Everyday low-risk work -> DeepSeek first (never Opus).
   checkParity(
     "everyday-deepseek",

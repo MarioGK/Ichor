@@ -60,7 +60,7 @@ const BARE_SENSITIVE_FILE = /\b(package\.json|bun\.lockb?|package-lock\.json|yar
 
 const READ_ONLY_CUE = /\b(?:read[- ]only|do not edit|don't edit|without editing|edit nothing|no code changes?|no file changes?|look up|lookup|find where|explain how|inspect|audit only|report only|answer (?:how|why|whether|what))\b/i
 const NEGATED_EDIT = /\b(?:do not|don't|never|without|no)\s+(?:code\s+|file\s+)?(?:edit(?:ing|s)?|chang(?:e|es|ing)|modif(?:y|ying)|updat(?:e|ing)|touch(?:ing)?)\b|\bedit nothing\b/gi
-const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|drop|refactor|implement|rewrite|patch|tweak|adjust|bypass|skip|disable|enable|migrate|enforce|charge|bill|deploy|rename|reword|set|lower|raise|increase|decrease|relax|loosen|copy|clone|double|halve)\b/i
+const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|erase|destroy|purge|wipe|grant|promote|make|drop|refactor|implement|rewrite|patch|tweak|adjust|bypass|skip|disable|enable|migrate|enforce|charge|bill|deploy|rename|reword|set|lower|raise|increase|decrease|relax|loosen|copy|clone|double|halve)\b/i
 
 const WORDING_CUE = /\b(?:typo|typos|spelling|misspell\w*|wording|reword\w*|phrasing|copy(?:write|writing|[- ]?only|[- ]?edit|[- ]?tweak|[- ]?fix)|(?:ui|ux|help|button|link|page|error|empty[- ]?state|welcome|onboarding|marketing|modal|dialog|banner|tooltip|label)\s+copy|label|labels|heading|headings|title text|button text|link text|tooltip|tooltips|placeholder|placeholders|caption|captions|microcopy|faq|readme|docs|documentation|changelog|text only|wording only|strings? only|message text|error message|empty state text|translate|translation|glossary|clarify)\b/i
 const STRONG_BEHAVIOR_ACTION = /\b(?:bypass|skip|disable|enable|relax|loosen|enforce|migrate|drop|purge|wipe|truncate|delete|remove|rotate|encrypt|decrypt|charge|refund|deploy|rollout|grant|revoke|deny|block|redact\w*|allow (?:guests?|members?|users?|anyone))\b/i
@@ -72,6 +72,14 @@ const NOT_WORDING_MODIFIER = "(?![ \\t]+(?:text|wording|copy|label|labels|headin
 
 const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
   {
+    label: "destructive deletion",
+    pattern: /\b(?:delete|erase|destroy|wipe|purge|truncate|drop|remove|clear)\b[^.\n]{0,80}\b(?:all|everything|projects?|workspaces?|repositories|repos?|files?|documents?|records?|data|backups?|databases?|tables?|rows?|quests?|tasks?)\b/i,
+  },
+  {
+    label: "privilege change",
+    pattern: /\b(?:(?:make|promote|assign|grant|give|set|add|elevate)\b[^.\n]{0,60}\b(?:admins?|administrators?|owners?|superusers?|privileges?|roles?)|(?:anyone|everyone|guests?|anonymous users?|the public)\s+(?:can|may|will be able to)\s+(?:now\s+)?(?:view|read|see|edit|write|modify|access|download|upload|manage|delete))\b/i,
+  },
+  {
     label: "account deletion",
     pattern: new RegExp(
       `\\b(?:delete|remove|erase|destroy|purge|wipe|drop|close|deactivate|disable)${OP_GAP}(?:accounts?|users?)\\b${NOT_WORDING_MODIFIER}`,
@@ -80,7 +88,7 @@ const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
   },
   {
     label: "resource visibility",
-    pattern: /\b(?:private\b[^.\n]{0,60}\bpublic|(?:publish|expose|share)\b[^.\n]{0,40}\bprivate|(?:make|set|change|switch)\b[^.\n]{0,40}\b(?:visibility|public by default)|(?:let|allow|grant|enable|give)\b[^.\n]{0,40}\b(?:anonymous|unauthenticated|signed[- ]out|guests?|anyone|everyone|public))\b/i,
+    pattern: /\b(?:private\b[^.\n]{0,60}\bpublic|(?:publish|expose|share)\b[^.\n]{0,40}\bprivate|(?:make|set|change|switch)\b[^.\n]{0,40}\b(?:visibility|public|private)|(?:let|allow|grant|enable|give)\b[^.\n]{0,40}\b(?:anonymous|unauthenticated|signed[- ]out|guests?|anyone|everyone|public))\b/i,
   },
   {
     label: "persistence/storage",
@@ -207,7 +215,10 @@ function isReadOnlyTask(task: TaskAssessInput, text: string): boolean {
 }
 
 function isWordingOnly(text: string): boolean {
-  return WORDING_CUE.test(text) && !BEHAVIOR_CUE.test(text)
+  if (!WORDING_CUE.test(text)) return false
+  // Ignore subject nouns only where they qualify displayed text. Keep any other action visible.
+  const actions = text.replace(/\b(?:verification|subscriptions?|refunds?|databases?|payments?|tokens?|permissions?|prices?|pricing|billing|charges?)\s+(?=(?:help |button |error )?(?:messages?|labels?|text|copy|wording|captions?|tooltips?)\b)/gi, "")
+  return !BEHAVIOR_CUE.test(actions)
 }
 
 function isDescriptiveMention(text: string, path: string): boolean {

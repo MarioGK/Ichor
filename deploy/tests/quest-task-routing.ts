@@ -12,6 +12,7 @@ delete process.env.TS_KEY_FILE
 
 try {
   const cheap = "opencode/deepseek/deepseek-v4-flash"
+  const astra = "codex/gpt-6.3-astra:medium"
   const stalePro = "opencode/deepseek/deepseek-v4-pro"
   const strong = "claudeAgent/claude-opus-5-6:medium"
   const now = Date.now()
@@ -24,7 +25,7 @@ try {
   }
   writeFileSync(join(home, "models.json"), JSON.stringify({ v: 1, servers: [
     { id: "stale", at: now - 3_600_000, ok: true, more: 0, providers: [row(stalePro, "DeepSeek")] },
-    { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic")] },
+    { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
   ] }))
   const store = await import("../../src/store.ts")
   const { dispatchTask, post, readTasks, resetTaskForRetry, tasksOf } = await import("../../src/quests.ts")
@@ -49,9 +50,29 @@ try {
   assert("model" in choice && choice.model === cheap)
   const changed = dispatchTask(p, a, { ...q, small: true, words: ["Change sign-in permissions"] })
   assert("model" in changed && changed.model === strong)
-  const defaults = { ...p, teach: undefined }
-  store.save("project", defaults)
+  const laneProject = store.save("project", { ...p, id: "lane", models: { ...p.models, party: astra } })
+  const title = "Change sign-in permissions", goal = "Update access control"
+  const oldQuest = post(laneProject, { title, goal })
+  const oldTask = store.save("task", { id: oldQuest.id + "-1", quest: oldQuest.id, n: 1, title, brief: goal,
+    model: cheap, after: [], state: "waiting", tries: 0 })
+  const automatic = dispatchTask(laneProject, oldTask, oldQuest)
+  assert("model" in automatic && automatic.model === astra && automatic.modelSource === "automatic", JSON.stringify(automatic))
+  const owner = dispatchTask(laneProject, { ...oldTask, modelSource: "owner" }, oldQuest)
+  assert("model" in owner && owner.model === cheap && owner.modelSource === "owner", JSON.stringify(owner))
+
+  const starter = store.save("project", { ...laneProject, teach: undefined })
   for (const [goal, risk] of [
+    ["Make all projects public", "high"],
+    ["Make every new user an admin", "high"],
+    ["Anyone can now edit all projects", "high"],
+    ["Delete all projects", "high"],
+    ["Erase all customer data", "high"],
+    ["Fix a typo in the password verification message", "low"],
+    ["Fix typo in the subscription label", "low"],
+    ["Fix spelling in the refund button text", "low"],
+    ["Fix typo in the database help text", "low"],
+    ["Fix a typo in the password verification message and disable verification", "high"],
+    ["Fix typo in the database help text and erase all customer data", "high"],
     ["Delete all customer accounts", "high"],
     ["Make private projects public by default", "high"],
     ["Let anonymous visitors read private projects", "high"],
@@ -59,12 +80,12 @@ try {
     ["Fix typo in sign-in help text and disable verification", "high"],
     ["Fix typo in sign-in help text", "low"],
   ] as const) {
-    const posted = post(defaults, { title: goal, goal, small: true })
+    const posted = post(starter, { title: goal, goal, small: true })
     const [task] = tasksOf(posted)
     assert(task && task.files === undefined, goal)
     assert.equal(task.risk, risk, goal)
-    const routed = dispatchTask(defaults, task, posted)
-    assert("model" in routed && routed.model === (risk === "low" ? cheap : strong), goal)
+    const routed = dispatchTask(starter, task, posted)
+    assert("model" in routed && routed.model === (risk === "low" ? cheap : astra), goal)
   }
 
   for (const model of ["opencode/deepseek/deepseek-v4.1-pro", stalePro]) {
@@ -81,6 +102,7 @@ try {
     assert("wait" in dispatchTask(project, a, { ...q, instead: { party: model } }), model)
   }
 
+  const defaults = { ...p, teach: undefined }
   const typo = { title: "Fix the typo on the help page", brief: raw.brief }
   const lane = { ...typo, ...planTask(defaults, {}, typo, true) }
   assert(lane.rule?.id === "everyday" && lane.model === cheap)
