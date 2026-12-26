@@ -152,6 +152,9 @@ try {
   const staleBin = join(root, "stale-bin")
   writeFakeT3(join(staleBin, "t3"), { version: "0.1.0", mcpPort: liveServer.port })
 
+  // An executable shim without a configured Python must still allow the JS parser.
+  writeFileSync(join(staleBin, "python3"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 })
+
   // Shared compatible fallback PATH bin containing a matching `t3` binary.
   const compatBin = join(root, "compat-bin")
   writeFakeT3(join(compatBin, "t3"), { version: ver, mcpPort: liveServer.port })

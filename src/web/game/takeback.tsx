@@ -27,7 +27,7 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
   const view = undoView(q, { live })
   const may = canAct && !q.report && can(q, "back")
   /** Changes with every answer. */
-  const key = u ? `${u.state} ${u.at}` : ""
+  const key = u ? `${u.state} ${u.at} ${u.made ?? ""}` : ""
   const [sent, setSent] = useState<string>()
   const [failed, setFailed] = useState(false)
   const field = `quest ${q.id} repair`
@@ -143,8 +143,8 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
               )}
             </div>
             {notSent}
-            {(view.yes || view.no) && (
-              <div className="tb-answers">
+            {(view.yes || view.no || view.make) && (
+              <div className={view.make ? "tb-answers tb-make" : "tb-answers"}>
                 {view.yes && (
                   <Button
                     kind="you"
@@ -156,6 +156,19 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
                     }}
                   >
                     {view.yes}
+                  </Button>
+                )}
+                {view.make && (
+                  <Button
+                    kind="you"
+                    data-answer="quest"
+                    loading={waiting}
+                    onClick={() => {
+                      tapped.current = true
+                      order("quest")
+                    }}
+                  >
+                    {view.make}
                   </Button>
                 )}
                 {view.no && (

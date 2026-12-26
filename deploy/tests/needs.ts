@@ -203,7 +203,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
 // 3. Source scan: fail when ANY tellChat( or about( prefix in src/ is not in RULE.notice
 {
   const srcDir = join(root, "src")
-  const tsFiles = readdirSync(srcDir, { recursive: true }).filter(f => f.endsWith(".ts"))
+  const tsFiles = readdirSync(srcDir, { recursive: true, encoding: "utf8" }).filter(f => f.endsWith(".ts"))
   const found = new Set<string>()
   for (const file of tsFiles) {
     const code = readFileSync(join(srcDir, file), "utf8")
