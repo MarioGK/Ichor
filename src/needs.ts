@@ -4,12 +4,13 @@
  */
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
+import { safeQuickAnswer } from "./quick-answer.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, Task, User, WaitCause } from "./types.ts"
 
 export type NeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "money" | "question" | "unread"
-export type NeedAnswer = { label: string; do: "model" | "again" | "say"; text?: string }
+export type NeedAnswer = { label: string; do: "model" | "again" | "say"; text?: string; sourceIndex?: number }
 export type Need = {
   key: string
   kind: NeedKind
@@ -224,39 +225,32 @@ function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Me
     const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
     return msg?.at ?? q.help?.case?.since ?? q.at
   }
-  const events = q.events ?? []
   const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i]!.what === want) return events[i]!.at
-  }
-  return q.at
+  return q.events?.findLast(e => e.what === want)?.at ?? q.at
 }
 
-function openWaitAt(q: Quest): number {
-  const events = q.events ?? []
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i]!
-    if (e.what === "waits") return e.at
-    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") break
+// Only an explicit end (as in openWait) proves time spent clear. Retries keep the last return marker.
+function ownerCycle(q: Quest): string {
+  let owner = false, cycle = ""
+  let ended: number | undefined
+  for (const e of q.events ?? []) {
+    if (e.what === "waits") {
+      owner = e.cause === "owner"
+      if (!owner) continue
+      if (ended !== undefined && e.at - ended >= 8 * 60 * 60_000) cycle = `:${e.at}`
+      ended = undefined
+    } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") {
+      if (owner) ended = e.at
+      owner = false
+    }
   }
-  return q.at
-}
-
-function openWaitWhy(q: Quest): string {
-  if (q.why) return q.why
-  const events = q.events ?? []
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i]!
-    if (e.what === "waits") return e.why ?? ""
-    if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") break
-  }
-  return ""
+  return cycle
 }
 
 function ownerWaitKind(q: Quest): string {
   const stopped = behindStoppedNums(q)
   if (stopped.length) return `behind-stopped/${stopped.join(",")}`
-  const w = oneLine(openWaitWhy(q)).toLowerCase()
+  const w = oneLine(q.why || q.events?.findLast(e => e.what === "waits")?.why || "").toLowerCase()
   const modelTier = w.match(/no model is chosen for the ([a-z]+)/)?.[1]
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
   if (w.includes("allows no server")) return "no-server"
@@ -315,13 +309,7 @@ function questionParts(text: string): { head: string; rest: string } {
 
   const segments = lines.flatMap(line => line.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean))
 
-  let qIdx = -1
-  for (let i = segments.length - 1; i >= 0; i--) {
-    if (/[?？]["')\]»”’]*$/.test(segments[i]!)) {
-      qIdx = i
-      break
-    }
-  }
+  const qIdx = segments.findLastIndex(s => /[?？]["')\]»”’]*$/.test(s))
   if (qIdx >= 0) {
     const head = segments[qIdx]!
     const rest = segments.filter((_, i) => i !== qIdx).join(" ")
@@ -382,8 +370,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped") {
         const ow = openWait(q)
         if (ow.open && ow.cause === "room") {
-          roomWaitQuestAts.push(openWaitAt(q))
-          roomWaitOf.set(q.project, Math.min(roomWaitOf.get(q.project) ?? Infinity, openWaitAt(q)))
+          const at = q.events?.findLast(e => e.what === "waits")?.at ?? q.at
+          roomWaitQuestAts.push(at)
+          roomWaitOf.set(q.project, Math.min(roomWaitOf.get(q.project) ?? Infinity, at))
         }
       }
 
@@ -406,7 +395,8 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
           : kind === "question"
             ? String(q.help?.n ?? 0)
             : ""
-      const key = `${q.id}:${kind}:${detail}:${personAt(q)}`
+      const cycle = kind === "owner" && !detail.startsWith("behind-stopped/") ? ownerCycle(q) : ""
+      const key = `${q.id}:${kind}:${detail}:${personAt(q)}${cycle}`
       const title = questTitle(ws, q, kind, !!p?.live)
       const bodyRaw = kind === "plan"
         ? (oneLine(q.plan?.summary ?? "") || st.now)
@@ -537,7 +527,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         continue
       }
 
-      // Open God question
+      // Start fresh retires ordinary questions, while open notes above still need attention.
+      const fresh = projectById.get(m.project)?.fresh?.at(-1)?.at
+      if (fresh !== undefined && m.at < fresh) continue
       const chatPeople = personByChat.get(m.project) ?? []
       // What the God asks a member waits for that member. What it asks the owner is answered only by the owner.
       const to = m.to && !isOwnerUser(m.to) ? m.to : undefined
@@ -566,20 +558,20 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const title = clipWord(head ? `${ws}: ${head}` : `${ws}: question for you`, TITLE_MAX)
       const body = clipWord(bodyText, BODY_MAX)
       const url = `/#w/${m.project}/chat/${m.id}`
-      const answers: NeedAnswer[] = [...new Set(
-        (m.answers ?? []).map(a => clipWord(a, ANSWER_MAX)).filter(Boolean),
-      )].slice(0, 2).map(a => ({ label: a, do: "say" as const, text: a }))
+      const answers: NeedAnswer[] = []
+      for (const [index, answer] of (m.answers ?? []).entries()) {
+        if (!safeQuickAnswer(m.text, answer)) continue
+        const label = clipWord(answer, ANSWER_MAX)
+        if (!label || answers.some(a => a.label === label)) continue
+        const choice: NeedAnswer = { label, do: "say", text: label }
+        if (index !== answers.length) choice.sourceIndex = index
+        answers.push(choice)
+        if (answers.length === 2) break
+      }
 
       out.push({
-        key: `ask:${m.id}`,
-        kind: "question",
-        at: m.at,
-        project: m.project,
-        message: m.id,
-        title,
-        body,
-        url,
-        answers,
+        key: `ask:${m.id}`, kind: "question", at: m.at, project: m.project, message: m.id,
+        title, body, url, answers,
       })
     }
 
