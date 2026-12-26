@@ -35,12 +35,13 @@ if (!/\bif\s*\(\s*import\.meta\.main\s*\)/.test(replaySrc)) {
 const replayUrl = pathToFileURL(replayPath).href
 const replayMod = (await import(replayUrl)) as Partial<typeof import("../proof-trial-helpers-replay.ts")>
 
-const checkRedirectReplayVerdict = replayMod.checkRedirectReplayVerdict
+const verdictExport = replayMod.checkRedirectReplayVerdict
 const REDIRECT_SCENARIO = replayMod.REDIRECT_SCENARIO
 const REDIRECT_ASSERTION = replayMod.REDIRECT_ASSERTION
 const REDIRECT_FAIL_LINE = replayMod.REDIRECT_FAIL_LINE
 
-if (typeof checkRedirectReplayVerdict !== "function") fail("checkRedirectReplayVerdict export is missing.")
+if (typeof verdictExport !== "function") fail("checkRedirectReplayVerdict export is missing.")
+const checkRedirectReplayVerdict = verdictExport
 if (typeof REDIRECT_SCENARIO !== "string") fail("REDIRECT_SCENARIO export is missing.")
 if (typeof REDIRECT_ASSERTION !== "string") fail("REDIRECT_ASSERTION export is missing.")
 if (typeof REDIRECT_FAIL_LINE !== "string") fail("REDIRECT_FAIL_LINE export is missing.")
