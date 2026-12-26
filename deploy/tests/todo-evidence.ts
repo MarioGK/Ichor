@@ -1,5 +1,5 @@
 /**
- * Offline verification of the final 240-character ABILITIES.todo line, current 50-note suite
+ * Offline verification of the current 240-character ABILITIES.todo line, 66-note suite
  * inventory in deploy/notes.ts, and documented measurement coverage / missing entries in
  * docs/god-prompt.md. Runs without model access or local ~/.cache files.
  */
@@ -87,12 +87,16 @@ try {
   const nextH2 = /\n##\s+/.exec(afterHead)
   const section = nextH2 ? afterHead.slice(0, nextH2.index) : afterHead
 
-  // 4. Documented final ABILITIES.todo line matches src/prompts.ts byte-for-byte.
+  // 4. The current line is unmeasured. All scores below belong to the historical wording.
   const quoteMatch = /```text\r?\n([^\r\n]+)\r?\n```/.exec(section)
   need(quoteMatch, "Quest 27 section must quote the exact final ABILITIES.todo line inside a ```text block.")
   const quotedLine = quoteMatch[1]!
   need(quotedLine === todoLine, `Documented ABILITIES.todo line does not match src/prompts.ts:\n  doc: ${quotedLine}\n  src: ${todoLine}`)
   need(quotedLine.length === 240, `Documented ABILITIES.todo line length must be 240, got ${quotedLine.length}`)
+
+  const historical = section.slice(section.indexOf(quoteMatch[0]) + quoteMatch[0].length)
+  need(section.includes("**unmeasured**") && historical.includes("Only asked promises") && !todoLine.includes("Only asked promises"),
+    "Keep the old measured wording separate from the unmeasured proactive instruction.")
 
   // 5. Reconcile 43 (258), 49 (294 at 533f5688), and 50 (300 from 58c42d71) notes, stale text removed, and `as` handling accurate.
   for (const required of [
@@ -183,7 +187,7 @@ try {
   console.log(
     `PASS todo-evidence: ABILITIES.todo=${todoLine.length}/240 (1 line), allAbilities=${allAbilitiesLen}/${prompts.ABILITIES_LIMIT}, `
     + `notes=${notes.length} (${documentedNotes.length} documented / ${extraIds.length} newer question+decision notes outside matrix), `
-    + `final-line matrix=${coveredCount} covered + ${missingCount} missing (current HEAD Not proven).`,
+    + `historical matrix=${coveredCount} covered + ${missingCount} missing (current HEAD Not proven).`,
   )
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
