@@ -3818,8 +3818,8 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   // Register local `openCite` handler so tapping a cite chip jumps locally (preserving Back history).
   useEffect(() => registerCiteHandler(req => {
     const c = req.cite
-    // Quest-page-only places (tasks, findings, changes, agent work) belong to QuestPage, not Chat.
-    if (c.task || c.agent || c.change || (c.part && c.part !== "plan" && c.part !== "built")) return false
+    // Let the destination page handle turns, agent work and quest details.
+    if (c.turn !== undefined || c.task || c.agent || c.change || (c.part && c.part !== "plan" && c.part !== "built")) return false
     if (c.project && c.project !== projectId) return false
     clearHold()
     cancelInFlight()

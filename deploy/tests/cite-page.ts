@@ -565,14 +565,14 @@ try {
         eq(await page.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]'))`), false, "m-deep-005 must not be loaded initially")
         const hashBefore = await page.eval<string>(`location.hash`)
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-old"] .cite-card-main').click()`)
-        await page.waitFor(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "older >300 message loaded and lit up")
+        await page.waitFor(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]')) && [...(CSS.highlights?.get("ichor-cite") ?? [])].some(r => r.toString().includes("cobalt-star-7731"))`, "older >300 message loaded and lit up")
         const oldLit = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
         need(oldLit.includes("cobalt-star-7731"), `old message highlight wrong: ${oldLit}`)
         eq(await page.eval<string>(`location.hash`), hashBefore, "local cite jump must keep hash so Back works")
 
         // 2e. Jump to quest card `built` -> unfolds quest card and lights up exact words!
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-built"] .cite-card-main').click()`)
-        await page.waitFor(`Boolean(document.querySelector('.gchat-qrow[data-quest="q-deep-done"] .gchat-qfold-built')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "quest card unfolded and built passage lit")
+        await page.waitFor(`Boolean(document.querySelector('.gchat-qrow[data-quest="q-deep-done"] .gchat-qfold-built')) && [...(CSS.highlights?.get("ichor-cite") ?? [])].some(r => r.toString().includes("Shipped the forged iron rail cleanly."))`, "quest card unfolded and built passage lit")
         const builtLit = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
         need(builtLit.includes("Shipped the forged iron rail cleanly."), `quest built highlight wrong: ${builtLit}`)
 

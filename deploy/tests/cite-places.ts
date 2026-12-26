@@ -297,6 +297,14 @@ async function runPool(tasks: readonly (() => Promise<void>)[], concurrency: num
   await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker))
 }
 
+// A local row can disappear between outbox delivery and the server update.
+async function sentMessageId(page: BrowserPage, text: string) {
+  const row = `[...document.querySelectorAll(".gchat-item-msg[data-msg] .gchat-msg")]
+    .find(el => el.textContent.includes(${JSON.stringify(text)}))?.closest("[data-msg]")`
+  await page.waitFor(`!localStorage.getItem("ichor.outbox") && (${row})?.dataset.msg`, `Sent message: ${text}`)
+  return page.eval<string>(`(${row}).dataset.msg`)
+}
+
 async function fetchStoredMessage(url: string, key: string, msgId: string): Promise<Message> {
   const res = await fetch(`${url}/api/message/${encodeURIComponent(msgId)}`, {
     headers: { authorization: `Bearer ${key}` },
@@ -390,7 +398,7 @@ try {
           id: "pf-1",
           what: { run: "bun deploy/tests/cite-places.ts" },
           state: "ok",
-          now: { key: "k1", commit: "1234567890ab", tree: "t1", code: 0, ms: 1200, at: ago(4), server: "north", last: "ok", out: "proof-out-1" },
+          now: { key: "k1", commit: "1234567890ab", tree: "t1", code: 0, ms: 1200, at: ago(4), server: "north", last: "ok", out: "proof_out_1" },
         }],
         events: [
           { at: ago(45), what: "posted" },
@@ -411,13 +419,15 @@ try {
         built: "Delivered the dark steel navigation rail cleanly.",
         look: "Open the left rail on desktop or bottom bar on phone.",
       }
+      const output = new TextEncoder().encode("PASS cite-places-proof-output-7741\nAll assertions ok.\n")
       const ichor = await startIchor({
         docs: [
           ...baseDocs(),
           { kind: "quest", doc: qMain },
           { kind: "quest", doc: qDone },
+          { kind: "media", doc: { id: "proof_out_1", name: "proof.txt", type: "text/plain", size: output.length, by: "ichor", at: ago(4) } },
         ],
-        media: [{ id: "proof-out-1", bytes: new TextEncoder().encode("PASS cite-places-proof-output-7741\nAll assertions ok.\n") }],
+        media: [{ id: "proof_out_1", bytes: output }],
       })
       const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
       try {
@@ -492,10 +502,7 @@ try {
         await page.type("Fix these three quest page items.")
         await page.key("Enter")
         await page.waitFor(`document.querySelectorAll(".cite-chip").length === 0 && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Fix these three quest page items."))`, "s1 sent message")
-        const msgId = await page.eval<string>(`(() => {
-          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          return item?.getAttribute("data-msg") || "";
-        })()`)
+        const msgId = await sentMessageId(page, "Fix these three quest page items.")
         const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
         eq(stored.cites?.length, 3, "s1 server stored 3 cites")
         eq(stored.cites![0]!.part, "plan", "s1 cite 1 part=plan")
@@ -507,10 +514,12 @@ try {
         eq(stored.cites![2]!.text, "cite-places-proof-output-7741", "s1 cite 3 proof text")
 
         // 1e. Way back: tap Plan risk cite -> opens QuestPage, unfolds Plan, lights up exact words; Back returns to chat!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[0].click();
-        })()`)
+        const openCard = async (index: number) => {
+          const cards = `document.querySelectorAll('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}] .cite-card-main')`
+          await page.waitFor(`${cards}.length === 3`, "s1 sent message and all three cards rendered")
+          await page.eval(`${cards}[${index}].click()`)
+        }
+        await openCard(0)
         await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 plan risk jumped and lit up")
         const litPlan = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
         need(litPlan.includes("wrap long command lines"), `s1 lit plan text mismatch: ${litPlan}`)
@@ -527,23 +536,17 @@ try {
         await page.eval(`history.back()`)
         await page.waitFor(`location.hash === "#w/lantern/chat"`, "s1 Back returned to chat")
 
-        // Way back to Proof output -> opens Proof row, loads /media/proof-out-1, lights up exact output!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[2].click();
-        })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 proof output jumped and lit up")
+        // Way back to Proof output -> opens Proof row, loads /media/proof_out_1, lights up exact output!
+        await openCard(2)
+        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && [...(CSS.highlights?.get("ichor-cite") ?? [])].some(r => r.toString().includes("cite-places-proof-output-7741"))`, "s1 proof output jumped and lit up")
         const litProof = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
         need(litProof.includes("cite-places-proof-output-7741"), `s1 lit proof mismatch: ${litProof}`)
         await page.eval(`history.back()`)
         await page.waitFor(`location.hash === "#w/lantern/chat"`, "s1 Back returned from proof")
 
         // Way back to Goal (long, cut, behind Show all) -> expands Show all and lights up!
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[1].click();
-        })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 long goal expanded Show all and lit up")
+        await openCard(1)
+        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && [...(CSS.highlights?.get("ichor-cite") ?? [])].some(r => r.toString().includes("First paragraph describing why"))`, "s1 long goal expanded Show all and lit up")
         await page.eval(`history.back()`)
         await page.waitFor(`location.hash === "#w/lantern/chat"`, "s1 Back returned from goal")
 
@@ -553,10 +556,7 @@ try {
         await ichor.restart()
         await page.reload()
         await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Fix these three quest page items."))`, "s1 chat reloaded after goal rewrite", 20_000)
-        await page.eval(`(() => {
-          const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
-          msg.querySelectorAll(".cite-card-main")[1].click();
-        })()`)
+        await openCard(1)
         await page.waitFor(`document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s1 gone/changed banner appeared on quest page")
         const goneBannerText = await page.eval<string>(`document.querySelector(".cite-gone-banner-text")?.textContent || ""`)
         need(goneBannerText.includes("First paragraph describing why"), `s1 gone banner missing kept passage: ${goneBannerText}`)
@@ -590,7 +590,12 @@ try {
         }
         await checkAwayBarPhoneGeometry(page, "s1 phone away bar")
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
-        await clickVisible(page, ".cite-away-note", "tap comment input on phone")
+        const note = await page.eval<{ x: number; y: number }>(`(() => {
+          const r = document.querySelector(".cite-away-note").getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`)
+        await page.touchTap(note.x, note.y)
+        await page.waitFor(`document.activeElement.matches(".cite-away-note")`, "s1 phone comment focused")
         await page.type("Check iPhone safe area.")
         await clickVisible(page, ".cite-away-go", "tap Write to the God on phone")
         await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 1`, "s1 phone Write to the God reached chat")
@@ -698,10 +703,7 @@ try {
         await page.type("Review all four Angel findings.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review all four Angel findings."))`, "s2 sent")
-        const msgId = await page.eval<string>(`(() => {
-          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review all four Angel findings."));
-          return item?.getAttribute("data-msg") || "";
-        })()`)
+        const msgId = await sentMessageId(page, "Review all four Angel findings.")
         const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
         eq(stored.cites?.length, 4, "s2 stored 4 cites")
         eq(stored.cites![0]!.part, "finding-3", "s2 cite 1 finding-3")
@@ -856,10 +858,7 @@ try {
         await page.type("Check task 3 details.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Check task 3 details."))`, "s3 sent")
-        const msgId = await page.eval<string>(`(() => {
-          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Check task 3 details."));
-          return item?.getAttribute("data-msg") || "";
-        })()`)
+        const msgId = await sentMessageId(page, "Check task 3 details.")
         const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
         eq(stored.cites?.length, 3, "s3 stored 3 task cites")
         for (const c of stored.cites!) eq(c.task, "q-task-3", "s3 cite task pointer")
@@ -1014,10 +1013,7 @@ try {
         await ownerPage.type("Combine both quest pages.")
         await ownerPage.key("Enter")
         await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Combine both quest pages."))`, "s4 cross-page message sent")
-        const crossId = await ownerPage.eval<string>(`(() => {
-          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Combine both quest pages."));
-          return item?.getAttribute("data-msg") || "";
-        })()`)
+        const crossId = await sentMessageId(ownerPage, "Combine both quest pages.")
         const crossMsg = await fetchStoredMessage(ichor.url, ichor.key, crossId)
         eq(crossMsg.cites?.length, 2, "s4 stored 2 cross-page cites")
         eq(crossMsg.cites![0]!.quest, "q-two-a", "s4 cite 1 quest A")
@@ -1216,10 +1212,7 @@ try {
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these agent and God turn passages."))`, "s5 sent message")
 
-        const msgId = await page.eval<string>(`(() => {
-          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review these agent and God turn passages."));
-          return item?.getAttribute("data-msg") || "";
-        })()`)
+        const msgId = await sentMessageId(page, "Review these agent and God turn passages.")
         const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
         eq(stored.cites?.length, 4, "s5 stored 4 cites")
         eq(stored.cites![0]!.agent, "thr-ag-1", "s5 cite 0 agent thread")
@@ -1270,11 +1263,14 @@ try {
 
         // 5f. Gone agent (no kept transcript / deleted quest) still shows kept passage with gone line
         await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+        await page.goto("about:blank")
+        await ichor.stop()
         rmSync(join(ichor.homeDir, "transcripts", "tr-ag-1"), { force: true })
         rmSync(join(ichor.homeDir, "transcripts", "tr-god-1"), { force: true })
         deleteSeedDoc(ichor.homeDir, "quest", qAg.id)
         await ichor.restart()
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]')`, "s5 chat after delete")
+        await page.goto(`${ichor.url}/#w/lantern/chat`)
+        await page.waitFor(`document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]')`, "s5 chat after delete", 25_000)
         await page.eval(`(() => {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
           item.querySelectorAll(".cite-card-main")[0].click();
@@ -1380,13 +1376,35 @@ try {
       })
       const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
 
-      const waitShadowLines = () => page.waitFor(`(() => {
-        const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
-        const sr = part?.querySelector("diffs-container")?.shadowRoot;
-        return Boolean(sr && sr.querySelectorAll("[data-line]").length >= 4);
-      })()`, "s6 diff shadow lines rendered", 25_000)
-
       const diffHost = '[data-file-card="src/calc.ts"] .chg-part[data-cite-diff] diffs-container'
+      // Highlighting replaces the initial text nodes, dropping any drag in progress.
+      const waitShadowLines = async () => {
+        await page.waitFor(`(() => {
+          const sr = document.querySelector(${JSON.stringify(diffHost)})?.shadowRoot;
+          return sr?.querySelectorAll("[data-line]").length >= 4 &&
+            sr.querySelector('[data-line] span[style*="--diffs-token-"]');
+        })()`, "s6 highlighted diff lines", 25_000)
+        await page.eval(`new Promise((resolve, reject) => {
+          const sr = document.querySelector(${JSON.stringify(diffHost)}).shadowRoot;
+          let quiet;
+          const observer = new MutationObserver(reset);
+          const limit = setTimeout(() => {
+            observer.disconnect();
+            clearTimeout(quiet);
+            reject(new Error("s6 diff kept changing"));
+          }, 10000);
+          function reset() {
+            clearTimeout(quiet);
+            quiet = setTimeout(() => {
+              observer.disconnect();
+              clearTimeout(limit);
+              resolve();
+            }, 500);
+          }
+          observer.observe(sr, { subtree: true, childList: true, characterData: true });
+          reset();
+        })`)
+      }
       const dragInShadow = (start: string, end: string, startCol?: string, endCol?: string) =>
         mouseDragSubstring(page, diffHost, start, { end, startCol, endCol })
 
@@ -1479,10 +1497,7 @@ try {
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these changed lines."))`, "s6 diff message sent")
 
-        const diffMsgId = await page.eval<string>(`(() => {
-          const item = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review these changed lines."));
-          return item?.getAttribute("data-msg") || "";
-        })()`)
+        const diffMsgId = await sentMessageId(page, "Review these changed lines.")
         const diffStored = await fetchStoredMessage(ichor.url, ichor.key, diffMsgId)
         eq(diffStored.cites?.length, 5, "s6 stored 5 diff cites")
 
@@ -1524,7 +1539,7 @@ try {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
           item.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.hash.includes("/quest/q-chg-1/changes/quest/src/calc.ts")`, "s6 jumped to changes file")
+        await page.waitFor(`location.hash === "#w/lantern/quest/q-chg-1/changes/quest/src%2Fcalc.ts?line=4"`, "s6 jumped to changes file")
         await page.waitFor(`(() => {
           const litPart = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-lit="true"]');
           const sr = litPart?.querySelector("diffs-container")?.shadowRoot;
@@ -1541,10 +1556,13 @@ try {
         gitSh(work, ["commit", "-m", "Rewrite rate line"])
         const Q2 = gitSh(work, ["rev-parse", "HEAD"])
         gitSh(work, ["push", "-u", "origin", "ichor/q15"])
+        await page.goto("about:blank")
+        await ichor.stop()
         replaceSeedDoc(ichor.homeDir, "quest", { ...qChg, tip: Q2, commit: Q2 })
         await ichor.restart()
 
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]')`, "s6 chat after line rewrite")
+        await page.goto(`${ichor.url}/#w/lantern/chat`)
+        await page.waitFor(`document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]')`, "s6 chat after line rewrite", 25_000)
         await page.eval(`(() => {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
           item.querySelectorAll(".cite-card-main")[0].click();

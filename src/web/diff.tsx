@@ -569,7 +569,7 @@ function DiffFileInner({
       for (let i = 0; i < nums.length; i++) {
         const el = nums[i]!
         const want = el === preferred ? 0 : -1
-        if (el.tabIndex !== want) el.tabIndex = want
+        if (!el.hasAttribute("tabindex") || el.tabIndex !== want) el.tabIndex = want
       }
     }
 
