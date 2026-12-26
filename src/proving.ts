@@ -712,6 +712,16 @@ export const endProof = (server: Server, p: Project, commit: string) => run(serv
   sleep 0.2
 done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
 
+/** Whether two runs failed with the same words. Numbers such as times and ports may differ. */
+async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
+  if (a.late || b.late) return !!a.late && !!b.late
+  const text = async (run: ProofRun) => { const got = run.out ? await read(run.out).catch(() => undefined) : undefined; return got ? new TextDecoder().decode(got.bytes).split("\n\n").slice(1).join("\n\n") : "" }
+  const words = async (run: ProofRun) => (failedLines(await text(run), 2_000) || run.last || "").replace(/\d+(?:\.\d+)?/g, "#").trim()
+  const [x, y] = [await words(a), await words(b)]
+  // A test that main does not have yet fails there too, but for another reason.
+  return !!x && x === y && !/not found|no such file|no scenario/i.test(x)
+}
+
 /** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
@@ -730,7 +740,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -778,7 +788,8 @@ export async function prove(
       if (!pathErrors.has(i)) cleanFilesByWant.set(i, [...new Set(list)].sort())
     }
 
-    const bases = [...new Set(wants.map((_, i) => baseOf(i)).filter((b): b is string => !!b))]
+    const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
+    const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
     const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles])
     if ("wait" in prep) return prep
 
@@ -946,9 +957,11 @@ export async function prove(
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {
+    let mainTree = main && prep.baseTrees.get(main)
     if (again) {
-      const ready = await prepRepo(second, p, x.commit, [], [])
+      const ready = await prepRepo(second, p, x.commit, main ? [main] : [], [])
       if ("wait" in ready) return ready
+      mainTree = main && ready.baseTrees.get(main)
     }
     for (const r of retries) {
       const retryRes = await executeRun(second, p, r.spec, job, true, true, !!again)
@@ -965,6 +978,15 @@ export async function prove(
         proofs[r.index] = proof
         publish(r.index, proof)
         continue
+      }
+      // On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026).
+      if (main && mainTree && !r.what.before && nowFailed(r.what, retryRes.run)) {
+        const there = await executeRun(second, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, mainTree, r.spec.cmd, r.spec.limitSec])), checkout: main, tree: mainTree, newCommit: main, files: [] }, job, true, false, !!again)
+        if ("run" in there && nowFailed(r.what, there.run) && await sameFault(retryRes.run, there.run)) {
+          proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: "none", now: retryRes.run, why: "Not proven: it fails in the same way on the main branch, so it is no fault of this quest." }
+          publish(r.index, proofs[r.index]!)
+          continue
+        }
       }
       const v = verdict(r.what, retryRes.run, r.before)
       const proof: Proof = {

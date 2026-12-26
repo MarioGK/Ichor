@@ -12079,6 +12079,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
     const stuck = await c.waitFor(q.id, x => x.state === "stuck")
     need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
+    clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all
+    c.store.save("quest", { ...stuck, clock: { from: Date.now() - 125 * 60_000, again: 1 } })
+    quests.act(c.store.get("quest", q.id)!, "again")
+    await c.waitUntil("it is written again", () => c.tasks(q.id).some(t => t.state === "running" && t.run && !t.run.ended))
+    await Bun.sleep(1_000)
+    const on = c.store.get("quest", q.id)!
+    need(on.state === "working" && Date.now() - on.clock!.from < 60_000, `Try again gives it a new hour: ${on.state} ${on.why}`)
   })
 
   await scenario("a part that only measures holds up nothing: it is left out when the others are there", async c => {
