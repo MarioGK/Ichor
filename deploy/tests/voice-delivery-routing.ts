@@ -168,11 +168,13 @@ assert.match(turns[2]!.text, /Recovered late words/)
 assert.match(turns[2]!.text, /Recover this message/)
 finish(failed.id)
 
-const launch = () => agent(p, "leader", undefined, {
+const planning = save("quest", { id: "routing-plan", project: p.id, n: 2, title: "Voice", goal: "Check the recording",
+  round: 1, state: "planning", at: Date.now() })
+const launch = () => agent(p, "leader", planning.id, {
   title: "Leader", branch: "voice", base: "origin/main", model: opus, media: [voice.id],
   message: files => "Check this recording\n" + files,
 })
-await launch()
+assert("thread" in await launch())
 assert.equal(turns[3]!.model, opus)
 assert(turns[3]!.text.includes(words))
 const proxied = await bringWithSound({ ...worker, proxied: true }, [voice.id], { project: p.id, model: neon })
@@ -188,7 +190,7 @@ console.log("Transcript only", turns.map(t => [t.action, t.model]), { requests, 
 
 // A fresh attempt with the old project snapshot must still see the reset.
 save("project", { ...current(), voiceDelivery: undefined })
-await launch()
+assert("thread" in await launch())
 assert.equal(turns[4]!.sound?.attachments[0]?.name, "voice.wav")
 assert(transfers[1]!.input.includes(Buffer.from(bytes).toString("base64")))
 save("project", { ...current(), voiceDelivery: p.voiceDelivery, models: { ...p.models, god: neon } })
@@ -307,7 +309,7 @@ finish(ambiguous.id)
 // Even an old project snapshot and a previous failure must use today's mapped route.
 save("server", { ...worker, proxied: true })
 save("project", { ...current(), voiceDelivery: { ...direct, [mapped]: "audio" } })
-const mappedRun = await agent(p, "leader", undefined, {
+const mappedRun = await agent(p, "leader", planning.id, {
   title: "Leader", branch: "mapped", base: "origin/main", model: neon, media: [raw.id], forceWords: true,
   message: files => typed + "\n" + files,
 })
