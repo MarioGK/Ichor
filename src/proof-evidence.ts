@@ -26,12 +26,14 @@ const INFRA_EXIT_REASONS: Readonly<Record<number, string>> = {
 /** A summary that counts nothing, or a test whose name only speaks of errors. */
 const NO_FAILURE = /^\s*(?:PASS|ok|✓|✔)\b|^\s*[✓✔]|\b0 (?:failed|failures|errors)\b|^\s*(?:FAIL|Failed)\s*:?\s*0\b/
 
+const TRIAL_TIMEOUT = /^(?:FAIL\s+.*?:\s*|error:\s*)?Timed out waiting for:/i
+
 const INFRA_LINE = /\b(?:could not be checked out|is not in the new commit|no base commit was given|invalid test file path|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal:\s*(?:pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error:\s*pathspec|git\s+(?:checkout|worktree)\s+failed)\b|^\s*(?:bash|sh|zsh):\s+.*:\s+(?:No such file or directory|not found|Permission denied)\b/i
 
 const STARTUP_IMPORT_LINE = /\b(?:Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFoundError|ImportError|ModuleNotFound|Module not found|Failed to resolve import|Could not resolve(?: module| import)?|Script not found|Export named\s+['"`][^'"`]+['"`]\s+not found in module|No matching export in\s+['"`][^'"`]+['"`]\s+for import|does not provide an export named|Cannot use import statement outside a module|error TS(?:2307|2305|2724):)\b|(?:^|\b)SyntaxError:\s*(?!.*JSON)(?:Export named|Import\b|Cannot use import|The requested module|Unexpected (?:token|identifier|keyword|end of input)|Expected\b)/i
 
 /**
- * Classifies infrastructure, checkout, missing-import, missing-export, missing-script, or module
+ * Classifies trial timeouts, infrastructure, checkout, missing-import, missing-export, missing-script, or module
  * startup failures from captured output before reducing it to `run.last`. Returns the sanitized
  * matching failure line, or undefined when the output looks like a normal test run.
  */
@@ -39,6 +41,7 @@ export function classifyBeforeOutputFailure(output: string): string | undefined 
   if (!output) return undefined
   for (const raw of output.split(/\r?\n/)) {
     const line = raw.replace(/\x1b\[[0-9;]*m/g, "").trim()
+    if (TRIAL_TIMEOUT.test(line)) return hide(line).slice(0, 200)
     if (!line || NO_FAILURE.test(line)) continue
     if (INFRA_LINE.test(line) || STARTUP_IMPORT_LINE.test(line)) {
       return hide(line).slice(0, 200)
@@ -65,7 +68,7 @@ export function inconclusiveBeforeReason(run: ProofRun, mins: number, expected =
     }
     const outputWhy = run.last ? classifyBeforeOutputFailure(run.last) : undefined
     if (outputWhy) {
-      return `The check on the code from before failed to start (${outputWhy}), so it proves nothing.`
+      return `The check on the code from before was inconclusive (${outputWhy}), so it proves nothing.`
     }
   }
   return undefined

@@ -350,7 +350,7 @@ try {
 
   // 3c. Legacy cached before run (same key inputs, missing provenance) is invalidated and re-run
   const legacyCmd = `${bunExe} tests/check.js # legacy-invalidation`
-  const legacyKey = sha256(JSON.stringify(["before", project.id, baseTree, [["tests/check.js", checkBlob]], legacyCmd, 300]))
+  const legacyKey = sha256(JSON.stringify(["before-v2", project.id, baseTree, [["tests/check.js", checkBlob]], legacyCmd, 300]))
   const legacyBefore: ProofRun = {
     key: legacyKey,
     commit: cBase,
@@ -390,7 +390,7 @@ try {
 
   // 3d. Inconclusive cached before run (late:true, code:null) is NEVER reused even with matching provenance
   const incCmd = `${bunExe} tests/check.js # inconclusive-cache`
-  const incKey = sha256(JSON.stringify(["before", project.id, baseTree, [["tests/check.js", checkBlob]], incCmd, 300]))
+  const incKey = sha256(JSON.stringify(["before-v2", project.id, baseTree, [["tests/check.js", checkBlob]], incCmd, 300]))
   const incBefore: ProofRun = {
     key: incKey,
     commit: cBase,
@@ -432,6 +432,34 @@ try {
   eq(rInc.proofs[0]!.state, "ok", `inconclusive cached timeout must not be reused: ${rInc.proofs[0]!.why ?? ""}`)
   eq(rInc.proofs[0]!.before?.code, 1, "re-ran cleanly on old code")
   eq(rInc.proofs[0]!.before?.reused, false, "did not reuse inconclusive run")
+
+  // trial-kit exits 1 before the outer limit. Its last line is a timing, not the failure.
+  const train = "the train: finished quests that wait are joined, tested, looked at and landed together"
+  const shared = "the train: finished quests that wait are joined — take it back: a change that two of a train both made stays for the other"
+  const timeoutLine = `FAIL ${train}: Timed out waiting for: all are being written`
+  const footer = `    0.5s  ${shared}`
+  const log = [`PASS ${shared}`, timeoutLine, "", "1/2 passed in 180.5s (2 parallel)", "Failed:",
+    `  - ${train}`, "Slowest:", `  180.5s  ${train}`, footer].join("\\n")
+  const run = `if [ "$(git rev-parse HEAD)" = "${cHead}" ]; then echo PASS; else printf '%b\\n' '${log}'; exit 1; fi`
+  const compare = () => prove(project, { commit: cHead, base: cBase, wants: [{ run, before: true }] })
+  const first = await compare()
+  need("proofs" in first, "trial timeout returned proofs")
+  const timed = first.proofs[0]!
+  eq(timed.now?.code, 0, "candidate passed")
+  eq(timed.before?.code, 1, "trial timed out internally with exit 1")
+  eq(timed.state, "bad", "a trial timeout hidden by the summary proves nothing")
+  need(timed.before && timed.before.error?.includes("Timed out waiting for: all are being written"), "report the trial timeout")
+  need((await proofText(timed, 3000)).includes(`Slowest:\n  180.5s  ${train}\n${footer}`), "the stored old log retains the slowest summary")
+  const oldKey = sha256(JSON.stringify(["before", project.id, baseTree, [], run, 300]))
+  need(timed.before.key !== oldKey, "invalidate old keys whose last line hid the timeout")
+  save("quest", {
+    id: "q-trial-timeout", n: 13, project: project.id, title: "Trial timeout", goal: "Retry",
+    state: "judging", round: 1, at: Date.now(), proofs: [timed],
+  })
+  const second = await compare()
+  need("proofs" in second, "second trial timeout returned proofs")
+  eq(second.proofs[0]!.before?.cache, "fresh", "neither store nor server may reuse the timed-out trial")
+  eq(second.proofs[0]!.state, "bad", "repeated timeout still proves nothing")
 
   // 3e. Old-side timeout is rejected end-to-end (not accepted as failing-before)
   const prevSec = timing.seconds

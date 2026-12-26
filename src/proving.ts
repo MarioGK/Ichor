@@ -626,7 +626,11 @@ else
   case "$code" in 124|126|127|128|137|143) inconclusive=1 ;; esac
 fi
 if [ "\${ROLE:-now}" = before ] && [ "$inconclusive" -eq 0 ] && [ "$code" != "0" ]; then
-  if grep -qiE 'Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFoundError|ImportError|ModuleNotFound|Module not found|Failed to resolve import|Could not resolve|Script not found|Export named .* not found in module|No matching export in .* for import|does not provide an export named|Cannot use import statement|error TS(2307|2305|2724):|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal: *(pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error: *pathspec' "$out" 2>/dev/null; then
+  # A trial can time out and exit 1. Check before clipping the middle of its log.
+  if grep -aiqE '^[[:space:]]*(FAIL[[:space:]]+.*:[[:space:]]*|error:[[:space:]]*)?Timed out waiting for:' "$out"; then
+    printf '@trial-timeout 1\\n'
+    inconclusive=1
+  elif grep -qiE 'Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFoundError|ImportError|ModuleNotFound|Module not found|Failed to resolve import|Could not resolve|Script not found|Export named .* not found in module|No matching export in .* for import|does not provide an export named|Cannot use import statement|error TS(2307|2305|2724):|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal: *(pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error: *pathspec' "$out" 2>/dev/null; then
     inconclusive=1
   fi
 fi
@@ -857,9 +861,10 @@ async function executeRun(
           tail: rawTail,
           omittedBytes: Number(/^@omitted (\d+)$/m.exec(r.out)?.[1] ?? 0),
         })
-    const startupError = spec.role === "before" && !late && code !== null && code !== (spec.expectedExit ?? 0)
+    const outputError = spec.role === "before" && !late && code !== null && code !== (spec.expectedExit ?? 0)
       ? (classifyBeforeOutputFailure(outputText)
-        ?? classifyBeforeOutputFailure(dropLeadingKeyTail(cleanText(rawAll !== undefined ? rawAll : `${rawHead ?? ""}\n${rawTail ?? ""}`))))
+        ?? classifyBeforeOutputFailure(dropLeadingKeyTail(cleanText(rawAll !== undefined ? rawAll : `${rawHead ?? ""}\n${rawTail ?? ""}`)))
+        ?? (/^@trial-timeout 1$/m.test(r.out) ? "Trial timed out waiting for a condition." : undefined))
       : undefined
 
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
@@ -889,14 +894,14 @@ async function executeRun(
       tree: actualTree,
       code,
       ...(late ? { late: true } : {}),
-      ...(startupError ? { error: startupError } : {}),
+      ...(outputError ? { error: outputError } : {}),
       ...(finalFiles !== undefined ? { files: finalFiles, from: spec.newCommit } : {}),
       reused: fromServerCache,
       cache: fromServerCache ? "server" : "fresh",
       ms,
       at: Date.now(),
       server: server.id,
-      last: startupError || lastNonEmptyLine(outputText),
+      last: outputError || lastNonEmptyLine(outputText),
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun }
@@ -1186,7 +1191,8 @@ export async function prove(
           const resolvedWhat: Prove = files.length ? { ...whatNoFiles, files } : whatNoFiles
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
-          const beforeKey = sha256(JSON.stringify(["before", p.id, baseTree, fileEntries, cmd, lim]))
+          // Earlier store and server entries may hide a trial timeout behind its summary.
+          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, cmd, lim]))
           const beforeSpec: RunSpec = {
             role: "before",
             key: beforeKey,
