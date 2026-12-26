@@ -7,7 +7,7 @@ import type { Trial } from "../trial.ts"
 export async function loadAsk() {
   const question = {
     id: "saved", n: 1, who: "leader", thread: "saved", server: "alpha", at: Date.now(),
-    parts: [{ text: "Which layout?" }], kind: "asked", about: "other", state: "open",
+    parts: [{ text: "Which layout?", choices: ["List", "Grid"] }], kind: "asked", about: "other", state: "open",
   } satisfies import("../../src/types.ts").Question
   if (!needsYou({ state: "working", questions: [question] })) {
     throw new Error("The owner cannot see a stored question on a working quest")

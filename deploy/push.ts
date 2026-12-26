@@ -395,7 +395,7 @@ try {
     projects: [oldProject], messages: [], users: [],
     quests: [{ ...qAgentWs, questions: [{
       id: "restored", n: 1, who: "task", task: 1, server: "s1", thread: "thr-ask-ws", at: clock,
-      parts: [{ text: "Which columns should appear in the export?" }], about: "other", kind: "asked", state: "open",
+      parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }], about: "other", kind: "asked", state: "open",
     }] }],
   })
   need(restored.filter(n => n.quest === qAgentWs.id && n.kind === "question").length === 1,
