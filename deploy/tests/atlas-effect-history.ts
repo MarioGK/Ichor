@@ -181,6 +181,11 @@ async function deferred(p: Page, width: number) {
     await p.waitFor('window.__ichorEffects.status().played.at(-1)?.questId === "q2"')
     await idle(p)
     if (city.get("user", "me").feast !== now + 1) throw new Error("Pages feast missing")
+    // Once Pages advances the feast, a fresh document needs the older delivery on disk.
+    await check(p, `(() => {
+      const saved = JSON.parse(localStorage.getItem("effects-deferred:me") ?? "null")
+      return saved?.through === ${now + 1} && saved.ended?.q1 === ${now}
+    })()`, width + " Storage remains saved as unseen after Pages")
     await p.eval('sessionStorage.setItem("tapAfterHello", "1")')
     await p.goto(city.url + "/lantern")
     await ready(p)
