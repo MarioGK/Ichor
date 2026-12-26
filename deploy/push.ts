@@ -4,6 +4,7 @@
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { Database } from "bun:sqlite"
+import { waitForEvent } from "./pace.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { pushUnit, startupWork } from "./startup-work.ts"
 import { freePort } from "./side.ts"
@@ -515,13 +516,11 @@ try {
   const url = `http://127.0.0.1:${port}`
   work.fakes.add(fakeTs)
   const spawnApp = () => work.start(port, `http://127.0.0.1:${fakeTs.port}`, `http://127.0.0.1:${fakePush.port}`)
-  const waitFor = async <T>(what: string, fn: () => T | undefined | Promise<T | undefined>, ms = 15_000): Promise<T> => {
-    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) { const x = await fn(); if (x !== undefined) return x }
-    throw new Error(what)
-  }
+  const waitFor = <T>(what: string, probe: (signal: AbortSignal) => T | undefined | Promise<T | undefined>) =>
+    waitForEvent<T>(what, work.exited, probe)
   const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
-  const postPush = (cookie: string, action: string, body: object) => fetch(`${url}/push/${action}`, {
-    method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body),
+  const postPush = (cookie: string, action: string, body: object, signal?: AbortSignal) => fetch(`${url}/push/${action}`, {
+    method: "POST", signal, headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body),
   })
 
   await spawnApp()
@@ -634,8 +633,8 @@ try {
   pushReplyStatus = 410
   await postPush(ownerCookie, "test", { endpoint: realEp })
   await waitFor("410 test push did not arrive.", () => received.shift())
-  const stAfter410 = await waitFor("Device not removed after 410.", async () => {
-    const j = await (await postPush(ownerCookie, "status", { endpoint: realEp })).json() as { subscribed: boolean }
+  const stAfter410 = await waitFor("Device not removed after 410.", async signal => {
+    const j = await (await postPush(ownerCookie, "status", { endpoint: realEp }, signal)).json() as { subscribed: boolean }
     return j.subscribed === false ? j : undefined
   })
   need(stAfter410.subscribed === false, "Device still subscribed after 410.")

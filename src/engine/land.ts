@@ -1,4 +1,5 @@
 /** Step 5: onto main, and told to the chat. */
+import { checkKey, coveredChecks } from "../merged-checks.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "../after.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
@@ -61,7 +62,7 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
 }
 
 /** It is on the main branch, whatever was pressed meanwhile. `base`: main right before, so that what each quest changed can still be shown later. */
-export function landed(p: Project, group: Kept[], commit?: string, base?: string) {
+export function landed(p: Project, group: Kept[], commit?: string, base?: string, joined?: Joined) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
   // Read before the loop, which clears who led and who rode, one by one.
@@ -75,7 +76,10 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
   const after = last && afterLanding(proj, last, on.flatMap(q => (q.proofs ?? []).filter(pr => pr.state === "waits" && checksAll(pr.what.run ?? "")).map(pr => pr.what)))
-  if (after) save("project", { ...(get("project", p.id) ?? proj), after })
+  if (after) {
+    if (joined && coveredChecks(joined.tree, on.flatMap(q => q.proofs ?? []), joined).has(checkKey(after.run, joined))) after.state = "ok"
+    save("project", { ...(get("project", p.id) ?? proj), after })
+  }
   if (!proj.live) for (const q of on) deliver(proj, q)
 }
 
@@ -116,15 +120,18 @@ exit 9`, { COMMIT: j.head })
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
   if (/^@moved$/m.test(r.out)) return
   if (!r.ok) { for (const q of inside) if (same(q)) stuck(fresh(q)!, `It could not be pushed: ${r.err}`, "send"); return }
-  landed(p, [...inside, ...cars], j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1])
+  landed(p, [...inside, ...cars], j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1], j)
 }
 
 /** The last test, on exactly the version that goes live. True when it passed. */
 export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept) => boolean): Promise<boolean> {
   const nums = group.map(q => q.n)
-  if (j.starts || group.some(q => collectQuestProofs(tasksOf(q), q.proofs).runWants.length)) {
+  const merged = j.newer || group.some(q => q.joinedMain)
+  const extra = merged && (j.checks?.length || p.after?.run)
+  const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs).runWants.length)
+  if (j.starts || extra || planned) {
     // That it starts takes seconds, so it waits for no workshop.
-    const shop = j.starts ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
+    const shop = j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
       landWaits.set(p.id, Date.now())
       for (const q of group) if (same(q)) wait(fresh(q), shopWait(p))
@@ -139,7 +146,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       const proofs = await proveAll(p, shop.server, group, j, same, true)
       if ("wait" in proofs) { for (const q of group) if (same(q)) wait(fresh(q), proofs); return false }
       if (group.some(q => proofs.get(q.id)!.some(pr => pr.state === "bad"))) {
-        if (group.length === 1) { if (same(group[0]!)) await testFailed(p, fresh(group[0]!)!, proofs.get(group[0]!.id)!, true); return false }
+        if (group.length === 1) { if (same(group[0]!)) await testFailed(p, fresh(group[0]!)!, proofs.get(group[0]!.id)!, true, j.newer); return false }
         // The others go live first. Each of these is tried by itself after that.
         const [likely] = halves(group, await suspectsOf(proofs, group, j.files))
         for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, ...(likely.includes(q) && { alone: true }) } as Kept)
