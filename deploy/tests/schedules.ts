@@ -44,7 +44,7 @@ const suggest = await import("../../src/suggest.ts")
 const memberMod = await import("../../src/member.ts")
 import type { Project, Routine } from "../../src/types.ts"
 
-const { all, get, listen, newId, remove, save, show } = store
+const { all, get, listen, newId, remove, save, savePeople, show } = store
 const models: Project["models"] = {
   god: "a/b:low",
   leader: "a/b:low",
@@ -387,7 +387,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
 // 13. member() hides schedule, routine and habit documents from workspace members, and live server enforces owner-only orders + server.quiet + memory.add said:true.
 {
   const pMain = get("project", "p-main")!
-  save("project", { ...pMain, members: ["u-guest"] })
+  savePeople("p-main", ["u-guest"], [])
   const memberSeen = memberMod.seen({ id: "u-guest" })
   need(memberSeen.gods.has("p-main"), "Expected u-guest to be a member of p-main.")
   need(memberMod.member(memberSeen, "schedule", get("schedule", "memory")!) === undefined, "member() must never expose schedules to members.")
@@ -416,7 +416,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     }) === undefined,
     "member() must never expose habits to members.",
   )
-  save("project", pMain)
+  savePeople("p-main", pMain.members ?? [], pMain.expected ?? [])
 
   const liveTmp = mkdtempSync("/tmp/ichor-sched-live-")
   const port = freePort()
