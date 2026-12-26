@@ -1,8 +1,8 @@
 /**
  * End-to-end and unit checks for adding a workspace (src/add.ts):
  * - Address parsing, untrusted text sanitizing, facts, hello text & 3 wishes
- * - GET /add/repos, POST /add/look, POST /add/see, POST /add/new (with and without GITHUB_TOKEN)
- * - Public, private with access, private API-only (server note), private without access, wrong address,
+ * - GET /add/repos, POST /add/look, POST /add/branch, POST /add/see, POST /add/new (with and without GITHUB_TOKEN)
+ * - Public, private with access, private API-only (access warning), private without access, wrong address,
  *   empty repo, already added (active + archived), key inside address, refused key, rate limit fallback,
  *   slow GitHub, same-origin redirect vs cross-origin redirect (no key leak), shallow clone cleanup,
  *   deferred hello replacement (and preserving after user writes), guest & signed-out & wrong-origin refusals,
@@ -91,6 +91,13 @@ function need(ok: unknown, what: string): asserts ok {
   need(!wWeb.some(w => w.includes("Lantern") || w.includes("@")), "Wishes must never include untrusted repo text")
 
   const tWeb = helloText("Lantern", fWeb)
+  need(tWeb.includes("It has tests, a README and automatic checks."), tWeb)
+  const tCli = helloText("Tiny", fCli)
+  need(tCli.includes("There are no tests, README or automatic checks yet."), tCli)
+  const tReadme = helloText("Docs", factsFrom(["README.md"]))
+  need(tReadme.includes("I see 1 file.") && tReadme.includes("It has a README, with no tests or automatic checks yet."), tReadme)
+  const tTest = helloText("Tests", factsFrom(["test.ts"]))
+  need(tTest.includes("with no README or automatic checks yet."), tTest)
   const lines = tWeb.split("\n")
   need(lines.length >= 2 && lines.length <= 4, `Hello text must be 2-4 lines, got ${lines.length}`)
 
@@ -261,6 +268,7 @@ try {
   for (const [method, path, body] of [
     ["GET", "/add/repos", undefined],
     ["POST", "/add/look", { text: "owner/lantern-web" }],
+    ["POST", "/add/branch", { url: "owner/lantern-web", branch: "main" }],
     ["POST", "/add/see", { url: "https://github.com/owner/lantern-web", branch: "main" }],
     ["POST", "/add/new", { url: "https://github.com/owner/lantern-web" }],
   ] as const) {
@@ -301,6 +309,25 @@ try {
     const apiCachedBefore = apiCalls.length
     const lookPub2 = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "https://github.com/owner/lantern-web/tree/main" } })
     need(lookPub2.status === 200 && lookPub2.json.ok && apiCalls.length === apiCachedBefore, "Second look should hit cache")
+
+    const checkBranch = (url: string, branch: string) => req("/add/branch", { method: "POST", cookie: ownerCookie, body: { url, branch } })
+    for (const [url, branch, exists] of [
+      ["owner/slow-see", "feature/demo", true],
+      ["owner/slow-see", "nope", false],
+      ["owner/secret-app", "release/main", true],
+      ["owner/secret-app", "release", false],
+      ["owner/secret-app", "tag-only", false],
+      ["https://git.example.test/team/box", "main", true],
+    ] as const) {
+      const r = await checkBranch(url, branch)
+      need(r.status === 200 && r.json.exists === exists, `Branch ${url} ${branch}: ${r.text}`)
+    }
+    for (const [url, branch] of [["owner/slow-see", "../main"], ["owner/slow-see", "-bad"], ["file:///tmp/repo", "main"]] as const) {
+      const r = await checkBranch(url, branch)
+      need(r.status === 400 && r.json.wrong, `Invalid branch request: ${r.text}`)
+    }
+    const unknown = await checkBranch("owner/secret-locked", "main")
+    need(unknown.status === 503 && unknown.json.wrong && unknown.json.exists === undefined, `Hidden branch: ${unknown.text}`)
 
     // Private repo WITH server access (API returns 404 without key, server ls-remote succeeds!).
     const lookPrivSrv = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/secret-app" } })
@@ -364,6 +391,9 @@ try {
     need(lookCli.status === 200 && lookCli.json.ok && lookCli.json.branch === "trunk", `tiny-cli look failed: ${lookCli.text}`)
     const seeCli = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: lookCli.json.url, branch: lookCli.json.branch } })
     need(seeCli.status === 200 && seeCli.json.files === 2, `tiny-cli see failed: ${seeCli.text}`)
+    // A failed attempt under another spelling must not displace successful facts.
+    const stale = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "OWNER/TINY-CLI", branch: "trunk" } })
+    need(stale.status === 200 && stale.text === "{}", stale.text)
     const newCli = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: lookCli.json.url, branch: lookCli.json.branch } })
     need(newCli.status === 200 && newCli.json.id, `tiny-cli new failed: ${newCli.text}`)
 
@@ -375,28 +405,24 @@ try {
     }
     const hWeb = getDoc("message", `hello-${r1.id}`)
     const hCli = getDoc("message", `hello-${newCli.json.id}`)
-    checkDb.close()
     need(hWeb && hWeb.from === "god" && hWeb.asks === false && Array.isArray(hWeb.wishes) && hWeb.wishes.length === 3,
       `Lantern hello invalid: ${JSON.stringify(hWeb)}`)
-    need(hCli && hCli.from === "god" && hCli.asks === false && Array.isArray(hCli.wishes) && hCli.wishes.length === 3,
+    need(hCli?.text.includes("There are no tests, README or automatic checks yet.") && hCli.from === "god" && hCli.asks === false && Array.isArray(hCli.wishes) && hCli.wishes.length === 3,
       `tiny-cli hello invalid: ${JSON.stringify(hCli)}`)
     need(hWeb.wishes.join("\n") !== hCli.wishes.join("\n"), "Two different repos must get different hello wishes")
     need(!hWeb.text.includes("@everyone") && !hWeb.text.includes("**") && !hWeb.text.includes(URL_SECRET_2),
       `Hello text leaked untrusted markdown/@/secret: ${hWeb.text}`)
 
     // Deferred hello replacement: create workspace BEFORE /add/see, then /add/see replaces hello (same id, same at).
+    await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "https://git.example.test/team/box", branch: "other" } })
     const newBox = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: "https://git.example.test/team/box", name: "Team Box", branch: "main" } })
     need(newBox.status === 200 && newBox.json.id, `newBox failed: ${newBox.text}`)
-    const dbBefore = new Database(join(homeDir, "ichor.db"), { readonly: true })
-    const helloBefore = JSON.parse(dbBefore.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?").get(`hello-${newBox.json.id}`)!.json)
-    dbBefore.close()
+    const helloBefore = getDoc("message", `hello-${newBox.json.id}`)
     need(helloBefore.text.includes("still looking"), `Expected placeholder hello before see: ${helloBefore.text}`)
     await Bun.sleep(20)
     const seeBox = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "https://git.example.test/team/box", branch: "main" } })
     need(seeBox.status === 200 && seeBox.json.files === 3, `seeBox failed: ${seeBox.text}`)
-    const dbAfter = new Database(join(homeDir, "ichor.db"), { readonly: true })
-    const helloAfter = JSON.parse(dbAfter.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?").get(`hello-${newBox.json.id}`)!.json)
-    dbAfter.close()
+    const helloAfter = getDoc("message", `hello-${newBox.json.id}`)
     need(helloAfter.id === helloBefore.id && helloAfter.at === helloBefore.at, "Replaced hello must keep same id and same at")
     need(helloAfter.text.includes("Rust") && !helloAfter.text.includes("still looking"), `Expected updated hello with Rust: ${helloAfter.text}`)
 
@@ -419,10 +445,12 @@ try {
     wsWrite.send(JSON.stringify({ order: "say", project: newRate.json.id, text: "First user message" }))
     await Bun.sleep(100)
     wsWrite.close()
-    await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "https://github.com/owner/rate-limited-2", branch: "develop" } })
-    const dbKeep = new Database(join(homeDir, "ichor.db"), { readonly: true })
-    const helloKept = JSON.parse(dbKeep.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?").get(`hello-${newRate.json.id}`)!.json)
-    dbKeep.close()
+    const failed = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "OWNER/RATE-LIMITED-2", branch: "develop" } })
+    need(failed.status === 200 && failed.text === "{}", failed.text)
+    need(getDoc("message", `hello-${newRate.json.id}`).text.includes("still looking"), "Failure replaced a conversation")
+    const retry = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "owner/rate-limited-2", branch: "develop" } })
+    need(retry.status === 200 && retry.json.files === 2, retry.text)
+    const helloKept = getDoc("message", `hello-${newRate.json.id}`)
     need(helloKept.text.includes("still looking"), `Hello must not be replaced after the user wrote: ${helloKept.text}`)
 
     // --- WITH VALID KEY ---
@@ -435,18 +463,42 @@ try {
 
     // Private with access (API + server): ok, logo loaded via API blobs.
     const lookPrivKey = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/secret-app" } })
-    need(lookPrivKey.status === 200 && lookPrivKey.json.ok && lookPrivKey.json.private === true && !lookPrivKey.json.notes?.length,
+    need(lookPrivKey.status === 200 && lookPrivKey.json.ok && lookPrivKey.json.private === true && !lookPrivKey.json.accessWarning && !lookPrivKey.json.notes?.length,
       `Private with key+server failed: ${lookPrivKey.text}`)
     const seePrivKey = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: lookPrivKey.json.url, branch: lookPrivKey.json.branch } })
     need(seePrivKey.status === 200 && seePrivKey.json.files === 4 && seePrivKey.json.logo?.startsWith("data:image/svg+xml;base64,"),
       `Private see with key failed: ${seePrivKey.text}`)
 
-    // Private readable by API, unreachable by server `local`, read-only key -> notes name `local` and read-only.
+    // Private readable by API, unreachable by server `local`, read-only key -> one warning and a separate read-only note.
     const lookApiOnly = await req("/add/look", { method: "POST", cookie: ownerCookie, body: { text: "owner/secret-api-only" } })
     need(lookApiOnly.status === 200 && lookApiOnly.json.ok && lookApiOnly.json.private === true
-      && lookApiOnly.json.notes?.some((n: string) => n.includes("local"))
+      && lookApiOnly.json.accessWarning === "GitHub shows this private repository, but server local cannot reach it yet."
+      && lookApiOnly.json.notes?.length === 1
       && lookApiOnly.json.notes?.some((n: string) => /only read/i.test(n)),
       `Private API-only server/read-only notes missing: ${lookApiOnly.text}`)
+
+    for (const early of [true, false]) {
+      const url = early ? "owner/secret-api-only" : "owner/secret-api-late"
+      const inspect = async () => {
+        const r = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url, branch: "main" } })
+        need(r.status === 200 && r.text === "{}", `Unreadable files: ${r.text}`)
+      }
+      if (early) await inspect()
+      const made = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: url + ".git", name: "Private", branch: "main" } })
+      need(made.status === 200 && made.json.id, made.text)
+      const readHello = () => getDoc("message", `hello-${made.json.id}`)
+      const before = readHello()
+      if (!early) {
+        need(before.text.includes("still looking"), before.text)
+        await inspect()
+      }
+      const after = readHello()
+      need(after.id === before.id && after.at === before.at, "Failure changed the greeting identity or time")
+      need(after.text.startsWith("I am the God of Private.") && !after.text.includes("still looking")
+        && after.text.endsWith("I could not read the repository files. Pick a wish below or write your own."), after.text)
+      need(JSON.stringify(after.wishes) === JSON.stringify(helloWishes()), "Failure must keep general wishes")
+    }
+    checkDb.close()
 
     // Private without access (with key) -> hidden with different text from without key,
     // then owner gives access -> looking again immediately sees it (404 not cached for 10 min).

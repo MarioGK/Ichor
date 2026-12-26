@@ -275,7 +275,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage, QuotaPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [live.seen])
   useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />

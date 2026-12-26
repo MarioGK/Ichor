@@ -49,6 +49,7 @@ import {
   useRegisterChatScope,
   type CiteOpenRequest,
 } from "../cite.tsx"
+import { citeLabel } from "../cite-label.ts"
 import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
@@ -87,7 +88,7 @@ import { questPath } from "../ui.tsx"
 import { where } from "../where.ts"
 import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../todo.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { ChatModels, LimitModels } from "../model-places.tsx"
+import { ChatModels, LimitModels, useLimitNames } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {
   busy,
@@ -1583,6 +1584,7 @@ export const Message = memo(function Message({
   const msgCite = !m.suggest && m.text
     ? citeAttr({
         message: m.id,
+        sourceAt: m.at,
         project: m.project,
         where: mine ? "You" : author,
         from: god ? "god" : "you",
@@ -1628,6 +1630,7 @@ export const Message = memo(function Message({
       {!!m.cites?.length && (
         <MessageCites
           cites={m.cites}
+          messages={messages}
           projectId={m.project}
         />
       )}
@@ -1684,6 +1687,7 @@ export const Message = memo(function Message({
                   text={m.text}
                   names={names}
                   allowBrackets={god}
+                  canMark={!!onMark}
                   projectId={m.project}
                   projects={projects as Project[]}
                   quests={quests as Quest[]}
@@ -1781,11 +1785,13 @@ export const StateLine = memo(function StateLine({
   const lineCite = m.text
     ? citeAttr({
         message: m.id,
+        sourceAt: m.at,
         project: m.project,
         where: q ? (guest ? q.title : `Quest ${q.n}: ${q.title}`) : "God",
         from: "god",
       })
     : {}
+  const modelNames = useLimitNames(q, isLatest && !guest && !project?.archived)
   const twoLines = isLatest && kind === "done" && q?.state === "delivered" ? deliveryLinesOf(m) : undefined
   if (twoLines) {
     return (
@@ -1802,6 +1808,7 @@ export const StateLine = memo(function StateLine({
   const words = isLatest && q
     ? asAngel(line(
         say(q, tasks, {
+          modelNames,
           guest,
           ask: project ? project.push === "ask" : undefined,
           live: !!project?.live,
@@ -1938,6 +1945,42 @@ export type QuestLineProps = {
   linkOf?: (n: number) => string | undefined
 }
 
+// Links can receive a click even after selecting words. Cancel only the click
+// belonging to this drag, before both React and the window router see it.
+function selectLinkedTitle(e: React.PointerEvent<HTMLAnchorElement>) {
+  if (e.pointerType !== "mouse" || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  const title = (e.target as Element).closest(".gchat-qtitle-text")
+  if (!title) return
+  const link: HTMLAnchorElement = e.currentTarget
+  const start = document.caretRangeFromPoint?.(e.clientX, e.clientY)
+  const gesture = new AbortController()
+  const options = { capture: true, signal: gesture.signal }
+  const clear = () => gesture.abort()
+  window.addEventListener("pointerdown", clear, options)
+  window.addEventListener("pointercancel", clear, options)
+  window.addEventListener("blur", clear, { signal: gesture.signal })
+  link.addEventListener("dragstart", event => event.preventDefault(), options)
+  window.addEventListener("pointerup", up => {
+    if (up.pointerId !== e.pointerId) return
+    const selection = window.getSelection()
+    const distance = Math.hypot(up.clientX - e.clientX, up.clientY - e.clientY)
+    if (!selection || !link.isConnected || distance < 3) return clear()
+    // Some engines reserve drags inside links even with draggable=false.
+    if (selection.isCollapsed && start && title.contains(start.startContainer)) {
+      const end = document.caretRangeFromPoint(up.clientX, up.clientY)
+      if (end && title.contains(end.startContainer)) {
+        selection.setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset)
+      }
+    }
+    if (selection.isCollapsed || !title.contains(selection.anchorNode)) return clear()
+    link.addEventListener("click", click => {
+      if (click.detail) click.preventDefault()
+      clear()
+    }, options)
+    setTimeout(clear, 0)
+  }, options)
+}
+
 export const QuestLineView = memo(function QuestLineView({
   q,
   tasks,
@@ -1984,10 +2027,12 @@ export const QuestLineView = memo(function QuestLineView({
 
   const isLiveRow = !(canAct && needs(q)) && (q.state === "delivered" || q.state === "stopped")
 
+  const modelNames = useLimitNames(q, canAct)
   // Skip say() completely on collapsed Tier-1 live/stopped rows so 60 live quests cost zero CPU during scroll.
   const status: Status | undefined = useMemo(() => {
     if (isLiveRow && !isUnfolded) return undefined
     return say(q, tasks, {
+      modelNames,
       guest: !owner,
       ask: project ? project.push === "ask" : undefined,
       live: !!project?.live,
@@ -1995,7 +2040,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: titleOf,
       now,
     })
-  }, [isLiveRow, isUnfolded, q, tasks, owner, project?.push, project?.live, locked, titleOf, now])
+  }, [isLiveRow, isUnfolded, q, tasks, modelNames, owner, project?.push, project?.live, locked, titleOf, now])
 
   const isGoldCard = canAct && (!!status?.needs || needs(q))
   const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q) || status?.group === "wait")
@@ -2040,6 +2085,7 @@ export const QuestLineView = memo(function QuestLineView({
   const href = `#${questPath(q)}`
   const handleRowOpen = onOpen
     ? (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
         feel("open", { el: e.currentTarget })
         onOpen(q)
@@ -2120,6 +2166,7 @@ export const QuestLineView = memo(function QuestLineView({
             const hmCite = hm.text
               ? citeAttr({
                   message: hm.id,
+                  sourceAt: hm.at,
                   project: hm.project,
                   where: questLabel,
                   from: "god",
@@ -2226,7 +2273,7 @@ export const QuestLineView = memo(function QuestLineView({
       >
         <div className="gchat-qrow-bar">
           {owner ? (
-            <a className="gchat-qrow-hit" href={href} draggable={false} onClick={handleRowOpen}>
+            <a className="gchat-qrow-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
               {rowContent}
             </a>
           ) : (
@@ -2236,7 +2283,14 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
-        {q.report && <ReportView report={q.report} canAct={canAct} tell={tell} linkOf={linkOf} />}
+        {q.report && <ReportView
+          quest={q.id}
+          report={q.report}
+          cite={locked ? undefined : citeAttr({ quest: q.id, project: q.project, part: "report", where: `${questLabel}, report`, from: "quest" })}
+          canAct={canAct}
+          tell={tell}
+          linkOf={linkOf}
+        />}
         {voice.offers}
         {foldDrawer}
       </article>
@@ -2285,7 +2339,7 @@ export const QuestLineView = memo(function QuestLineView({
       >
         <div className="gchat-qrow-bar">
           {owner ? (
-            <a className="gchat-qrow-hit" href={href} draggable={false} onClick={handleRowOpen}>
+            <a className="gchat-qrow-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
               {rowContent}
             </a>
           ) : (
@@ -2359,7 +2413,7 @@ export const QuestLineView = memo(function QuestLineView({
         }}
         header={(
           <header className="gchat-qcard-top">
-            <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+            <a className="gchat-qcard-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
               <SigilFrame
                 kind="quest"
                 quest={questSigilProp}
@@ -2369,7 +2423,7 @@ export const QuestLineView = memo(function QuestLineView({
               <span className="gchat-qrow-main">
                 <span className="gchat-qcard-title">
                   {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
-                  {q.title}
+                  <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
                 </span>
               </span>
             </a>
@@ -2436,7 +2490,7 @@ export const QuestLineView = memo(function QuestLineView({
     >
       <div className="gchat-qcard-inner">
         <header className="gchat-qcard-top">
-          <a className="gchat-qcard-hit" href={href} draggable={false} onClick={handleRowOpen}>
+          <a className="gchat-qcard-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
             <SigilFrame
               kind="quest"
               quest={questSigilProp}
@@ -3922,6 +3976,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     const text = it.kind === "msg" ? (visibleMarkdown(m.text) || m.text) : m.text
     citeWholeItem(chat, {
       message: m.id,
+      sourceAt: m.at,
       project: m.project,
       where: info.who,
       from: m.from,
@@ -4046,6 +4101,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   }, [touchCiteSel, itemEntries])
   const barEntry = heldEntry ?? touchSelEntry
   const heldInfo = heldEntry ? entryInfo(heldEntry) : (barEntry ? entryInfo(barEntry) : undefined)
+  const touchLabel = touchCiteSel ? citeLabel(touchCiteSel.source) : undefined
   const showHoldBar = Boolean(heldEntry || touchCiteSel)
 
   // If a touch selection lies near the bottom where HoldBar sits, nudge the stream up so HoldBar never covers it.
@@ -4705,10 +4761,10 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
           <>
             {showHoldBar && (
               <HoldBar
-                who={heldInfo?.who ?? touchCiteSel?.source.where ?? "Selected passage"}
+                who={(touchCiteSel?.source.message ? touchLabel : heldInfo?.who) ?? touchLabel ?? "Selected passage"}
                 preview={touchCiteSel ? replySnippet(touchCiteSel.text, 80) : heldInfo?.preview}
                 canCite={Boolean(touchCiteSel)}
-                citeLabel={touchCiteSel?.source.where ? `Cite selected passage from ${touchCiteSel.source.where}` : "Cite selected passage"}
+                citeLabel={touchLabel ? `Cite selected passage from ${touchLabel}` : "Cite selected passage"}
                 onCitePointerDown={() => pinCiteSelection()}
                 onCite={() => {
                   citeCurrentSelection({ targetChat: chat, openComment: false, mode: "touch" })

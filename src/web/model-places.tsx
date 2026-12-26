@@ -1,10 +1,10 @@
 /** Model selectors for the God's chat head, quest page overrides, and limit choices. */
 import { useMemo } from "react"
-import { label, splitModel } from "../model-words.ts"
+import { label, modelName, splitModel } from "../model-words.ts"
 import { can, isOwner } from "../rights.ts"
 import type { Project, Quest, Tier } from "../types.ts"
 import { order, useLive } from "./live.ts"
-import { ModelPick, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
+import { ModelPick, useModelNames, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
 import { Icon, over } from "./ui.tsx"
 
 export type ChatModelsProps = {
@@ -201,6 +201,10 @@ function QuestModelsInner({
   </details>
 }
 
+export function useLimitNames(q: Quest | undefined, canAct: boolean) {
+  return useModelNames(canAct && !!q?.wants && !over(q) && can(q, "model"))
+}
+
 export type LimitModelsProps = {
   q: Quest
   hasMain: boolean
@@ -284,7 +288,7 @@ function LimitModelsInner({
       const wu = wantLimits.get(parts.key)
       models.push({
         key: parts.key,
-        name: label(parts.key) || parts.id || parts.key,
+        name: modelName(w.model),
         maker: "Allowed",
         levels: parts.level ? [parts.level] : [],
         level: parts.level,

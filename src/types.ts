@@ -321,6 +321,8 @@ export type CiteChange = {
 /** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
 export type Cite = {
   message?: string
+  /** Source message time in epoch milliseconds, when saved by the server. */
+  sourceAt?: number
   quest?: string
   project?: string
   from: "you" | "god" | "quest"
@@ -784,7 +786,7 @@ export type Quest = {
 }
 
 export type Suggestion = { title: string; goal: string; quest?: number }
-export type Report = { short: string; text: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string }[] }
+export type Report = { short: string; text: string; ref?: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string; ref?: string }[] }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
 export type Task = {
@@ -824,6 +826,7 @@ export type Task = {
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string
+  summaryRef?: string
   /** Things a scout found worth doing. */
   suggests?: Suggestion[]
   why?: string

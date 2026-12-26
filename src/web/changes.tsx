@@ -25,11 +25,13 @@ import type {
   ChangesViews,
 } from "../changes.ts"
 import { formatChangeWhere } from "../cite.ts"
+import * as diffSelection from "./game/cite-diff.ts"
 import {
   CiteGoneBanner,
   clearLineCiteSelection,
   passageStillInText,
   registerCiteHandler,
+  registerDiffSelection,
   setLineCiteSelection,
   type CiteOpenRequest,
   type CiteTarget,
@@ -38,6 +40,8 @@ import {
 } from "./cite.tsx"
 import { ChangeCount, DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
 import { Icon, type IconName } from "./icons.tsx"
+
+registerDiffSelection(diffSelection)
 
 export { ChangeCount }
 
