@@ -22,15 +22,22 @@ In a shared chat, use a reply to identify the message you mean. A mention or ans
 
 ## One wish, one place to follow it
 
-| Say this after asking for a larger search button | Expected result |
+When you refine an open quest, by number or by replying to it, the change belongs to that same quest. The [refinement resolver](../../src/god/refinement.ts) reads only your message and the quest numbers around the reply or addition; the [request check](../../src/god/apply-quests.ts) applies the requirement once under the same number. A God’s differently worded proposal does not turn that clear refinement into a second quest. The original wish, author, history and permissions stay in place.
+
+| Say this | Expected result |
 | --- | --- |
-| “Make the search button bigger” again | Point back to the matching quest. |
-| “Also make its tap area taller” while work is open | Improve the existing wish and preserve the previous wording and author. |
+| “Update Q42 to also cover Safari”, “quest 42 should cover Safari” or “quest #42: add Safari support” | Apply the requirement to quest 42 under the same number. |
+| Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
+| “Make the search button bigger” again | Point back to the matching quest; a repeat does not create a twin. |
+| “Also make its tap area taller” while work is open | Improve the existing wish once and preserve the previous wording and author. |
+| “Update Q42 and Q43 to cover Safari” or “Also cover Safari” with several possible reply targets | Ask which quest or what is meant instead of guessing. |
+| “Create a separate quest for Safari” or independent work such as a new dashboard | Leave ordinary handling intact for separate work; only clear refinement reaches quest 42. |
+| Incidental numbers, status questions, decisions such as “Stop Q42”, and unrelated replies | Leave ordinary handling intact. |
 | Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. |
 
-The [God’s instructions](../../src/prompts.ts) keep related edits together and carry your constraints and verification steps into the quest. Only requested work belongs in a quest. The God sees nearby matches. A suspected duplicate is held once for reconsideration. The owner can join duplicate quests and use **Take apart** to separate them. For requests with several outcomes that can ship independently, the God aims to put the smallest useful result first in a [campaign](quests.md). Edits for one outcome share a quest and can use parallel builders. Ask for “one quest” to keep the request together. The [request check](../../src/god/apply-quests.ts) limits inferred campaign parts to five and ignores repeated classifications of the same note. Explicitly named separate requests can still proceed. See [scope tests](../../deploy/tests/god-scope.ts).
+The [God’s instructions](../../src/prompts.ts) keep related edits together and carry your constraints and verification steps into the quest. Only requested work belongs in a quest. The God sees nearby matches. A suspected duplicate is held once for reconsideration. The owner can join duplicate quests and use **Take apart** to separate them. For requests with several outcomes that can ship independently, the God aims to put the smallest useful result first in a [campaign](quests.md). Edits for one outcome share a quest and can use parallel builders. Ask for “one quest” to keep the request together. The [request check](../../src/god/apply-quests.ts) limits inferred campaign parts to five and ignores repeated classifications of the same note. Explicitly named separate requests can still proceed. See [scope tests](../../deploy/tests/god-scope.ts) and [refinement checks](../../deploy/tests/refinement.ts).
 
-If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
+If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match, and refinement does not revive a stopped or late quest: work that has gone live takes a linked follow-up. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
 ## Correct or delete a quest
 
@@ -42,7 +49,32 @@ On a quest question, **Reject and delete this quest** explicitly requests perman
 
 ## Continuity
 
-Use the owner-only to-do list beside Quests for the God’s own follow-ups. It supports automatic wakes, up to 20 open entries, 200 characters per entry and a week of ended history. A to-do can point to a quest. Track the actual implementation and proof on that quest.
+Use the owner-only **To-do** tab beside Quests for the God’s own follow-ups. It supports automatic wakes, up to 20 open entries, 200 characters per entry and a week of ended history. A to-do can point to a quest. The list, its chat lines and wakes are owner-only: members and guests never see them, and member or other-God notes cannot create entries. See [to-do store and wakes](../../src/todos.ts), [God prompt assembly](../../src/god/prompt.ts) and [private follow-up proof](../../deploy/tests/todo-quest-privacy.ts).
+
+### Proactive follow-ups and owner corrections
+
+When you send a wish, it appears on your private To-do list while the God handles it or waits for clarification. Reply to the question to keep the request connected. Posting a quest removes the temporary entry without marking the work done. A direct answer clears it too. Separate follow-ups and entries you edited stay on the list. See [wish intake](../../src/god/notes.ts) and [handoff checks](../../deploy/tests/todo-progress.ts).
+
+The God consults the list during relevant conversations and quest updates. Without waiting for “remind me”, it captures implicit commitments, one-off reminders and deferred parts of a wish that are not yet a quest; it updates entries when instructions change and settles them only from real progress. Examples:
+
+| What the owner says or does | What happens |
+| --- | --- |
+| “Once the export ships, send me a short note on how to use it.” | Implicit commitment: the God adds a follow-up `after` that quest without opening a quest for the note. When the quest delivers, the entry wakes once so the God can act after delivery. If the quest stops or disappears, it wakes to decide. |
+| “Print view can wait until I send the layout.” | Deferral: the deferred part is a to-do, not a quest for unrequested work. An undated entry is reviewed once after 3 days without a change. |
+| “Actually remind me tomorrow at 09:00 instead.” | Changing instructions: the God edits the existing entry and its schedule instead of adding a duplicate. An explicit date uses the time zone shown in the God’s prompt and wakes once when due; a past date is due now, and unreadable text keeps the entry without a date. |
+| “That note belongs to the export quest.” | Quest delivery versus follow-up: linking `with` a quest means the to-do is done when that quest delivers and closes automatically; a stopped quest wakes the God to decide. `after` means act once the quest is live. A to-do that becomes a quest is tied `with` it. |
+| “Remind me about account A”, then “Remind me about account B” | Duplicate handling: the same wording (ignoring case, spacing and punctuation) updates one open entry; different wording stays separate unless the God names an entry by its short tag. Repeated scans, restarts and duplicate events reuse the same wake ID, so reminders are not repeated. |
+| “Remind me privately to check the invite wording.” | Privacy: the list, its chat lines and wakes stay owner-only; members and guests never see them, and a quest made from a wake keeps its public title and goal while private original words and to-do text stay out of member views, search and citations. |
+| The God handles a due entry “Send the export guide” | Evidence: the God marks it done only with evidence of the work — a real reply or explicit action on that timed or quest-linked wake, delivery of its `with` quest, or the owner marking it done. A question, unrelated reply or empty answer leaves it open; dropping records why. |
+| The owner edits, reschedules, completes, drops or puts back an entry on To-do | Owner corrections win, appear as news in the God’s next turn, and survive a God turn that began earlier (its pending change is skipped). Renaming into an existing open entry is refused and both entries stay. |
+
+Check [wake completion](../../deploy/tests/todo-wake-answer.ts), [conflict handling](../../deploy/tests/todo-conflicts.ts), [progress checks](../../deploy/tests/todo-progress.ts) and [conversation checks](../../deploy/tests/todo-conversation.ts).
+
+Open [**To-do**](../../src/web/todo.tsx) beside Quests to find unresolved entries in order, with links to the source chat or quest, due reasons, a count only when something is due, and the folded **Done** list from the last week with **Put back**. Ask the God what is still open to review the same list in chat. The limits are 20 open entries and 200 characters each; ended entries stay for a week. If the list is full, a new God entry is not lost silently: the owner gets an owner-only notice with its exact text and the God sees “Not noted (20 open limit reached)” on its next turn, so one can finish or drop an entry (or have the God close one first) and add it again. The owner’s To-do tab shows the same limit and asks to finish or drop one before adding another.
+
+Keeping this list accurate (capturing, changing and completing entries during conversations and due wakes) is separate from starting work on an idle thread. An open entry is not a standing order to begin new work whenever the God is free; picking up open to-dos whenever the God is free is a separate behavior.
+
+The God [reviews your list](../../src/god/todo-review.ts) as you talk. A commitment such as “send me usage instructions once export ships” can be captured without a reminder request. A later correction or cancellation should update the same entry. Delivery can fulfill a commitment directly or leave a separate action for the God. Questions, suggestions and ordinary quest updates alone create no work. If the list fills up, unsaved work stays available for review. Shared replies keep existing entries private. Reply to a private to-do message to discuss it in a shared workspace. See the [scripted conversation check](../../deploy/tests/todo-conversation.ts).
 
 ### Picking up to-dos
 

@@ -54,22 +54,23 @@ try {
       const current = get("todo", todo.id)!
       equal(current.state, state, label)
       deepStrictEqual(current.due, wakeKind ? undefined : due, label)
-      if (state === "open" && wakeKind && wakeKind !== "quest") equal(current.when, undefined, label)
+      if (state === "open" && wakeKind && wakeKind !== "quest" && wakeKind !== "steer") equal(current.when, undefined, label)
       return current
     }
     return { id, wake, other, todo, project, check }
   }
 
   const reply = "The invoices are correct."
-  const action = [{ text: "Water the lemon tree" }]
+  const text = "Water the lemon tree"
+  const action = (note: string) => [{ note, text }]
   {
     const { id, check } = turn("as answer with reply")
-    check({ notes: [{ id, as: "answer" }], reply }, "answer", "done")
+    check({ notes: [{ id, as: "answer" }], reply }, "answer", "open")
   }
   {
     const { id, check, project } = turn("to-do alone supports only the named answer")
-    check({ notes: [{ id, as: "answer" }], todo: action }, "answer", "done")
-    ok(all("todo").some(t => t.project === project.id && t.text === action[0]!.text))
+    check({ notes: [{ id, as: "answer" }], todo: action(id) }, "answer", "open")
+    ok(all("todo").some(t => t.project === project.id && t.text === text))
   }
   {
     const { other, check } = turn("ordinary answer leaves wake due")
@@ -89,7 +90,7 @@ try {
   }
   {
     const { id, check, todo } = turn("explicit drop wins over automatic completion")
-    check({ notes: [{ id, as: "answer" }], todo: [{ id: todo.id, do: "drop" }] }, "answer", "dropped")
+    check({ notes: [{ id, as: "answer" }], todo: [{ note: id, id: todo.id, do: "drop" }] }, "answer", "dropped")
   }
 
   for (const fields of [
@@ -99,61 +100,68 @@ try {
     ...[null, undefined, false, "", "unknown", ["answer"]].map(became => ({ became, as: "answer" })),
   ]) {
     const { id, check } = turn(`invalid outcome ${JSON.stringify(fields)}`)
-    check({ notes: [{ id, ...fields }], reply, todo: action })
+    check({ notes: [{ id, ...fields }], reply, todo: action(id) })
   }
   {
     const { id, check, project } = turn("real note outside the turn")
     const foreign = god.wish(project, { id: id === "fedcba" ? "654321" : "fedcba", text: "Another wish", at: now })
-    check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
+    check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action(id) })
     equal(get("message", foreign.id)?.note, "open")
   }
   {
     const { wake, project, check } = turn("foreign full ID shares the wake tag")
     const id = (wake.id.startsWith("0") ? "1" : "0") + wake.id.slice(1)
     god.wish(project, { id, text: "Another wish", at: now })
-    check({ notes: [{ id, as: "answer" }], reply, todo: action })
+    check({ notes: [{ id, as: "answer" }], reply, todo: action(wake.id) })
     equal(get("message", id)?.note, "open")
   }
   {
     const { id, other, check } = turn("combined tags identify neither note even with a to-do action")
-    check({ notes: [{ id: `${id},${other.id.slice(-6)}`, became: "answer" }], reply, todo: action })
+    check({ notes: [{ id: `${id},${other.id.slice(-6)}`, became: "answer" }], reply, todo: action(id) })
   }
   {
     const { wake, check } = turn("exact full wake ID")
-    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "done")
+    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "open")
   }
   {
     const { id, check } = turn("bracketed wake tag")
-    check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "done")
+    check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "open")
   }
   for (const outcome of [{ as: "answer" }, { became: "answer" }]) {
     const { id, check, project, other } = turn("foreign full id sharing the wake tag")
     const foreign = god.wish(project, { id: `0123456789abcdef01${id}`, text: "Another wish", at: now })
     check({ notes: [{ id: foreign.id, ...outcome }], reply })
-    check({ notes: [{ id: foreign.id, ...outcome }], reply, todo: action })
+    check({ notes: [{ id: foreign.id, ...outcome }], reply, todo: action(id) })
     equal(get("message", foreign.id)?.note, "open")
     const combined = `${id},${other.id.slice(-6)}`
     check({ notes: [{ id: combined, ...outcome }], reply })
-    check({ notes: [{ id: combined, ...outcome }], reply, todo: action })
-    check({ notes: [{ id: `[${id}]`, ...outcome }], reply }, "answer", "done")
+    check({ notes: [{ id: combined, ...outcome }], reply, todo: action(id) })
+    check({ notes: [{ id: `[${id}]`, ...outcome }], reply }, "answer", "open")
 
     const shared = turn("only a full id distinguishes notes with the same tag", { sharedTag: true })
     shared.check({ notes: [{ id: shared.id, ...outcome }], reply })
     shared.check({ notes: [{ id: `[${shared.id}]`, ...outcome }], reply })
-    shared.check({ notes: [{ id: shared.wake.id, ...outcome }], reply }, "answer", "done")
+    shared.check({ notes: [{ id: shared.wake.id, ...outcome }], reply }, "answer", "open")
   }
   for (const notes of [[{ as: "answer" }], [null], ["answer"], { as: "answer" }]) {
-    const { check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
-    check({ notes, reply, todo: action })
-    ok(all("todo").some(t => t.project === project.id && t.text === action[0]!.text))
+    const { id, check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
+    check({ notes, reply, todo: action(id) })
+    ok(all("todo").some(t => t.project === project.id && t.text === text))
   }
-  for (const answer of [{ todo: action }, { todo: action, notes: [] }]) {
-    turn("no notes specified").check(answer, "answer", "done", "answer")
+  {
+    const { check, project } = turn("a to-do without a source cannot answer either note")
+    check({ todo: [{ text }] })
+    ok(!all("todo").some(t => t.project === project.id && t.text === text))
+  }
+  for (const notes of [undefined, []]) {
+    const { id, check, project } = turn("an add alone cannot answer both notes")
+    check({ todo: action(id), notes })
+    ok(all("todo").some(t => t.project === project.id && t.text === text))
   }
 
   for (const became of ["answer", " answer: handled "]) {
     const { id, check } = turn(became)
-    check({ notes: [{ id, became, as: "dropped" }], reply }, "answer", "done")
+    check({ notes: [{ id, became, as: "dropped" }], reply }, "answer", "open")
   }
   {
     const { id, check } = turn("canonical dropped takes precedence")
@@ -175,7 +183,8 @@ try {
     const q = save("quest", {
       id: `q-${n}`, project: project.id, n: 8, title: "Invoices", goal: "Review invoices", state: "working", round: 1, at: now,
     })
-    check({ notes: [{ id, became, quest: q.n, as: "answer" }], reply }, became, became === "steer" ? "done" : "open")
+    const current = check({ notes: [{ id, became, quest: q.n, as: "answer" }], reply }, became, "open")
+    if (became === "steer") deepStrictEqual(current.when, { with: q.id })
   }
   console.log("To-do wake answers, note scope and canonical outcomes passed.")
 } finally {
