@@ -2,6 +2,7 @@
 import { useMemo, useState, type FormEvent } from "react"
 import type { Habit, Project, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
+import { Icon } from "./icons.tsx"
 import { order, useLive } from "./live.ts"
 import { Sure } from "./ui.tsx"
 
@@ -55,7 +56,7 @@ export function Habits({ project }: { project: Project }) {
         : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} />)}
     </ul>}
     {list.length < MAX_HABITS
-      ? <details className="st-fold" open={!list.length || undefined}><summary>Add a routine</summary><HabitForm project={project.id} /></details>
+      ? <details className="st-fold" open={!list.length || undefined}><summary className="fold-sum"><Icon name="down" size={14} />Add a routine</summary><HabitForm project={project.id} /></details>
       : <p><small>This workspace has reached the limit of {MAX_HABITS} routines.</small></p>}
   </div>
 }

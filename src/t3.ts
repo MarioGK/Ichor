@@ -5,6 +5,7 @@ import { optionFor } from "./catalog.ts"
 import { pickLevel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
 /**
@@ -59,6 +60,7 @@ async function ready(s: Server, p: Project) {
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
+    ${STRUCTURE}
     [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
