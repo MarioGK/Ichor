@@ -1,6 +1,6 @@
 /** The hour of a quest: what counts, what does not, and what it says. */
-import { asksOwner, clockSay, HOUR, ownerTime, replacedByClock, replacedWhy, spent, wouldFit, type Clock } from "../../src/clock.ts"
-import type { Happened, Quest, QuestHelpCase } from "../../src/types.ts"
+import { asksOwner, clockSay, HOUR, nextHour, ownerTime, replacedByClock, replacedWhy, spent, stillWriting, wouldFit, type Clock } from "../../src/clock.ts"
+import type { Happened, Quest, QuestHelpCase, Task } from "../../src/types.ts"
 
 const M = 60_000
 const eq = (a: unknown, b: unknown, what: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`) }
@@ -19,6 +19,8 @@ eq(min(q("push?", [[40, "passed"]]), 100), 40, "a finished one that waits for th
 eq(min(q("pushing", [[40, "passed"], [90, "pushing"]]), 91), 41, "after Go live it goes on")
 eq(min(q("paused", [[10, "paused"]]), 100), 10, "a pause stops it")
 eq(min(q("working", [[10, "paused"], [50, "resumed"]]), 60), 20, "and it goes on afterwards")
+eq(min(q("working", [[10, "paused"], [20, "added"], [50, "resumed"]]), 60), 20, "what is added during a pause does not end it")
+eq(min(q("working", [[10, "paused"], [20, "on"], [50, "resumed"]]), 60), 20, "nor what goes on during it")
 eq(min(q("delivered", [[42, "delivered"]], { ended: 42 * M }), 500), 42, "it stands when it is live")
 eq(min(q("working", [[5, "waits", { cause: "owner" }], [25, "on"]], { clock: { from: 20 * M, again: 1 } }), 30), 5, "a new hour begins anew")
 eq(clockSay(q("working", []), 23 * M), "23 of 60 minutes", "in simple words")
@@ -77,5 +79,21 @@ eq(replacedByClock("The Angel took longer than 1 minutes, so another one looks."
 eq(replacedByClock(undefined), false, "undefined is not a clock replacement")
 eq(replacedByClock(""), false, "empty string is not a clock replacement")
 eq(replacedByClock("The Leader made no plan: empty"), false, "normal failure is not a clock replacement")
+
+// A quest that is started again has a new hour, and an agent in it has its minutes to write.
+eq(nextHour({ from: 0, again: 1, held: true, owner: [{ from: M }] }, 5 * M), { from: 5 * M, again: 1, last: true }, "a new hour keeps again, and drops what was held or asked")
+eq(nextHour({ from: 0 }, 5 * M), { from: 5 * M, last: true }, "again is not made up")
+eq(nextHour(undefined, 5 * M), { from: 5 * M, last: true }, "also without a clock before")
+{
+  const now = 200 * M
+  const task = (ago: number, more: Partial<Task> = {}) => ({ state: "running", run: { started: now - ago * M }, ...more }) as Task
+  const late = (from: number, last = true) => q("working", [], { clock: { from: from * M, ...(last && { last }) } })
+  eq(stillWriting(late(130), [task(29)], now), true, "29 minutes of writing")
+  eq(stillWriting(late(130), [task(31)], now), false, "31 minutes of writing")
+  eq(stillWriting(late(130, false), [task(29)], now), false, "only after it was started again")
+  eq(stillWriting(late(79), [task(29)], now), false, "over two hours")
+  eq(stillWriting(late(130), [task(1, { state: "waiting" })], now), false, "nothing is running")
+  eq(stillWriting(late(130), [task(1, { run: { started: now - M, ended: now } as Task["run"] })], now), false, "its run has ended")
+}
 
 console.log("All clock tests passed.")
