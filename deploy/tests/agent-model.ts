@@ -2,7 +2,7 @@
  * Which model an agent gets, and where. The chosen model does the work as long as it has not reached its limit. A machine that does not have
  * it, or has not shown it yet, is no reason for another model: then the agent starts on a server that has it.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
@@ -16,6 +16,7 @@ const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
   const u = new URL(r.url)
   if (u.pathname.startsWith("/v1/")) {
     const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`)
+    if (u.pathname.endsWith("/messages") !== r.headers.has("anthropic-version")) return new Response("Wrong protocol", { status: 400 })
     if (silent.has(model)) return new Response("{}", { status: 502 })
     if (model === "empty") return Response.json({})
     if (u.pathname.endsWith("/messages")) return Response.json({ content: [{ type: "text", text: "ok" }] })
@@ -35,14 +36,21 @@ try {
   const { save, get } = await import("../../src/store.ts"), { pick, spent, clearLimits } = await import("../../src/models.ts"), { canRun } = await import("../../src/catalog.ts")
   const { place, wanting, forgetWaiting } = await import("../../src/servers.ts"), { ask, timing, wants } = await import("../../src/rent-answers.ts")
   const { SETUP } = await import("../../src/elastic.ts")
-  const flash = "opencode-go/deepseek-v4.1-flash"
+  const flash = "opencode-go/deepseek-v4.1-flash", glm = "opencode-go/glm-5.3-fast"
   mkdirSync(join(home, ".config/opencode"), { recursive: true })
-  writeFileSync(join(home, ".ichor/models.json"), JSON.stringify({ data: [flash, "empty", "gemini-4-neon", "gemini-4-neon-medium"].map(id => ({ id })) }))
+  writeFileSync(join(home, ".ichor/models.json"), JSON.stringify({ data: [flash, glm, "empty", "gemini-4-neon", "gemini-4-neon-medium"].map(id => ({ id })) }))
   writeFileSync(join(home, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
   const config = SETUP.slice(SETUP.indexOf("node -e '\nconst fs"), SETUP.indexOf("up() {"))
-  need(Bun.spawnSync(["bash", "-c", config], { env: { HOME: home, PATH: `${home}/bin:${process.env.PATH}` } }).exitCode === 0, "Cannot configure OpenCode.")
+  const configure = () => Bun.spawnSync(["bash", "-ec", config], { env: { HOME: home, PATH: `${home}/bin:${process.env.PATH}`, ANTHROPIC_BASE_URL: "https://relay.test" } }).exitCode
+  need(configure() === 0, "Cannot configure OpenCode.")
+  const installed = () => readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")
+  const previous = installed()
+  for (const invalid of ["{}", "not json", '{"data":[]}', '{"data":[{"id":"a"},{}]}']) {
+    writeFileSync(join(home, ".ichor/models.json"), invalid)
+    need(configure() !== 0 && installed() === previous, "Bad CLIProxy catalog replaced the working config.")
+  }
   const models = { god: OPUS, leader: ASTRA, party: ASTRA, judge: ASTRA, helper: ASTRA }
-  const p = save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models, allowed: { judge: [OPUS], party: [NEON, `opencode/cliproxy/${flash}`, "opencode/cliproxy/empty", "opencode/cliproxy/missing"] }, fallback: "auto" })
+  const p = save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models, allowed: { judge: [OPUS], party: [NEON, `opencode/cliproxy/${glm}`, `opencode/cliproxy/${flash}`, "opencode/cliproxy/empty", "opencode/cliproxy/missing"] }, fallback: "auto" })
   save("settings", { id: "main", rent: { on: true, day_usd: 1, month_usd: 1, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 1, delete_days: 1, use: "both" } })
   const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
   const own = save("server", { id: "own", ssh: null, on: true, load: load() })
@@ -84,6 +92,7 @@ try {
   need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Astra is missing there: ${model()} on ${at(ASTRA)}`)
   placements(false)
   need(canRun("far", OPUS) && canRun("far", NEON), `What answers is not known: ${JSON.stringify(get("server", "far")!.rented!.answers)}`)
+  need(canRun("far", `opencode/cliproxy/${glm}`) && asked.includes(`chat/completions ${glm}`), "GLM needs chat tool calls.")
   need(canRun("far", `opencode/cliproxy/${flash}`) && asked.includes(`chat/completions ${flash}`), "Flash needs chat tool calls.")
   need(!canRun("far", "opencode/cliproxy/empty") && !canRun("far", "opencode/cliproxy/missing"), "Empty or unconfigured model passed.")
   need(asked.includes("responses gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)

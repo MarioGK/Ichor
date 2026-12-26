@@ -344,7 +344,7 @@ for u in https://github.com/ git@github.com: ssh://git@github.com/; do git confi
 git config --global user.name >/dev/null || git config --global user.name Ichor
 git config --global user.email >/dev/null || git config --global user.email ichor@localhost
 printf '%s://ichor:%s@%s\\n' "\${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "\${ICHOR_ORIGIN#*://}" > ~/.git-credentials
-code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
+code=$(curl -s --retry 2 --retry-delay 1 --retry-max-time 40 -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
 [ "$code" = 200 ] || { echo "The machine cannot use the models through Ichor at $ICHOR_ORIGIN (HTTP $code)." >&2; exit 3; }
 # The image has everything already. Without it the programs are fetched here. One that was cut off half-way, such as by a new version of
 # Ichor, leaves half a folder on which every later try fails, so each try begins with an empty one.
@@ -368,11 +368,20 @@ b=$(readlink -f "$(command -v bun)"); [ "\${b##*/}" = bun ] || { mkdir -p ~/.ich
 printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
 node -e '
 const fs = require("fs"), home = process.env.HOME
-let ids = []; try { ids = JSON.parse(fs.readFileSync(home + "/.ichor/models.json")).data.map(m => m.id) } catch {}
-fs.writeFileSync(home + "/.config/opencode/opencode.json", JSON.stringify({ provider: { cliproxy: { npm: "@ai-sdk/openai", name: "CLI proxy",
+let ids
+try {
+  ids = JSON.parse(fs.readFileSync(home + "/.ichor/models.json")).data.map(m => m.id)
+  if (!ids.length || ids.some(id => typeof id !== "string" || !id.trim())) throw Error()
+} catch {
+  console.error("CLIProxy returned an empty or invalid model list. OpenCode configuration was left unchanged.")
+  process.exit(3)
+}
+const config = home + "/.config/opencode/opencode.json"
+fs.writeFileSync(config + ".new", JSON.stringify({ provider: { cliproxy: { npm: "@ai-sdk/openai", name: "CLI proxy",
   options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id,
-    // Flash can finish without sending its tool calls over Responses.
-    id === "opencode-go/deepseek-v4.1-flash" ? { provider: { npm: "@ai-sdk/openai-compatible" } } : {}])) } } }))'
+    // OpenCode Go models can finish without sending its tool calls over Responses.
+    id.startsWith("opencode-go/") ? { provider: { npm: "@ai-sdk/openai-compatible" } } : {}])) } } }))
+fs.renameSync(config + ".new", config)'
 up() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ]; }
 [ -z "$changed" ] || pkill -f 't3 serve' && sleep 2 || true
 up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser >~/.ichor/t3.log 2>&1 </dev/null 9>&- & }

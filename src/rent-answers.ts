@@ -27,10 +27,10 @@ async function probe() {
   }
   const prompt = "Say ok."
   const body = route === "responses" ? { model, input: prompt } :
-    { model, messages: [{ role: "user", content: prompt }], ...(route === "messages" && { max_tokens: 16 }) }
+    { model, messages: [{ role: "user", content: prompt }], ...(route === "messages" && { max_tokens: 512 }) }
   const r = await fetch(env.ANTHROPIC_BASE_URL + "/v1/" + route, {
     method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
-    headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", "anthropic-version": "2023-06-01" }
+    headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
   })
   if (!r.ok) return r.status
   const data = await r.json()
