@@ -170,7 +170,8 @@ try {
 
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
     await page.eval('location.hash = "w/Lantern/city/pages"')
-    await page.waitFor(`!!document.querySelector('.atlas-city-delivered[aria-expanded=false]')`)
+    await page.waitFor(`document.activeElement.matches(".atlas-city-back") &&
+      !!document.querySelector('.atlas-city-delivered[aria-expanded=false]')`)
     await page.eval(`window.beforeFocus = document.activeElement
       window.beforeTop = document.querySelector(".atlas-city-scroll").scrollTop`)
     live.change("quest", "q5", { state: "delivered", ended: Date.now(), round: 2 })
@@ -240,7 +241,9 @@ try {
         await page.setViewport({ width, height: width === 360 ? 800 : 844, scale: 1, mobile: width < 500, touch: true })
         await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
         await page.goto(city.url + "/lantern/city/pages")
-        await page.waitFor(`document.querySelectorAll('.atlas-city-card[data-group="run"]').length === 25`)
+        // City entry focuses World in a passive effect after the cards mount.
+        await page.waitFor(`document.activeElement.matches(".atlas-city-back") &&
+          document.querySelectorAll('.atlas-city-card[data-group="run"]').length === 25`)
         // Atlas focuses World in a React effect after the cards mount.
         await page.waitFor(`document.activeElement.matches(".atlas-city-back")`)
         const id = await page.eval<string>(`(() => {
@@ -266,7 +269,8 @@ try {
             if (r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
               throw new Error("Words cover " + el.tagName)
           }
-          if (list.scrollTop !== beforeTop || document.activeElement !== beforeFocus) throw new Error("Moved list or focus")
+          if (list.scrollTop !== beforeTop) throw new Error("Moved list from " + beforeTop + " to " + list.scrollTop)
+          if (document.activeElement !== beforeFocus) throw new Error("Moved focus off World")
         })()`)
         console.log(width, "With the Angel visible above 25 running quests, controls clear, scroll unchanged at", await page.eval("beforeTop"))
       })
