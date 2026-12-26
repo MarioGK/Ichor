@@ -27,6 +27,7 @@ import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, toWireCite } from "../../src/web/outbox.ts"
+import { coldCitations, tapCiteControl } from "../cite-cold.ts"
 import { contrastScript, eq, need, parseShotsDir, selectSubstring, seen } from "../cite-helpers.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
@@ -283,6 +284,8 @@ const browser = await startBrowser({ chromeBin })
 const started = Date.now()
 
 try {
+  await coldCitations(browser, ichorMain)
+
   // Run independent scenes side by side!
   await Promise.all([
     // =========================================================================
@@ -668,24 +671,18 @@ try {
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await selectSubstring(page, '.gchat-item[data-msg="m-lantern-god"] [data-cite]', "Header spacing is currently 14px")
         await page.waitFor(`Boolean(document.querySelector(".hold-bar .hold-btn-cite"))`, "touch bar for iPhone trap")
-        await page.eval(`(() => {
-          const btn = document.querySelector(".hold-bar .hold-btn-cite");
-          btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
-          window.getSelection().removeAllRanges();
-          document.dispatchEvent(new Event("selectionchange"));
-        })()`)
-        await Bun.sleep(30)
-        await page.eval(`document.querySelector(".hold-bar .hold-btn-cite").click()`)
+        await tapCiteControl(page, ".hold-bar .hold-btn-cite", true)
         await page.waitFor(`document.querySelectorAll(".cite-chip").length === 1`, "iPhone dropped-selection trap still cited")
         eq(await page.eval<boolean>(`Boolean(document.querySelector(".cite-note-input"))`), false, "touch cite must NOT auto-open comment field")
         eq(await page.eval<string>(`window.getSelection().toString()`), "", "selection cleared after citing")
 
         // Cite a 2nd passage right away in a row, AND a very long passage (>2,000 chars) to check `cut` badge!
-        await page.eval(`document.querySelector('.gchat-item[data-msg="m-lantern-long"] .gchat-fold-btn')?.click()`)
+        const fold = '.gchat-item[data-msg="m-lantern-long"] .gchat-fold-btn'
+        if (await page.eval(`!!document.querySelector('${fold}')`)) await tapCiteControl(page, fold)
         await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-long"]')?.textContent?.includes("seg339")`, "unfolded long message")
         await selectSubstring(page, '.gchat-item[data-msg="m-lantern-long"] [data-cite]', VERY_LONG_PASSAGE)
         await page.waitFor(`Boolean(document.querySelector(".hold-bar .hold-btn-cite"))`, "touch bar for long passage")
-        await page.eval(`document.querySelector(".hold-bar .hold-btn-cite").click()`)
+        await tapCiteControl(page, ".hold-bar .hold-btn-cite")
         await page.waitFor(`document.querySelectorAll(".cite-chip").length === 2`, "2nd chip added on touch")
         need(await page.eval<boolean>(`Boolean(document.querySelector(".cite-cut-tag"))`), "long >2000 char passage chip must show 'cut'")
 
@@ -695,7 +692,7 @@ try {
           return { w: Math.round(r.width), h: Math.round(r.height) };
         })()`)
         need(removeRect.w >= 44 && removeRect.h >= 44, `remove cross must be >=44px: ${JSON.stringify(removeRect)}`)
-        await page.eval(`document.querySelector(".cite-chip-body").click()`)
+        await tapCiteControl(page, ".cite-chip-body")
         await page.waitFor(`Boolean(document.querySelector(".cite-note-input"))`, "tapping chip body opened comment field on touch")
         const phoneFont = await page.eval<number>(`parseFloat(getComputedStyle(document.querySelector(".cite-note-input")).fontSize)`)
         need(phoneFont >= 16, `phone comment font-size must be >=16px, got ${phoneFont}`)
