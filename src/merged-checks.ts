@@ -20,7 +20,10 @@ for f in justfile Justfile .justfile; do
   break
 done`
 
-export function readChecks(out: string): string[] {
+type RepositoryChecks = { checks?: readonly string[]; checkScript?: string }
+
+export function readChecks(out: string) {
+  let checkScript = /^@check-script (.+)$/m.exec(out)?.[1]
   const checks = [...out.matchAll(/^@check ((?:make|just) check|(?:bun|pnpm|yarn|npm) run check)$/gm)].map(m => m[1]!)
   const encoded = /^@package (\S+)$/m.exec(out)?.[1]
   if (encoded) {
@@ -31,37 +34,49 @@ export function readChecks(out: string): string[] {
         const manager = /^(bun|pnpm|yarn|npm)(?:@|$)/.exec(pkg.packageManager)?.[1]
           ?? (/^(bun\.|deploy\/)/.test(lock) ? "bun" : lock.startsWith("pnpm") ? "pnpm" : lock === "yarn.lock" ? "yarn" : "npm")
         checks.push(`${manager} run check`)
+        // A direct script omits lifecycle hooks. Keep only a simple invocation, never arbitrary shell text.
+        const script = pkg.scripts.check.trim()
+        if (!pkg.scripts.precheck && !pkg.scripts.postcheck && /^(bun|node|bash) [\w./-]+$/.test(script)) checkScript = script
       }
     } catch { /* No readable script declaration. */ }
   }
-  return checks
+  return { checks, checkScript }
 }
 
-export function coveredChecks(tree: string, proofs: readonly Proof[]) {
+/** Only a successful install followed by the check proves that the check itself ran. */
+export function checkKey(what: Prove, repo?: RepositoryChecks) {
+  const check = repo?.checks?.find(run => run.endsWith(" run check"))
+  if (!check || !what.run || (what.exit ?? 0) !== 0) return proveKey(what)
+  const run = what.run.trim().replace(/^bun install --frozen-lockfile\s*&&\s*/, "")
+  return proveKey(run === check || run === repo?.checkScript ? { run: check } : what)
+}
+
+export function coveredChecks(tree: string, proofs: readonly Proof[], repo?: RepositoryChecks) {
   const ok = new Map<string, Proof>()
   for (const pr of proofs) {
     if (pr.what.run && pr.state === "ok" && pr.now?.tree === tree && !pr.now.late && pr.now.code === (pr.what.exit ?? 0))
-      ok.set(proveKey(pr.what), pr)
+      ok.set(checkKey(pr.what, repo), pr)
   }
   return ok
 }
 
 /** Restore deferred suites and add missing checks to each member so a shared failure can be isolated. */
-export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, landing: boolean, checks: readonly string[], known?: Prove) {
+export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, landing: boolean, checks: readonly string[], known?: Prove, checkScript?: string) {
+  const key = (what: Prove) => checkKey(what, { checks, checkScript })
   const next = startFirst(plan, starts, landing)
   const declared: Prove[] = checks.map(run => ({ run }))
   if (known?.run) declared.unshift({ run: known.run, exit: known.exit, minutes: known.minutes })
-  const required = new Set(declared.map(w => proveKey(w)))
-  const keys = new Set(next.entries.map(e => proveKey(e.what)))
+  const required = new Set(declared.map(key))
+  const keys = new Set(next.entries.map(e => key(e.what)))
   let last = Math.max(0, ...next.entries.map(e => Number(e.id.slice(1)) || 0))
   for (const what of declared) {
-    if (keys.has(proveKey(what))) continue
+    if (keys.has(key(what))) continue
     next.entries.push({ id: `P${++last}`, what })
-    keys.add(proveKey(what))
+    keys.add(key(what))
   }
   for (const [i, e] of next.entries.entries()) {
     if (!e.what.run || next.runIds.includes(e.id)) continue
-    if (!e.after && !e.what.before && !required.has(proveKey(e.what))) continue
+    if (!e.after && !e.what.before && !required.has(key(e.what))) continue
     delete e.after
     next.runIndexes.push(i)
     next.runIds.push(e.id)

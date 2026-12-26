@@ -68,10 +68,49 @@ await scenario("joined proof reliability retries a transient failure exactly onc
   need(done.proofs?.some(pr => pr.what.run === run && pr.state === "ok" && pr.now?.tree === tree(p)), "The successful retry was lost.")
 })
 
-await scenario("joined proof reliability a new repository check blocks push with starts and no named command", async c => {
+function useTrialBun() {
   // Proofs run under a fresh HOME where the host's Bun version manager may have no selected version.
   symlinkSync(process.execPath, `${root}/bin/bun`)
   writeFileSync(`${root}/.bash_profile`, 'export PATH="$HOME/bin:$PATH"\n')
+}
+
+await scenario("joined proof reliability equivalent invocations run the merged repository check once", async c => {
+  useTrialBun()
+  const direct = "bun deploy/check.ts", check = "bun run check"
+  const { p, done } = await joined(c, [{ run: direct }], {
+    "scripts/starts.sh": "exit 0\n",
+    "deploy/check.ts": `import { appendFileSync } from "node:fs"
+appendFileSync("${log}", Bun.spawnSync(["git", "rev-parse", "HEAD^{tree}"]).stdout)`,
+  }, { "package.json": JSON.stringify({ packageManager: "bun@1.2.0", scripts: { check: direct } }) }, false, check)
+  const merged = tree(p)
+  need(runs().length === 1 && runs()[0] === merged, `Expected one full merged check: ${runs()}`)
+  const got = done.proofs?.find(pr => pr.what.run === direct)
+  need(got?.state === "ok" && got.now?.tree === merged, JSON.stringify(done.proofs))
+  const after = c.store.get("project", p.id)?.after
+  need(after?.state === "ok" && after.commit === c.mainCommit(p), "The merged check was not recorded at landing.")
+
+  const { coveredChecks, mergedPlan } = await import("../../src/merged-checks.ts")
+  const repo = { checks: [check], checkScript: direct }
+  const key = provingMod.proveKey({ run: check })
+  for (const run of [direct, "bun install --frozen-lockfile && bun run check"]) {
+    const proof = { ...got, what: { run } }
+    const plan = provingMod.collectQuestProofs(c.tasks(done.id).map(t => ({ ...t, proofs: [proof] })))
+    const wants = mergedPlan(plan, undefined, true, repo.checks, undefined, direct).runWants
+    need(wants.length === 1 && wants[0]?.run === run, JSON.stringify(wants))
+    need(coveredChecks(merged, [proof], repo).has(key), `Missing coverage for ${run}`)
+    need(!coveredChecks(merged, [
+      { ...proof, state: "bad" }, { ...proof, now: { ...got.now, tree: "old" } },
+      { ...proof, what: { run, exit: 1 }, now: { ...got.now, code: 1 } },
+    ], repo).has(key), `Invalid evidence covered ${check}`)
+  }
+  need(!coveredChecks(merged, [got], { ...repo, checkScript: "bun deploy/other.ts" }).has(key), "A different script counted.")
+  for (const run of ["bun test", "false || bun run check", "bun run check || true"]) {
+    need(!coveredChecks(merged, [{ ...got, what: { run } }], repo).has(key), `Unverified command counted: ${run}`)
+  }
+})
+
+await scenario("joined proof reliability a new repository check blocks push with starts and no named command", async c => {
+  useTrialBun()
   const check = `if grep -q old value.txt; then echo passed >> ${root}/base; exit 0; fi
 git rev-parse HEAD^{tree} >> ${log}
 grep -q fixed value.txt || { echo 'error: incompatible value.txt'; exit 1; }`

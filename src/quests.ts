@@ -3,7 +3,7 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
-import { coveredChecks, mergedPlan } from "./merged-checks.ts"
+import { checkKey, coveredChecks, mergedPlan } from "./merged-checks.ts"
 import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
@@ -3179,6 +3179,7 @@ async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
   if (j) j.said = [
     ...g.out.split("\n").filter(l => /^@(?!file |package |manager |check )/.test(l)),
     ...(j.checks ?? []).map(run => `@check ${run}`),
+    ...(j.checkScript ? [`@check-script ${j.checkScript}`] : []),
   ].join("\n")
   if (!j) throw new Error(`The finished quests could not be put together: ${g.err}`)
   return j
@@ -3198,11 +3199,11 @@ async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
   const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
-  const covered = merged ? coveredChecks(j.tree, group.flatMap(q => (fresh(q) ?? q).proofs ?? [])) : undefined
+  const covered = merged ? coveredChecks(j.tree, group.flatMap(q => (fresh(q) ?? q).proofs ?? []), j) : undefined
   const plans = group.map(q => {
     const now = fresh(q) ?? q
     const collected = collectQuestProofs(tasksOf(now), now.proofs)
-    const plan = merged ? mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run) : startFirst(collected, j.starts, landing, j.older)
+    const plan = merged ? mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript) : startFirst(collected, j.starts, landing, j.older)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       // That it fails on the old code is shown once. After that only the new version counts.
@@ -3213,9 +3214,10 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
       // mergeQuestProofs carries a saved baseline over the fresh run. Keep only genuine failures.
       if (!proven) delete entry.before
       const w: Prove = proven ? now_ : full
-      const hit = !w.before && covered?.get(proveKey(w))
+      const command = merged && !w.before ? checkKey(w, j) : proveKey(w)
+      const hit = !w.before && covered?.get(command)
       if (hit) return { id: entry.id, what: full, state: hit.state, now: hit.now }
-      const key = `${proveKey(w)}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${merged ? "" : w.minutes ?? ""}`
+      const key = `${command}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${merged ? "" : w.minutes ?? ""}`
       let k = at.get(key)
       if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
       if (failed.has(plan.runIds[i]!)) first.add(k)
@@ -4427,7 +4429,7 @@ function deliver(p: Project, q: Quest): Kept | undefined {
 }
 
 /** It is on the main branch, whatever was pressed meanwhile. `base`: main right before, so that what each quest changed can still be shown later. */
-function landed(p: Project, group: Kept[], commit?: string, base?: string, tree?: string) {
+function landed(p: Project, group: Kept[], commit?: string, base?: string, joined?: Joined) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
   for (const q of group) {
@@ -4440,7 +4442,7 @@ function landed(p: Project, group: Kept[], commit?: string, base?: string, tree?
   const last = commit ?? on.at(-1)?.commit
   const after = last && afterLanding(proj, last, on.flatMap(q => (q.proofs ?? []).filter(pr => pr.state === "waits" && checksAll(pr.what.run ?? "")).map(pr => pr.what)))
   if (after) {
-    if (tree && coveredChecks(tree, on.flatMap(q => q.proofs ?? [])).has(proveKey(after.run))) after.state = "ok"
+    if (joined && coveredChecks(joined.tree, on.flatMap(q => q.proofs ?? []), joined).has(checkKey(after.run, joined))) after.state = "ok"
     save("project", { ...(get("project", p.id) ?? proj), after })
   }
   if (!proj.live) for (const q of on) deliver(proj, q)
@@ -4483,7 +4485,7 @@ exit 9`, { COMMIT: j.head })
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
   if (/^@moved$/m.test(r.out)) return
   if (!r.ok) { for (const q of inside) if (same(q)) stuck(fresh(q)!, `It could not be pushed: ${r.err}`, "send"); return }
-  landed(p, [...inside, ...cars], j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1], j.tree)
+  landed(p, [...inside, ...cars], j.head, /^@base ([0-9a-f]{40,64})$/m.exec(r.out)?.[1], j)
 }
 
 /** The last test, on exactly the version that goes live. True when it passed. */
