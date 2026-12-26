@@ -4,6 +4,7 @@
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
+import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 import { fitAddText } from "./cite.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting, writeTime } from "./clock.ts"
@@ -4834,6 +4835,7 @@ export function tick() {
       // After many tries it is left as it is: a branch too many harms nobody.
       if (!q.cleaned) { if (due(q)) once(`end ${q.id}`, () => finish(q), (_, n) => { if (n >= 30) move(q, { cleaned: true }) }) }
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
+      else if (needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else if (q.state === "stuck") {
       if (stuckHelp.on) stuckTick(q)
     } else if (q.state === "push?") {
