@@ -877,6 +877,16 @@ console.log("final tail marker");
   await left
 }
 
+// --- 16e. The start test before going live waits for no place, however many tests run there ---
+{
+  const server = all("server").find(s => s.on)!, many = Array.from({ length: 6 }, (_, i) => ({ run: `sleep 9; echo ${i}` }))
+  const tests = prove(project, { commit: c2, on: server, wants: many })
+  await Bun.sleep(1_500)
+  const t = Date.now(), start = await prove(project, { commit: c2, light: true, wants: [{ run: "echo starts" }] })
+  need("proofs" in start && start.proofs[0]!.state === "ok" && Date.now() - t < 7_000, `it waited ${Date.now() - t} ms behind the tests`)
+  await tests
+}
+
 // --- 16d. What fails in the same way on the main branch is no fault of this quest ---
 {
   const res = await prove(project, { commit: c2, main: c1, wants: [
@@ -886,6 +896,9 @@ console.log("final tail marker");
   ] })
   need("proofs" in res, "the job came back")
   eq(res.proofs.map(p => p.state).join(), "none,bad,bad", "only the same failure counts as the one of main")
+  // What shows something new fails on main by nature: it is a fault here all the same.
+  const own = await prove(project, { commit: c2, main: c1, news: [0], wants: [{ run: "echo 'FAIL the new button is gone'; exit 1" }] })
+  need("proofs" in own && own.proofs[0]!.state === "bad", `a missing feature is a fault: ${JSON.stringify(own).slice(0, 300)}`)
   need(/no fault of this quest/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
 }
 

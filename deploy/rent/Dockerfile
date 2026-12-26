@@ -46,6 +46,12 @@ RUN export HOME=/tmp/aspire-home; mkdir -p $HOME && curl -fsSL --retry 5 https:/
 # Those who write.
 RUN npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code t3@$T3 @anthropic-ai/claude-code@$CLAUDE @openai/codex@$CODEX pnpm@$PNPM >/dev/null && npm cache clean --force >/dev/null 2>&1
 
+# At its first start T3 Code copies half a gigabyte of its own program into the home folder, which took ten seconds on each new machine. The copy
+# lies ready here, and nothing else of that start is kept: what it made up for itself, such as its keys, each machine makes anew.
+RUN export HOME=/tmp/t3-home; mkdir -p $HOME && cd $HOME; t3 serve --host 127.0.0.1 --port 3773 --no-browser >$HOME/log 2>&1 & p=$!; export HOME=/tmp/t3-home; \
+  for i in $(seq 120); do [ "$(curl -s -m 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ] && break; sleep 1; done; ls $HOME/.t3/runtime/versions || { tail -20 $HOME/log; exit 1; }; \
+  kill $p; sleep 3; mv $HOME/.t3/runtime /opt/t3-runtime && cd / && rm -rf $HOME && chown -R node:node /opt/t3-runtime
+
 # The same browser and the same font as on our servers: pages are measured to the pixel.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN npx -y playwright@$PLAYWRIGHT install --with-deps chromium >/dev/null && rm -rf /var/lib/apt/lists/* ~/.npm && mkdir -p /opt/fonts && cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /opt/fonts/ && \

@@ -1,8 +1,8 @@
 /**
  * Manual browser tool for the Blood Atlas world of cities (dark-only, headless Chromium).
  * Seeds made-up.ts plus madeUpWorld({ cities, quests }) for 0, 1, 8 and 20 cities with 3 and 150 quests,
- * audits 360x640, 390x844 and 1440x900 (overlaps, controls clearance, full city names, no sideways scroll,
- * >= 44 px targets, city sheet rows, zoom controls, reduced motion, chat/draft/Back, open keyboard,
+ * audits 360x640, 390x664, 390x844 and 1440x900 (overlaps, controls clearance, full city names, no sideways scroll,
+ * >= 44 px targets, city pages, zoom controls, reduced motion, chat/draft/Back, open keyboard,
  * blocked Atlas script) and writes PNG pictures outside the repository ($HOME/ichor/shots/atlas).
  *
  * Usage: bun deploy/atlas-shots.ts [--out FOLDER]
@@ -11,8 +11,10 @@
 import { mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { words } from "../src/address.ts"
 import type { Leader, Message, Project, Quest, Task } from "../src/types.ts"
 import { leaders as madeUpLeaders, NOW as MADE_UP_NOW, project as madeUpProject, quests as madeUpQuests, tasks as madeUpTasks } from "./made-up.ts"
+import { atlasFit } from "./atlas-fit.ts"
 import { madeUpWorld } from "./made-up-worlds.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage, type SeedDoc } from "./page.ts"
 
@@ -239,7 +241,172 @@ function clickControlExpr(label: string): string {
   })()`
 }
 
+const cityCard = ".atlas-city-card[data-place]"
+const cityScroll = 'document.querySelector(".atlas-city-scroll")'
+const camera = 'getComputedStyle(document.querySelector(".atlas-world")).transform'
+
+async function checkCity(page: BrowserPage, label: string) {
+  await page.waitFor('document.querySelector(".atlas-city-view .atlas-city-back") && !document.querySelector(".atlas-world")', label)
+  await settle(page)
+  const errors = await page.eval<string[]>(`(() => {
+    const issues = [];
+    const view = document.querySelector(".atlas-city-view");
+    for (const el of [document.documentElement, document.querySelector(".atlas-stage-col"), view, ${cityScroll}]) {
+      if (!el || el.scrollWidth > el.clientWidth + 1) issues.push((el?.className || "page") + " horizontal overflow or missing");
+    }
+    for (const el of view.querySelectorAll("button, a[href], summary, [role=button]")) {
+      const r = el.getBoundingClientRect();
+      if (!r.height) continue;
+      if (r.height < 43.5 || r.left < -1 || r.right > innerWidth + 1) issues.push(el.className + " " + r.height + "px or clipped");
+    }
+    if (view.getAnimations({subtree:true}).some(a => a.playState === "running")) issues.push("motion with reduced motion enabled");
+    return issues;
+  })()`)
+  if (errors.length) throw new Error(`${label}: ${errors.join(", ")}`)
+}
+
+// With reduced motion a focus pan can move the button between mouse down and mouse up.
+async function checkPartialCity(page: BrowserPage, touch: boolean) {
+  const city = `document.querySelector('button[data-place="city:interface"]')`
+  const stage = 'document.querySelector(".atlas-stage").getBoundingClientRect()'
+  const zoomOut = `document.querySelector('.atlas-controls [aria-label="Zoom out"]')`
+  const fit = await page.eval<number>(WORLD_SCALE_EXPR)
+  await page.eval(clickControlExpr("Zoom in"))
+  await settle(page)
+  const scale = await page.eval<number>(WORLD_SCALE_EXPR)
+  if (Math.abs(scale / fit - 1.5) > 0.001) throw new Error("Expected 1.5× zoom before city tap")
+  // Bring the centre near the top edge if this viewport left the city fully visible.
+  await page.eval(`${zoomOut}.focus({preventScroll:true})`)
+  const steps = await page.eval<number>(`(() => {
+    const r = ${city}.getBoundingClientRect();
+    return Math.round((r.top + r.height / 2 - ${stage}.top) / 80);
+  })()`)
+  for (let i = 0; i < Math.abs(steps); i++) await page.key(steps > 0 ? "ArrowDown" : "ArrowUp")
+  await settle(page)
+  const point = await page.eval<{ x: number; y: number }>(`(() => {
+    const button = ${city}, r = button.getBoundingClientRect(), top = ${stage}.top;
+    if (!(r.top < top && top < r.bottom)) throw new Error("Interface must straddle the map edge");
+    const x = r.left + r.width / 2, y = (top + r.bottom) / 2;
+    if (!button.contains(document.elementFromPoint(x, y))) throw new Error("Interface tap is covered");
+    return { x, y };
+  })()`)
+  const before = await page.eval<string>(camera)
+  if (touch) await page.touchTap(point.x, point.y)
+  else await page.mouseClick(point.x, point.y)
+  await checkCity(page, "one activation on partially visible Interface")
+  await page.eval('document.querySelector(".atlas-city-back").click()')
+  await page.waitFor('document.querySelector(".atlas-world")', "Back from partially visible city")
+  await settle(page)
+  const after = await page.eval<string>(camera)
+  if (after !== before) throw new Error(`Pointer focus moved the world from ${before} to ${after}`)
+
+  // Shift+Tab from the first map control must still reveal the city.
+  await page.eval(`${zoomOut}.focus({preventScroll:true})`)
+  await page.key("Tab", { modifiers: 8 })
+  await page.waitFor(`document.activeElement === ${city} && ${city}.getBoundingClientRect().top >= ${stage}.top`, "keyboard reveals Interface")
+  await page.eval(clickControlExpr("Whole world"))
+  await settle(page)
+}
+
+// The single-city fixture has enough deliveries to require scrolling on desktop too.
+async function checkCityReturn(page: BrowserPage, ds: WorldDataset, projects: Project[], width: number, viewport: string, saved: string[]) {
+  const shot = async (name: string) => {
+    const file = join(outDir, `${name}-${ds.name}-${viewport}.png`)
+    await page.screenshot(file)
+    saved.push(file)
+  }
+  const workspace = `w/${ds.project.id}`
+  const base = words(workspace, projects, ds.quests)!
+  const draft = `Keep this draft at ${width}`
+  const field = 'document.querySelector(".atlas .write textarea")'
+  const draftIntact = `${field}?.value === ${JSON.stringify(draft)}`
+  await page.eval(`${field}.focus()`)
+  await page.type(draft)
+  await page.eval(`${field}.blur()`)
+  await settle(page)
+  const fit = await page.eval<number>(WORLD_SCALE_EXPR)
+  await page.eval(clickControlExpr("Zoom in"))
+  await settle(page)
+  await page.eval('document.querySelector("button.atlas-city").focus({preventScroll:true})')
+  const zoom = await page.eval<string>(camera)
+  await page.key("ArrowRight")
+  await settle(page)
+  const before = await page.eval<string>(camera)
+  if (before === zoom || await page.eval<number>(WORLD_SCALE_EXPR) <= fit) throw new Error("World did not pan and zoom")
+  await shot("panned")
+  await page.key("Enter")
+  await checkCity(page, "keyboard city activation")
+  const cityPath = await page.eval<string>("location.pathname")
+  if (cityPath !== base + "/city/interface") throw new Error("Wrong city address " + cityPath)
+  await page.waitFor(`${draftIntact} && document.activeElement.closest(".atlas-city-view")`, "city focus and draft")
+
+  await page.eval('document.querySelector(".atlas-need-open").click()')
+  await page.waitFor('document.querySelector(\'.atlas-sheet[data-kind="quest"]\')', "transient quest details")
+  await page.key("Escape")
+  await settle(page)
+  await page.waitFor(`location.pathname === "${cityPath}" && !document.querySelector('.atlas-sheet[data-kind="quest"]')`, "sheet dismissed first")
+
+  const count = `document.querySelectorAll("${cityCard}").length`
+  const folded = await page.eval<number>(count)
+  await page.eval(`document.querySelector(".atlas-city-delivered summary, button.atlas-city-delivered, .atlas-city-delivered button, summary.atlas-city-delivered").click()`)
+  await page.waitFor(`${count} > ${folded}`, "expanded deliveries")
+  const expanded = await page.eval<number>(count)
+  await page.eval(`${cityScroll}.scrollTop = ${cityScroll}.scrollHeight`)
+  await checkCity(page, "expanded city")
+  const top = await page.eval<number>(`${cityScroll}.scrollTop`)
+  if (top <= 0) throw new Error("Expected a scrolled city")
+  const card = `document.querySelectorAll("${cityCard}")[${expanded - 1}]`
+  const point = await page.eval<{ x: number; y: number; id: string }>(`(() => {
+    const el = ${card}, r = el.getBoundingClientRect();
+    return {x:r.left+r.width/2, y:r.top+r.height/2, id:el.dataset.place};
+  })()`)
+  await shot("scrolled")
+  if (width < 1180) await page.touchTap(point.x, point.y)
+  else await page.mouseClick(point.x, point.y)
+  const back = 'document.querySelector(".gq-live-nav > button, .gq-head-bar > button")'
+  await page.waitFor(`location.pathname === "${words(`${workspace}/quest/${point.id}`, projects, ds.quests)}" && ${back}`, "delivered quest")
+  await settle(page)
+  await shot("quest")
+  await page.eval(`${back}.click()`)
+  await checkCity(page, "quest Back")
+  await page.waitFor(`location.pathname === "${cityPath}" && ${count} === ${expanded} && Math.abs(${cityScroll}.scrollTop - ${top}) <= 1 && ${draftIntact}`, "restored city, scroll, deliveries and draft")
+  await shot("returned-city")
+  await page.key("Escape")
+  await page.waitFor(`location.pathname === "${base}" && document.activeElement.matches("button.atlas-city") && ${draftIntact}`, "world focus and draft")
+  await settle(page)
+  const after = await page.eval<string>(camera)
+  if (before !== after) throw new Error(`World camera changed from ${before} to ${after}`)
+  await shot("returned-world")
+
+  // A browser Back after following the city link also restores the same camera.
+  await page.key("Enter")
+  await checkCity(page, "reopen city")
+  await page.eval("history.back()")
+  await page.waitFor(`location.pathname === "${base}" && document.querySelector(".atlas-world")`, "browser Back")
+  await settle(page)
+  if (await page.eval<string>(camera) !== before) throw new Error("Browser Back moved the camera")
+
+  await page.eval(`history.pushState(null, "", "${cityPath}/${point.id}")`)
+  await page.reload()
+  await checkCity(page, "direct marked link")
+  await page.waitFor(`(() => {
+    const el = document.querySelector('${cityCard}[data-place="${point.id}"]');
+    if (!el) return false;
+    const r = el.getBoundingClientRect(), box = ${cityScroll}.getBoundingClientRect();
+    return r.top < box.bottom && r.bottom > box.top && (el.hasAttribute("aria-current") || el.hasAttribute("data-marked") || el.matches(":focus"));
+  })()`, "marked delivery in view")
+  await shot("marked")
+  await page.eval('document.querySelector(".atlas-city-back").click()')
+  await page.waitFor(`location.pathname === "${base}" && document.querySelector(".atlas-world") && ${draftIntact}`, "world Back")
+  await page.eval(`(() => {
+    const ta = ${field};
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`)
+}
+
 type WorldAudit = {
+  fitErrors: string[]
   overflows: string[]
   touchErrors: string[]
   boundsErrors: string[]
@@ -255,13 +422,11 @@ const WORLD_AUDIT_EXPR = (opts: {
   wide: boolean
   expectedFields: string[]
   checkWorldFit: boolean
-  expectCitySheet: boolean
 }) => `(() => {
   const touch = ${JSON.stringify(opts.touch)};
   const wide = ${JSON.stringify(opts.wide)};
   const expectedFields = ${JSON.stringify(opts.expectedFields)};
   const checkWorldFit = ${JSON.stringify(opts.checkWorldFit)};
-  const expectCitySheet = ${JSON.stringify(opts.expectCitySheet)};
   const W = window.innerWidth;
   const H = window.innerHeight;
 
@@ -335,9 +500,18 @@ const WORLD_AUDIT_EXPR = (opts: {
     nameErrors.push("expected " + expectedFields.length + " cities, got " + cities.length);
   }
 
-  const cityTexts = cities.map(c => (c.textContent || "").replace(/\\s+/g, " ").trim());
+  // A line break can replace a space or split one long word. Preserve spaces within lines.
   for (const f of expectedFields) {
-    if (!cityTexts.some(t => t.includes(f))) nameErrors.push('missing full city name "' + f + '"');
+    let rest = f.replace(/\\s+/g, " ").trim();
+    const city = cities.find(c => c.dataset.place === "city:" + rest.toLowerCase());
+    const lines = [...(city?.querySelectorAll(".atlas-city-line") ?? [])];
+    const matches = lines.every(line => {
+      const text = line.textContent.trim();
+      if (!text || isHidden(line) || !rest.startsWith(text)) return false;
+      rest = rest.slice(text.length).trimStart();
+      return true;
+    });
+    if (!matches || rest) nameErrors.push('missing full city name "' + f + '"');
   }
 
   const boxes = [];
@@ -389,21 +563,12 @@ const WORLD_AUDIT_EXPR = (opts: {
     }
   }
 
-  // 4. City sheet rows when expected open & visible touch targets >= 44 px
+  // 4. Map targets >= 44 px
   const touchErrors = [];
   const boundsErrors = [];
-  if (expectCitySheet) {
-    const citySheet = document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"]');
-    if (!citySheet) {
-      boundsErrors.push("expected open .atlas-sheet[data-kind='city']");
-    } else if (touch) {
-      for (const row of citySheet.querySelectorAll(".atlas-fold-row")) {
-        const rr = row.getBoundingClientRect();
-        if (rr.height > 0 && rr.height < 43.5) touchErrors.push("city row height=" + rr.height.toFixed(1) + "px");
-      }
-    }
+  for (const { id, rect } of boxes) {
+    if (rect.width < 44 || rect.height < 44) touchErrors.push(id + " " + rect.width + "x" + rect.height + "px");
   }
-
   // 5. Visible touch targets >= 44 px and within viewport
   const stageCol = document.querySelector(".atlas-stage-col");
   const worldEl = document.querySelector(".atlas-world");
@@ -435,9 +600,8 @@ const WORLD_AUDIT_EXPR = (opts: {
       if (r.top < clip.top - 0.5 || r.bottom > clip.bottom + 0.5) continue;
     }
 
-    if (touch) {
-      const h = inWorld ? Math.max(r.height, el.offsetHeight) : r.height;
-      if (h < 43.5) touchErrors.push(desc(el) + " height=" + h.toFixed(1) + "px");
+    if (touch && r.height < 43.5) {
+      touchErrors.push(desc(el) + " height=" + r.height.toFixed(1) + "px");
     }
     if (!inWorld && (r.left < -0.5 || r.top < -0.5 || r.right > W + 0.5 || r.bottom > H + 0.5)) {
       boundsErrors.push(desc(el) + " outside viewport " + W + "x" + H);
@@ -445,6 +609,7 @@ const WORLD_AUDIT_EXPR = (opts: {
   }
 
   return {
+    fitErrors: (${atlasFit.toString()})(),
     overflows,
     touchErrors,
     boundsErrors,
@@ -458,29 +623,85 @@ const WORLD_AUDIT_EXPR = (opts: {
 
 // --- Main runner ---
 
-type CheckResult = { num: number; pass: boolean; text: string }
-const results: CheckResult[] = []
-function record(num: number, pass: boolean, text: string) {
-  results.push({ num, pass, text })
-  console.log(`${num}. ${pass ? "PASS" : "FAIL"} — ${text}`)
+type Outcome = [pass: boolean, detail: string]
+const results: boolean[] = []
+
+function diagnostic(err: unknown) {
+  return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ")
+}
+
+async function check(num: number, label: string, work: () => Promise<Outcome>) {
+  let outcome: Outcome
+  try {
+    outcome = await work()
+  } catch (err) {
+    outcome = [false, diagnostic(err)]
+  }
+  const [pass, detail] = outcome
+  results.push(pass)
+  console.log(`${num}. ${pass ? "PASS" : "FAIL"} — ${label}: ${detail}`)
+}
+
+const phone = { width: 390, height: 844, mobile: true, theme: "dark", isolated: true } as const
+
+async function uncached(page: BrowserPage) {
+  await page.cdp("Network.setCacheDisabled", { cacheDisabled: true })
+  await page.cdp("Network.setBypassServiceWorker", { bypass: true })
+}
+
+// Match the lazy bundle by its contents, as in tests/atlas-page.ts. The home
+// route may have already loaded it before the first explicit map navigation.
+async function atlasScript(page: BrowserPage, url: string, key: string, ds: WorldDataset) {
+  try {
+    await uncached(page)
+    await signIn(page, url, key)
+    await openWorld(page, ds, "Atlas script discovery")
+    const chunks = await page.eval<string[]>(`(async () => {
+      const entry = new Set([...document.scripts].map(s => s.src));
+      const scripts = new Set(performance.getEntriesByType("resource").map(r => r.name));
+      const matches = [];
+      for (const src of scripts) {
+        const u = new URL(src);
+        if (u.origin !== location.origin || !u.pathname.endsWith(".js") || entry.has(src)) continue;
+        const js = await (await fetch(src)).text();
+        if (js.includes("atlas-needs") && js.includes("atlas-city")) matches.push(src);
+      }
+      return matches;
+    })()`)
+    if (chunks.length !== 1) throw new Error(`Expected one lazy Atlas script, found ${JSON.stringify(chunks)}`)
+    return chunks[0]!
+  } finally {
+    await page.close()
+  }
 }
 
 async function run(): Promise<number> {
+  mkdirSync(outDir, { recursive: true })
   const datasets = buildDatasets(Date.now())
   const madeUp = datasets[0]!
   const app = await startIchor({ docs: toSeedDocs(datasets) })
-  let browser: Awaited<ReturnType<typeof startBrowser>> | undefined
   const savedPictures: string[] = []
-  let lazyAtlasUrls: string[] = []
 
-  mkdirSync(outDir, { recursive: true })
+  const browser = await startBrowser({ chromeBin: chromeBin! }).catch(async err => {
+    await app.close()
+    throw err
+  })
+  const phoneCheck = (num: number, label: string, work: (page: BrowserPage) => Promise<Outcome>) =>
+    check(num, label, async () => {
+      const page = await browser.newPage(phone)
+      try {
+        return await work(page)
+      } finally {
+        await page.close()
+      }
+    })
 
   try {
-    browser = await startBrowser({ chromeBin: chromeBin! })
-    // 1. World layouts, open city list & zoom controls at 360x640, 390x844, 1440x900 (dark only)
-    {
+    // 1. World layouts, open city list & zoom controls at 360x640, 390x664, 390x844, 1440x900 (dark only)
+    await check(1, "World layouts", async () => {
       const viewports = [
         { name: "360x640", width: 360, height: 640, mobile: true, touch: true, wide: false },
+        { name: "390x664", width: 390, height: 664, mobile: true, touch: true, wide: false },
         { name: "390x844", width: 390, height: 844, mobile: true, touch: true, wide: false },
         { name: "1440x900", width: 1440, height: 900, mobile: false, touch: false, wide: true },
       ] as const
@@ -490,6 +711,7 @@ async function run(): Promise<number> {
 
       const pushIssues = (tag: string, rep: WorldAudit) => {
         audited++
+        for (const error of rep.fitErrors) failures.push(`${tag} fit: ${error}`)
         if (rep.overflows.length) failures.push(`${tag} overflow: ${rep.overflows.slice(0, 2).join("; ")}`)
         if (rep.touchErrors.length) failures.push(`${tag} touch<44px: ${rep.touchErrors.slice(0, 2).join("; ")}`)
         if (rep.boundsErrors.length) failures.push(`${tag} bounds: ${rep.boundsErrors.slice(0, 2).join("; ")}`)
@@ -500,8 +722,10 @@ async function run(): Promise<number> {
       }
 
       for (const vp of viewports) {
-        const page = await browser.newPage({ width: vp.width, height: vp.height, mobile: vp.mobile, theme: "dark" })
+        let current: BrowserPage | undefined
         try {
+          current = await browser.newPage({ width: vp.width, height: vp.height, mobile: vp.mobile, theme: "dark" })
+          const page = current
           await signIn(page, app.url, app.key)
           await page.cdp("Emulation.setEmulatedMedia", {
             features: [
@@ -510,70 +734,42 @@ async function run(): Promise<number> {
             ],
           })
 
-          const jsBeforeAtlas = !lazyAtlasUrls.length
-            ? await page.eval<string[]>(`performance.getEntriesByType("resource").map(r => r.name).filter(u => u.endsWith(".js"))`)
-            : []
-
-          for (const ds of datasets) {
-            const tag = `${ds.name}/${vp.name}`
+          const auditDataset = async (ds: WorldDataset, tag: string) => {
             await openWorld(page, ds, tag)
-
-            if (!lazyAtlasUrls.length) {
-              lazyAtlasUrls = await page.eval<string[]>(`(() => {
-                const seen = new Set(${JSON.stringify(jsBeforeAtlas)});
-                const entry = new Set([...document.scripts].map(s => s.src).filter(Boolean));
-                return performance.getEntriesByType("resource")
-                  .map(r => r.name)
-                  .filter(u => u.endsWith(".js") && !u.endsWith("/sw.js") && !seen.has(u) && !entry.has(u));
-              })()`)
-            }
-
             const rep = await page.eval<WorldAudit>(WORLD_AUDIT_EXPR({
               touch: vp.touch,
               wide: vp.wide,
               expectedFields: ds.expectedFields,
               checkWorldFit: true,
-              expectCitySheet: false,
             }))
             pushIssues(`${tag}/world`, rep)
 
             if (ds.shotWorld) {
-              const file = join(outDir, `world-${ds.name}-${vp.width}.png`)
+              const file = join(outDir, `world-${ds.name}-${vp.name}.png`)
               await page.screenshot(file)
               savedPictures.push(file)
             }
 
-            // Open city list & zoomed world pictures + checks
+            if (ds.name === "1c-150q") {
+              await checkPartialCity(page, vp.touch)
+              await checkCityReturn(page, ds, datasets.map(d => d.project), vp.width, vp.name, savedPictures)
+              audited++
+            }
             if (ds.shotDetail && ds.expectedFields.length > 0) {
-              const clicked = await page.eval<boolean>(`(() => {
-                const btn = document.querySelector('button.atlas-city[data-place^="city:"]');
-                if (!btn) return false;
-                btn.click();
-                return true;
+              const point = await page.eval<{ x: number; y: number }>(`(() => {
+                const r = document.querySelector("button.atlas-city").getBoundingClientRect();
+                return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
               })()`)
-              if (!clicked) {
-                failures.push(`${tag}/city: could not click city`)
-              } else {
-                await page.waitFor(`document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"]')`, `${tag} city sheet`)
-                await settle(page)
-                const sheetRep = await page.eval<WorldAudit>(WORLD_AUDIT_EXPR({
-                  touch: vp.touch,
-                  wide: vp.wide,
-                  expectedFields: ds.expectedFields,
-                  checkWorldFit: false,
-                  expectCitySheet: true,
-                }))
-                pushIssues(`${tag}/city`, sheetRep)
-                const cityFile = join(outDir, `city-${ds.name}-${vp.width}.png`)
-                await page.screenshot(cityFile)
-                savedPictures.push(cityFile)
-
-                if (!vp.wide) {
-                  await page.eval(`document.querySelector(".atlas-sheet-close")?.click()`)
-                  await page.waitFor(`!document.querySelector('.atlas-sheet[data-open="true"]')`, `${tag} close city sheet`)
-                  await settle(page)
-                }
-              }
+              if (vp.touch) await page.touchTap(point.x, point.y)
+              else await page.mouseClick(point.x, point.y)
+              await checkCity(page, tag)
+              audited++
+              const cityFile = join(outDir, `city-${ds.name}-${vp.name}.png`)
+              await page.screenshot(cityFile)
+              savedPictures.push(cityFile)
+              await page.eval('document.querySelector(".atlas-city-back").click()')
+              await page.waitFor('document.querySelector(".atlas-world")', "Back to world")
+              await settle(page)
 
               // Zoom in twice -> picture -> Zoom out -> Whole world
               const beforeScale = await page.eval<number>(WORLD_SCALE_EXPR)
@@ -584,7 +780,7 @@ async function run(): Promise<number> {
               if (!z1 || !z2 || !(zoomedScale > beforeScale * 1.05)) {
                 failures.push(`${tag}/zoom: Zoom in did not enlarge world (${beforeScale.toFixed(3)} -> ${zoomedScale.toFixed(3)})`)
               }
-              const zoomFile = join(outDir, `zoomed-${ds.name}-${vp.width}.png`)
+              const zoomFile = join(outDir, `zoomed-${ds.name}-${vp.name}.png`)
               await page.screenshot(zoomFile)
               savedPictures.push(zoomFile)
 
@@ -597,235 +793,240 @@ async function run(): Promise<number> {
                 wide: vp.wide,
                 expectedFields: ds.expectedFields,
                 checkWorldFit: true,
-                expectCitySheet: false,
               }))
               pushIssues(`${tag}/reset`, resetRep)
             }
           }
+          for (const ds of datasets) {
+            const tag = `${ds.name}/${vp.name}`
+            try {
+              await auditDataset(ds, tag)
+            } catch (err) {
+              failures.push(`${tag}: ${diagnostic(err)}`)
+            }
+          }
+        } catch (err) {
+          failures.push(`${vp.name}: ${diagnostic(err)}`)
         } finally {
-          await page.close()
+          await current?.close()
         }
       }
 
-      record(
-        1,
+      return [
         failures.length === 0,
         failures.length === 0
-          ? `All ${audited} world/city/zoom states across 360/390/1440 x ${datasets.length} datasets passed (0 overlaps, clear of controls, full names, >=44px targets, 0 sideways scroll)`
-          : `${failures.length} failure(s) across ${audited} states: ${failures.slice(0, 6).join(" | ")}`,
-      )
-    }
+          ? `All ${audited} world/city/zoom states across ${viewports.map(v => v.name).join(", ")} x ${datasets.length} datasets passed (0 overlaps, clear of controls, full names, >=44px targets, 0 sideways scroll)`
+          : `${failures.length} failure(s) across ${audited} states: ${failures.join(" | ")}`,
+      ]
+    })
 
     // 2. Reduced motion: 0 running animations and two shots 1s apart are identical
-    {
-      const page = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark" })
-      try {
-        await signIn(page, app.url, app.key)
-        await page.cdp("Emulation.setEmulatedMedia", {
-          features: [
-            { name: "prefers-color-scheme", value: "dark" },
-            { name: "prefers-reduced-motion", value: "reduce" },
-          ],
-        })
-        await openWorld(page, madeUp, "reduced-motion")
-        await Bun.sleep(150)
+    await phoneCheck(2, "Reduced motion", async page => {
+      await signIn(page, app.url, app.key)
+      await page.cdp("Emulation.setEmulatedMedia", {
+        features: [
+          { name: "prefers-color-scheme", value: "dark" },
+          { name: "prefers-reduced-motion", value: "reduce" },
+        ],
+      })
+      await openWorld(page, madeUp, "reduced-motion")
+      await Bun.sleep(150)
 
-        const running = await page.eval<string[]>(`(() =>
-          document.getAnimations({ subtree: true })
-            .filter(a => a.playState === "running")
-            .map(a => (a.effect?.target?.tagName || "?") + ":" + (a.animationName || a.id || "anim"))
-        )()`)
-        const s1 = Buffer.from((await page.cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })).data, "base64")
-        await Bun.sleep(1_000)
-        const s2 = Buffer.from((await page.cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })).data, "base64")
-        const same = s1.equals(s2)
+      const running = await page.eval<string[]>(`(() =>
+        document.getAnimations({ subtree: true })
+          .filter(a => a.playState === "running")
+          .map(a => (a.effect?.target?.tagName || "?") + ":" + (a.animationName || a.id || "anim"))
+      )()`)
+      const s1 = Buffer.from((await page.cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })).data, "base64")
+      await Bun.sleep(1_000)
+      const s2 = Buffer.from((await page.cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })).data, "base64")
+      const same = s1.equals(s2)
 
-        record(
-          2,
-          running.length === 0 && same,
-          running.length === 0 && same
-            ? `Reduced motion: 0 running animations, two shots 1s apart match (${s1.length} B)`
-            : `Reduced motion failed: running=[${running.join(", ")}], identical=${same}`,
-        )
-      } finally {
-        await page.close()
-      }
-    }
+      return [
+        running.length === 0 && same,
+        running.length === 0 && same
+          ? `0 running animations, two shots 1s apart match (${s1.length} B)`
+          : `Reduced motion failed: running=[${running.join(", ")}], identical=${same}`,
+      ]
+    })
 
     // 3. Chat, draft persistence across map -> chat -> reload -> map, and Back from quest opened via city list
-    {
-      const page = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark" })
-      try {
-        await signIn(page, app.url, app.key)
-        const pid = madeUp.project.id
-        const draft = "Check lantern print margins before shipping"
-        await openWorld(page, madeUp, "chat-draft")
+    await phoneCheck(3, "Chat, draft and quest Back", async page => {
+      await signIn(page, app.url, app.key)
+      const draft = "Check lantern print margins before shipping"
+      await openWorld(page, madeUp, "chat-draft")
 
-        await page.eval(`document.querySelector(".atlas .write textarea").focus()`)
-        await page.type(draft)
-        await page.eval(`document.querySelector(".atlas .write textarea")?.blur()`)
-        await settle(page)
+      await page.eval(`document.querySelector(".atlas .write textarea").focus()`)
+      await page.type(draft)
+      await page.eval(`document.querySelector(".atlas .write textarea")?.blur()`)
+      await settle(page)
 
-        const godPt = await page.eval<{ x: number; y: number }>(`(() => {
-          const b = [...document.querySelectorAll(".tabbar button")].find(x => (x.textContent || "").trim() === "God");
-          const r = b.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`)
-        await page.touchTap(godPt.x, godPt.y)
-        await page.waitFor(`/^\\/[a-z0-9-]+\\/chat$/.test(location.pathname) && document.querySelector(".chatpane")`, "1-tap chat")
-        await settle(page)
-        const inChat = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
+      const godPt = await page.eval<{ x: number; y: number }>(`(() => {
+        const b = [...document.querySelectorAll(".tabbar button")].find(x => (x.textContent || "").trim() === "God");
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`)
+      await page.touchTap(godPt.x, godPt.y)
+      await page.waitFor(`/^\\/[a-z0-9-]+\\/chat$/.test(location.pathname) && document.querySelector(".chatpane")`, "1-tap chat")
+      await settle(page)
+      const inChat = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
 
-        await page.reload()
-        await page.waitFor(`document.querySelector(".chatpane .write textarea")`, "chat after reload")
-        await settle(page)
-        const afterReload = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
+      const beforeReload = await page.eval<number>("performance.timeOrigin")
+      await page.reload()
+      await page.waitFor(`performance.timeOrigin !== ${beforeReload} && /^\\/[a-z0-9-]+\\/chat$/.test(location.pathname) && document.querySelector(".chatpane .write textarea")`, "chat after reload")
+      await settle(page)
+      const afterReload = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
 
-        const mapPt = await page.eval<{ x: number; y: number }>(`(() => {
-          const b = [...document.querySelectorAll(".tabbar button")].find(x => (x.textContent || "").includes("Map"));
-          const r = b.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`)
-        await page.touchTap(mapPt.x, mapPt.y)
-        await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "back to map")
-        await settle(page)
-        const backOnMap = await page.eval<string>(`document.querySelector(".atlas .write textarea")?.value ?? ""`)
+      const mapPt = await page.eval<{ x: number; y: number }>(`(() => {
+        const b = [...document.querySelectorAll(".tabbar button")].find(x => (x.textContent || "").includes("Map"));
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`)
+      await page.touchTap(mapPt.x, mapPt.y)
+      await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "back to map")
+      await settle(page)
+      const backOnMap = await page.eval<string>(`document.querySelector(".atlas .write textarea")?.value ?? ""`)
 
-        // Clear draft
-        await page.eval(`(() => {
-          const ta = document.querySelector(".atlas .write textarea");
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
-        })()`)
+      // Clear draft
+      await page.eval(`(() => {
+        const ta = document.querySelector(".atlas .write textarea");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`)
 
-        // Open a city -> open a quest row -> Back returns to map
-        await page.eval(`document.querySelector('button.atlas-city[data-place^="city:"]')?.click()`)
-        await page.waitFor(`document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"] .atlas-fold-row')`, "city quest row")
-        await page.eval(`document.querySelector('.atlas-sheet[data-open="true"][data-kind="city"] .atlas-fold-row')?.click()`)
-        await page.waitFor(`document.querySelector("main.questpage .qp-back")`, "quest page opened")
-        await settle(page)
-        await page.eval(`document.querySelector("main.questpage .qp-back").click()`)
-        await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
+      // A quest returns to its city, then World returns to the map.
+      await page.eval(`document.querySelector('button.atlas-city[data-place^="city:"]')?.click()`)
+      await page.waitFor('document.querySelector(".atlas-city-card")', "city quest card")
+      await page.eval('document.querySelector(".atlas-city-card").click()')
+      await page.waitFor(`document.querySelector("main.gq-page")`, "quest page opened")
+      const back = `document.querySelector('main.gq-page button[aria-label="Back to the city"]')`
+      await page.waitFor(back, "quest header Back button")
+      await settle(page)
+      await page.eval(`${back}.click()`)
+      await page.waitFor('document.querySelector(".atlas-city-back")', "Back to city")
+      await page.eval('document.querySelector(".atlas-city-back").click()')
+      await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
 
-        const ok = inChat === draft && afterReload === draft && backOnMap === draft
-        record(
-          3,
-          ok,
-          ok
-            ? "Chat, draft (map -> chat -> reload -> map), city quest open and Back to map all passed"
-            : `Draft mismatch: inChat=${JSON.stringify(inChat)} reload=${JSON.stringify(afterReload)} map=${JSON.stringify(backOnMap)}`,
-        )
-      } finally {
-        await page.close()
-      }
-    }
+      const ok = inChat === draft && afterReload === draft && backOnMap === draft
+      return [
+        ok,
+        ok
+          ? "Chat, draft (map -> chat -> reload -> map), city quest open and Back to map all passed"
+          : `Draft mismatch: inChat=${JSON.stringify(inChat)} reload=${JSON.stringify(afterReload)} map=${JSON.stringify(backOnMap)}`,
+      ]
+    })
 
     // 4. Open keyboard (390x430 focused): box & send visible, >= 16 px font, draft stays, 0 sideways scroll
-    {
-      const page = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark" })
-      try {
-        await signIn(page, app.url, app.key)
-        const draft = "Draft kept while phone keyboard is open"
-        await openWorld(page, madeUp, "open-keyboard")
+    await phoneCheck(4, "Open keyboard 390x430", async page => {
+      await signIn(page, app.url, app.key)
+      const draft = "Draft kept while phone keyboard is open"
+      await openWorld(page, madeUp, "open-keyboard")
 
-        await page.eval(`document.querySelector(".atlas .write textarea").focus()`)
-        await page.type(draft)
-        await page.setViewport({ width: 390, height: 430, mobile: true, theme: "dark" })
-        await settle(page)
+      const input = `document.querySelector('main.atlas .atlas-stage-col form.say .write textarea[aria-label="Message"]')`
+      await page.waitFor(input, "Atlas Composer")
+      await page.waitFor(`!document.querySelector("main.atlas").getAnimations().some(a => a.playState === "running")`, "map entrance settled")
+      const target = await page.eval<{ x: number; y: number }>(`(() => {
+        const ta = ${input};
+        if (ta.value !== "") throw new Error("Expected an empty draft in the fresh Atlas context");
+        const r = ta.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`)
+      await page.touchTap(target.x, target.y)
+      await page.waitFor(`document.activeElement === ${input}`, "Atlas Composer focus")
+      await page.type(draft)
+      await page.waitFor(`document.activeElement === ${input} && ${input}.value === ${JSON.stringify(draft)}`, "focused Atlas draft")
+      await page.setViewport({ width: 390, height: 430, mobile: true, theme: "dark" })
+      await page.waitFor("innerWidth === 390 && innerHeight === 430", "keyboard viewport")
+      await settle(page)
 
-        const kb = await page.eval<{
-          focused: boolean
-          taOk: boolean
-          sendOk: boolean
-          fontSize: number
-          draftVal: string
-          overflowX: boolean
-        }>(`(() => {
-          const W = window.innerWidth, H = window.innerHeight;
-          const ta = document.querySelector(".atlas .write textarea");
-          const send = document.querySelector(".atlas .write .send");
-          const tr = ta.getBoundingClientRect();
-          const sr = send.getBoundingClientRect();
-          const visibleHit = (el, r) => {
-            if (!(r.width > 0 && r.height > 0 && r.left >= -0.5 && r.top >= -0.5 && r.right <= W + 0.5 && r.bottom <= H + 0.5)) return false;
-            const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            return Boolean(h && (h === el || el.contains(h)));
-          };
-          return {
-            focused: document.activeElement === ta,
-            taOk: visibleHit(ta, tr),
-            sendOk: visibleHit(send, sr),
-            fontSize: parseFloat(getComputedStyle(ta).fontSize),
-            draftVal: ta.value,
-            overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
-          };
-        })()`)
+      const kb = await page.eval<{
+        focused: boolean
+        taOk: boolean
+        sendOk: boolean
+        fontSize: number
+        draftVal: string
+        overflowX: boolean
+      }>(`(() => {
+        const W = window.innerWidth, H = window.innerHeight;
+        const ta = ${input};
+        const send = ta.form.querySelector('button.send[aria-label="Send"]');
+        const tr = ta.getBoundingClientRect();
+        const sr = send.getBoundingClientRect();
+        const visibleHit = (el, r) => {
+          if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+          if (!(r.width > 0 && r.height > 0 && r.left >= -0.5 && r.top >= -0.5 && r.right <= W + 0.5 && r.bottom <= H + 0.5)) return false;
+          const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return Boolean(h && (h === el || el.contains(h)));
+        };
+        return {
+          focused: document.activeElement === ta,
+          taOk: visibleHit(ta, tr),
+          sendOk: !send.disabled && visibleHit(send, sr),
+          fontSize: parseFloat(getComputedStyle(ta).fontSize),
+          draftVal: ta.value,
+          overflowX: [document.documentElement, document.body, ta.closest("main.atlas"), ta.form, ta.parentElement]
+            .some(el => el.scrollWidth > el.clientWidth + 1),
+        };
+      })()`)
 
-        await page.eval(`(() => {
-          const ta = document.querySelector(".atlas .write textarea");
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
-          ta.dispatchEvent(new Event("input", { bubbles: true }));
-        })()`)
-
-        const pass = kb.focused && kb.taOk && kb.sendOk && kb.fontSize >= 16 && kb.draftVal === draft && !kb.overflowX
-        record(
-          4,
-          pass,
-          `Open keyboard 390x430: focused=${kb.focused}, boxOk=${kb.taOk}, sendOk=${kb.sendOk}, font=${kb.fontSize}px, draftIntact=${kb.draftVal === draft}, overflowX=${kb.overflowX}`,
-        )
-      } finally {
-        await page.close()
-      }
-    }
+      const pass = kb.focused && kb.taOk && kb.sendOk && kb.fontSize >= 16 && kb.draftVal === draft && !kb.overflowX
+      return [
+        pass,
+        `focused=${kb.focused}, boxOk=${kb.taOk}, sendOk=${kb.sendOk}, font=${kb.fontSize}px, draftIntact=${kb.draftVal === draft}, overflowX=${kb.overflowX}`,
+      ]
+    })
 
     // 5. Blocked Atlas script -> fallback alert with Reload and chat link (>= 44 px)
-    {
-      const page = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark" })
-      try {
-        await signIn(page, app.url, app.key)
-        const pid = madeUp.project.id
-        await page.eval(`location.hash = "#w/${pid}/chat"`)
-        await page.waitFor(`document.querySelector(".chatpane")`, "chat before block")
-        await settle(page)
+    await phoneCheck(5, "Blocked Atlas script", async page => {
+      const script = await atlasScript(await browser.newPage(phone), app.url, app.key, madeUp)
+      await uncached(page)
+      await page.cdp("Network.setBlockedURLs", { urls: [script] })
+      await signIn(page, app.url, app.key)
+      const pid = madeUp.project.id
+      await page.eval(`location.hash = "#w/${pid}/chat"`)
+      await page.waitFor(`document.querySelector(".chatpane")`, "chat before opening blocked map")
+      await settle(page)
 
-        await page.cdp("Network.setCacheDisabled", { cacheDisabled: true })
-        await page.cdp("Network.setBlockedURLs", { urls: lazyAtlasUrls })
-        await page.eval(`location.hash = "#w/${pid}"`)
-        await page.waitFor(`document.querySelector('.atlas-fallback[role="alert"]')`, "atlas fallback alert", 12_000)
-        await settle(page)
+      await page.eval(`location.hash = "#w/${pid}"`)
+      await page.waitFor(`document.querySelector('.atlas-fallback[role="alert"]')`, "atlas fallback alert", 12_000)
+      await settle(page)
 
-        const fb = await page.eval<{ reloadH: number; chatH: number; chatHref: string }>(`(() => {
-          const root = document.querySelector('.atlas-fallback[role="alert"]');
-          const reload = [...root.querySelectorAll("button")].find(b => (b.textContent || "").trim() === "Reload");
-          const chat = root.querySelector('a[href="#w/${pid}/chat"]');
-          return {
-            reloadH: reload ? reload.getBoundingClientRect().height : 0,
-            chatH: chat ? chat.getBoundingClientRect().height : 0,
-            chatHref: chat ? chat.getAttribute("href") : "",
-          };
-        })()`)
+      const fb = await page.eval<{ x: number; y: number; detail: string }>(`(() => {
+        const root = document.querySelector('.atlas-fallback[role="alert"]');
+        const reload = [...root.querySelectorAll("button")].find(b => b.textContent.trim() === "Reload");
+        const chat = root.querySelector('a[href="#w/${pid}/chat"]');
+        function target(el, name) {
+          if (!el || el.disabled || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+            throw new Error(name + " missing, hidden or disabled");
+          }
+          const r = el.getBoundingClientRect();
+          const x = r.left + r.width / 2, y = r.top + r.height / 2;
+          if (r.width < 44 || r.height < 44 || !el.contains(document.elementFromPoint(x, y))) {
+            throw new Error(name + " not tappable at " + JSON.stringify(r));
+          }
+          return { x, y, height: r.height };
+        }
+        const button = target(reload, "Reload");
+        const link = target(chat, "Open chat #w/${pid}/chat");
+        return { ...button, detail: "Reload (" + button.height + "px), " + chat.getAttribute("href") + " (" + link.height + "px)" };
+      })()`)
 
-        const pass = lazyAtlasUrls.length > 0 && fb.reloadH >= 43.5 && fb.chatH >= 43.5 && fb.chatHref === `#w/${pid}/chat`
-        record(
-          5,
-          pass,
-          `Blocked Atlas script (${lazyAtlasUrls.length} chunk): fallback shown with Reload (${fb.reloadH.toFixed(0)}px) and chat link ${fb.chatHref} (${fb.chatH.toFixed(0)}px)`,
-        )
-      } finally {
-        await page.close()
-      }
-    }
+      await page.cdp("Network.setBlockedURLs", { urls: [] })
+      await page.touchTap(fb.x, fb.y)
+      await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector("main.atlas .atlas-world")`, "Reload restores map")
+      return [true, `${script} showed fallback with ${fb.detail}, Reload restored the map`]
+    })
   } finally {
-    await browser?.close()
+    await browser.close()
     await app.close()
   }
 
   console.log(`\nPictures (${savedPictures.length}) in ${outDir}:`)
   for (const f of savedPictures.sort()) console.log(`  ${f}`)
 
-  const failed = results.filter(r => !r.pass)
-  console.log(`\n${results.length - failed.length}/${results.length} checks passed (Chrome: ${basename(chromeBin!)})`)
-  return failed.length ? 1 : 0
+  const passed = results.filter(Boolean).length
+  console.log(`\n${passed}/5 checks passed (Chrome: ${basename(chromeBin!)})`)
+  return results.length === 5 && passed === 5 ? 0 : 1
 }
 
 let exitCode = 1

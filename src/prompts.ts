@@ -6,6 +6,9 @@ import { parkedRef } from "./t3.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
+import { modelList } from "./catalog.ts"
+import { rulesOf } from "./taught.ts"
+import { teachText } from "./teach.ts"
 
 const json = (shape: string) => `End with one \`\`\`json block, exact shape, nothing after:\n${shape}`
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
@@ -31,12 +34,12 @@ export const GOD = `God,edit no code. Review/deep question:look-only quest,keep 
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]`,
-  leader: `- leader: "leader":"Name" in quests[] if named`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]; add=same topic, new topic->quests[]; filters=add`,
+  leader: `- leader: quests[] "leader":"Name" if named`,
   small: `- small: add "small":true in quests[] for one clear riskless change in 1-2 places (word, colour, size, order, link, known small fix); in doubt leave it out.`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] ->God;note:"answer"`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] repeating; "schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] own threads:Schedules page only; note:"answer"`,
-  remember: `- remember: "remember":["fact"] lasting facts;note:"answer"`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] answer`,
+  routines: `- routines:"routines":[{"when":"English","text":""}] repeats;"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] answer; owner's threads:Schedules page`,
+  remember: `- remember: "remember":["lasting fact"] answer`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
   todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add,short). Only asked promises, one-off reminders, deferred parts (no quest); after N=act when live, with N=done by N.`,
   shared: `- shared: Several write; hide other Gods/folder`,
@@ -136,6 +139,7 @@ export type GodState = {
   fix?: string
   instructions?: string
   notes: string[]; near?: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
+  teach?: string; examples?: string
   todos?: string[]
   todoNews?: string[]
   now?: string
@@ -158,6 +162,8 @@ export type GodDelta = {
   todoNews?: string[]
   now?: string
   routing?: string
+  teach?: string
+  examples?: string
   leaders?: string[]
   gods?: string[]
   /** What others wrote since this thread was last told, where several people write. */
@@ -178,10 +184,10 @@ ${part("Notes:", notes.join("\n"))}`
 
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}${x.now ? ` Now: ${x.now}.` : ""}
-${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godRead = (
   contents: string,
@@ -246,14 +252,19 @@ ${refusals.map(r => r.path ? `- ${r.path}: ${r.error}` : `- ${r.error}`).join("\
 ${part("Already done (do not repeat these):", opts?.done)}Do not include "save". Give only your honest answer to any remaining question or part of the note without claiming the refused items were saved, and close every open note. Same \`\`\`json block as before.
 ${part("Open notes (handle every one):", notes.join("\n"))}`
 
-const modelGuide = (p: Project) => {
+export const modelGuide = (p: Project, wish = "") => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
+  const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n`
+  const rules = teachText(rulesOf(p), modelList().models, partyModels, wish)
+  if (rules) return `${tiers}The owner's rules, the first one that fits wins:
+${rules}
+For each task set "rule" to the R number whose kind of work it is, and "model" to its model. Rule not usable now: still name it, leave "model" empty; Ichor takes the next that fits. A model that the person names in this quest wins: set "model", leave "rule" empty. No rule fits: leave both empty. When one is at its limit, Ichor takes the next that fits. Leave "judge" empty for the usual Angel; whoever built something never checks it.${p.routing?.trim() ? " These rules win over the owner's older words." : ""}`
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n${p.routing?.trim() ? "The owner's text about models decides which to name." : `Name the model of each task: ${partyModels[0]} for simple parts (one place, clear words, little to think about), ${partyModels.slice(1).join(" or ") || partyModels[0]} for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
+    ? `${tiers}${p.routing?.trim() ? "The owner's text about models decides which to name." : `Name the model of each task: ${partyModels[0]} for simple parts (one place, clear words, little to think about), ${partyModels.slice(1).join(" or ") || partyModels[0]} for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","rule":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 const SPLIT_JSON = `{"campaign":"short name","split":[{"n":1,"title":"short","goal":"complete goal with its own 'True when done'","after":[]}],"tavern":[],"helped":[]}`
 
@@ -288,6 +299,9 @@ Never name commands that change HOME (then mise does not find bun); isolate insi
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
 ${LEADER_CATALOGUE}`
 
+/** Without any rules a task has none to name. */
+const planJson = (p: Project, shape: string) => teachText(rulesOf(p), modelList().models, allowedFor(p, "party")) ? shape : shape.replace('"rule":"",', "")
+
 export const shorter = (lines: string[], proof: string[] = []) => {
   const parts: string[] = []
   if (lines.length) parts.push(`Your plan is over the limit:\n${lines.map(l => `- ${l}`).join("\n")}`)
@@ -299,6 +313,9 @@ export const shorter = (lines: string[], proof: string[] = []) => {
       : "Fix the proof entries"
   return `${parts.join("\n\n")}\n\n${fix} and send the whole plan again in the same JSON block as before.`
 }
+
+/** What the quest wishes, to pick the examples that fit. */
+const wishText = (q: Quest) => [q.title, q.goal, ...(ownWordsOf(q) ?? [])].join("\n")
 
 export const askCut = (big: Pick<TooBig, "reasons">) =>
   `Your plan is big (${big.reasons.join(" and ")}).\n\nCut it into 2 to 5 smaller independent goals using the cut JSON instead of the plan:\n${SPLIT_JSON}\n\nIf it truly cannot be cut (such as one mechanical change over many files), send the same plan again in the plan JSON block as before.`
@@ -320,14 +337,26 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("Left the fast lane:", fromSmall)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("Left the fast lane:", fromSmall)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
 1 task if small, else as many side by side as the files allow; each brief self-contained.
 ${PLAN_RULES}${allowCut ? `\n${SPLIT_RULE}` : ""}
 
-${json(PLAN_JSON)}`
+${json(planJson(p, PLAN_JSON))}`
+}
+
+export const SMALLER = "\u0000whole-quest\n"
+export type Rest = NonNullable<Quest["rest"]> & { movedFindings?: number[]; pageOnly?: boolean; omitted?: string[] }
+
+function scope(rest?: Rest) {
+  if (!rest) return ""
+  const where = rest.quest ? `moved to quest ${rest.quest}` : rest.pageOnly ? "left on this quest's page for the owner" : ""
+  const omitted = where ? rest.omitted : rest.what
+  return (where ? `This was ${where} and is no fault here. This cut overrides the original wishes, tests and earlier findings ONLY for the work below. For a wholly moved wish use "there":true and "saw":"${where}". Prove every retained part, including mixed wishes, as strictly as before.
+${fullBullets(rest.what)}
+` : "") + part("This was left out on purpose, because it only measures or tries out, and is no fault (there:true, saw: left out):", fullBullets(omitted))
 }
 
 export const replan = (p: Project, q: Quest, x: {
@@ -335,6 +364,7 @@ export const replan = (p: Project, q: Quest, x: {
   brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; siblings?: readonly CampaignSibling[]
 }) => {
+  const smaller = q.advice?.startsWith(SMALLER)
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
@@ -348,17 +378,20 @@ export const replan = (p: Project, q: Quest, x: {
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
-${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", smaller ? q.advice?.slice(SMALLER.length) : q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
-${q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
+${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
+${scope(q.rest)}${smaller ? `The God cut this quest smaller. Keep a useful delivery now. Return tasks:[] only if completed implementation is ready for review.
+${part("Open findings:", q.findings?.filter(f => f.open).map(f => `#${f.n} [${f.weight}] ${f.text}`).join("\n"))}
+Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
+` : q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 
-${json(q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON)}`
+${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","ask":false') : q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */
@@ -416,6 +449,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
   const pendingBriefs = [t.brief, ...(x.tasks ?? []).filter(o => o.role === "repair" && o.state !== "done").map(o => o.brief)]
   const earlier = (q.findings ?? [])
     .filter(f => f.weight === "must" && f.text
+      && !(q.rest as Rest | undefined)?.movedFindings?.includes(f.n)
       && !q.left?.findings.includes(f.n)
       && !pendingBriefs.some(b => b.includes(f.text)))
     .map(f => oneLine(f.text, 200))
@@ -487,17 +521,14 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part">): { n: number
 export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
-    ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
+    ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : (q.rest as Rest | undefined)?.movedFindings?.includes(f.n) ? "deferred" : "repaired"}]: ${f.text}`).join("\n")
     : undefined
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
-` : ""}${q.rest ? `
-${q.rest.quest ? `This was moved to quest ${q.rest.quest} and is no fault here ("there": true, "saw": "moved to quest ${q.rest.quest}"):` : `This was left out on purpose, because it only measures or tries out, and is no fault ("there": true, "saw": "left out"):`}
-${bullets(q.rest.what)}
-` : ""}${x.righted?.length ? `
+` : ""}${scope(q.rest)}${x.righted?.length ? `
 These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
 ${bullets(x.righted)}
 ` : ""}${x.cars?.length ? `
@@ -511,6 +542,7 @@ Ichor compiled and tested exactly this version already: never run the whole chec
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass when there is no "must". The whole check of the repository runs after it is live, so it is not yours.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
+What can only exist once this is live (use by real people, numbers from real days, real chats) is never a "must" and no reason to fail: "there": false with "live": true, or "stops": "live" in "findings", and say in "saw" what to look at then. Try as much of it as you can with made-up data now.
 "findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. It goes live now, and Ichor repairs all "later" ones right after in one small quest. Before you write "must", ask: would the person rather wait another round than have this today? "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
 "plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
@@ -518,7 +550,7 @@ Pass when there is no "must". The whole check of the repository runs after it is
 Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 "learned": lasting facts ("memory") / proven workflows ("skills"); mostly empty.
 
-${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[],"pair":null,"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null,"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 }
 
 export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string; known?: string }) => {
@@ -526,13 +558,16 @@ export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
   const parked = x.parked
     ? `Unfinished work from an earlier try is on ${x.base}; bring in origin/${questBranch} if newer and continue.${x.conflict ? ` (Conflicting commits on origin/${x.conflict} were left out.)` : ""}`
     : undefined
-  const shape = `{"done":true,"small":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
+  const shape = `{"done":true,"small":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[{"run":"bun deploy/tests/label.ts","exit":0,"minutes":2,"before":true,"files":["deploy/tests/label.ts"]}],"shots":[]}`
   return `Small quest ${q.n} in "${p.name}" (fast lane builder). Branch ${x.branch} from ${x.base}.
 
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
-Look at the repository, make the change, prove it (run the checks of the repository; for visible changes save <=3 screenshots in $HOME/ichor/shots/ without committing as {"file":"/abs/path.png","what":"shows"}, else shots:[]), commit and push: git push -u origin HEAD:${x.branch} (no other branch).
+Look at the repository, make the change, write or adjust one small test that shows it, commit and push: git push -u origin HEAD:${x.branch} (no other branch).
+Only write; somebody waits for this, so be done in two minutes. Start no browser and no app, take no pictures (shots:[]), look for no tools, run no whole check and do not compare old and new: right after you Ichor runs your command on both, and the Angel looks at the page. You may run your one command once, when it ends within 20 seconds.
+For a completed change, put exactly one short, repeatable command in "proof" that demonstrates this particular change. Replace the example with your actual command, expected exit code and time limit in minutes. Ichor runs it in a fresh checkout with dependencies installed and no running server.
+If a regression test can show the old failure, set before:true and list in "files" only the test files Ichor should copy onto the old code. The command must fail there and pass on the change. Otherwise use before:false and files:[].
 Never in the fast lane: deleting any file, changing more than 8 files, package.json, lock files, .env*, CI workflows, container or infrastructure files, or any path about signing in (auth, login, session, oauth, password), access (access, rights, allow, member, invite, permission), keys (secret, key, token, credential), saved data (store, storage, database, schema, migration, sql), money (money, rent, wallet, cost, payment, billing, invoice, checkout, price), deleting (delete, remove, cleanup, purge) or going live (deploy, release; except deploy/tests/ and deploy/{trial,shots,smoke,push,made-up}.ts). In Ichor itself also never its engine and what guards it: src/quests.ts, god.ts, small.ts, prompts.ts, models.ts, main.ts, git.ts, github.ts, github-app.ts, access.ts, rights.ts, allow.ts, member.ts, shared.ts, rent-*.ts, types.ts and the other files directly in src/ that run agents, servers, proofs or going live. Ichor checks the files you really changed.
 If it is not one clear riskless change in one or two places, or would touch any forbidden place, change nothing more and answer done:false, small:false with what you found in summary.
 
@@ -548,14 +583,14 @@ export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Files:", x.files)}
-Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, the checks of the repository, and one picture in $HOME/ichor/shots/ (never commit) if visible (when the repo has \`bun run phone\` and the change is visible, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots"). No long trial, no wider review.
+Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, the checks of the repository, and one picture of the changed place at 390 px in $HOME/ichor/shots/ (never commit) if visible, in "shots". Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: three minutes are enough.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
-"asked": 1/wish; "proof": proving IDs ([]). When "there": false, set "was" and "plain".
+Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain", and "live": true when it can only be seen once this is live (real use, real days): that is no reason to fail.
 "findings": "must" only for what is unsafe, broken, fails a check, or missing from what was asked; else "later". "plain": <=90 chars, user's language, no file/function names.
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 
-${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":[],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[]}`)}`
+${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:

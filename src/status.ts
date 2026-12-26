@@ -827,7 +827,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   },
 
   "push?": (_q, _qTasks, opts) => {
-    const label = opts.live ? "Put it live" : "Add it to the project"
+    const label = opts.live ? "Go live" : "Add it to the project"
     return {
       now: "The Angel passed this quest and it is ready.",
       next: opts.live ? "Once you approve, it will be added and go live." : "Once you approve, it will be added to the project.",

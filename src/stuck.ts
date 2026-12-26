@@ -854,6 +854,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       ...t2,
       brief: nextBrief,
       ...(nextModel && { model: nextModel }),
+      ...(nextModel !== t2.model && { rule: undefined, stands: undefined }),
       state: "waiting",
       run: done,
       tries: Math.max(0, t2.tries - 1),
@@ -1037,7 +1038,7 @@ function executeTwiceSmaller(questId: string) {
     ...base,
     reasons: bumpExactReason(base.reasons, rKey),
     total: base.total + 1,
-    tried: [...(base.tried ?? []), { n: pending.n, do: "smaller", text: cutWord(pending.text, 200), at: Date.now() }].slice(-12),
+    tried: [...(base.tried ?? []), { n: pending.n, do: "smaller", text: cutWord(pending.text, 200), at: Date.now(), key: rKey }].slice(-12),
   }
   const chat = formatTwoLines(
     pending.reply,
@@ -2168,19 +2169,23 @@ export function applyWakeAnswer(
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake.n
 
-  const recordTry = (kind: string, text?: string): QuestHelp => ({
-    ...q.help!,
-    reasons: bumpReasons(q.help!.reasons, key, cause),
-    total: q.help!.total + 1,
-    mustAsk: undefined,
-    after: undefined,
-    afterId: undefined,
-    forIchor: undefined,
-    until: undefined,
-    then: undefined,
-    question: undefined,
-    tried: [...(q.help!.tried ?? []), { n: wakeN, do: kind, ...(text && { text: cutWord(text, 200) }), at: Date.now() }].slice(-12),
-  })
+  const recordTry = (kind: string, text?: string): QuestHelp => {
+    const reasons = bumpReasons(q.help!.reasons, key, cause)
+    const triedKey = reasons.find(r => sameReason(r.key, key, cause))?.key
+    return {
+      ...q.help!,
+      reasons,
+      total: q.help!.total + 1,
+      mustAsk: undefined,
+      after: undefined,
+      afterId: undefined,
+      forIchor: undefined,
+      until: undefined,
+      then: undefined,
+      question: undefined,
+      tried: [...(q.help!.tried ?? []), { n: wakeN, do: kind, ...(text && { text: cutWord(text, 200) }), at: Date.now(), ...(triedKey !== undefined && { key: triedKey }) }].slice(-12),
+    }
+  }
 
   const askOwner = (questionText: string, chatFallback1: string) => {
     const question = cutWord(hide(questionText), 160)
@@ -2240,6 +2245,7 @@ export function applyWakeAnswer(
     reopenQuest(p, q, {
       keepReplanned: true,
       forSmaller: fixText,
+      wholeQuest: true,
       help: nextHelp,
     })
     closeWakeNote(m.id, q.id, "answer")

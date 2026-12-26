@@ -284,7 +284,7 @@ export const GoLiveCard = memo(function GoLiveCard({
                   </div>
                 )
               })}
-              <div className="gl-details-item" data-state={notice.takeBack.state}>
+              <div className="gl-details-item gl-details-back" data-state={notice.takeBack.state}>
                 <dt className="gl-details-term">
                   <span>Can it be taken back?</span>
                   <span className="gl-details-state">{notice.takeBack.state}</span>
