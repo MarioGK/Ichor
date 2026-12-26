@@ -3625,7 +3625,7 @@ export function QuestPageView({
             {/* COLUMN 3: The Battlefield (Judge's Fight & Parts Map) */}
             {hasBattlefield && (
               <div className="gq-col-battle">
-                <QuestDetails label="Parts and verification" open={workDetailsOpen}>
+                <QuestDetails label="Parts and verification" open={workDetailsOpen} reveal={activeCiteJump?.seq}>
                   {showFight && (
                     <JudgeFight
                       onMark={markProof}

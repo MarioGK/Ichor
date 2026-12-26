@@ -339,6 +339,9 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
   // Where this quest was refused twice it goes last.
   const others = well.filter(s => !shuns(s.id, p.id, quest)), fit = others.length ? others : well
+  // A preference probe (e.g. the busiest rented Angel server) can see just one candidate.
+  // Let the caller try all compatible servers before retrying one that refused this quest.
+  if (ask && quest && can && well.length && !others.length) return { full: "Try another server for this quest.", cause: "room" }
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
     const best = bestOf(fit.map(s => ({ s, r: room(s) })))

@@ -1,16 +1,21 @@
-import type { ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import type { Quest } from "../../types.ts"
 import { snippet } from "../../reply.ts"
 import type { Wound } from "./fight.tsx"
 import { Glyph } from "./kit.tsx"
 import css from "./quest-summary.css" with { type: "text" }
 
-export function QuestDetails({ label, children, open }: {
+export function QuestDetails({ label, children, open, reveal }: {
   label: string
   children: ReactNode
   open?: boolean
+  reveal?: number
 }) {
-  return <details className="gq-fold" open={open || undefined}>
+  const details = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (open && details.current) details.current.open = true
+  }, [open, reveal])
+  return <details ref={details} className="gq-fold" open={open || undefined}>
     <summary className="gq-fold-head">
       <span className="gq-fold-left">
         <Glyph name="down" size={14} className="gq-fold-chev" />

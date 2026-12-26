@@ -775,7 +775,7 @@ export const VictoryHero = memo(function VictoryHero({
 
       <QuestFindings quest={q} wounds={guest ? wounds.filter(w => w.weight === "must") : wounds} />
       {(summary !== result || q.look || shotList.length > 0 || evidenceList.length > 0 || rounds.length > 0 || healedWounds.length > 0 || (!guest && laterWounds.length > 0)) &&
-        <QuestDetails label="Verification details" open={!!citeOpen || /^(?:evidence|later|rounds)$/.test(flashed ?? "")}>
+        <QuestDetails label="Verification details" open={!!citeOpen || /^(?:evidence|later|rounds)$/.test(flashed ?? "")} reveal={citeOpen?.seq}>
           {summary !== result && <div className="jf-v-new" {...builtCite}><Markdown text={summary} place={place} /></div>}
           {healedWounds.length > 0 && <ul className="jf-later-list" aria-label="Cleared problems">
             {healedWounds.map(w => <li key={w.key} data-finding={w.n}><Markdown text={w.text} place={place} /></li>)}

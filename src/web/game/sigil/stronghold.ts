@@ -4,7 +4,8 @@ import type { CityLight } from "./city.ts"
 const path = (fill: string, d: string) => `<path fill="${fill}" d="${d}"/>`
 const scene = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100">${body}</svg>`
 
-export function stronghold(slot: number, stage: number, tone: CityLight, glow = false, cracked = false) {
+export function stronghold(slot: number, stage: number, tone: CityLight, glow = false, cracked = false, pin = false) {
+  if (pin) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path stroke="#050608" fill="${tone === "you" ? "#f2b632" : tone === "run" ? "#ff5c6c" : "#c4d2e3"}" d="M5 0 10 5 5 10 0 5Z"/></svg>`
   const capital = slot < 0
   const kind = capital ? 0 : slot % 5
   const light = tone === "you" ? "#ffcc60" : tone === "run" ? "#ff4056" : "#c9daeb"
@@ -60,14 +61,4 @@ export function stronghold(slot: number, stage: number, tone: CityLight, glow = 
   body += path("#57637a","M58 99L76 88H84L103 99 83 94 73 94Z")
   if (cracked) body += path(ink,"M87 4L73 35 84 37 72 61 79 59 68 88 88 54 82 55 93 32 83 30Z")
   return scene(glow ? path("#ffe6dc", lamps) : body)
-}
-
-/** Nested contours share the same edges at the tile boundary. */
-export function contours() {
-  let d = ""
-  for (let i = 0; i < 9; i++) {
-    const a = i * 6
-    d += `M${35+a} 0C${35+a} 82 ${178-a} 46 ${178-a} 118S${35+a} 161 ${35+a} 240`
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><path d="${d}" fill="none" stroke="#53627c" stroke-width=".8"/></svg>`
 }

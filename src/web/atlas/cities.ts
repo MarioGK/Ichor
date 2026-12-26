@@ -544,7 +544,7 @@ export function citadelCaption(delivered: number, stuck: number): { text: string
   return { text: `${d} delivered`, damaged: false }
 }
 
-function wrapName(name: string, maxW: number, font: number): { lines: string[]; brokeWord: boolean } {
+export function wrapName(name: string, maxW: number, font: number): { lines: string[]; brokeWord: boolean } {
   const clean = name.replace(/\s+/g, " ").trim()
   if (!clean) return { lines: [], brokeWord: false }
   const limit = Math.max(font, maxW)

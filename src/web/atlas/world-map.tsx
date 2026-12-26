@@ -3,7 +3,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -16,13 +15,13 @@ import {
 import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Button } from "../game/kit.tsx"
-import { contours, stronghold } from "../game/sigil/stronghold.ts"
+import { landmarkLayout } from "./landmarks.ts"
+import { stronghold } from "../game/sigil/stronghold.ts"
 import { useCamera } from "./camera.ts"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
   CONTROLS_H,
   placeWords,
-  worldLayout,
   type Box,
   type City,
   type WorldLayout,
@@ -45,8 +44,6 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
   height: number
   roads: WorldLayout["roads"]
 }) {
-  const patId = useId().replace(/[^a-z0-9]/gi, "")
-  const gridUrl = useMemo(() => svgUrl(contours()), [])
   const orderedRoads = useMemo(
     () => [...roads].sort((a, b) => ROAD_ORDER[a.tone] - ROAD_ORDER[b.tone]),
     [roads],
@@ -60,12 +57,6 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
       width={width}
       height={height}
     >
-      <defs>
-        <pattern id={`wg-${patId}`} width="240" height="240" patternUnits="userSpaceOnUse">
-          <image href={gridUrl} width="240" height="240" opacity="0.22" />
-        </pattern>
-      </defs>
-      <rect className="atlas-ground" x="0" y="0" width={width} height={height} fill={`url(#wg-${patId})`} />
       <g className="atlas-roads">
         {orderedRoads.map(r => (
           <path
@@ -96,12 +87,12 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(stronghold(city.slot, city.stage, city.tone)),
-    [city.slot, city.stage, city.tone],
+    () => svgUrl(stronghold(city.slot, city.stage, city.tone, false, false, art.y < 0)),
+    [city.slot, city.stage, city.tone, art.y],
   )
   const glowSrc = useMemo(
-    () => (city.tone === "run" ? svgUrl(stronghold(city.slot, city.stage, city.tone, true)) : undefined),
-    [city.slot, city.stage, city.tone],
+    () => (city.tone === "run" ? svgUrl(stronghold(city.slot, city.stage, city.tone, true, false, art.y < 0)) : undefined),
+    [city.slot, city.stage, city.tone, art.y],
   )
 
   const words = placeWords(city).trim()
@@ -115,7 +106,7 @@ const CityCard = memo(function CityCard({
         data-place={city.id}
         data-tone={city.tone}
         data-stage={city.stage}
-        data-stacked={art.y < item.body.y && art.y + art.h <= item.body.y || undefined}
+        data-pin={art.y < 0 || undefined}
         data-selected={selected || undefined}
         data-holds={city.holds.join(" ")}
         aria-label={ariaLabel}
@@ -229,6 +220,8 @@ export const WorldView = memo(function WorldView({
       <style>{css}</style>
       <div ref={stageRef} className="atlas-stage">
         <div ref={layerRef} className="atlas-world" style={worldStyle}>
+          <img className="atlas-realm" src="/realm-v1.webp" width="1344" height="756" alt="" draggable={false}
+            style={{ width: Math.max(layout.width, (layout.height + CONTROLS_H) * 16 / 9) }} />
           <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
 
           <Citadel
@@ -393,7 +386,7 @@ export const WorldMap = memo(function WorldMap({
   }
 
   const layout = useMemo(
-    () => worldLayout(stableRef.current.world, { width: size.width, height: size.height }),
+    () => landmarkLayout(stableRef.current.world, { width: size.width, height: size.height }),
     [key, size.width, size.height],
   )
 
