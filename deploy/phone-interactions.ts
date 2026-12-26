@@ -121,15 +121,21 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
   }
   const reduced = height - 300
   async function keyboard(run: () => Promise<void>, visualOnly = false) {
+    let emulated = visualOnly
     try {
       if (visualOnly) await page.setFakeVisualViewport!(reduced)
       else await page.setViewport(width, reduced, theme, false)
       await page.waitFor(visualOnly ? `visualViewport.height <= ${reduced + 1}` : `innerHeight <= ${reduced}`, "keyboard open", 4000)
+      if (!visualOnly && page.engine === "webkit" && page.setFakeVisualViewport &&
+          await page.eval(`Math.round(visualViewport.height) === ${height}`)) {
+        emulated = true
+        await page.setFakeVisualViewport(reduced)
+      }
       await settle(page)
       await run()
     } finally {
-      if (visualOnly) await page.setFakeVisualViewport!(null)
-      else await page.setViewport(width, height, theme, safeArea)
+      if (!visualOnly) await page.setViewport(width, height, theme, safeArea)
+      if (emulated) await page.setFakeVisualViewport!(null)
       await page.waitFor(`innerHeight === ${height}`, "keyboard closed", 4000)
       await settle(page)
     }

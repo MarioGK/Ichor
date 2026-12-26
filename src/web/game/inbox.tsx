@@ -84,6 +84,9 @@ export function Inbox() {
 
           const godQuestion = note && n.kind === "question" ? note : undefined
           const content = godQuestion && questionParts(plain(godQuestion.text, { brackets: true, workspace }))
+          const action = godQuestion ? "Open conversation" : n.kind === "plan" ? "Review plan"
+            : n.kind === "ready" ? "Review delivery" : n.kind === "model" ? "Choose model"
+            : n.kind === "stuck" ? "Review blocker" : q ? "Open quest" : "View details"
           const href = n.url.startsWith("/#") ? n.url.slice(1) : n.url
           return <Plate as="article" key={n.key} className="ginbox-item" tone="you">
             <div className="ginbox-meta"><strong>{workspace ?? "Ichor"}</strong><span>{formatSince(n.at, now)}</span></div>
@@ -93,7 +96,7 @@ export function Inbox() {
               <Reply note={godQuestion} need={n} connected={connected} />
             </> : <p>{n.body}</p>}
             <a className="gk-btn" data-kind="quiet" href={href}>
-              <span className="gk-btn-label">{godQuestion ? "Open conversation" : q ? "Open quest" : "View details"}</span>
+              <span className="gk-btn-label">{action}</span>
             </a>
           </Plate>
         })}

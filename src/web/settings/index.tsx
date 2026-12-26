@@ -103,8 +103,10 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
         if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery("") }
         else if (e.key === "Enter" || e.key === "ArrowDown") { const a = first(); if (a) { e.preventDefault(); if (e.key === "Enter") a.click(); else a.focus() } }
       }} />{query && <button type="button" className="icon-button" aria-label="Clear" onClick={() => setQuery("")}><Icon name="close" size={14} /></button>}</div>
-    {query.trim() ? <Hits query={query} seen={seen} all={all} here={here} done={() => setQuery("")} />
-      : <div className="st-groups">{(listed ? [here, ...all.filter(w => spaceOf(w) !== space)] : all).map(w => <Group key={spaceOf(w) ?? ""} w={w} seen={seen} tab={chosen?.id} open={spaceOf(w) === space} wide={wide} />)}</div>}
+    <div className="st-side-scroll">
+      {query.trim() ? <Hits query={query} seen={seen} all={all} here={here} done={() => setQuery("")} />
+        : <div className="st-groups">{(listed ? [here, ...all.filter(w => spaceOf(w) !== space)] : all).map(w => <Group key={spaceOf(w) ?? ""} w={w} seen={seen} tab={chosen?.id} open={spaceOf(w) === space} wide={wide} />)}</div>}
+    </div>
   </nav>
   const View = chosen?.View
   return <div className="st-page">
