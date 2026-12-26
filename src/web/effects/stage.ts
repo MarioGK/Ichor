@@ -760,8 +760,10 @@ function finishCurrent(detail: MomentDetail) {
 
 /** A delivery can wait behind another scene and be cancelled before it starts. */
 let acceptDelivery: ((detail: MomentDetail) => boolean) | undefined
-export function onDeliveryStart(accept: (detail: MomentDetail) => boolean) {
+let unmatchedDelivery: ((detail: MomentDetail) => void) | undefined
+export function onDeliveryStart(accept: (detail: MomentDetail) => boolean, unmatched: (detail: MomentDetail) => void) {
   acceptDelivery = accept
+  unmatchedDelivery = unmatched
 }
 
 function launch(detail: MomentDetail, place: Place) {
@@ -854,6 +856,7 @@ function pump() {
       launch(next, middlePlace())
     } else {
       dropped([next], "away")
+      if (next.delivery) unmatchedDelivery?.(next)
       busy = false
       pump()
     }

@@ -96,8 +96,10 @@ async function exercise(page: Page, width: number, inside: boolean) {
   const seen = Date.now() - 60_000
   const live = await fakeLive({
     user: [{ id: "me", name: "Olive", email: "", role: "owner", at: 1, feast: seen }],
-    project: [god(project)], leader: [leader(hero, project, { quest: "q1" })],
+    project: [god(project)],
+    leader: [leader(hero, project, { quest: "q1" }), ...(inside ? [leader("Ash", project, { field: "Storage" })] : [])],
     quest: [
+      ...(inside ? [quest(8, project, "pushing", { hero: "Ash", round: 2 })] : []),
       ...[2, 3].map(n => quest(n, project, "delivered", { hero, ended: seen })),
       ...Array.from({ length: inside ? 24 : 0 }, (_, i) => quest(i + 10, project, "delivered", { hero, round: 2, ended: seen - i - 1 })),
     ],
@@ -200,6 +202,21 @@ async function exercise(page: Page, width: number, inside: boolean) {
     await motion(page, false)
     if (!inside) await extras()
     else {
+      // A Storage lookup times out in Pages. It must neither spend the feast
+      // nor prevent the next Pages delivery from blooming on its own sigil.
+      const feast = live.get("user", "me").feast
+      live.change("quest", "q10", { state: "pushing", ended: undefined })
+      await page.waitFor(`!!document.querySelector('.atlas-city-card[data-place="q10"][data-group="run"]')`)
+      await reset()
+      live.change("quest", "q8", { state: "delivered", ended: Date.now() })
+      await Bun.sleep(2400)
+      await check([])
+      assert.equal(live.get("user", "me").feast, feast)
+      const ended = Date.now()
+      await play("delivered", () => live.change("quest", "q10", { state: "delivered", ended }),
+        { at: '.atlas-city-card[data-place="q10"]', label: "after-storage" })
+      assert.equal(live.get("user", "me").feast, ended)
+
       // A delivery at the citadel has no destination inside this city.
       await reset()
       live.say("quest", quest(9, project, "delivered", { ended: Date.now(), round: 2 }))

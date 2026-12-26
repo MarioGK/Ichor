@@ -41,7 +41,7 @@ export function loadStage(): Promise<void> {
   // A failed try is forgotten: after a new version, or without a connection, the next moment asks again.
   return coming ??= import("./effects/stage.ts").then(s => {
     stage = s
-    s.onDeliveryStart(acceptDelivery)
+    s.onDeliveryStart(acceptDelivery, unmatchedDelivery)
   }, () => { coming = undefined })
 }
 
@@ -55,7 +55,7 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -87,8 +87,8 @@ function markSeen(list: PendingDelivery[]) {
 function acceptDelivery(detail: MomentDetail) {
   if (!submitted || detail.questId !== submitted) return true
   submitted = undefined
-  const batch = pendingDeliveries.filter(d => d.project === detail.project && (d.ended === undefined || d.ended > localFeast))
-  pendingDeliveries = pendingDeliveries.filter(d => d.project !== detail.project)
+  const batch = pendingDeliveries.filter(d => !d.unmatched && d.project === detail.project && (d.ended === undefined || d.ended > localFeast))
+  pendingDeliveries = pendingDeliveries.filter(d => d.unmatched || d.project !== detail.project)
   queueMicrotask(flushDeliveries)
   if (!batch.some(d => d.id === detail.questId)) {
     pendingDeliveries.push(...batch)
@@ -102,8 +102,23 @@ function acceptDelivery(detail: MomentDetail) {
   return true
 }
 
+// A different city's delivery stays unseen. Only retry IDs that arrived during
+// the lookup, otherwise the same missing target would keep the stage busy.
+function unmatchedDelivery(detail: MomentDetail) {
+  if (!submitted || submitted !== detail.questId) return
+  submitted = undefined
+  for (const d of pendingDeliveries) {
+    if (detail.questIds?.includes(d.id)) {
+      d.unmatched = true
+      d.silent = true
+    }
+  }
+  queueMicrotask(flushDeliveries)
+}
+
 function retryDelivery() {
   submitted = undefined
+  for (const d of pendingDeliveries) d.unmatched = false
   setTimeout(flushDeliveries, 0)
 }
 
@@ -135,9 +150,13 @@ function flushDeliveries() {
 
   list.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
   const visible = atlas ? [...new Set(list.map(d => d.project))].find(project => mapOpen(project)) : undefined
-  const here = atlas ? list.filter(d => d.project === visible) : list
+  const here = atlas ? list.filter(d => d.project === visible && !d.unmatched) : list
   const primary = here[0]
-  if (!primary) return markSeen(list)
+  if (!primary) {
+    if (!list.some(d => d.unmatched)) return markSeen(list)
+    pendingDeliveries = list
+    return
+  }
   if (!atlas) markSeen(list)
   if (atlas) {
     pendingDeliveries = list
@@ -225,7 +244,7 @@ if (typeof document !== "undefined") {
       for (const d of pendingDeliveries) { d.silent = true; d.past = true }
     } else flushDeliveries()
   })
-  addEventListener("hashchange", () => { if (submitted) retryDelivery() })
+  addEventListener("hashchange", () => { if (submitted || pendingDeliveries.length) retryDelivery() })
   playWhenBack(questsHeard)
   const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
 }
