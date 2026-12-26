@@ -1,0 +1,362 @@
+/** Agents of a quest: start one, look at it, write to it, stop it. */
+import { blames } from "../ill.ts"
+import { heard } from "../hear.ts"
+import { scoutFiles } from "../history.ts"
+import { canRun } from "../catalog.ts"
+import { bringFiles } from "../files.ts"
+import { atLimit, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
+import * as prompts from "../prompts.ts"
+import { leftBehind } from "../behind.ts"
+import { whyHere } from "../spread.ts"
+import { place, run, takes, type Ran, reserve } from "../servers.ts"
+import { shopFullest } from "../shop.ts"
+import { limitModelOf, withEffort } from "../small.ts"
+import { all, get, save } from "../store.ts"
+import { maybeOpenTwiceCase } from "../stuck.ts"
+import * as t3 from "../t3.ts"
+import type { Project, Quest, Run, Server, Task, Tier } from "../types.ts"
+import { splitModel } from "../model-list.ts"
+import { supportsTask } from "../task-dispatch.ts"
+import { routeAngel, routeTask } from "../task-routing.ts"
+import { scoutsOnly } from "../review-only.ts"
+import { TRIES, type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, fresh } from "./kept.ts"
+import { type Event, move, stepEvent } from "./record.ts"
+import { stuck } from "./say.ts"
+
+export const LOOK_MS = 2_500
+/** A thread that has just been written to can look finished before it began. */
+export const QUIET_MS = 60_000
+export const LOST_MS = 180_000
+
+// --- Threads ---
+
+export type Pause = { at: number; runCount?: number; text: string }
+export type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause; refused?: number }
+export const sending = new Map<string, Promise<unknown>>()
+export const looks = new Map<string, LookEntry>()
+/** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
+export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
+export type Seen = t3.Look & { lost?: boolean }
+export type WaitAnswer = {
+  /** Whether `text` holds the asked answer for this role. */
+  answer: (text: string) => boolean
+  /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
+  keep: (r: KeptRun) => boolean
+  /** While true, hold any new question until the quest works again. */
+  paused?: () => boolean
+}
+
+/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. Only the God uses this, because a person waits; the others go through `patientAnswer()`. */
+export async function patient(r: KeptRun): Promise<Seen> {
+  const now = Date.now(), last = looks.get(r.thread)
+  const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
+  if (sending.has(r.thread)) return busy()
+  if (last && now - last.at < LOOK_MS && !heard(r)) return busy(last.look)
+  let look: t3.Look
+  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  if (sending.has(r.thread)) return busy()
+  const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
+  const lost = look.state === "unknown" ? last?.lost ?? now : undefined
+  looks.set(r.thread, { at: now, look, started: r.started, lost, empty })
+  if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
+  if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
+  // The same words as before the last message: the new answer is not there yet.
+  const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
+  if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
+  if (look.state !== "busy") looks.delete(r.thread)
+  return look
+}
+
+/**
+ * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
+ * and waits the quiet time again before counting the loss. One clock covers empty and in-between answers alike.
+ * A question the server refuses is asked again, and after the patience of a silent server the server counts as lost.
+ */
+export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen> {
+  const now = Date.now()
+  const rawLast = looks.get(r.thread)
+  const last = rawLast?.started === r.started ? rawLast : undefined
+  const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
+  if (sending.has(r.thread)) return busy()
+  if (last && now - last.at < pauseTiming.lookMs && !heard(r)) return busy(last.look)
+  let look: t3.Look
+  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  if (sending.has(r.thread)) return busy()
+  const at = Date.now()
+  if (look.state === "unknown") {
+    const lost = last?.lost ?? at
+    looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause, refused: last?.refused })
+    return at - lost > pauseTiming.lostMs
+      ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` }
+      : busy(look)
+  }
+  if (look.state === "failed" || limitHit(look)) {
+    looks.delete(r.thread)
+    return look
+  }
+  const sendingArrived = r.asked?.state === "sending"
+    && r.asked.count !== undefined
+    && look.runCount !== undefined
+    && look.runCount > r.asked.count
+  if (look.state === "busy") {
+    looks.set(r.thread, { at, look, started: r.started })
+    if (sendingArrived) opts.keep({ ...r, asked: { ...r.asked!, state: "sent" } })
+    return look
+  }
+  let curRun: KeptRun = r
+  if (sendingArrived) {
+    const upgraded: KeptRun = { ...r, asked: { ...r.asked!, state: "sent" } }
+    if (opts.keep(upgraded)) curRun = upgraded
+  }
+  const sameTurn = curRun.seenCount === undefined || look.runCount === undefined || look.runCount <= curRun.seenCount
+  const staleSeen = sameTurn && !!curRun.seen && hash(look.text) === curRun.seen
+  if (opts.answer(look.text)) {
+    if (staleSeen && at - curRun.started < pauseTiming.ms) {
+      looks.set(r.thread, { at, look, started: r.started })
+      return busy(look)
+    }
+    looks.delete(r.thread)
+    return look
+  }
+  const resumeSend = curRun.asked?.state === "sending"
+  const textHash = look.text ? hash(look.text) : ""
+  const progressed = !!last?.pause && (
+    textHash !== last.pause.text
+    || (look.runCount !== undefined && last.pause.runCount !== undefined && look.runCount > last.pause.runCount)
+  )
+  const pause: Pause = !last?.pause || progressed
+    ? { at, runCount: look.runCount, text: textHash }
+    : { at: last.pause.at, runCount: look.runCount ?? last.pause.runCount, text: textHash }
+  if (!resumeSend && at - pause.at < pauseTiming.ms) {
+    looks.set(r.thread, { at, look, started: r.started, pause })
+    return busy(look)
+  }
+  if (curRun.asked?.state === "sent") {
+    looks.delete(r.thread)
+    return look
+  }
+  if (opts.paused?.()) {
+    looks.set(r.thread, { at, look, started: r.started, pause })
+    return busy(look)
+  }
+  const count = curRun.asked?.count ?? look.runCount
+  const marked: KeptRun = { ...curRun, asked: { state: "sending", count, since: curRun.asked?.since ?? curRun.started } }
+  if (!opts.keep(marked)) return busy(look)
+  try {
+    await tellRun(marked, () => prompts.askAnswer(), next => {
+      const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
+      if (!opts.keep(sent)) void halt(sent)
+    })
+    return busy(look)
+  } catch (e) {
+    console.warn("Could not ask thread for answer:", message(e))
+    const failed = Date.now(), refused = last?.refused ?? failed
+    if (failed - refused > pauseTiming.lostMs) {
+      looks.delete(r.thread)
+      return { ...look, state: "failed", lost: true, why: `${r.server} did not take the question for three minutes.` }
+    }
+    looks.set(r.thread, { at: failed, look, started: r.started, pause, refused })
+    return busy(look)
+  }
+}
+
+/** When the time of a run began: to be asked for its answer gives it no new time. */
+export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
+
+/** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
+export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: KeptRun) => void): Promise<void> {
+  const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const before = await t3.look(r)
+    await t3.send(r, await text())
+    looks.delete(r.thread)
+    keep({ ...r, asked: undefined, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount } as KeptRun)
+  })
+  sending.set(r.thread, next)
+  return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
+}
+
+// Both may throw at once, when the server is gone.
+/** A thread that is done stays open in the group of its quest. All of them are settled together when the quest is over (cleanup.ts). */
+export const settle = async (_: Run) => {}
+export const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(() => {}, e => console.error("A thread could not be stopped:", message(e)))
+export const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
+export const serverOf = (r: Run): Server | undefined => get("server", r.server)
+
+/** Puts the files of a message on a server, and says where. Agents have no key to fetch them themselves. */
+export async function bring(s: Server | undefined, ids: string[] | undefined): Promise<string> {
+  return bringFiles(s, ids)
+}
+
+export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[]) =>
+  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid })
+
+/** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
+export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
+
+export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>
+  routeTask(p, t, q)
+
+export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
+  const selected = q.own?.[tier] || p.models[tier]
+  return selected && selected !== model && atLimit(selected) ? `${selected} reached its limit. Using ${model}.` : undefined
+}
+
+export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
+  t.merge ? routeAngel(p, q, builtWith(q.id)) : dispatchTask(p, t, q)
+
+/** Puts the history of this workspace's quests on a scout's server, and says where. */
+export async function bringHistory(s: Server, q: Quest): Promise<string> {
+  const quests = all("quest").filter(o => o.project === q.project)
+  const paths: string[] = []
+  for (const [name, text] of Object.entries(scoutFiles(quests, all("task")))) {
+    const r = await run(s, `set -e; umask 077; d="$HOME/ichor/history/$ID"; mkdir -p "$d"; cat > "$d/.part$$"; mv "$d/.part$$" "$d/$NAME"; echo "$d/$NAME"`, { ID: q.project, NAME: name }, text, 60_000).catch((e): Ran => ({ ok: false, out: "", err: message(e) }))
+    if (!r.ok) return "\nThe history of the earlier quests could not be copied to you; go on without it."
+    paths.push(`- ${r.out.trim().split("\n").at(-1)}`)
+  }
+  return `\nThe history of this workspace's quests, to read when it helps:\n${paths.join("\n")}`
+}
+
+/** Starts an agent of a tier where there is room, or says why it waits. */
+export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
+  if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
+  const q = quest ? get("quest", quest) : undefined
+  if (q?.reviewOnly && tier === "judge") {
+    stuck(q, scoutsOnly, "plans")
+    return { wait: scoutsOnly }
+  }
+  const decide = (): { model: string } | Wait => {
+    const project = get("project", p.id) ?? p
+    const now = q && fresh(q)
+    if (x.task) {
+      const task = get("task", x.task.id) as KeptTask | undefined
+      if (!now || !task || task.state !== "waiting") return { wait: "The task changed." }
+      return decisionFor(project, now, task)
+    }
+    if (tier === "party") return { wait: "The task is missing." }
+    if (tier === "judge") return now ? routeAngel(project, now, builtWith(now.id)) : { wait: "The quest is missing." }
+    return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid)
+  }
+  const m = decide()
+  if ("wait" in m) return m
+  if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
+  const pickedModel = m.model
+  const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
+  // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
+  const supports = x.task || tier === "judge" ? supportsTask : canRun
+  const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
+  // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
+  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && supports(sv, m.model), true) : undefined
+  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => supports(sv, m.model))
+  if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
+  let hold: (() => void) | undefined = reserve(s.id, x.title)
+  try {
+    const here = whyHere(s)
+    if (quest) stepEvent(quest, "start", x.n)
+    const files = await bring(s, x.media)
+    const extra = await x.extra?.(s)
+    if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
+    try {
+      if (x.task || tier === "judge") {
+        const current = decide()
+        if ("wait" in current) return current
+        const server = get("server", s.id)
+        if (current.model !== pickedModel || !server?.on || !takes(get("project", p.id) ?? p, server) || !supports(server, pickedModel))
+          return { wait: "Model availability changed. Choosing again." }
+      }
+      const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra) })
+      hold(); hold = undefined
+      const r = await starting
+      const run: Run = runModel !== pickedModel ? { ...r, picked: pickedModel, here } : { ...r, here }
+      if (get("project", p.id)?.archived) {
+        await halt(run)
+        return { wait: "This workspace is archived." }
+      }
+      return run
+    } catch (e) {
+      if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
+      if (!LIMIT.test(message(e))) throw e
+      spent(pickedModel, message(e))
+      const next = decide()
+      return "wait" in next ? next : { wait: `The model ${pickedModel} has reached its limit.`, cause: "limit" }
+    }
+  } finally {
+    hold?.()
+  }
+}
+
+export const caught = new Set<string>()
+/** What was added right before a restart may not have reached the agent. Once after each start it is sent again when its thread has less than the quest. */
+export function catchUp(q: Kept) {
+  for (const t of tasksOf(q) as KeptTask[]) {
+    const r = t.state === "running" && t.run && !t.run.ended ? t.run : undefined
+    if (!r || caught.has(r.thread)) continue
+    caught.add(r.thread)
+    if (startedHere > r.started && t.wordsHad !== undefined && !sending.has(r.thread)) late(q, t.wordsHad, r, keepTask(t.id))
+  }
+}
+export const startedHere = Date.now()
+
+/** Writes the added words into the threads that work on the quest now. */
+export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
+  tellRun(r, async () => prompts.steer(text, await bring(serverOf(r), q.media)), keep)
+    .catch(e => console.error(`Quest ${q.n}: a thread did not get the message:`, message(e)))
+}
+export const keepTask = (id: string) => (r: Run) => {
+  const t = get("task", id) as KeptTask | undefined, q = t && get("quest", t.quest)
+  if (q && get("project", q.project)?.archived) return void halt(r)
+  if (t?.state === "running" && t.run?.thread === r.thread) save("task", { ...t, run: r, wordsHad: q?.words?.length ?? t.wordsHad } as KeptTask)
+}
+export const keepLeader = (q: Quest) => (r: Run) => {
+  if (get("project", q.project)?.archived) return void halt(r)
+  const now = fresh(q)
+  if (now?.leader?.thread === r.thread) save("quest", { ...now, leader: r })
+}
+export const keepJudge = (q: Quest) => (r: Run) => {
+  if (get("project", q.project)?.archived) return void halt(r)
+  const now = fresh(q)
+  if (now?.judge?.thread === r.thread) save("quest", { ...now, judge: r })
+}
+
+/** Words added while an agent was being started are in neither its prompt nor its thread. */
+export function late(q: Quest, had: number, r: Run, keep: (r: Run) => void) {
+  const more = fresh(q)?.words?.slice(had)
+  if (more?.length) intoThread(fresh(q)!, r, more.join("\n"), keep)
+}
+
+/** The words of a quest with one more, the newest 30. What a cut quest had before its cut stays counted. */
+export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" | "whole"> {
+  if (q.words?.includes(text)) return { words: q.words, ...(q.part && { part: q.part }) }
+  const all_ = [...(q.words ?? []), text], dropped = Math.max(0, all_.length - 30)
+  return { words: all_.slice(dropped), ...(q.whole && { whole: Math.max(0, q.whole - dropped) || undefined }), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }) }
+}
+
+/** A Leader or a judge that gave nothing to go on with. */
+export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
+  void settle(r)
+  const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined } : {}
+  if (limitHit(l)) {
+    const lm = limitModelOf(r)
+    spent(lm, `${l.why ?? ""} ${l.text}`)
+    const why = `The model ${lm} has reached its limit.`
+    return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
+  }
+  if (l.lost) {
+    leftBehind(r)
+    const saved = move(q, { [tier]: undefined, ...clearAsked, why: l.why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "server", why: l.why })
+    if (saved) maybeOpenTwiceCase(saved.id, { step: tier, run: over(r, l.link) })
+    return saved
+  }
+  const tries = (q.tries ?? 0) + 1
+  const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
+  const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why }
+  if (tries < TRIES) {
+    const saved = move(q, { [tier]: undefined, ...clearAsked, tries, why }, lost)
+    if (saved) maybeOpenTwiceCase(saved.id, { step: tier, run: over(r, l.link) })
+  } else stuck(
+    q,
+    tier === "leader" && q.replanned ? `No new plan came (${why}). Tried before: ${q.replanned.slice(0, 900)}` : why,
+    tier === "leader" && q.replanned ? "plans" : "answer",
+    { [tier]: over(r, l.link), ...clearAsked, tries: 0 },
+    lost,
+  )
+}

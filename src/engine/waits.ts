@@ -1,0 +1,93 @@
+/** What a quest waits for, and how it says so. */
+import type { Wait } from "../models.ts"
+import { openWait } from "../status.ts"
+import { get } from "../store.ts"
+import { stepIsHeld } from "../stuck.ts"
+import type { Project, Quest } from "../types.ts"
+import { type KeptTask, tasksOf, fresh } from "./kept.ts"
+import { type Event, writeQuest, move, times } from "./record.ts"
+import { short, about } from "./say.ts"
+import { decisionFor } from "./threads.ts"
+
+export const MEASURING = "The servers are being measured."
+
+export const taskWaits = new Map<string, Wait>()
+export const sameWants = (a: Quest["wants"], b: Quest["wants"]) =>
+  a === b || (!!a && !!b && a.tier === b.tier && a.model === b.model && a.models.length === b.models.length
+    && a.models.every((x, i) => x.model === b.models[i]?.model && x.until === b.models[i]?.until))
+export const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w.wants)
+
+/** What a working quest still waits for across its tasks: a model choice comes before full servers or git. */
+export function currentWait(p: Project, q: Quest): Wait | undefined {
+  if (q.state !== "working") return
+  const tasks = tasksOf(q) as KeptTask[]
+  const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
+  let owner: Wait | undefined
+  for (const t of tasks) {
+    if (t.state === "waiting" && t.after.every(done)) {
+      if (stepIsHeld(q, "task", t.n)) continue
+      const m = decisionFor(p, q, t)
+      if ("wait" in m) {
+        if (m.wants) return m
+        owner ??= m
+      }
+    }
+  }
+  if (owner) return owner
+  for (const t of tasks) {
+    if (t.state === "done" || t.state === "stuck") { taskWaits.delete(t.id); continue }
+    const w = taskWaits.get(t.id)
+    if (w) return w
+  }
+}
+
+export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
+  if (!q || get("project", q.project)?.archived) return
+  const x: Wait = typeof w === "string" ? { wait: w, owner: false } : w
+  // Right after a start nothing is known yet, which is nothing to show.
+  if (x.wait.endsWith(MEASURING)) return
+  if (taskId) taskWaits.set(taskId, x)
+  const now = fresh(q)
+  if (!now) return
+  const p = get("project", now.project)
+  const chosen = p && now.state === "working" ? currentWait(p, now) ?? x : x
+  const cur = openWait(now)
+  const ev: Event[] = !cur.open || cur.cause !== chosen.cause
+    ? [{ what: "waits", ...(chosen.cause && { cause: chosen.cause }), why: chosen.wait }]
+    : []
+  if (sameWait(now, chosen) && !ev.length) return
+  const next = move(now, { why: chosen.wait, wants: chosen.wants }, ...ev)
+  if (next && !sameWait(now, chosen) && chosen.owner) about(next, "wait", short(next), chosen.wait, times(next, "resumed"))
+}
+
+// --- Git ---
+// Git helpers live in src/git.ts and are re-exported above.
+
+export const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
+
+/** A Git wait gets cause "owner" when the error is about rights or sign-in; other Git errors stay "git". */
+export function gitWait(err: string): Wait {
+  const owner = GIT_AUTH.test(err)
+  return { wait: `Git waits: ${err}`, cause: owner ? "owner" : "git", ...(owner && { owner: true }) }
+}
+
+export function updateQuestWait(p: Project, q: Quest, ...events: Event[]) {
+  const nq = fresh(q)
+  if (!nq) return
+  const still = currentWait(p, nq)
+  const cur = openWait(nq)
+  if (!still) {
+    const close: Event[] = cur.open ? [{ what: "on" }] : []
+    const allEv = [...close, ...events]
+    if (nq.why || nq.wants || allEv.length) writeQuest(nq, { why: undefined }, ...allEv)
+  } else {
+    const waitEv: Event[] = !cur.open || cur.cause !== still.cause
+      ? [{ what: "waits", ...(still.cause && { cause: still.cause }), why: still.wait }]
+      : []
+    const allEv = [...events, ...waitEv]
+    if (!sameWait(nq, still) || allEv.length) {
+      const next = writeQuest(nq, { why: still.wait, wants: still.wants }, ...allEv)
+      if (!sameWait(nq, still) && still.owner) about(next, "wait", short(next), still.wait, times(next, "resumed"))
+    }
+  }
+}

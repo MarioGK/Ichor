@@ -24,11 +24,12 @@ export function setProject(x: Record<string, unknown>) {
   if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.care !== undefined) change.care = flag(x.care)
-  if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
+  if (x.fallback !== undefined && x.fallback !== null) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
   if (old) {
     const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    if (x.fallback === null) delete next.fallback
     if (archived === true) { archiveProject(next); return next }
     const saved = save("project", next)
     godModelChanged(saved, old.models.god, saved.models.god)
