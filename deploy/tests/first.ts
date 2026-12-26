@@ -209,6 +209,21 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(held.find(d => d.id === q7.id)?.action, "files", "waiting quest cannot jump ahead while the marked quest waits on another file")
 }
 
+// A resume cannot take the marked quest's files while all fourteen new quests wait for room.
+{
+  const files = ["checkout.ts", "tax.ts"]
+  const resume = mkLine(1, { files, begun: true, resuming: true, open: 1 })
+  const marked = mkLine(15, { files, first: { at: NOW, with: [] } })
+  const line = [resume, ...Array.from({ length: 13 }, (_, i) => mkLine(i + 2)), marked]
+  const full = decideLine(line, { now: NOW, agentsFit: () => 0 })
+  need(!full.some(d => d.action === "admit"), "a resume needs a free place too")
+  eq(full.find(d => d.id === marked.id)?.action, "room", "Q15 waits only for room")
+  const held = full.find(d => d.id === resume.id)
+  need(held?.action === "files" && held.blockers.join() === "15", "Q15 holds both files ahead of Q1")
+  const next = decideLine(line, { now: NOW, agentsFit: () => 1 })
+  eq(next.filter(d => d.action === "admit").map(d => d.id).join(), marked.id, "Q15 takes the first free place")
+}
+
 // A mark reserves special files, including while waiting and within a single admission pass.
 {
   const files = ["checkout.ts"]

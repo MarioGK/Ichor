@@ -75,6 +75,16 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   eq(decideLine([resume, next], opts)[0]?.action, "files", "Resume waits for the new writer")
   eq(decideLine([resume, mk(3, checkout)], opts).map(d => d.action).join(), "admit,files", "Resume reclaims the file before another start")
 
+  const running = mk(3, { ...checkout, begun: true, liveAgent: true })
+  const held = decideLine([resume, marked, running], opts)
+  need(held.length === 2 && held.every(d => d.action === "files" && d.blockers.includes(3)), "Q1 and Q2 wait for the live Q3 writer")
+  const released = decideLine([resume, marked, { ...running, state: "delivered", liveAgent: false }], opts)
+  eq(released.find(d => d.id === marked.id)?.action, "admit", "marked Q2 starts when Q3 finishes")
+  const blocked = released.find(d => d.id === resume.id)
+  need(blocked?.action === "files" && blocked.blockers.join() === "2", "resumed Q1 waits for Q2")
+  eq(decideLine([resume], { now: NOW, agentsFit: () => 0 })[0]?.action, "room", "even an uncontested resume needs room")
+  eq(decideLine([{ ...resume, liveAgent: true }, marked], opts)[0]?.action, "files", "a still-live writer keeps its files during resume")
+
   // Identical multi-file plans stay exclusive even after delivered history touches both files, while differing plans sharing common infrastructure stay parallel.
   const pair = ["checkout.ts", "tax.ts"]
   const pairHistory = [21, 22, 23, 24].map(n => mk(n, { state: "delivered", ended: NOW - 10_000 + n, files: pair }))

@@ -72,7 +72,7 @@ export function reallyWorking(
 ): boolean {
   if (q.archived || q.small || q.state === "delivered") return false
   if (q.state === "paused" || q.state === "stopped" || q.state === "stuck") return !!q.liveAgent
-  return q.begun && !q.resuming && isActiveState(q) && !isHeld(q)
+  return q.begun && isActiveState(q) && (!!q.liveAgent || (!q.resuming && !isHeld(q)))
 }
 
 /** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
@@ -183,15 +183,12 @@ export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number },
 ): LineDecision[] {
-  const rawCandidates = allQuests.filter(q => !q.archived && !q.small && !q.resuming && q.state === "working" && !q.begun && q.tasks > 0)
-  const rawResumes = allQuests.filter(q => !q.archived && !q.small && q.resuming && isActiveState(q))
-  if (!rawCandidates.length && !rawResumes.length) return []
+  const rawCandidates = allQuests.filter(q => !q.archived && !q.small && (
+    q.resuming ? !q.liveAgent && isActiveState(q) : q.state === "working" && !q.begun && q.tasks > 0
+  ))
+  if (!rawCandidates.length) return []
   const group = firstGroup(allQuests)
   const cmp = (a: LineQuest, b: LineQuest) => compareLine(a, b, opts.now)
-  const resumes = [
-    ...rawResumes.filter(q => group.groupIds.has(q.id)).sort(cmp),
-    ...rawResumes.filter(q => !group.groupIds.has(q.id)).sort(cmp),
-  ]
   const inGroup = group.groupIds.size
     ? orderGroup(rawCandidates.filter(q => group.groupIds.has(q.id)), allQuests, cmp)
     : []
@@ -201,17 +198,6 @@ export function decideLine(
   const reserved = allQuests.filter(reallyWorking)
   const conflicts = fileConflicts(allQuests)
   const decisions: LineDecision[] = []
-  // Reclaim files before new starts, without restarting a partially built branch.
-  for (const q of resumes) {
-    const inPriority = group.groupIds.has(q.id)
-    if (inPriority) reserved.push(q)
-    const blockers = reserved.filter(o => o !== q && conflicts(q, o)).map(o => o.n).sort((a, b) => a - b)
-    if (blockers.length) decisions.push({ id: q.id, action: "files", blockers })
-    else {
-      if (!inPriority) reserved.push(q)
-      decisions.push({ id: q.id, action: "admit" })
-    }
-  }
   let starting = reserved.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
 
   const fitCache = new Map<string, number>()
