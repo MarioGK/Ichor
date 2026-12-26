@@ -28,6 +28,7 @@ import { applyGodTodos, buildTodoState, clearHeardTodoNews, emitTodoLine, settle
 import { formatNowWithZone } from "./todowords.ts"
 import type { AbilityKey, Cite, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, ScheduleId, TeachRule, Todo, TodoLine, TurnDone, When } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
+import { blockWake, wakeReason, wakeStarted } from "./wake-block.ts"
 import { overAt } from "./clock.ts"
 import { ensureDefaults, runNow, SCHEDULE_IDS, setSchedule } from "./schedules.ts"
 import { placeGod, soonHome, staysAt } from "./gods-home.ts"
@@ -955,24 +956,31 @@ export async function godStep(project_: Project) {
   settleNotes(cur)
   const after = project(project_.id)
   if (!after || after.archived) return
-  return after.reading?.length ? reading(after) : starting(after)
+  return after.reading?.length ? reading(after) : starting(after, project_)
 }
 
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
-function waits(p: Project, m: Note, why: string, owner = false) {
-  if (m.wake) return
+function waits(p: Project, m: Note, why: string, owner = false, reason = wakeReason.start) {
+  if (m.wake) return blockWake(p.id, m, reason, owner)
   tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
     ...(owner && { asks: true, about: m.id }),
     ...(m.todo && { todoOnly: true }),
   })
 }
 
+// once() passes the same project snapshot to godStep and its failure callback.
+// Preserve the attempted note across that handoff even when the queue changes.
+const failedStarts = new WeakMap<Project, Note>()
+
 export function godFailed(p: Project, why: string) {
+  const attempted = failedStarts.get(p)
+  failedStarts.delete(p)
   const cur = project(p.id)
   if (!cur || cur.archived) return
-  const m = openNotes(cur).find(m => (m.missed ?? 0) < MISSES)
+  const m = attempted ?? openNotes(cur).find(m => (m.missed ?? 0) < MISSES)
     ?? nextCarried(cur)?.notes[0]
-  if (m) waits(cur, m, why)
+  if (!m || (attempted && get("message", m.id)?.note !== "open")) return
+  waits(cur, m, why, false, attempted && /limit|quota/i.test(why) ? wakeReason.model : wakeReason.start)
 }
 
 /** Notes one line in the chat when the God's model changes; keeps only the last before the next message. */
@@ -1044,7 +1052,7 @@ async function buildCarry(
   return undefined
 }
 
-async function starting(p: Kept) {
+async function starting(p: Kept, snapshot: Project) {
   if (project(p.id)?.archived) return
   settleNotes(p)
   const carried = nextCarried(project(p.id) ?? p)
@@ -1095,14 +1103,17 @@ async function starting(p: Kept) {
   const chosen = pick(p, "god")
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
-    return waits(p, first, chosen.wait, owner)
+    return waits(p, first, chosen.wait, owner, owner && !chosen.wants ? wakeReason.missing : wakeReason.model)
   }
 
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   // The home of the Gods has only just gone, such as after a start of Ichor: a moment later it is there again.
-  if (soonHome(p, can, old?.server)) return
+  if (soonHome(p, can, old?.server)) {
+    if (wakeNote) blockWake(p.id, wakeNote, wakeReason.server, false)
+    return
+  }
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
@@ -1135,7 +1146,7 @@ async function starting(p: Kept) {
         return current ? built.message : built.message + t3.OLD_COPY
       }, r => {
         if (changed()) { leftRun = r; return }
-        if (project(p.id)?.archived) { stopped = r; return }
+        if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) { stopped = r; return }
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
       if (leftRun) { addLeaving(p.id, leftRun); return }
@@ -1153,7 +1164,13 @@ async function starting(p: Kept) {
     }
   }
   const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
-  if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.none ? noServer(chosen.model) : s.full, s.cause === "owner"))
+  if ("full" in s) {
+    const measuring = s.full === "The servers are being measured."
+    if (measuring && !wakeNote) return
+    const owner = s.cause === "owner"
+    return waits(p, first, s.none ? noServer(chosen.model) : s.full, owner,
+      measuring ? wakeReason.measuring : owner ? wakeReason.server : wakeReason.room)
+  }
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),
     folderFor(p, theirs, !!wakeNote),
@@ -1174,7 +1191,7 @@ async function starting(p: Kept) {
       addLeaving(p.id, run)
       return
     }
-    if (project(p.id)?.archived) {
+    if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) {
       await t3.stop(run).catch(() => {})
       return
     }
@@ -1182,6 +1199,7 @@ async function starting(p: Kept) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
+    failedStarts.set(snapshot, first)
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
     throw e
   }

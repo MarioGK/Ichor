@@ -1,0 +1,247 @@
+/** Real God steps, with a local repository, a fake T3 CLI and a restart between attempts. */
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+if (!process.env.ICHOR_WAKE_PHASE) {
+  const dir = mkdtempSync(join(tmpdir(), "ichor-wake-"))
+  try {
+    for (const phase of ["seed", "resume"]) {
+      const child = Bun.spawn([process.execPath, import.meta.path], {
+        stdout: "inherit", stderr: "inherit",
+        env: {
+          HOME: dir, PATH: `${dir}/bin:${process.env.PATH}`, ICHOR_HOME: join(dir, "data"),
+          T3CODE_HOME: join(dir, "none"), GIT_CONFIG_NOSYSTEM: "1",
+          ICHOR_TEST: "1", ICHOR_EMPTY: "1", ICHOR_WAKE_PHASE: phase,
+        },
+      })
+      assert.equal(await child.exited, 0, phase)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  process.exit(0)
+}
+
+const dir = process.env.HOME!
+const epoch = Date.UTC(2026, 11, 26)
+let now = epoch
+Date.now = () => now
+const { all, get, save, openStore } = await import("../../src/store.ts")
+const { godStep, godFailed } = await import("../../src/god.ts")
+const { stuckTick, fixChatId, wakeNoteId } = await import("../../src/stuck.ts")
+const { say, needsYou } = await import("../../src/status.ts")
+const { spent, limited } = await import("../../src/models.ts")
+await openStore()
+
+const model = "claudeAgent/x"
+const models = { god: model, leader: model, judge: model, party: model, helper: model }
+function server(freeGb: number, on = true) {
+  save("server", { id: "local", ssh: null, on,
+    load: { at: now, online: true, cores: 16, load1: 1, totalGb: 40, freeGb, diskGb: 100 } })
+}
+function fixture(id: string, god = model) {
+  save("project", { id, name: id, url: join(dir, "repo"), branch: "main",
+    rule: "only", servers: ["local"], models: { ...models, god }, push: "ask" })
+  stuckTick(save("quest", { id, project: id, n: all("quest").length + 1, state: "stuck",
+    title: "Repair door", goal: "Open it", round: 1, at: now }))
+}
+const project = (id: string) => get("project", id)!
+const quest = (id: string) => get("quest", id)!
+const note = (id: string) => get("message", wakeNoteId(id, quest(id).help!.n))!
+const replies = (id: string) => all("message").filter(m => m.project === id && m.from === "god")
+async function ticks(id: string, count = 1) {
+  for (let i = 0; i < count; i++) {
+    stuckTick(quest(id))
+    await godStep(project(id))
+  }
+}
+function waiting(id: string, reason: RegExp, ticks: number, since: number) {
+  const q = quest(id), b = q.help?.blocked
+  assert.equal(q.help?.state, "looking")
+  assert.equal(note(id).note, "open")
+  assert.equal(note(id).missed, 0)
+  assert.equal(needsYou(q), false)
+  assert.deepEqual(replies(id), [])
+  const status = say(q)
+  const visible = [status.now, status.next, status.you].join(" ")
+  assert.match(visible, reason)
+  assert.ok(b && visible.includes(b.why), visible)
+  assert.equal(b.n, q.help!.n)
+  assert.equal(b.since, since)
+  assert.equal(b.ticks, ticks)
+  assert.doesNotMatch(visible, /private-detail/)
+}
+function asked(id: string) {
+  const q = quest(id)
+  assert.equal(q.help?.state, "asked")
+  assert.equal(needsYou(q), true)
+  assert.equal(note(id).note, "done")
+  const messages = replies(id)
+  assert.equal(messages.length, 1, JSON.stringify(messages))
+  assert.equal(messages[0]!.id, fixChatId(id, q.help!.n))
+  assert.equal(messages[0]!.asks, true)
+  assert.equal(messages[0]!.text, q.help?.question)
+  assert.match(messages[0]!.text, /\?.*yes or no/i)
+}
+
+if (process.env.ICHOR_WAKE_PHASE === "seed") {
+  server(0)
+  fixture("restart")
+  await ticks("restart", 2)
+  waiting("restart", /server.*room/i, 2, epoch)
+  process.exit(0)
+}
+
+waiting("restart", /server.*room/i, 2, epoch)
+now += 299_999
+spent(model)
+await ticks("restart")
+waiting("restart", /model.*limit/i, 3, epoch)
+now++
+await ticks("restart", 4)
+asked("restart")
+console.log("Reload and changed reason kept the original five-minute deadline.")
+
+fixture("limit")
+await ticks("limit", 29)
+waiting("limit", /model.*limit/i, 29, now)
+await ticks("limit")
+asked("limit")
+await ticks("limit", 10)
+asked("limit")
+console.log("Only model limited for 40 ticks, one question on attempt 30.")
+
+limited.clear()
+fixture("missing", "")
+await ticks("missing")
+asked("missing")
+server(30, false)
+fixture("disabled")
+await ticks("disabled")
+asked("disabled")
+await ticks("disabled", 3)
+asked("disabled")
+console.log("No chosen model or enabled server asks immediately.")
+
+fixture("slow")
+const slow = quest("slow")
+save("quest", { ...slow, state: "planning",
+  leader: { thread: "plan", server: "local", model, link: "l", started: now - 10 },
+  help: { ...slow.help!, case: { what: "slow", step: "plan", thread: "plan", key: "slow", since: now, line: "Slow plan" } } })
+await ticks("slow", 2)
+assert.equal(quest("slow").state, "planning")
+assert.equal(quest("slow").help?.case, undefined)
+assert.equal(replies("slow").length, 1)
+assert.equal(replies("slow")[0]!.asks, false)
+assert.equal(needsYou(quest("slow")), false)
+console.log("A slow step goes on without an owner question.")
+
+mkdirSync(join(dir, "bin"))
+writeFileSync(join(dir, ".bash_profile"), 'export PATH="$HOME/bin:$PATH"\n')
+writeFileSync(join(dir, "bin/t3"), `#!/usr/bin/env bash
+case "$1 $2" in
+  "thread list") echo '[]' ;;
+  "thread start")
+    cat >/dev/null
+    if [ -e "$HOME/hold" ]; then
+      touch "$HOME/entered"
+      for i in {1..500}; do [ -e "$HOME/hold" ] || break; sleep .02; done
+    fi
+    if [ -e "$HOME/fail" ]; then echo private-detail >&2; exit 1; fi
+    echo '{"threadId":"fresh"}' ;;
+  "thread send") cat >"$HOME/sent"; echo '{}' ;;
+  "thread show") echo '{"thread":{"status":"running","link":"http://t3/x","branch":"b","runCount":1},"messages":[]}' ;;
+  *) echo '{}' ;;
+esac
+`, { mode: 0o755 })
+for (const args of [["init", "-q", "-b", "main", "repo"],
+  ["-C", "repo", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "base"]]) {
+  const git = Bun.spawnSync(["git", ...args], { cwd: dir })
+  assert.equal(git.exitCode, 0, git.stderr.toString())
+}
+
+async function start(id: string, fail: boolean, during?: () => void) {
+  const p = project(id)
+  if (fail) writeFileSync(join(dir, "fail"), "")
+  if (during) writeFileSync(join(dir, "hold"), "")
+  const turn = godStep(p).then(() => undefined, (e: unknown) => e)
+  if (during) {
+    for (let i = 0; i < 500 && !existsSync(join(dir, "entered")); i++) await Bun.sleep(20)
+    assert.ok(existsSync(join(dir, "entered")), "T3 did not receive the start")
+    during()
+    rmSync(join(dir, "entered"))
+    rmSync(join(dir, "hold"))
+  }
+  const error = await turn
+  if (!fail) return assert.equal(error, undefined)
+  assert.ok(error instanceof Error && /private-detail/.test(error.message), String(error))
+  godFailed(p, error.message)
+  rmSync(join(dir, "fail"))
+}
+
+server(30)
+fixture("failed")
+await start("failed", true, () => {
+  save("message", { id: "ahead", from: "you", project: "failed", note: "open", text: "Hello", at: now - 1 })
+})
+waiting("failed", /T3 Code/i, 1, now)
+save("message", { ...get("message", "ahead")!, note: "done" })
+now += 300_000
+server(30)
+await start("failed", true)
+asked("failed")
+await ticks("failed", 3)
+asked("failed")
+console.log("Thrown T3 failure counted once against the attempted wake despite a new first note.")
+
+for (const id of ["fresh", "reused"]) {
+  fixture(id)
+  if (id === "fresh") {
+    server(0)
+    await ticks(id)
+    waiting(id, /server.*room/i, 1, now)
+  } else {
+    save("project", { ...project(id), god: { server: "local", model, thread: id, link: "l", started: now - 10, ended: now } })
+    spent(model)
+    await ticks(id)
+    waiting(id, /model.*limit/i, 1, now)
+    limited.clear()
+  }
+  server(30)
+  await ticks(id)
+  assert.equal(project(id).god?.thread, id)
+  if (id === "reused") assert.ok(existsSync(join(dir, "sent")))
+  assert.deepEqual(project(id).reading, [note(id).id])
+  assert.equal(quest(id).help?.blocked, undefined)
+  assert.doesNotMatch(JSON.stringify(say(quest(id))), /no server has room|model has reached its limit/i)
+  now += 301_000
+  await ticks(id, 2)
+  assert.equal(needsYou(quest(id)), false)
+  assert.deepEqual(replies(id), [])
+}
+console.log("Fresh and reused starts cleared the delay without a later question.")
+
+for (const id of ["superseded", "closed", "late-success"]) {
+  server(30)
+  fixture(id)
+  const old = note(id)
+  await start(id, id !== "late-success", () => {
+    if (id === "closed") {
+      save("message", { ...old, note: "done" })
+    } else {
+      const q = quest(id), n = q.help!.n + 1
+      stuckTick(save("quest", { ...q, help: { ...q.help!, n, blocked: { n, ticks: 29, since: now, why: "New delay" } } }))
+    }
+  })
+  assert.equal(project(id).reading, undefined)
+  if (id === "closed") assert.equal(quest(id).help?.blocked, undefined)
+  else {
+    assert.equal(quest(id).help?.blocked?.ticks, 29)
+    assert.equal(quest(id).help?.blocked?.why, "New delay")
+    assert.equal(note(id).note, "open")
+  }
+  assert.deepEqual(replies(id), [])
+}
+console.log("Late starts and failures ignored closed and superseded wakes.")
