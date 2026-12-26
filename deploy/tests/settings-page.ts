@@ -72,7 +72,7 @@ const everything = () => withPage({}, async page => {
   // The search leads to one setting, marks it, and Escape in a "?" closes only that.
   await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
-  await page.waitFor(`location.hash === "#settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
+  await page.waitFor(`location.pathname === "/settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
   await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
   await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.hash.startsWith("#settings/look")`), "Escape in a ? leaves the page.")
   await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
