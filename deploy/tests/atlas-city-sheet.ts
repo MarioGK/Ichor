@@ -1,13 +1,13 @@
 /**
- * Server-rendered checks for the world map start page city & citadel quest lists:
- * - For 8 cities and 150 quests (madeUpWorld), every non-stopped quest can be opened from
+ * Server-rendered checks for the city headers and the grouped list retained at the citadel:
+ * - For 8 cities and 150 quests (madeUpWorld), every non-stopped quest appears in
  *   exactly one list (cities + citadel, with delivered ones counted in closed <details> and
  *   rendered only when opened).
  * - Group order is Needs you, Running, Waiting (empty groups omitted), then closed N delivered.
  * - Every quest row links to #w/lantern/quest/ID with data-place=ID, gold only in Needs you.
- * - City header tag equals formatCountLine of the city's counts (or "Nothing happens here now").
+ * - City header tag equals formatCountLine of the city's counts.
  * - Without eta no time is written; with eta "Next live" shows the eta.
- * - An empty city says "No quests here yet." and "Nothing happens here now".
+ * - An empty city says "Nothing happens here now." once.
  * - The word "judge" is nowhere in the rendered text; data-quest never appears.
  * - index.tsx no longer imports layout.ts or map.tsx.
  */
@@ -23,6 +23,7 @@ import {
   buildCitadelHere,
   buildSheetQuestItems,
   CityQuestList,
+  type CitadelOverview,
   type SheetQuestGroup,
 } from "../../src/web/atlas/sheet.tsx"
 import { counts, formatCountLine } from "../../src/web/counts.ts"
@@ -87,6 +88,9 @@ const GROUP_RANK: Record<string, number> = { you: 0, run: 1, wait: 2 }
 
 const noop = () => {}
 const noopTell = () => true
+const overview: CitadelOverview = {
+  now: [], nowQuestByKey: {}, nextLive: [], liveToday: [], servers: [], stats: [],
+}
 
 // ==========================================================================
 // 1. 8 cities & 150 quests: exact single-list coverage, ordering, links, tags, closed/open details
@@ -144,7 +148,8 @@ for (const city of world.cities) {
       kind: "city",
       city,
       archived: !!project.archived,
-      quests: items,
+      leaderNames: [],
+      overview,
     },
     open: true,
     canClose: true,
@@ -161,13 +166,13 @@ for (const city of world.cities) {
   need(html.includes(`data-place="${city.id}"`), `City ${city.id} sheet missing data-place="${city.id}"`)
   need(text.includes(city.name), `City ${city.id} sheet missing heading "${city.name}"`)
 
-  // Header tag equals city's count line (or "Nothing happens here now")
+  // Header tag equals city's count line
   const expectedTag = formatCountLine({
     needsYou: city.needs,
     forOwner: city.needs,
     running: city.running,
     waiting: city.waiting,
-  }) || "Nothing happens here now"
+  })
   const actualTag = extractTagText(html)
   need(actualTag === expectedTag, `City ${city.id} tag="${actualTag}", expected "${expectedTag}"`)
 
@@ -179,8 +184,14 @@ for (const city of world.cities) {
     need(!html.includes("atlas-sheet-eta"), `City ${city.id} without eta must not render .atlas-sheet-eta`)
   }
 
+  // Exercise the retained citadel list with each city's mix of groups.
+  need(!html.includes("atlas-city-groups"), "City panel must not repeat the grouped list")
+  const list = renderToStaticMarkup(createElement(CityQuestList, {
+    quests: items,
+    archived: !!project.archived,
+  }))
   // Open rows in strict group order: you -> run -> wait; links match #w/lantern/quest/ID
-  const rows = readFoldRows(html)
+  const rows = readFoldRows(list)
   need(rows.length === openItems.length, `City ${city.id}: expected ${openItems.length} open rows (delivered closed), got ${rows.length}`)
 
   let lastRank = -1
@@ -198,19 +209,19 @@ for (const city of world.cities) {
   // Empty groups omitted
   for (const [grp, heading] of [["you", "Needs you"], ["run", "Running"], ["wait", "Waiting"]] as const) {
     const has = openItems.some(x => x.group === grp)
-    const rendered = html.includes(`aria-label="${heading}"`)
+    const rendered = list.includes(`aria-label="${heading}"`)
     need(rendered === has, `City ${city.id}: group "${heading}" rendered=${rendered}, expected ${has}`)
   }
 
   // Delivered quests sit in closed <details> with "N delivered", rows created only when opened
   if (doneItems.length > 0) {
-    const detailsTag = extractDetailsOpenTag(html)
+    const detailsTag = extractDetailsOpenTag(list)
     need(detailsTag !== "", `City ${city.id}: missing delivered <details>`)
     need(!/\bopen\b/.test(detailsTag), `City ${city.id}: delivered <details> must start closed`)
-    const sumText = extractDetailsSummary(html)
+    const sumText = extractDetailsSummary(list)
     need(sumText === `${doneItems.length} delivered`, `City ${city.id}: delivered summary="${sumText}", expected "${doneItems.length} delivered"`)
     for (const d of doneItems) {
-      need(!html.includes(`data-place="${d.quest.id}"`), `City ${city.id}: delivered quest ${d.quest.id} must not render while <details> is closed`)
+      need(!list.includes(`data-place="${d.quest.id}"`), `City ${city.id}: delivered quest ${d.quest.id} must not render while <details> is closed`)
     }
 
     // Now render CityQuestList with delivered <details> open
@@ -230,7 +241,7 @@ for (const city of world.cities) {
       recordQuest(row.place, `${city.id}:delivered`)
     }
   } else {
-    need(!html.includes("atlas-city-done"), `City ${city.id}: must not render delivered <details> when 0 delivered`)
+    need(!list.includes("atlas-city-done"), `City ${city.id}: must not render delivered <details> when 0 delivered`)
   }
 }
 
@@ -325,7 +336,7 @@ const sampleCity = world.cities[0]!
 {
   const noEtaCity: City = { ...sampleCity, eta: undefined }
   const html = renderToStaticMarkup(createElement(AtlasSheetView, {
-    data: { kind: "city", city: noEtaCity, archived: false, quests: [] },
+    data: { kind: "city", city: noEtaCity, archived: false, leaderNames: [], overview },
     open: true,
     canClose: true,
     onClose: noop,
@@ -343,7 +354,7 @@ const sampleCity = world.cities[0]!
 {
   const etaCity: City = { ...sampleCity, eta: "~18 min" }
   const html = renderToStaticMarkup(createElement(AtlasSheetView, {
-    data: { kind: "city", city: etaCity, archived: false, quests: [] },
+    data: { kind: "city", city: etaCity, archived: false, leaderNames: [], overview },
     open: true,
     canClose: true,
     onClose: noop,
@@ -355,7 +366,7 @@ const sampleCity = world.cities[0]!
   need(headText.includes("Next live ~18 min"), `City with eta expected "Next live ~18 min", got "${headText}"`)
 }
 
-// Empty city: "Nothing happens here now" + "No quests here yet."
+// Empty city has one quiet message.
 {
   const emptyCity: City = {
     ...sampleCity,
@@ -370,7 +381,7 @@ const sampleCity = world.cities[0]!
     quests: [],
   }
   const html = renderToStaticMarkup(createElement(AtlasSheetView, {
-    data: { kind: "city", city: emptyCity, archived: false, quests: [] },
+    data: { kind: "city", city: emptyCity, archived: false, leaderNames: [], overview },
     open: true,
     canClose: true,
     onClose: noop,
@@ -379,8 +390,8 @@ const sampleCity = world.cities[0]!
     onSelectQuest: noop,
   }))
   const text = stripTags(html)
-  need(extractTagText(html) === "Nothing happens here now", `Empty city tag="${extractTagText(html)}", expected "Nothing happens here now"`)
-  need(text.includes("No quests here yet."), `Empty city missing "No quests here yet.": "${text}"`)
+  need(text.split("Nothing happens here now.").length === 2, `Expected one empty message: "${text}"`)
+  need(!text.includes("No quests here yet."), "No second empty message")
   need(!text.includes("Next live"), "Empty city must not mention Next live")
   need(!text.includes("Needs you") && !text.includes("Running") && !text.includes("Waiting"), "Empty city must omit empty groups")
 }
@@ -427,21 +438,12 @@ const sampleCity = world.cities[0]!
     const expected: SheetQuestGroup = item.quest.state === "delivered" ? "done" : "wait"
     need(item.group === expected, `Archived quest ${item.quest.id} (${item.quest.state}) expected group "${expected}", got "${item.group}"`)
   }
-  const archHtml = renderToStaticMarkup(createElement(AtlasSheetView, {
-    data: {
-      kind: "city",
-      city: { ...sampleCity, tone: "calm", running: 0, waiting: 0, needs: 0, eta: undefined },
-      archived: true,
-      quests: archivedItems.slice(0, 10),
-    },
-    open: true,
-    canClose: true,
-    onClose: noop,
-    onTell: noopTell,
-    onAct: noop,
-    onSelectQuest: noop,
+  const archHtml = renderToStaticMarkup(createElement(CityQuestList, {
+    quests: archivedItems,
+    archived: true,
   }))
-  need(!archHtml.includes('data-group="you"'), "Archived city sheet must never render gold Needs you rows")
+  need(!archHtml.includes('data-group="you"'), "Archived list must never render gold Needs you rows")
+  need(readFoldRows(archHtml).every(row => row.group === "wait"), "Archived open rows must wait")
 }
 
 // ==========================================================================
