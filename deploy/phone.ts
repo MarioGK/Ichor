@@ -179,6 +179,8 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      // No test asks the real quota page.
+      QUOTA_URL: "http://127.0.0.1:9",
       // Deliberately leave ICHOR_ORIGIN empty so ours() validates against Host header.
     },
   })
@@ -384,7 +386,7 @@ export function buildAuditScript(opts: {
 
     // --- (a) Sideways scrolling of page or main containers ---
     const mainSelectors = [
-      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
+      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".sched-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
       ".rail", ".rail-list", ".chat", ".stream", ".qp-scroll",
       ".search-panel", ".search-body", ".share", ".share-list", ".gate"
     ];
@@ -465,7 +467,7 @@ export function buildAuditScript(opts: {
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
 
     const origScrolls = [];
-    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")) {
+    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")) {
       origScrolls.push([sc, sc.scrollTop]);
     }
     const origWinY = window.scrollY;
@@ -520,7 +522,7 @@ export function buildAuditScript(opts: {
     }
 
     // Explicitly scroll the active scroll container to the very bottom and verify the last control against the bottom bar.
-    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")].filter(el => {
+    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")].filter(el => {
       const cs = getComputedStyle(el);
       return cs.display !== "none" && cs.visibility !== "hidden" && el.clientHeight > 0;
     });
@@ -852,6 +854,8 @@ export type PageHandle = {
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setFakeVisualViewport?(height: number | null): Promise<void>
   screenshot?(): Promise<Buffer>
+  /** A picture in WebKit, for a test that asks for it. The sheet is made from Chromium alone. */
+  picture?(): Promise<Buffer>
   takeErrors(): Promise<string[]>
   clearErrors(): Promise<void>
   close(): Promise<void>
@@ -1323,6 +1327,11 @@ export class WebKitBrowser {
         }
         throw new Error(`WebKit timed out waiting for: ${label}`)
       },
+      async picture() {
+        const { width, height } = self.pagePrefs.get(pageProxyId)!
+        const r = await self.sendTarget<{ dataURL: string }>(pageProxyId, "Page.snapshotRect", { x: 0, y: 0, width, height, coordinateSystem: "Viewport" })
+        return Buffer.from(r.dataURL.split(",")[1]!, "base64")
+      },
       async setFakeVisualViewport(height) {
         await evalFn(BOOTSTRAP_SCRIPT).catch(() => {})
         await evalFn(`window.__setFakeVV && window.__setFakeVV(${height === null ? "null" : height})`)
@@ -1408,6 +1417,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
+    case "quota":
+      return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":
       return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
     case "folder":
@@ -1418,6 +1429,8 @@ export function waitExprForRoute(
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card, .folder-empty"))`
         : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card"))`
+    case "schedules":
+      return `${base} && Boolean(document.querySelector(".sched-page .sched-card"))`
     case "settings-effects":
       return `${base} && Boolean(document.querySelector(".fx-lists"))`
     case "settings":
@@ -1728,6 +1741,49 @@ async function runRoutedMatrix(opts: {
       checkKeyboard,
     })
     faults.push(...res)
+  }
+
+  // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
+  if (role === "owner" && server.seeded.goLiveQuests?.length) {
+    const ws = server.seeded.placeholders.workspace
+    for (const item of server.seeded.goLiveQuests) {
+      const hash = `#w/${ws}/quest/${item.id}`
+      const pageName = `golive-${item.key}`
+      const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
+      await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+      try {
+        await page.waitFor(
+          `document.querySelector(".gq-page")?.getAttribute("data-quest") === ${JSON.stringify(item.id)} && Boolean(document.querySelector('[data-golive-card="true"]'))`,
+          `${pageName} (${ctx})`,
+          20_000,
+        )
+      } catch (e) {
+        faults.push({
+          engine: page.engine,
+          page: pageName,
+          context: ctx,
+          kind: "route",
+          detail: e instanceof Error ? e.message : String(e),
+        })
+        continue
+      }
+      await Bun.sleep(20)
+      checked++
+      if (capturePanels && page.screenshot && (item.key === "harmless" || item.key === "payments" || item.key === "data")) {
+        await page.eval(`(() => { for (const s of document.querySelectorAll(".gq-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+        capturePanels.push({ label: `${role}: ${pageName} (${theme})`, png: await page.screenshot() })
+      }
+      faults.push(...await auditPage(page, {
+        pageName,
+        context: ctx,
+        width,
+        height,
+        theme,
+        safeArea,
+        openDetails,
+        checkKeyboard: false,
+      }))
+    }
   }
 
   // A member cannot open the pages that are only the owner's.

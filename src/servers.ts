@@ -1,4 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait } from "./rent-money.ts"
@@ -177,9 +178,7 @@ export async function watchServers(): Promise<never> {
   }
 }
 
-/** The agents that a rented machine has. They reach their models through the relay. */
-const RENTED_CAN = new Set(["claudeAgent", "codex", "opencode"])
-export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slice(0, model.indexOf("/")))
+export { rentedCan }
 
 /** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
 export const forGods = (s: Server) => s.only === "gods"
@@ -280,7 +279,7 @@ export function agentsFitOn(s: Server): number {
 /** How many more agents fit on the servers a project may use. */
 export function agentsFit(p: Project): number {
   let sum = 0
-  for (const s of all("server")) if (takes(p, s)) sum += agentsFitOn(s)
+  for (const s of all("server")) if (takes(p, s) && (!s.rented || rentOf(p.id).use !== "tests")) sum += agentsFitOn(s)
   return sum
 }
 
@@ -296,7 +295,7 @@ export function forgetWaiting(project: string) {
 
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
-  const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || rentedCan(model)))
+  const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
   const fit = can ? may.filter(can) : may
   const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
   if (best) {
@@ -310,7 +309,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
   if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
-  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on ? rentWait(p.id) ?? COMING : undefined
+  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
   if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }

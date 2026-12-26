@@ -1,6 +1,6 @@
 /** Card for beta, the container running Ichor itself. Shown on the Servers page without adding beta to the worker pool. */
 import type { OwnUse } from "../../own-use.ts"
-import { useOwn } from "../live.ts"
+import { useLive, useOwn } from "../live.ts"
 import { span } from "../ui.tsx"
 import { Meter, useClock } from "./kit.tsx"
 import "./own-server.css"
@@ -23,8 +23,10 @@ function formatCores(cores: number): string {
   return Math.abs(c - Math.round(c)) < 0.01 ? String(Math.round(c)) : c.toFixed(1)
 }
 
-export function OwnServerCard({ own, now: propNow, gods }: { own?: OwnUse | null; now?: number; /** The server that is kept for the Gods. */ gods?: string }) {
+export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?: number }) {
   const liveOwn = useOwn()
+  /** The server that is kept for the Gods. */
+  const gods = useLive().server.find(s => s.only === "gods")?.id
   const data = own !== undefined ? own : liveOwn
   const now = useClock(propNow)
 

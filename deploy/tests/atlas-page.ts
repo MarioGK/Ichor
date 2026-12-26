@@ -9,13 +9,14 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
 import type { Message, Project } from "../../src/types.ts"
+import { worldLayout, worldModel } from "../../src/web/atlas/cities.ts"
 import { AtlasFallback, AtlasPlaceholder } from "../../src/web/atlas/host.tsx"
-import { layoutAtlas } from "../../src/web/atlas/layout.ts"
-import { AtlasMapView } from "../../src/web/atlas/map.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
+import { WorldView } from "../../src/web/atlas/world-map.tsx"
+import { counts } from "../../src/web/counts.ts"
 import { QuestsView } from "../../src/web/game/board.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
 import { oldLink } from "../../src/web/routes.ts"
@@ -207,52 +208,50 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 3. AtlasMap SVG + SR list smoke check (data-place, never data-quest)
+// 3. WorldView SSR smoke check (cities, citadel, data-place, never data-quest)
 // =========================================================================
 
 {
+  const scope = counts({ projects: [project], quests, tasks, leaders, now: NOW }).forProject(project.id)
   const model = atlasModel({ project, quests, tasks, messages: [], sending: [], leaders, now: NOW })
-  const layout = layoutAtlas({ width: 390, height: 560, campaigns: model.campaigns, places: model.places, links: model.links })
-  const leaderAvatars = Object.fromEntries(leaders.map(l => [l.id, l.avatar]))
+  const world = worldModel({ project, quests, leaders, scope, model, now: NOW })
+  const layout = worldLayout(world, { width: 390, height: 560 })
   const noop = () => {}
-  const mapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
+  const mapHtml = renderToStaticMarkup(createElement(WorldView, {
     project,
-    model,
+    world,
     layout,
-    leaderAvatars,
     selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
+    onSelectCity: noop,
     onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
   }))
-  need(!mapHtml.includes("data-quest"), "AtlasMap must never render data-quest.")
-  need(mapHtml.includes('class="atlas-svg"') && mapHtml.includes('class="atlas-places"'), "AtlasMap missing SVG places layer.")
-  for (const q of quests) {
-    if (q.state === "stopped") {
-      need(!mapHtml.includes(`data-place="${q.id}"`), `Stopped quest ${q.id} should not appear on the map.`)
-    } else {
-      need(mapHtml.includes(`data-sr-place="${q.id}"`), `AtlasMap missing SR list entry for ${q.id}`)
-    }
+  need(!mapHtml.includes("data-quest"), "WorldView must never render data-quest.")
+  need(/\bclass="(?:[^"]*\s)?atlas-svg(?:\s[^"]*)?"/.test(mapHtml), "WorldView missing atlas-svg.")
+  need(mapHtml.includes('data-place="citadel"'), "WorldView missing citadel with data-place='citadel'.")
+
+  const fields = [...new Set(leaders.filter(l => l.project === project.id && l.field.trim()).map(l => l.field.trim()))]
+  const cityButtons = [...mapHtml.matchAll(/<button\b[^>]*\bclass="(?:[^"]*\s)?atlas-city(?:\s[^"]*)?"[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0])
+  need(cityButtons.length === fields.length, `Expected ${fields.length} city buttons (${fields.join(", ")}), got ${cityButtons.length}.`)
+  for (const field of fields) {
+    need(cityButtons.some(btn => hasText(btn, field)), `WorldView missing button.atlas-city for field "${field}".`)
   }
-  const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders, now: NOW })
-  const emptyLayout = layoutAtlas({ width: 390, height: 560, campaigns: [], places: [], links: [] })
-  const emptyMapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
+  for (const q of quests) {
+    need(!mapHtml.includes(`data-place="${q.id}"`), `WorldView must not render quest ${q.id} as data-place.`)
+  }
+
+  const emptyScope = counts({ projects: [project], quests: [], tasks: [], leaders: [], now: NOW }).forProject(project.id)
+  const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders: [], now: NOW })
+  const emptyWorld = worldModel({ project, quests: [], leaders: [], scope: emptyScope, model: emptyModel, now: NOW })
+  const emptyLayout = worldLayout(emptyWorld, { width: 390, height: 560 })
+  const emptyMapHtml = renderToStaticMarkup(createElement(WorldView, {
     project,
-    model: emptyModel,
+    world: emptyWorld,
     layout: emptyLayout,
-    leaderAvatars,
     selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
+    onSelectCity: noop,
     onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
   }))
-  need(emptyMapHtml.includes("No quests yet") && !emptyMapHtml.includes("data-quest"), "Empty AtlasMap state wrong.")
+  need(emptyMapHtml.includes("No quests yet") && !emptyMapHtml.includes("data-quest"), "Empty WorldView state wrong.")
 }
 
 // =========================================================================
@@ -328,17 +327,17 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const entryOut = jsOutputs.find(o => o.path.replace(/^\./, "") === entryScriptHref)
   need(entryOut, `Entry script ${entryScriptHref} not found among build outputs.`)
   const entryJs = await entryOut.text()
-  need(!entryJs.includes("atlas-needs") && !entryJs.includes("atlas-places"), "Atlas code leaked into the initial entry script.")
+  need(!entryJs.includes("atlas-needs") && !entryJs.includes("atlas-city"), "Atlas code leaked into the initial entry script.")
 
   const lazyTexts = await Promise.all(jsOutputs.filter(o => o !== entryOut).map(o => o.text()))
-  const atlasChunk = lazyTexts.find(t => t.includes("atlas-needs") && t.includes("atlas-places"))
+  const atlasChunk = lazyTexts.find(t => t.includes("atlas-needs") && t.includes("atlas-city"))
   need(atlasChunk, "Atlas was not emitted into a lazy JS chunk of its own.")
   need(atlasChunk.includes(".atlas-need-act"), "Atlas CSS text was not embedded inside the lazy Atlas chunk.")
 
   const cssOutputs = built.outputs.filter(o => o.path.endsWith(".css"))
   for (const c of cssOutputs) {
     const cssText = await c.text()
-    need(!cssText.includes("atlas-needs") && !cssText.includes("atlas-places"), `Atlas CSS leaked into initial stylesheet ${c.path}.`)
+    need(!cssText.includes("atlas-needs") && !cssText.includes("atlas-city"), `Atlas CSS leaked into initial stylesheet ${c.path}.`)
   }
 }
 

@@ -2,7 +2,7 @@
  * Proofs that run on a rented machine: what passes there counts, what fails there counts only when an own server says the
  * same. The made-up Agent 37 really runs the commands, in a home of its own and with a mark that it is another machine.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
@@ -15,10 +15,11 @@ if (!process.env.RENT_PROOF) {
 }
 const root = process.env.RENT_PROOF, own = join(root, "own"), far = join(root, "far")
 let code = 0
-const ran: string[] = []
+const ran: string[] = [], kids: { kill: (s?: number) => void }[] = []
 const away = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(r) {
   const { command } = await r.json() as { command: string }
   const p = Bun.spawn(["sh", "-c", command], { stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH!, HOME: far, RENTED: "1" } })
+  kids.push(p)
   const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
   ran.push(command.slice(0, 40))
   return Response.json({ exit_code: await p.exited, stdout, stderr })
@@ -34,7 +35,7 @@ try {
 
   const { prove, timing } = await import("../../src/proving.ts")
   const { save, show, get } = await import("../../src/store.ts")
-  const { takeShop } = await import("../../src/shop.ts")
+  const { shopJobs, takeAgain, takeShop } = await import("../../src/shop.ts")
   timing.shopMs = 50
   const models = { god: "", leader: "", party: "", judge: "", helper: "" }
   save("settings", { id: "main", rent: { on: true, most: 1, day_usd: 1, month_usd: 1, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 1, delete_days: 1 } })
@@ -45,26 +46,40 @@ try {
   const renew = setInterval(() => { for (const id of ["own", "far"]) show("server", { ...get("server", id)!, load: load() }) }, 500)
 
   // A rented machine that is awake costs money, so it is taken first. Then the own workshop is taken too, and the proofs go to the rented one.
-  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else")!
+  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else", "own")!
   need(paid.server.id === "far" && busy.server.id === "own", `The rented machine is not the first one: ${paid.server.id}, ${busy.server.id}`)
   paid.leave()
-  const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }] })
+  const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }, { run: `f="${root}/once-\${RENTED:-own}"; [ -e "$f" ] && echo steady || { touch "$f"; exit 1; }` }] })
   // The preparing, and each of the three commands.
-  for (const end = Date.now() + 40_000; ran.length < 4 && Date.now() < end;) await Bun.sleep(50)
-  need(ran.length >= 4, `Not everything ran on the rented machine: ${ran.length}`)
-  await Bun.sleep(800)
-  let done = false
-  void all.then(() => { done = true })
-  need(!done, "A failure on the rented machine counts before an own server has tried it.")
-  busy.leave()
-  const res = await all
+  for (const end = Date.now() + 40_000; ran.length < 8 && Date.now() < end;) await Bun.sleep(50)
+  need(ran.length >= 8, `Not everything ran on the rented machine: ${ran.length}`)
+  // The own server has its job all the time. When this waited for it, the rented machine stood locked and idle for up to 20 minutes.
+  const res = await Promise.race([all, Bun.sleep(30_000).then(() => { throw new Error("What failed on the rented machine waits behind the job of the own server.") })])
+  const third = takeShop(p, "third")
+  need(third?.server.id === "far", "The rented machine is free as soon as the answer is there.")
+  for (const s of ["far", "own"]) shopJobs().filter(j => j.server === s).length || need(false, `Nothing works on ${s}.`)
   if ("wait" in res) throw new Error(`It waits: ${res.wait}`)
-  const [fine, differs, wrong] = res.proofs
+  const [fine, differs, wrong, once] = res.proofs
+  need(once!.state === "ok" && once!.now!.server === "far", `What only failed once needs an own server: ${JSON.stringify(once)}`)
   need(fine!.state === "ok" && fine!.now!.server === "far", `What passes there does not count: ${JSON.stringify(fine)}`)
   need(differs!.state === "ok" && differs!.now!.server === "own" && differs!.now!.last === "here", `Something that only fails on the rented machine is a fault: ${JSON.stringify(differs)}`)
   need(wrong!.state === "bad" && wrong!.now!.server === "own" && wrong!.now!.code === 3, `A real fault is not one: ${JSON.stringify(wrong)}`)
-  const after = [takeShop(p, "after"), takeShop(p, "after that")].map(x => x?.server.id)
-  need(after.join() === "far,own", `Both workshops are free again, the rented one first: ${after.join()}`)
+  busy.leave()
+  third!.leave()
+  need(takeShop(p, "after", "own")?.server.id === "own", "The workshop of the own server is free again.")
+  const places = [takeAgain(p), takeAgain(p), takeAgain(p)]
+  need(places[0]?.server.id === "own" && places[1]?.server.id === "own" && !places[2], "Two at once are tried again on an own server, not more, and never on a rented one.")
+  places[0]!.leave(); places[0]!.leave()
+  need(takeAgain(p) && !takeAgain(p), "Leaving twice frees one place only.")
+  // A release of Ichor cuts the connection. The command goes on there, and who asks again gets its result instead of a second run.
+  const lasting = { run: `echo x >> "${root}/count"; sleep 6; echo survived` }
+  const cut = prove(p, { commit, wants: [lasting], on: get("server", "far")!, stay: true })
+  for (const end = Date.now() + 20_000; !existsSync(join(root, "count")) && Date.now() < end;) await Bun.sleep(50)
+  kids.at(-1)!.kill(9)
+  need("wait" in await cut, "A cut connection is no answer.")
+  const later = await prove(p, { commit, wants: [lasting], on: get("server", "far")!, stay: true })
+  need("proofs" in later && later.proofs[0]!.state === "ok" && later.proofs[0]!.now!.last === "survived", `It is lost with the connection: ${JSON.stringify(later)}`)
+  need(readFileSync(join(root, "count"), "utf8") === "x\n", "It ran a second time.")
   clearInterval(renew)
   console.log("Proofs on a rented machine: passed counts, failed only when an own server says the same.")
 } catch (e) { console.error(e); code = 1 } finally { away.stop(true) }

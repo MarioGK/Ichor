@@ -3,9 +3,10 @@
  * - Short <=64px head + one tabular line of numbers without boxes.
  * - Working machines sit on quiet steel (two meters + agents as beings with elapsed time).
  * - Red frame ONLY on a broken/away machine, said once.
- * - Quiet two-tap Remove; rented machines with inline spend & folded limits.
- * - Orders of today in plain human words.
+ * - Rented machines stand among the others, with everything that runs on them: agents and tests.
+ * - Orders of today have a tab of their own.
  */
+import { Usage } from "../settings/rent-parts.tsx"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { AgentJoinEntry } from "../../agents.ts"
 import type { OwnUse } from "../../own-use.ts"
@@ -20,8 +21,10 @@ import { clock, day, go, money, questPath, span } from "../ui.tsx"
 import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
-import { Button, formatSince, Meter, useClock } from "./kit.tsx"
+import { Button, formatSince, Meter, Tabs, useClock } from "./kit.tsx"
 import { OwnServerCard } from "./own-server.tsx"
+import { OrdersToday } from "./server-orders.tsx"
+import { testsByServer, testsLabel, type MachineTest } from "./server-work.ts"
 import { angelWords, ArtIcon, hashStr, isSameDay } from "./world.tsx"
 import "./servers.css"
 
@@ -72,8 +75,8 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
           cause = "Work picked up where it left off."
           break
         case "stopped":
-          title = `Stopped #${q.n}: ${q.title}`
-          cause = "Closed without shipping; builders freed."
+          title = `${q.undo ? "Taken back" : "Stopped"} #${q.n}: ${q.title}`
+          cause = q.undo ? "It is not live any more." : "Closed without shipping; builders freed."
           break
         case "pushing":
           title = `Shipping #${q.n}: ${q.title}`
@@ -116,12 +119,12 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   for (const r of live.routine) {
     if (!isSameDay(r.at, now)) continue
     const p = projectMap.get(r.project)
-    const verb = r.kind === "tidy" ? "Tidied" : "Improved"
+    const verb = r.kind === "tidy" ? "Tidied" : r.kind === "threads" ? "Cleared threads" : r.kind === "fresh" ? "Fresh start" : "Improved"
     const changes = r.changes?.length ?? 0
     out.push({
       id: `routine:${r.id}`,
       at: r.ended ?? r.at,
-      title: `${verb} ${p?.name ?? r.project}`,
+      title: r.project ? `${verb} ${p?.name ?? r.project}` : verb,
       cause:
         r.state === "running"
           ? `Running${r.run?.server ? ` on ${r.run.server}` : ""}.`
@@ -199,7 +202,7 @@ export type ServersProps = {
 export function visibleSsh(ssh: string | null | undefined): string | undefined {
   if (!ssh) return undefined
   if (ssh.toLowerCase().endsWith(".invalid")) return undefined
-  return ssh
+  return ssh.replace(/^ssh:\/\//, "")
 }
 
 /** Human-readable status of a machine's Ichor agent. */
@@ -364,7 +367,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
 
   const owner = isOwner(live.me)
   const [adding, setAdding] = useState(() => !!initialCode)
-  const [showAllOrders, setShowAllOrders] = useState(false)
+  const [tab, setTab] = useState<"servers" | "orders">("servers")
   const [codeSlot, setCodeSlot] = useState<CodeSlot | undefined>(() =>
     initialCode
       ? {
@@ -447,8 +450,9 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
-  const own = useMemo(() => live.server.filter(s => !owner || !s.rented).sort(byName), [live.server, owner])
-  const rented = useMemo(() => live.server.filter(s => s.rented).sort(byName), [live.server])
+  // A rented machine is a server like the others: it only comes after them, and the ones that sleep come last.
+  const own = useMemo(() => live.server.filter(s => !s.rented).sort(byName), [live.server])
+  const rented = useMemo(() => live.server.filter(s => s.rented).sort((a, b) => rentRank(a) - rentRank(b) || byName(a, b)), [live.server])
 
   const allAgents = useMemo(() => liveCounts(live, tasks, now).all.agents, [live, tasks, now])
   const agentsByServer = useMemo(() => {
@@ -462,7 +466,8 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
     return map
   }, [allAgents])
 
-  const todayOrders = useMemo(() => buildTodayOrders(live, tasks, now), [live, tasks, now])
+  const testsOn = useMemo(() => testsByServer(live.quest, live.project), [live.quest, live.project])
+  const tests = [...testsOn.values()].reduce((n, l) => n + l.length, 0)
 
   const settings = live.settings.find(s => s.id === "main")
   const awayOwn = own.filter(s => s.on && s.load && !s.load.online)
@@ -470,8 +475,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const totalFreeGb = awakeAll.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
   const otherAgents = live.server.reduce((n, s) => n + (s.other ?? 0), 0)
   const spentToday = settings?.rent_state?.day_usd ?? 0
-
-  const visibleOrders = showAllOrders ? todayOrders : todayOrders.slice(0, 7)
 
   return (
     <div className="sv-page" data-servers="true">
@@ -511,14 +514,22 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
           <span><strong>{awakeAll.length} of {live.server.length}</strong> awake</span>
           <span>·</span>
           <span><strong>{allAgents.length}</strong> {allAgents.length === 1 ? "agent" : "agents"}</span>
+          {tests > 0 && <><span>·</span><span><strong>{tests}</strong> {tests === 1 ? "test" : "tests"}</span></>}
           {otherAgents > 0 && <><span>·</span><span><strong>{otherAgents}</strong> other work</span></>}
           {awakeAll.length > 0 && <><span>·</span><span><strong>{totalFreeGb.toFixed(0)} GB</strong> free</span></>}
           {settings?.rent_state && <><span>·</span><span><strong>{money(spentToday)}</strong> today</span></>}
           {awayOwn.length > 0 && <><span>·</span><span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span></>}
         </p>
 
-        <div className="sv-grid">
-          <div className="sv-main">
+        <Tabs
+          label="Servers and orders"
+          value={tab}
+          onChange={id => setTab(id as typeof tab)}
+          items={[{ id: "servers", label: "Servers" }, { id: "orders", label: "Orders of today" }]}
+        />
+
+        {tab === "orders" && <OrdersToday orders={buildTodayOrders(live, tasks, now)} onGo={nav} />}
+        {tab === "servers" && <div className="sv-main">
             {/* Add a server inline panel (Escape closes form without leaving Servers) */}
             {adding && owner && (
               <div
@@ -640,16 +651,16 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               </div>
             )}
 
-            {/* OWN FORGES */}
-            <section className="sv-sec" aria-label="Own servers">
+            {/* ALL MACHINES, OWN AND RENTED */}
+            <section className="sv-sec" aria-label="All servers">
               <div className="sv-sec-head">
                 <span className="sv-sec-title">
                   <ArtIcon name="server" size={14} tone={tone} />
-                  <span>{owner ? "Your machines" : "Machines"} ({own.length})</span>
+                  <span>Machines ({own.length + rented.length})</span>
                 </span>
               </div>
 
-              {own.length === 0 && (
+              {own.length + rented.length === 0 && (
                 <p style={{ fontSize: 13.5, color: "var(--dim)" }}>
                   {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
                 </p>
@@ -662,6 +673,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                     live={live}
                     tasks={tasks}
                     agents={agentsByServer.get(s.id) ?? []}
+                    tests={testsOn.get(s.id)}
                     now={now}
                     codeSlot={codeSlot?.target === "card" && codeSlot.server === s.id ? codeSlot : undefined}
                     codeJoined={codeSlot?.target === "card" && codeSlot.server === s.id ? codeJoined : false}
@@ -674,20 +686,24 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                     onOpenAgent={a => nav(a.href)}
                   />
                 ))}
-                <OwnServerCard own={propOwn} now={now} gods={own.find(s => s.only === "gods")?.id} />
+                <OwnServerCard own={propOwn} now={now} />
+                {rented.map(s => (
+                  <ForgeCard
+                    key={s.id}
+                    s={s}
+                    live={live}
+                    tasks={tasks}
+                    agents={agentsByServer.get(s.id) ?? []}
+                    tests={testsOn.get(s.id)}
+                    now={now}
+                    onOpenAgent={a => nav(a.href)}
+                  />
+                ))}
               </div>
             </section>
 
-            {/* RENTED FORGES & LIMITS */}
-            {owner && <RentSection
-              settings={settings}
-              machines={rented}
-              live={live}
-              tasks={tasks}
-              agentsByServer={agentsByServer}
-              now={now}
-              onOpenAgent={a => nav(a.href)}
-            />}
+            {/* RENTING: MONEY AND THE SWITCH */}
+            {owner && <RentSection settings={settings} live={live} />}
 
             {/* FOLDED: WHO JOINED WITH THE ICHOR AGENT */}
             {owner && (
@@ -733,74 +749,23 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                 </div>
               </details>
             )}
-          </div>
-
-          <div className="sv-side">
-            {/* ORDERS OF TODAY IN HUMAN WORDS */}
-            <section className="sv-sec" aria-label="Orders of today">
-              <div className="sv-sec-head">
-                <span className="sv-sec-title">
-                  <ArtIcon name="history" size={14} tone={tone} />
-                  <span>Orders of today ({todayOrders.length})</span>
-                </span>
-                {todayOrders.length > 7 && (
-                  <Button kind="quiet" size="sm" onClick={() => setShowAllOrders(v => !v)}>
-                    {showAllOrders ? "Show fewer" : `All ${todayOrders.length}`}
-                  </Button>
-                )}
-              </div>
-              {visibleOrders.length === 0 ? (
-                <p style={{ fontSize: 13, color: "var(--dim)" }}>Nothing ordered yet today.</p>
-              ) : (
-                <div className="sv-orders">
-                  {visibleOrders.map(item => (
-                    <div key={item.id} className="sv-order">
-                      <div className="sv-order-top">
-                        <span className="sv-order-title">{item.title}</span>
-                        <time className="sv-order-time">{clock(item.at)}</time>
-                      </div>
-                      <p className="sv-order-cause">{item.cause}</p>
-                      <div className="sv-order-foot">
-                        <span>{item.place}</span>
-                        {item.undoRoutineId && (
-                          <Button
-                            kind="quiet"
-                            size="sm"
-                            onClick={() => order("routine.undo", { id: item.undoRoutineId })}
-                          >
-                            Undo
-                          </Button>
-                        )}
-                        {item.href && (
-                          <button
-                            type="button"
-                            className="sv-order-link"
-                            onClick={() => {
-                              feel("open")
-                              nav(item.href!)
-                            }}
-                          >
-                            Open
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
+        </div>}
       </div>
     </div>
   )
 }
+
+/** Awake first, then what is being made, then what sleeps. */
+const rentRank = (s: Server) => s.rented?.state === "awake" ? 0 : s.rented?.state === "asleep" ? 2 : 1
+/** So many show on a card before the rest is folded. */
+const SHOWN = 6
 
 function ForgeCard({
   s,
   live,
   tasks,
   agents,
+  tests = [],
   now,
   codeSlot,
   codeJoined,
@@ -813,13 +778,14 @@ function ForgeCard({
   live: State
   tasks: readonly Task[]
   agents: AgentEntry[]
+  tests?: MachineTest[]
   now: number
   codeSlot?: CodeSlot
   codeJoined?: boolean
   onInstallAgent?: () => void
   onCloseCode?: () => void
   onRevokeAgent?: () => void
-  onOpenAgent: (a: AgentEntry) => void
+  onOpenAgent: (a: { href: string }) => void
 }) {
   const tone = useArtTone()
   const [expandAgents, setExpandAgents] = useState(false)
@@ -839,11 +805,16 @@ function ForgeCard({
   const up = !!(l?.online && (!r || r.state === "awake"))
   const away = !!(s.on && !r && ((l && !l.online) || (s.agent?.only && !s.agent.connected)))
   const owner = isOwner(live.me), other = s.other ?? 0
-  const turns = up ? agents.length + other : 0
-  const shownAgents = expandAgents ? agents : agents.slice(0, 4)
+  const turns = up ? agents.length + tests.length + other : 0
+  const work = [
+    ...tests.map(t => ({ key: t.key, who: "Test", being: hashStr("Tester") + 1, level: 1, at: t.project, does: t.does, here: undefined as string | undefined, since: t.since, href: t.href })),
+    ...agents.map(a => ({ key: a.key, who: a.who, being: a.sigil ?? hashStr(a.who) + 1, level: a.level ?? 1, at: a.projectName, does: a.does, here: a.here, since: a.since, href: a.href })),
+  ]
+  const shown = expandAgents ? work : work.slice(0, SHOWN)
 
   const workParts: string[] = []
   if (up && agents.length > 0) workParts.push(agentsLabel(agents.length))
+  if (up && tests.length > 0) workParts.push(testsLabel(tests.length))
   if (up && other > 0) workParts.push(`${other} other work`)
   const stateLabel =
     away ? "Away"
@@ -854,14 +825,15 @@ function ForgeCard({
   const memRatio = up && l ? 1 - l.freeGb / Math.max(1, l.totalGb) : 0
   const diskLow = up && l?.diskGb !== undefined && l.diskGb < 10
   const cleanSsh = visibleSsh(s.ssh)
+  const rentedFor = r && live.project.find(p => p.id === r.project)?.name
   const sshLabel = !owner
     ? (r ? "Rented" : undefined)
     : r
-      ? `Agent 37 · ${r.instance}`
+      ? `Agent 37${rentedFor ? ` · for ${rentedFor}` : ""}`
       : s.agent?.only
         ? "Ichor agent"
         : cleanSsh
-          ? `ssh ${cleanSsh.replace(/^ssh:\/\//, "")}`
+          ? `ssh ${cleanSsh}`
           : s.ssh === null
             ? "This machine"
             : undefined
@@ -875,6 +847,7 @@ function ForgeCard({
       className="sv-machine machine"
       data-down={(!up || !s.on) && !away ? "true" : undefined}
       data-away={away ? "true" : undefined}
+      data-busy={turns > 0 ? "true" : undefined}
     >
       <div className="sv-mhead">
         <div className="sv-mhead-left">
@@ -937,6 +910,7 @@ function ForgeCard({
       {l?.error && !r && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
+      {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}
       {r && (
         <p className="sv-m-meta">
           Made {span(now - r.made)} ago
@@ -945,12 +919,12 @@ function ForgeCard({
       )}
 
       {/* Agents as sculptural beings with what they do and since when */}
-      {agents.length > 0 && (
+      {work.length > 0 && (
         <div className="sv-m-agents">
           <span className="sv-m-agents-head">
-            {up ? `At work (${agents.length})` : `Last assigned (${agents.length})`}
+            {up ? `At work (${work.length})` : `Last assigned (${work.length})`}
           </span>
-          {shownAgents.map(a => (
+          {shown.map(a => (
             <button
               key={a.key}
               type="button"
@@ -963,22 +937,24 @@ function ForgeCard({
               <span
                 className="sv-being"
                 aria-hidden="true"
-                ><BeingArt being={a.sigil ?? hashStr(a.who) + 1} level={a.level ?? 1} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} /></span>
+                ><BeingArt being={a.being} level={a.level} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} /></span>
               <span className="sv-m-agent-body">
-                <span className="sv-m-agent-who">{a.who} · {a.projectName}</span>
+                <span className="sv-m-agent-who">{a.who} · {a.at}</span>
                 <span className="sv-m-agent-does">{a.does}</span>
                 {a.here && <span className="sv-m-agent-here">{a.here}</span>}
               </span>
               <span className="sv-m-agent-time">{formatSince(a.since, now)}</span>
             </button>
           ))}
-          {agents.length > 4 && (
+          {work.length > SHOWN && (
             <Button kind="quiet" size="sm" onClick={() => setExpandAgents(v => !v)}>
-              {expandAgents ? "Show fewer" : `+ ${agents.length - 4} more`}
+              {expandAgents ? "Show fewer" : `+ ${work.length - SHOWN} more`}
             </Button>
           )}
         </div>
       )}
+
+      {r && up && turns === 0 && <p className="sv-m-meta">Nothing runs here right now.</p>}
 
       {other > 0 && <p className="sv-m-meta">{other} {other === 1 ? "agent" : "agents"} of other work {other === 1 ? "runs" : "run"} here too.</p>}
 
@@ -992,7 +968,7 @@ function ForgeCard({
         />
       )}
 
-      <div className="sv-m-actions">
+      {r && r.state === "asleep" ? <p className="sv-m-meta">Costs nothing now. It wakes by itself when work waits.</p> : <div className="sv-m-actions">
         <Button
           kind={away ? "you" : s.on ? "quiet" : "main"}
           size="sm"
@@ -1034,37 +1010,21 @@ function ForgeCard({
             Remove
           </Button>
         )}
-      </div>
+      </div>}
     </article>
   )
 }
 
-function RentSection({
-  settings,
-  machines,
-  live,
-  tasks,
-  agentsByServer,
-  now,
-  onOpenAgent,
-}: {
-  settings?: Settings
-  machines: Server[]
-  live: State
-  tasks: readonly Task[]
-  agentsByServer: Map<string, AgentEntry[]>
-  now: number
-  onOpenAgent: (a: AgentEntry) => void
-}) {
+function RentSection({ settings, live }: { settings?: Settings; live: State }) {
   const tone = useArtTone()
   const rent = settings?.rent
   const state = settings?.rent_state
   return (
-    <section className="sv-rent rent" aria-label="Rented machines">
+    <section className="sv-rent rent" aria-label="Renting">
       <div className="sv-sec-head">
         <span className="sv-sec-title">
           <ArtIcon name="rent-cloud" size={14} tone={tone} />
-          <span>Rented ({machines.length})</span>
+          <span>Renting</span>
         </span>
       </div>
 
@@ -1102,22 +1062,6 @@ function RentSection({
           <span>Balance <strong>{money(state.balance_usd)}</strong></span>
           <span>Today <strong>{money(state.day_usd)}</strong>{rent?.day_usd !== undefined ? ` / ${money(rent.day_usd)}` : ""}</span>
           <span>Month <strong>{money(state.month_usd)}</strong>{rent?.month_usd !== undefined ? ` / ${money(rent.month_usd)}` : ""}</span>
-        </div>
-      )}
-
-      {machines.length > 0 && (
-        <div className="sv-machines">
-          {machines.map(s => (
-            <ForgeCard
-              key={s.id}
-              s={s}
-              live={live}
-              tasks={tasks}
-              agents={agentsByServer.get(s.id) ?? []}
-              now={now}
-              onOpenAgent={onOpenAgent}
-            />
-          ))}
         </div>
       )}
 
