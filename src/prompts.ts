@@ -34,12 +34,12 @@ export const GOD = `God,edit no code. Review/deep question:look-only quest,keep 
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]`,
-  leader: `- leader: "leader":"Name" in quests[] if named`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]; add=same topic, new topic->quests[]; filters=add`,
+  leader: `- leader: quests[] "leader":"Name" if named`,
   small: `- small: add "small":true in quests[] for one clear riskless change in 1-2 places (word, colour, size, order, link, known small fix); in doubt leave it out.`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] ->God;note:"answer"`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] repeating; "schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] own threads:Schedules page only; note:"answer"`,
-  remember: `- remember: "remember":["fact"] lasting facts;note:"answer"`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] answer`,
+  routines: `- routines:"routines":[{"when":"English","text":""}] repeats;"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] answer; owner's threads:Schedules page`,
+  remember: `- remember: "remember":["lasting fact"] answer`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
   todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add,short). Only asked promises, one-off reminders, deferred parts (no quest); after N=act when live, with N=done by N.`,
   shared: `- shared: Several write; hide other Gods/folder`,
