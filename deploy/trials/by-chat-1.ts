@@ -400,10 +400,11 @@ export default async (t: Trial) => {
         const openPart = t.message.split("Open notes (handle every one):").at(-1) ?? t.message
         const tag = /\[([0-9a-f]{6})\]/i.exec(openPart)?.[1] ?? ""
         const qTag = /\[(q\d+-\d+)\]/.exec(t.message)?.[1] ?? ""
+        const wantsRetry = openPart.includes("もう一度試してください")
         return json({
           reply: "Sent.", asks: false,
           notes: [{ id: tag, became: "steer", quest: Number(qTag.slice(1).split("-")[0] || 0) }],
-          answer: [{ question: qTag, note: tag }],
+          answer: [{ question: qTag, note: tag, ...(wantsRetry && { again: true }) }],
           quests: [],
         })
       },
@@ -461,7 +462,7 @@ export default async (t: Trial) => {
     need(secretAnswer === "It is in the settings now", `Fixed secret choice must reach agent: ${JSON.stringify(secretAnswer)}`)
     need(c.store.get("message", fixedChoice.id)?.became?.kind === "steer", "Fixed secret choice note must close as steer.")
 
-    // 3. Unread question: other words change nothing + say why; "Try again" restarts and delivers.
+    // 3. Unread question: non-retry and negative replies change nothing + say why; explicit retry in any language (Japanese) restarts and delivers.
     const qUnread = c.post(p, { title: "Unread quest", goal: "unread.txt" })
     await c.waitFor(qUnread.id, x => (x.questions ?? []).some(k => k.state === "open" && k.kind === "unread"), 60_000)
 
@@ -471,9 +472,13 @@ export default async (t: Trial) => {
     need(c.store.all("message").some(x => x.id.startsWith(`decide-${otherWords.id}-`) && /try again/i.test(x.text)),
       "Unread refusal must say only Try again is possible.")
 
-    const retryNote = god.wish(c.store.get("project", p.id)!, { text: "Try again please", by: owner.id })
+    const spanishNo = god.wish(c.store.get("project", p.id)!, { text: "No lo intentes otra vez", by: owner.id })
+    await c.waitUntil("unread Spanish refusal ignored", () => c.store.get("message", spanishNo.id)?.note === "done", 60_000)
+    need(c.store.get("quest", qUnread.id)!.questions![0]!.state === "open", "Negative Spanish reply must never restart an unread question.")
+
+    const retryNote = god.wish(c.store.get("project", p.id)!, { text: "日本語でもう一度試してください", by: owner.id })
     await c.waitFor(qUnread.id, x => x.state === "delivered", 120_000)
-    need(c.mainFile(p, "unread.txt") === "retried\n", "Try again by chat must restart and deliver unread quest.")
+    need(c.mainFile(p, "unread.txt") === "retried\n", "Japanese retry request must restart and deliver unread quest.")
     need(c.store.get("message", retryNote.id)?.became?.kind === "steer", "Unread retry note must close as steer.")
   })
 }
