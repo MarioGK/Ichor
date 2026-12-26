@@ -8,11 +8,13 @@ import {
   TRY_AGAIN,
   answerQuestion,
   openQuestions,
+  secretQuestion,
   whoLabel,
 } from "./ask.ts"
 import { alike } from "./leaders.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
+import { looksSecret } from "./secret.ts"
 import { all, get } from "./store.ts"
 import type { Message, Project, Quest, Question, TurnDone } from "./types.ts"
 
@@ -51,9 +53,14 @@ export function isOwnerTurn(notes: readonly Pick<Message, "from" | "by" | "habit
 /** Short unique tag for an open question in the God's prompt, e.g. "q2-1". */
 export const questionTag = (q: Pick<Quest, "n">, question: Pick<Question, "n">) => `q${q.n}-${question.n}`
 
-/** True when at least one open secret question is waiting in this workspace. */
-export function hasOpenSecretQuestion(project?: string): boolean {
-  return openQuestions(project).some(x => !!x.question.secret)
+/** Shield direct replies and short passwords that general key detection misses, before saving a note. */
+export function hideSecretReply(project: string, text: string, replyTo?: string): boolean {
+  if (matchSecretChoice(text)) return false
+  const secrets = openQuestions(project).filter(x => secretQuestion(x.question))
+  if (!secrets.length) return false
+  return secrets.some(x => replyTo === `ask-${x.question.id}`) || looksSecret(text)
+    || /^\s*(?=\S{6,}\s*$)(?=\S*\p{L})\S*[\d@#$%!*_-]\S*\s*$/u.test(text)
+    || /\b(?:contrase[ñn]a|password|senha)\s*(?:es\b|is\b|é|[:=])/i.test(text)
 }
 
 const safeData = (s: string | undefined, max = 300) =>
@@ -130,7 +137,7 @@ export function decidePromptData(
     for (const { quest: q, question } of questions) {
       const qTag = questionTag(q, question)
       const who = whoLabel(question.who, question.task)
-      const kindNote = question.secret
+      const kindNote = secretQuestion(question)
         ? " [SECRET: accept only one of the two fixed choices, never a key or password]"
         : question.kind === "unread" || question.kind === "approval"
           ? ' [only retry possible: add "again":true in "answer" only if the owner clearly asks to try again; if negative, ambiguous, or other words, do not retry and explain or ask]'
@@ -277,7 +284,7 @@ export function applyAnswers(x: {
       continue
     }
 
-    if (question.secret) {
+    if (secretQuestion(question)) {
       const choice = matchSecretChoice(m.text)
       if (!choice) {
         refused = true

@@ -429,7 +429,7 @@ throw new Error("Quest did not deliver after restart between store and send: " +
         builder: t => {
           if (t.turn === 1) {
             bThread = t.thread
-            return { status: "running", pendingRequestCount: 1, pendingQuestionRequestIds: ["req-1"] }
+            return { status: "running", pendingRequestCount: 1, pendingQuestionCount: 1 }
           }
           if (t.turn === 2) {
             sawRedirect = t.message.includes("Ichor cannot read questions of this tool")
@@ -560,7 +560,6 @@ throw new Error("Quest did not deliver after restart between store and send: " +
             return {
               status: "running",
               pendingRequestCount: 1,
-              pendingQuestionRequestIds: ["req-multi-1"],
               pendingQuestionCount: 5,
               pendingRequests: [{
                 requestId: "req-multi-1",

@@ -1,5 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { onRented } from "./rent-models.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
@@ -341,7 +342,6 @@ const at = (r: Pick<Run, "server">) => {
   return s
 }
 
-const APPROVAL_KIND_RE = /^(?:approval|permission|confirm|confirmation|tool[_-]?approval)$/i
 const APPROVAL_REFUSAL_RE = /\b(?:permission\s+approval|waiting on a permission|approval\s+request|permission\s+request)\b/i
 
 export type PendingMeta = {
@@ -355,21 +355,14 @@ export type PendingMeta = {
 
 /**
  * True only when thread metadata positively confirms a permission approval (not merely missing question IDs).
- * Confirmed by: explicit approval flag/count/IDs, a pendingRequests entry with an approval/permission kind/type,
+ * Confirmed by: explicit approval flag/count/IDs, a pendingRequests entry matching isApprovalRequest,
  * or non-empty pendingQuestionRequestIds that account for fewer requests than pendingRequestCount.
  */
 export function isConfirmedApproval(meta: PendingMeta): boolean {
   if (meta.approval === true) return true
   if (typeof meta.pendingApprovalCount === "number" && meta.pendingApprovalCount > 0) return true
   if (Array.isArray(meta.pendingApprovalRequestIds) && meta.pendingApprovalRequestIds.some(x => typeof x === "string" && x.trim().length > 0)) return true
-  if (Array.isArray(meta.pendingRequests)) {
-    for (const entry of meta.pendingRequests) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
-      const rec = entry as Record<string, unknown>
-      const kind = typeof rec.kind === "string" ? rec.kind : typeof rec.type === "string" ? rec.type : ""
-      if (kind && APPROVAL_KIND_RE.test(kind.trim())) return true
-    }
-  }
+  if (Array.isArray(meta.pendingRequests) && meta.pendingRequests.some(isApprovalRequest)) return true
   const qIds = Array.isArray(meta.pendingQuestionRequestIds)
     ? meta.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
     : []

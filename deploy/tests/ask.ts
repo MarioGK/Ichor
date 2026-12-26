@@ -83,7 +83,7 @@ try {
 
   const parsed = parseAsk({
     ask: [
-      { question: "Pick one?", choices: ["A", "B", "b", "C", "D", "E", "F", "G"] },
+      { question: "Pick one?", choices: ["A", "B", "b", "B", "C", "D", "E", "F", "G"] },
       { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"], multi: true },
       { question: "Third?", choices: ["X", "Y"], multiSelect: true },
       { question: "Fourth?", multi: true },
@@ -93,8 +93,8 @@ try {
   })
   need(parsed, "valid ask array should parse")
   eq(parsed.parts.length, 5, "all 5 parts preserved without truncation")
-  eq(parsed.parts[0]!.choices.length, 7, "all 7 deduplicated choices preserved without truncation")
-  eq(JSON.stringify(parsed.parts[0]!.choices), JSON.stringify(["A", "B", "C", "D", "E", "F", "G"]), "choice order and full set preserved")
+  eq(parsed.parts[0]!.choices.length, 8, "only exact duplicates are removed")
+  eq(JSON.stringify(parsed.parts[0]!.choices), JSON.stringify(["A", "B", "b", "C", "D", "E", "F", "G"]), "choice order and full set preserved")
   eq(parsed.parts[0]!.multi, undefined, "single-select part leaves multi unset")
   eq(parsed.parts[1]!.multi, true, "multi:true preserved when choices exist")
   eq(parsed.parts[2]!.multi, true, "multiSelect:true normalized to multi:true")
@@ -109,7 +109,7 @@ try {
     requestId: "req-1",
     questions: [
       { question: "Color?", options: [{ label: "C1" }, { label: "C2" }, { label: "C3" }, { label: "C4" }, { label: "C5" }, { label: "C6" }, { label: "C7" }] },
-      { question: "Animals?", options: ["Otter", "Falcon", "Fox"], multiSelect: true },
+      { question: "Animals?", options: ["Otter", "otter", "Fox", "Otter"], multiSelect: true },
       { question: "Port?" },
       { question: "Region?" },
       { question: "Notes?" },
@@ -119,6 +119,7 @@ try {
   eq(recovered.parts.length, 5, "parsePendingRequests preserves all 5 parts")
   eq(recovered.parts[0]!.choices.length, 7, "parsePendingRequests preserves all 7 choices")
   eq(recovered.parts[1]!.multi, true, "parsePendingRequests preserves multiSelect")
+  eq(JSON.stringify(recovered.parts[1]!.choices), JSON.stringify(["Otter", "otter", "Fox"]), "case-distinct provider choices survive")
   eq(recovered.about, "unknown", "tool requests default to unknown (risky, owner-only)")
 
   const recoveredMultiEntries = parsePendingRequests([
@@ -432,7 +433,7 @@ if (args[0] === "thread" && args[1] === "show") {
       updatedAt: new Date().toISOString(),
       runCount: st.runCount ?? 1,
       pendingRequestCount: pending,
-      pendingQuestionRequestIds: pending ? ["req-1"] : [],
+      pendingQuestionRequestIds: pending ? undefined : [],
       ...(pending && st.pendingRequests ? { pendingRequests: st.pendingRequests } : {}),
     },
     messages: [],
@@ -463,6 +464,7 @@ process.exit(1)
     writeFileSync(logFile, "")
     const looked = await t3.look(run, true)
     eq(looked.state, "asks", "t3.look sees asks state")
+    need(!looked.why?.includes("permission"), "missing IDs do not imply permission")
     eq(JSON.stringify(looked.pendingRequests), JSON.stringify(exposedReqs), "t3.look forwards pendingRequests")
     let threwAsking = false
     let errSeen: unknown
@@ -671,6 +673,14 @@ process.exit(1)
         })
         return { q, t }
       }
+
+      const spanish = parseAsk({ ask: [{ question: "¿Cuál es la contraseña del servidor?" }], about: "other" })
+      need(spanish?.secret && spanish.about === "keys", "Spanish password question must point to settings")
+      eq(JSON.stringify(spanish.parts[0]!.choices), JSON.stringify(SECRET_CHOICES), "only fixed choices for a password")
+      const old = { ...one(1, "asked"), id: "q-es-q1", parts: [{ text: spanish.parts[0]!.text, choices: [] }] }
+      const es = mkRestricted("q-es", 69, old)
+      eq(answerQuestion(es.q.id, old.id, "pretend-pass-27", "owner").ok, false, "protect questions stored before the fix")
+      need(!JSON.stringify(store.get("quest", es.q.id)).includes("pretend-pass-27"), "password absent from question and events")
 
       // 15a. Secret question refuses arbitrary non-secret-looking text (e.g. "pretend-pass-27") and accepts only SECRET_CHOICES.
       const sec = mkRestricted("q-restrict-secret", 70, {

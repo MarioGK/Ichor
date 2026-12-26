@@ -4,7 +4,6 @@
 import { belongs, myGod } from "./access.ts"
 import { agentsOfQuest, turnsOfProject } from "./agents.ts"
 import type { Me } from "./auth.ts"
-import { hasOpenSecretQuestion } from "./decide.ts"
 import { isSecretPath } from "./changes.ts"
 import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { wish } from "./god.ts"
@@ -12,7 +11,7 @@ import { mark, missed, told, toldOwner } from "./feed.ts"
 import { forOwner } from "./owner-view.ts"
 import { member, roleOf, seen, type Seen } from "./member.ts"
 import { snippet } from "./reply.ts"
-import { hide, looksSecret } from "./secret.ts"
+import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
@@ -566,8 +565,7 @@ export function say(me: Me, x: { id?: string; project: string; text: string; med
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
-  const text = hasOpenSecretQuestion(p.id) && looksSecret(x.text) ? "(hidden)" : hide(x.text)
-  wish(p, { id: x.id, text, by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id), cites: resolveCites(me, x.cites, p.id) })
+  wish(p, { id: x.id, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id), cites: resolveCites(me, x.cites, p.id) })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }
