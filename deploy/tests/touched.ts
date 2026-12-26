@@ -87,17 +87,41 @@ function unpackCloneObjects(cloneDir: string) {
 }
 
 // --- Isolated environment before importing src/ ---
+// Bun.spawn without `env` (used by src/servers.ts) inherits the startup OS environ,
+// not later mutations to process.env, so re-exec once with HOME and ICHOR_HOME set.
 
-const tmp = mkdtempSync("/tmp/ichor-touched-test-")
+let tmp = process.env.ICHOR_TOUCHED_ROOT
+if (!tmp) {
+  tmp = mkdtempSync("/tmp/ichor-touched-test-")
+  const unitHome = join(tmp, "unit")
+  mkdirSync(unitHome, { recursive: true })
+  const env: Record<string, string> = {
+    PATH: process.env.PATH!,
+    HOME: unitHome,
+    ICHOR_HOME: unitHome,
+    ICHOR_TEST: "1",
+    ICHOR_TOUCHED_ROOT: tmp,
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+  }
+  let exit = 1
+  try {
+    const child = Bun.spawnSync([process.execPath, import.meta.path], {
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+      env,
+    })
+    exit = child.exitCode ?? 1
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+  process.exit(exit)
+}
+
 const reposDir = join(tmp, "repos")
 const unitHome = join(tmp, "unit")
 mkdirSync(reposDir, { recursive: true })
 mkdirSync(unitHome, { recursive: true })
-delete process.env.TS_KEY
-delete process.env.TS_KEY_FILE
-process.env.HOME = unitHome
-process.env.ICHOR_HOME = unitHome
-process.env.ICHOR_TEST = "1"
 
 let code = 0
 
@@ -784,7 +808,5 @@ try {
 } catch (e) {
   code = 1
   console.error("FAIL deploy/tests/touched.ts:", e)
-} finally {
-  rmSync(tmp, { recursive: true, force: true })
 }
 process.exit(code)
