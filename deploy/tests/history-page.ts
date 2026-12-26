@@ -325,4 +325,49 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   checkAllBarsAddUp(page1Html, 1, "1 quest HistoryPage")
 }
 
-console.log("All History page SSR checks passed (table+caption, bar sums, not known, 60 quests, running/stopped/multi-day, empty & comparison).")
+// 4. Small quest badge + wish to live time, and "large" event with zero unknown time.
+{
+  const qSmall = mkQuest({
+    id: "q-small-hist",
+    n: 50,
+    title: "Small colour tweak",
+    small: true,
+    wished: min(0),
+    at: min(2),
+    ended: min(8),
+    events: [
+      { at: min(2), what: "posted" },
+      { at: min(2), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(5), what: "done", n: 1, server: "gamma" },
+      { at: min(5), what: "judge", n: 1, server: "delta", model: "claude/opus:medium" },
+      { at: min(7), what: "passed", n: 1, server: "delta", model: "claude/opus:medium" },
+      { at: min(7), what: "pushing" },
+      { at: min(8), what: "delivered" },
+    ],
+  })
+  const qLarge = mkQuest({
+    id: "q-large-hist",
+    n: 51,
+    title: "Escalated to a Leader",
+    large: { why: "Touches auth.", at: min(14) },
+    at: min(10),
+    ended: min(24),
+    events: [
+      { at: min(10), what: "posted" },
+      { at: min(10), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(14), what: "large", why: "Touches auth." },
+      { at: min(16), what: "leader", who: "h1", server: "delta", model: "claude/opus:high" },
+      { at: min(19), what: "planned" },
+      { at: min(19), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(24), what: "delivered" },
+    ],
+  })
+  const hSmall = history([qSmall, qLarge], [], "p1", min(30))
+  const html = renderToStaticMarkup(createElement(HistoryView, { projectId: "p1", data: hSmall, running: [], now: min(30) }))
+  need(html.includes('data-kind="small">Small<'), "History page missing Small badge for small quest.")
+  need(html.includes("wish to live 8 min"), "History page missing wish to live time for delivered small quest.")
+  need(!html.includes("Not known"), "History page must not show Not known for small or large-event quests.")
+  checkAllBarsAddUp(html, 2, "small and large quests")
+}
+
+console.log("All History page SSR checks passed (table+caption, bar sums, not known, 60 quests, running/stopped/multi-day, empty, comparison & small/large).")
