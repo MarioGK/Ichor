@@ -27,6 +27,7 @@ import { angelWords, normProse, type QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestPriorityLine } from "./priority.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
 
@@ -233,6 +234,7 @@ export function QuestActiveView({
               <QuestSigilArt q={q} size={46} className="face" />
               <div className="gq-hud-titles">
                 <h1 ref={headingRef} tabIndex={-1} className="gq-title" {...questCiteAttr(q, { disabled: citeDisabled })}>{q.title}</h1>
+                <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
                 {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (() => {
                   const getsText = angelWords(glance.gets)
                   const getsPart = q.plan?.summary && normProse(getsText) === normProse(q.plan.summary) ? ["plan", "plan"] : q.built && normProse(getsText) === normProse(q.built) ? ["built", "what was built"] : ["asked", "what was asked"]
