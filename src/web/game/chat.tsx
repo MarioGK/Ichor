@@ -25,6 +25,7 @@ import { parseBlocks } from "../../blocks.ts"
 import { visibleMarkdown } from "../../cite.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
+import { RetryNote } from "./note-retry.tsx"
 import { isOwner } from "../../rights.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Run, SavedFile, Settings, Task, Todo, User } from "../../types.ts"
 import { counts, formatCountLine, liveCounts, needsLabel, type ScopeCounts } from "../counts.ts"
@@ -1384,18 +1385,25 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
 
 export function MessageOutcome({
   m,
+  ownerNote = false,
   projects,
   quests,
   guest,
   reading,
 }: {
   m: MessageDoc
+  ownerNote?: boolean
   projects: readonly Project[]
   quests: readonly Quest[]
   guest: boolean
   reading?: boolean
 }) {
+  const p = projects.find(x => x.id === m.project)
   if (m.state === "failed") {
+    if (ownerNote && !guest && p && !p.archived && !reading && !p.reading?.includes(m.id)
+      && m.note === "open" && !m.habit && !m.todo && !m.wake && !m.back && !m.hops && !m.other) {
+      return <RetryNote key={m.id + ":" + (m.retrySeq ?? 0)} note={m} />
+    }
     return (
       <span className="gchat-signs">
         <span className="gchat-sign" data-tone="bad">
@@ -1406,7 +1414,6 @@ export function MessageOutcome({
     )
   }
 
-  const p = projects.find(x => x.id === m.project)
   const run = [p?.god, p?.memberGod].find(r => r && !r.ended) ?? p?.god
   const isReading = reading || (!!run && !run.ended && (p?.reading?.includes(m.id) ?? false))
 
@@ -1773,7 +1780,7 @@ export const Message = memo(function Message({
         <p className="gchat-msg-meta">
           <time className="gchat-msg-time">{clock(m.at)}</time>
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} ownerNote={inside && !archived && isOwner(user)} />
         </p>
       )}
 

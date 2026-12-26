@@ -377,6 +377,8 @@ export type Message = {
   /** How often the God left it unhandled. */
   missed?: number
   state?: "failed"
+  /** Number of manual retries accepted for this note. Older notes start at zero. */
+  retrySeq?: number
   quest?: string
   /** The open or answered agent question this message presents. */
   question?: string
