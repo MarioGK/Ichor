@@ -129,6 +129,10 @@ export type Project = {
   leaving?: Run[]
   /** Who may use this God besides the owner: ids of users. Only `access.ts` reads and changes it. */
   members?: string[]
+  /** Unique member ids granted ownership here. The global owner is implicit. */
+  owners?: string[]
+  /** Revision of members, owners and invitations together. Absent means zero. */
+  peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
@@ -136,7 +140,7 @@ export type Project = {
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
   names?: string[]
   named?: number
-  /** To-do texts that could not be noted because the workspace already had 20 open, until the God hears them. */
+  /** Private notices of unsaved to-dos until the God hears them. */
   todoMissed?: string[]
 }
 
@@ -144,6 +148,8 @@ export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "r
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
+  /** Internal quest ID for a private Chat with the God. */
+  questChat?: string
   /** A thread that started with a diagnostic has not received the ordinary workspace context yet. */
   recoveryOnly?: true
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
@@ -409,6 +415,8 @@ export type Message = {
   answers?: string[]
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
+  /** Quest id when this message belongs to that quest's God chat. */
+  questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** The owner explicitly started this routine with Run now. */
@@ -1053,6 +1061,10 @@ export type Todo = {
   text: string
   by: "god" | "you"
   from?: string
+  /** Temporary entry while an incoming owner wish awaits classification or clarification. */
+  pendingWish?: true
+  /** Original wording for recognizing a replay from the same note after a rename. */
+  sourceText?: string
   state: "open" | "done" | "dropped"
   when?: TodoWhen
   /** One pending attempt for a new undated owner request, including its open wake. */
