@@ -1826,8 +1826,15 @@ function applyStep(
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const notePool = allTurnNotes.length ? allTurnNotes : notes
-  const byTag = new Map(notePool.map(m => [tag(m.id), m]))
-  const noteOf = (x: unknown) => typeof x === "string" ? byTag.get(x.replace(/[^0-9a-f]/gi, "").slice(-6)) : undefined
+  // A full id must belong to this turn. Only the complete, unique tag
+  // printed beside a note can substitute for it.
+  const noteOf = (raw: unknown) => {
+    if (typeof raw !== "string") return
+    const id = raw.trim().replace(/^\[([^\[\]]+)\]$/, "$1")
+    if (!id) return
+    const matches = notePool.filter(m => m.id === id || tag(m.id) === id)
+    return matches.length === 1 ? matches[0] : undefined
+  }
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
   const reQuestOf = (m: Note) => {
     if (m.re?.quest) {
