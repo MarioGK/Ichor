@@ -37,18 +37,24 @@ const p = save("project", {
   voiceDelivery: { "claudeAgent/claude-opus-5-6": "transcript", [mapped]: "transcript" },
 })
 const current = () => get("project", p.id)!
+let rejectCopy = ""
 const transfers: { id: string; input: string }[] = []
 const servers = await import("../../src/servers.ts")
 const run: typeof servers.run = async (_server, _script, env, input) => {
   const id = env?.ID ?? ""
   transfers.push({ id, input: input ?? "" })
+  if (rejectCopy === id) return { ok: false, out: "", err: "copy refused" }
   return { ok: true, out: "@media_dir /media/" + id, err: "" }
 }
 mock.module("../../src/servers.ts", () => ({ ...servers, run }))
 const t3 = await import("../../src/t3.ts")
 const turns: { action: string; model: string; text: string; sound?: SoundSendOptions }[] = []
 const uploads: string[] = []
+let failure: Error | undefined
+let late: { text: string; branch?: string } | undefined
+let answers = false
 function capture(action: string, model: string, text: string, sound?: SoundSendOptions) {
+  if (failure) throw failure
   turns.push({ action, model, text, sound })
   for (const attachment of sound?.attachments ?? []) uploads.push(attachment.path)
 }
@@ -60,7 +66,15 @@ mock.module("../../src/t3.ts", () => ({
   },
   look: async () => ({ state: "done", text: "", runCount: 1 }),
   refresh: async () => true,
-  send: async (r: Run, text: string, _opts: unknown, sound?: SoundSendOptions) => capture("send", r.model, text, sound),
+  send: async (r: Run, text: string, opts?: import("../../src/t3.ts").SendOpts, sound?: SoundSendOptions) => {
+    if (opts?.guard) assert(await opts.guard(1))
+    answers = !!opts?.answers
+    if (failure instanceof t3.SoundDeliveryUnknown) late = { text, branch: r.branch }
+    capture("send", r.model, text, sound)
+  },
+  fetchMessages: async () => late
+    ? { ok: true, data: { thread: { runCount: 2, link: "fake", branch: late.branch }, messages: [{ role: "user", text: late.text }] } }
+    : { ok: false },
 }))
 const homes = await import("../../src/gods-home.ts")
 mock.module("../../src/gods-home.ts", () => ({ ...homes, placeGod: () => god, staysAt: () => true }))
@@ -178,7 +192,7 @@ await launch()
 assert.equal(turns[4]!.sound?.attachments[0]?.name, "voice.wav")
 assert(transfers[1]!.input.includes(Buffer.from(bytes).toString("base64")))
 save("project", { ...current(), voiceDelivery: p.voiceDelivery, models: { ...p.models, god: neon } })
-wish(current(), { text: "Switch model", media: [voice.id] })
+const switched = wish(current(), { text: "Switch model", media: [voice.id] })
 await start()
 assert.equal(turns[5]!.action, "start")
 assert.equal(turns[5]!.model, neon)
@@ -187,4 +201,186 @@ assert.deepEqual(transfers.slice(1).map(t => t.id), [voice.id, voice.id])
 assert.equal(uploads.length, 2)
 assert.deepEqual(requests, ["voice.wav"])
 console.log("Automatic after reset and model switch", uploads)
+finish(switched.id)
+process.env.SPEECH = JSON.stringify({ url: "https://speech.invalid" })
+
+const { AudioUnavailable } = await import("../../src/transcript-unavailable.ts")
+const direct = { ...p.voiceDelivery, "antigravity/gemini-4-neon": "audio" as const }
+save("project", { ...current(), voiceDelivery: direct })
+const raw = await clip("original.wav")
+const typed = "Keep my accompanying text"
+const cached = "CACHED SPEECH MUST NOT APPEAR"
+save("media", { ...raw, words: cached })
+const assertDirect = (caption: string, id = raw.id) => {
+  const turn = turns.at(-1)!
+  assert(turn.text.includes(caption))
+  assert(!turn.text.includes(cached))
+  assert.equal(turn.sound?.audioRequired, true)
+  assert.equal(turn.sound?.attachments.length, 1)
+  const attachment = turn.sound!.attachments[0]!
+  assert.equal(attachment.sizeBytes, bytes.length)
+  assert(attachment.path.includes(id))
+  const copy = transfers.findLast(t => t.id === id)!
+  assert(copy.input.includes(Buffer.from(bytes).toString("base64")))
+  assert.deepEqual(requests, ["voice.wav"])
+}
+const owner = { id: "owner", owner: true, session: "" }
+const retry = (id: string, retrySeq = 0) => orders["note.retry"]({ project: p.id, id, retrySeq }, owner)
+const directNote = wish(current(), { text: typed, media: [raw.id] })
+await start()
+assert.equal(turns.at(-1)!.action, "send")
+assertDirect(typed)
+finish(directNote.id)
+
+const attempts = turns.length
+const unspoken = await clip("never-transcribed.wav")
+const waitingNote = wish(current(), { text: "Saved until verified", media: [unspoken.id] })
+for (const [i, evidence] of [
+  { real: "heard", at: Date.now() - 31 * 86400000 },
+  { real: "heard", at: Date.now() + 86400000 },
+  { real: "heard" },
+  { real: "unknown", retryAfter: Date.now() + 86400000 },
+  { real: "not", at: Date.now() },
+].entries()) {
+  if (i) retry(waitingNote.id, i - 1)
+  setHearingRecord(god.id, neon, evidence as import("../../src/hearing.ts").HearingRecord)
+  await start()
+  assert.equal(get("message", waitingNote.id)?.state, "failed")
+  assert.deepEqual(get("message", waitingNote.id)?.media, [unspoken.id])
+  assert.equal(turns.length, attempts)
+}
+setHearingRecord(god.id, neon, { real: "heard", at: Date.now(), t3: true })
+rejectCopy = unspoken.id
+retry(waitingNote.id, 4)
+await start()
+assert.equal(turns.length, attempts)
+assert.equal(get("message", waitingNote.id)?.state, "failed")
+rejectCopy = ""
+retry(waitingNote.id, 5)
+await start()
+assertDirect("Saved until verified", unspoken.id)
+finish(waitingNote.id)
+
+// The same recording is available after a confirmed transport refusal. A model
+// change and explicit retry rebuild the message using the new recipient.
+failure = new AudioUnavailable("The transport refused the audio.")
+const rejected = wish(current(), { text: "Keep on refusal", media: [raw.id] })
+await start()
+failure = undefined
+await start()
+assert.equal(turns.length, attempts + 1)
+assert.equal(get("message", rejected.id)?.state, "failed")
+assert.deepEqual(Buffer.from((await read(raw.id))!.bytes), Buffer.from(bytes))
+save("project", { ...current(), models: p.models })
+retry(rejected.id)
+await start()
+assert.equal(turns.at(-1)!.model, opus)
+assert(!turns.at(-1)!.sound)
+assert(turns.at(-1)!.text.includes(cached))
+assert(turns.at(-1)!.text.includes("Keep on refusal"))
+finish(rejected.id)
+save("project", { ...current(), models: { ...p.models, god: neon } })
+const freshNote = wish(current(), { text: "Direct start", media: [raw.id] })
+await start()
+assert.equal(turns.at(-1)!.action, "start")
+assertDirect("Direct start")
+finish(freshNote.id)
+
+failure = new t3.SoundDeliveryUnknown("lost-send")
+const ambiguous = wish(current(), { text: "Once only", media: [raw.id] })
+const count = turns.length
+await start()
+failure = undefined
+assert.equal(get("message", ambiguous.id)?.state, "failed")
+const arrived = late
+late = undefined
+retry(ambiguous.id)
+await start()
+assert.equal(get("message", ambiguous.id)?.state, "failed")
+late = arrived
+retry(ambiguous.id, 1)
+await start()
+assert.deepEqual(current().reading, [ambiguous.id])
+assert.equal(turns.length, count)
+finish(ambiguous.id)
+
+// Even an old project snapshot and a previous failure must use today's mapped route.
+save("server", { ...worker, proxied: true })
+save("project", { ...current(), voiceDelivery: { ...direct, [mapped]: "audio" } })
+const mappedRun = await agent(p, "leader", undefined, {
+  title: "Leader", branch: "mapped", base: "origin/main", model: neon, media: [raw.id], forceWords: true,
+  message: files => typed + "\n" + files,
+})
+assert("thread" in mappedRun && mappedRun.went?.[0]?.model === mapped)
+assertDirect(typed)
+setHearingRecord(worker.id, mapped, { real: "not", at: Date.now() })
+await assert.rejects(bringWithSound({ ...worker, proxied: true }, [raw.id], { project: p.id, model: neon }), AudioUnavailable)
+save("server", worker)
+
+const { attend } = await import("../../src/engine/turn.ts")
+const { recordQuestion, setAnswerHandler } = await import("../../src/ask.ts")
+const { ownerAnswer } = await import("../owner-fixture.ts")
+setAnswerHandler(undefined)
+const leader = { thread: "steer", server: worker.id, model: neon, started: Date.now(), link: "fake", heard: 0 }
+const q = save("quest", { id: "steering", project: p.id, n: 1, title: "Sound", goal: "Check", round: 1, state: "planning",
+  at: Date.now(), leader, words: [typed], media: [raw.id] })
+const step = () => attend(current(), { who: "leader", questId: q.id })
+await step()
+assertDirect(typed)
+assert.equal(get("quest", q.id)?.leader?.heard, 1)
+const after = get("quest", q.id)!
+const { question } = recordQuestion(after, { who: "leader", kind: "asked", about: "other", parts: [{ text: "Which?", choices: [] }], run: after.leader! })
+save("quest", { ...get("quest", q.id)!, words: [typed, "Also listen"] })
+assert(ownerAnswer(q.id, question.id, "The second one").ok)
+const { act, add } = await import("../../src/engine/orders.ts")
+const beforeAnswer = turns.length
+failure = new AudioUnavailable("The audio was refused.")
+await step()
+failure = undefined
+assert.equal(get("quest", q.id)?.state, "stuck")
+assert(!get("quest", q.id)?.questions?.[0]?.sent)
+assert.equal(get("quest", q.id)?.leader?.heard, 1)
+act(get("quest", q.id)!, "again")
+await step()
+assert.equal(turns.length, beforeAnswer + 1)
+assert(answers)
+assertDirect("The second one")
+assert(turns.at(-1)!.text.includes("Also listen"))
+assert.equal(get("quest", q.id)?.leader?.heard, 2)
+assert(get("quest", q.id)?.questions?.[0]?.sent)
+
+// A recording without a caption must advance the stamp even when the next
+// recording has the same empty caption. Do not replay the previous recording.
+for (const name of ["one.wav", "two.wav"]) {
+  const extra = await clip(name)
+  const paused = save("quest", { ...get("quest", q.id)!, state: "paused", before: "planning" })
+  const next = add(paused, "", [extra.id])
+  save("quest", { ...next, state: "planning", before: undefined })
+  const n = turns.length
+  await step()
+  assertDirect("See the attached files.", extra.id)
+  await step()
+  assert.equal(turns.length, n + 1)
+}
+const { retryVoice } = await import("../../src/engine/voice-hold.ts")
+const finalClip = await clip("late.wav")
+const paused = save("quest", { ...get("quest", q.id)!, state: "paused", before: "planning" })
+save("quest", { ...add(paused, "Keep this last change", [finalClip.id]), state: "planning", before: undefined })
+const beforeLost = turns.length
+failure = new t3.SoundDeliveryUnknown("lost-steer")
+await step()
+failure = undefined
+assert.equal(get("quest", q.id)?.state, "stuck")
+const savedReply = late
+late = { text: "Unrelated newer turn" }
+await retryVoice(get("quest", q.id)!)
+assert.equal(get("quest", q.id)?.state, "stuck")
+late = savedReply
+await retryVoice(get("quest", q.id)!)
+assert.equal(get("quest", q.id)?.state, "planning")
+assert.equal(get("quest", q.id)?.leader?.heard, 5)
+await step()
+assert.equal(turns.length, beforeLost)
+assert.deepEqual(requests, ["voice.wav"])
+console.log("Direct audio, original bytes, late confirmation, mapped Leader and guarded answer", { turns: turns.length, additionalSTT: requests.length - 1 })
 process.exit(0)

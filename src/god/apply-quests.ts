@@ -518,7 +518,7 @@ export function applyQuestsAndSteers(x: {
       // actually requested this change, even when the model supplied its own text.
       if (s.do === "add" && !from.length) continue
       // Of a message with several wishes only the part that is meant goes in.
-      const joined = joinQuestWords(from)
+      const joined = joinQuestWords(from) || (from.some(m => m.media?.length) ? "See the attached files." : "")
       const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
       if (s.do === "add" && steerText && askable && (over(q) || stage(q) !== "open")) {
         ask.push(over(q) ? `Quest ${n} went ${q.state === "delivered" ? "live" : "off"} while you were deciding: say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${stage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)

@@ -1,13 +1,17 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
-import { canResumeReview } from "../angel-review.ts"
-import { hasUnreadAsk } from "../ask.ts"
+import { voiceDeliveryFor } from "../voice-delivery.ts"
+import { groupLine } from "../groups.ts"
+import { tellShape } from "../shapes.ts"
+import { receipt, uncertainTurns } from "../voice-receipt.ts"
+import { holdVoice } from "./voice-hold.ts"
+import { hasUnreadAsk, wordsTotal } from "../ask.ts"
 import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
 import { atCapacity } from "../model-capacity.ts"
 import { canRun } from "../catalog.ts"
-import { TranscriptUnavailable } from "../transcript-unavailable.ts"
+import { AudioUnavailable, TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { getHearing, needsTry } from "../hearing.ts"
 import { rentedName } from "../rent-models.ts"
@@ -92,7 +96,7 @@ export async function patient(r: KeptRun): Promise<Seen> {
   return look
 }
 
-export type TellPayload = string | { text: string; sound?: t3.SoundSendOptions; went?: Went[] }
+export type TellPayload = string | { text: string; sound?: t3.SoundSendOptions; went?: Went[]; validate?: () => void }
 
 /**
  * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
@@ -233,16 +237,28 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
     const sound = typeof payload === "string" ? undefined : payload.sound
     const went = typeof payload === "string" ? undefined : payload.went
     if (!body) return false
-    await t3.send(r, body, opts, sound)
-    looks.delete(r.thread)
-    keep({
+    const stamp: KeptRun = {
       ...r, ...(went?.length ? { went: [...went] } : {}),
       asked: undefined,
       started: Date.now(),
       ended: undefined,
       seen: before.state === "asks" ? undefined : (before.text ? hash(before.text) : undefined),
       seenCount: before.runCount,
-    } as KeptRun)
+    }
+    try {
+      const validate = typeof payload === "string" ? undefined : payload.validate
+      const guarded = !validate ? opts : { ...opts, guard: async (count?: number) => {
+        if (opts?.guard && !await opts.guard(count)) return false
+        validate()
+        return true
+      } }
+      await t3.send(r, body, guarded, sound)
+    } catch (e) {
+      if (e instanceof t3.SoundDeliveryUnknown) uncertainTurns.set(e, receipt(stamp, [tellShape(body)]))
+      throw e
+    }
+    looks.delete(r.thread)
+    keep({ ...stamp, started: Date.now(), ...(went?.length && { went: [...went] }) })
     return true
   })
   sending.set(r.thread, next)
@@ -258,23 +274,62 @@ export const serverOf = (r: Run): Server | undefined => get("server", r.server)
 
 /** Match the provider route used by T3 on a machine without logins. */
 function receivingModel(s: Server | undefined, model: string) {
-  return s?.rented || s?.proxied ? rentedName(model)?.model : model
+  return (s?.rented || s?.proxied ? rentedName(model)?.model : undefined) ?? model
 }
 
 export async function bring(s: Server | undefined, ids: string[] | undefined, project?: string, model = ""): Promise<string> {
-  // Text-only question replies have no attachment transport.
-  return (await bringFilesWithSound(s, ids, { project, model: receivingModel(s, model) ?? model, forceWords: true })).text
+  // Legacy text-only callers cannot carry attachments.
+  return (await bringFilesWithSound(s, ids, { project, model: receivingModel(s, model), forceWords: true })).text
 }
 
 /** Puts files on a server and routes audio files as sound or words for the target model. */
 export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
   // Use only a current probe for this exact destination. Only the owner's hearing order may run a probe.
   const model = receivingModel(s, opts.model)
+  const project = opts.project && get("project", opts.project)
+  const audio = !!project && voiceDeliveryFor(project, model) === "audio"
+  const route = { ...opts, model, forceWords: audio ? false : opts.forceWords }
   const heard = s && model && getHearing(s.id, model)
-  if (!s || !model || !heard || heard.real !== "heard" || !heard.at || heard.at > Date.now() || needsTry(s.id, model)) {
-    return bringFilesWithSound(s, ids, { ...opts, model: model ?? opts.model })
+  if (!s || !model || !heard || heard.real !== "heard" || !heard.at || !Number.isFinite(heard.at) || heard.at > Date.now() || needsTry(s.id, model)) {
+    return prepare(undefined)
   }
-  return bringFilesWithSound(s, ids, { ...opts, model, directSound: { decideSound, getHearing } })
+  return prepare({ decideSound, getHearing })
+
+  async function prepare(directSound: BringSoundOptions["directSound"]) {
+    const result = await bringFilesWithSound(s, ids, { ...route, directSound })
+    const validate = () => {
+      if (!project || !result.went.length) return
+      const latest = get("project", project.id)
+      const server = s && get("server", s.id)
+      if (!latest || latest.archived || (server && receivingModel(server, opts.model) !== model)
+        || voiceDeliveryFor(latest, model) !== voiceDeliveryFor(project, model)) {
+        throw new AudioUnavailable("The voice delivery settings changed while the files were being prepared.")
+      }
+      if (result.audioRequired && s) {
+        const record = getHearing(s.id, model)
+        if (record?.real !== "heard" || !record.at || !Number.isFinite(record.at) || record.at > Date.now() || needsTry(s.id, model))
+          throw new AudioUnavailable("The hearing check for this model and server is no longer current.")
+      }
+    }
+    return { ...result, validate }
+  }
+}
+
+/** Build both transport forms from the same guarded answer or steering message. */
+export async function voiceTurn(r: Run, project: string, ids: string[] | undefined, format: (files: string) => string, forceWords?: boolean): Promise<TellPayload> {
+  if (!ids?.length) return format("")
+  const brought = await bringWithSound(serverOf(r), ids, { project, model: r.model, noteText: format(""), forceWords })
+  brought.validate()
+  return {
+    text: format(brought.text),
+    validate: brought.validate,
+    went: brought.went,
+    ...(brought.attachments.length ? { sound: {
+      attachments: brought.attachments,
+      audioRequired: brought.audioRequired,
+      buildFallback: async () => format(await brought.buildFallbackText()),
+    } } : {}),
+  }
 }
 
 export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) =>
@@ -316,8 +371,14 @@ type Start = { title: string; base: string; media?: string[]; model?: string; ef
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export async function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
-  if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
-  const q = quest ? get("quest", quest) : undefined
+  p = get("project", p.id) ?? p
+  if (p.archived) return { wait: "This workspace is archived." }
+  const q = quest ? get("quest", quest) as Kept | undefined : undefined
+  const recovered = q?.voiceLaunch
+  if (q && recovered && recovered.task === x.task?.id && (x.task || q.state === (tier === "judge" ? "judging" : "planning"))) {
+    move(q, { voiceLaunch: undefined })
+    return recovered.run
+  }
   if (q?.reviewOnly && tier === "judge") {
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
@@ -378,6 +439,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
   runModel: string, s: Server, release: () => void, decide: () => { model: string } | Wait,
   supports: (server: Server, model: string) => boolean): Promise<Run | Wait> {
   let hold: (() => void) | undefined = release
+  const initial = quest ? get("quest", quest) : undefined
   if (quest && x.n === undefined) {
     const cur = get("quest", quest) as Kept | undefined
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
@@ -393,22 +455,25 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       : undefined
     const files = brought ? brought.text : ""
     const extra = await x.extra?.(s)
+    const body = prompt(files, extra)
     if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
     const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
       ? {
           attachments: brought.attachments,
+          audioRequired: brought.audioRequired,
           buildFallback: async () => prompt(await brought.buildFallbackText(), extra),
         }
       : undefined
     try {
-      if (x.task || tier === "judge") {
+      if (x.task || tier === "judge" || tier === "leader") {
         const current = decide()
         if ("wait" in current) return current
         const server = get("server", s.id)
-        if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, runModel))
+        if (current.model !== pickedModel || !server?.on || !(tier === "judge" && !x.task ? forGods(server) : takes(get("project", p.id) ?? p, server)) || !supports(server, runModel))
           return { wait: "Model availability changed. Choosing again." }
       }
-      const starting = t3.start(s, p, { title: x.title, base: x.base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt })
+      brought?.validate()
+      const starting = t3.start(s, p, { title: x.title, base: x.base, branch, model: runModel, message: body, sound: soundOpt })
       hold(); hold = undefined
       const r = await starting
       const run: Run = { ...r, here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
@@ -418,9 +483,14 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       }
       return run
     } catch (e) {
+      if (e instanceof TranscriptUnavailable) throw e
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
         const current = get("quest", quest)
-        if (current) stuck(current, e.message, "error")
+        if (current) {
+          uncertainTurns.set(e, receipt({ server: s.id, model: runModel, branch, thread: "", link: "", started: Date.now(), went: brought?.went },
+            [groupLine(p, x.title) + tellShape(body, p)], x.title))
+          holdVoice(initial ?? current, e, wordsTotal(initial ?? current), x.task?.id)
+        }
         return { wait: e.message }
       }
       if (e instanceof t3.BranchTaken && quest) {
@@ -453,30 +523,13 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
   } catch (e) {
     if (!(e instanceof TranscriptUnavailable) || !quest) throw e
     const current = get("quest", quest)
-    if (current) stuck(current, e.message, "error")
+    if (current) holdVoice(initial ?? current, e)
     return { wait: e.message }
   } finally {
     hold?.()
   }
 }
 
-/** Writes added words into a thread that no step of its own feeds, which is the Angel. */
-export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
-  if (!canResumeReview(r)) return
-  tellRun(r, async () => {
-    if (!q.media?.length) return prompts.steer(text, "")
-    const brought = await bringWithSound(serverOf(r), q.media, { project: q.project, model: r.model, noteText: text, forceWords: (q as Kept).soundFailed?.judge })
-    return {
-      text: prompts.steer(text, brought.text),
-      went: brought.went,
-      ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => prompts.steer(text, await brought.buildFallbackText()) } } : {}),
-    }
-  }, keep, { guardAsk: "judge" })
-    .catch(e => {
-      if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) stuck(q, e.message, "error")
-      else console.error(`Quest ${q.n}: a thread did not get the message:`, message(e))
-    })
-}
 export const keepJudge = (q: Quest) => (r: Run) => {
   if (get("project", q.project)?.archived) return void halt(r)
   const now = fresh(q)
@@ -484,9 +537,9 @@ export const keepJudge = (q: Quest) => (r: Run) => {
 }
 
 /** The words of a quest with one more, the newest 30. What was cut away stays counted. */
-export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" | "wordsCut" | "whole"> {
+export function withWord(q: Quest, text: string, newMedia = false): Pick<Quest, "words" | "part" | "wordsCut" | "whole"> {
   const kept = { ...(q.part && { part: q.part }), ...(q.wordsCut !== undefined && { wordsCut: q.wordsCut }) }
-  if (q.words?.includes(text)) return { words: q.words, ...kept }
+  if (!newMedia && q.words?.includes(text)) return { words: q.words, ...kept }
   const all_ = [...(q.words ?? []), text], dropped = Math.max(0, all_.length - 30)
   return { words: all_.slice(dropped), ...kept, ...(q.whole && { whole: Math.max(0, q.whole - dropped) || undefined }), ...(dropped && { wordsCut: (q.wordsCut ?? 0) + dropped }), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }) }
 }

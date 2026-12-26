@@ -18,7 +18,10 @@ import {
   validCorrectionAuthority,
 } from "./answer-delivery.ts"
 import { repeatEvidence, sameEvidence } from "./answer-evidence.ts"
-import { validOwnerAnswer } from "./owner-action.ts"
+import type { TellPayload, voiceTurn } from "./engine/threads.ts"
+import { addedMedia } from "./quest-media.ts"
+import { canResumeReview } from "./angel-review.ts"
+import { ownerAnswerSourceId, validOwnerAnswer } from "./owner-action.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import {
   allowedAnswer, approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
@@ -85,6 +88,7 @@ export type RunStamp = {
   seen?: string
   seenCount?: number
   heard?: number
+  went?: Run["went"]
   toolAsked?: string[]
   toolAsking?: boolean | undefined
   link?: string
@@ -92,9 +96,9 @@ export type RunStamp = {
 
 export type AskEngineDeps<Q extends AskEngineQuest, T extends AskEngineTask> = {
   patient: (r: KeptRun, target: AttendTarget) => Promise<Seen>
-  tellRun: (r: Run, text: () => Promise<string> | string, keep: (stamp: KeptRun) => void, opts?: TellOpts) => Promise<boolean>
-  bring: (s: Server | undefined, ids: string[] | undefined, project: string, model: string) => Promise<string>
-  transcriptFailed?: (q: Quest, why: string) => void
+  tellRun: (r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (stamp: KeptRun) => void, opts?: TellOpts) => Promise<boolean>
+  voiceTurn: typeof voiceTurn
+  deliveryFailed?: (q: Quest, error: Error, heard?: number) => void
   halt: (r: Run) => Promise<void>
   settle: (r: Run) => Promise<void>
   over: (r: Run, link?: string) => Run
@@ -125,6 +129,7 @@ function applyStamp(stored: KeptRun, patch: RunStamp): KeptRun {
     // A message was sent: the next end without an answer may be asked about again.
     ...(patch.started !== undefined && { started: patch.started, asked: undefined }),
     ...("ended" in patch && { ended: patch.ended }),
+    ...(patch.went && { went: patch.went }),
     ...("seen" in patch && { seen: patch.seen }),
     ...("seenCount" in patch && { seenCount: patch.seenCount }),
     ...("toolAsked" in patch && { toolAsked: patch.toolAsked }),
@@ -292,6 +297,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         ended: undefined,
         seen: stamp.seen,
         seenCount: stamp.seenCount,
+        went: stamp.went,
         heard: getHeard(),
         toolAsking: undefined,
       },
@@ -564,6 +570,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
   }
 
+  function answerMedia(q: Q, question: EngineQuestion) {
+    if (question.by !== "owner" || secretQuestion(question)) return []
+    const id = ownerAnswerSourceId(q.id, question.id)
+    const source = id && get("message", id)
+    return source && source.project === q.project ? source.media ?? [] : []
+  }
+
   /** Sends a stored answer (plus all unheard words for Leader/builder) from inside the agent's own step. */
   async function deliverAnswer(questId: string, questionId: string, target: AttendTarget) {
     const slot = readSlot(target)
@@ -696,7 +709,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         run,
         async () => {
           const curSlot = readSlot(target)
-          if (!curSlot || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started) return ""
+          if (!curSlot || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started || curSlot.run.model !== run.model) return ""
           const curQ = curSlot.q
           const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
           if (!curQuestion || curQuestion.state !== "answered" || curQuestion.sent) return ""
@@ -715,50 +728,36 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             })()
           const curRun = curSlot.run
           const curTask = curSlot.task
-          const wantsWords = target.who === "leader" || target.who === "task"
-          const eff = wantsWords ? effectiveHeard(curTask, curRun) : curRun
-          const addedWords = wantsWords ? unheard(curQ, eff) : []
-          const totalNow = wordsTotal(curQ)
-          const media = addedWords.length ? await d.bring(s, curQ.media, curQ.project, curRun.model) : ""
-
-          if (target.who === "task" && curTask?.retryRun) {
-            clearRetry = true
-            heardTo = totalNow
+          const wantsWords = target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(curRun))
+          const previous = effectiveHeard(curTask, curRun)
+          const addedWords = wantsWords ? unheard(curQ, previous) : []
+          const added = addedWords.length ? addedWords : undefined
+          const ids = [...new Set([...answerMedia(curQ, sendQuestion), ...(added ? addedMedia(curQ, previous) ?? [] : [])])]
+          clearRetry = target.who === "task" && !!curTask?.retryRun
+          clearShorter = target.who === "leader" && !!curQ.retryShorter
+          if (added || clearRetry) {
+            heardTo = wordsTotal(curQ)
             setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
-            const branch = curRun.branch ?? d.branchOf(curQ)
-            const curP = get("project", curQ.project)
-            const redoBlock = curTask.retryMerge
-              ? curTask.retryMerge.need
-              ? prompts.tookMain(curTask.retryMerge.questBranch, curTask.retryMerge.need, branch, addedWords.length ? addedWords : undefined, media)
-              : prompts.redoMerge(curTask.retryMerge.questBranch, curTask.retryMerge.files, branch, addedWords.length ? addedWords : undefined, media)
-              : curTask.together && !curTask.tries && curP
-                ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added: addedWords.length ? addedWords : undefined, files: media })
-                : prompts.redo(curTask.why ?? "The check did not pass.", branch, addedWords.length ? addedWords : undefined, media, !!curTask.retryProof)
-            return formatDeliveryText(sendQuestion, redoBlock)
           }
-
-          if (target.who === "leader" && curQ.retryShorter) {
-            clearShorter = true
-            const shorterBlock = prompts.shorter(curQ.retryShorter.tooLong, curQ.retryShorter.badProof)
-            if (addedWords.length) {
-              heardTo = totalNow
-              setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
+          const curP = get("project", curQ.project)
+          return d.voiceTurn(curRun, curQ.project, ids, media => {
+            if (clearRetry && curTask) {
+              const branch = curRun.branch ?? d.branchOf(curQ)
+              const merge = curTask.retryMerge
+              const redo = merge
+                ? merge.need
+                  ? prompts.tookMain(merge.questBranch, merge.need, branch, added, media)
+                  : prompts.redoMerge(merge.questBranch, merge.files, branch, added, media)
+                : curTask.together && !curTask.tries && curP
+                  ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added, files: media })
+                  : prompts.redo(curTask.why ?? "The check did not pass.", branch, added, media, !!curTask.retryProof)
+              return formatDeliveryText(sendQuestion, redo)
             }
-            const steerBlock = addedWords.length
-              ? prompts.steer(addedWords.join("\n"), media)
-              : undefined
-            const extra = steerBlock ? `${shorterBlock}\n\n${steerBlock}` : shorterBlock
-            return formatDeliveryText(sendQuestion, extra)
-          }
-
-          if (addedWords.length) {
-            heardTo = totalNow
-            setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
-          }
-          const steerBlock = addedWords.length
-            ? prompts.steer(addedWords.join("\n"), media)
-            : undefined
-          return formatDeliveryText(sendQuestion, steerBlock)
+            const shorter = clearShorter && curQ.retryShorter
+              ? prompts.shorter(curQ.retryShorter.tooLong, curQ.retryShorter.badProof) : ""
+            const steer = added ? prompts.steer(added.join("\n"), media) : media
+            return formatDeliveryText(sendQuestion, [shorter, steer].filter(Boolean).join("\n\n") || undefined)
+          })
         },
         stamp => {
           answerLost.delete(question.id)
@@ -774,6 +773,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
                 ended: undefined,
                 seen: stamp.seen,
                 seenCount: stamp.seenCount,
+                went: stamp.went,
                 ...(heardTo !== undefined && { heard: heardTo }),
                 toolAsking: undefined,
               },
@@ -787,7 +787,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
         {
           answers: true,
-          guard: () => guardDelivery({
+          guard: () => readSlot(target)?.run.model === run.model && guardDelivery({
             questId: q.id,
             questionId: question.id,
             expectedRevision: sentRevision,
@@ -798,7 +798,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
       )
     } catch (e) {
-      if (e instanceof TranscriptUnavailable) return d.transcriptFailed?.(q, e.message)
+      if (e instanceof TranscriptUnavailable || e instanceof t3.SoundDeliveryUnknown) return d.deliveryFailed?.(q, e, heardTo)
       if (e instanceof t3.SendCancelled) {
         if (isGodRepeat) revalidateUnsentRepeat(q.id, question.id)
         return
@@ -857,17 +857,19 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         run,
         () => {
           const curSlot = readSlot(target)
-          if (!curSlot || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started) return ""
+          if (!curSlot || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started || curSlot.run.model !== run.model) return ""
           const curQ = curSlot.q
           const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
           if (!curQuestion?.correction || curQuestion.correction.sent || curQuestion.correction.revision !== rev) return ""
           if (!validCorrectionAuthority(curQ.id, curQuestion)) return ""
-          return formatCorrectionForAgent(curQuestion)
+          return d.voiceTurn(curSlot.run, curQ.project, answerMedia(curQ, curQuestion), files =>
+            [formatCorrectionForAgent(curQuestion), files].filter(Boolean).join("\n\n"))
         },
         stamp => {
           if (dispatchedRunCount !== undefined) stampCorrectionRunCount(q.id, question.id, rev, dispatchedRunCount)
           markCorrectionSent(q.id, question.id, rev)
           stampSlot(target, run.thread, {
+            went: stamp.went,
             started: stamp.started,
             ended: undefined,
             seen: stamp.seen,
@@ -877,7 +879,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         {
           guardAsk: target.who,
           guard: curCount => {
-            const ok = guardDelivery({
+            const ok = readSlot(target)?.run.model === run.model && guardDelivery({
               questId: q.id,
               questionId: question.id,
               expectedRevision: rev,
@@ -899,6 +901,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       )
     } catch (e) {
       if (e instanceof t3.SendCancelled) return
+      if (e instanceof TranscriptUnavailable || e instanceof t3.SoundDeliveryUnknown) return d.deliveryFailed?.(q, e)
       if (e instanceof t3.Asking) { d.clearLook(run.thread); return }
       const err = d.message(e)
       if (/\bthread\b[^\r\n]*no longer available/i.test(err) || !d.serverOf(run)) {
@@ -919,13 +922,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         r,
         async () => {
           const curSlot = readSlot(target)
-          if (!curSlot || curSlot.run.thread !== r.thread || curSlot.q.state === "paused" || curSlot.run.toolAsking) return ""
+          if (!curSlot || curSlot.run.thread !== r.thread || curSlot.run.started !== r.started || curSlot.run.model !== r.model || curSlot.q.state === "paused" || curSlot.run.toolAsking) return ""
           if (openQuestionForThread(curSlot.q, r.thread) || unsentAnswerForThread(curSlot.q, r.thread)) return ""
           const eff = effectiveHeard(curSlot.task, curSlot.run)
           const words = unheard(curSlot.q, eff)
           if (!words.length) return ""
           heardTo = wordsTotal(curSlot.q)
-          return prompts.steer(words.join("\n"), await d.bring(s, curSlot.q.media, curSlot.q.project, curSlot.run.model))
+          return d.voiceTurn(curSlot.run, curSlot.q.project, addedMedia(curSlot.q, eff), files => prompts.steer(words.join("\n"), files))
         },
         stamp => {
           if (heardTo === undefined) return
@@ -934,14 +937,21 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            went: stamp.went,
             heard: heardTo,
           })
         },
-        { guardAsk: target.who },
+        { guardAsk: target.who, guard: () => {
+          const slot = readSlot(target)
+          return !!slot && slot.run.thread === r.thread && slot.run.started === r.started && slot.run.model === r.model
+            && slot.q.state !== "paused" && !slot.run.toolAsking
+            && !openQuestionForThread(slot.q, r.thread) && !unsentAnswerForThread(slot.q, r.thread)
+        } },
       )
     } catch (e) {
+      if (e instanceof t3.SendCancelled) return
       if (e instanceof t3.Asking) { d.clearLook(r.thread); return }
-      if (e instanceof TranscriptUnavailable) return d.transcriptFailed?.(q, e.message)
+      if (e instanceof TranscriptUnavailable || e instanceof t3.SoundDeliveryUnknown) return d.deliveryFailed?.(q, e, heardTo)
       console.error(`Quest ${q.n}: a thread did not get the message:`, d.message(e))
     }
   }
@@ -952,7 +962,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
    * 2. Unsent answer -> deliver it with all unheard words behind it, stop.
    * 3. Agent waits on its tool -> handleToolAsk, stop.
    * 4. Finished turn holding a JSON ask and no finished answer -> record question, stop.
-   * 5. Unheard words (Leader and builder only) -> send them (checking fresh look before send), stop.
+   * 5. Unheard words (Leader, builder and Angel) -> send them (checking fresh look before send), stop.
    * 6. Otherwise give the look back to the step.
    */
   async function attend(p: Project, target: AttendTarget): Promise<AttendResult<Q, T>> {
@@ -1017,8 +1027,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       }
     }
 
-    // 5. Unheard words (only Leader and builder get them). Never take a finished answer while words are unheard.
-    if ((target.who === "leader" || target.who === "task") && !limitHit(l) && l.state !== "failed" && !l.lost) {
+    // 5. Unheard words (including additions behind a pending question). Never take a finished answer while words are unheard.
+    if ((target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(r))) && !limitHit(l) && l.state !== "failed" && !l.lost) {
       const curSlot = readSlot(target)
       if (!curSlot || curSlot.run.thread !== r.thread || curSlot.run.started !== r.started) return { handled: true }
       const pendingWords = unheard(curSlot.q, effectiveHeard(curSlot.task, curSlot.run))

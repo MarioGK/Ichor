@@ -1,5 +1,5 @@
 /** Step 4: the Angel tries it. */
-import { closeQuestions } from "../ask.ts"
+import { closeQuestions, hear, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
 import { git } from "../git.ts"
@@ -212,7 +212,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
-    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
+    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: hear(r, r.heard ?? wordsTotal(beforeJudge)), commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
       ...(isFlash(r.model) && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return

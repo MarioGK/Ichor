@@ -1,8 +1,10 @@
 /** One part of a quest, from its first agent until it is on the branch of the quest. */
 import { hear, unheard, wordsTotal } from "../ask.ts"
+import { addedMedia } from "../quest-media.ts"
 import { effectiveHeard } from "../ask-run.ts"
 import { replacedWhy, writeTime } from "../clock.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
+import { holdVoice } from "./voice-hold.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { git } from "../git.ts"
 import { known } from "../leaders.ts"
@@ -27,7 +29,7 @@ import { type Kept, type KeptRun, type KeptTask, message, hash, clean, list, tas
 import { type Event, record, stepEvent, taskOpen, rememberThread } from "./record.ts"
 import { cutText, stuck, questLine } from "./say.ts"
 import { suggestions } from "./plan.ts"
-import { sending, runSince, tellRun, settle, halt, over, serverOf, bringWithSound, decisionFor, bringHistory, agent } from "./threads.ts"
+import { sending, runSince, tellRun, settle, halt, over, serverOf, voiceTurn, decisionFor, bringHistory, agent } from "./threads.ts"
 import { taskWaits, wait, gitWait, updateQuestWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
@@ -101,9 +103,9 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
     await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
   }
   if (r && stays && !away) {
+    let had = wordsTotal(q)
     try {
       let sent: Run | undefined
-      let had = wordsTotal(q)
       const merge = t.retryMerge
       const byIchor = !!t.retryProof
       stepEvent(q, "start", t.n)
@@ -117,7 +119,9 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         const curQ = fresh(q) ?? q
         const curT = (get("task", t.id) as KeptTask | undefined) ?? t
         had = wordsTotal(curQ)
-        const addedWords = unheard(curQ, effectiveHeard(curT, curT.run ?? r))
+        if (!unchanged(curT.run, r) || curT.run?.model !== r.model) throw new t3.SendCancelled()
+        const previous = effectiveHeard(curT, r)
+        const addedWords = unheard(curQ, previous)
         const formatRedo = (media: string) => merge
           ? merge.need
             ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords.length ? addedWords : undefined, media)
@@ -125,14 +129,14 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
-        if (!addedWords?.length || !curQ.media?.length) return formatRedo("")
-        const brought = await bringWithSound(server, curQ.media, { project: curQ.project, model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
-        return {
-          text: formatRedo(brought.text),
-          went: brought.went,
-          ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => formatRedo(await brought.buildFallbackText()) } } : {}),
-        }
-      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }))
+        return voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
+      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }), {
+        guard: () => {
+          const now = fresh(q), task = get("task", t.id) as KeptTask | undefined
+          return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
+            && !get("project", p.id)?.archived
+        },
+      })
       if (sent && !get("project", p.id)?.archived) {
         taskWaits.delete(t.id)
         const nq = fresh(q)
@@ -143,8 +147,9 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
+      if (e instanceof t3.SendCancelled) return true
       if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) {
-        stuck(q, e.message, "error")
+        holdVoice(q, e, had)
         return true
       }
       if (e instanceof t3.Asking) {
@@ -291,7 +296,7 @@ export async function taskStep(questId: string, id: string) {
     const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
-    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
+    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
@@ -305,7 +310,7 @@ export async function taskStep(questId: string, id: string) {
       return wait(nq, r, id)
     }
     if (get("project", p.id)?.archived || !now || nq?.resuming || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    let taskRun = hear(r, had)
+    let taskRun = hear(r, r.heard ?? had)
     if (cur.parked?.from && cur.parked.from !== taskRun.server) taskRun = { ...taskRun, from: cur.parked.from }
     if (taskRun.from && cur.parked?.why) taskRun = { ...taskRun, here: `${cur.parked.why} ${taskRun.here ?? ""}`.trim() }
     save("task", { ...now, ...fields, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)

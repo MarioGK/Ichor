@@ -1,6 +1,6 @@
 /** What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model. */
 import { checkAngelModels } from "../angel-model.ts"
-import { closeQuestions, hear, openQuestionForThread, unheard, unsentAnswerForThread, wordsTotal } from "../ask.ts"
+import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { effectiveHeard } from "../ask-run.ts"
 import { canCopyQuest, questName, safeQuestTitle } from "../member-privacy.ts"
 import { sortsThroughGod } from "../additions.ts"
@@ -18,15 +18,17 @@ import { forgetWaiting, clearFirstClaim } from "../servers.ts"
 import { all, get, newId, remove, save } from "../store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, twiceResetMark, twiceStepKey } from "../stuck.ts"
 import type { Project, Quest, QuestHelp, QuestState, Run, Task, Tier } from "../types.ts"
+import { addMedia } from "../quest-media.ts"
 import { fitAddText } from "../cite.ts"
 import { canMarkFirst, firstGroup, markFirstPlan } from "../first.ts"
 import { reviewDecision, scoutsOnly } from "../review-only.ts"
 import { type Kept, type KeptTask, message, clean, tasksOf, fresh, highestTask, hasBegun, hasLiveAgent } from "./kept.ts"
 import { type Event, happened, writeQuest, move, alreadyTaken, closeWait } from "./record.ts"
 import { oneLine, stuck } from "./say.ts"
-import { halt, over, intoThread, keepJudge, withWord } from "./threads.ts"
+import { halt, over, withWord } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
+import { retryVoice } from "./voice-hold.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
 import { restOf, makeLeft } from "./cut.ts"
 import { lineSnapshot } from "./line.ts"
@@ -190,6 +192,8 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   if (!q || !p) return quest
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = fitAddText(hide(text).trim(), 20_000)
+  const newMedia = media?.some(id => !q.media?.includes(id))
+  if (!text && newMedia) text = "See the attached files."
   if (!text) return q
   const askedCase = q.state !== "stuck" && q.help?.case && q.help.state === "asked" && isCaseStillActive(q, q.help.case)
     ? q.help.case
@@ -214,22 +218,22 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   if (askedQuestion && isNote) {
     const name = oneLine(sender?.name ?? "").slice(0, 60).trim() || "a member"
     const word = !x.note && sender?.role === "guest" ? `Note from ${name}: ${text}` : text
-    const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
+    const attachments = addMedia(q, media)
     const last = q.events?.at(-1)
     const events = last?.what === "added" && last.why === clean(text, 300) && last.who === x.by
       ? q.events
       : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
-    const next = save("quest", { ...q, ...withWord(q, word), media: allMedia, events, passed: undefined } as Kept) as Kept
+    const next = save("quest", { ...q, ...withWord(q, word, newMedia), ...attachments, events, passed: undefined } as Kept) as Kept
     if (next.state !== "paused") {
       if (next.leader && !next.leader.ended) wakeQuest(next.id)
       for (const t of onlyTouched(q, next, `${text}\n${x.change ?? ""}`)) wakeTask(next.id, t.id)
-      if (next.judge && !next.judge.ended && !openQuestionForThread(next, next.judge.thread) && !unsentAnswerForThread(next, next.judge.thread)) intoThread(next, next.judge, word, keepJudge(next))
+      if (next.judge && !next.judge.ended) wakeQuest(next.id)
     }
     return next
   }
   if ((q.state === "stuck" || askedCase) && q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)
-  const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
+  const attachments = addMedia(q, media)
   const last = q.events?.at(-1)
   const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
   const nextHelp: QuestHelp | undefined = askedCase
@@ -243,7 +247,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
           pending: { n: q.help!.n, do: "owner", text },
         }
     : undefined
-  const base: Kept = { ...q, reviewOnly: reviewDecision(q, tasksOf(q)), ...withWord(q, text), media: allMedia, events, help: nextHelp, passed: undefined }
+  const base: Kept = { ...q, reviewOnly: reviewDecision(q, tasksOf(q)), ...withWord(q, text, newMedia), ...attachments, events, help: nextHelp, passed: undefined }
   if (askedCase?.what === "twice") {
     const step = askedCase.step as "leader" | "judge" | "task" | "check"
     const nextReset = {
@@ -286,6 +290,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     closeQuestions(next, "The plan is being changed.")
     return fresh(next) ?? next
   }
+  if (at === "stuck" && q.voiceHold) return save("quest", base)
   if (at === "stuck") {
     const tasks = tasksOf(q)
     for (const t of tasks) if (t.state !== "done") resetTaskForRetry(t as KeptTask)
@@ -385,6 +390,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
+    if (q.state === "stuck" && q.voiceHold) { void retryVoice(q); return }
     clearQuestHelp(q.id)
     if (q.joined !== undefined) apart(q)
     reopenQuest(p, fresh(q) as Kept, { clearHelp: true })

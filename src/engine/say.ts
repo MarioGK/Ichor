@@ -145,7 +145,7 @@ export function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<
   if (now.help?.case) clearQuestHelp(now.id)
   const trimmedWhy = scrubEngineText(why).slice(0, 2_000)
   // What is live and broken is a question to the owner, and nothing for the God to repair.
-  const help = stuckHelp.on && !change.broke ? onQuestStuck({ ...now, ...change, state: "stuck", why: trimmedWhy }, cause) : undefined
+  const help = stuckHelp.on && !change.voiceHold && !change.broke ? onQuestStuck({ ...now, ...change, state: "stuck", why: trimmedWhy }, cause) : undefined
   const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why: trimmedWhy })
   if (next && next.help?.state !== "looking" && next.help?.state !== "waiting") {
     about(next, "stuck", short(next), why, times(next, "stuck"))

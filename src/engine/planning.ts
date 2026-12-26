@@ -108,7 +108,7 @@ fi`
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, maxParts, canCut: allowCut }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
-    const leaderRun = hear(r, had)
+    const leaderRun = hear(r, r.heard ?? had)
     if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, starts, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
     const afterStart = fresh(q)
     if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)

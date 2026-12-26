@@ -136,11 +136,11 @@ const makeRunner = () =>
     tellRun: async (r, textFn, keep, opts) => {
       const body = await textFn()
       if (!body) return false
-      await t3.send(r, body, opts)
+      await t3.send(r, typeof body === "string" ? body : body.text, opts, typeof body === "string" ? undefined : body.sound)
       keep({ ...r, started: Date.now(), seenCount: r.seenCount })
       return true
     },
-    bring: async () => "",
+    voiceTurn: async (_r, _project, _ids, format) => format(""),
     halt: async () => {},
     settle: async () => {},
     over: r => ({ ...r, ended: Date.now() }),

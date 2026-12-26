@@ -210,6 +210,7 @@ export function tick() {
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
       else if (!manualOnly && needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else {
+      if (q.state === "stuck" && q.voiceHold) continue
       tickQuest(q)
       if (q.state === "stuck") {
         if (stuckHelp.on) stuckTick(q)

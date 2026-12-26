@@ -49,7 +49,7 @@ export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
   if (x.wait.endsWith(MEASURING)) return
   if (taskId) taskWaits.set(taskId, x)
   const now = fresh(q)
-  if (!now) return
+  if (!now || (now.state === "stuck" && now.voiceHold)) return
   const p = get("project", now.project)
   const chosen = p && now.state === "working" ? currentWait(p, now) ?? x : x
   const info = classifyWait(now, chosen, get("settings", "main"))
