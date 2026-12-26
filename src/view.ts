@@ -28,7 +28,10 @@ async function readCache(path: string): Promise<Readable | undefined> {
   try {
     const raw = await readFile(path, "utf8")
     const parsed: unknown = JSON.parse(raw)
-    if (isReadableShape(parsed)) return parsed
+    if (!isReadableShape(parsed)) return undefined
+    if (parsed.kind === "program" && !parsed.text &&
+      parsed.missing.includes("Programs are kept as files and are never opened or run.")) return undefined
+    return parsed
   } catch {
     // Missing or unreadable cache file: recompute.
   }
