@@ -1,10 +1,11 @@
 /** The rows of the settings. Each shows its name, what it does, its value, a "?", and says at its own place whether a change was kept. */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
+import type { Project } from "../../types.ts"
 import { Button, Plate, Tip } from "../game/kit.tsx"
 import { ArtIcon } from "../game/world.tsx"
 import { useMe } from "../live.ts"
 import { same, useKeeper, type Keeper, type Kept } from "./save.ts"
-import { may, roleOf, type Named, type Who } from "./tab.ts"
+import { may, roleOf, type Named, type Role, type Who } from "./tab.ts"
 
 /** Whose settings these are, so that the same setting of two Gods is not mixed up. */
 export const Space = createContext("ichor")
@@ -24,9 +25,10 @@ function Help({ s, usual }: { s: Named; usual?: string }) {
   return <Tip text={text} title={s.name} label={`What is ${s.name}?`} mark={<span className="st-q" aria-hidden="true">?</span>} />
 }
 
-type RowProps = { s: Named; id?: string; k?: Keeper<any>; usual?: { value: unknown; label: string }; put?: (v: any) => void; side?: ReactNode; children?: ReactNode; below?: ReactNode }
-function Row({ s, id, k, usual, put, side, children, below }: RowProps) {
-  const seen = may(s.who, useRole())
+type RowProps = { s: Named; id?: string; k?: Keeper<any>; usual?: { value: unknown; label: string }; put?: (v: any) => void; side?: ReactNode; children?: ReactNode; below?: ReactNode; p?: Pick<Project, "projectOwner">; role?: Role }
+function Row({ s, id, k, usual, put, side, children, below, p, role }: RowProps) {
+  const storeRole = useRole()
+  const seen = may(s.who, role ?? storeRole, p)
   const now = k?.now, lone = !now?.before && (now?.state === "still" || now?.state === "others")
   const said = now?.state === "saving" ? "Saving…" : now?.state === "saved" ? "Saved" : now?.state === "here" ? "Saved on this device"
     : now?.state === "lost" ? "Kept only until you close this page" : now?.state === "others" ? "Changed by somebody else" : ""
@@ -174,6 +176,6 @@ export function Any<T>({ draw, text, ...p }: Common<T> & { draw: (v: T, put: (v:
 }
 
 /** Anything else: buttons, lists and forms of their own. */
-export function Own({ s, id, children, side }: { s: Named; id?: string; children?: ReactNode; side?: ReactNode }) {
-  return <Row s={s} id={id} side={side}>{children}</Row>
+export function Own({ s, id, children, side, p, role }: { s: Named; id?: string; children?: ReactNode; side?: ReactNode; p?: Pick<Project, "projectOwner">; role?: Role }) {
+  return <Row s={s} id={id} side={side} p={p} role={role}>{children}</Row>
 }
