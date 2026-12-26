@@ -64,27 +64,169 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
 export { canCopyQuest, memberCite, ownerOnlyMessage, safeQuestTitle }
-function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
+const COPIED_TITLE = "Follow-up quest"
+type TextMask = (text: string) => string
+const maskWith = (pattern: RegExp | undefined, replacement: string): TextMask | undefined =>
+  pattern ? text => text.replace(pattern, replacement) : undefined
+
+function patch<T extends object>(x: T, changes: Partial<T>): T {
+  let out: T | undefined
+  for (const k in changes) {
+    const next = changes[k]
+    if (next !== x[k]) (out ??= { ...x })[k] = next as T[typeof k]
+  }
+  return out ?? x
+}
+function maskList<T>(list: T[] | undefined, fn: (item: T) => T): T[] | undefined {
+  if (!list) return undefined
+  let out: T[] | undefined
+  for (let i = 0; i < list.length; i++) {
+    const next = fn(list[i]!)
+    if (next !== list[i]) (out ??= list.slice())[i] = next
+  }
+  return out ?? list
+}
+function maskFields<T extends object, const K extends keyof T>(x: T, m: TextMask, ...keys: K[]): T {
+  let out: T | undefined
+  for (const k of keys) {
+    const v = x[k]
+    if (typeof v === "string") {
+      const next = m(v)
+      if (next !== v) (out ??= { ...x })[k] = next as T[K]
+    } else if (Array.isArray(v)) {
+      const next = maskList(v, item => typeof item === "string" ? m(item) : item)
+      if (next !== v) (out ??= { ...x })[k] = next as T[K]
+    }
+  }
+  return out ?? x
+}
+
+const maskRun = (r: Run | undefined, m: TextMask): Run | undefined =>
+  r && patch(r, { went: maskList(r.went, w => maskFields(w, m, "why")) })
+const maskMemory = (list: Project["memory"], m: TextMask) => maskList(list, x => maskFields(x, m, "text", "from"))
+const maskProve = (list: Task["prove"], m: TextMask) => maskList(list, x => maskFields(x, m, "run", "picture", "page", "why"))
+const maskProofs = (list: Quest["proofs"], m: TextMask) => maskList(list, x => patch(maskFields(x, m, "why"), {
+  what: maskFields(x.what, m, "run", "picture", "page", "why"),
+  now: x.now && maskFields(x.now, m, "error", "last", "out"),
+  before: x.before && maskFields(x.before, m, "error", "last", "out"),
+}))
+const maskSuggests = (list: Task["suggests"], m: TextMask) => maskList(list, x => maskFields(x, m, "title", "goal"))
+const maskProject = (p: Project, m: TextMask): Project => patch(p, {
+  memory: maskMemory(p.memory, m),
+  god: maskRun(p.god, m),
+  memberGod: maskRun(p.memberGod, m),
+})
+const maskQuest = (q: Quest, m: TextMask): Quest => patch(
+  maskFields(q, m, "title", "goal", "wish", "words", "why", "replanned", "built", "look", "evidence", "helped", "found"),
+  {
+    campaign: q.campaign && maskFields(q.campaign, m, "name"),
+    large: q.large && maskFields(q.large, m, "why"),
+    shots: maskList(q.shots, x => maskFields(x, m, "what")),
+    plan: q.plan && maskFields(q.plan, m, "summary", "gets", "tests", "risks", "assumed", "judge"),
+    proofs: maskProofs(q.proofs, m),
+    asked: maskList(q.asked, x => maskFields(x, m, "what", "saw")),
+    learned: q.learned && patch(q.learned, {
+      memory: maskList(q.learned.memory, m),
+      skills: maskList(q.learned.skills, x => maskFields(x, m, "name", "text")),
+    }),
+    findings: maskList(q.findings, x => maskFields(x, m, "text", "plain")),
+    report: q.report && patch(maskFields(q.report, m, "short", "text"), {
+      suggests: maskSuggests(q.report.suggests, m),
+      parts: maskList(q.report.parts, x => maskFields(x, m, "title", "text")),
+    }),
+    better: maskList(q.better, x => maskFields(x, m, "text", "words")),
+    events: maskList(q.events, x => maskFields(x, m, "why")),
+    leader: maskRun(q.leader, m),
+    judge: maskRun(q.judge, m),
+    short: q.short && patch(q.short, { by: maskRun(q.short.by, m) }),
+  },
+)
+const maskTask = (t: Task, m: TextMask): Task => patch(
+  maskFields(t, m, "title", "plain", "brief", "done_means", "tried", "result", "summary", "why", "notes"),
+  {
+    prove: maskProve(t.prove, m),
+    proofs: maskProofs(t.proofs, m),
+    suggests: maskSuggests(t.suggests, m),
+    run: maskRun(t.run, m),
+    check: maskRun(t.check, m),
+  },
+)
+const maskLeader = (l: Docs["leader"], m: TextMask): Docs["leader"] => patch(maskFields(l, m, "name", "field"), {
+  memory: maskMemory(l.memory, m),
+  skills: maskList(l.skills, x => maskFields(x, m, "name", "text", "from")),
+})
+const maskTavern = (t: Docs["tavern"], m: TextMask): Docs["tavern"] => maskFields(t, m, "text")
+const maskMedia = (x: Media, m: TextMask): Media => maskFields(x, m, "name", "odd", "words")
+function maskMessage(x: Message, m: TextMask): Message {
+  const out = patch(maskFields(x, m, "text", "wishes"), {
+    became: x.became && maskFields(x.became, m, "why"),
+    re: x.re && maskFields(x.re, m, "text"),
+    went: maskList(x.went, w => maskFields(w, m, "why")),
+    cites: maskList(x.cites, c => maskFields(c, m, "where", "text", "note")),
+  })
+  if (!x.answers) return out
+  const answers = x.answers.filter(a => m(a) === a)
+  if (answers.length === x.answers.length) return out
+  const copy = out === x ? { ...out } : out
+  if (answers.length) copy.answers = answers
+  else delete copy.answers
+  return copy
+}
+function maskDoc(kind: Kind, doc: { id: string }, mask: TextMask): { id: string } {
+  switch (kind) {
+    case "project": return maskProject(doc as Project, mask)
+    case "quest": return maskQuest(doc as Quest, mask)
+    case "task": return maskTask(doc as Task, mask)
+    case "leader": return maskLeader(doc as Docs["leader"], mask)
+    case "tavern": return maskTavern(doc as Docs["tavern"], mask)
+    case "media": return maskMedia(doc as Media, mask)
+    case "message": return maskMessage(doc as Message, mask)
+    case "server": case "user":
+    case "settings": case "room": case "schedule": case "routine": case "habit": case "todo":
+      return doc
+    default: return undecided(kind) ?? doc
+  }
+}
+
+function once<T extends { id: string }>(s: Seen, kind: Kind, doc: T, make: () => T, cache = made): T {
   let all = cache.get(doc)
   if (!all) cache.set(doc, all = new Map())
   let v = all.get(s.unnamed?.source ?? "") as T | undefined
-  if (!v) all.set(s.unnamed?.source ?? "", v = unname(s, make()))
+  if (!v) {
+    const mask = maskWith(s.unnamed, "another God")
+    const built = make()
+    all.set(s.unnamed?.source ?? "", v = mask ? maskDoc(kind, built, mask) as T : built)
+  }
   return v
 }
+const OPAQUE_KEYS = new Set([
+  "id", "key", "n", "provider", "maker", "levels", "server", "model", "branch",
+  "state", "before", "role", "kind", "type", "project", "quest", "message",
+  "by", "who", "part", "task", "agent", "cause", "step", "pair", "side",
+  "view", "path", "commit", "base", "requested", "tree", "cache", "cacheFrom",
+  "ref", "summaryRef", "pick", "way", "weight", "rule", "push", "fallback",
+  "only", "named", "media", "files", "members", "reading", "was", "done",
+  "afterId", "hero", "to", "about", "habit", "thread", "link",
+])
 /** Takes the names of Gods that are not theirs out of every text. */
 export function unname<T>(s: Seen, v: T): T {
-  return replaceText(v, s.unnamed, "another God")
+  return replaceText(v, s.unnamed, "another God", OPAQUE_KEYS)
 }
 
-function replaceText<T>(v: T, pattern: RegExp | undefined, replacement: string): T {
+function replaceText<T>(v: T, pattern: RegExp | undefined, replacement: string, skipKeys?: ReadonlySet<string>): T {
   if (!pattern) return v
   if (typeof v === "string") return v.replace(pattern, replacement) as T
-  if (Array.isArray(v)) return v.map(x => replaceText(x, pattern, replacement)) as T
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceText(x, pattern, replacement)])) as T
+  if (Array.isArray(v)) return v.map(x => replaceText(x, pattern, replacement, skipKeys)) as T
+  if (v && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [
+      k,
+      skipKeys?.has(k) ? x : replaceText(x, pattern, replacement, skipKeys),
+    ])) as T
+  }
   return v
 }
 
-const withoutCopiedTitles = <T>(project: string, v: T) => replaceText(v, copiedTitles(project), "Follow-up quest")
+const withoutCopiedTitles = <T>(project: string, v: T) => replaceText(v, copiedTitles(project), COPIED_TITLE, OPAQUE_KEYS)
 
 function projectOf(p: Project): Project {
   const { logo } = p
@@ -128,7 +270,11 @@ function questOf(q: Quest): Quest {
 }
 
 /** Member-safe quest projection without private owner/to-do source text (reused by member God prompts). */
-export const publicQuest = (q: Quest): Quest => withoutCopiedTitles(q.project, questOf(q))
+export function publicQuest(q: Quest): Quest {
+  const base = questOf(q)
+  const mask = maskWith(copiedTitles(q.project), COPIED_TITLE)
+  return mask ? maskQuest(base, mask) : base
+}
 
 const taskOf = (t: Task): Task => ({
   ...deep(pick(t, "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs", "files", "after", "held", "state", "tries", "tried",
@@ -182,7 +328,7 @@ export function seen(me: Me): Seen {
 /** What the God may be told, or show, in a turn with a member's words: nothing by which it could tell of another God, of machines or of keys. */
 export function onlyOf<T>(p: Project, v: T): T {
   const unnamed = notNamed([p])
-  return withoutCopiedTitles(p.id, replaceText(deep(v), unnamed, "another God"))
+  return withoutCopiedTitles(p.id, replaceText(deep(v), unnamed, "another God", OPAQUE_KEYS))
 }
 /** What others and the God said, as a member may read it. One's own words stay as they are. */
 export const heard = <T extends { by?: string }>(s: Seen, m: T): T => !s.gods.size || m.by === s.me.id ? m : unname(s, deep(m))
@@ -251,7 +397,8 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
   const shown = memberDoc(s, kind, doc)
   const project = kind === "project" ? doc.id : kind === "task" ? get("quest", (doc as Task).quest)?.project
     : "project" in doc ? doc.project : undefined
-  return shown && project ? withoutCopiedTitles(project, shown) : shown
+  const mask = project ? maskWith(copiedTitles(project), COPIED_TITLE) : undefined
+  return shown && mask ? maskDoc(kind, shown, mask) : shown
 }
 
 function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
@@ -259,7 +406,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
   switch (kind) {
     case "project": {
       if (!s.gods.has(doc.id)) return
-      const p = once(s, doc as Project, () => projectOf(doc as Project))
+      const p = once(s, "project", doc as Project, () => projectOf(doc as Project))
       // A note that is about another God is left out as a whole.
       const kept = new Set((doc as Project).memory?.filter(m => !names(s, m.text)).map(m => m.id))
       return p.memory && kept.size !== p.memory.length ? { ...p, memory: p.memory.filter(m => kept.has(m.id)) } as Project : p
@@ -269,7 +416,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
       const keptBetter = q.better
-      const base = once(s, q, () => questOf(q), questMade)
+      const base = once(s, "quest", q, () => questOf(q), questMade)
       const better = keptBetter && base.better && keptBetter.some(b => b.by && !writer(s, b.by))
         ? base.better.map((b, i) => {
             const rawBy = writer(s, keptBetter[i]?.by)
@@ -283,17 +430,17 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       const t = doc as Task
       const q = get("quest", t.quest)
       if (!q || !s.gods.has(q.project)) return
-      return once(s, t, () => taskOf({ ...t, brief: memberBrief(q, t.brief) }), questMade)
+      return once(s, "task", t, () => taskOf({ ...t, brief: memberBrief(q, t.brief) }), questMade)
     }
     case "server": return seesServer(doc as Server, s.gods) ? serverOf(doc as Server, s.gods) : undefined
     case "leader": {
       const l = doc as Docs["leader"]
       if (!s.gods.has(l.project)) return
-      return once(s, l, () => deep(pick(l, "id", "project", "name", "field", "named", "avatar", "xp", "level", "delivered", "memory", "skills", "at", "quest", "rested", "done", "archived")) as Docs["leader"])
+      return once(s, "leader", l, () => deep(pick(l, "id", "project", "name", "field", "named", "avatar", "xp", "level", "delivered", "memory", "skills", "at", "quest", "rested", "done", "archived")) as Docs["leader"])
     }
     case "tavern": {
       const t = doc as Docs["tavern"]
-      return s.gods.has(t.project) ? once(s, t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
+      return s.gods.has(t.project) ? once(s, "tavern", t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
     }
     case "media": {
       const m = doc as Media
@@ -303,7 +450,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         ...(m.voice === true && { voice: true }),
         ...(m.words !== undefined && { words: m.by === s.me.id ? m.words : clean(m.words) }),
       }) as Media
-      return m.by === s.me.id ? makeMedia() : once(s, m, makeMedia)
+      return m.by === s.me.id ? makeMedia() : once(s, "media", m, makeMedia)
     }
     case "user": {
       const u = doc as Docs["user"]
@@ -315,7 +462,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(s, m) : once(s, m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
+      return m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return

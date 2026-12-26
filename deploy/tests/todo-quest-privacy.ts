@@ -1958,7 +1958,385 @@ try {
 
   identicalFeed.off()
 
-  console.log("All to-do quest privacy checks passed (live wake, stored closed wake, mixed sources, positive control, joinInto, alternate better, wake steer, implicit wake steer & stored fallbacks, #20, #21, #23).")
+  // --- 10. Regression: private title matching enums, roles, opaque IDs, or structural fields must not corrupt them ---
+  const privEnumNote = store.save("message", {
+    id: "m-priv-enum-src",
+    project: pShared.id,
+    from: "you",
+    by: owner.id,
+    text: "working",
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    note: "done",
+    at: T0 + 220_000,
+  })
+  const enumTitles = [
+    "working", "builder", "owner", "done", "open", "added", "god", "you", "quest",
+    "asked", "must", "main", "local", "alone", "auto", "any", "sound", "taken",
+    "looking", "slow", "plan", "ok", "new", "diff", "high", "failed", "png",
+    "map", "forge", "tile", "picture",
+    "p-shared", "u-owner", "q-enum-check", "q-from-enum", "m-enum-check", "t-enum-check", "l-enum-check",
+    "a-model-ref", "src/file.ts", "tav-enum-check", "med-enum-check",
+  ]
+  const privEnumQuests = enumTitles.map((title, i) => store.save("quest", {
+    id: `q-priv-enum-${i}`,
+    n: nextN() + 100 + i,
+    project: pShared.id,
+    title,
+    goal: title,
+    words: [title],
+    notes: [privEnumNote.id],
+    state: "working",
+    round: 1,
+    at: T0 + 220_001 + i,
+  }))
+  const privWorkingQuest = privEnumQuests[0]!
+  const pubEnumNote = store.save("message", {
+    id: "m-pub-enum-note",
+    project: pShared.id,
+    from: "you",
+    by: guest.id,
+    text: "Keep the layout steady.",
+    note: "done",
+    at: T0 + 221_000,
+  })
+  const qEnum = store.save("quest", {
+    id: "q-enum-check",
+    n: nextN() + 200,
+    project: pShared.id,
+    title: "Layout polish",
+    goal: "Check working layout.",
+    wish: "Check working layout.",
+    words: ["Keep the layout steady."],
+    notes: [pubEnumNote.id],
+    by: owner.id,
+    state: "working",
+    before: "planning",
+    round: 1,
+    at: T0 + 221_001,
+    files: ["src/file.ts"],
+    leader: {
+      server: "local",
+      thread: "thr-enum-leader",
+      link: "t3://enum/leader",
+      model: "a/b:high",
+      branch: "main",
+      started: T0 + 221_001,
+      went: [{ media: "med-enum-check", way: "sound", model: "a/b:high", why: "audio working" }],
+    },
+    better: [
+      { at: T0 + 221_002, text: "Adjust working spacing", words: "Keep the layout steady.", by: owner.id, notes: [pubEnumNote.id] },
+      { at: T0 + 221_002, text: "Joined", words: "Joined", by: owner.id, from: "q-from-enum" },
+    ],
+    events: [
+      {
+        at: T0 + 221_002, what: "taken", who: owner.id, server: "local", model: "a/b:high",
+        cause: "fault", step: "start", from: "task", why: "From working",
+      },
+      {
+        at: T0 + 221_003, what: "added", who: owner.id, why: "Keep the layout steady.",
+      },
+    ],
+    plan: {
+      summary: "Plan working change",
+      tests: ["Test working view"],
+      risks: ["Risk working edge"],
+      assumed: ["Assume working state"],
+      sigil: { subject: "map", act: "forge", ground: "tile" },
+    },
+    findings: [{ n: 1, text: "Finding working detail", plain: "Plain working issue", weight: "must", rounds: [1], open: true }],
+    proofs: [{
+      id: "pr-enum-1",
+      what: { run: "echo working", why: "verify working" },
+      state: "ok",
+      why: "proof working ok",
+      now: { key: "k", commit: "abc123", tree: "t", code: 0, ms: 5, at: T0, server: "local", last: "line working", out: "out working" },
+    }],
+    undo: { state: "taken", at: T0 + 221_003 },
+    help: {
+      state: "looking", n: 1, reasons: [], total: 0,
+      case: { what: "slow", key: "k", step: "plan", since: T0, line: "slow working" },
+    },
+    report: {
+      short: "Short working summary",
+      text: "Full working report",
+      ref: "a-model-ref",
+      suggests: [{ title: "Suggest working follow-up", goal: "Goal working detail" }],
+      parts: [{ title: "Part working", model: "a/b:high", text: "Part working body", ref: "a-model-ref" }],
+    },
+  })
+  const tEnum = store.save("task", {
+    id: "t-enum-check",
+    quest: qEnum.id,
+    n: 1,
+    title: "Task working title",
+    plain: "Task working plain",
+    brief: "Task working brief",
+    done_means: "Task working done",
+    role: "builder",
+    model: "a/b:high",
+    files: ["src/file.ts"],
+    after: [],
+    state: "done",
+    tries: 1,
+    tried: ["Tried working approach"],
+    result: "Result working",
+    summary: "Summary working",
+    why: "Why working",
+    notes: ["Note working"],
+    run: { server: "local", thread: "thr-enum-task", link: "", model: "a/b:high", started: T0, went: [{ media: "med-enum-check", way: "sound", model: "a/b:high", why: "task audio working" }] },
+  })
+  const mEnum = store.save("message", {
+    id: "m-enum-check",
+    project: pShared.id,
+    from: "god",
+    by: owner.id,
+    text: "Message working text",
+    answers: ["working", "Continue"],
+    asks: true,
+    note: "done",
+    state: "failed",
+    quest: qEnum.id,
+    became: { kind: "quest", quest: qEnum.id, why: "Became working reason" },
+    re: { quest: privWorkingQuest.id, project: pShared.id, from: "quest", text: "working", files: 1 },
+    cites: [{
+      quest: qEnum.id,
+      project: pShared.id,
+      from: "quest",
+      by: owner.id,
+      part: "asked",
+      where: "Quote from working",
+      text: "Check working layout.",
+      note: "cite working note",
+      change: { view: "diff", path: "src/file.ts", line: 1, side: "new", commit: "abc123" },
+    }],
+    went: [{ media: "med-enum-check", way: "sound", model: "a/b:high", why: "msg audio working" }],
+    at: T0 + 221_004,
+  })
+  const mOwnEnum = store.save("message", {
+    id: "m-own-enum-check",
+    project: pShared.id,
+    from: "you",
+    by: guest.id,
+    text: "Note about working",
+    re: { quest: privWorkingQuest.id, project: pShared.id, from: "quest", text: "working" },
+    cites: [{
+      quest: qEnum.id,
+      project: pShared.id,
+      from: "quest",
+      by: owner.id,
+      part: "asked",
+      where: "From working",
+      text: "Check working layout.",
+      note: "nested working note",
+    }],
+    at: T0 + 221_005,
+  })
+  const lEnum = store.save("leader", {
+    id: "l-enum-check",
+    project: pShared.id,
+    name: "Leader working",
+    field: "Field working",
+    named: "owner",
+    avatar: 1, xp: 10, level: 2, delivered: 1,
+    memory: [{ id: "lm-1", text: "Memory working text", from: "from working", at: T0 }],
+    skills: [{ id: "ls-1", name: "Skill working", text: "Skill working body", tried: 1, at: T0, from: "from working" }],
+    done: ["q-enum-check"],
+    at: T0,
+  })
+  const tavEnum = store.save("tavern", {
+    id: "tav-enum-check",
+    project: pShared.id,
+    quest: qEnum.id,
+    from: "god",
+    kind: "god",
+    text: "Tavern working message",
+    at: T0,
+  })
+  const mediaEnum = store.save("media", {
+    id: "med-enum-check",
+    project: pShared.id,
+    by: owner.id,
+    name: "working.png",
+    type: "image/png",
+    size: 12,
+    kind: "picture",
+    odd: "Odd working note",
+    words: "Words working transcript",
+    at: T0,
+  })
+
+  const gSeenEnum = member.seen(guestMe)
+  // Private quest keeps state enum while masking title.
+  const privView = member.member(gSeenEnum, "quest", privWorkingQuest) as Quest
+  eq(privView.state, "working", "private quest state preserved")
+  eq(privView.title, "Follow-up quest", "private quest title masked")
+
+  // publicQuest preserves opaque IDs/enums/structural fields while masking free text.
+  const pq = member.publicQuest(qEnum)
+  eq(pq.id, "q-enum-check", "publicQuest id preserved")
+  eq(pq.project, "p-shared", "publicQuest project preserved")
+  eq(pq.state, "working", "publicQuest state preserved")
+  eq(pq.events?.[0]?.what, "taken", "publicQuest event.what preserved")
+  eq(pq.events?.[0]?.who, "u-owner", "publicQuest event.who preserved")
+  eq(pq.events?.[0]?.server, "local", "publicQuest event.server preserved")
+  eq(pq.events?.[0]?.model, "a/b:high", "publicQuest event.model preserved")
+  eq(pq.events?.[0]?.cause, "fault", "publicQuest event.cause preserved")
+  eq(pq.events?.[0]?.step, "start", "publicQuest event.step preserved")
+  eq(pq.events?.[0]?.from, "task", "publicQuest event.from preserved")
+  eq(pq.events?.[0]?.why, "From Follow-up quest", "publicQuest event.why masked")
+  eq(pq.events?.[1]?.what, "added", "publicQuest added event.what preserved")
+  eq(pq.goal.includes("Check Follow-up quest layout.") && pq.goal.includes("Adjust Follow-up quest spacing"), true, "publicQuest goal masked")
+  eq(pq.findings?.[0]?.weight, "must", "publicQuest finding.weight preserved")
+  eq(pq.findings?.[0]?.text, "Finding Follow-up quest detail", "publicQuest finding.text masked")
+  eq(pq.findings?.[0]?.plain, "Plain Follow-up quest issue", "publicQuest finding.plain masked")
+  eq(pq.plan?.summary, "Plan Follow-up quest change", "publicQuest plan.summary masked")
+  eq(pq.plan?.sigil?.subject, "map", "publicQuest plan.sigil.subject preserved")
+  eq(pq.plan?.sigil?.act, "forge", "publicQuest plan.sigil.act preserved")
+  eq(pq.plan?.sigil?.ground, "tile", "publicQuest plan.sigil.ground preserved")
+  eq(pq.proofs?.[0]?.state, "ok", "publicQuest proof.state preserved")
+  eq(pq.proofs?.[0]?.now?.server, "local", "publicQuest proof.now.server preserved")
+  eq(pq.proofs?.[0]?.now?.last, "line Follow-up quest", "publicQuest proof.now.last masked")
+  eq(pq.report?.ref, "a-model-ref", "publicQuest report.ref preserved")
+  eq(pq.report?.parts?.[0]?.model, "a/b:high", "publicQuest report.parts.model preserved")
+  eq(pq.report?.parts?.[0]?.ref, "a-model-ref", "publicQuest report.parts.ref preserved")
+  eq(pq.report?.short, "Short Follow-up quest summary", "publicQuest report.short masked")
+  eq(pq.report?.text, "Full Follow-up quest report", "publicQuest report.text masked")
+  eq(pq.leader?.server, "local", "publicQuest leader.server preserved")
+  eq(pq.leader?.model, "a/b:high", "publicQuest leader.model preserved")
+  eq(pq.leader?.branch, "main", "publicQuest leader.branch preserved")
+  eq(pq.leader?.went?.[0]?.way, "sound", "publicQuest leader.went.way preserved")
+  eq(pq.leader?.went?.[0]?.why, "audio Follow-up quest", "publicQuest leader.went.why masked")
+  eq(pq.undo?.state, "taken", "publicQuest undo.state preserved")
+  eq(pq.help?.state, "looking", "publicQuest help.state preserved")
+  eq(pq.help?.case?.what, "slow", "publicQuest help.case.what preserved")
+  eq(pq.help?.case?.step, "plan", "publicQuest help.case.step preserved")
+  eq(pq.files?.[0], "src/file.ts", "publicQuest files preserved")
+  eq(pq.better?.[0]?.text, "Adjust Follow-up quest spacing", "publicQuest better.text masked")
+  eq(pq.better?.[1]?.from, "q-from-enum", "publicQuest better.from preserved")
+
+  // member() preserves enums/roles/IDs across all doc kinds while masking free text (including nested refs).
+  const mq = member.member(gSeenEnum, "quest", qEnum) as Quest
+  eq(mq.state, "working", "member quest state preserved")
+  eq(mq.by, "u-owner", "member quest by preserved")
+  eq(mq.events?.[0]?.what, "taken", "member quest event.what preserved")
+  eq(mq.events?.[0]?.why, "From Follow-up quest", "member quest event.why masked")
+  eq(mq.events?.[1]?.what, "added", "member quest added event.what preserved")
+
+  const mt = member.member(gSeenEnum, "task", tEnum) as import("../../src/types.ts").Task
+  eq(mt.id, "t-enum-check", "task id preserved")
+  eq(mt.quest, "q-enum-check", "task quest preserved")
+  eq(mt.role, "builder", "task role preserved")
+  eq(mt.state, "done", "task state preserved")
+  eq(mt.model, "a/b:high", "task model preserved")
+  eq(mt.files?.[0], "src/file.ts", "task files preserved")
+  eq(mt.run?.went?.[0]?.way, "sound", "task run.went.way preserved")
+  eq(mt.run?.went?.[0]?.why, "task audio Follow-up quest", "task run.went.why masked")
+  eq(mt.title, "Task Follow-up quest title", "task title masked")
+  eq(mt.brief, "Task Follow-up quest brief", "task brief masked")
+  eq(mt.tried?.[0], "Tried Follow-up quest approach", "task tried masked")
+  eq(mt.notes?.[0], "Note Follow-up quest", "task notes masked")
+
+  const mm = member.member(gSeenEnum, "message", mEnum) as import("../../src/types.ts").Message
+  eq(mm.id, "m-enum-check", "message id preserved")
+  eq(mm.project, "p-shared", "message project preserved")
+  eq(mm.from, "god", "message from preserved")
+  eq(mm.by, "u-owner", "message by preserved")
+  eq(mm.note, "done", "message note preserved")
+  eq(mm.state, "failed", "message state preserved")
+  eq(mm.quest, "q-enum-check", "message quest preserved")
+  eq(mm.became?.kind, "quest", "message became.kind preserved")
+  eq(mm.became?.why, "Became Follow-up quest reason", "message became.why masked")
+  eq(mm.text, "Message Follow-up quest text", "message text masked")
+  eq(JSON.stringify(mm.answers), JSON.stringify(["Continue"]), "message answers drops title match instead of masking to Follow-up quest")
+  eq(mm.re?.from, "quest", "message re.from preserved")
+  eq(mm.re?.quest, privWorkingQuest.id, "message re.quest preserved")
+  eq(mm.re?.text, "Follow-up quest", "message re.text masked")
+  eq(mm.cites?.[0]?.from, "quest", "cite from preserved")
+  eq(mm.cites?.[0]?.part, "asked", "cite part preserved")
+  eq(mm.cites?.[0]?.by, "u-owner", "cite by preserved")
+  eq(mm.cites?.[0]?.where, "Quote from Follow-up quest", "cite where masked")
+  eq(mm.cites?.[0]?.text, "Check Follow-up quest layout.", "cite text masked")
+  eq(mm.cites?.[0]?.note, "cite Follow-up quest note", "cite note masked")
+  eq(mm.cites?.[0]?.change?.view, "diff", "cite change.view preserved")
+  eq(mm.cites?.[0]?.change?.path, "src/file.ts", "cite change.path preserved")
+  eq(mm.cites?.[0]?.change?.side, "new", "cite change.side preserved")
+  eq(mm.went?.[0]?.way, "sound", "message went.way preserved")
+  eq(mm.went?.[0]?.why, "msg audio Follow-up quest", "message went.why masked")
+
+  const mOwn = member.member(gSeenEnum, "message", mOwnEnum) as import("../../src/types.ts").Message
+  eq(mOwn.id, "m-own-enum-check", "own message id preserved")
+  eq(mOwn.from, "you", "own message from preserved")
+  eq(mOwn.re?.text, "Follow-up quest", "own message re.text masked")
+  eq(mOwn.cites?.[0]?.where, "From Follow-up quest", "own message cite.where masked")
+  eq(mOwn.cites?.[0]?.text, "Check Follow-up quest layout.", "own message cite.text masked")
+  eq(mOwn.cites?.[0]?.note, "nested Follow-up quest note", "own message cite.note masked")
+
+  const pWithMem = store.save("project", {
+    ...pShared,
+    push: "alone",
+    fallback: "auto",
+    rule: "any",
+    branch: "main",
+    memory: [{ id: "pm-1", text: "Project working memory", from: "from working", at: T0 }],
+  })
+  const mp = member.member(gSeenEnum, "project", pWithMem) as Project
+  eq(mp.id, "p-shared", "project id preserved")
+  eq(mp.branch, "main", "project branch preserved")
+  eq(mp.rule, "any", "project rule preserved")
+  eq(mp.push, "alone", "project push preserved")
+  eq(mp.fallback, "auto", "project fallback preserved")
+  eq(mp.memory?.[0]?.text, "Project Follow-up quest memory", "project memory.text masked")
+  eq(mp.memory?.[0]?.from, "from Follow-up quest", "project memory.from masked")
+
+  const ml = member.member(gSeenEnum, "leader", lEnum) as import("../../src/types.ts").Leader
+  eq(ml.id, "l-enum-check", "leader id preserved")
+  eq(ml.project, "p-shared", "leader project preserved")
+  eq(ml.named, "owner", "leader named preserved")
+  eq(ml.done?.[0], "q-enum-check", "leader done preserved")
+  eq(ml.name, "Leader Follow-up quest", "leader name masked")
+  eq(ml.memory[0]?.text, "Memory Follow-up quest text", "leader memory.text masked")
+  eq(ml.skills[0]?.text, "Skill Follow-up quest body", "leader skills.text masked")
+
+  const mtav = member.member(gSeenEnum, "tavern", tavEnum) as import("../../src/types.ts").Tavern
+  eq(mtav.id, "tav-enum-check", "tavern id preserved")
+  eq(mtav.from, "god", "tavern from preserved")
+  eq(mtav.kind, "god", "tavern kind preserved")
+  eq(mtav.text, "Tavern Follow-up quest message", "tavern text masked")
+
+  const mmed = member.member(gSeenEnum, "media", mediaEnum) as import("../../src/types.ts").Media
+  eq(mmed.id, "med-enum-check", "media id preserved")
+  eq(mmed.type, "image/png", "media type preserved")
+  eq(mmed.kind, "picture", "media kind preserved")
+  eq(mmed.name, "Follow-up quest.png", "media name masked")
+  eq(mmed.odd, "Odd Follow-up quest note", "media odd masked")
+  eq(mmed.words, "Words Follow-up quest transcript", "media words masked")
+
+  const mu = member.member(gSeenEnum, "user", owner) as import("../../src/types.ts").User
+  eq(mu.id, "u-owner", "user id preserved")
+  eq(mu.role, "owner", "user role preserved")
+
+  const onlyOut = member.onlyOf(pShared, {
+    hasOpen: true,
+    list: [{ n: "1", line: "1. working" }],
+    open: [qEnum],
+  })
+  eq(onlyOut.list[0]?.n, "1", "onlyOf preserves quest number")
+  eq(onlyOut.list[0]?.line, "1. Follow-up quest", "onlyOf masks line")
+  eq(onlyOut.open[0]?.state, "working", "onlyOf preserves quest state")
+
+  const insideOut = member.inside(guestMe, {
+    at: 1,
+    models: [{ key: "a/b:high", provider: "a", maker: "b", levels: ["high"], servers: [{ id: "local", can: false, why: "working" }] }],
+    servers: [{ id: "local", ok: false, why: "working" }],
+  })
+  eq(insideOut.models[0]?.key, "a/b:high", "inside preserves model key")
+  eq(insideOut.models[0]?.levels[0], "high", "inside preserves model levels")
+  eq(insideOut.models[0]?.servers[0]?.id, "local", "inside preserves server id")
+  eq(insideOut.models[0]?.servers[0]?.why, "Follow-up quest", "inside masks model server why")
+  eq(insideOut.servers[0]?.id, "local", "inside preserves top server id")
+  eq(insideOut.servers[0]?.why, "Follow-up quest", "inside masks top server why")
+
+  console.log("All to-do quest privacy checks passed (live wake, stored closed wake, mixed sources, positive control, joinInto, alternate better, wake steer, implicit wake steer & stored fallbacks, #20, #21, #23, enum/ID preservation).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
   code = 1
