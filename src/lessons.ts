@@ -572,6 +572,7 @@ export function addGodNote(existing: readonly Memory[], note: Memory): Memory[] 
 // --- Prompt builder ---
 
 export type BuildLearnPromptOpts = {
+  cut?: string
   /** Model change schema line (supplied by src/care.ts). */
   modelKindLine: string
   /** Already-built `## Refused, taken back, already done, or still open` body. */
@@ -603,6 +604,7 @@ export function buildLearnPrompt(p: Project, ctx: LessonContext, opts: BuildLear
   }
   kinds.push(`- {"kind":"god","text":"at most ${NOTE} characters (lesson for this workspace's God memory)","why":"short reason","source":["ID"]}`)
   kinds.push(`- {"kind":"folder-skill","name":"short-slug-name","description":"one-line when to use it","text":"clear Markdown skill instructions","why":"short reason","source":["S-xxxxxx" or two delivered "Q12","Q15"]} (only a proved way of working: cite a Leader skill with tried >= 2 or at least two delivered quests; proposed as a card, never written before approval)`)
+  if (opts.cut) kinds.push(`- {"kind":"cut","old":"exact passage","new":"replacement","why":"name quests from the table","source":["Q12"]} (at most one a night; update cut-a-wish directly only when the numbers show it, replace an example by a better one instead of only adding)`)
   kinds.push(opts.modelKindLine)
   kinds.push(`- {"kind":"servers","rule":"any|only|but","servers":["name"],"why":"short reason","source":["ID"]}`)
   if (ichor) {
@@ -677,7 +679,7 @@ God's folder: ${folderSt.state === "off" ? "off" : `on (${folderSkills.length ? 
   const priorSec = clipSection(`## Refused, taken back, already done, or still open\n${opts.pastDecisions}`, 2_800)
 
   // Old quest history comes AFTER findings, corrections, and recent quests in budget allocation.
-  const fixedParts = [head, findingsSec, corrSec, recentSec, godMemSec, leadersSec, settingsSec, priorSec]
+  const fixedParts = [head, findingsSec, corrSec, recentSec, godMemSec, leadersSec, ...(opts.cut ? [opts.cut] : []), settingsSec, priorSec]
   const fixedLen = fixedParts.reduce((sum, s) => sum + s.length + 2, 0) + 40
   const historyBudget = Math.max(1_200, MAX_LEARN_ASK - fixedLen)
   const historySec = `## Quest history\n${opts.historyReport(historyBudget)}`
