@@ -127,12 +127,23 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/voice.ts",
   "src/zip.ts",
   "src/hear.py",
+  "src/web/folder.tsx",
   "src/web/game/gate.tsx",
   "src/web/game/github.tsx",
+  "src/web/game/heroes.tsx",
+  "src/web/game/servers.tsx",
+  "src/web/game/takeback.tsx",
+  "src/web/habits.tsx",
+  "src/web/schedules.tsx",
   "src/web/settings/save.ts",
   "src/web/settings/tabs/github.tsx",
+  "src/web/settings/tabs/hire.tsx",
+  "src/web/settings/tabs/live.tsx",
+  "src/web/settings/tabs/memory.tsx",
   "src/web/settings/tabs/people.tsx",
   "src/web/settings/tabs/end.tsx",
+  "src/web/skills.tsx",
+  "src/web/todo.tsx",
 ])
 
 /** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
@@ -283,6 +294,7 @@ export function forbiddenPathReason(rawPath: string): string | undefined {
 
   if (ICHOR_ENGINE_PATHS.has(lower)) return `Touches Ichor engine file (${norm}).`
   if (lower.startsWith("src/orders/")) return `Touches Ichor order handler (${norm}).`
+  if (lower.startsWith("src/web/settings/")) return `Touches settings file (${norm}).`
 
   if (base === "package.json") return `Touches package.json (${norm}).`
   if (LOCK_FILES.has(base) || base.endsWith(".lock") || base.endsWith(".lockb")) return `Touches lock file (${norm}).`

@@ -255,3 +255,48 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits saved st
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
   }
 })
+
+await scenario("DeepSeek routing leaves the fast lane when a diff edits sensitive settings tabs", async c => {
+  await catalog()
+  for (const [file, initial, edited] of [
+    ["src/web/settings/tabs/live.tsx", "export const pushMode = 'ask'\n", "export const pushMode = 'alone'\n"],
+    ["src/web/settings/tabs/memory.tsx", "export const forget = (id: string) => id\n", "export const forget = () => 'first'\n"],
+    ["src/web/settings/tabs/hire.tsx", "export const cap = 5\n", "export const cap = 500\n"],
+  ] as const) {
+    const p = c.project({ ...options, teach: [everyday],
+      models: { ...defaultModels, leader: astra, party: astra, judge: astra },
+      allowed: { party: [cheap, strong], judge: [strong] } }, { [file]: initial })
+    const seen: string[] = []
+    c.agent(byRole({
+      builder: [
+        t => {
+          seen.push(t.model)
+          t.write(file, edited)
+          t.ship(`Edit ${file}`)
+          return finished
+        },
+        t => {
+          seen.push(t.model)
+          need(readFileSync(join(t.worktree, file), "utf8") === initial, `Fast-lane edit to ${file} survived replanning.`)
+          return write(t)
+        },
+      ],
+      leader: t => {
+        seen.push(t.model)
+        return json({ summary: "Fix spelling", hard: 3, judge: strong, ask: false, tests: ["Read copy.txt"],
+          tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
+            done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
+      },
+      judge: t => {
+        seen.push(t.model)
+        need(!t.message.includes("quick look"), `The Angel must give the full review for ${file}.`)
+        return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
+      },
+    }))
+    const q = c.post(p, wish)
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
+    need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
+    need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
+  }
+})

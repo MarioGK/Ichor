@@ -66,6 +66,8 @@ try {
     "src/auth.ts", "src/access.ts", "src/keys.ts", "src/billing.ts", "src/engine/part.ts",
     "src/agent.ts", "src/orders/agent.ts", "src/moved.ts", "src/todos.ts",
     "src/orders/home.ts", "src/orders/memory.ts", "src/orders/leader.ts",
+    "src/web/settings/tabs/live.tsx", "src/web/settings/tabs/memory.tsx", "src/web/settings/tabs/hire.tsx",
+    "src/web/game/servers.tsx",
   ]) {
     const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
     const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
