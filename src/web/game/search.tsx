@@ -197,7 +197,7 @@ function plainState(q: Quest): string {
     case "delivered": return "Live"
     case "paused": return "Paused"
     case "stuck": return "Stuck"
-    case "stopped": return "Stopped"
+    case "stopped": return q.undo ? "Taken back" : "Stopped"
     case "pushing":
     case "going": return "Going live"
     default: return "Waiting"
