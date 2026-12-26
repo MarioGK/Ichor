@@ -2673,7 +2673,10 @@ try {
     await quests.byHand(c.store.get("quest", q.id)!, commit).catch((e: Error) => { no = e.message })
     need(no === "This commit is not on main." && c.store.get("quest", q.id)?.state === "working", `A commit that is not on main ended the quest: ${no}`)
     gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], dir); rmSync(dir, { recursive: true, force: true })
+    c.store.save("quest", { ...c.store.get("quest", q.id)!, proofs: [{ id: "P1", what: { run: "true" }, state: "runs" }, { id: "P2", what: { run: "true" }, state: "ok" }] })
     await quests.byHand(c.store.get("quest", q.id)!, commit.slice(0, 9), "There is a hand now.")
+    const shown = c.store.get("quest", q.id)!.proofs!
+    need(shown.map(x => x.state).join() === "none,ok" && !!shown[0]!.why?.includes("by hand"), `No proof may run for ever: ${JSON.stringify(shown)}`)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.commit === commit && done.built === "There is a hand now.", "The quest does not name what is live.")
     need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")
@@ -12040,6 +12043,10 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(said.length === 1, `The owner hears it in one sentence, got ${said.length}.`)
     const next = c.store.all("quest").find(x => x.n === done.rest!.quest)!
     need(next.after?.includes(q.n) && next.words?.includes("Both of them") && next.goal.includes("BRIEF_late"), `Nothing of the wish may be lost: ${JSON.stringify(next)}`)
+    c.store.save("quest", { ...q, id: "first-open", n: 900, state: "working", rest: { quest: next.n, what: [] } } as never)
+    const pressed = quests.act(c.store.get("quest", next.id)!, "anyway")
+    need(!!pressed && !!pressed.note?.includes("rest of quest 900") && !c.store.get("quest", next.id)?.anyway, `The rest cannot begin without the code of the first: ${JSON.stringify(pressed)}`)
+    c.store.remove("quest", "first-open")
     await c.waitFor(next.id, x => x.state === "delivered" && !!x.cleaned)
     need(c.mainFile(p, "late.txt") === "ok\n" && restPrompt.includes("quick"), "The rest must go live by itself after it.")
   })
@@ -13432,6 +13439,28 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(c.mainFile(p, "src/web/style.css") === "button { color: #111; }\n",
       `Unrelated colour change must not reach main: ${c.mainFile(p, "src/web/style.css")}`)
     need(c.mainFile(p, "deploy/push.ts").includes("pdfjs-dist"), "Required deploy/push.ts update must still reach main.")
+  })
+
+  await scenario("a Leader that wants to wait for everything open is told no once, and plans", async c => {
+    const p = c.project({ push: "alone" }), others: number[] = []
+    let asked = 0, told = ""
+    c.agent(byRole({
+      leader: t => {
+        if (!t.title.includes("Afraid")) return { status: "running", text: "" }
+        if (!asked++) return json({ waits: others })
+        told = t.message
+        return json({ summary: "It goes at once.", hard: 1, tasks: [{ n: 1, title: "Brave", brief: "Write brave.txt", role: "builder", done_means: "ok", files: ["brave.txt"], after: [] }], tests: ["ok"], ask: false })
+      },
+      builder: t => { t.write("brave.txt", "ok\n"); t.ship("Brave"); return json({ done: true, summary: "Brave" }) },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    for (const n of [1, 2, 3, 4]) others.push(c.post(p, { title: `Open ${n}`, goal: `Open ${n}` }).n)
+    await c.waitUntil("four are open", () => others.every(n => !!c.store.all("quest").find(x => x.n === n)?.leader))
+    const q = c.post(p, { title: "Afraid", goal: "Afraid of a join" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(!done.after?.length && asked === 2, `It must not wait: ${JSON.stringify(done.after)} asked ${asked}`)
+    need(others.some(n => told.includes(String(n))), `It must hear that nobody waits:\n${told}`)
   })
 
   await scenario("a plan on files of an open quest waits for it", async c => {
