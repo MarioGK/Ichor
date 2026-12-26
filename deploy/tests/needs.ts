@@ -180,6 +180,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const openNote: Message = { id: "n-open", project: pLive.id, from: "you", by: ownerUser.id, text: "Hello", at: NOW - 20_000, note: "open" }
   for (const [prefix, entry] of Object.entries(RULE.notice)) {
     need(entry.why.trim().length > 0, `RULE.notice.${prefix} missing why`)
+    eq(entry.yes, prefix === "backs-ask" || prefix === "waits", `RULE.notice.${prefix} can need the owner`)
     const msg: Message = {
       id: `${prefix}-sample-1`,
       project: pLive.id,
