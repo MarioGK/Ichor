@@ -109,11 +109,11 @@ wakeLateVoice()
 await Bun.sleep(100)
 need(typeof get("media", stored.id)?.hearing === "number", "wakeLateVoice() must not clear pending hearing for browser-split audio.")
 
-// 2. Words-only route waits for browser-split pieces and receives the transcript.
+// 2. Words-only route waits for browser-split pieces and receives the transcript without copying raw audio.
 const server: Server = { id: "s-large-audio", ssh: null, on: true }
-let copyDone = false
+let copyCalls = 0
 const stubRun: typeof runServer = async (_server, _script, env = {}) => {
-  copyDone = true
+  copyCalls++
   return { ok: true, out: `@media_dir /tmp/ichor-media/${env.ID ?? "x"}\n`, err: "" }
 }
 
@@ -127,10 +127,9 @@ const pendingBring = bringFilesWithSound(server, [stored.id], {
   return res
 })
 
-for (let i = 0; !copyDone && i < 500; i++) await Bun.sleep(10)
-need(copyDone, "bringFilesWithSound did not copy the large MP3.")
 await Bun.sleep(150)
 need(!settled, "Words-only route must wait for pending browser-split transcription instead of proceeding without words.")
+need(copyCalls === 0, `Words-only route must not copy raw audio to the server, got ${copyCalls} run calls.`)
 
 const pieceUrl = new URL(`http://127.0.0.1/media/${stored.id}/words?n=0&of=1&overlap=0`)
 const pieceReq = new Request(pieceUrl.toString(), {
@@ -142,9 +141,14 @@ const pieceRes = await mediaWordsPiece(pieceReq, pieceUrl, stored.id, true, () =
 need(pieceRes.ok, `Expected piece upload to succeed, got ${pieceRes.status}: ${await pieceRes.text()}`)
 
 const brought = await pendingBring
+need(copyCalls === 0, `Words-only route must not copy raw audio after words arrive, got ${copyCalls} run calls.`)
 need(brought.attachments.length === 0, "Words-only model must not receive a direct audio attachment.")
-need(brought.went.length === 1 && brought.went[0]?.way === "words", `Expected went way=words, got ${JSON.stringify(brought.went)}`)
+need(
+  brought.went.length === 1 && brought.went[0]?.way === "words" && brought.went[0]?.why === "Transcribed by the speech proxy",
+  `Expected proxy went entry, got ${JSON.stringify(brought.went)}`,
+)
 need(brought.text.includes(TRANSCRIPT), `Expected transcript in words-only prompt text, got: ${brought.text}`)
+need(!brought.text.includes("/tmp/ichor-media"), `Words-only prompt must not expose an audio path: ${brought.text}`)
 need(get("media", stored.id)?.hearing === undefined, "Media.hearing must clear once all pieces finish.")
 need(get("media", stored.id)?.words?.includes(TRANSCRIPT), "Media.words must store the finished transcript.")
 

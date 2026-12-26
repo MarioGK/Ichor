@@ -446,9 +446,10 @@ process.env.SPEECH = JSON.stringify({ url: `http://127.0.0.1:${sttServer.port}`,
 const { openStore, save, get, all } = await import("../../src/store.ts")
 const { encodeWav, SAMPLE_RATE } = await import("../../src/web/voice/wav.ts")
 const { decideSound, decideSounds, MiB } = await import("../../src/sound.ts")
-const { getHearing, heardProbe, MAKER_HEARING, makerHearing, probeModel, PROBE_PROMPT, readServerHearing } = await import("../../src/hearing.ts")
+const { getHearing, heardProbe, MAKER_HEARING, makerHearing, probeModel, PROBE_PROMPT, readServerHearing, scheduleProbe } = await import("../../src/hearing.ts")
 const { keep, wavMetrics } = await import("../../src/media.ts")
 const { bringFilesWithSound } = await import("../../src/files.ts")
+const directSound = { decideSound, getHearing, scheduleProbe }
 const { cutWavUnder, transcribe } = await import("../../src/speech.ts")
 const t3 = await import("../../src/t3.ts")
 
@@ -603,11 +604,11 @@ try {
   save("media", { ...clipDoc, words: "Ship the lantern fix today." })
 
   // 3a. Hearing model gets exact bytes (SHA-256) + words
-  const bSound = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "" })
+  const bSound = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "", directSound })
   need(bSound.attachments.length === 1 && bSound.went[0]?.way === "sound", `Expected sound attachment, got ${JSON.stringify(bSound)}`)
   need(bSound.text.includes("sent as sound") && bSound.text.includes("Ship the lantern fix today.") && bSound.text.includes("machine transcript"), `Expected sound line + marked transcript, got ${bSound.text}`)
   // Does NOT repeat words already in noteText
-  const bDedup = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "Ship the lantern fix today." })
+  const bDedup = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "Ship the lantern fix today.", directSound })
   need(!bDedup.text.includes("Ship the lantern fix today.") && bDedup.text.includes("words already in the message"), `Must not repeat words already in note: ${bDedup.text}`)
 
   const runSound = await t3.start(localServer, proj, {
@@ -626,7 +627,7 @@ try {
 
   // 3b. Non-hearing model (and T3-true + probe-failed model) gets words only over CLI, no MCP upload
   const uploadsBefore = t3State.uploads.size
-  const bWords = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/claude-opus-5-5:high", noteText: "" })
+  const bWords = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/claude-opus-5-5:high", noteText: "", directSound })
   need(bWords.attachments.length === 0 && bWords.went[0]?.way === "words", `Expected words-only for T3-true/probe-failed model, got ${JSON.stringify(bWords)}`)
   need(bWords.text.includes("words only") && bWords.text.includes("Ship the lantern fix today."), `Expected words-only line: ${bWords.text}`)
   const runWords = await t3.start(localServer, proj, {
@@ -651,17 +652,17 @@ try {
   deliverText(report.id, reportText)
   need(all("message").filter(m => m.re?.message === original.id).length === 1, "A long late note must refer back to the complete recording once")
   const prefix = reportText.slice(0, 2_000)
-  const direct = await bringFilesWithSound(localServer, [report.id], { model: runSound.model, noteText: prefix })
+  const direct = await bringFilesWithSound(localServer, [report.id], { model: runSound.model, noteText: prefix, directSound })
   need(direct.text.includes(reportText) && direct.attachments.length === 1, "A matching prefix hid the rest of the recording")
   const fallback = await direct.buildFallbackText()
   need(fallback.includes(reportText) && direct.went[0]?.way === "words", "Fallback lost the transcript tail")
   save("media", report) // Exercise the on-demand proxy path independently.
-  const reportWords = await bringFilesWithSound(localServer, [report.id], { model: runWords.model, noteText: "Summarize this" })
+  const reportWords = await bringFilesWithSound(localServer, [report.id], { model: runWords.model, noteText: "Summarize this", directSound })
   await t3.send(runWords, reportWords.text, localServer)
   need(t3State.threads.get(runWords.thread)?.messages.at(-2)?.text.includes(reportText), "The agent did not receive the complete transcript")
   const oversized = reportText.repeat(6)
   save("media", { ...report, words: oversized })
-  const large = await bringFilesWithSound(localServer, [report.id], { model: runWords.model })
+  const large = await bringFilesWithSound(localServer, [report.id], { model: runWords.model, directSound })
   const path = large.text.match(/ at (\/[^\n]+?\/transcript\.txt)\)/)?.[1]
   need(path && large.text.length < 120_000 && large.went[0]?.way === "words", "Transcript exceeding the T3 limit needs a complete text file")
   need(readFileSync(path, "utf8") === oversized, "The transcript file did not contain every word")
@@ -754,13 +755,13 @@ try {
     const cur = get("media", lateDoc.id)
     if (cur) save("media", { ...cur, words: "Arrived while waiting.", hearing: undefined })
   }, 120)
-  const bLate = await bringFilesWithSound(localServer, [lateDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", waitMs: 3_000 })
+  const bLate = await bringFilesWithSound(localServer, [lateDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", waitMs: 3_000, directSound })
   need(bLate.text.includes("Arrived while waiting.") && bLate.went[0]?.way === "words", `Wait for late words failed: ${JSON.stringify(bLate)}`)
 
   const missingDoc = await keep(makeToneWav(0.8), { name: "stuck-late.wav", by: "owner", project: proj.id, type: "audio/wav" })
   save("media", { ...missingDoc, hearing: Date.now() })
   const tWait0 = Date.now()
-  const bTimeout = await bringFilesWithSound(localServer, [missingDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", waitMs: 150 })
+  const bTimeout = await bringFilesWithSound(localServer, [missingDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", waitMs: 150, directSound })
   const waitElapsed = Date.now() - tWait0
   need(waitElapsed >= 120 && waitElapsed < 2_000, `Expected wait to finish near timeout, took ${waitElapsed}ms`)
   need(bTimeout.text.includes("words are missing") && bTimeout.went[0]?.way === "none", `Timeout should say words are missing: ${JSON.stringify(bTimeout)}`)
@@ -771,9 +772,9 @@ try {
   need(longWords.length > 2_600, `Expected >2,600 char transcript, got ${longWords.length}`)
   const longDoc = await keep(makeToneWav(0.8), { name: "long-note.wav", by: "owner", project: proj.id, type: "audio/wav" })
   save("media", { ...longDoc, words: longWords })
-  const bLongWords = await bringFilesWithSound(localServer, [longDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "" })
+  const bLongWords = await bringFilesWithSound(localServer, [longDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", directSound })
   need(bLongWords.went[0]?.way === "words" && bLongWords.text.includes(longTail), `Long words-only transcript truncated tail: len=${bLongWords.text.length}`)
-  const bLongSound = await bringFilesWithSound(localServer, [longDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "" })
+  const bLongSound = await bringFilesWithSound(localServer, [longDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "", directSound })
   need(bLongSound.text.includes(longTail), "Long sound-route transcript truncated tail")
   const bLongFallback = await bLongSound.buildFallbackText()
   need(bLongFallback.includes(longTail), "Long fallback transcript truncated tail")
@@ -784,17 +785,17 @@ try {
   try {
     delete process.env.SPEECH
     const capDoc = await keep(makeToneWav(0.8), { name: "caption-only.wav", by: "owner", project: proj.id, type: "audio/wav" })
-    const bCap = await bringFilesWithSound(localServer, [capDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this." })
+    const bCap = await bringFilesWithSound(localServer, [capDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this.", directSound })
     need(!bCap.text.includes("words already in the message"), `Caption alone must not count as audio transcript: ${bCap.text}`)
     need(bCap.text.includes("words are missing") && bCap.went.length === 1 && bCap.went[0]?.way === "none", `Missing words with caption must report way=none: ${JSON.stringify(bCap)}`)
-    const missingFallback = await bringFilesWithSound(localServer, [capDoc.id], { model: runSound.model, noteText: "Please summarize this." })
+    const missingFallback = await bringFilesWithSound(localServer, [capDoc.id], { model: runSound.model, noteText: "Please summarize this.", directSound })
     const missingText = await missingFallback.buildFallbackText()
     need(missingFallback.went[0]?.way === "none" && missingText.includes("words are missing") && !missingText.includes("sent words instead"), "Failed upload falsely reported words")
   } finally {
     process.env.SPEECH = savedSpeech
   }
   const obtainDoc = await keep(makeToneWav(0.8), { name: "obtain-me.wav", by: "owner", project: proj.id, type: "audio/wav" })
-  const bObtained = await bringFilesWithSound(localServer, [obtainDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this." })
+  const bObtained = await bringFilesWithSound(localServer, [obtainDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this.", directSound })
   need(bObtained.went.length === 1 && bObtained.went[0]?.way === "words" && bObtained.text.includes("Heard obtain-me.wav"), `Expected missing words to be obtained from proxy: ${JSON.stringify(bObtained)}`)
   need(get("media", obtainDoc.id)?.words === "Heard obtain-me.wav", "Obtained words should be saved on Media.words")
 
@@ -804,6 +805,7 @@ try {
   const bCopyFail = await bringFilesWithSound(localServer, [copyFailDoc.id], {
     model: "antigravity/gemini-4-neon:high",
     noteText: "",
+    directSound,
     run: async () => ({ ok: false, out: "", err: "Transfer failed." }),
   })
   need(bCopyFail.attachments.length === 0, `Failed transfer must not attach remote path: ${JSON.stringify(bCopyFail)}`)
