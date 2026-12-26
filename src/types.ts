@@ -572,6 +572,8 @@ export type QuestHelp = {
   reasons: { key: string; tries: number }[]
   total: number
   mustAsk?: boolean
+  /** Consecutive blocked starts of this wake, independent of unusable answers. */
+  blocked?: { n: number; since: number; ticks: number; why: string }
   /** Quest number this stuck quest waits for. */
   after?: number
   /** Quest id matching `after`, when known. */
