@@ -15,6 +15,7 @@
  * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
  *   when a quest moves into Live today.
  */
+import { sends } from "../device.ts"
 import { can } from "../../rights.ts"
 import { Leaders } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
@@ -1189,7 +1190,7 @@ function CardActionRow({
             aria-label={write === "change" ? "What to change" : "What to add"}
             placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (sends(e)) {
                 e.preventDefault()
                 e.currentTarget.form?.requestSubmit()
               }

@@ -3,6 +3,7 @@
  * plus pure helpers for partitioning stored notes and resolving old Tavern links.
  */
 import { memo, useMemo, useRef, useState, type FormEvent } from "react"
+import { sends } from "../device.ts"
 import { levelOf } from "../../level.ts"
 import { hide } from "../../secret.ts"
 import { badge, needsYou } from "../../status.ts"
@@ -271,7 +272,7 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
         aria-label="Write to the Leaders"
         onChange={e => update(e.target.value)}
         onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
+          if (sends(e)) submit(e)
         }}
       />
       <Button type="submit" kind="main" disabled={!text.trim()}>

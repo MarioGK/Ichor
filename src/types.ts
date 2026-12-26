@@ -64,6 +64,8 @@ export type Project = {
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
   routing?: string
+  /** False: no care at night, only when the owner asks for it. */
+  care?: boolean
   /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
@@ -710,6 +712,8 @@ export type Settings = {
   words?: Word[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
+  /** The last versions of Ichor that ran, the newest first, and what was new in each. */
+  versions?: { version: string; at: number; what?: string }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
