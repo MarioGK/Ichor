@@ -27,7 +27,6 @@ import {
   citeAttr,
   CiteGoneBanner,
   findPassageRanges,
-  GONE_OR_CHANGED_LINE,
   highlightPassageInElement,
   passageStillInText,
   registerCiteHandler,
@@ -1149,7 +1148,7 @@ export function AgentView({
           </header>
         )}
         <div className="ag-empty boxed stack" role="alert">
-          {goneCite && <CiteGoneBanner cite={goneCite} message={GONE_OR_CHANGED_LINE} onDismiss={onDismissGoneCite} />}
+          {goneCite && onDismissGoneCite && <CiteGoneBanner cite={goneCite} onClose={onDismissGoneCite} />}
           <p>{error}</p>
           <div className="orders">
             {onBack && <button type="button" className="go" onClick={onBack}>{backLabel}</button>}
@@ -1259,7 +1258,7 @@ export function AgentView({
           aria-label="Agent transcript"
         >
           <div ref={streamRef} className="ag-stream">
-            {goneCite && <CiteGoneBanner cite={goneCite} message={GONE_OR_CHANGED_LINE} onDismiss={onDismissGoneCite} />}
+            {goneCite && onDismissGoneCite && <CiteGoneBanner cite={goneCite} onClose={onDismissGoneCite} />}
             <p className="ag-quiet">Single commands and edits are not shown here.</p>
 
             {data.gone && (
@@ -1580,6 +1579,11 @@ export function AgentPage({
     const passage = req.cite.text
     const waitFrames = () => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 
+    const highlight = (el: HTMLElement) => highlightPassageInElement(el, passage, () => {
+      el.dataset.flash = "true"
+      setTimeout(() => { delete el.dataset.flash }, 2600)
+    })
+
     const highlightMessage = async (msgIndex: number, openTold: boolean): Promise<boolean> => {
       await waitFrames()
       if (cancelled) return false
@@ -1599,7 +1603,7 @@ export function AgentPage({
         }
       }
       if (findPassageRanges(msgEl, passage).length > 0) {
-        highlightPassageInElement(msgEl, passage, { viaKeyboard: req.viaKeyboard })
+        highlight(msgEl)
         return true
       }
       return false
@@ -1620,8 +1624,7 @@ export function AgentPage({
         if (messageHasText(m, fullText)) {
           if (await highlightMessage(m.i, m.who === "told")) return true
           const el = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
-          if (el) {
-            highlightPassageInElement(el, passage, { viaKeyboard: req.viaKeyboard })
+          if (el && highlight(el)) {
             return true
           }
         }
@@ -1631,7 +1634,7 @@ export function AgentPage({
         if (cancelled) return false
         const msgEl = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
         if (msgEl && findPassageRanges(msgEl, passage).length > 0) {
-          highlightPassageInElement(msgEl, passage, { viaKeyboard: req.viaKeyboard })
+          highlight(msgEl)
           return true
         }
       }
@@ -1655,8 +1658,7 @@ export function AgentPage({
             if (passageStillInText(passage, `${m.text}${snapText}`)) {
               if (await highlightMessage(m.i, m.who === "told")) return true
               const el = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
-              if (el) {
-                highlightPassageInElement(el, passage, { viaKeyboard: req.viaKeyboard })
+              if (el && highlight(el)) {
                 return true
               }
             }
