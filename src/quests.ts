@@ -886,7 +886,7 @@ function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
       if (target.who === "leader" || target.who === "judge") {
         const cur = q[target.who]
         if (at !== (target.who === "leader" ? "planning" : "judging") || !cur || !unchanged(cur, r)) return false
-        save("quest", { ...q, [target.who]: hear(next, cur.heard ?? next.heard ?? 0) } as Kept)
+        save("quest", { ...q, [target.who]: cur.heard === undefined ? next : hear(next, cur.heard) } as Kept)
         return true
       }
       const t = get("task", target.taskId) as KeptTask | undefined, key = target.who === "task" ? "run" : "check"
