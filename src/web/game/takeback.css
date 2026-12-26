@@ -121,3 +121,15 @@
   outline: 2px solid var(--blood-bright);
   outline-offset: 1px;
 }
+
+/* "Make a quest for it" and "Close": one below the other on a phone, side by side on a wide page. */
+.tb-make > * {
+  flex: 1 1 210px;
+}
+
+.tb-make .gk-btn-label {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -46,6 +46,7 @@ Bun.plugin({
       loader: "object" as const,
       exports: {
         liveSnapshot: () => ({ media }),
+        useOwner: unused, useAllTasks: unused, useLive: unused,
         onLive(listener: () => void) {
           listeners.add(listener)
           return () => listeners.delete(listener)
