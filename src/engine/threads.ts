@@ -7,10 +7,11 @@ import { scoutFiles } from "../history.ts"
 import { canRun, modelList } from "../catalog.ts"
 import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { allowedFor, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
+import { FLASH_ANGEL } from "../model-sets.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
-import { place, run, type Ran, reserve } from "../servers.ts"
+import { allowed, place, run, type Ran, reserve } from "../servers.ts"
 import { shopFullest } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
@@ -246,6 +247,19 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
   return `\nThe history of this workspace's quests, to read when it helps:\n${paths.join("\n")}`
 }
 
+/** Flash must be explicitly enabled in the catalog on a server the workspace may use. */
+export function placeFlashAngel(p: Project, quest?: string): Server | Wait {
+  const flash = modelList().models.find(m => m.key === FLASH_ANGEL)
+  const ready = new Set(flash?.servers.filter(s => s.listed && s.can && !s.until).map(s => s.id))
+  const fits = (s: Server) => !s.rented && ready.has(s.id)
+  if (!all("server").some(s => s.on && fits(s) && allowed(p, s))) {
+    return { wait: "The Angel is waiting for a server with DeepSeek Flash via CLI Proxy.", cause: "room" }
+  }
+  // Use the usual capacity and workspace rules without requesting a rental or probing one.
+  const server = place(p, quest, undefined, fits, true)
+  return "full" in server ? { wait: server.full, cause: server.cause, owner: server.cause === "owner" } : server
+}
+
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
@@ -259,10 +273,12 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const pickedModel = m.model
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
-  const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
+  const pinned = tier === "judge" && pickedModel === FLASH_ANGEL
+  const fullest = tier === "judge" && !pinned ? shopFullest(p)?.id : undefined
   // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
-  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
-  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
+  const angel = fullest && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
+  const s = pinned ? placeFlashAngel(p, quest) : angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
+  if ("wait" in s) return s
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   let hold: (() => void) | undefined = reserve(s.id, x.title)
   if (quest && x.n === undefined) {
