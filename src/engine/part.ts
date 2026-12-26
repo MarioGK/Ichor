@@ -3,6 +3,7 @@ import { hear, unheard, wordsTotal } from "../ask.ts"
 import { effectiveHeard } from "../ask-run.ts"
 import { replacedWhy, writeTime } from "../clock.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
+import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { git } from "../git.ts"
 import { known } from "../leaders.ts"
 import { modelList } from "../catalog.ts"
@@ -120,7 +121,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
         if (!addedWords?.length || !curQ.media?.length) return formatRedo("")
-        const brought = await bringWithSound(s, curQ.media, { model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
+        const brought = await bringWithSound(server, curQ.media, { project: curQ.project, model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
         return {
           text: formatRedo(brought.text),
           went: brought.went,
@@ -137,7 +138,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
-      if (e instanceof t3.SoundDeliveryUnknown) {
+      if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) {
         stuck(q, e.message, "error")
         return true
       }
