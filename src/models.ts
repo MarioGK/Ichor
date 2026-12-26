@@ -51,6 +51,9 @@ function limitUntil(m: string, now: number): number | undefined {
   return best
 }
 
+/** Whether a model has nothing left right now. */
+export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
+
 /** The agent did not work, because its model has nothing left. */
 export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
 
@@ -136,7 +139,7 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>> } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   const list = allowedFor(p, tier)
@@ -146,9 +149,18 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   const until = (m: string) => limitUntil(m, now)
   const free = (m: string) => !until(m)
-  if (free(want)) return { model: want }
-  if (p.fallback === "auto") {
-    const found = list.find(free)
+  const avoided = new Set(x.avoid)
+  const other = (m: string) => free(m) && !avoided.has(modelKey(m))
+  // Whoever built something does not check it, unless the owner chose that model or there is no other.
+  if (free(want)) return { model: !own && want !== x.instead?.[tier] && avoided.has(modelKey(want)) ? list.find(other) ?? want : want }
+  // The models that the owner's rules give for this kind of work, which come before the rest.
+  const fit = (x.fit ?? []).filter(m => list.includes(m))
+  const chosen = allow(p, tier, x.instead?.[tier])
+  // The next fitting one takes over by itself; an explicit "ask" still asks, and so does the owner's own choice.
+  const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(free)
+  if (p.fallback === "auto" || byRule) {
+    const order = own ? list : [...(byRule && chosen ? [chosen] : []), ...fit, ...list]
+    const found = (own ? undefined : order.find(other)) ?? order.find(free)
     if (found) return { model: found }
     // Nobody named a second model for this tier. Rather than let all work stand still, borrow one that the workspace uses already.
     if (!p.allowed?.[tier]?.length) {
@@ -157,7 +169,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
     }
     return { owner: true, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
-  const alt = allow(p, tier, x.instead?.[tier])
+  const alt = chosen
   if (alt && free(alt)) return { model: alt }
   const hit = alt && !free(alt) ? alt : want
   const hitKey = modelKey(hit)
