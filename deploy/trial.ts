@@ -15141,11 +15141,14 @@ throw new Error("Quest did not deliver in restart 2: " + JSON.stringify(store.ge
           quests: [],
         })
       },
-      leader: t => json({
-        summary: `Plan ${t.title}.`, hard: 1,
-        tasks: [{ n: 1, title: `Task ${t.title}`, brief: "Write file", role: "builder", done_means: "ok", files: [t.title.includes("Private") ? "priv.txt" : "room.txt"], after: [] }],
-        tests: ["ok"], ask: false,
-      }),
+      leader: t => {
+        const priv = t.title.includes("Private")
+        return json({
+          summary: priv ? "Plan Private quest." : "Plan Room quest.", hard: 1,
+          tasks: [{ n: 1, title: priv ? "Build Private" : "Build Room", brief: "Write file", role: "builder", done_means: "ok", files: [priv ? "priv.txt" : "room.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
       builder: t => {
         if (t.title.includes("Private")) {
           if (t.turn === 1) return json({ ask: [{ question: "PRIVATE_ONLY_QUESTION?", choices: ["P1", "P2"] }], about: "other" })
@@ -15357,11 +15360,14 @@ throw new Error("Quest did not deliver in restart 2: " + JSON.stringify(store.ge
           quests: [],
         })
       },
-      leader: t => json({
-        summary: `Plan ${t.title}.`, hard: 1,
-        tasks: [{ n: 1, title: `Task ${t.title}`, brief: "Write file", role: "builder", done_means: "ok", files: [t.title.includes("Secret") ? "sec.txt" : "unread.txt"], after: [] }],
-        tests: ["ok"], ask: false,
-      }),
+      leader: t => {
+        const sec = t.title.includes("Secret")
+        return json({
+          summary: sec ? "Plan Secret quest." : "Plan Unread quest.", hard: 1,
+          tasks: [{ n: 1, title: sec ? "Build Secret" : "Build Unread", brief: "Write file", role: "builder", done_means: "ok", files: [sec ? "sec.txt" : "unread.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
       builder: t => {
         if (t.title.includes("Secret")) {
           if (t.turn === 1) return json({ ask: [{ question: "What is the Stripe API key?", choices: ["a", "b"] }], about: "keys" })
