@@ -7,11 +7,8 @@ import { words } from "../../src/address.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
-const chromeBin = findChromium()
-if (!chromeBin) {
-  console.log("Atlas parties page skipped (Chromium unavailable).")
-  process.exit(0)
-}
+const chromeBin = findChromium() ?? Bun.which("chromium") ?? Bun.which("chromium-browser") ?? Bun.which("google-chrome")
+assert.ok(chromeBin, "Atlas screenshots require Chromium. Run on a browser host or set ICHOR_CHROME to the executable.")
 
 // The proof runner only prepares dependencies for repositories with a lockfile.
 const root = resolve(import.meta.dir, "../..")
