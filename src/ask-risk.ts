@@ -19,7 +19,12 @@ const OTHER_CREDENTIALS = /\b(?:(?:api|signing|encryption|master)[-_ ]?secrets?|
 // The same asked in everyday English. "Should I write the token …" is about the agent's own work and does not count.
 const CREDENTIAL = String.raw`(?:key|token|secret|password|passcode|pin|pwd|otp|log[- ]?in)s?(?![-/\w]|\s+(?:points?|features?|bindings?|names?|fields?|columns?|values?|differences?|shortcuts?|pages?|screens?|forms?|buttons?|codes?|flows?)\b)`
 const EVERYDAY_ASKS = [
-  String.raw`(?<!\b(?:i|we|it)\s)\b(?:type|write|tell|copy|input|fill\s+in|reply\s+with|respond\s+with|supply|submit|hand\s+over)\s+(?:(?:me|us|in|out|here)\s+){0,2}(?:your|the|my|our)\s+(?:[\w'.-]+\s+){0,3}?${CREDENTIAL}`,
+  String.raw`\b(?:otp|totp|pwd|pass[-_ ]phrase|(?:seed|recovery|backup|mnemonic|secret)[-_ ](?:phrase|words?)|(?:recovery|backup|deploy|root|consumer|account|security)[-_ ]key)s?\b`,
+  String.raw`\b(?:one[- ]?(?:time|use)|two[- ]factor|authenticator|authentication|auth|sms|access|unlock|confirmation|validation|six[- ]digit|6[- ]digit)[-_ ](?:pass)?codes?\b`,
+  String.raw`\b(?:code|digits?)\s+(?:(?:(?:we|was|i)\s+)?(?:sent|texted|emailed)|you (?:just )?(?:received|got)|from (?:your|the) (?:phone|authenticator|email|sms))\b`,
+  String.raw`\b(?:paste|share|give|provide|enter|send|supply|type|need|your|what(?: is|[’']s))\b[^.?!\n]{0,40}\b(?:(?:sign|log)[- ]?in[-_ ]code|session[-_ ](?:id|key)|bearer[-_ ](?:value|credential)|authorization[-_ ]header|(?:database|redis|postgres|mongodb)[-_ ](?:url|uri)|connection[-_ ]string)\b`,
+  String.raw`^\s*(?:key|token|secret|pin|passcode|password)\s*(?:please|here|for [\w.-]+)?\s*[:?]\s*$`,
+  String.raw`(?<!\b(?:i|we|it)\s)\b(?:type|write|tell|copy|drop|put|post|show|paste|send|share|enter|give|provide|input|fill\s+in|reply\s+with|respond\s+with|supply|submit|hand\s+over)\s+(?:(?:me|us|in|out|here)\s+){0,2}(?:your|the|my|our)\s+(?:[\w'.-]+\s+){0,3}?${CREDENTIAL}`,
   String.raw`\byour\s+(?:[\w'.-]+\s+){0,2}?${CREDENTIAL}`,
   String.raw`\b(?:your|the)\s+(?:verification|recovery|one[- ]time|2fa|mfa|two[- ]factor|authenticator|sms)[- ]?codes?\b`,
   String.raw`\byour\s+(?:security|sign[- ]?in|log[- ]?in|access|backup)[- ]?codes?\b`,
@@ -39,7 +44,7 @@ export function asksForSecret(text: string): boolean {
 }
 
 function flagged(item: { secret?: boolean; about?: string }): boolean {
-  return item.secret === true || item.about === "keys"
+  return item.secret === true || (typeof item.about === "string" && item.about.trim().toLowerCase() === "keys")
 }
 
 export function secretQuestion(q: Pick<Question, "about" | "secret"> & Partial<Pick<Question, "parts">>): boolean {

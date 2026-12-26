@@ -41,8 +41,11 @@ try {
   ensureOpenMessages(held)
   ensureOpenMessages(held)
   assert.equal(store.all("message").length, 1)
-  for (const text of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"]) {
-    assert.equal(parseAsk({ ask: [{ question: text }] })?.secret, true)
+  for (const text of [
+    "Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN",
+    "Paste the wallet seed phrase", "Enter the OTP", "Enter the code sent to your phone",
+  ]) {
+    assert.equal(parseAsk({ ask: [{ question: text }] })?.secret, true, "Settings only: " + text)
     const raw = { ...question, parts: [{ text: "Choose", choices: [text] }] }
     store.save("quest", { ...q, questions: [raw] })
     assert.equal(answerQuestion(q.id, question.id, "4827", "owner").ok, false)

@@ -5,6 +5,7 @@
  */
 import { memo, useEffect, useId, useState, type FormEvent } from "react"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
+import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
 import type { Quest, Question, QuestionPart } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
@@ -20,6 +21,7 @@ const picksStore = new Map<string, Record<number, string[]>>()
 const partDraftStore = new Map<string, Record<number, string>>()
 
 const DRAFT_PREFIX = "ichor:qdraft:"
+const PARTS_PREFIX = "ichor:qparts:"
 const PICKS_PREFIX = "ichor:qpicks:"
 
 function readStorage(key: string): string | undefined {
@@ -44,20 +46,48 @@ export function getQuestionDraft(questionId: string): string {
   const mem = draftStore.get(questionId)
   if (mem !== undefined) return mem
   const kept = readStorage(DRAFT_PREFIX + questionId) ?? ""
+  if (looksSecret(kept)) {
+    writeStorage(DRAFT_PREFIX + questionId, undefined)
+    return ""
+  }
   if (kept) draftStore.set(questionId, kept)
   return kept
 }
 
 export function setQuestionDraft(questionId: string, text: string) {
+  if (looksSecret(text)) text = ""
   if (text) draftStore.set(questionId, text)
   else draftStore.delete(questionId)
   writeStorage(DRAFT_PREFIX + questionId, text || undefined)
+}
+
+function savePartDrafts(id: string, parts: Record<number, string>) {
+  const safe = Object.fromEntries(Object.entries(parts).filter(([i, value]) =>
+    /^\d+$/.test(i) && typeof value === "string" && value && !looksSecret(value)))
+  partDraftStore.set(id, safe)
+  writeStorage(PARTS_PREFIX + id, Object.keys(safe).length ? JSON.stringify(safe) : undefined)
+  return safe
+}
+
+function getPartDrafts(id: string): Record<number, string> {
+  const cached = partDraftStore.get(id)
+  if (cached) return cached
+  const raw = readStorage(PARTS_PREFIX + id)
+  if (raw) {
+    try {
+      return savePartDrafts(id, JSON.parse(raw))
+    } catch {
+      writeStorage(PARTS_PREFIX + id, undefined)
+    }
+  }
+  return {}
 }
 
 export function clearQuestionDraft(questionId: string) {
   draftStore.delete(questionId)
   picksStore.delete(questionId)
   partDraftStore.delete(questionId)
+  writeStorage(PARTS_PREFIX + questionId, undefined)
   writeStorage(DRAFT_PREFIX + questionId, undefined)
   writeStorage(PICKS_PREFIX + questionId, undefined)
 }
@@ -107,7 +137,7 @@ export function formatMultiAnswer(
 
 function safeInternalHref(href?: string): string | undefined {
   if (!href) return undefined
-  return href.startsWith("#") || href.startsWith("/") ? href : undefined
+  return href.startsWith("#") || /^\/(?![\/\\])/.test(href) && !/[\t\r\n]/.test(href) ? href : undefined
 }
 
 export type QuestionCardProps = {
@@ -152,7 +182,7 @@ export const QuestionCard = memo(function QuestionCard({
   const [localError, setLocalError] = useState("")
   const [draft, setDraft] = useState(() => (question.state === "open" ? getQuestionDraft(question.id) : ""))
   const [picks, setPicks] = useState<Record<number, string[]>>(() => (question.state === "open" ? getStoredPicks(question.id) : {}))
-  const [partTexts, setPartTexts] = useState<Record<number, string>>(() => partDraftStore.get(question.id) ?? {})
+  const [partTexts, setPartTexts] = useState<Record<number, string>>(() => getPartDrafts(question.id))
 
   // Unlock buttons whenever the quest changes (state/answer/ended), connection changes, or a server error arrives.
   useEffect(() => {
@@ -171,7 +201,7 @@ export const QuestionCard = memo(function QuestionCard({
     } else {
       setDraft(getQuestionDraft(question.id))
       setPicks(getStoredPicks(question.id))
-      setPartTexts(partDraftStore.get(question.id) ?? {})
+      setPartTexts(getPartDrafts(question.id))
     }
   }, [question.id, question.state, isSecret])
 
@@ -207,6 +237,12 @@ export const QuestionCard = memo(function QuestionCard({
   const sendReply = (text: string, tag: string) => {
     const clean = text.trim()
     if (!clean || disabled) return
+    if (looksSecret(clean)) {
+      setLocalError(SECRET_NOTICE)
+      if (tag === "__free__") setDraft("")
+      if (tag === "__picks__") setPartTexts(getPartDrafts(question.id))
+      return
+    }
     setLocalError("")
     const ok = onAnswer(question.id, clean)
     if (ok) {
@@ -253,7 +289,7 @@ export const QuestionCard = memo(function QuestionCard({
   const updatePartText = (partIdx: number, val: string) => {
     setPartTexts(prev => {
       const next = { ...prev, [partIdx]: val }
-      partDraftStore.set(question.id, next)
+      savePartDrafts(question.id, next)
       return next
     })
     if (localError) setLocalError("")
