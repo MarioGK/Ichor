@@ -2,7 +2,7 @@
 
 Ichor is the easiest and most fun way to get real work done: it feels like playing a game, while something that matters is delivered. Every part must make the work quicker, clearer or easier. What is only decoration, or costs an extra tap, stays out.
 
-How it is built is in `README.md`. Bun, TypeScript and React, no build step. How the pages look, and where they are, is in `docs/ui.md`: read it before you change a page.
+Where new code goes, so that quests do not meet in the same file, is in `docs/design.md`: read it before you write code. How it is built is in `README.md`. Bun, TypeScript and React, no build step. How the pages look, and where they are, is in `docs/ui.md`: read it before you change a page.
 
 The word people see is "Angel"; only code and data say "judge" (state `judging`, role `judge`, `models.judge`), so every new text says Angel.
 
