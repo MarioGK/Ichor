@@ -3,7 +3,8 @@
  * delta later turns, full resend after a miss/unreadable answer, turns with a member's words,
  * FIRST_INSTRUCTIONS vs src/blocks.ts, and the Saved-in chat line.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FORMS, isDrawingBlock, parseBlocks } from "../../src/blocks.ts"
@@ -26,24 +27,30 @@ try {
   const store = await import("../../src/store.ts")
   const shared = await import("../../src/shared.ts")
   const { setHabit, removeHabit } = await import("../../src/habits.ts")
+  const { setSchedule } = await import("../../src/schedules.ts")
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
   type Leader = import("../../src/types.ts").Leader
   type RunTold = import("../../src/types.ts").RunTold
 
-  // 1. Fixed text limit (<= 400), todo ability line (<= 240), and ability lines total limit (<= 940).
+  // 1. Fixed text limit (<= 400), todo ability line (<= 240), and ability lines total limit (<= 1100).
   need(prompts.GOD.length <= prompts.GOD_LIMIT && prompts.GOD_LIMIT === 400,
     `GOD fixed prompt exceeds 400 chars: ${prompts.GOD.length} > ${prompts.GOD_LIMIT}`)
   need(!prompts.ABILITIES.todo.includes("\n") && prompts.ABILITIES.todo.length <= prompts.TODO_ABILITY_LIMIT && prompts.TODO_ABILITY_LIMIT === 240,
     `todo ability line exceeds 240 chars: ${prompts.ABILITIES.todo.length} > ${prompts.TODO_ABILITY_LIMIT}`)
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
-  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 940,
-    `Ability lines exceed 940 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
+  need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 1100,
+    `Ability lines exceed 1100 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
   need(/repeat plans/i.test(prompts.GOD), "GOD fixed prompt must include repeat plans rule.")
   need(prompts.ABILITIES.folder.includes("skills/<k>/SKILL.md") && !prompts.ABILITIES.folder.includes("god/[<ws>/]INSTRUCTIONS.md|skills"),
     `ABILITIES.folder must keep skills/<k>/SKILL.md unmistakable: ${prompts.ABILITIES.folder}`)
   need(prompts.ABILITIES.leader.includes('"leader":"Name"'), `ABILITIES.leader must describe leader field: ${prompts.ABILITIES.leader}`)
+  need(prompts.ABILITIES.routines.includes('"schedule"') && prompts.ABILITIES.routines.includes("Schedules page"),
+    `ABILITIES.routines must describe schedule changes and the Schedules page rule for own threads: ${prompts.ABILITIES.routines}`)
+  need(prompts.ABILITIES.steer.includes("what changes, falls away") && prompts.ABILITIES.steer.includes('"steer"'),
+    `ABILITIES.steer must keep main's steer/improve wording: ${prompts.ABILITIES.steer}`)
+  need(prompts.ABILITIES.small.includes('"small":true'), `ABILITIES.small must describe small field: ${prompts.ABILITIES.small}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
   {
@@ -133,11 +140,20 @@ try {
 
   // 4. Ability selection strictly by state (never by word lists or guesses), and each ability sent at most once per thread.
   {
-    // Minimal state: no quests, no Leaders, no other Gods, folder off -> routines + remember + todo.
+    // Minimal state: no quests, no Leaders, no other Gods, folder off -> only small + routines + remember + todo.
     const t1 = god.buildTurn(p, [note1], "", { on: false, skills: [] }, undefined)
     need(t1.full === true, "First turn must be full.")
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
-    need(t1.told.abilities.join(",") === "routines,remember,todo", `Expected only routines,remember,todo in empty workspace; got ${t1.told.abilities.join(",")}`)
+    need(t1.told.abilities.join(",") === "small,routines,remember,todo", `Expected only small,routines,remember,todo in empty workspace; got ${t1.told.abilities.join(",")}`)
+    for (const schedLabel of [
+      "Schedule memory (Tighten the memory): Every day at 03:00 (",
+      "Schedule learn (Learn): Every day at 03:30 (",
+      "Schedule threads (Clear away threads): Every 6 hours (",
+    ]) {
+      need(t1.message.includes(schedLabel) && t1.message.includes(", on)"), `First turn missing built-in schedule "${schedLabel}":\n${t1.message}`)
+    }
+    need(!!t1.told.routines["schedule:memory"] && !!t1.told.routines["schedule:learn"] && !!t1.told.routines["schedule:threads"],
+      `First turn told.routines must track all 3 schedules: ${JSON.stringify(t1.told.routines)}`)
     need(t1.message.includes("Now: "), `Full workspace turn must include Now with zone:\n${t1.message}`)
     for (const absent of ["steer", "leader", "tell", "folder", "shared"]) {
       need(!t1.message.includes(`- ${absent}:`), `Unexpected ability ${absent} in empty workspace:\n${t1.message}`)
@@ -146,7 +162,7 @@ try {
     // Even if the note mentions stopping, telling Harbor, naming Tobias, or saving a skill, state prerequisites still hold!
     const trickyNote = god.wish(p, { text: "Stop quest 1, give this to Tobias, tell Harbor, and save a skill!", by: owner.id })
     const tTricky = god.buildTurn(p, [trickyNote], "", { on: false, skills: [] }, undefined)
-    need(tTricky.told.abilities.join(",") === "routines,remember,todo", `Abilities must depend strictly on state, not note words: ${tTricky.told.abilities.join(",")}`)
+    need(tTricky.told.abilities.join(",") === "small,routines,remember,todo", `Abilities must depend strictly on state, not note words: ${tTricky.told.abilities.join(",")}`)
 
     // A delivered quest alone is NOT an open quest -> still no steer.
     store.save("quest", { id: "q-done", n: 1, project: p.id, title: "Done", goal: "g", state: "delivered", round: 1, at: 10 })
@@ -163,9 +179,9 @@ try {
 
     const plainOtherLang = god.wish(p, { text: "Chaque lundi à 9h, vérifie que les sauvegardes ont fonctionné.", by: owner.id })
     const tPlainFull = god.buildTurn(p, [plainOtherLang], "", folderSnap, undefined)
-    need(tPlainFull.told.abilities.join(",") === "steer,leader,tell,routines,remember,folder,todo",
+    need(tPlainFull.told.abilities.join(",") === "steer,leader,small,tell,routines,remember,folder,todo",
       `Populated workspace first turn must send all workspace abilities regardless of words/language; got ${tPlainFull.told.abilities.join(",")}`)
-    for (const k of ["steer", "leader", "tell", "routines", "remember", "folder", "todo"]) {
+    for (const k of ["steer", "leader", "small", "tell", "routines", "remember", "folder", "todo"]) {
       need(tPlainFull.message.includes(`- ${k}:`), `State-allowed ability "${k}" must be sent without trigger words:\n${tPlainFull.message}`)
     }
 
@@ -175,7 +191,7 @@ try {
     for (const k of ["steer", "leader", "tell", "folder"]) {
       need(t2.message.includes(`- ${k}:`), `Newly possible ability "${k}" missing on turn 2:\n${t2.message}`)
     }
-    for (const k of ["routines", "remember", "todo"]) {
+    for (const k of ["small", "routines", "remember", "todo"]) {
       need(!t2.message.includes(`- ${k}:`), `Already-told ability "${k}" must not repeat on turn 2:\n${t2.message}`)
     }
     need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
@@ -236,6 +252,18 @@ try {
     need(t5.message.includes("(cleared)"), `Cleared routing not reported:\n${t5.message}`)
     need(t5.message.includes("Instructions from the folder:") && t5.message.includes("cleared"), `Cleared instructions not reported:\n${t5.message}`)
 
+    // Schedule changes: only changed schedules appear in Routine changes on later turns, never unchanged ones.
+    setSchedule({ id: "memory", tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "05:00" } })
+    setSchedule({ id: "learn", on: false })
+    const tSched1 = god.buildTurn(store.get("project", p.id)!, [note1], "", { on: true, folder: "lantern", skills: [] }, t5.told)
+    need(tSched1.message.includes("Routine changes:"), `Schedule changes must appear under Routine changes:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule memory (Tighten the memory): Every day at 05:00 (UTC, on)"), `Changed memory schedule missing:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule learn (Learn):") && tSched1.message.includes(", off)"), `Changed learn schedule missing:\n${tSched1.message}`)
+    need(!tSched1.message.includes("Schedule threads"), `Unchanged threads schedule must not be resent:\n${tSched1.message}`)
+    const tSched2 = god.buildTurn(store.get("project", p.id)!, [note1], "", { on: true, folder: "lantern", skills: [] }, tSched1.told)
+    need(!tSched2.message.includes("Routine changes:") && !tSched2.message.includes("Schedule memory"),
+      `Unchanged turn after schedule edit must not repeat schedules:\n${tSched2.message}`)
+
     // 6. Full resend when told is missing (legacy thread or after miss/unreadable answer).
     const tFullAgain = god.buildTurn(store.get("project", p.id)!, [note1], "", folderSnap, undefined as RunTold | undefined)
     need(tFullAgain.full === true && tFullAgain.message.startsWith(prompts.GOD) && tFullAgain.message.includes('Workspace "Lantern"'),
@@ -253,11 +281,12 @@ try {
     said({ id: "c-back", by: "proj-secret", back: true, text: "OTHER_BACK", other: "proj-secret", note: "done" })
     said({ id: "c-sug", from: "god", text: "OWNER_SUGGESTION", suggest: { key: "k", why: "w", state: "open", kind: "wish", text: "x" } })
     const theirNote = god.wish(p, { text: "Remember that guests love dark mode", by: guest.id })
-    const FORBIDDEN = ["Be visual.", "Deploy safely.", "OWNER_ROUTING", "Skylark", "skylark", "OTHER_TELL", "OTHER_BACK", "OWNER_SUGGESTION", "- folder:", "- remember:", "- routines:", "- tell:", "- todo:", "To-do:"]
+    const FORBIDDEN = ["Be visual.", "Deploy safely.", "OWNER_ROUTING", "Skylark", "skylark", "OTHER_TELL", "OTHER_BACK", "OWNER_SUGGESTION", "- folder:", "- remember:", "- routines:", "- tell:", "- todo:", "To-do:", "Schedule memory", "Schedule learn", "Schedule threads", "Tighten the memory", "Clear away threads"]
 
     const now = () => store.get("project", p.id)!
     const r1 = god.buildTurn(now(), [theirNote], "", { on: true, folder: "lantern", workspace: "Only of Lantern", skills: [] }, undefined)
     for (const secret of FORBIDDEN) need(!r1.message.includes(secret), `A member's turn was told "${secret}":\n${r1.message}`)
+    need(Object.keys(r1.told.routines).length === 0, `A member's turn must not track built-in schedules: ${JSON.stringify(r1.told.routines)}`)
     for (const known of ["- shared:", "Sam (member): Remember that guests", "Alex (the owner): We ship on Fridays.", "Buttons are red", "Only of Lantern", "this turn may not read or save files in the folder (only the owner can save there)"])
       need(r1.message.includes(known), `A member's turn misses "${known}":\n${r1.message}`)
     need(!r1.message.includes('go into "remember"'), `A member's turn must not offer to remember:\n${r1.message}`)
@@ -442,9 +471,30 @@ try {
     }))
     need(errHtml.includes("Not saved (god/lantern/INSTRUCTIONS.md): Could not find the passage.") && !errHtml.includes("Saved in "),
       `Unexpected failed SavedLine markup: ${errHtml}`)
+
+    // 9. Addition notes (Message.about), formatNotes, campaign linking via notes[].quest, and cross-workspace guard.
+    const aboutNote = god.wish(p, { text: "Also add an overdue invoice alert in Slack.", by: owner.id, about: qOpen.id })
+    need(aboutNote.about === qOpen.id, "wish() must persist Message.about")
+    const formattedAbout = god.formatNotes(p, [aboutNote])
+    need(formattedAbout.length === 1 && formattedAbout[0]!.includes(`addition to quest ${qOpen.n}`),
+      `formatNotes must show addition to quest N: ${JSON.stringify(formattedAbout)}`)
+
+    // Foreign workspace quest number in notes[].quest still creates a normal quest without campaign so words are never lost.
+    const otherProj = store.save("project", { id: "proj-other-next", name: "OtherNext", url: "https://example.invalid/other.git", branch: "main", rule: "any", servers: [], push: "ask", models })
+    const otherQuest = store.save("quest", { id: "q-other-ws", n: 777, project: otherProj.id, title: "Foreign", goal: "g", state: "working", round: 1, at: 100 })
+    const badNextNote = god.wish(p, { text: "Add export filters.", by: owner.id })
+    god.apply(store.get("project", p.id)!, [badNextNote], {
+      reply: "Posted.",
+      asks: false,
+      notes: [{ id: badNextNote.id.slice(-6), became: "quest", quest: otherQuest.n }],
+      quests: [{ title: "Export filters", goal: "Add export filters.", notes: [badNextNote.id.slice(-6)] }],
+    }, { server: "local", thread: "thr-bad-next", link: "t3://test/thr-bad-next", model: models.god, started: Date.now() + 10 })
+    const madeNormal = store.all("quest").find(q => q.project === p.id && q.title === "Export filters")
+    need(madeNormal && !madeNormal.campaign && !store.get("quest", otherQuest.id)?.campaign,
+      `Foreign quest number must make a normal quest without touching foreign quest: ${JSON.stringify(madeNormal)}`)
   }
 
-  console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 940 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, turns with a member's words).")
+  console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 1100 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, turns with a member's words).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
   code = 1

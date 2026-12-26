@@ -14,7 +14,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, type Cause } from "../../src/history.ts"
-import { again, taskSay, usual } from "../../src/status.ts"
+import { again, eta, taskSay, usual } from "../../src/status.ts"
 import type { Happened, MergeFrom, Quest, Task } from "../../src/types.ts"
 import { QuestPageView, synthQuestAgents, tabForTarget, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
@@ -84,7 +84,15 @@ for (const q of quests) {
   need(!html.includes(">Judge<"), `${tag}: the visible word is Angel`)
   need(!html.includes('class="thread"'), `${tag}: no external thread links`)
   need(!html.includes("t3.codes") && !html.includes("T3 Code"), `${tag}: leaked T3 Code text`)
-
+  const expectedEta = eta(q, qTasks, usualAll, { now: NOW, live: !!project.live })
+  if (expectedEta) {
+    need(hasText(html, expectedEta.text), `${tag}: missing eta().text (${expectedEta.text})`)
+    if (expectedEta.stepText) need(hasText(html, expectedEta.stepText), `${tag}: missing eta().stepText (${expectedEta.stepText})`)
+    if (expectedEta.longer) need(hasText(html, expectedEta.longer), `${tag}: missing eta().longer (${expectedEta.longer})`)
+    need(!expectedEta.text.includes("%"), `${tag}: eta().text must never contain percentages`)
+  } else {
+    need(!html.includes('class="eta-line"'), `${tag}: closed/paused/stuck quest must not show EtaLine`)
+  }
   if (q.why && q.why.length >= 16) {
     need(!hasText(html, q.why), `${tag}: raw q.why on the page before Developer details is opened: ${q.why}`)
     need(hasText(renderPage(q, { target: "why" }), q.why), `${tag}: raw q.why missing from Developer details`)
@@ -122,10 +130,12 @@ for (const q of quests) {
     }
   }
 
-  // Guest sees none of the owner tabs.
+  // Guest sees none of the owner tabs and no ETA.
   const guestHtml = renderPage(q, { guest: true })
   need(!guestHtml.includes('role="tablist"') && !guestHtml.includes('data-tab="agents"') && !guestHtml.includes('data-tab="changes"'),
     `${tag}: guest must not see owner tabs`)
+  need(!guestHtml.includes('class="eta-line"'), `${tag}: guest must see no EtaLine`)
+  need(!guestHtml.includes("Too early to say"), `${tag}: guest must see no Too early to say`)
 }
 
 // 1b. Quest 14's repeated part (q-working-4): the plain reason shows, the raw facts only once it is opened.
@@ -139,6 +149,9 @@ for (const q of quests) {
   need(longFile.length >= 80 && !/\s/.test(longFile), `q-working-4 files[0] must be a very long path without spaces: ${longFile}`)
 
   const html = renderPage(qWork)
+  const tooEarlyHtml = renderPage(qWork, { usualMap: {} })
+  need(tooEarlyHtml.includes("Too early to say"), "q-working: empty usualMap must render Too early to say")
+  need(!tooEarlyHtml.includes("usually "), "q-working: quest page must not render old 'usually ' step ranges")
   const expectedPlain = taskSay(t4, qWork, qWorkTasks).again
   need(expectedPlain === "Another quest changed the same file, so it is being joined again.", `q-working-4 unexpected plain retry reason: ${expectedPlain}`)
   need(hasText(html, expectedPlain), `q-working-4: plain retry reason must be visible`)
@@ -506,4 +519,66 @@ for (const q of quests) {
   need(placeProofHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fapp.tsx"`), "place in evidence did not link changed file")
 }
 
-console.log(`All quest page checks passed (${quests.length} made-up quests, 4 tabs, all retry causes, actions, proof colours, deep-link targets, place).`)
+// 5. Fast lane (small quests) and "large" timeline event:
+//    - small quest shows 3 steps (Build, Angel, Live), no empty plan fold, no "No Leader yet", no normal-quest usual range
+//    - "large" event renders as "Not small after all: a Leader takes over" with its reason
+{
+  const smallQ: Quest = {
+    id: "q-small-page",
+    n: 50,
+    project: project.id,
+    title: "Fix label colour on small quest page",
+    goal: "Change label colour.",
+    small: true,
+    wished: NOW - 8 * 60_000,
+    state: "working",
+    round: 1,
+    at: NOW - 7 * 60_000,
+    events: [
+      { at: NOW - 7 * 60_000, what: "posted" },
+      { at: NOW - 6 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    ],
+  }
+  const smallTask: Task = {
+    id: "q-small-page-1",
+    quest: smallQ.id,
+    n: 1,
+    title: "Fix label colour",
+    brief: "Change label colour.",
+    role: "builder",
+    after: [],
+    state: "running",
+    tries: 1,
+    run: { server: "north", thread: "th-sp-1", link: "", model: "atelier/spark:medium", started: NOW - 6 * 60_000 },
+  }
+  const smallHtml = renderPage(smallQ, { tasks: [smallTask] })
+  need(smallHtml.includes('data-steps="3"'), "small quest page must show 3 steps")
+  need(smallHtml.includes('data-step="build"') && smallHtml.includes('data-step="judge"') && smallHtml.includes('data-step="live"'),
+    "small quest page must include Build, Angel, Live steps")
+  need(!smallHtml.includes('data-step="plan"') && !smallHtml.includes('data-step="check"'),
+    "small quest page must omit Plan and Check steps")
+  need(!smallHtml.includes('data-target="plan"'), "small quest page must not render a plan fold")
+  need(!smallHtml.includes("No Leader yet"), "small quest page must not say No Leader yet")
+  need(!smallHtml.includes("usually "), "small quest page must not show normal-quest usual times")
+
+  const largeQ: Quest = {
+    ...byKey.planning!,
+    id: "q-large-page",
+    n: 51,
+    title: "Started small then needed a Leader",
+    small: undefined,
+    large: { why: "Touches authentication middleware.", branch: "ichor/q51-1", at: NOW - 5 * 60_000 },
+    events: [
+      { at: NOW - 10 * 60_000, what: "posted" },
+      { at: NOW - 9 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+      { at: NOW - 5 * 60_000, what: "large", why: "Touches authentication middleware." },
+      { at: NOW - 4 * 60_000, what: "leader", who: "lead-sable", server: "north", model: "atelier/quill:high" },
+    ],
+  }
+  const largeHtml = renderPage(largeQ, { tasks: [], target: "timeline" })
+  need(hasText(largeHtml, "Not small after all: a Leader takes over"), "large event must show plain heading in timeline")
+  need(hasText(largeHtml, "Touches authentication middleware."), "large event must show its reason in timeline")
+  need(hasText(largeHtml, "This was not small after all, so a Leader is planning it."), "large planning page must show plain planning reason")
+}
+
+console.log(`All quest page checks passed (${quests.length} made-up quests, 4 tabs, all retry causes, actions, proof colours, deep-link targets, place, small/large).`)

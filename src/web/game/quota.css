@@ -1,0 +1,32 @@
+.qf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--text) }
+.qf-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: calc(4px + env(safe-area-inset-top)) 20px 4px; border-bottom: 1px solid var(--seam) }
+.qf-head h1 { flex: 1; min-width: 0; font-size: 18px; font-weight: 740; letter-spacing: -.015em }
+.qf-menu { display: none }
+.qf-tab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; color: var(--dim); font-size: 13.5px; white-space: nowrap }
+.qf-tab:hover { color: var(--text) }
+.qf-line { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 20px; border-bottom: 1px solid var(--seam); font-size: 13.5px; line-height: 1.4; font-variant-numeric: tabular-nums }
+.qf-line button { flex: none; min-height: 44px }
+.qf-own { flex: none; display: grid; gap: 10px; max-width: 420px; padding: 12px 20px }
+.qf-own p { font-size: 13.5px }
+.qf-own label { display: grid; gap: 4px; color: var(--dim); font-size: 13px }
+.qf-own input { min-height: 44px; font-size: 16px }
+.qf-own div { display: flex; gap: 8px }
+.qf-own button { min-height: 44px }
+.qf-box { position: relative; flex: 1; min-height: 0 }
+/* Hidden until it is there, so that no white page flashes up. */
+.qf-box iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; opacity: 0; color-scheme: dark }
+.qf-box iframe[data-here] { opacity: 1 }
+.qf-over { position: absolute; inset: 0; display: grid; align-content: start; justify-items: start; gap: 14px; padding: 20px }
+.qf-over > :last-child:not(button) { width: 100%; max-width: 640px }
+.qf-over button { min-height: 44px }
+.qf-left { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 18px; width: 100%; max-width: 560px; padding: 16px 20px 24px }
+.qf-left section { display: grid; gap: 10px }
+.qf-left h2 { font-size: 14px; font-weight: 600 }
+.qf-left button { justify-self: start; min-height: 44px }
+.qf-row { display: grid; gap: 4px }
+.qf-row small, .qf-dim { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums }
+@media (max-width: 759px) {
+  .qf-head { padding-left: 12px; padding-right: 12px }
+  .qf-menu { display: inline-flex; min-height: 44px }
+  .qf-line, .qf-own, .qf-over, .qf-left { padding-left: 12px; padding-right: 12px }
+}

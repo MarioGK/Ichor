@@ -55,7 +55,7 @@ try {
     await size(page, sizes[1])
     await ichor.signIn(page, "settings")
     await tap(page, "GitHub")
-    await says(page, "Never handle a key again")
+    await says(page, "Connect Ichor to GitHub")
     await sized(page, "1-make", "Make the Ichor app")
     await tap(page, "Make the Ichor app")
     await page.waitFor(`location.href.startsWith(${JSON.stringify(g.url)}) && !!document.querySelector("#create")`, { label: "GitHub's page" })

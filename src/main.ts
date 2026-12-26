@@ -1,21 +1,24 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
-import type { Server as Listener } from "bun"
+import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { bundleWeb } from "./bundle.ts"
-import { care, careNow, undo } from "./care.ts"
+import { care } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { mergePlaces } from "./city-places.ts"
+import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import * as githubApp from "./github-app.ts"
+import { hearMain } from "./moved.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
@@ -38,14 +41,17 @@ import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey, NEWS_KEY } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
+import { ensureDefaults, runNow, SCHEDULE_IDS, schedules, setSchedule, takeBack } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
+import { shopList } from "./shop.ts"
+import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
-import { say } from "./status.ts"
+import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
@@ -83,6 +89,8 @@ const safety = {
   "cache-control": "no-store",
   ...(https && { "strict-transport-security": "max-age=31536000" }),
 }
+/** Only the page of the owner may show another page in a frame, and only the one of the quota. */
+const ownerRules = `${safety["content-security-policy"]}; frame-src ${quota.quotaPage}`
 function guard(r: Response) {
   for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
   return r
@@ -133,7 +141,7 @@ function replyTarget(v: unknown): shared.ReplyInput {
   if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
   return { quest: match(r.quest, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
 }
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join", "back"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
@@ -166,6 +174,42 @@ function setProject(x: Record<string, unknown>) {
 
 const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
 const HOME_SHA = /^[0-9a-f]{7,64}$/i
+const SKILL_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
+const SKILL_ANY_NAME = /^[\w.-]{1,80}$/
+const SKILL_HASH = /^[0-9a-f]{64}$/
+const SKILL_TO = ["own", "rented"] as const
+const SKILL_TEXT_MAX = 200 * 1024
+
+/** Keeps a `skills.text` answer safely under the socket payload limit while preserving `name`, `hash`, and all file names. */
+function fitSkillText(t: NonNullable<ReturnType<typeof skills.text>>) {
+  const fits = (x: typeof t) => Buffer.byteLength(JSON.stringify({ skillText: x, name: x.name }), "utf8") <= SKILL_TEXT_MAX
+  if (fits(t)) return t
+  const note = "\n… (truncated to fit)"
+  const omitted = "(omitted: skill is too large for one message)"
+  const order = t.files.map((_, i) => i).sort((a, b) => (t.files[a]!.path === "SKILL.md" ? -1 : t.files[b]!.path === "SKILL.md" ? 1 : a - b))
+  let cap = 160 * 1024
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let left = cap
+    const files = new Array<typeof t.files[number]>(t.files.length)
+    for (const i of order) {
+      const f = t.files[i]!
+      const takeStr = (s: string) => {
+        if (left <= 0) return omitted
+        if (s.length <= left) { left -= s.length; return s }
+        const room = Math.max(0, left - note.length)
+        left = 0
+        return room > 0 ? s.slice(0, room) + note : omitted
+      }
+      const text = f.binary ? f.text : takeStr(f.text)
+      const was = f.was !== undefined ? (f.binary ? f.was : takeStr(f.was)) : undefined
+      files[i] = { path: f.path, text, ...(was !== undefined && { was }), ...(f.binary && { binary: true }) }
+    }
+    const candidate = { name: t.name, hash: t.hash, files }
+    if (fits(candidate)) return candidate
+    cap = Math.floor(cap / 2)
+  }
+  return { name: t.name, hash: t.hash, files: t.files.map(f => ({ path: f.path, text: omitted, ...(f.binary && { binary: true }) })) }
+}
 
 function setHome(x: Record<string, unknown>) {
   const raw = text(x.url, 500).trim()
@@ -212,7 +256,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const project = opt(x.project, id)
     return { found: { ask, hits: search(me, { project, text: q }) } }
   },
-  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.id) },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   async "agent.say"(x) {
     const q = quest(x.quest)
@@ -224,6 +268,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     return mid ? { got: mid } : undefined
   },
   project(x) { setProject(x) },
+  places(x) {
+    const p = workspace(x.project)
+    if (p.archived) no("This workspace is archived. Bring it back first.")
+    const places = mergePlaces(p, all("leader"), x.places)
+    if (places !== p.places && Object.keys(places).length) save("project", { ...p, places })
+  },
   logo(x) {
     const p = workspace(x.project)
     const pick = one(x.pick, ["auto", "file", "own", "none"])
@@ -244,8 +294,32 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const old = get("server", name)
     if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
     // Without its document nobody would end the machine, and it would go on costing money.
-    if (old?.rented) return forgetMachine(name)
+    if (old?.rented) {
+      forgetMachine(name)
+      agents.revoke(name)
+      return
+    }
+    agents.revoke(name)
     remove("server", name)
+  },
+  "server.quiet"(x) {
+    const old = get("server", id(x.id)) ?? no("There is no such server.")
+    if (old.rented) no("Only your own servers can settle your own threads.")
+    const on = opt(x.on, flag) ?? false
+    const days = x.days === undefined ? (old.quietThreads?.days ?? 7) : num(x.days, 1, 365)
+    if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
+    save("server", { ...old, quietThreads: { on, days } })
+  },
+  "agent.code"(x) {
+    const name = match(x.server, SERVER, "A server needs a short name: small letters, digits and -.")
+    const c = agents.code(name, "owner")
+    return { agentCode: { server: c.server, line: c.line, until: c.until } }
+  },
+  "agent.revoke"(x) {
+    agents.revoke(match(x.server, SERVER, "That is no server."))
+  },
+  "agent.list"() {
+    return { agents: agents.list() }
   },
   leader(x) {
     const l = hero(x.id)
@@ -266,7 +340,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     if (!note) no("That needs to be one line of text.")
     const memory = [...(p.memory ?? [])]
     if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
-    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now() })
+    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now(), said: true })
     save("project", { ...p, memory: memory.slice(-60) })
   },
   "memory.forget"(x) {
@@ -345,9 +419,21 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
-  care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
-  "routine.undo": async x => { await undo(id(x.id)) },
-  suggestion(x) { answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
+  schedule(x) {
+    const sid = one(x.id, SCHEDULE_IDS)
+    const on = opt(x.on, flag)
+    const tz = opt(x.tz, v => text(v, 80))
+    setSchedule({ id: sid, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
+  },
+  "schedule.run": async x => {
+    const sid = typeof x.id === "string" && ((SCHEDULE_IDS as readonly string[]).includes(x.id) || /^habit:[\w.-]{1,80}$/.test(x.id))
+      ? x.id
+      : no("There is no such schedule.")
+    const project = opt(x.project, v => workspace(v).id)
+    await runNow(sid, project)
+  },
+  "routine.undo": async x => { await takeBack(id(x.id)) },
+  suggestion: async x => { await answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
   habit(x, me) {
     const h = setHabit(x, me.id)
     // The God trusts a routine as much as whoever wrote it, so words of a member never go out as the owner's.
@@ -357,10 +443,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   todo(x) { setOwnerTodo(x) },
   rent: setRent,
   "rent.of": setRentOf,
-  "rent.key": x => setRentKey(x),
+  "rent.key": async x => { const a = await setRentKey(x); if (!a.rentKey.ok) no(a.rentKey.why ?? "Nothing was saved."); return a },
   "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  // Saving the work of each takes a while, so nobody is kept waiting for the answer.
+  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
   words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
@@ -382,6 +470,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const why = text(x.why, 300).trim() || no("Say why you are making this change.")
     const strict = opt(x.strict, flag)
     const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id), strict ? { strict: true } : undefined)
+    if (res.ok && res.pushed && ops.some(o => o.path.startsWith("skills/"))) skills.ownerSaved(ops)
     return { homeSaved: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.history": async x => {
@@ -397,6 +486,40 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
     return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
   },
+  "skills.list"() {
+    return { skills: skills.view() }
+  },
+  "skills.look": async () => {
+    await skills.look()
+    return { skills: skills.view() }
+  },
+  "skills.text"(x) {
+    const name = match(x.name, SKILL_ANY_NAME, "That is no skill name.")
+    const t = skills.text(name)
+    return { skillText: t ? fitSkillText(t) : null, name }
+  },
+  "skills.accept"(x) {
+    const name = match(x.name, SKILL_NAME, "That is no skill name.")
+    const hash = match(x.hash, SKILL_HASH, "That is no skill hash.")
+    const to = opt(x.to, v => one(v, SKILL_TO))
+    const res = skills.accept(name, hash, to)
+    if (!res.ok) no(res.error)
+    return { skills: skills.view() }
+  },
+  "skills.where"(x) {
+    const name = match(x.name, SKILL_NAME, "That is no skill name.")
+    const to = one(x.to, SKILL_TO)
+    const res = skills.where(name, to)
+    if (!res.ok) no(res.error)
+    return { skills: skills.view() }
+  },
+  "skills.take": async x => {
+    const name = match(x.name, SKILL_ANY_NAME, "That is no skill name.")
+    const server = match(x.server, SERVER, "That is no server.")
+    const hash = match(x.hash, SKILL_HASH, "That is no skill hash.")
+    const res = await skills.take(name, server, hash)
+    return { skillTaken: res.ok ? { ok: true, name } : { ok: false, error: res.error, name }, skills: skills.view() }
+  },
 }
 
 // --- The API for agents and the CLI, with the key as bearer ---
@@ -409,14 +532,18 @@ function find(ref: string, p?: Project): Quest | undefined {
   return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 }
 const withTasks = (q: Quest) => {
-  const tasks = all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+  const allTasks = all("task")
+  const tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project)
   const peers = all("quest").filter(o => o.project === q.project)
   const title = (n: number) => peers.find(o => o.n === n)?.title
+  const u = usual(peers, allTasks, q.project, { live: !!proj?.live })
+  const est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return {
     ...q,
     tasks,
     say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title }),
+    ...(est && { eta: est }),
   }
 }
 
@@ -431,29 +558,42 @@ const stateOf = (p?: Project) => {
   const projects = p ? [p] : all("project")
   const projById = new Map(projects.map(x => [x.id, x]))
   const rawQuests = all("quest").filter(q => !p || q.project === p.id)
+  const allTasks = all("task")
   const tasksByQuest = new Map<string, Task[]>()
-  for (const t of all("task")) {
+  for (const t of allTasks) {
     const list = tasksByQuest.get(t.quest)
     if (list) list.push(t)
     else tasksByQuest.set(t.quest, [t])
   }
   const titlesByProj = new Map<string, Map<number, string>>()
+  const questsByProj = new Map<string, Quest[]>()
   for (const q of rawQuests) {
     let m = titlesByProj.get(q.project)
     if (!m) { m = new Map(); titlesByProj.set(q.project, m) }
     m.set(q.n, q.title)
+    let pq = questsByProj.get(q.project)
+    if (!pq) { pq = []; questsByProj.set(q.project, pq) }
+    pq.push(q)
+  }
+  const usualByProj = new Map<string, Usual>()
+  for (const [pid, pq] of questsByProj) {
+    const proj = projById.get(pid) ?? get("project", pid)
+    usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!proj?.live }))
   }
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project)
     const titles = titlesByProj.get(q.project)
+    const qTasks = tasksByQuest.get(q.id) ?? []
+    const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
     return {
       ...q,
-      say: say(q, tasksByQuest.get(q.id) ?? [], {
+      say: say(q, qTasks, {
         ask: proj?.push === "ask",
         live: !!proj?.live,
         archived: !!proj?.archived,
         title: n => titles?.get(n),
       }),
+      ...(est && { eta: est }),
     }
   })
   return {
@@ -461,6 +601,7 @@ const stateOf = (p?: Project) => {
     projects,
     quests,
     servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
+    shops: shopList(),
   }
 }
 /** What of a workspace is there now, as the events name it. */
@@ -538,8 +679,9 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const x = await body(r)
       // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
       if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-      act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
-      return Response.json(withTasks(get("quest", q.id)!))
+      const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+      const out = withTasks(get("quest", q.id)!)
+      return Response.json(res?.note ? { ...out, note: res.note } : out)
     }
   }
   return missing()
@@ -547,24 +689,29 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
 
 // --- HTTP ---
 
-type Socket = { me: Me; since?: string | null; mark?: () => string; off?: () => void }
+type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
+type Socket = PageSocket | agents.AgentSocketData
 
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
+  // The session with which Ichor tries its own page can only look, whatever is asked for.
+  if (!reads && session(r)?.trying) return wrong(403, "This session can only look.")
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
-  const ip = caller(r, s.requestIP(r)?.address ?? "")
+  const peer = s.requestIP(r)?.address ?? ""
+  const ip = caller(r, peer)
   // Rented machines, with tokens of their own and no session.
   if (first === "relay") {
     if (stopping) return new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } })
     return relay(r, url, ip, () => s.timeout(r, 0))
   }
+  if (first === "agent") return agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping)
   if (first === "api") return api(r, url, s)
 
   const hurried = (what: string) => tooMany(`${what} ${ip}`, 20)
@@ -577,7 +724,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me.owner && !access.godsOf(me).length) return new Response("You belong to no God of this Ichor.", { status: 403 })
     if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
-    return s.upgrade(r, { data: { me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
+    return s.upgrade(r, { data: { kind: "page", me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
   }
   if (path === "/auth/logout" && r.method === "POST") {
     if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
@@ -605,7 +752,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
   if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
-  if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
+  if (first === "quota" && more === undefined) return await quota.route(r, rest, ours(r), stopping, origin || url.origin)
   if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -688,6 +835,13 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me) return wrong(401, "Sign in first.")
     return changesRoute(r, url, me)
   }
+  if (first === "looks" && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return toPage()
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    const { looksRoute } = await import("./looks/serve.ts")
+    return await looksRoute(path) ?? missing()
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
@@ -720,6 +874,7 @@ const server = Bun.serve<Socket>({
     closeOnBackpressureLimit: true,
     perMessageDeflate: true,
     open(ws) {
+      if (ws.data.kind === "agent") return agents.onOpen(ws as ServerWebSocket<agents.AgentSocketData>)
       const { me } = ws.data
       // Very small ones only grow when they are packed.
       const send = (t: string) => { ws.send(t, t.length > 300) }
@@ -729,7 +884,8 @@ const server = Bun.serve<Socket>({
       const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
       const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
       const home = me.owner ? homeFolder.status() : undefined
-      ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), speech: speech() }), true)
+      const skillsWaiting = me.owner ? skills.waiting() : undefined
+      ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
       joined.greet()
       const deaf = hearGods(me, send)
       const blind = hearQuota(me, send)
@@ -737,6 +893,7 @@ const server = Bun.serve<Socket>({
       ws.data.off = () => { deaf(); blind(); own(); joined.off() }
     },
     async message(ws, data) {
+      if (ws.data.kind === "agent") return agents.onMessage(ws as ServerWebSocket<agents.AgentSocketData>, data)
       // Signed out or expired meanwhile: nothing more is taken.
       const me = live(ws.data.me.session)
       if (!me) return ws.close(4001, "Sign in again.")
@@ -751,11 +908,16 @@ const server = Bun.serve<Socket>({
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
+        // The session with which Ichor tries its own page can only look.
+        if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const answer = await orders[order as OrderName](rest, me, ws)
-        if (answer) ws.send(JSON.stringify(answer))
+        if (answer) {
+          const payload = JSON.stringify(answer)
+          ws.send(payload, payload.length > 300)
+        }
         if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
@@ -764,10 +926,15 @@ const server = Bun.serve<Socket>({
         ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
-    close(ws) { ws.data.off?.(); push.unlook(ws) },
+    close(ws) {
+      if (ws.data.kind === "agent") return agents.onClose(ws as ServerWebSocket<agents.AgentSocketData>)
+      ws.data.off?.()
+      push.unlook(ws)
+    },
   },
 })
 const local = `http://127.0.0.1:${server.port}`
+agents.setOrigin(origin || local)
 
 // A session that has run out also ends the socket that it opened.
 setInterval(() => { for (const socket of shared.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
@@ -785,6 +952,28 @@ function broadcastHome() {
   }
 }
 homeFolder.listenHome(broadcastHome)
+
+let skillsRev = 0
+let skillsLastSent = 0
+let skillsTimer: ReturnType<typeof setTimeout> | undefined
+function sendSkillsRev() {
+  skillsTimer = undefined
+  if (stopping) return
+  skillsLastSent = Date.now()
+  skillsRev++
+  const msg = JSON.stringify({ skillsRev, skillsWaiting: skills.waiting() })
+  for (const socket of shared.sockets()) if (socket.me.owner) socket.send(msg)
+}
+function broadcastSkills() {
+  if (stopping || skillsTimer) return
+  const wait = 1_000 - (Date.now() - skillsLastSent)
+  if (wait <= 0) sendSkillsRev()
+  else {
+    skillsTimer = setTimeout(sendSkillsRev, wait)
+    skillsTimer.unref?.()
+  }
+}
+skills.listenSkills(broadcastSkills)
 setInterval(() => {
   const now = JSON.stringify(state)
   if (now !== told) {
@@ -797,6 +986,8 @@ setInterval(() => {
 async function stop() {
   if (stopping) return
   stopping = true
+  if (skillsTimer) clearTimeout(skillsTimer)
+  agents.stop()
   push.stop()
   stopAgents()
   setTimeout(() => process.exit(0), 4_500)
@@ -808,6 +999,7 @@ process.on("SIGTERM", stop)
 process.on("SIGINT", stop)
 
 await openStore()
+agents.onStart()
 checkOwner()
 moveRooms()
 await push.start()
@@ -815,6 +1007,7 @@ startAgents()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
 else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
+ensureDefaults()
 if (!all("server").length) {
   // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
   for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
@@ -827,10 +1020,12 @@ ready = true
 void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
+hearMain()
 voice.start(() => stopping)
 // Tests hear a made-up T3 Code, without an engine that would work with it.
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
+  care()
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog, agentsLoop]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

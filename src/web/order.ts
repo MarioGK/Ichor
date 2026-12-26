@@ -1,13 +1,15 @@
 /** Pure ordering for Gods in the menu, plus steady-order holding and Alt+1..9 lookup. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEventHandler, type PointerEventHandler, type TouchEventHandler, type UIEventHandler } from "react"
-import { isStateLine, needsYou } from "../status.ts"
+import { isOwner } from "../rights.ts"
+import { isStateLine } from "../status.ts"
 import type { Message, Project, Quest } from "../types.ts"
+import { counts } from "./counts.ts"
 import type { State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
-export type OrderState = Pick<State, "project" | "quest" | "message" | "me">
+export type OrderState = Pick<State, "project" | "quest" | "message" | "me"> & { user?: State["user"] }
 
 export type SpaceSummary = {
   ask: number
@@ -20,9 +22,6 @@ export type SpaceSummary = {
 }
 
 const PHONE_QUERY = "(max-width: 759px)"
-
-export const isBusyQuest = (q: Pick<Quest, "state">) =>
-  q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 
 const isArchivedQuest = (q: Quest) => !!(q as { archived?: number }).archived
 
@@ -43,8 +42,20 @@ export function projectSummary(p: Project, state: OrderState): SpaceSummary {
   const readingCount = p.archived
     ? 0
     : [p.god, p.memberGod].filter(run => run && !run.ended).length
-  const ask = state.me?.role === "guest" ? 0 : quests.filter(q => needsYou(q)).length
-  const work = quests.filter(isBusyQuest).length + readingCount
+  const guest = state.me?.role === "guest"
+  const owner = isOwner(state.me)
+  const pc = counts({
+    projects: state.project,
+    quests: state.quest,
+    tasks: [],
+    messages: state.message,
+    users: state.user,
+    guest,
+    owner,
+    ...(!guest && !owner && state.me?.id ? { member: state.me.id } : {}),
+  }).forProject(p.id)
+  const ask = pc.needsYou
+  const work = pc.running + readingCount
   const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.project === p.id)
   return { ask, work, reading: readingCount > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
 }

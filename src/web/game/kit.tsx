@@ -75,22 +75,6 @@ registerBeingPack(PACK_P1)
 
 export type CitadelHealth = CitadelState
 export type LevelMarkNum = number
-export type RelicPresetName = "sovereign" | "warden" | "forge" | "triumph" | RelicCore
-
-const LEGACY_RELIC_PRESETS: Record<"sovereign" | "warden" | "forge" | "triumph", RelicSpec> = {
-  sovereign: RELIC_SHOWCASE.pages,
-  warden: RELIC_SHOWCASE.safety,
-  forge: RELIC_SHOWCASE.engine,
-  triumph: RELIC_SHOWCASE.speed,
-}
-
-export function relicPreset(name: RelicPresetName, opts?: Parameters<typeof relic>[1]): string {
-  const spec = name in LEGACY_RELIC_PRESETS
-    ? LEGACY_RELIC_PRESETS[name as keyof typeof LEGACY_RELIC_PRESETS]
-    : RELIC_SHOWCASE[name as RelicCore] ?? RELIC_SHOWCASE.pages
-  return relic(spec, opts)
-}
-
 export type {
   ActId,
   AngelState,
@@ -359,16 +343,6 @@ export function formatEta(eta: EtaWithMid): string {
   return formatEtaParts(eta).main
 }
 
-export function EtaText({ eta, showMax = true, className }: { eta: EtaWithMid; showMax?: boolean; className?: string }) {
-  const { main, max } = formatEtaParts(eta)
-  return (
-    <span className={`gk-eta${className ? ` ${className}` : ""}`}>
-      <span>{main}</span>
-      {showMax && max && <span className="gk-eta-max">{max}</span>}
-    </span>
-  )
-}
-
 /** Smoothly counts up/down a number on change; snaps immediately under reduced motion or strength="none". */
 export function useCountUp(target: number, opts?: { duration?: number; sound?: boolean; el?: { current: HTMLElement | null } }): number {
   const [val, setVal] = useState(target)
@@ -584,27 +558,6 @@ export function KeysHelp({ extra }: { extra?: readonly { key: string; label: str
 //    Tip, Sheet, Empty, Skeleton, Toast, List
 // ==========================================================================
 
-export type BridgeProps = {
-  /** Left column on desktop: Hud (what it is) and You (gold action plate). */
-  lead: ReactNode
-  /** Middle column on desktop: Now (active beings) and Left (checklist + why). */
-  work: ReactNode
-  /** Right column on desktop: Stats (developer ledger) and Done (folded). */
-  rail: ReactNode
-  className?: string
-}
-
-/** Three-column desktop bridge (1440x900) that stacks in exact 5-second glance order on phone. */
-export function Bridge({ lead, work, rail, className }: BridgeProps) {
-  return (
-    <div className={`gk-bridge${className ? ` ${className}` : ""}`}>
-      <div className="gk-bridge-col">{lead}</div>
-      <div className="gk-bridge-col">{work}</div>
-      <div className="gk-bridge-col">{rail}</div>
-    </div>
-  )
-}
-
 export type PlateProps = {
   tone?: Tone
   cut?: "sm" | "md" | "lg"
@@ -815,8 +768,8 @@ export type SigilFrameProps = {
   citadelHealth?: CitadelHealth
   /** Judge emblem state for kind="judge-emblem". */
   judgeState?: JudgeState
-  /** Relic spec or preset for kind="relic". */
-  relic?: RelicSpec | RelicPresetName
+  /** Relic spec for kind="relic". */
+  relic?: RelicSpec
   /** Empty scene name for kind="empty". */
   emptyKind?: EmptySceneName | "quests" | "heroes" | "trophies"
   /** Lit arterial red glow (automatically enabled for live quest sigils). */
@@ -838,7 +791,7 @@ const FRAME_STROKES: Record<Tone, string> = {
  * - kind="leader"|"builder"|"checker"|"judge": pure beingSvg() from src/web/game/sigil/being.ts (state shown by eyes & light planes, NO corner red bobble)
  * - kind="citadel"|"workspace": pure citadel() from src/web/game/sigil/world.ts
  * - kind="judge-emblem": pure judge() from src/web/game/sigil/world.ts
- * - kind="relic": pure relic()/relicPreset() from src/web/game/sigil/world.ts
+ * - kind="relic": pure relic() from src/web/game/sigil/world.ts
  * - kind="empty": pure emptyScene() from src/web/game/sigil/world.ts
  * - custom `src` or `vacant` or `person`/`ichor`: framed sigil SVG
  */
@@ -859,7 +812,7 @@ export function SigilFrame({
   citadelStage = 4,
   citadelHealth,
   judgeState = "fighting",
-  relic: relicProp = "sovereign",
+  relic: relicProp = RELIC_SHOWCASE.pages,
   emptyKind = "no-quests",
   glow,
 }: SigilFrameProps) {
@@ -910,10 +863,7 @@ export function SigilFrame({
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: judgeState === "beaten" }
     }
     if (kind === "relic") {
-      const svg =
-        typeof relicProp === "string"
-          ? relicPreset(relicProp, { tone: theme, active: true, size })
-          : relic(relicProp, { tone: theme, active: true, size })
+      const svg = relic(relicProp, { tone: theme, active: true, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: true }
     }
     if (kind === "empty") {
@@ -1053,71 +1003,6 @@ export function Meter({ value, parts, tone = "run", label, ariaLabel, showPercen
           <span className="gk-meter-fill" style={{ transform: `scaleX(${clamped})` }} />
         </div>
       )}
-    </div>
-  )
-}
-
-export type RingProps = {
-  value: number
-  parts?: ProgressParts
-  tone?: Tone
-  size?: number
-  stroke?: number
-  label?: string
-  sublabel?: string
-  center?: ReactNode
-  className?: string
-}
-
-export function Ring({
-  value,
-  parts,
-  tone = "run",
-  size = 56,
-  stroke = 4.5,
-  label,
-  sublabel,
-  center,
-  className,
-}: RingProps) {
-  const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
-  const pct = Math.round(clamped * 100)
-  const r = (size - stroke) / 2
-  const c = 2 * Math.PI * r
-  const offset = c * (1 - clamped)
-
-  return (
-    <div
-      className={`gk-ring${className ? ` ${className}` : ""}`}
-      data-tone={tone}
-      data-goal=""
-      style={{ width: size, height: size }}
-      role="progressbar"
-      aria-label={label ?? "Progress"}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={pct}
-    >
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle className="gk-ring-track" cx={size / 2} cy={size / 2} r={r} strokeWidth={stroke} />
-        <circle
-          className="gk-ring-fill"
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          strokeWidth={stroke}
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-        />
-      </svg>
-      <div className="gk-ring-center">
-        {center ?? (
-          <div>
-            <div className="gk-ring-val">{parts && parts.total > 0 ? `${parts.done}/${parts.total}` : `${pct}%`}</div>
-            {sublabel && <div className="gk-ring-sub">{sublabel}</div>}
-          </div>
-        )}
-      </div>
     </div>
   )
 }
@@ -1596,47 +1481,7 @@ export function Empty({
   )
 }
 
-export function Skeleton({
-  kind = "card",
-  lines = 3,
-  width,
-  height,
-  className,
-}: {
-  kind?: "line" | "card" | "stat" | "ring" | "quest"
-  lines?: number
-  width?: number | string
-  height?: number | string
-  className?: string
-}) {
-  if (kind === "line") {
-    return (
-      <span
-        className={`gk-skel${className ? ` ${className}` : ""}`}
-        aria-hidden="true"
-        style={{ width: width ?? "100%", height: height ?? 16 }}
-      />
-    )
-  }
-  if (kind === "ring") {
-    const s = typeof width === "number" ? width : 56
-    return (
-      <span
-        className={`gk-skel${className ? ` ${className}` : ""}`}
-        aria-hidden="true"
-        style={{ width: s, height: s, borderRadius: "50%" }}
-      />
-    )
-  }
-  if (kind === "stat") {
-    return (
-      <div className={`gk-stats${className ? ` ${className}` : ""}`} aria-hidden="true">
-        {Array.from({ length: Math.max(2, lines) }, (_, i) => (
-          <span key={i} className="gk-skel" style={{ height: 42 }} />
-        ))}
-      </div>
-    )
-  }
+export function Skeleton({ lines = 3, className }: { lines?: number; className?: string }) {
   return (
     <Plate tone="calm" cut="sm" className={className} aria-hidden="true">
       <div className="gk-skel-stack">
@@ -1687,13 +1532,6 @@ export function dismissToast(id: string) {
   }
   if (!toastList.some(t => t.id === id)) return
   toastList = toastList.filter(t => t.id !== id)
-  emitToasts()
-}
-
-export function clearToasts() {
-  for (const t of toastTimers.values()) clearTimeout(t)
-  toastTimers.clear()
-  toastList = []
   emitToasts()
 }
 
@@ -1860,139 +1698,6 @@ export function List<T>({
 // 7. PAGE HUD SECTIONS: Hud, You, Now, Left, Done, Stats
 // ==========================================================================
 
-export type HudProps = {
-  title: string
-  gets: string
-  state: string
-  tone: Tone
-  eta?: EtaWithMid
-  progress?: number
-  parts?: ProgressParts
-  /** Kept for caller compatibility; rendered inside Left so Hud stays <= 230px on phone. */
-  why?: string
-  /** Optional quest number shown small behind the title. */
-  n?: number
-  /** Optional custom quest sigil spec or node. Defaults to a forged questSigil derived from title/state. */
-  sigil?: Partial<QuestSigilSpec> | ReactNode
-  /** Lit travelling edge when agents are actively working. Defaults to tone === "run". */
-  working?: boolean
-  crumb?: ReactNode
-  back?: { label: string; onClick: () => void }
-  extra?: ReactNode
-  className?: string
-}
-
-/**
- * Compact page head (<= 230px at 390px):
- * Row 1: back · forged sigil · state · ETA ("about 25 min", smaller "at most 50") · extra
- * Row 2: title (max 2 lines) with small #n behind it
- * Row 3: the one sentence (gets)
- * Row 4: one progress bar (no redundant ring beside it)
- */
-export function Hud({
-  title,
-  gets,
-  state,
-  tone,
-  eta,
-  progress,
-  parts,
-  n,
-  sigil,
-  working,
-  crumb,
-  back,
-  extra,
-  className,
-}: HudProps) {
-  const isWorking = working ?? tone === "run"
-  const sigilNode =
-    sigil && typeof sigil === "object" && !("subject" in sigil || "act" in sigil || "ground" in sigil || "state" in sigil)
-      ? (sigil as ReactNode)
-      : (
-        <SigilFrame
-          kind="quest"
-          tone={tone}
-          size={30}
-          quest={{
-            title,
-            gets,
-            tone,
-            state,
-            n,
-            ...(sigil && typeof sigil === "object"
-              ? {
-                  subject: (sigil as Partial<QuestSigilSpec>).subject,
-                  act: (sigil as Partial<QuestSigilSpec>).act,
-                  ground: (sigil as Partial<QuestSigilSpec>).ground,
-                  sigilState: (sigil as Partial<QuestSigilSpec>).state,
-                }
-              : {}),
-          }}
-        />
-      )
-
-  return (
-    <Plate as="header" tone={tone} cut="lg" className={`gk-hud${className ? ` ${className}` : ""}`}>
-      <span className="gk-hud-map" aria-hidden="true" />
-      {isWorking && <span className="gk-hud-edge" aria-hidden="true" />}
-
-      <div className="gk-hud-row">
-        {back && (
-          <button
-            type="button"
-            className="gk-hud-back"
-            aria-label={back.label}
-            onClick={e => {
-              feel("press", { el: e.currentTarget })
-              back.onClick()
-            }}
-          >
-            <Glyph name="back" size={16} />
-            <span className="gk-hud-back-text">{back.label}</span>
-          </button>
-        )}
-        {sigilNode}
-        <div className="gk-hud-status">
-          <Tag
-            tone={tone}
-            size="sm"
-            pulse={tone === "run"}
-            shape={tone === "done" ? "none" : tone === "bad" ? "repair" : tone === "you" ? "bolt" : "dot"}
-          >
-            {state}
-          </Tag>
-          {eta && (
-            <Tip text={eta.why ?? `Estimated ${formatEta(eta)} until live.`}>
-              <EtaText eta={eta} />
-            </Tip>
-          )}
-        </div>
-        {extra && <div className="gk-hud-extra">{extra}</div>}
-      </div>
-
-      <h1 className="gk-hud-title">
-        {title}
-        {n !== undefined ? <span className="gk-qnum">#{n}</span> : crumb}
-      </h1>
-
-      <p className="gk-hud-gets">{gets}</p>
-
-      {progress !== undefined && (
-        <Meter
-          value={progress}
-          parts={parts}
-          tone={tone}
-          size="sm"
-          showPercent
-          label={parts ? undefined : "Progress"}
-          ariaLabel={`${title} progress`}
-        />
-      )}
-    </Plate>
-  )
-}
-
 export type YouProps = {
   text?: string
   moves?: readonly Move[]
@@ -2037,6 +1742,8 @@ export function You({ text, moves, onMove, title = "Needs you", busyId, disabled
 export type NowProps = {
   items: readonly Doing[]
   label?: string
+  /** Optional total count when `items` is a truncated preview slice. */
+  count?: number
   now?: number
   onSelect?: (doing: Doing) => void
   className?: string
@@ -2058,15 +1765,16 @@ function roleLabel(kind: Doing["kind"]): string {
 }
 
 /** Flat engraved rows on the ground showing who is at work, with live being portraits and elapsed time. */
-export function Now({ items, label = "Now", now: overrideNow, onSelect, className }: NowProps) {
+export function Now({ items, label = "Now", count, now: overrideNow, onSelect, className }: NowProps) {
   const now = useClock(overrideNow)
   if (!items.length) return null
+  const total = count ?? items.length
 
   return (
     <section className={`gk-now${className ? ` ${className}` : ""}`} aria-label={label}>
       <div className="gk-section-head">
         <span>{label}</span>
-        <span className="gk-num">{items.length} active</span>
+        <span className="gk-num">{total === 1 ? "1 agent" : `${total} agents`}</span>
       </div>
       <div className="gk-now-list">
         {items.map(d => {
@@ -2323,319 +2031,3 @@ export function Stats({ items, onSelect, dense, label = "Developer stats", class
 // 8. COMPOSITE GLANCE CARDS: QuestCard (line | card | large) & GodCard
 // ==========================================================================
 
-export type QuestCardSize = "line" | "card" | "large"
-
-export type QuestCardProps = {
-  quest: QuestGlance
-  size?: QuestCardSize
-  onOpen?: (quest: QuestGlance) => void
-  onMove?: (move: Move, quest: QuestGlance) => void
-  onStat?: (stat: Stat, quest: QuestGlance) => void
-  onItem?: (line: Line, quest: QuestGlance) => void
-  onDoing?: (doing: Doing, quest: QuestGlance) => void
-  selected?: boolean
-  now?: number
-  className?: string
-}
-
-function partsOf(q: QuestGlance): ProgressParts | undefined {
-  const done = q.done.length
-  const active = q.left.filter(l => l.state === "now").length
-  const repair = q.left.filter(l => l.state === "repair").length
-  const total = done + q.left.length
-  return total > 0 ? { done, active, repair, total } : undefined
-}
-
-export const QuestCard = memo(function QuestCard({
-  quest,
-  size = "card",
-  onOpen,
-  onMove,
-  onStat,
-  onItem,
-  onDoing,
-  selected,
-  now,
-  className,
-}: QuestCardProps) {
-  const parts = useMemo(() => partsOf(quest), [quest.done, quest.left])
-  const effectiveTone: Tone = quest.you ? "you" : quest.tone
-  const primaryMove = quest.you?.moves.find(m => m.main) ?? quest.you?.moves[0]
-
-  if (size === "line") {
-    return (
-      <Plate
-        as="article"
-        tone={effectiveTone}
-        cut="sm"
-        pad="sm"
-        interactive={!!onOpen}
-        selected={selected}
-        data-quest={quest.id}
-        data-size="line"
-        className={`gk-qcard${className ? ` ${className}` : ""}`}
-        onClick={onOpen ? e => {
-          if ((e.target as Element)?.closest("button, a")) return
-          feel("open", { el: e.currentTarget })
-          onOpen(quest)
-        } : undefined}
-      >
-        <div className="gk-qline">
-          <SigilFrame kind="quest" tone={effectiveTone} size={36} quest={quest} />
-          <div className="gk-qline-main">
-            <div className="gk-qline-title">
-              {quest.title}
-              <span className="gk-qnum">#{quest.n}</span>
-            </div>
-            <div className="gk-qline-sub">{quest.you ? quest.you.text : quest.gets}</div>
-          </div>
-          <div className="gk-qline-right">
-            <div className="gk-qline-bar">
-              <Meter value={quest.progress} parts={parts} tone={effectiveTone} size="sm" ariaLabel={`${quest.title} progress`} />
-            </div>
-            {primaryMove && onMove ? (
-              <Button kind="you" size="sm" tip={primaryMove.tip} onClick={() => onMove(primaryMove, quest)}>
-                {primaryMove.say}
-              </Button>
-            ) : (
-              <Tag
-                tone={effectiveTone}
-                pulse={effectiveTone === "run"}
-                shape={effectiveTone === "done" ? "none" : "dot"}
-              >
-                {quest.eta ? formatEta(quest.eta) : quest.state}
-              </Tag>
-            )}
-          </div>
-        </div>
-      </Plate>
-    )
-  }
-
-  if (size === "large") {
-    return (
-      <div className={`gk-qcard${className ? ` ${className}` : ""}`} data-quest={quest.id} data-size="large">
-        <Bridge
-          lead={
-            <>
-              <Hud
-                title={quest.title}
-                n={quest.n}
-                gets={quest.gets}
-                state={quest.state}
-                tone={effectiveTone}
-                eta={quest.eta}
-                progress={quest.progress}
-                parts={parts}
-                working={quest.now.length > 0}
-                sigil={{ subject: pickQuestSigil(quest).subject, act: pickQuestSigil(quest).act, ground: pickQuestSigil(quest).ground, state: pickQuestSigil(quest).state }}
-              />
-              <You
-                text={quest.you?.text}
-                moves={quest.you?.moves}
-                onMove={onMove ? m => onMove(m, quest) : undefined}
-              />
-            </>
-          }
-          work={
-            <>
-              <Now items={quest.now} now={now} onSelect={onDoing ? d => onDoing(d, quest) : undefined} />
-              <Left items={quest.left} eta={quest.eta} why={quest.why} onItem={onItem ? l => onItem(l, quest) : undefined} />
-            </>
-          }
-          rail={
-            <>
-              <Stats items={quest.stats} onSelect={onStat ? s => onStat(s, quest) : undefined} />
-              <Done items={quest.done} onItem={onItem ? l => onItem(l, quest) : undefined} />
-            </>
-          }
-        />
-      </div>
-    )
-  }
-
-  // Default: "card"
-  const activeWorker = quest.now[0]
-  return (
-    <Plate
-      as="article"
-      tone={effectiveTone}
-      cut="md"
-      interactive={!!onOpen}
-      selected={selected}
-      data-quest={quest.id}
-      data-size="card"
-      className={`gk-qcard gk-qbody${className ? ` ${className}` : ""}`}
-      onClick={onOpen ? e => {
-        if ((e.target as Element)?.closest("button, a")) return
-        feel("open", { el: e.currentTarget })
-        onOpen(quest)
-      } : undefined}
-    >
-      <div className="gk-qhead">
-        <SigilFrame kind="quest" tone={effectiveTone} size={42} quest={quest} />
-        <div className="gk-qtitle-wrap">
-          <h3 className="gk-qtitle">
-            {quest.title}
-            <span className="gk-qnum">#{quest.n}</span>
-          </h3>
-        </div>
-        <Tag
-          tone={effectiveTone}
-          pulse={effectiveTone === "run"}
-          shape={effectiveTone === "done" ? "none" : effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}
-        >
-          {quest.state}
-        </Tag>
-      </div>
-
-      <p className="gk-qgets">{quest.gets}</p>
-
-      {quest.you && (
-        <div className="gk-qcard-you">
-          <span className="gk-qcard-you-text">{quest.you.text}</span>
-          <div className="gk-you-moves">
-            {quest.you.moves.slice(0, 2).map(m => (
-              <Button
-                key={m.id}
-                kind={m.asksFirst ? "danger" : m.main ? "you" : "quiet"}
-                size="sm"
-                asksFirst={m.asksFirst}
-                tip={m.tip}
-                onClick={() => onMove?.(m, quest)}
-              >
-                {m.say}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {activeWorker && (
-        <div className="gk-qcard-now">
-          <span className="gk-qcard-now-who">
-            <span className="gk-live-pulse" aria-hidden="true" />
-            <span>{activeWorker.who}</span>
-            <span className="gk-qcard-now-does">· {activeWorker.does}</span>
-          </span>
-          {quest.eta && <EtaText eta={quest.eta} showMax={false} />}
-        </div>
-      )}
-
-      <Meter
-        value={quest.progress}
-        parts={parts}
-        tone={effectiveTone}
-        size="sm"
-        showPercent
-        label={quest.eta && !activeWorker ? formatEta(quest.eta) : undefined}
-        ariaLabel={`${quest.title} progress`}
-      />
-
-      {quest.stats.length > 0 && (
-        <Stats items={quest.stats.slice(0, 4)} dense onSelect={onStat ? s => onStat(s, quest) : undefined} />
-      )}
-    </Plate>
-  )
-})
-
-export type GodCardProps = {
-  god: GodGlance
-  sigil?: number
-  onOpen?: (god: GodGlance) => void
-  onOpenQuest?: (quest: QuestGlance) => void
-  onMove?: (move: Move, quest: QuestGlance) => void
-  onStat?: (stat: Stat, god: GodGlance) => void
-  selected?: boolean
-  compact?: boolean
-  className?: string
-}
-
-export const GodCard = memo(function GodCard({
-  god,
-  onOpen,
-  onOpenQuest,
-  onMove,
-  onStat,
-  selected,
-  compact,
-  className,
-}: GodCardProps) {
-  // Never paint the whole God card gold: keep the frame forged dark/crimson, and use gold ONLY on the needs-you count/badge and the action row.
-  const plateTone: Tone = god.tone === "you" ? (god.running.length > 0 ? "run" : "calm") : god.tone
-  const tagTone: Tone = god.you.length > 0 ? "you" : plateTone
-  const topYou = god.you[0]
-  const hasBad = god.you.some(q => q.tone === "bad") || god.tone === "bad"
-  const stage: CitadelStage = god.lately.length >= 4 ? 8 : god.running.length > 0 || god.lately.length > 0 ? 4 : 1
-  const statusLabel =
-    god.you.length === 1
-      ? "1 needs you"
-      : god.you.length > 1
-        ? `${god.you.length} need you`
-        : god.running.length > 0
-          ? `${god.running.length} running`
-          : "Quiet"
-
-  return (
-    <Plate
-      as="article"
-      tone={plateTone}
-      cut="lg"
-      interactive={!!onOpen}
-      selected={selected}
-      className={`gk-gcard${className ? ` ${className}` : ""}`}
-      onClick={onOpen ? e => {
-        if ((e.target as Element)?.closest("button, a")) return
-        feel("open", { el: e.currentTarget })
-        onOpen(god)
-      } : undefined}
-    >
-      <div className="gk-ghead">
-        <div className="gk-gwho">
-          <SigilFrame
-            kind="citadel"
-            citadelStage={stage}
-            citadelHealth={hasBad ? "cracked" : "whole"}
-            tone={plateTone}
-            size={42}
-            active={god.running.length > 0}
-          />
-          <div className="gk-qtitle-wrap">
-            <h2 className="gk-gname">{god.name}</h2>
-            <p className="gk-gline">{god.line}</p>
-          </div>
-        </div>
-        <Tag tone={tagTone} size="md" pulse={god.running.length > 0 && god.you.length === 0}>
-          {statusLabel}
-        </Tag>
-      </div>
-
-      <div className="gk-gcounts">
-        <div className="gk-gcount" data-tone={god.you.length > 0 ? "you" : "calm"}>
-          <span className="gk-gcount-n"><CountUp value={god.you.length} /></span>
-          <span className="gk-gcount-l">Needs you</span>
-        </div>
-        <div className="gk-gcount" data-tone={god.running.length > 0 ? "run" : "calm"}>
-          <span className="gk-gcount-n"><CountUp value={god.running.length} /></span>
-          <span className="gk-gcount-l">Running</span>
-        </div>
-        <div className="gk-gcount" data-tone={god.waiting.length > 0 ? "wait" : "calm"}>
-          <span className="gk-gcount-n"><CountUp value={god.waiting.length} /></span>
-          <span className="gk-gcount-l">Waiting</span>
-        </div>
-        <div className="gk-gcount" data-tone={god.lately.length > 0 ? "done" : "calm"}>
-          <span className="gk-gcount-n"><CountUp value={god.lately.length} /></span>
-          <span className="gk-gcount-l">Lately live</span>
-        </div>
-      </div>
-
-      {!compact && topYou && (
-        <QuestCard quest={topYou} size="line" onOpen={onOpenQuest} onMove={onMove} />
-      )}
-
-      {!compact && god.stats.length > 0 && (
-        <Stats items={god.stats} dense onSelect={onStat ? s => onStat(s, god) : undefined} />
-      )}
-    </Plate>
-  )
-})

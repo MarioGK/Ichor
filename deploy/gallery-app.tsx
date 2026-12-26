@@ -1,5 +1,5 @@
 /** Standalone gallery app showcasing every part of src/web/game/kit.tsx, forged SVG art, Bridge layout, and real glances (11, 18, 31). */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
 import { feel, feelStats, resetFeelStats } from "../src/web/effects/feel.ts"
 import { prefs, savePrefs, subscribePrefs } from "../src/web/effects/prefs.ts"
@@ -7,14 +7,11 @@ import { audioState, noteUserGesture, playPreviewSound, renderOfflineMoveSound, 
 import { engineStatus, sampleMoment, triggerMoment } from "../src/web/effects/stage.ts"
 import { MOMENTS, MOVE_FEELS, type MomentName, type MoveFeel, type Strength } from "../src/web/effects/types.ts"
 import {
-  Bridge,
   Button,
   CountUp,
   Done,
   Empty,
   Glyph,
-  GodCard,
-  Hud,
   KeysHelp,
   Left,
   List,
@@ -22,8 +19,6 @@ import {
   Now,
   Plate,
   pushToast,
-  QuestCard,
-  Ring,
   Sheet,
   SigilFrame,
   Skeleton,
@@ -64,7 +59,7 @@ declare global {
 }
 
 const SECTION_TABS = [
-  { id: "hud", label: "HUD & Bridge", tone: "you" as const, count: 2 },
+  { id: "hud", label: "Glance", tone: "you" as const, count: 2 },
   { id: "real", label: "Real 11·18·31", tone: "run" as const, count: 3 },
   { id: "primitives", label: "Art & Parts", tone: "calm" as const },
   { id: "cards", label: "Cards", tone: "calm" as const, count: 6 },
@@ -83,6 +78,37 @@ function initialParam(name: string, fallback: string): string {
   } catch {
     return fallback
   }
+}
+
+/** A card made of the shared parts, only for this gallery: the pages lay out their own (board.tsx, quest.tsx). */
+const Card = memo(function Card({ quest: q, selected, onOpen }: { quest: QuestGlance; selected?: boolean; onOpen?: (q: QuestGlance) => void }) {
+  const tone = q.you ? "you" : q.tone
+  return (
+    <Plate as="article" tone={tone} cut="sm" pad="sm" selected={selected} interactive={!!onOpen} data-quest={q.id} onClick={onOpen ? () => onOpen(q) : undefined}>
+      <div style={{ display: "grid", gap: 8, overflowWrap: "anywhere" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: 10, alignItems: "center" }}>
+          <SigilFrame kind="quest" tone={tone} size={42} quest={q} />
+          <b>{q.title} #{q.n}</b>
+          <Tag tone={tone} pulse={tone === "run"}>{q.state}</Tag>
+        </div>
+        <span>{q.gets}</span>
+        <Meter value={q.progress} parts={{ done: q.done.length, active: 1, total: q.done.length + q.left.length + 1 }} tone={tone} size="sm" ariaLabel={`${q.title} progress`} />
+      </div>
+    </Plate>
+  )
+})
+
+function Glance({ quest: q, now }: { quest: QuestGlance; now: number }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
+      <Card quest={q} />
+      <You text={q.you?.text} moves={q.you?.moves} onMove={m => pushToast(`Sent: ${m.say}`, { tone: m.asksFirst ? "bad" : "you" })} />
+      <Now items={q.now} now={now} onSelect={d => pushToast(`${d.who}: ${d.does}`, { tone: "run" })} />
+      <Left items={q.left} eta={q.eta} why={q.why} onItem={l => pushToast(l.text)} />
+      <Stats items={q.stats} onSelect={s => pushToast(`${s.name}: ${s.tip}`)} />
+      <Done items={q.done} onItem={l => pushToast(l.proof ?? l.text, { tone: "done" })} />
+    </div>
+  )
 }
 
 function GalleryApp() {
@@ -122,10 +148,6 @@ function GalleryApp() {
     setSheetOpen(true)
   }, [])
 
-  const onStressMove = useCallback((m: { say: string }, qq: QuestGlance) => {
-    pushToast(`${qq.title}: ${m.say}`, { tone: "you" })
-  }, [])
-
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
@@ -154,7 +176,7 @@ function GalleryApp() {
   }, [])
 
   useKeys([
-    { key: "1", label: "Jump to HUD & Bridge", group: "Gallery", run: () => setTab("hud") },
+    { key: "1", label: "Jump to Glance", group: "Gallery", run: () => setTab("hud") },
     { key: "2", label: "Jump to Real Quests 11·18·31", group: "Gallery", run: () => setTab("real") },
     { key: "3", label: "Jump to Art & Parts", group: "Gallery", run: () => setTab("primitives") },
     { key: "4", label: "Jump to Cards", group: "Gallery", run: () => setTab("cards") },
@@ -217,77 +239,10 @@ function GalleryApp() {
         label="Gallery sections"
       />
 
-      {/* SECTION 1: COMPACT PHONE HUD + 3-COLUMN DESKTOP BRIDGE */}
+      {/* SECTION 1: WHAT A QUEST SAYS AT A GLANCE */}
       {tab === "hud" && (
         <main className="gal-sec">
-          <Bridge
-            lead={
-              <>
-                <Hud
-                  title={featured.title}
-                  n={featured.n}
-                  gets={featured.gets}
-                  state={featured.state}
-                  tone="run"
-                  eta={featured.eta}
-                  progress={featured.progress}
-                  parts={{ done: 3, active: 1, repair: 1, total: 7 }}
-                  working
-                  back={{ label: "Atlas", onClick: () => pushToast("Returned to Atlas", { tone: "calm" }) }}
-                />
-                <You
-                  text={featured.you?.text}
-                  moves={featured.you?.moves}
-                  onMove={m => pushToast(`Sent: ${m.say}`, { tone: m.asksFirst ? "bad" : "you" })}
-                />
-              </>
-            }
-            work={
-              <>
-                <Now
-                  items={featured.now}
-                  now={BASE_NOW}
-                  onSelect={d => pushToast(`${d.who}: ${d.does}`, { tone: "run" })}
-                />
-                <Left
-                  items={featured.left}
-                  eta={featured.eta}
-                  why={featured.why}
-                  onItem={l => pushToast(`Step: ${l.text}`, { tone: l.state === "repair" ? "bad" : "calm" })}
-                />
-              </>
-            }
-            rail={
-              <>
-                <Stats
-                  items={featured.stats}
-                  onSelect={s => pushToast(`${s.name}: ${s.value} — ${s.tip}`, { tone: s.tone ?? "calm" })}
-                />
-                <Done
-                  items={featured.done}
-                  onItem={l => pushToast(l.proof ?? l.text, { tone: "done" })}
-                />
-              </>
-            }
-          />
-
-          <div className="gal-sec-head" style={{ marginTop: 8 }}>
-            <h2>God Cards</h2>
-            <small>Citadel whole / cracked · gold You queue · engraved counts</small>
-          </div>
-          <div className="gal-grid-2">
-            {sampleGods.map((g, i) => (
-              <GodCard
-                key={g.id}
-                god={g}
-                sigil={i === 0 ? 1 : 9}
-                onOpen={god => pushToast(`Opened ${god.name}`, { tone: god.tone })}
-                onOpenQuest={openQuestSheet}
-                onMove={(m, q) => pushToast(`${q.title}: ${m.say}`, { tone: "you" })}
-                onStat={s => pushToast(`${s.name}: ${s.tip}`)}
-              />
-            ))}
-          </div>
+          <Glance quest={featured} now={BASE_NOW} />
         </main>
       )}
 
@@ -314,34 +269,7 @@ function GalleryApp() {
                 ))}
               </div>
 
-              {activeReal && (
-                <QuestCard
-                  quest={activeReal}
-                  size="large"
-                  now={realData.now}
-                  onMove={(m, qq) => pushToast(`#${qq.n}: ${m.say}`, { tone: "you" })}
-                  onStat={s => pushToast(`${s.name}: ${s.tip}`)}
-                  onItem={l => pushToast(l.proof ?? l.text)}
-                  onDoing={d => pushToast(`${d.who}: ${d.does}`, { tone: "run" })}
-                />
-              )}
-
-              <div className="gal-sec-head" style={{ marginTop: 8 }}>
-                <h2>All Three in a List (Line Size)</h2>
-                <small>Forged quest sigil in front · 2-line title · #n behind · single-number ETA</small>
-              </div>
-              <div style={{ display: "grid", gap: 6 }}>
-                {realData.glances.map(g => (
-                  <QuestCard
-                    key={g.id}
-                    quest={g}
-                    size="line"
-                    selected={activeReal?.n === g.n}
-                    onOpen={q => setRealN(q.n)}
-                    onMove={(m, qq) => pushToast(`#${qq.n}: ${m.say}`, { tone: "you" })}
-                  />
-                ))}
-              </div>
+              {activeReal && <Glance quest={activeReal} now={realData.now} />}
             </>
           )}
         </main>
@@ -390,7 +318,7 @@ function GalleryApp() {
                   <SigilFrame kind="citadel" citadelStage={4} citadelHealth="cracked" tone="bad" size={48} label="Cracked Bastion" />
                   <SigilFrame kind="citadel" citadelStage={8} citadelHealth="whole" tone="done" size={48} label="Sovereign Citadel" />
                   <SigilFrame kind="judge-emblem" judgeState="fighting" size={48} label="Angel fighting" />
-                  <SigilFrame kind="relic" relic="sovereign" size={48} label="Sovereign relic" />
+                  <SigilFrame kind="relic" size={48} label="Sovereign relic" />
                 </div>
 
                 <strong style={{ fontSize: 13 }}>Forged Glyphs (icons.ts)</strong>
@@ -470,10 +398,6 @@ function GalleryApp() {
             </div>
             <div style={{ display: "grid", gap: 12 }}>
               <div className="gal-row">
-                <Ring value={0.62} parts={{ done: 5, total: 8 }} tone="run" sublabel="parts" />
-                <Ring value={1} tone="done" sublabel="live" />
-                <Ring value={0.33} tone="you" sublabel="you" />
-                <Ring value={0.2} tone="bad" sublabel="wound" />
               </div>
               <div className="gal-row">
                 <Tip title="Developer metric" text="Hover, focus with Tab, or tap on a phone to read this tooltip. It clamps inside the viewport so it is never cut off.">
@@ -511,61 +435,22 @@ function GalleryApp() {
               openQuestSheet(q)
             }}
             renderItem={(q, { selected }) => (
-              <QuestCard quest={q} size="line" selected={selected} onMove={(m, qq) => pushToast(`${qq.title}: ${m.say}`, { tone: "you" })} />
+              <Card quest={q} selected={selected} />
             )}
           />
         </main>
       )}
 
-      {/* SECTION 4: QUEST CARDS IN ALL 3 SIZES */}
+      {/* SECTION 4: CARDS IN ALL TONES */}
       {tab === "cards" && (
         <main className="gal-sec">
           <div className="gal-sec-head">
-            <h2>QuestCard — Line Size (All 6 Tones)</h2>
-            <small>Quest sigil in front · 2-line title · #n behind · single-number ETA</small>
-          </div>
-          <div style={{ display: "grid", gap: 6 }}>
-            {sampleQuests.map(q => (
-              <QuestCard
-                key={q.id}
-                quest={q}
-                size="line"
-                onOpen={openQuestSheet}
-                onMove={(m, qq) => pushToast(`${qq.title}: ${m.say}`, { tone: "you" })}
-              />
-            ))}
-          </div>
-
-          <div className="gal-sec-head">
-            <h2>QuestCard — Card Size (All 6 Tones)</h2>
-            <small>Pickable forged tactical cards</small>
+            <h2>Plate, SigilFrame, Tag, Meter and Stats together</h2>
+            <small>All 6 tones</small>
           </div>
           <div className="gal-grid-2">
-            {sampleQuests.map(q => (
-              <QuestCard
-                key={q.id}
-                quest={q}
-                size="card"
-                onOpen={openQuestSheet}
-                onMove={(m, qq) => pushToast(`${qq.title}: ${m.say}`, { tone: "you" })}
-                onStat={s => pushToast(`${s.name}: ${s.tip}`)}
-              />
-            ))}
+            {sampleQuests.map(q => <Card key={q.id} quest={q} onOpen={openQuestSheet} />)}
           </div>
-
-          <div className="gal-sec-head">
-            <h2>QuestCard — Large Size (Bridge Layout)</h2>
-            <small>3-column Bridge at 1440px, 5-second glance stack on phone</small>
-          </div>
-          <QuestCard
-            quest={sampleQuests[0]!}
-            size="large"
-            now={BASE_NOW}
-            onMove={(m, qq) => pushToast(`${qq.title}: ${m.say}`, { tone: "you" })}
-            onStat={s => pushToast(`${s.name}: ${s.tip}`)}
-            onItem={l => pushToast(l.text)}
-            onDoing={d => pushToast(`${d.who}: ${d.does}`)}
-          />
         </main>
       )}
 
@@ -620,7 +505,7 @@ function GalleryApp() {
             <small>Tap any moment to fire on the forged stage below</small>
           </div>
           <div ref={sampleCardRef} className="gal-moment-stage">
-            <QuestCard quest={sampleQuests[0]!} size="card" />
+            <Card quest={sampleQuests[0]!} />
           </div>
           <div className="gal-row">
             {MOMENTS.map(m => (
@@ -648,9 +533,7 @@ function GalleryApp() {
             <h2>Long Unbreakable Words</h2>
             <small>Wraps cleanly at 360px with zero sideways scroll</small>
           </div>
-          <QuestCard quest={longWordQuest} size="large" now={BASE_NOW} />
-          <QuestCard quest={longWordQuest} size="card" />
-          <QuestCard quest={longWordQuest} size="line" />
+          <Glance quest={longWordQuest} now={BASE_NOW} />
 
           <div className="gal-sec-head">
             <h2>Empty (with World Scene Art) &amp; Skeleton States</h2>
@@ -664,8 +547,7 @@ function GalleryApp() {
               action={<Button kind="main" onClick={() => pushToast("Ready for a new wish", { tone: "run" })}>New quest</Button>}
             />
             <div style={{ display: "grid", gap: 10 }}>
-              <Skeleton kind="card" lines={3} />
-              <Skeleton kind="stat" lines={4} />
+              <Skeleton lines={3} />
             </div>
           </div>
         </main>
@@ -680,13 +562,7 @@ function GalleryApp() {
           </div>
           <div className="gal-stress-grid" data-testid="stress-60">
             {stressQuests.map(q => (
-              <QuestCard
-                key={q.id}
-                quest={q}
-                size="card"
-                onOpen={openQuestSheet}
-                onMove={onStressMove}
-              />
+              <Card key={q.id} quest={q} onOpen={openQuestSheet} />
             ))}
           </div>
         </main>

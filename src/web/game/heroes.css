@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HEROES & TAVERN (Round 2) — Character-Select Screen with Sculpted Beings
+   HEROES (Round 2) — Character-Select Screen with Sculpted Beings
    Fewer frames (ground + thin hairline rules), frame only for the picked Hero,
    phone head <= 120px, swipeable Being strip on phone, 240px Hero on desktop,
    next-level shadow, quiet Forget, zero misuse of gold.
@@ -864,15 +864,7 @@
   color: var(--dim);
 }
 
-/* ==========================================================================
-   TAVERN (Ground rows + thin hairlines + sculpted Beings, zero gold on You)
-   ========================================================================== */
-
-.gh-tavern {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-}
+/* --- Being Picker Filter Tabs --- */
 
 .gh-topic-bar {
   display: flex;
@@ -911,178 +903,6 @@
   border-bottom-color: var(--blood);
 }
 
-.gh-tavern-list {
-  display: grid;
-  min-width: 0;
-}
-
-.gh-tavern-entry {
-  display: grid;
-  min-width: 0;
-}
-
-.gh-tavern-entry[data-flash="true"] .gh-said-row {
-  background: var(--blood-soft);
-}
-
-.gh-day {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
-  font-weight: 660;
-  color: var(--dim);
-  padding: 10px 0 4px;
-}
-
-.gh-day::before,
-.gh-day::after {
-  content: "";
-  flex: 1;
-  border-top: 1px solid var(--seam);
-}
-
-.gh-said-row {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  padding: 11px 4px;
-  border-bottom: 1px solid var(--seam);
-  min-width: 0;
-}
-
-.gh-said-row[data-kind="you"] {
-  border-left: 2px solid var(--silver);
-  padding-left: 10px;
-  background: color-mix(in srgb, var(--plate) 60%, var(--ground));
-}
-
-.gh-ichor-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-}
-
-.gh-said-main {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.gh-said-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-}
-
-.gh-said-author {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.gh-said-role {
-  font-size: 12px;
-  color: var(--dim);
-}
-
-.gh-said-time {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--dim);
-}
-
-.gh-said-topic {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  min-width: 0;
-}
-
-.gh-said-topic > .gk-tip-wrap {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.gh-topic-link {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  color: var(--silver);
-  font-weight: 600;
-  text-decoration: none;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.gh-topic-link:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-color: var(--blood);
-}
-
-.gh-topic-num {
-  flex: none;
-  white-space: nowrap;
-  color: var(--blood-bright);
-  font-weight: 720;
-}
-
-.gh-topic-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gh-said-text {
-  font-size: 14px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.gh-tavern-entry[data-kind="ichor"] .gh-said-text {
-  color: var(--dim);
-}
-
-/* Sticky phone-safe composer */
-
-.gh-tavern-form {
-  position: sticky;
-  /* As low as the padding of the panel reaches, so that nothing shows below it. */
-  bottom: -24px;
-  z-index: 10;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: end;
-  padding: 10px 0 calc(8px + env(safe-area-inset-bottom));
-  background: var(--ground);
-  border-top: 1px solid var(--seam);
-}
-
-.gh-tavern-input {
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  font-size: 16px; /* Prevents iOS Safari zoom */
-  line-height: 1.4;
-  border-radius: 3px;
-  border: 1px solid var(--seam-2);
-  background: var(--plate);
-  color: var(--text);
-  resize: none;
-}
-
-.gh-tavern-input:focus {
-  border-color: var(--blood);
-  outline: none;
-}
-
 @media (max-width: 520px) {
   .gh-stage-info {
     padding: 12px 14px;
@@ -1101,15 +921,4 @@
       transition: none;
     }
   }
-}
-
-@media (max-width: 759px), (pointer: coarse) {
-  .gh-topic-link { min-height: 44px; align-items: center }
-}
-
-@media (max-width: 759px) {
-  .gh-tavern-form { bottom: -18px }
-}
-@media (max-width: 480px) {
-  .gh-tavern-form { bottom: calc(-16px - env(safe-area-inset-bottom)) }
 }

@@ -76,6 +76,7 @@ export const RULE = {
     waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
     on: { yes: false, why: "A wait ended and work continued." },
     step: { yes: false, why: "Internal progress step." },
+    large: { yes: false, why: "Small quest left the fast lane and goes the normal way." },
   } satisfies Record<Happened["what"], RuleEntry>,
 
   doc: {
@@ -92,6 +93,7 @@ export const RULE = {
     routine: { yes: false, why: "Nightly care runs and suggestions stand in chat; work does not stop." },
     habit: { yes: false, why: "Scheduled routines run on their own." },
     todo: { yes: false, why: "God's own to-do list; the God handles due items itself." },
+    schedule: { yes: false, why: "Built-in schedules run on their own." },
     settings: { yes: true, why: "Rented server billing or missing key can block waiting quests." },
   } satisfies Record<Kind, RuleEntry>,
 
@@ -102,8 +104,10 @@ export const RULE = {
     asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
     push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
     done: { yes: false, why: "Delivery notice; stands in chat." },
-    cut: { yes: false, why: "Says that the finished part goes live and the rest is the next quest; stands in chat." },
+    cut: { yes: false, why: "Says that a quest was cut into smaller parts or the finished part goes live and the rest is the next quest; stands in chat." },
     late: { yes: false, why: "Says that a quest starts again smaller after its hour; stands in chat." },
+    takeback: { yes: false, why: "Says that a quest broke the live page and was taken back; it is open again by itself." },
+    "backs-ask": { yes: true, why: "Two in a row broke the live page, so nothing goes live by itself until the owner says so." },
     told: { yes: false, why: "Cross-workspace delivery notice; stands in chat." },
     waits: { yes: true, why: "Needs the owner when saved with asks:true and about for an owner-blocked note; otherwise waits on its own." },
     missed: { yes: false, why: "Chat notice for a failed note; the failed note itself creates the unread need." },

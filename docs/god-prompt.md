@@ -1,4 +1,4 @@
-# God Prompt Measurement (43 Notes)
+# God Prompt Measurement (49 Notes)
 
 Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
 
@@ -24,13 +24,13 @@ bun deploy/notes.ts --src "$wt"
 git worktree remove --force "$wt"
 ```
 
-Measure only the three to-do notes (`#41`–`#43`, both forms, 3 runs each = 18 turns):
+Measure only the three to-do notes (`#47`–`#49`, both forms, 3 runs each = 18 turns):
 
 ```sh
 bun deploy/notes.ts --src . --only todo
 ```
 
-Measure the present working tree (all 43 notes, both forms, 3 runs each = 258 turns):
+Measure the present working tree (all 49 notes, both forms, 3 runs each = 294 turns):
 
 ```sh
 bun deploy/notes.ts --src .
@@ -89,7 +89,7 @@ No check conditions were changed after running.
 
 ## Results: All 40 notes (`6348f0f1` vs After)
 
-Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
+Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 8 single-ability lines combined at **854 characters** (limit 860, up from 7 lines / 697 characters after adding `small`), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**800 characters** with section header for the 7 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
 
 On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 6 runs, but on 4 of 6 runs it wrote `"Chaque lundi à 9h"` in French in `"when"`, which `src/when.ts` parsed as every day (`[0..6]`) at `09:00` instead of Mondays (`[1]`). Adding `"when":"English"` in `ABILITIES.routines` fixed this for all languages (6 of 6 exact Mondays at `09:00` after).
 
@@ -162,7 +162,7 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 | **All 40 notes, Later turn (120)** | **—** | **—** | **—** | **120 of 120** | **0** | **0** |
 | **All 40 notes, Overall (240)** | **194 of 198 (`6348f0f1`, #1–#33)** | **0** | **4** | **240 of 240** | **0** | **0** |
 
-## Quest 27: The God's own to-do list (notes #41–#43 + regression checks)
+## Quest 27: The God's own to-do list (original notes #41–#43, now #47–#49, plus regression checks)
 
 Three new notes were added to `NOTES` in `deploy/notes.ts` (all checks written before the first run, judged strictly by stored documents in `store.all("todo")`, `store.all("quest")`, `store.all("habit")`, and `store.get("message", id)`, never loosened). On all 40 older notes (`#1`–`#40`), any to-do created is recorded in `newTodoCount` / `needlessTodoCount` and counted as a fault.
 
@@ -210,6 +210,11 @@ Three new notes were added to `NOTES` in `deploy/notes.ts` (all checks written b
 Measured on the fixed standing state with note #1 (`wish-1`) for the first turn, an unchanged later turn, and a later turn with one changed to-do (no model calls, `bun deploy/notes.ts --src . --sizes-only`).
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
+
+The combined limit is 1,100 characters (860 plus 240 for to-dos). The two measurements below predate this merge.
+
+### Quest 27 measurement
+
 - **To-do ability line (`prompts.ABILITIES.todo`):** **240** characters (limit: 240; 1 line, no word lists; up from 222 characters after tuning `after N` vs `with N`, deferred wish parts, and asked-only promises).
 - **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **939** characters (limit: 940 = 700 + 240), decided strictly by workspace state and sent once on the first turn of a thread:
   - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on, to-dos on): 7 lines = **871** characters (**884** characters including section header and newlines; was **643** before Quest 27).
@@ -229,6 +234,26 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 | 121 |
 | **Total** | **2,256** | **851** | **3,047** | **172** | **3,463** | **213** | **298** |
+
+### Main measurement
+
+- **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **854** characters (limit: 860), decided strictly by workspace state and sent once on the first turn of a thread:
+  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 7 lines = **787** characters (**800** characters including section header and newlines).
+  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 3 lines (`small`, `routines`, `remember`) = **326** characters (**339** characters with header).
+  - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
+- **Proven turn lengths on the standing state:**
+  - **First turn:** **3,204** characters (399 fixed + 800 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+948** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 7 state-allowed ability lines without keyword guessing (including `small`), and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
+  - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
+
+| Part | Before `6348f0f1` First | Before `6348f0f1` Later | Keyword-gated `538843bc` First | Keyword-gated `538843bc` Later | After First | After Later |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
+| Descriptions of single abilities | 0 | 0 | 0 | 0 | 800 | 0 |
+| Instructions from the folder | 0 | 0 | 644 | 0 | 643 | 0 |
+| State | 738 | 654 | 754 | 0 | 955 | 0 |
+| Chat | 286 | 0 | 286 | 0 | 286 | 0 |
+| Notes | 121 | 121 | 121 | 121 | 121 | 121 |
+| **Total** | **2,256** | **851** | **2,204** | **172** | **3,204** | **172** |
 
 ## One wish, one quest (25 December 2026)
 
@@ -277,3 +302,25 @@ Copied verbatim from `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/01-q
 ```json
 {"reply":"Quest 10 is stuck because the only repair was partial: variant logo names are still missed, and docs/acme.png still wins as a sure logo.\nI'm sending the team one exact repair for both faults, with tests. Not proven fixed yet.","asks":false,"answers":[],"notes":[{"id":"-q10-1","became":"steer","quest":10,"why":"Both must findings stayed open for 3 rounds after a partial repair; sending an exact repair."}],"quests":[],"fix":{"do":"repair","text":"Fix both open findings in src/logo.ts and deploy/tests/logo.ts on the existing quest branch. Finish both; a partial change to normalizeStem is not enough.\n\n1. Variant names (matchLogoName)\n- Keep exact names (logo, icon, <repo>-logo, with size or -light/-dark suffixes) at rank 1. Lowercase repo in every comparison, including `${repo}-logo`.\n- Then split the stem into whole words on '-', '_', '.' and spaces. If one word is logo, icon, brand or favicon and the remaining words are colour, shape or variant words, return a candidate with rank 2, behind all exact names. Cover at least blue, primary, white, black and amarelo, and single letters such as B.\n- Must match: logo-icon-blue.svg (repository root), assets/logo_primary.svg, assets/logo_white.svg, assets/logo_black.svg, docs/brand/logo_B_amarelo.svg. Must not match on part of a word, such as 'catalogo' or 'iconography'.\n- All of these must appear in the settings list. Trace the caller that builds that list and make sure it does not drop rank 2. If logo-icon-blue.svg is the only picture, choice() must pick it.\n\n2. Pictures named only like the repository (base === repo)\n- Stop returning rank 1 with namedLogo=true. Rank them behind real logo names and mark them as repository-named, so the 4:1 allowance in shapeOf does not apply.\n- They may be sure only when nearly square (long side / short side at most 1.25) AND the README alt text does not contain screenshot, diagram, demo or preview, ignoring case. Otherwise choice() must not pick them: keep the sigil, but still offer the picture in the settings list.\n- choice() must respect rank, not input order.\n- Remove the 'BUG:' comment once fixed.\n\n3. Tests in deploy/tests/logo.ts\nReplace the bare name list with real assertions that call the functions in src/logo.ts:\n- each of the five variant names is a candidate, ranked behind logo.svg, and is in the settings list;\n- a repository whose only picture is a root logo-icon-blue.svg gets that logo;\n- repository acme with docs/acme.png, 1280x720, alt 'Screenshot of Acme': not chosen, sigil kept, still offered;\n- a square acme.png with alt 'Screenshot of Acme': not chosen, still offered;\n- a square acme.png with neutral alt text: chosen;\n- exact names logo.svg and icon.png still work.\n\nDone means: `bun deploy/tests/logo.ts` passes with these assertions, and the summary includes its output.","tier":"party","model":"","after":0,"minutes":0}}
 ```
+
+## Schedule changes in chat (Quest 42)
+
+Added `"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true]` and the Schedules-page-only rule for settling the owner's own threads into `ABILITIES.routines`, while keeping both prompt limits unchanged:
+
+- **Fixed prompt (`prompts.GOD`):** **399** characters (limit: **400**, unchanged).
+- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **695** characters (limit: **700**).
+- **New notes in `deploy/notes.ts`:** `#41` (`schedule-time-en`), `#42` (`schedule-interval-pt`), `#43` (`schedule-off`), `#44` (`schedule-run-now`).
+- **Commands to measure before and after (3 runs each):**
+  - After: `bun deploy/notes.ts --src . --runs 3 --only schedule,repeats,how-to,skill,room-fact`
+  - Before (existing kinds on previous commit): `bun deploy/notes.ts --src "$wt" --runs 3 --only repeats,how-to,skill,room-fact`
+- **Status:** not measured (real model runs were not executed in the write-only task step).
+
+| # | Kind | Note | Before (First) | Before (Later) | After (First) | After (Later) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 11, 12, 30 | repeats | Existing routine notes (`repeat-1`, `repeat-2`, `repeat-fr`) | not measured | not measured | not measured | not measured |
+| 21–23, 31, 37–40 | how-to / skill | Existing folder skill notes (`howto-*`, `skill-*`) | not measured | not measured | not measured | not measured |
+| 26–27 | room fact | Existing room fact notes (`room-fact-1`, `room-fact-2`) | not measured | not measured | not measured | not measured |
+| 41 | schedule | Tidy the memory at 5 in the morning. | — | — | not measured | not measured |
+| 42 | schedule | Limpa as threads a cada 3 horas. | — | — | not measured | not measured |
+| 43 | schedule | Stop learning at night. | — | — | not measured | not measured |
+| 44 | schedule | Clear the threads now. | — | — | not measured | not measured |

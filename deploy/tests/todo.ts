@@ -46,7 +46,7 @@ try {
   need(prompts.GOD.length <= 400 && prompts.GOD_LIMIT === 400, `GOD exceeded 400 chars: ${prompts.GOD.length}`)
   need(!prompts.ABILITIES.todo.includes("\n") && prompts.ABILITIES.todo.length <= 240 && prompts.TODO_ABILITY_LIMIT === 240,
     `todo ability line invalid (${prompts.ABILITIES.todo.length} chars): ${prompts.ABILITIES.todo}`)
-  need(prompts.ABILITIES_LIMIT === 940 && prompts.abilitiesText(prompts.ABILITIES_ORDER).length <= prompts.ABILITIES_LIMIT,
+  need(prompts.ABILITIES_LIMIT === 1100 && prompts.abilitiesText(prompts.ABILITIES_ORDER).length <= prompts.ABILITIES_LIMIT,
     `ABILITIES exceeded limit: ${prompts.abilitiesText(prompts.ABILITIES_ORDER).length} > ${prompts.ABILITIES_LIMIT}`)
 
   // --- 2. Pure helpers in src/todowords.ts ---
@@ -814,6 +814,21 @@ try {
       eq(cur.state, "open", `${id} must stay open after Put back and 3 ticks`)
       eq(cur.due, undefined, `${id} must stay not due after Put back and 3 ticks`)
     }
+  }
+
+  // A reply that quotes a to-do line, its wake or its answer carries the to-do's words, so it is for the owner alone too.
+  {
+    const { ownerOnlyMessage } = await import("../../src/member.ts")
+    const project = store.all("project")[0]!.id
+    const said = (m: object) => store.save("message", { project, from: "you", text: "x", at: T0, ...m } as import("../../src/types.ts").Message)
+    said({ id: "own-line", from: "god", todos: [{ what: "added", text: "Private to-do" }] })
+    said({ id: "own-wake", todo: { id: "td-own", why: "time" } })
+    said({ id: "own-answer", from: "god", todoOnly: true })
+    for (const message of ["own-line", "own-wake", "own-answer"]) {
+      need(ownerOnlyMessage(store.get("message", message)!), `${message} must stay the owner's`)
+      need(ownerOnlyMessage(said({ id: `re-${message}`, re: { message, text: "Private to-do", from: "god" } })), `a reply that quotes ${message} must stay the owner's`)
+    }
+    need(!ownerOnlyMessage(said({ id: "plain" })), "an ordinary message is for everybody in the chat")
   }
 
   console.log("All to-do engine checks passed (limits, todowords, after/with/stopped/time/now-no-circle, 3-day once, 7-day Done, no doubles, max 20, owner order + fresh start, wake original words/media/author, chat lines, rooms/guests).")

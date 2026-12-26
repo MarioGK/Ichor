@@ -60,14 +60,13 @@ export function resolveView({
   const agentOpen = seen && activeRoute === "workspace-agent"
   const godOpen = seen && activeRoute === "workspace-god"
   const prevView = base ? lastViews.get(base) : undefined
-  const backTo = prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "tavern" || prevView === "trophies" || prevView === "history" || prevView === "chat"
+  const backTo = prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
     ? `${base}/${prevView}`
     : base
   const backLabel = prevView === "board" ? "Back to the quest board"
     : prevView === "todo" ? "Back to To-do"
     : prevView === "leaders" ? "Back to the Heroes"
     : prevView === "trophies" ? "Back to the Trophy hall"
-    : prevView === "tavern" ? "Back to the tavern"
     : prevView === "history" ? "Back to History"
     : prevView === "chat" ? "Back to the God"
     : "Back to the map"
@@ -75,7 +74,6 @@ export function resolveView({
     : prevView === "todo" ? "To-do"
     : prevView === "leaders" ? "Heroes"
     : prevView === "trophies" ? "Trophies"
-    : prevView === "tavern" ? "Tavern"
     : prevView === "history" ? "History"
     : prevView === "chat" ? "God"
     : "Map"
@@ -116,6 +114,6 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
     if (route.view && route.view !== "atlas") return `w/${route.id}`
     return undefined
   }
-  if (route.at === "servers" || route.at === "settings") return ""
+  if (route.at === "servers" || route.at === "quota" || route.at === "skills" || route.at === "schedules" || route.at === "settings") return ""
   return undefined
 }
