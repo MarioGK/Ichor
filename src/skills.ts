@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import * as homeFolder from "./home.ts"
 import { privateTable } from "./private-store.ts"
 import { looksSecret } from "./secret.ts"
+import { skillBringScript } from "./skill-bring.ts"
 import { skillDispatch } from "./skill-dispatch.ts"
 import { run } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
@@ -65,7 +66,6 @@ const LOCK_FILE = ".agents/.skill-lock.json"
 const ICHOR_MANIFEST = ".ichor/skills.json"
 /** One line `NAME HASH` while a fresh install is between moving its folder in and listing it. */
 const ICHOR_UNFINISHED = ".ichor/skills.unfinished"
-const ICHOR_LOCK = ".ichor/skills.lock"
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 const HEX64 = /^[0-9a-f]{64}$/
@@ -418,307 +418,7 @@ fi
 echo "@done"
 `
 
-const BRING_SCRIPT = `set -e
-${HASH_DIR_FN}
-mkdir -p "$HOME/.ichor"
-exec 9>"$HOME/${ICHOR_LOCK}"
-flock -w 120 9
-
-tmpin=$(mktemp "$HOME/.ichor/.in.XXXXXX")
-HASH_TMP=$(mktemp -d)
-trap 'rm -rf "$tmpin" "$HASH_TMP"' EXIT
-cat > "$tmpin"
-last_line=$(tail -n 1 "$tmpin" 2>/dev/null || true)
-if [ "$last_line" != "END" ]; then
-  echo "@truncated"
-  exit 1
-fi
-
-# Recover any interrupted fallback swap before cleaning up stale staging/removal folders (safe under flock).
-if [ -d "$HOME/${CANONICAL_DIR}" ]; then
-  for sw in "$HOME/${CANONICAL_DIR}"/.ichor-swap.*; do
-    [ -d "$sw" ] || continue
-    sw_base="\${sw##*/}"
-    sw_rest="\${sw_base#.ichor-swap.}"
-    sw_name="\${sw_rest%.*}"
-    sw_target="$HOME/${CANONICAL_DIR}/$sw_name"
-    if [ -n "$sw_name" ] && [ ! -e "$sw_target" ] && [ ! -L "$sw_target" ]; then
-      if [ -d "$sw/old" ]; then
-        mv -n -T "$sw/old" "$sw_target" 2>/dev/null || true
-      elif [ -d "$sw/dir" ]; then
-        mv -n -T "$sw/dir" "$sw_target" 2>/dev/null || true
-      fi
-    fi
-    if [ -e "$sw_target" ] || [ -L "$sw_target" ]; then
-      rm -rf "$sw" 2>/dev/null || true
-    fi
-  done
-  rm -rf "$HOME/${CANONICAL_DIR}"/.ichor-tmp.* "$HOME/${CANONICAL_DIR}"/.ichor-rm.* 2>/dev/null || true
-fi
-
-KNOWN_DIRS=(${KNOWN_DIRS_BASH})
-EXTRA_DIRS=(${EXTRA_DIRS_BASH})
-
-in_lock_file() {
-  local name="$1"
-  [ -f "$HOME/${LOCK_FILE}" ] || return 1
-  tr -d ' \\t\\r\\n' < "$HOME/${LOCK_FILE}" | grep -qF "\\"$name\\":{"
-}
-
-exists_anywhere() {
-  local name="$1"
-  local rel p
-  for rel in "\${KNOWN_DIRS[@]}"; do
-    p="$HOME/$rel/$name"
-    if [ -e "$p" ] || [ -L "$p" ]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
-exists_in_extra() {
-  local name="$1"
-  local rel p
-  for rel in "\${EXTRA_DIRS[@]}"; do
-    p="$HOME/$rel/$name"
-    if [ -e "$p" ] || [ -L "$p" ]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
-links_intact() {
-  local name="$1"
-  local l1="$HOME/.claude/skills/$name"
-  local l2="$HOME/.gemini/config/skills/$name"
-  [ -L "$l1" ] && [ "$(readlink -- "$l1")" = "../../.agents/skills/$name" ] || return 1
-  [ -L "$l2" ] && [ "$(readlink -- "$l2")" = "../../../.agents/skills/$name" ] || return 1
-  return 0
-}
-
-is_unchanged_ours() {
-  local name="$1" old_hash="$2"
-  local target="$HOME/${CANONICAL_DIR}/$name"
-  if in_lock_file "$name"; then return 1; fi
-  if exists_in_extra "$name"; then return 1; fi
-  [ -d "$target" ] && [ ! -L "$target" ] || return 1
-  links_intact "$name" || return 1
-  local cur_hash
-  cur_hash=$(hash_dir "$target" 2>/dev/null || true)
-  [ "$cur_hash" = "$old_hash" ]
-}
-
-declare -A state_hash
-declare -A state_commit
-dirty=0
-
-write_manifest() {
-  local tmpf="$HOME/${ICHOR_MANIFEST}.tmp.$$"
-  {
-    printf '{"version":1,"skills":{'
-    local first=1 name h c
-    for name in $(printf '%s\\n' "\${!state_hash[@]}" | LC_ALL=C sort); do
-      [ -n "$name" ] || continue
-      h="\${state_hash[$name]}"
-      c="\${state_commit[$name]}"
-      if [ "$first" = "0" ]; then printf ','; fi
-      first=0
-      printf '"%s":{"name":"%s","hash":"%s","commit":"%s","places":[".agents/skills/%s",".claude/skills/%s",".gemini/config/skills/%s"]}' \\
-        "$name" "$name" "$h" "$c" "$name" "$name" "$name"
-    done
-    printf '}}\\n'
-  } > "$tmpf"
-  chmod 0600 "$tmpf" 2>/dev/null || true
-  mv -f "$tmpf" "$HOME/${ICHOR_MANIFEST}"
-}
-
-# A fresh install that was cut after its folder was moved in but before it was listed: take away what is still
-# exactly ours, so that it can be installed anew. The intent goes last, so a cut here is repaired next time too.
-if [ -f "$HOME/${ICHOR_UNFINISHED}" ]; then
-  u_name=""
-  u_hash=""
-  IFS=' ' read -r u_name u_hash < "$HOME/${ICHOR_UNFINISHED}" || true
-  u_target="$HOME/${CANONICAL_DIR}/$u_name"
-  if [[ "$u_name" =~ ^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$ ]] &&
-    ! grep -qF "\\"$u_name\\":{\\"name\\":\\"$u_name\\"" "$HOME/${ICHOR_MANIFEST}" 2>/dev/null &&
-    ! in_lock_file "$u_name" && ! exists_in_extra "$u_name" &&
-    [ -d "$u_target" ] && [ ! -L "$u_target" ] &&
-    [ "$(hash_dir "$u_target" 2>/dev/null || true)" = "$u_hash" ]; then
-    l1="$HOME/.claude/skills/$u_name"
-    l2="$HOME/.gemini/config/skills/$u_name"
-    if [ -L "$l1" ] && [ "$(readlink -- "$l1")" = "../../.agents/skills/$u_name" ]; then rm -f -- "$l1"; fi
-    if [ -L "$l2" ] && [ "$(readlink -- "$l2")" = "../../../.agents/skills/$u_name" ]; then rm -f -- "$l2"; fi
-    rmtmp=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-rm.XXXXXX")
-    mv -T "$u_target" "$rmtmp/old"
-    rm -rf "$rmtmp"
-  fi
-  rm -f -- "$HOME/${ICHOR_UNFINISHED}"
-fi
-
-# First pass: load KEEP entries and verify they are still intact.
-while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
-  if [ "$cmd" = "KEEP" ]; then
-    name="$a1"; old_hash="$a2"; old_commit="$a3"
-    if is_unchanged_ours "$name" "$old_hash"; then
-      state_hash["$name"]="$old_hash"
-      state_commit["$name"]="$old_commit"
-      printf '@kept\\t%s\\t%s\\n' "$name" "$old_hash"
-    else
-      dirty=1
-      printf '@tampered\\t%s\\n' "$name"
-    fi
-  elif [ "$cmd" = "PRE" ]; then
-    # Previous manifest entry for skills we are about to update or remove (kept until processed).
-    state_hash["$a1"]="$a2"
-    state_commit["$a1"]="$a3"
-  fi
-done < "$tmpin"
-
-# Second pass: REMOVE and INSTALL actions.
-while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
-  if [ "$cmd" = "REMOVE" ]; then
-    name="$a1"; old_hash="$a2"
-    if is_unchanged_ours "$name" "$old_hash"; then
-      l1="$HOME/.claude/skills/$name"
-      l2="$HOME/.gemini/config/skills/$name"
-      [ -L "$l1" ] && [ "$(readlink -- "$l1")" = "../../.agents/skills/$name" ] && rm -f -- "$l1"
-      [ -L "$l2" ] && [ "$(readlink -- "$l2")" = "../../../.agents/skills/$name" ] && rm -f -- "$l2"
-      target="$HOME/${CANONICAL_DIR}/$name"
-      rmtmp=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-rm.XXXXXX")
-      mv -T "$target" "$rmtmp/old"
-      rm -rf "$rmtmp"
-      unset 'state_hash[$name]' 2>/dev/null || true
-      unset 'state_commit[$name]' 2>/dev/null || true
-      dirty=1
-      write_manifest
-      printf '@removed\\t%s\\n' "$name"
-    else
-      unset 'state_hash[$name]' 2>/dev/null || true
-      unset 'state_commit[$name]' 2>/dev/null || true
-      dirty=1
-      write_manifest
-      printf '@kept_foreign\\t%s\\n' "$name"
-    fi
-  elif [ "$cmd" = "INSTALL" ]; then
-    name="$a1"; new_hash="$a2"; old_hash="$a3"; commit="$a4"; tar_b64="$a5"
-    mkdir -p "$HOME/${CANONICAL_DIR}"
-    target="$HOME/${CANONICAL_DIR}/$name"
-    if [ "$old_hash" = "-" ]; then
-      if in_lock_file "$name" || exists_anywhere "$name"; then
-        printf '@foreign\\t%s\\texists\\n' "$name"
-        continue
-      fi
-      stage=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-tmp.XXXXXX")
-      mkdir -p "$stage/dir"
-      if ! (umask 022; printf '%s' "$tar_b64" | base64 -d | tar --no-same-owner -xf - -C "$stage/dir"); then
-        rm -rf "$stage"
-        printf '@error\\t%s\\ttar_failed\\n' "$name"
-        exit 1
-      fi
-      got_hash=$(hash_dir "$stage/dir" 2>/dev/null || true)
-      if [ "$got_hash" != "$new_hash" ]; then
-        rm -rf "$stage"
-        printf '@error\\t%s\\thash_mismatch\\n' "$name"
-        exit 1
-      fi
-      # Say what is about to be installed, so that a cut before the list is written can be undone.
-      intent=$(mktemp "$HOME/${ICHOR_UNFINISHED}.XXXXXX")
-      printf '%s %s\\n' "$name" "$new_hash" > "$intent"
-      chmod 0600 "$intent" 2>/dev/null || true
-      mv -f "$intent" "$HOME/${ICHOR_UNFINISHED}"
-      mv -n -T "$stage/dir" "$target" 2>/dev/null || true
-      if [ -e "$stage/dir" ]; then
-        rm -rf "$stage"
-        rm -f -- "$HOME/${ICHOR_UNFINISHED}"
-        printf '@foreign\\t%s\\tappeared\\n' "$name"
-        continue
-      fi
-      mkdir -p "$HOME/.claude/skills" "$HOME/.gemini/config/skills"
-      l1="$HOME/.claude/skills/$name"
-      l2="$HOME/.gemini/config/skills/$name"
-      if ! ln -s -T "../../.agents/skills/$name" "$l1" 2>/dev/null; then
-        mv -T "$target" "$stage/rollback" 2>/dev/null || true
-        rm -rf "$stage"
-        rm -f -- "$HOME/${ICHOR_UNFINISHED}"
-        printf '@foreign\\t%s\\tlink_exists\\n' "$name"
-        continue
-      fi
-      if ! ln -s -T "../../../.agents/skills/$name" "$l2" 2>/dev/null; then
-        rm -f -- "$l1"
-        mv -T "$target" "$stage/rollback" 2>/dev/null || true
-        rm -rf "$stage"
-        rm -f -- "$HOME/${ICHOR_UNFINISHED}"
-        printf '@foreign\\t%s\\tlink_exists\\n' "$name"
-        continue
-      fi
-      rm -rf "$stage"
-      state_hash["$name"]="$new_hash"
-      state_commit["$name"]="$commit"
-      dirty=1
-      write_manifest
-      rm -f -- "$HOME/${ICHOR_UNFINISHED}"
-      printf '@installed\\t%s\\t%s\\n' "$name" "$new_hash"
-    else
-      if ! is_unchanged_ours "$name" "$old_hash"; then
-        unset 'state_hash[$name]' 2>/dev/null || true
-        unset 'state_commit[$name]' 2>/dev/null || true
-        dirty=1
-        write_manifest
-        printf '@tampered\\t%s\\n' "$name"
-        continue
-      fi
-      stage=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-swap.$name.XXXXXX")
-      mkdir -p "$stage/dir"
-      if ! (umask 022; printf '%s' "$tar_b64" | base64 -d | tar --no-same-owner -xf - -C "$stage/dir"); then
-        rm -rf "$stage"
-        printf '@error\\t%s\\ttar_failed\\n' "$name"
-        exit 1
-      fi
-      got_hash=$(hash_dir "$stage/dir" 2>/dev/null || true)
-      if [ "$got_hash" != "$new_hash" ]; then
-        rm -rf "$stage"
-        printf '@error\\t%s\\thash_mismatch\\n' "$name"
-        exit 1
-      fi
-      # Prefer single-syscall RENAME_EXCHANGE (zero window where $target is absent).
-      # On older coreutils without --exchange, ignore HUP/PIPE across the two renames and keep old/dir in
-      # .ichor-swap.<name>.* so an abrupt kill between the two renames restores old instead of deleting it.
-      trap '' HUP PIPE
-      if mv --exchange -T "$stage/dir" "$target" 2>/dev/null; then
-        rm -rf "$stage"
-      else
-        if ! mv -T "$target" "$stage/old"; then
-          trap - HUP PIPE
-          rm -rf "$stage"
-          printf '@error\\t%s\\tswap_old_failed\\n' "$name"
-          exit 1
-        fi
-        if ! mv -T "$stage/dir" "$target"; then
-          mv -T "$stage/old" "$target" 2>/dev/null || true
-          trap - HUP PIPE
-          rm -rf "$stage"
-          printf '@error\\t%s\\tswap_new_failed\\n' "$name"
-          exit 1
-        fi
-        rm -rf "$stage"
-      fi
-      state_hash["$name"]="$new_hash"
-      state_commit["$name"]="$commit"
-      dirty=1
-      write_manifest
-      trap - HUP PIPE
-      printf '@updated\\t%s\\t%s\\n' "$name" "$new_hash"
-    fi
-  fi
-done < "$tmpin"
-
-if [ "$dirty" = "1" ]; then
-  write_manifest
-fi
-echo "@done"
-`
+const BRING_SCRIPT = skillBringScript(HASH_DIR_FN, KNOWN_DIRS_BASH, EXTRA_DIRS_BASH)
 
 const TAKE_READ_SCRIPT = `set -e
 ${HASH_DIR_FN}
@@ -925,7 +625,7 @@ function parseIchorManifest(b64: string): Map<string, IchorManifestEntry> {
       out.set(name, {
         name,
         hash: v.hash,
-        commit: typeof v.commit === "string" ? v.commit : "",
+        commit: typeof v.commit === "string" && /^[a-f0-9]{7,64}$/.test(v.commit) ? v.commit : "",
         places: Array.isArray(v.places) ? v.places.filter((x): x is string => typeof x === "string") : [],
       })
     }
@@ -952,6 +652,7 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
   let lockBy = new Map<string, string>()
   const entriesByName = new Map<string, DiskEntry[]>()
   const anyPresent = new Set<string>()
+  const extraPresent = new Set<string>()
   const unfinished = new Set<string>()
   const hashes = new Map<string, string>()
   const heads = new Map<string, string>()
@@ -963,11 +664,12 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
       lockBy = parseSkillLock(line.slice("@lock ".length).trim())
     } else if (line.startsWith("@unfinished\t")) {
       const name = line.slice("@unfinished\t".length)
-      if (name) unfinished.add(name)
+      if (SLUG.test(name)) unfinished.add(name)
     } else if (line.startsWith("@entry\t")) {
       const [, place = "", name = "", hasSkill = "0", isLink = "0", linkTarget = "", realPath = ""] = line.split("\t")
       if (!place || !name) continue
       anyPresent.add(name)
+      if (EXTRA_KNOWN_DIRS.includes(place)) extraPresent.add(name)
       if (hasSkill !== "1") continue
       let list = entriesByName.get(name)
       if (!list) {
@@ -1002,14 +704,13 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
     let tampered = false
     if (rec && !by) {
       const canon = list.find(e => e.place === CANONICAL_DIR)
-      const inExtra = list.some(e => EXTRA_KNOWN_DIRS.includes(e.place))
       const linksOk = INSTALL_LINKS.every(l => {
         const entry = list.find(e => e.place === l.dir)
         return !!entry && entry.isLink && entry.linkTarget === `${l.prefix}${name}`
       })
       const canonOk = !!canon && !canon.isLink
       const hashOk = full ? diskHash === rec.hash : (!prevInfo?.tampered && (!diskHash || diskHash === rec.hash))
-      if (canonOk && linksOk && !inExtra && hashOk) {
+      if (canonOk && linksOk && !extraPresent.has(name) && hashOk) {
         ours = true
       } else {
         ours = false
@@ -1112,13 +813,45 @@ async function bringSkills(server: Server, background?: { signal?: AbortSignal }
     const current = () => background ? eligible(server.id, background.signal) : server
     const source = current()
     if (!source || !isLibraryReady()) return
-    const scan = await scanServer(source, false)
-    const target = current()
-    if (!target || !isLibraryReady()) return
-    const desired = desiredForServer(target)
+    async function send(target: Server, lines: string[]) {
+      lines.push("END")
+      const r = await run(target, BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
+      if (!r.ok || !/^@done$/m.test(r.out)) {
+        const why = r.err || "Could not bring skills to this server."
+        const prev = serverStates.get(server.id)
+        if (prev) serverStates.set(server.id, { ...prev, online: false, why })
+        notifySkills()
+        throw new Error(why)
+      }
+    }
 
+    let scan = await scanServer(source, true)
+    let target = current()
+    if (!target || !isLibraryReady()) return
+    // A fallback swap may also have stopped between renames, leaving only dangling links.
+    // Let the locked script restore it before deciding whether an update is safe.
+    if (scan.unfinished.size || [...scan.ichor.keys()].some(name => !scan.skills.has(name))) {
+      const desired = desiredForServer(target)
+      const recovery: string[] = []
+      for (const [name, rec] of scan.ichor) {
+        recovery.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+      }
+      for (const name of scan.unfinished) {
+        const want = desired.get(name)
+        recovery.push(`RECOVER ${name} ${want?.hash ?? "-"} ${want?.commit || "-"}`)
+      }
+      await send(target, recovery)
+      const after = current()
+      if (!after || !isLibraryReady()) return
+      scan = await scanServer(after, true)
+      if (scan.unfinished.size) throw new Error("Skill recovery is incomplete.")
+      target = current()
+      if (!target || !isLibraryReady()) return
+    }
+
+    const desired = desiredForServer(target)
     const lines: string[] = []
-    let needsAction = scan.unfinished.size > 0
+    let needsAction = false
 
     for (const [name, rec] of scan.ichor) {
       const want = desired.get(name)
@@ -1127,7 +860,7 @@ async function bringSkills(server: Server, background?: { signal?: AbortSignal }
         lines.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
         lines.push(`REMOVE ${name} ${rec.hash}`)
         needsAction = true
-      } else if (rec.hash !== want.hash) {
+      } else if (info?.ours && rec.hash !== want.hash) {
         lines.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
         const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
         lines.push(`INSTALL ${name} ${want.hash} ${rec.hash} ${want.commit || "0000000"} ${tarB64}`)
@@ -1143,9 +876,7 @@ async function bringSkills(server: Server, background?: { signal?: AbortSignal }
 
     for (const [name, want] of desired) {
       if (scan.ichor.has(name)) continue
-      // Foreign skill in any known place or .skill-lock.json: never touch it. A cut install of ours is asked again:
-      // the script removes it only while it is unchanged, and says `@foreign` otherwise.
-      if (scan.lockBy.has(name) || (scan.anyPresent.has(name) && !scan.unfinished.has(name))) continue
+      if (scan.lockBy.has(name) || scan.anyPresent.has(name)) continue
       const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
       lines.push(`INSTALL ${name} ${want.hash} - ${want.commit || "0000000"} ${tarB64}`)
       needsAction = true
@@ -1153,15 +884,7 @@ async function bringSkills(server: Server, background?: { signal?: AbortSignal }
 
     if (!needsAction) return
 
-    lines.push("END")
-    const r = await run(target, BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
-    if (!r.ok || !/^@done$/m.test(r.out)) {
-      const why = r.err || "Could not bring skills to this server."
-      const prev = serverStates.get(server.id)
-      if (prev) serverStates.set(server.id, { ...prev, online: false, why })
-      notifySkills()
-      throw new Error(why)
-    }
+    await send(target, lines)
 
     // Refresh state with a full scan so view() immediately reflects exact hashes and foreign detections.
     const refresh = current()
@@ -1674,37 +1397,49 @@ export async function look(): Promise<void> {
 
 // Subscriptions for library and server transitions.
 let lastHomeCommit = ""
+let libraryReady = false
 homeFolder.listenHome(() => {
   const lib = homeFolder.library()
   reconcileRemovedFromLibrary()
-  if (lib.commit && lib.commit !== lastHomeCommit) {
+  const ready = isLibraryReady()
+  const firstSnapshot = ready && !libraryReady
+  libraryReady = ready
+  if (firstSnapshot || (lib.commit && lib.commit !== lastHomeCommit)) {
     lastHomeCommit = lib.commit
-    markAllServersForBring()
+    markAllServersForBring(firstSnapshot)
   }
   notifySkills()
 })
 
-const wasOnline = new Map<string, boolean>()
+const connections = new Map<string, { up: boolean; connected: boolean }>()
+function rememberConnection(s: Server) {
+  const previous = connections.get(s.id)
+  const up = canLoopTouch(s)
+  const connected = !!s.agent?.connected
+  connections.set(s.id, { up, connected })
+  return { up, wasUp: previous?.up, reconnected: connected && !previous?.connected }
+}
+
 listen(c => {
   if (c.kind !== "server") return
   if ("gone" in c) {
     serverStates.delete(c.gone)
-    wasOnline.delete(c.gone)
+    connections.delete(c.gone)
+    retryAfter.delete(c.gone)
     bringWanted.delete(c.gone)
     fullWanted.delete(c.gone)
     notifySkills()
     return
   }
   const s = c.doc
-  const nowUp = canLoopTouch(s)
-  const prevUp = wasOnline.get(s.id) ?? false
-  wasOnline.set(s.id, nowUp)
-  if (nowUp && !prevUp) {
+  const { up, wasUp, reconnected } = rememberConnection(s)
+  if (up && (!wasUp || reconnected)) {
     bringWanted.add(s.id)
     fullWanted.add(s.id)
     retryAfter.delete(s.id)
+    decisions.wake(s.id)
   }
-  if (!nowUp && prevUp) {
+  if (!up && wasUp) {
     const prev = serverStates.get(s.id)
     if (prev && prev.online) serverStates.set(s.id, { ...prev, online: false, why: s.load?.error || "Offline." })
   }
@@ -1713,7 +1448,7 @@ listen(c => {
 
 /**
  * Background loop for skill syncing and server scanning.
- * - Wakes on owner decisions. Periodic work also picks up library changes and servers coming back online.
+ * - Wakes on owner decisions, reconnects and the first library snapshot. Periodic work retries failures.
  * - Quick look (directory & manifest list, no file hashing) about every 30 s.
  * - Full scan (with content hashes) about every 5 minutes, after a change, and when `look()` is called.
  * - Never calls a rented machine that is not awake, and one slow server never holds up the others.
@@ -1721,9 +1456,8 @@ listen(c => {
 export async function skillsLoop(signal?: AbortSignal): Promise<void> {
   // Seed initial online servers for first sync + full scan.
   for (const s of all("server")) {
-    const up = canLoopTouch(s)
-    wasOnline.set(s.id, up)
-    if (up) {
+    if (rememberConnection(s).up) {
+      retryAfter.delete(s.id)
       bringWanted.add(s.id)
       fullWanted.add(s.id)
     }
@@ -1752,7 +1486,6 @@ export async function skillsLoop(signal?: AbortSignal): Promise<void> {
         if (needsBring) {
           await bringSkills(s, { signal })
           retryAfter.delete(s.id)
-          if (needsFull && !serverStates.get(s.id)?.fullAt) await scan(true)
         } else {
           const scanned = await scan(needsFull)
           retryAfter.delete(s.id)
