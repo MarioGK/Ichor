@@ -76,7 +76,7 @@ const sum = (r: LaneRow) => r.steps.reduce((a, s) => a + s.minutes, 0)
     "Longest: Building 3 min",
     "Ran beside: none",
     "Waited for other quests: no",
-    "Merge conflict in another quest right after it: none recorded",
+    "Another quest had to join again right after it: none recorded",
     "Pictures: 1",
     "Commit: 012345678",
     "https://example.test/81",
@@ -117,7 +117,9 @@ const sum = (r: LaneRow) => r.steps.reduce((a, s) => a + s.minutes, 0)
   const q = mkQuest({ n: 85 })
   const others = [
     q,
-    mkQuest({ n: 80, state: "working", at: min(0), ended: undefined, events: [] }),
+    mkQuest({ n: 80, state: "working", at: min(0), ended: undefined, events: [{ at: min(0), what: "posted" }, { at: min(1), what: "begun", n: 1, server: "gamma" }] }),
+    // Open all the time, but paused before Q85 was posted.
+    mkQuest({ n: 76, state: "paused", at: min(0), ended: undefined, events: [{ at: min(0), what: "posted" }, { at: min(0), what: "begun", n: 1, server: "gamma" }, { at: min(1), what: "paused" }] }),
     mkQuest({ n: 79, at: min(4), ended: min(20), events: events(4, 10, 15, 20) }),
     mkQuest({ n: 78, at: min(0), ended: min(2) }),
     mkQuest({ n: 77, project: "p2" }),
@@ -146,12 +148,30 @@ const sum = (r: LaneRow) => r.steps.reduce((a, s) => a + s.minutes, 0)
   ] })
   const hit = row(q, [other])
   same(hit.clashed, [88], "clashed")
-  need(tellLane([hit]).includes("Merge conflict in another quest right after it: Q88"), tellLane([hit]))
+  need(tellLane([hit]).includes("Another quest had to join again right after it: Q88"), tellLane([hit]))
   const between = mkQuest({ n: 89, at: min(0), ended: min(8.5) })
   same(row(q, [other, between]).clashed, [], "another quest went live in between")
 }
 
-// 6. No row for a stopped or an open quest; the newest comes first; the text for no rows.
+// 6. Joining again without new work counts; a first join and a join after new work do not.
+{
+  const q = mkQuest({ n: 94 })
+  const join = (at: number): Happened => ({ at: min(at), what: "step", step: "join" })
+  const other = (n: number, ...after: Happened[]) => mkQuest({ n, state: "judging", at: min(3), ended: undefined, events: [{ at: min(3), what: "posted" }, ...after] })
+  const again = other(95, join(6), join(9))
+  const first = other(96, join(9))
+  const worked = other(97, join(6), { at: min(9), what: "done", n: 2 }, join(10))
+  same(row(q, [again, first, worked]).clashed, [95], "joined again")
+}
+
+// 7. An incomplete history does not claim that nothing was waited for.
+{
+  const r = row(mkQuest({ n: 98, events: undefined }))
+  same(r.waited, undefined, "waiting unknown")
+  need(tellLane([r]).includes("Waited for other quests: not recorded\n"), tellLane([r]))
+}
+
+// 8. No row for a stopped or an open quest; the newest comes first; the text for no rows.
 {
   same(laneRow(mkQuest({ n: 90, state: "stopped" }), [], []), undefined, "stopped")
   same(laneRow(mkQuest({ n: 91, state: "working", ended: undefined }), [], []), undefined, "open")
