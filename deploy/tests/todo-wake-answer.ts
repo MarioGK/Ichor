@@ -64,11 +64,11 @@ try {
   const action = [{ text: "Water the lemon tree" }]
   {
     const { id, check } = turn("as answer with reply")
-    check({ notes: [{ id, as: "answer" }], reply }, "answer", "done")
+    check({ notes: [{ id, as: "answer" }], reply }, "answer", "open")
   }
   {
     const { id, check, project } = turn("to-do alone supports only the named answer")
-    check({ notes: [{ id, as: "answer" }], todo: action }, "answer", "done")
+    check({ notes: [{ id, as: "answer" }], todo: action }, "answer", "open")
     ok(all("todo").some(t => t.project === project.id && t.text === action[0]!.text))
   }
   {
@@ -120,11 +120,11 @@ try {
   }
   {
     const { wake, check } = turn("exact full wake ID")
-    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "done")
+    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "open")
   }
   {
     const { id, check } = turn("bracketed wake tag")
-    check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "done")
+    check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "open")
   }
   for (const outcome of [{ as: "answer" }, { became: "answer" }]) {
     const { id, check, project, other } = turn("foreign full id sharing the wake tag")
@@ -135,12 +135,12 @@ try {
     const combined = `${id},${other.id.slice(-6)}`
     check({ notes: [{ id: combined, ...outcome }], reply })
     check({ notes: [{ id: combined, ...outcome }], reply, todo: action })
-    check({ notes: [{ id: `[${id}]`, ...outcome }], reply }, "answer", "done")
+    check({ notes: [{ id: `[${id}]`, ...outcome }], reply }, "answer", "open")
 
     const shared = turn("only a full id distinguishes notes with the same tag", { sharedTag: true })
     shared.check({ notes: [{ id: shared.id, ...outcome }], reply })
     shared.check({ notes: [{ id: `[${shared.id}]`, ...outcome }], reply })
-    shared.check({ notes: [{ id: shared.wake.id, ...outcome }], reply }, "answer", "done")
+    shared.check({ notes: [{ id: shared.wake.id, ...outcome }], reply }, "answer", "open")
   }
   for (const notes of [[{ as: "answer" }], [null], ["answer"], { as: "answer" }]) {
     const { check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
@@ -148,12 +148,12 @@ try {
     ok(all("todo").some(t => t.project === project.id && t.text === action[0]!.text))
   }
   for (const answer of [{ todo: action }, { todo: action, notes: [] }]) {
-    turn("no notes specified").check(answer, "answer", "done", "answer")
+    turn("no notes specified").check(answer, "answer", "open", "answer")
   }
 
   for (const became of ["answer", " answer: handled "]) {
     const { id, check } = turn(became)
-    check({ notes: [{ id, became, as: "dropped" }], reply }, "answer", "done")
+    check({ notes: [{ id, became, as: "dropped" }], reply }, "answer", "open")
   }
   {
     const { id, check } = turn("canonical dropped takes precedence")
@@ -175,7 +175,7 @@ try {
     const q = save("quest", {
       id: `q-${n}`, project: project.id, n: 8, title: "Invoices", goal: "Review invoices", state: "working", round: 1, at: now,
     })
-    check({ notes: [{ id, became, quest: q.n, as: "answer" }], reply }, became, became === "steer" ? "done" : "open")
+    check({ notes: [{ id, became, quest: q.n, as: "answer" }], reply }, became, "open")
   }
   console.log("To-do wake answers, note scope and canonical outcomes passed.")
 } finally {

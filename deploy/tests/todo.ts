@@ -230,7 +230,7 @@ try {
     eq(store.get("todo", tAfter.id)!.due?.why, "stopped", "`with` to-do due why is stopped")
     eq(store.get("todo", tAnnounce.id)!.due?.why, "stopped", "`after` to-do due why is stopped")
 
-    // Close both stopped wakes: one by explicit drop, one by steer (implicit -> done).
+    // Close both stopped wakes: one by explicit drop, one by steer (still open).
     const wStop1 = store.get("message", store.get("todo", tAfter.id)!.due!.note!)!
     const wStop2 = store.get("message", store.get("todo", tAnnounce.id)!.due!.note!)!
     const qSteerTarget = store.save("quest", { id: "q-steer-1", n: 99, project: p.id, title: "Other quest", goal: "g", state: "working", round: 1, at: T0 })
@@ -248,7 +248,7 @@ try {
       notes: [{ id: wStop2.id.slice(-6), became: "steer", quest: 99 }],
       steer: [{ quest: 99, do: "add", text: "Include schedules announcement" }],
     }, mkRun(T0 + 4 * HOUR + 20_000), T0 + 4 * HOUR + 20_000)
-    eq(store.get("todo", tAnnounce.id)!.state, "done", "steer on wake close marks to-do done")
+    eq(store.get("todo", tAnnounce.id)!.state, "open", "steer alone cannot prove delivery")
     void qSteerTarget
 
     // --- 6. 3 days without a date -> asked ONCE, stays open on answer; 7 days under Done -> removed ---
@@ -311,7 +311,7 @@ try {
     eq(wNow.length, 2, "two now to-dos wake immediately")
     eq(store.get("todo", tFuture.id)!.due, undefined, "future to-do not due early")
 
-    // Answer one with asks:true -> stays open without date; answer the other with asks:false -> closes done!
+    // Answer one with asks:true -> stays open without date; answer the other with asks:false -> still needs proof.
     const wPast = store.get("message", store.get("todo", tPast.id)!.due!.note!)!
     const wLive = store.get("message", store.get("todo", tLiveNow.id)!.due!.note!)!
     god.apply(pOther, [wPast], {
@@ -329,7 +329,7 @@ try {
       asks: false,
       notes: [{ id: wLive.id.slice(-6), became: "answer" }],
     }, mkRun(base + 3_000), base + 3_000)
-    eq(store.get("todo", tLiveNow.id)!.state, "done", "answer without asks closes to-do done")
+    eq(store.get("todo", tLiveNow.id)!.state, "open", "ordinary answer cannot prove completion")
 
     // Advance clock to future time -> tFuture wakes with why: "time"!
     const wTime = todos.todosDue(base + 3 * HOUR)
@@ -783,7 +783,7 @@ try {
     eq(firedWakes.length, 4, "at, after(delivered), after(stopped), and with(stopped) each wake once")
     eq(store.get("todo", tWith.id)!.state, "done", "with(delivered) closed on delivery")
 
-    // Answer all four wakes so they close under Done/Dropped.
+    // Only the explicit drop closes work. The owner then completes the other three.
     for (let i = 0; i < firedWakes.length; i++) {
       const w = firedWakes[i]!
       const drop = w.todo?.id === tStopWith.id
@@ -793,6 +793,10 @@ try {
         notes: [{ id: w.id.slice(-6), became: "answer" }],
         ...(drop ? { todo: [{ id: w.todo!.id.slice(-6), do: "drop" }] } : {}),
       }, mkRun(base + HOUR + (i + 1) * 1_000), base + HOUR + (i + 1) * 1_000)
+    }
+    for (const id of [tAt.id, tAfter.id, tStopAfter.id]) {
+      eq(store.get("todo", id)!.state, "open", "an answer alone leaves work open")
+      todos.setOwnerTodo({ id, state: "done" }, base + HOUR + 5_000)
     }
     todos.setOwnerTodo({ id: tFutureKeep.id, state: "done" }, base + HOUR + 5_000)
 

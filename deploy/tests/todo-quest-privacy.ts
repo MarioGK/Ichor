@@ -1618,7 +1618,7 @@ try {
       const savedWake = store.get("message", wake.id)
       need(savedWake?.note === "done" && savedWake.became?.kind === "dropped", "todo wake closed safely")
       const savedTodo = wake.todo ? store.get("todo", wake.todo.id) : undefined
-      need(savedTodo?.state === "dropped", "todo dropped without rearming")
+      need(savedTodo?.state === "open" && !savedTodo.due, "failed match leaves work open without rearming")
       return undefined
     }
     need(child && child.id !== parent.id && child.goal.includes(String(parent.n)), "new quest names the stopped parent")
