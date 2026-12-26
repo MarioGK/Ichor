@@ -15,13 +15,17 @@ import { refuseInWriter } from "./writer.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
+/** New scenarios are files of their own in deploy/trials/, found by themselves: `export default async (t: Trial) => { await t.scenario("name", async c => { … }) }`. */
+export type Trial = { scenario: typeof scenario; need: typeof need; json: typeof json; byRole: typeof byRole; passCheck: string; gitCmd: typeof gitCmd; finishFakeThread: typeof finishFakeThread }
+function trialsIn() { return readdirSync(join(import.meta.dir, "trials")).filter(f => f.endsWith(".ts")).sort() }
+
 const root = process.env.ICHOR_TRIAL_ROOT
 if (!root) {
   // Bun.spawn without `env` inherits the startup OS environ, not later mutations to process.env.
   // Run each scenario in its own clean, isolated environment and remove every temporary folder on exit.
   refuseInWriter(join(import.meta.dir, ".."))
   await ownTmp()
-  const trialFiles = ["join.ts"].map(f => join(import.meta.dir, "trials", f)).filter(existsSync)
+  const trialFiles = trialsIn().map(f => join(import.meta.dir, "trials", f))
   const srcs = [readFileSync(import.meta.path, "utf8"), ...trialFiles.map(f => readFileSync(f, "utf8"))]
   const allNames = srcs.flatMap(s => [...s.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!))
   need(allNames.length > 0, "No scenarios found in deploy/trial.ts.")
@@ -17529,8 +17533,7 @@ throw new Error("Restarted child did not deliver quest: " + JSON.stringify(store
     need(c.mainFile(p, "done.txt") === "ok\n", "done.txt must reach main.")
   })
 
-  const { runJoinTrials } = await import("./trials/join.ts")
-  await runJoinTrials({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread })
+  for (const f of trialsIn()) await (await import(`./trials/${f}`)).default({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread } satisfies Trial)
 } finally {
   cleanup()
 }
