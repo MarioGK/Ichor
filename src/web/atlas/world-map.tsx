@@ -16,11 +16,14 @@ import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Icon } from "../icons.tsx"
 import { Button } from "../game/kit.tsx"
-import type { RealmStyle } from "./growth.ts"
+import { cityLevel, type RealmStyle } from "./growth.ts"
 import { PixelTerrain } from "./pixel-terrain.tsx"
 import { Journeys } from "./party-journey.tsx"
 import { Weather } from "./weather.tsx"
 import { AtlasParticles } from "./particles.tsx"
+import { territory } from "./territory.ts"
+import { Outposts } from "./outposts.tsx"
+import { tradeRoads } from "./trade-roads.ts"
 import { landmarkLayout } from "./landmarks.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
@@ -45,9 +48,11 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
   width,
   height,
   roads,
+  links,
 }: {
   width: number
   height: number
+  links: string[]
   roads: WorldLayout["roads"]
 }) {
   const orderedRoads = useMemo(
@@ -64,6 +69,8 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
       height={height}
     >
       <g className="atlas-roads" shapeRendering="crispEdges">
+        {links.map(d => <path key={d} className="atlas-road-bed atlas-trade-bed" d={d} />)}
+        {links.map(d => <path key={d} className="atlas-trade" d={d} />)}
         {orderedRoads.map(r => <path key={r.id} className="atlas-road-bed" d={r.d} />)}
         {orderedRoads.map(r => (
           <path
@@ -94,8 +101,8 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(pixelFort(city.slot, city.stage, city.tone)),
-    [city.slot, city.stage, city.tone],
+    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered)),
+    [city.slot, city.stage, city.tone, city.delivered],
   )
   const glowSrc = useMemo(
     () => (city.tone === "run" ? svgUrl(pixelFort(city.slot, city.stage, city.tone, true)) : undefined),
@@ -121,7 +128,7 @@ const CityCard = memo(function CityCard({
         data-holds={city.holds.join(" ")}
         data-members={city.quests.join(" ")}
         data-leaders={city.leaders.join(" ")}
-        aria-label={ariaLabel + " Level " + city.stage + "."}
+        aria-label={ariaLabel + " Level " + cityLevel(city.delivered) + "."}
         aria-description={journey}
         title={journey}
         style={{ ...boxStyle(box), borderWidth: `${border}px` }}
@@ -179,6 +186,8 @@ export type WorldViewProps = {
   isWhole?: boolean
   onZoomIn?: () => void
   onZoomOut?: () => void
+  expanded?: boolean
+  toggleSize?: () => void
   onWhole?: () => void
 }
 
@@ -199,6 +208,8 @@ export const WorldView = memo(function WorldView({
   onZoomIn,
   onZoomOut,
   onWhole,
+  expanded,
+  toggleSize,
 }: WorldViewProps) {
   const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
 
@@ -223,51 +234,55 @@ export const WorldView = memo(function WorldView({
   }
 
   // When layerRef is passed, useCamera owns layer.style.transform imperatively so re-renders never snap the camera.
-  const worldStyle: CSSProperties = layerRef
-    ? { width: `${layout.width}px`, height: `${layout.height}px` }
-    : {
-        width: `${layout.width}px`,
-        height: `${layout.height}px`,
-        transform: `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
-      }
+  const land = useMemo(() => territory(layout, world.citadel.delivered), [layout, world.citadel.delivered])
+  const links = useMemo(() => tradeRoads(layout), [layout])
+  const worldStyle: CSSProperties = {
+    width: land.width, height: land.height,
+    transform: layerRef ? undefined : `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
+  }
 
   return (
     <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size}>
       <style>{css}</style>
       <div ref={stageRef} className="atlas-stage">
-        <div ref={layerRef} className="atlas-world" style={{ ...worldStyle, "--atlas-controls-height": `${CONTROLS_H}px` } as CSSProperties}
+        <div ref={layerRef} className="atlas-world" style={worldStyle}
           data-labels={JSON.stringify([layout.citadel, ...layout.cities].map(({ box, body }) =>
             [box.x + body.x, box.y + body.y, body.w, body.h]))}>
-          <PixelTerrain className="atlas-realm" sky={layout.citadel.art.y < 0} realmStyle={realmStyle} width={layout.width} height={layout.height + CONTROLS_H} seed={project.id} />
-          <Weather width={layout.width} />
-          <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
+          <div className="atlas-country" style={{ left: -land.offset }}>
+            <PixelTerrain className="atlas-realm" sky={layout.citadel.art.y < 0} realmStyle={realmStyle} width={land.width} height={land.height} homeland={land.homeland} seed={project.id} />
+            <Outposts world={world} layout={layout} width={land.width} height={land.height} offset={land.offset} />
+          </div>
+          <Weather width={land.width} offset={land.offset} height={land.homeland.height} />
+          <div className="atlas-heartland" style={{ width: layout.width, height: layout.height }}>
+            <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} links={links} />
 
-          <Citadel
-            place={world.citadel}
-            layout={layout.citadel}
-            selected={selectedId === "citadel"}
-            onSelect={onSelectCitadel}
-            onFocus={onFocusPlace}
-          />
+            <Citadel
+              place={world.citadel}
+              layout={layout.citadel}
+              selected={selectedId === "citadel"}
+              onSelect={onSelectCitadel}
+              onFocus={onFocusPlace}
+            />
 
-          <ul className="atlas-cities" aria-label="Cities">
-            {layout.cities.map(item => {
-              const city = cityById.get(item.id)
-              if (!city) return null
-              return (
-                <CityCard
-                  key={city.id}
-                  city={city}
-                  item={item}
-                  selected={selectedId === city.id}
-                  onSelect={onSelectCity}
-                  onFocus={onFocusPlace}
-                />
-              )
-            })}
-          </ul>
-          <Journeys key={`journeys-${project.id}`} world={world} layout={layout} inactive={!!project.archived} />
-          <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
+            <ul className="atlas-cities" aria-label="Cities">
+              {layout.cities.map(item => {
+                const city = cityById.get(item.id)
+                if (!city) return null
+                return (
+                  <CityCard
+                    key={city.id}
+                    city={city}
+                    item={item}
+                    selected={selectedId === city.id}
+                    onSelect={onSelectCity}
+                    onFocus={onFocusPlace}
+                  />
+                )
+              })}
+            </ul>
+            <Journeys key={`journeys-${project.id}`} world={world} layout={layout} inactive={!!project.archived} />
+            <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
+          </div>
         </div>
 
         {emptyNote && (
@@ -276,6 +291,9 @@ export const WorldView = memo(function WorldView({
           </p>
         )}
 
+        {toggleSize && <Button kind="quiet" className="atlas-size" onClick={toggleSize}
+          aria-label={expanded ? "Exit full map" : "Expand map"} title={expanded ? "Exit full map" : "Expand map"}
+          icon={<Icon name={expanded ? "collapse" : "expand"} size={17} />}>{null}</Button>}
         <div
           className="atlas-controls"
           role="group"
@@ -349,7 +367,29 @@ function worldKey(w: WorldModel): string {
   return parts.join("\n")
 }
 
-export const WorldMap = memo(function WorldMap({
+export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
+  const [expanded, setExpanded] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const show = useCallback(() => setExpanded(true), [])
+  const close = useCallback(() => setExpanded(false), [])
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const el = dialog.current!
+    el.showModal()
+    el.querySelector<HTMLElement>(".atlas-size")?.focus({ preventScroll: true })
+    return () => el.close()
+  }, [expanded])
+  if (!expanded) return <MapSurface {...props} expanded={false} toggleSize={show} />
+  return <dialog className="atlas-full" ref={dialog} aria-label={props.project.name + " map"} onCancel={close}
+    onKeyDown={e => { if (e.key === "Escape") e.stopPropagation() }}>
+    <MapSurface {...props} expanded toggleSize={close}
+      onSelectCity={id => { close(); props.onSelectCity(id) }}
+      onSelectCitadel={() => { close(); props.onSelectCitadel() }} />
+  </dialog>
+})
+
+const MapSurface = memo(function MapSurface({
+  expanded, toggleSize,
   project,
   realmStyle,
   world,
@@ -358,7 +398,7 @@ export const WorldMap = memo(function WorldMap({
   onSelectCity,
   onSelectCitadel,
   onClearSelection,
-}: WorldMapProps) {
+}: WorldMapProps & { expanded: boolean; toggleSize: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
@@ -413,12 +453,13 @@ export const WorldMap = memo(function WorldMap({
     [key, size.width, size.height],
   )
 
+  const land = territory(layout, world.citadel.delivered)
   const cam = useCamera({
-    id: project.id,
+    id: expanded ? "full:" + project.id : project.id,
     stage: stageRef,
     layer: layerRef,
     fit: layout.fit,
-    world: { width: layout.width, height: layout.height },
+    world: land,
     view: size,
   })
 
@@ -469,6 +510,8 @@ export const WorldMap = memo(function WorldMap({
         stageRef={stageRef}
         layerRef={layerRef}
         onFocusPlace={cam.show}
+        expanded={expanded}
+        toggleSize={toggleSize}
         isWhole={cam.isWhole}
         onZoomIn={cam.zoomIn}
         onZoomOut={cam.zoomOut}

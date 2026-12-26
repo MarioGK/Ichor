@@ -336,7 +336,9 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
           if (secret) {
             need(metrics.settings && !metrics.fields && metrics.choices.length === 2, label + " needs Settings choices only")
           } else {
-            need(metrics.fields === 2 && metrics.warnings === 2, label + " needs two visible warnings")
+            need(metrics.fields === 2 && metrics.warnings === 1, label + " must show only the structured answer and its warning")
+            const alternate = `document.querySelector('${selector} .gask-custom')`
+            need(await cdp.eval(`!${alternate}.open && ${alternate}.innerText.includes("Or answer in your own words")`), label + " needs a folded alternate reply")
           }
           if (writeShots) {
             const path = join(shotsDir, label + ".png")
@@ -391,6 +393,12 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
             [...card.querySelectorAll("textarea, input")].every(field => parseFloat(getComputedStyle(field).fontSize) >= 16)
         })()`)
         need(fits, `${label} recommendation at ${width}px must fit and offer a 44px answer target and 16px reply text`)
+        if (writeShots) {
+          const path = join(shotsDir, `answer-${label}-${width}.png`)
+          await Bun.sleep(280)
+          await cdp.shot(path)
+          saved.push(path)
+        }
         await press(".atlas-sheet-close", touch)
         await waitFor(`!document.querySelector(${JSON.stringify(active)})`, `${label} question closed in Atlas`)
         console.log(`${width}px Atlas opened ${label} question with the recommended answer and reply controls.`)
@@ -407,6 +415,8 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     await cdp.eval(`${field(".gask-choice")}.click()`)
     await cdp.eval(`${field(".gask-part-input")}.focus()`)
     await cdp.send("Input.insertText", { text: "日本語の見出し" })
+    await cdp.eval(`${field(".gask-custom summary")}.click()`)
+    need(await cdp.eval(`${field(".gask-custom")}.innerText.includes("Never type keys or passwords here.")`), "Missing custom reply warning")
     await cdp.eval(`${field("textarea")}.focus()`)
     const dummy = "sk_test_" + "1234567890".repeat(3)
     await cdp.send("Input.insertText", { text: dummy })
@@ -558,6 +568,28 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     await cdp.eval(`[...${exportCard}.querySelectorAll("button")].find(b => b.textContent.trim() === "Plain text").click()`)
     await waitFor(`!(${exportCard}) && ${lengthCard}`, "only the answered God question leaves Inbox")
     console.log("Inbox choice answered the selected God question and kept the other open.")
+    await setView(390, 844, "dark")
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true })
+    await cdp.eval(`${lengthCard}.querySelector("textarea").focus()`)
+    await cdp.send("Input.insertText", { text: "One paragraph." })
+    const tab = (label: string) => `[...document.querySelectorAll('.ib-filters [role="tab"]')].find(b => b.textContent.includes("${label}"))`
+    await cdp.eval(`${tab("Decisions")}.click()`)
+    await waitFor(`!(${lengthCard}) && document.querySelector(".ib-item[data-decision]")`, "show only decisions")
+    await cdp.eval(`${tab("Questions")}.click()`)
+    await waitFor(`${lengthCard}?.querySelector("textarea")?.value === "One paragraph." && !document.querySelector(".ib-item[data-decision]")`, "draft restored on switching back")
+    await cdp.eval(`(() => {
+      const field = ${lengthCard}.querySelector("textarea")
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    })()`)
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+    await cdp.send("Input.insertText", { text: "Lead with the decision." })
+    need(await cdp.eval(`${lengthCard}?.querySelector("textarea")?.value === "One paragraph.\\nLead with the decision."`),
+      "Return on a phone must insert a newline and keep the question open")
+    await cdp.eval(`${lengthCard}.querySelector(".gask-form button").click()`)
+    await waitFor(`!(${lengthCard})`, "custom multiline reply leaves Inbox")
+    console.log("Phone Return added a new line. Send answer cleared the question.")
 
     if (writeShots) {
       const compose = async (outFile: string, title: string, panels: { label: string; file: string; w: number; h: number }[], cols: number) => {

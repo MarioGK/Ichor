@@ -1,3 +1,4 @@
+import { useId } from "react"
 import { Button } from "../../game/kit.tsx"
 import { useOwner, type Answer } from "../../live.ts"
 import { getPushState, isIOS, isStandalone, sendTest, timeZone, toggle, updatePrefs, usePush, type PushPrefs, type PushState } from "../../notify.tsx"
@@ -15,20 +16,31 @@ const S = items({
   test: { name: "Send a test", what: "Shows whether a message really arrives here.", help: "It comes within some seconds. If it does not, look into the settings of your phone or browser.", words: "try check" },
 })
 
-type ViewProps = { owner: boolean; state: PushState; tz: string; iosNeedsInstall: boolean; onToggle: (want: boolean) => Promise<Answer> | void; onPrefs: (patch: Partial<PushPrefs>) => Promise<Answer> | void; onTest: () => void }
+type ViewProps = { owner: boolean; state: PushState; tz: string; iosNeedsInstall: boolean; onToggle: (want: boolean) => void; onPrefs: (patch: Partial<PushPrefs>) => Promise<Answer> | void; onTest: () => void }
 const fine: Answer = { ok: true }
 
 /** Without the live state, so that a check can draw it for anybody. */
 export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onToggle, onPrefs, onTest }: ViewProps) {
-  const no = iosNeedsInstall ? "On iPhone and iPad, add Ichor to the home screen first. Then you can turn notifications on here."
-    : s.permission === "unsupported" ? "This browser cannot show push notifications."
-    : s.permission === "denied" ? "Notifications are blocked in this browser. Change that in the browser’s settings for this site." : ""
+  const id = useId()
+  const no = iosNeedsInstall ? "In Safari, use Share to add Ichor to the home screen. Open that icon to turn on notifications."
+    : s.permission === "unsupported" ? "This browser cannot show push notifications. Open Ichor directly in Chrome, Firefox or Safari."
+    : s.permission === "denied" ? isIOS() ? "Notifications are blocked. Allow Ichor in Settings › Notifications, then reopen it."
+      : "Notifications are blocked in this browser. Allow notifications for Ichor in site settings, then reload." : ""
   if (no) return <Section><Own s={S.on}><p className="st-note">{no}</p></Own></Section>
+  const error = s.error || (!s.on && s.testWrong && s.testMsg)
+  const pending = s.busy ? s.on ? "Turning off…" : "Connecting…" : !s.checked ? "Checking this device…" : ""
   const row = <K extends "needs" | "live" | "called" | "quiet">(k: K, usual: boolean) => <Switch s={k === "live" && !owner ? { ...S.live, name: "When what I wished for is live" } : S[k]} value={s.prefs[k]} usual={usual} save={async v => await onPrefs({ [k]: v }) ?? fine} />
   return <>
     <Section>
-      <Switch s={S.on} value={s.on} save={async v => await onToggle(v) ?? fine} />
-      {s.error && <p className="why" role="alert">{s.error}</p>}
+      {/* Only the browser and Ichor together can confirm this switch. Keep it out of optimistic settings saves. */}
+      <Own s={S.on} id={id} side={<span className="st-switch switch">
+        <input type="checkbox" role="switch" id={id} aria-describedby={`${id}-w`} checked={s.on} disabled={!!pending || s.testing} onChange={e => onToggle(e.target.checked)} />
+      </span>}>
+        {pending ? <small role="status">{pending}</small> : error && <div className="st-note" data-bad="">
+          <p className="why" role="alert">{error}</p>
+          <div className="orders"><Button onClick={() => onToggle(!s.on)}>Try again</Button></div>
+        </div>}
+      </Own>
       {s.on && <>{row("needs", true)}{owner ? row("live", false) : row("live", true)}{!owner && row("called", true)}</>}
     </Section>
     {s.on && <Section title="Rest" note={s.prefs.quiet ? tz : undefined}>
@@ -45,7 +57,7 @@ export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onTogg
 function View() {
   const owner = useOwner(), s = usePush()
   return <NotificationsView owner={owner} state={s} tz={timeZone()} iosNeedsInstall={isIOS() && !isStandalone()}
-    onToggle={async want => { await toggle(want, owner); const now = getPushState(); return now.on === want ? fine : { ok: false, why: now.error || "It was not allowed." } }}
+    onToggle={want => void toggle(want, owner)}
     onPrefs={patch => updatePrefs(patch, owner)} onTest={() => void sendTest()} />
 }
 export const alerts: Tab = { id: "notifications", place: "ichor", name: "Notifications", what: "What reaches you when Ichor is closed.", icon: "bell", scope: "Only this device", who: "all", items: S, now: () => { const s = getPushState(); return s.on ? `On${s.prefs.quiet ? `, quiet ${s.prefs.from} to ${s.prefs.to}` : ""}` : "Off on this device" }, View }

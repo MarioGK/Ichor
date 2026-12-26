@@ -14,7 +14,7 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react"
-import { noticeOf } from "../../notice.ts"
+import { noticeOf, PUSH_NOTE } from "../../notice.ts"
 import type { Quest, TouchArea } from "../../types.ts"
 import { Button, Glyph, Plate, Tabs } from "./kit.tsx"
 import type { Move } from "./types.ts"
@@ -48,6 +48,8 @@ export type GoLiveCardQuest = Pick<
 export type GoLiveCardProps = {
   /** Quest waiting for owner Go live approval. */
   quest: GoLiveCardQuest
+  /** Target branch for projects that deliver on push without live verification. */
+  pushTarget?: string
   /** Owner actions in display order (main Go live button, Change something, Stop with asksFirst, etc.). */
   moves: readonly Move[]
   /** Called when the owner activates any move button. */
@@ -91,7 +93,8 @@ export const GoLiveCard = memo(function GoLiveCard({
   busyId,
   disabled,
   mediaUrl = DEFAULT_MEDIA_URL,
-  title = "Before Go live",
+  pushTarget,
+  title = pushTarget ? "Before updating the repository" : "Before Go live",
   as = "section",
   className,
   ...rest
@@ -174,8 +177,9 @@ export const GoLiveCard = memo(function GoLiveCard({
       </dl>
 
       {/* (b) Main Go live button and other moves as today */}
+      {pushTarget && <p className="gl-push-note">{PUSH_NOTE}</p>}
       {moves.length > 0 && (
-        <div className="gl-moves" role="group" aria-label="Go live actions">
+        <div className="gl-moves" role="group" aria-label={pushTarget ? "Repository actions" : "Go live actions"}>
           {moves.map(m => (
             <Button
               key={m.id}
@@ -254,17 +258,18 @@ export const GoLiveCard = memo(function GoLiveCard({
       )}
 
       {/* Folded Details: changed files and reasons live strictly below */}
-      {hasDetails && notice && (
+      {(hasDetails || pushTarget) && (
         <details className="gl-details">
           <summary className="gl-details-head">
             <Glyph name="down" size={14} className="gl-details-chev" />
             <span>Details</span>
           </summary>
           <div className="gl-details-body">
-            {notice.incomplete && (
+            {pushTarget && <p className="gl-details-note">Target branch <code className="gk-mono">{pushTarget}</code></p>}
+            {hasDetails && notice?.incomplete && (
               <p className="gl-details-note">{notice.incomplete}</p>
             )}
-            <dl className="gl-details-list">
+            {hasDetails && notice && <dl className="gl-details-list">
               {AREA_ORDER.map(area => {
                 const check = notice.areas[area]
                 return (
@@ -297,7 +302,7 @@ export const GoLiveCard = memo(function GoLiveCard({
                   <span>{notice.takeBack.reason}</span>
                 </dd>
               </div>
-            </dl>
+            </dl>}
           </div>
         </details>
       )}

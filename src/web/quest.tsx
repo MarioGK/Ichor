@@ -109,7 +109,7 @@ const leaderActivity: Record<Quest["state"], string> = {
   asking: "Waits for your Go",
   working: "Leads the party",
   judging: "With the Angel",
-  "push?": "Ready to add to the project",
+  "push?": "Ready to update the repository",
   pushing: "Adds to the project",
   going: "Watches it go live",
   delivered: "Delivered",

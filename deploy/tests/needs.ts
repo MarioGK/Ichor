@@ -355,7 +355,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
 
   const nReadyNoLive = allNeeds.find(n => n.quest === "q-ready-nolive")!
   checkNeedShape(nReadyNoLive, "ready-nolive", "Notes")
-  eq(nReadyNoLive.title, "Notes: add 'Dark mode' to the project?", "ready no-live title")
+  eq(nReadyNoLive.title, "Notes: update the repository for 'Dark mode'?", "ready no-live title")
 
   // stuck
   const nStuck = byKind("stuck")[0]!

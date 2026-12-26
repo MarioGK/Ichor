@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { reducedMotion } from "../effects/prefs.ts"
 
 export type Camera = { x: number; y: number; z: number }
-export type Size = { width: number; height: number }
+export type Size = { width: number; height: number; offset?: number }
 export type Box = { x: number; y: number; w: number; h: number }
 
 export const ZOOM_STEP = 1.5
@@ -107,6 +107,12 @@ export function clampCamera(c: Camera, fit: Camera, world: Size, view: Size): Ca
     return next
   }
 
+  // Expanded maps already contain the outskirts. Stop at their edges.
+  if (world.offset !== undefined) {
+    const x = view.width - world.width * z, y = view.height - world.height * z
+    const west = world.offset * z
+    return { x: x > 0 ? west + x / 2 : clamp(next.x, west + x, west), y: y > 0 ? y / 2 : clamp(next.y, y, 0), z }
+  }
   const minX = view.width * 0.5 - world.width * z
   const maxX = view.width * 0.5
   const minY = view.height * 0.5 - world.height * z
@@ -266,7 +272,12 @@ export function useCamera(o: {
 
   const writeNow = useCallback((c: Camera) => {
     const el = layer.current
-    if (el) el.style.transform = formatTransform(c)
+    if (!el) return
+    el.style.transform = formatTransform(c)
+    // At regional scale let the forts stand for their cities. Text would be
+    // less than ten pixels high. Don't update the DOM on every pan frame.
+    const overview = c.z < cfgRef.current.fit.z * .82
+    if (overview !== el.hasAttribute("data-overview")) el.toggleAttribute("data-overview", overview)
   }, [layer])
 
   const save = useCallback((c: Camera, moved: boolean) => {

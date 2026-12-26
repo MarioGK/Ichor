@@ -96,7 +96,7 @@ export function waitingDecisions(p: Project): WaitingDecision[] {
       detail = q.plan?.summary
     } else if (q.state === "push?") {
       actions.push("push", "stop")
-      label = p.live ? "ready to go live" : "ready to add to the project"
+      label = p.live ? "ready to go live" : "ready to update the repository"
       detail = q.built
     } else if (q.state === "stuck" && (!q.help || q.help.state === "asked")) {
       actions.push("again", "stop")

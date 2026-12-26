@@ -2,6 +2,7 @@ import { useState } from "react"
 import { asksForSecret } from "../../ask-risk.ts"
 import { isOwner } from "../../rights.ts"
 import { looksSecret } from "../../secret.ts"
+import { firstSentence } from "../../status/shared.ts"
 import type { Quest, QuestState } from "../../types.ts"
 import { Icon } from "../icons.tsx"
 import { change, liveSnapshot, useLiveSlice } from "../live.ts"
@@ -36,11 +37,16 @@ function HelpReply({ quest }: { quest: Quest }) {
   const needsCredentials = asksForSecret(question)
   const reason = (help.case?.line || quest.why || "").trim()
   const detail = looksSecret(reason) ? "" : reason
+  // Repair reports list every attempted fix before the remaining issue.
+  const issue = detail.split("Still wrong:").at(-1)?.trim() || detail
+  const cause = firstSentence(issue.split("\n", 1)[0], 140)
   const guidedRetry = canRetry && (help.mustAsk || help.total > 1)
   const suggestion = guidedRetry
     ? "Retry the quest. Reproduce the remaining blocker first, then fix it and run the checks that cover it."
     : undefined
   const [draft, setDraft] = useState(() => needsCredentials ? "" : getQuestionDraft(key))
+  // Only open automatically on mount. Clearing the last character should keep the editor open.
+  const [resume] = useState(!!draft)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   if (!owner || archived) return null
@@ -83,38 +89,55 @@ function HelpReply({ quest }: { quest: Quest }) {
     }
   }
 
+  const editor = <form onSubmit={e => { e.preventDefault(); void send(draft) }}>
+    <Field label="Your answer">
+      <textarea className="gask-input" rows={2} maxLength={20000} value={draft} disabled={pending}
+        placeholder={canRetry ? "What should change on this try?" : "Write your answer…"}
+        onChange={e => {
+          setDraft(e.target.value)
+          setQuestionDraft(key, e.target.value)
+          setError("")
+        }} />
+    </Field>
+    <Button type="submit" full kind="you" icon={<Icon name="send" size={16} />}
+      disabled={!connected || pending || !draft.trim()}>Send answer</Button>
+  </form>
+
   return <section className="help-answer" aria-label="Answer the quest question">
     <style>{css}</style>
-    <h3>{question}</h3>
-    {!connected && <p role="status">Reconnect to send an answer.</p>}
+    <h3>{question} {canRetry && <span>Recommended</span>}</h3>
+    {!connected && <p role="status">Reconnect to send. Your draft stays here.</p>}
     {needsCredentials ? <>
       <p>Use Settings to provide credentials.</p>
       <a className="gk-btn" data-kind="quiet" href={`#w/${quest.project}/setup`}>Open Settings</a>
-    </> : <>
-      {canRetry && <div className="help-answer-recommended">
-        <p><strong>Recommended</strong> {suggestion ?? "Try the quest again."}</p>
-        <Button kind="you" disabled={!connected || pending}
+    </> : canRetry ? <>
+      <div className="help-answer-recommended">
+        <p>{suggestion ? "Reproduce the issue, fix it and rerun the affected checks." : "Start a fresh attempt at this quest."}</p>
+        <Button full kind={draft.trim() ? "quiet" : "you"} icon={<Icon name="retry" size={16} />}
+          asksFirst={!!draft.trim()} confirmLabel="Retry without my draft" disabled={!connected || pending}
           onClick={() => void send(suggestion)}>{suggestion ? "Retry with this plan" : "Try again"}</Button>
-      </div>}
-      <details open={canRetry ? undefined : true}>
-        <summary className="fold-sum"><Icon name="down" size={14} />{canRetry ? "Write a different answer" : "Write an answer"}</summary>
-        <form onSubmit={e => { e.preventDefault(); void send(draft) }}>
-          <Field label="Your answer">
-            <textarea rows={2} maxLength={20000} value={draft} disabled={pending} onChange={e => {
-              setDraft(e.target.value)
-              setQuestionDraft(key, e.target.value)
-              setError("")
-            }} />
-          </Field>
-          <Button type="submit" kind={canRetry ? "quiet" : "you"} disabled={!connected || pending || !draft.trim()}>Send answer</Button>
-        </form>
+      </div>
+      <details open={resume}>
+        <summary className="fold-sum" onClick={e => {
+          // Keep focus in this tap so mobile Safari opens the keyboard.
+          const details = e.currentTarget.closest("details")
+          if (!details || details.open) return
+          e.preventDefault()
+          details.open = true
+          details.querySelector("textarea")?.focus()
+        }}><Icon name="down" size={14} />Write a different answer</summary>
+        {editor}
       </details>
-    </>}
+    </> : editor}
     {pending && <p role="status">Sending…</p>}
     {error && <p role="alert">{error}</p>}
-    {detail && detail !== question && <details className="help-answer-reason">
+    {cause && detail !== question && <details className="help-answer-reason">
       <summary className="fold-sum"><Icon name="down" size={14} />Why it stopped</summary>
-      <p>{detail}</p>
+      <p>{cause}</p>
+      {cause !== detail && <details>
+        <summary className="fold-sum"><Icon name="down" size={14} />Full details</summary>
+        <p>{detail}</p>
+      </details>}
     </details>}
   </section>
 }

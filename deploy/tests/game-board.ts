@@ -1,7 +1,7 @@
 /**
  * Comprehensive SSR + real-Chromium tests for the Round 2 forged Quest Board (src/web/game/board.tsx & board.css):
  * 1. Every quest state in deploy/made-up.ts (standalone full/small + strict guest redaction)
- * 2. All owner actions (Go, Go live / Add it to the project, Try again, Resume, This one first,
+ * 2. All owner actions (Go, Go live / Update repository, Try again, Resume, This one first,
  *    model choice + Other models, Change something, Add something, Pause, Stop, Open the quest,
  *    Thread links, Details, History, Show older)
  * 3. Dependency chains ("8 wait for Quest 11"), Today's wins (lit red), folded Older done
@@ -216,7 +216,7 @@ for (const q of quests) {
   )
 
   const pushNoLive = renderCard("push_ask", { project: { ...project, live: undefined } })
-  need(pushNoLive.includes('data-golive-card="true"') && pushNoLive.includes(">Add it to the project<"), "push? (no live): missing Add it to the project")
+  need(pushNoLive.includes('data-golive-card="true"') && pushNoLive.includes(">Update repository<"), "push? (no live): missing Update repository")
 
   const stuckHtml = renderCard("stuck_rounds")
   need(stuckHtml.includes(">Try again<") && stuckHtml.includes(">Change something<") && stuckHtml.includes(">Stop<"), "stuck: missing actions")

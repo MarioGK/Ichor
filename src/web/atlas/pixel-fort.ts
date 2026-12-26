@@ -3,11 +3,13 @@ import type { CityTone } from "./cities.ts"
 const roofs = ["#b42543", "#844579", "#4f547e", "#a05934", "#416373"] as const
 
 /** One SVG pixel grid for the Atlas and the project list. Only the windows pulse. */
-export function pixelFort(slot: number, stage: number, tone: CityTone, glow = false, damaged = false): string {
+export function pixelFort(slot: number, stage: number, tone: CityTone, glow = false, damaged = false, delivered = 0): string {
   const capital = slot < 0
   const roof = roofs[(slot + 1) % roofs.length]!
   const ink = "#190f21"
-  const level = Math.min(capital ? 8 : 5, Math.max(0, stage))
+  const level = Math.min(capital ? 8 : 5, Math.max(1, stage))
+  const rank = Math.min(4, Math.floor(delivered / (capital ? 50 : 20)) - (capital ? 0 : 1))
+  const trim = rank >= 1 ? "#ffd878" : "#cc715d"
   const pieces: string[] = []
   const paint = (color: string, path: string) => pieces.push(`<path fill="${color}" d="${path}"/>`)
   const bar = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h-${w}Z`
@@ -16,7 +18,7 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     paint(ink, bar(x-a-1, top, 2*a+3, height+1) + bar(x-a-2, top-2, 2*a+5, 4))
     paint("#60334a", bar(x-a, top, 2*a+1, height))
     paint("#342036", bar(x, top, a+1, height))
-    paint("#cc715d", bar(x-a, top, 1, height) + bar(x-a-2, top, 2*a+5, 1))
+    paint(trim, bar(x-a, top, 1, height) + bar(x-a-2, top, 2*a+5, 1))
     let lights = "", recesses = "", tiles = "", edge = ""
     for (let j = top+3; j < y-2; j += 6) for (let i = x-a+2; i < x+a; i += 4) {
       recesses += bar(i-1, j-1, 3, 5)
@@ -31,12 +33,15 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     }
     paint(ink, `M${x} ${tip-3}l${a+3} ${a*2+5}h-${a*2+5}Z`)
     paint(color, tiles)
-    paint("#f68562", edge)
+    paint(rank >= 3 ? "#ffe491" : "#f68562", edge)
+    if (rank >= 2) paint(trim, bar(x-a+1, top-4, 2*a-1, 1))
     if (flag) {
       paint(ink, bar(x, tip-8, 1, 10))
+      const flagRow = (offset: number, y: number, w: number, h: number) =>
+        bar(x < 32 ? x+1-offset-w : x+offset, tip+y, w, h)
       paint(tone === "you" ? "#ffce70" : tone === "run" ? "#70c5fa" : "#ed3550",
-        bar(x+1, tip-8, 5, 5) + bar(x+6, tip-7, 4, 4) + bar(x+10, tip-8, 2, 3))
-      paint("#ffe3ac", bar(x+1, tip-8, 4, 1))
+        flagRow(1, -8, 5, 5) + flagRow(6, -7, 4, 4) + flagRow(10, -8, 2, 3))
+      paint("#ffe3ac", flagRow(1, -8, 4, 1))
     }
   }
   if (glow) {
@@ -46,14 +51,20 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     paint(ink, "M5 64h54v7H5zM10 61h44v13H10zM18 74h28v2H18z")
     paint("#9f5152", "M7 62h50v6H7zM12 60h40v11H12z")
     paint("#54253b", "M8 64h48v4H8zM14 63h36v9H14z")
+    // The old watch post becomes a keep, then gains a second ward and a curtain wall.
+    const height = capital ? 19 + level*2 : 12 + level*3
+    const flank = slot % 2 ? 1 : -1
     for (const side of [-1,1]) {
-      if (capital || level >= 3) tower(32+side*21, 64, 3, 10+level, "#a63845", capital)
-      if (capital || level >= 2 || slot % 2 === 1) tower(32+side*13, 61, 4, (capital ? 20 : 12)+level, "#515077")
+      if (level >= (side === flank ? 3 : 4)) tower(32+side*22, 64, 3, height-12, roof)
+      if (level >= 3 || (level === 2 && (capital || side === flank))) {
+        const rise = capital ? (level >= 6 ? 4 : 0) : (side === flank ? 3 : -2)
+        tower(32+side*13, 61, 4, height-8+rise, "#515077", capital ? level >= 7 : level >= 5 && side === flank)
+      }
     }
-    tower(32, 61, capital ? 7 : 6, (capital ? 28 : 19)+level, roof, true)
+    tower(32, 61, capital ? 7 : 6, height, roof, true)
     for (const side of [-1,1]) {
       const x = 32+side*10
-      if (capital || (slot+side+1)%3 === 0) tower(x, 65, 3, 9+level, roof)
+      if (level >= 5 || (level >= 2 && side === -flank)) tower(x, 65, 3, 9+level, roof)
       else {
         paint(ink, bar(x-7, 55, 14, 12) + `M${x} 45l10 12h-20Z`)
         paint("#99524e", bar(x-6, 56, 12, 9))
@@ -61,8 +72,19 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
         paint("#ffd27b", bar(x-4, 59, 2, 3) + bar(x+2, 59, 2, 3))
         paint(ink, bar(x-1, 59, 2, 6))
       }
+      if (level >= (capital ? 8 : 5)) {
+        const wall = side < 0 ? 4 : 41
+        paint(ink, bar(wall-1, 56, 21, 13))
+        paint("#733947", bar(wall, 57, 19, 10))
+        for (let j = wall; j < wall+19; j += 5) {
+          paint(ink, bar(j-1, 53, 5, 5) + bar(j+1, 61, 1, 4))
+          paint(trim, bar(j, 54, 3, 3))
+        }
+        paint(trim, bar(wall, 58, 19, 1))
+        if (rank >= 4) tower(wall+9, 66, 3, 9, "#975032")
+      }
     }
-    tower(32, 66, 5, 8+level, roof)
+    tower(32, 66, 5, 6+level, roof)
     paint(ink, "M29 57h7v10h-7z")
     paint("#ff6c39", "M30 58h5v8h-5z")
     paint("#ffd78b", "M31 58h3v8h-3zM28 67h9v1h-9zM26 69h13v1H26zM24 71h17v1H24z")

@@ -36,9 +36,11 @@ export function GrowthPanel({ growth: realm }: {
     </summary>
     <div className="atlas-growth-body">
       <label className="atlas-growth-progress">
-        <span>{realm.delivered}/{realm.nextAt} deliveries to the next level</span>
+        <span>{realm.delivered}/{realm.nextAt} deliveries · Map expands at level {realm.level + 1}</span>
         <progress value={realm.delivered} max={realm.nextAt} />
       </label>
+      {realm.nextFortAt && <p>{realm.nextFortAt === 10 ? "Citadel becomes a capital"
+        : realm.delivered >= 10 ? "Capital grows" : "Citadel grows"} at {realm.nextFortAt} {realm.nextFortAt === 1 ? "delivery" : "deliveries"}.</p>}
       <div className="atlas-growth-options" role="group" aria-label="Map appearance">
         {realmStyles.filter(option => realm.unlocked.includes(option.id)).map(option =>
           <Button key={option.id} kind={realm.style === option.id ? "main" : "quiet"} size="sm"
@@ -52,9 +54,9 @@ export function GrowthPanel({ growth: realm }: {
         {realm.cityLevels.map(city => <li key={city.id}>
           <strong>{city.name}</strong>
           <span>Level {city.level}</span>
-          <small>{city.nextAt === undefined
-            ? `${city.delivered} delivered · Top level`
-            : `${city.delivered}/${city.nextAt} delivered`}</small>
+          <progress value={city.delivered} max={city.nextAt}
+            aria-label={`${city.name} progress to level ${city.level + 1}`} />
+          <small>{city.delivered}/{city.nextAt} delivered</small>
         </li>)}
       </ul>}
     </div>

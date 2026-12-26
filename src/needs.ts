@@ -216,7 +216,7 @@ function ownerWaitTitle(ws: string, q: Quest): string {
 function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): string {
   const qt = oneLine(q.title) || "this work"
   if (kind === "plan") return framedTitle(`${ws}: may the team start '`, qt, "'?")
-  if (kind === "ready") return live ? framedTitle(`${ws}: put '`, qt, "' live?") : framedTitle(`${ws}: add '`, qt, "' to the project?")
+  if (kind === "ready") return live ? framedTitle(`${ws}: put '`, qt, "' live?") : framedTitle(`${ws}: update the repository for '`, qt, "'?")
   if (kind === "stuck") return framedTitle(`${ws}: '`, qt, "' is stuck. Try again?")
   if (kind === "model") return framedTitle(`${ws}: which model goes on with '`, qt, "'?")
   if (kind === "question") {

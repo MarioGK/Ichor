@@ -270,7 +270,7 @@ export function QuestActiveView({
               {q.undo && <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />}
 
               {isGoLive ? (
-                <GoLiveCard title={project?.live ? "Before go live" : "Before adding to the project"} quest={q} moves={goLiveMoves} onMove={onMove} expandedMoveId={composerMode === "change" ? "change" : undefined}
+                <GoLiveCard pushTarget={project?.live ? undefined : project?.branch} title={project?.live ? "Before go live" : "Before updating the repository"} quest={q} moves={goLiveMoves} onMove={onMove} expandedMoveId={composerMode === "change" ? "change" : undefined}
                   composer={composerMode === "change" ? (
                     <form className="gq-composer" onSubmit={e => {
                       e.preventDefault()

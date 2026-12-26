@@ -102,7 +102,7 @@ const guestHandlers: Record<QuestState, GuestFn> = {
   }),
   "push?": (_q, opts) => ({
     now: "The work passed the Angel and is ready.",
-    next: opts.live ? "It goes live once the owner approves." : "It is added to the project once the owner approves.",
+    next: opts.live ? "It goes live once the owner approves." : "Ichor updates the repository once the owner approves.",
     you: "The owner decides when to finish it.",
     needs: false,
     group: "you",

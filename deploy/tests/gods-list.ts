@@ -76,7 +76,7 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
 
   // push? without live vs with live
   const qPush = mkQuest("q2", "p1", "push?", { title: "Clean print styles" })
-  eq(spaceLine({ quests: [qPush], live: false, now: T0 })?.text, "Waits for your OK to add it to the project: Clean print styles", "push? no-live")
+  eq(spaceLine({ quests: [qPush], live: false, now: T0 })?.text, "Waits for your OK to update the repository: Clean print styles", "push? no-live")
   eq(spaceLine({ quests: [qPush], live: true, now: T0 })?.text, "Waits for your OK to put it live: Clean print styles", "push? live")
   eq(spaceLine({ quests: [qPush], live: id => id === "p1", now: T0 })?.text, "Waits for your OK to put it live: Clean print styles", "push? callback")
 

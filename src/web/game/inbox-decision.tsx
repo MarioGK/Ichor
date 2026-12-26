@@ -1,13 +1,18 @@
 /** Inline decision cards rendered in the owner's Inbox using GoLiveCard and kit.tsx. */
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import type { Need } from "../../needs.ts"
 import { looksSecret } from "../../secret.ts"
+import { releaseMove } from "../../notice.ts"
 import type { Project, Quest } from "../../types.ts"
 import { Icon, questPath } from "../ui.tsx"
+import { injectStyleOnce } from "../style-once.ts"
 import { GoLiveCard } from "./golive.tsx"
 import { Button, Field, Plate } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
 import type { Move } from "./types.ts"
+import css from "./inbox-decision.css" with { type: "text" }
+
+injectStyleOnce("inbox-decision", css)
 
 export type InboxDecisionProps = {
   need: Need
@@ -37,7 +42,7 @@ function DecisionHeader({ workspace, title, since, href, linkLabel }: {
       <span className="gask-since">{since}</span>
     </div>
     <div className="ib-dtitle-row">
-      <h2 className="ib-dtitle">{title}</h2>
+      <h2 className="ib-dtitle" tabIndex={-1}>{title}</h2>
       <a className="gask-quest" href={href}>{linkLabel}</a>
     </div>
   </div>
@@ -55,6 +60,13 @@ function InlineNote({ draftKey, label, placeholder, submitLabel, connected, erro
 }) {
   const [text, setText] = useState(() => getQuestionDraft(draftKey))
   const [localError, setLocalError] = useState("")
+  const form = useRef<HTMLFormElement>(null)
+
+  function closeEditor() {
+    const opener = form.current?.closest("article")?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')
+    onClose()
+    requestAnimationFrame(() => opener?.focus({ preventScroll: true }))
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -75,9 +87,10 @@ function InlineNote({ draftKey, label, placeholder, submitLabel, connected, erro
     }
   }
 
-  return <form className="ib-composer" onSubmit={submit}>
+  return <form ref={form} className="ib-composer" onSubmit={submit}>
     <Field label={label} error={localError || error || undefined}>
       <textarea
+        autoFocus
         rows={2}
         maxLength={8000}
         className="gask-input"
@@ -89,20 +102,21 @@ function InlineNote({ draftKey, label, placeholder, submitLabel, connected, erro
           setLocalError("")
         }}
         onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) {
             e.preventDefault()
             e.currentTarget.form?.requestSubmit()
           } else if (e.key === "Escape") {
             e.preventDefault()
             e.stopPropagation()
-            onClose()
+            closeEditor()
           }
         }}
       />
     </Field>
     <div className="ib-dactions">
-      <Button type="submit" kind="main" size="sm" disabled={!connected || !text.trim()}>{submitLabel}</Button>
-      <Button type="button" kind="quiet" size="sm" onClick={onClose}>Cancel</Button>
+      <Button type="button" kind="quiet" size="sm" onClick={closeEditor}>Cancel</Button>
+      <Button type="submit" kind="you" icon={<Icon name="send" size={16} />} disabled={!connected || !text.trim()}>{submitLabel}</Button>
     </div>
   </form>
 }
@@ -122,18 +136,18 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
 
   // Q73: Reuse GoLiveCard unchanged for quests waiting for "Go live".
   if (quest && quest.state === "push?" && !quest.wants && !project?.archived) {
-    const mainSay = project?.live ? "Go live" : "Add it to the project"
     const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
     const moves: Move[] = [
-      { id: "push", say: mainSay, tip: mainTip, main: true },
+      releaseMove(!!project?.live),
       { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
       { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
     ]
     return <GoLiveCard
+      pushTarget={project?.live ? undefined : project?.branch}
       as="article"
       quest={quest}
       moves={moves}
-      disabled={!connected}
+      disabled={!connected || writing}
       busyId={busyId}
       expandedMoveId={writing ? "change" : undefined}
       onMove={m => {
@@ -188,17 +202,17 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
 
     {isPlan && quest && (
       <div className="ib-dactions">
-        <Button kind="you" size="md" disabled={!connected} loading={busyId === "go"} onClick={() => runMove("go", "go")}>Go</Button>
+        <Button kind="you" size="md" disabled={!connected || writing} loading={busyId === "go"} onClick={() => runMove("go", "go")}>Go</Button>
         <Button kind="quiet" size="md" disabled={!connected} aria-expanded={writing || undefined} onClick={() => setWriting(v => !v)}>Change something</Button>
-        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
+        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected || writing} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
       </div>
     )}
 
     {isStuck && quest && (
       <div className="ib-dactions">
-        <Button kind="you" size="md" disabled={!connected} loading={busyId === "again"} onClick={() => runMove("again", "again")}>Try again</Button>
+        <Button kind="you" size="md" disabled={!connected || writing} loading={busyId === "again"} onClick={() => runMove("again", "again")}>Try again</Button>
         <Button kind="quiet" size="md" disabled={!connected} aria-expanded={writing || undefined} onClick={() => setWriting(v => !v)}>Tell the Leader</Button>
-        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
+        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected || writing} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
       </div>
     )}
 
@@ -219,7 +233,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
         draftKey={`act:${quest.id}`}
         label={isPlan ? "What to change" : "Note for the Leader"}
         placeholder={isPlan ? "What should change in the plan?" : "What should the Leader try?"}
-        submitLabel="Send"
+        submitLabel={isPlan ? "Send change" : "Send note"}
         connected={connected}
         error={error}
         onSend={text => act(quest.id, "say", text)}

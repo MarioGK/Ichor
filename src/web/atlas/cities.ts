@@ -7,6 +7,7 @@
 import type { Leader, Project, Quest } from "../../types.ts"
 import type { ScopeCounts } from "../counts.ts"
 import type { CityStage } from "../game/sigil/city.ts"
+import type { Doing } from "../game/types.ts"
 import type { AtlasModel } from "./model.ts"
 import { textWidth } from "./text-width.ts"
 
@@ -25,7 +26,11 @@ export type City = {
   delivered: number
   stage: CityStage
   eta?: string
-  party?: { id: string; n: number; hero: string; avatar: number; state: Quest["state"]; progress: number; needs: boolean }
+  party?: {
+    id: string; n: number; title: string; hero: string; avatar: number
+    state: Quest["state"]; status: string; progress: number; needs: boolean
+    workers: Doing[]
+  }
   leaders: string[]
   quests: string[]
   holds: string[]
@@ -449,7 +454,8 @@ export function worldModel(input: {
       const hero = q?.hero && leaderById.get(q.hero)
       const party = q && hero && detail?.kind === "quest" ? {
         id: q.id, n: q.n, hero: hero.name, avatar: hero.avatar, state: q.state,
-        progress: detail.glance.progress, needs: detail.needs,
+        title: detail.title, status: detail.sub, progress: detail.glance.progress, needs: detail.needs,
+        workers: detail.state === "waiting" ? [] : detail.glance.now.filter(member => member.kind !== "ichor"),
       } : undefined
       return {
         id: `city:${d.key}`,

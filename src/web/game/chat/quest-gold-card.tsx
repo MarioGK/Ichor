@@ -4,6 +4,7 @@
  */
 import type { MouseEvent, PointerEvent, ReactNode, RefObject } from "react"
 import type { ActionWhat, Status } from "../../../status.ts"
+import { releaseMove } from "../../../notice.ts"
 import type { Project, Quest } from "../../../types.ts"
 import { sends } from "../../device.ts"
 import { Dictation } from "../../dictation.tsx"
@@ -70,15 +71,15 @@ export function QuestGoldCard({
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
   if (q.state === "push?" && !q.wants) {
-    const mainSay = project?.live ? "Go live" : (status?.act?.label ?? "Add it to the project")
     const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
     const goLiveMoves: Move[] = [
-      { id: "push", say: mainSay, tip: mainTip, main: true },
+      releaseMove(!!project?.live),
       { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
       { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
     ]
     return (
       <GoLiveCard
+        pushTarget={project?.live ? undefined : project?.branch}
         as="article"
         className="gchat-qcard"
         data-tier="you"

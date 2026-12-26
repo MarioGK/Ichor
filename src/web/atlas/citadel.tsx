@@ -120,9 +120,9 @@ export const Citadel = memo(function Citadel({
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => ({
-    baseSrc: svgUrl(pixelFort(-1, artStage, place.tone, false, damaged)),
+    baseSrc: svgUrl(pixelFort(-1, artStage, place.tone, false, damaged, live)),
     glowSrc: pulses ? svgUrl(pixelFort(-1, artStage, place.tone, true, false)) : undefined,
-  }), [artStage, place.tone, damaged, pulses])
+  }), [artStage, place.tone, damaged, pulses, live])
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()

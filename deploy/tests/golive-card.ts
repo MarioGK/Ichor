@@ -4,7 +4,7 @@
  * - Verifies all three plain answers from src/notice.ts across harmless, payments, stored data,
  *   unsure, still-reading, and long-words quests.
  * - Verifies Go live, Stop (asksFirst) and Change something appear exactly once per surface
- *   (and no-live workspaces keep "Add it to the project" on all three surfaces).
+ *   (and no-live workspaces keep "Update repository" on all three surfaces).
  * - Verifies no "safe" anywhere, no file names above closed Details, no green for "nothing found",
  *   no empty frame without a pair, pair pictures not duplicated among other pictures, Angel evidence
  *   stays readable once on the quest page, and guests/archived workspaces see no card.
@@ -133,7 +133,7 @@ function visibleOutsideDetails(html: string): string {
 // ==========================================================================
 
 const data = makeGoLiveData({ projectId: goLiveProject.id, now: GOLIVE_NOW })
-const noLiveProject: Project = { ...goLiveProject, live: undefined }
+const noLiveProject: Project = { ...goLiveProject, branch: "releases/stable", live: undefined }
 const archivedProject: Project = { ...goLiveProject, archived: GOLIVE_NOW - 10_000 }
 const noopTell = () => true
 
@@ -290,13 +290,15 @@ for (const q of data.quests) {
     need(countMatches(qpHtml, new RegExp(`<img[^>]+${GOLIVE_AFTER_ID}`, "g")) === 0, `quest[${q.id}]: only one picture from the pair may be rendered at a time`)
   }
 
-  // Workspace without live address keeps its existing button words
+  // The no-live action explains what a successful push means. The branch stays folded.
   for (const [label, html] of [
     ["quest", renderQuestPage(q, { project: noLiveProject })],
     ["chat", renderChatCard(q, { project: noLiveProject })],
     ["board", renderBoardCard(q, { project: noLiveProject })],
   ] as const) {
-    need(countMatches(html, />Add it to the project</g) === 1, `${label} no-live[${q.id}]: must keep "Add it to the project"`)
+    need(countMatches(html, />Update repository</g) === 1, `${label} no-live[${q.id}]: must keep "Update repository"`)
+    need(visibleOutsideDetails(html).includes("Ichor marks this delivered when the repository updates, without checking a live site."), `${label} no-live[${q.id}]: missing push explanation`)
+    need(html.includes(noLiveProject.branch) && !visibleOutsideDetails(html).includes(noLiveProject.branch), `${label} no-live[${q.id}]: target branch must be in Details only`)
     need(!/>Go live</.test(html), `${label} no-live[${q.id}]: must not offer Go live without a live address`)
   }
 
@@ -310,7 +312,7 @@ for (const q of data.quests) {
     ["board archived", renderBoardCard(q, { project: archivedProject, locked: true })],
   ] as const) {
     need(!html.includes('data-golive-card="true"'), `${label}[${q.id}]: must show no GoLiveCard`)
-    need(!/>Go live</.test(html) && !/>Add it to the project</.test(html), `${label}[${q.id}]: must show no Go live button`)
+    need(!/>Go live</.test(html) && !/>Update repository</.test(html), `${label}[${q.id}]: must show no Go live button`)
   }
 }
 

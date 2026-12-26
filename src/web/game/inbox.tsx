@@ -6,7 +6,7 @@ import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
 import { InboxDecision } from "./inbox-decision.tsx"
-import { Button, Empty, Plate, useSlowClock } from "./kit.tsx"
+import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
@@ -59,8 +59,10 @@ export function InboxView(props: Props) {
 
 function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Props) {
   const page = useRef<HTMLElement>(null)
-  const previous = useRef<{ focus?: string; needs: Need[] }>({ needs: [] })
+  const previous = useRef<{ focus?: string; needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
+  const active = useRef<string | undefined>(undefined)
   const [limit, setLimit] = useState(PAGE)
+  const [filter, setFilter] = useState("all")
   const connected = live.state === "open"
   const quests = new Map(live.quest.map(q => [q.id, q]))
   const isHelp = (n: Need) => {
@@ -75,28 +77,52 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
   })
   const questions = needs.filter(isQuestion).length
   const decisions = needs.length - questions
+  const mixed = questions > 0 && decisions > 0
   const index = focus ? ordered.findIndex(n => entry(n) === focus || n.key === focus) : -1
   if (index > 0) ordered.unshift(...ordered.splice(index, 1))
+  const tabs = [
+    { id: "all", label: "All", count: needs.length },
+    { id: "questions", label: "Questions", count: questions },
+    { id: "decisions", label: "Decisions", count: decisions },
+  ]
+  const selected = mixed ? filter : "all"
+  const visible = selected === "all" ? ordered : ordered.filter(n => isQuestion(n) === (selected === "questions"))
+  const shown = visible.slice(0, limit)
   const runAct = act ?? (() => false)
+
+  useEffect(() => { setFilter("all") }, [focus, mixed])
 
   useEffect(() => {
     const before = previous.current
-    previous.current = { focus, needs }
+    const arriving = focus && index >= 0 && (before.focus !== focus ||
+      !before.needs.some(n => entry(n) === focus || n.key === focus))
+    if (arriving && selected !== "all") {
+      setFilter("all")
+      return
+    }
+    previous.current = { focus, needs, shown: shown.map(entry) }
     const open = new Set(needs.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
     if (connected) {
       for (const n of gone) clearQuestionDraft(draftKey(n))
     }
-    const arriving = focus && open.has(focus) &&
-      (before.focus !== focus || !before.needs.some(n => entry(n) === focus))
+    // Another device can answer an unrelated question while the owner is typing.
+    // Advance only when the card they were using has actually left the queue.
     const root = page.current
-    if (!root || (!arriving && !gone.length)) return
-    root.scrollTop = 0
+    if (!root || !root.getClientRects().length) return
+    const removed = active.current && !open.has(active.current) ? before.shown.indexOf(active.current) : -1
+    if (!arriving && (removed < 0 || (document.activeElement !== document.body && !root.contains(document.activeElement)))) return
+    const slot = arriving ? 0 : Math.min(removed, shown.length - 1)
+    const item = root.querySelectorAll<HTMLElement>(".ib-item")[slot]
+    active.current = item?.dataset.entry
     const field = arriving && window.matchMedia("(pointer: fine)").matches
-      ? root.querySelector<HTMLElement>(".ib-item:first-child textarea:enabled") : null
-    const next = field ?? root.querySelector<HTMLElement>(".gask-who, .ib-dtitle") ?? root.querySelector("h1")
+      ? item?.querySelector<HTMLElement>("textarea:enabled") : null
+    const next = field?.getClientRects().length ? field
+      : item?.querySelector<HTMLElement>(".gask-who[tabindex], .ib-dtitle[tabindex]") ?? item ?? root.querySelector("h1")
     next?.focus({ preventScroll: true })
-  }, [focus, needs, connected])
+    if (slot <= 0) root.scrollTop = 0
+    else item?.scrollIntoView({ block: "start" })
+  }, [focus, needs, connected, selected, limit])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
@@ -105,7 +131,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     if (!root || !viewport) return
     function fit() {
       if (!root || !viewport) return
-      const field = root.querySelector<HTMLElement>(".gask-input:focus")
+      const field = root.querySelector<HTMLElement>("textarea:focus, input:focus")
       const bottom = viewport.offsetTop + viewport.height
       const inset = field ? Math.max(0, root.getBoundingClientRect().bottom - bottom) : 0
       root.style.setProperty("--ib-keyboard", inset + "px")
@@ -160,27 +186,34 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       connected={connected} error={live.wrong} act={runAct} />
   }
 
-  return <section ref={page} className="ib-page" aria-label="Inbox">
+  return <section ref={page} className="ib-page" aria-label="Inbox"
+    onFocusCapture={e => { active.current = e.target.closest<HTMLElement>(".ib-item")?.dataset.entry }}>
     <style>{css}</style>
     <div className="ib-body">
       <header className="ib-head">
-        <h1 tabIndex={-1}>Inbox <span aria-live="polite">{needs.length}</span></h1>
-        {needs.length > 0 && <p className="ib-counts">
-          {questions} {questions === 1 ? "question" : "questions"} · {decisions} {decisions === 1 ? "decision" : "decisions"}
-        </p>}
-        <p className="ib-description">Every question that waits for your answer.</p>
+        <h1 tabIndex={-1}>Inbox <span className={mixed ? "gk-sr" : "ib-total"} aria-live="polite">{needs.length}</span></h1>
+        {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
+          onChange={id => {
+            setFilter(id)
+            if (page.current) page.current.scrollTop = 0
+          }} />}
+        {!!needs.length && <p className="ib-description">{mixed
+          ? "Across all workspaces"
+          : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
       {focus && index < 0 && <p role="status">That question is already answered.</p>}
       {!needs.length ? <Empty className="ib-empty" title="Nothing waits for you."
         text="When an agent or a God asks something, it stands here." /> :
-        <div className="ib-list">
-          {ordered.slice(0, limit).map(n => <div key={entry(n)} className="ib-item"
+        <div className="ib-list" role={mixed ? "tabpanel" : undefined}
+          aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}>
+          {shown.map(n => <div key={entry(n)} className="ib-item" tabIndex={-1}
+            onClickCapture={() => { active.current = entry(n) }}
             data-entry={entry(n)} data-focused={entry(n) === focus || n.key === focus || undefined}
             data-decision={!isQuestion(n) || undefined}>{card(n)}</div>)}
         </div>}
-      {needs.length > limit && <Button kind="quiet" onClick={() => setLimit(needs.length)}>
-        Show {needs.length - limit} more
+      {visible.length > limit && <Button kind="quiet" onClick={() => setLimit(needs.length)}>
+        Show {visible.length - limit} more
       </Button>}
     </div>
   </section>

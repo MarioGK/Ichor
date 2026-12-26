@@ -694,12 +694,12 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
 
     // 2. Test message via the real "Send a test" button in #settings.
     const testClicked = await drv.evalJson<{ ok: boolean; status: string }>(`
-      const btn = [...document.querySelectorAll(".st-main[data-tab=notifications] button")].find(b => b.textContent.includes("Send a test"));
+      const btn = document.querySelector(".st-main[data-tab=notifications] [data-setting=test] .orders button");
       if (!btn) return { ok: false, status: "Send a test button missing" };
       btn.click();
       const end = Date.now() + 15000;
       while (Date.now() < end) {
-        const st = document.querySelector(".st-main[data-tab=notifications] [role=status]")?.textContent?.trim() || "";
+        const st = document.querySelector(".st-main[data-tab=notifications] [data-setting=test] .orders [role=status]")?.textContent?.trim() || "";
         if (st && st !== "Sending...") return { ok: st === "Sent.", status: st };
         await new Promise(r => setTimeout(r, 150));
       }

@@ -13,8 +13,29 @@ export type RealmStyle = (typeof realmStyles)[number]["id"]
 const variants = ["ember", "verdant", "frost"] as const
 const cityThresholds = [0, 2, 5, 10, 20]
 const realmThresholds = [0, 5, 15, 30, 60, 100]
+const fortThresholds = [1, 2, 4, 6, 10, 16, 25, 50, 100, 150, 200]
 const storagePrefix = "ichor.atlas.style."
 const memory = new Map<string, RealmStyle>()
+
+function realmLevel(delivered: number) {
+  return delivered < 100
+    ? realmThresholds.filter(threshold => threshold <= delivered).length
+    : realmThresholds.length + Math.floor((delivered - 100) / 50)
+}
+
+/** Each dimension doubles initially. Expand at level changes so a live update
+ * between milestones leaves the camera and roads in place. */
+export function realmScale(delivered: number) {
+  const level = realmLevel(Math.max(0, delivered))
+  return level <= 6 ? 2 + (level - 1) / 10 : 2.5 + Math.log2(level - 5) / 20
+}
+
+/** A mature city keeps earning levels after unlocking its largest fort. */
+export function cityLevel(delivered: number) {
+  return delivered < 20
+    ? cityThresholds.filter(threshold => threshold <= delivered).length
+    : 4 + Math.floor(delivered / 20)
+}
 
 function realmVariant(identity: string) {
   let seed = 0
@@ -25,10 +46,9 @@ function realmVariant(identity: string) {
 export function growth(world: WorldModel, project: Pick<Project, "id">) {
   // The Citadel counts all workspace deliveries, including those credited to cities.
   const delivered = world.citadel.delivered
-  const level = delivered < 100
-    ? realmThresholds.filter(threshold => threshold <= delivered).length
-    : realmThresholds.length + Math.floor((delivered - 100) / 50)
+  const level = realmLevel(delivered)
   const nextAt = realmThresholds[level] ?? 100 + (level - realmThresholds.length + 1) * 50
+  const nextFortAt = fortThresholds.find(n => n > delivered)
   const leading = [...world.cities].sort((a, b) =>
     b.delivered - a.delivered || b.running - a.running || b.quests.length - a.quests.length
     || a.slot - b.slot,
@@ -39,15 +59,13 @@ export function growth(world: WorldModel, project: Pick<Project, "id">) {
   const unlocked: RealmStyle[] = ["original", style]
   if (level >= 2) unlocked.push(variants[(variant + 1) % variants.length]!)
   if (level >= 3) unlocked.push(variants[(variant + 2) % variants.length]!)
-  const cityLevels = world.cities.map(city => ({
-    id: city.id,
-    name: city.name,
-    level: city.stage,
-    delivered: city.delivered,
-    nextAt: cityThresholds[city.stage],
-  }))
+  const cityLevels = world.cities.map(({ id, name, delivered }) => {
+    const level = cityLevel(delivered)
+    const nextAt = cityThresholds[level] ?? (level - 3) * 20
+    return { id, name, level, delivered, nextAt }
+  })
   return {
-    level, delivered, nextAt, specialty, style: style as RealmStyle, unlocked, cityLevels,
+    level, delivered, nextAt, nextFortAt, specialty, style: style as RealmStyle, unlocked, cityLevels,
     nextStyleAt: level < 3 ? realmThresholds[level] : undefined,
   }
 }

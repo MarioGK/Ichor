@@ -123,12 +123,29 @@ export type ActiveSound = {
   stop: (fade?: boolean) => void
 }
 
-/** Schedules one of the ten moment sounds on a chain and returns a handle that cleans up every node it created. */
+// A small pitch step between repeats, shared by every voice so the chord stays in tune.
+// Keep the diagnostic renders reproducible and independent of what was just played.
+const reference = { cents: 0, color: 1, attack: 1, offset: 0 }
+const previous = new Map<MoveFeel | MomentName, number>()
+function variation(name: MoveFeel | MomentName, range: number) {
+  const last = previous.get(name)
+  const step = last === undefined ? Math.random() : (last + .25 + Math.random() * .5) % 1
+  previous.set(name, step)
+  return {
+    cents: (step * 2 - 1) * range,
+    color: .88 + Math.random() * .24,
+    attack: .85 + Math.random() * .3,
+    offset: Math.random() * .8,
+  }
+}
+
+/** Schedules a moment sound and returns a handle that cleans up every node it created. */
 export function scheduleMomentSound(
   chain: AudioChain,
   name: MomentName,
   at: number,
   scale = 1,
+  voice = variation(name, 24),
 ): ActiveSound {
   const { ctx, bus, room, hiss } = chain
   const nodes: AudioNode[] = []
@@ -153,6 +170,7 @@ export function scheduleMomentSound(
   // Deep sub drop with warm waveshaped harmonics so phone speakers feel it too.
   function sub(t: number, from: number, end: number, len: number, v = 0.85, dirt = 2.8) {
     const o = ctx.createOscillator()
+    o.detune.value = voice.cents
     const g = ctx.createGain()
     const w = ctx.createWaveShaper()
     const f = ctx.createBiquadFilter()
@@ -160,12 +178,12 @@ export function scheduleMomentSound(
     o.frequency.setValueAtTime(from, t)
     o.frequency.exponentialRampToValueAtTime(Math.max(18, end), t + len * 0.45)
     g.gain.setValueAtTime(0.0001, t)
-    g.gain.linearRampToValueAtTime(v, t + 0.008)
+    g.gain.linearRampToValueAtTime(v, t + 0.008 * voice.attack)
     g.gain.setValueAtTime(v, t + len * 0.14)
     g.gain.exponentialRampToValueAtTime(0.0001, t + len)
     w.curve = curve(dirt)
     f.type = "lowpass"
-    f.frequency.value = 380
+    f.frequency.value = 380 * voice.color
     o.connect(g).connect(w).connect(f).connect(to)
     o.start(t)
     o.stop(t + len + 0.03)
@@ -186,17 +204,18 @@ export function scheduleMomentSound(
     type: OscillatorType = "sawtooth",
   ) {
     const o = ctx.createOscillator()
+    o.detune.value = voice.cents
     const g = ctx.createGain()
     const low = ctx.createBiquadFilter()
     o.type = type
     o.frequency.setValueAtTime(f, t)
     if (end !== f) o.frequency.exponentialRampToValueAtTime(Math.max(20, end), t + len)
     g.gain.setValueAtTime(0.0001, t)
-    g.gain.linearRampToValueAtTime(v, t + Math.min(attack, len * 0.5))
+    g.gain.linearRampToValueAtTime(v, t + Math.min(attack * voice.attack, len * 0.5))
     g.gain.exponentialRampToValueAtTime(0.0001, t + len)
     low.type = "lowpass"
-    low.frequency.setValueAtTime(Math.min(1800, cut), t)
-    low.frequency.exponentialRampToValueAtTime(Math.max(90, Math.min(1800, cut) * 0.35), t + len)
+    low.frequency.setValueAtTime(Math.min(1800, cut * voice.color), t)
+    low.frequency.exponentialRampToValueAtTime(Math.max(90, Math.min(1800, cut * voice.color) * 0.35), t + len)
     o.connect(g).connect(low).connect(to)
     o.start(t)
     o.stop(t + len + 0.03)
@@ -220,15 +239,15 @@ export function scheduleMomentSound(
     const f = ctx.createBiquadFilter()
     const g = ctx.createGain()
     f.type = kind
-    f.frequency.setValueAtTime(Math.min(1700, freq), t)
-    f.frequency.exponentialRampToValueAtTime(Math.max(40, Math.min(1700, end)), t + len)
+    f.frequency.setValueAtTime(Math.min(1700, freq * voice.color), t)
+    f.frequency.exponentialRampToValueAtTime(Math.max(40, Math.min(1700, end * voice.color)), t + len)
     f.Q.value = kind === "bandpass" ? 0.9 : 0.7
     const env = new Float32Array(65)
     for (let i = 0; i < 65; i++) env[i] = v * (up ? i / 64 : 1 - i / 64) ** 2
     g.gain.setValueCurveAtTime(env, t, len)
     s.buffer = hiss
     s.connect(f).connect(g).connect(to)
-    s.start(t, offset % 0.8, len)
+    s.start(t, (offset + voice.offset) % 0.8, len)
     nodes.push(s, f, g)
     sources.push(s)
     trackEnd(t + len + 0.04)
@@ -443,6 +462,7 @@ export function scheduleMoveSound(
   kind: MoveFeel,
   at: number,
   scale = 1,
+  voice = variation(kind, 80),
 ): ActiveSound {
   const { ctx, bus, room, hiss } = chain
   const nodes: AudioNode[] = []
@@ -464,16 +484,17 @@ export function scheduleMoveSound(
 
   function click(t: number, f0: number, f1: number, len: number, v: number, type: OscillatorType = "triangle", cut = 1100) {
     const o = ctx.createOscillator()
+    o.detune.value = voice.cents
     const g = ctx.createGain()
     const lp = ctx.createBiquadFilter()
     o.type = type
     o.frequency.setValueAtTime(f0, t)
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(24, f1), t + len)
     g.gain.setValueAtTime(0.0001, t)
-    g.gain.linearRampToValueAtTime(v, t + Math.min(0.005, len * 0.25))
+    g.gain.linearRampToValueAtTime(v, t + Math.min(0.005 * voice.attack, len * 0.25))
     g.gain.exponentialRampToValueAtTime(0.0001, t + len)
     lp.type = "lowpass"
-    lp.frequency.value = Math.min(1800, cut)
+    lp.frequency.value = Math.min(1800, cut * voice.color)
     o.connect(g).connect(lp).connect(to)
     o.start(t)
     o.stop(t + len + 0.02)
@@ -488,14 +509,14 @@ export function scheduleMoveSound(
     const g = ctx.createGain()
     f.type = "bandpass"
     f.Q.value = 1.1
-    f.frequency.setValueAtTime(f0, t)
-    f.frequency.exponentialRampToValueAtTime(Math.max(80, f1), t + len)
+    f.frequency.setValueAtTime(f0 * voice.color, t)
+    f.frequency.exponentialRampToValueAtTime(Math.max(80, f1 * voice.color), t + len)
     const env = new Float32Array(33)
     for (let i = 0; i < 33; i++) env[i] = v * (1 - i / 32) ** 2
     g.gain.setValueCurveAtTime(env, t, len)
     s.buffer = hiss
     s.connect(f).connect(g).connect(to)
-    s.start(t, off % 0.8, len)
+    s.start(t, (off + voice.offset) % 0.8, len)
     nodes.push(s, f, g)
     sources.push(s)
     trackEnd(t + len + 0.025)
@@ -782,7 +803,7 @@ export async function renderOfflineSound(name: MomentName, volume = 100, sampleR
   const duration = SOUND_LENGTH[name] + 0.35
   const offline = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate)
   const chain = createChain(offline, volume)
-  scheduleMomentSound(chain, name, 0.01, 1)
+  scheduleMomentSound(chain, name, 0.01, 1, reference)
   const rendered = await offline.startRendering()
   const left = rendered.getChannelData(0)
   const right = rendered.getChannelData(1)
@@ -796,7 +817,7 @@ export async function renderOfflineMoveSound(kind: MoveFeel, volume = 100, sampl
   const duration = MOVE_SOUND_LENGTH[kind] + 0.25
   const offline = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate)
   const chain = createChain(offline, volume)
-  scheduleMoveSound(chain, kind, 0.01, 1)
+  scheduleMoveSound(chain, kind, 0.01, 1, reference)
   const rendered = await offline.startRendering()
   const left = rendered.getChannelData(0)
   const right = rendered.getChannelData(1)

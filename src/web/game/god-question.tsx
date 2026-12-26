@@ -57,12 +57,14 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
     body={<div className="ib-message">
       <style>{css}</style>
       {head && rest ? <>
-        <p className="gask-text">{head}</p>
+        <p className="gask-text" role="heading" aria-level={3}>{head}</p>
         <details className="ib-context">
           <summary><Icon name="down" size={14} />Context</summary>
           <MessageBlocks text={rest} allowBrackets projectId={note.project} projects={projects} quests={quests} />
         </details>
-      </> : <MessageBlocks text={text} allowBrackets projectId={note.project} projects={projects} quests={quests} />}
+      </> : <div className="gask-text" role="heading" aria-level={3}>
+        <MessageBlocks text={text} allowBrackets projectId={note.project} projects={projects} quests={quests} />
+      </div>}
     </div>}
     connected={connected} error={pending?.wrong} queued={!!pending && !pending.wrong}
     onAnswer={(_, text) => reply(person, note, who, answers.get(text) ?? text)} />

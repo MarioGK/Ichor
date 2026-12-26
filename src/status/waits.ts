@@ -93,7 +93,7 @@ export const genericWait: Record<"posted" | "planning" | "working" | "judging" |
   working: "Waiting before the next task can start.",
   judging: "Waiting before the Angel can start.",
   short: "Waiting before the short check can start.",
-  pushing: "Waiting to add the finished work to the project.",
+  pushing: "Waiting to update the repository.",
 }
 
 export function behindSentence(nums: number[] | undefined, stuckNums?: number[], stoppedNums?: number[], ownerNums?: number[]): string | undefined {

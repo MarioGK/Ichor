@@ -3,6 +3,7 @@
  * Split into focused modules under ./quest/* while keeping all public exports intact
  * and route CSS deferred inside this lazy chunk (checked by deploy/tests/route-styles.ts).
  */
+import { releaseMove } from "../../notice.ts"
 import agentCss from "../agent.css" with { type: "text" }
 import questCss from "./quest.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
@@ -242,7 +243,7 @@ export function QuestPageView({
   const isGoLive = canAct && q.state === "push?" && !q.wants && can(q, "push")
   const goLiveMoves: Move[] = isGoLive
     ? [
-        ...(glance.you?.moves.filter(m => m.id !== "stop") ?? [{ id: "push", say: "Go live", tip: "Put the finished work live.", main: true }])
+        ...(glance.you?.moves.filter(m => m.id !== "stop") ?? [releaseMove(!!project?.live)])
           .map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
         { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
         ...(glance.you?.moves.filter(m => m.id === "stop") ?? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }])

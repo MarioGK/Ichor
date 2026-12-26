@@ -4,9 +4,16 @@ import { go, innerOf } from "./where.ts"
 
 const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined
 
-export const worker: Promise<ServiceWorkerRegistration | undefined> = sw
+const register = () => sw
   ? sw.register("/sw.js", { updateViaCache: "none" }).catch(() => undefined)
   : Promise.resolve(undefined)
+
+let registration = register()
+export async function worker(retry = false) {
+  const reg = await registration
+  if (!reg && retry) registration = register()
+  return registration
+}
 
 sw?.addEventListener("message", event => {
   const to = (event.data as { go?: unknown } | null)?.go

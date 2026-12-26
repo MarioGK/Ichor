@@ -4,7 +4,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
-import { noticeOf } from "../../../notice.ts"
+import { noticeOf, releaseMove } from "../../../notice.ts"
 import type { ModelNames } from "../../../model-words.ts"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
@@ -183,11 +183,10 @@ export const QuestCardView = memo(function QuestCardView({
   const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
   const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
-  const pushMainLabel = project?.live ? "Go live" : (primaryAct?.label ?? "Add it to the project")
-  const pushMainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+  const pushMove = releaseMove(!!project?.live)
   const goLiveMoves: Move[] = isPushAsk
     ? [
-        { id: "push", say: pushMainLabel, tip: pushMainTip, main: true },
+        pushMove,
         { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
       ]
@@ -287,10 +286,10 @@ export const QuestCardView = memo(function QuestCardView({
               kind={showNeeds ? "you" : primaryAct.what === "first" ? "quiet" : "main"}
               size="sm"
               data-main-button=""
-              tip={isPushAsk ? pushMainTip : status.next}
+              tip={isPushAsk ? pushMove.tip : status.next}
               onClick={() => tell(primaryAct.what, primaryAct.text)}
             >
-              {isPushAsk ? pushMainLabel : primaryAct.label}
+              {isPushAsk ? pushMove.say : primaryAct.label}
             </Button>
           ) : rowKind === "run" ? (
             <>
@@ -374,6 +373,7 @@ export const QuestCardView = memo(function QuestCardView({
 
           {isPushAsk && (
             <GoLiveCard
+              pushTarget={project?.live ? undefined : project?.branch}
               quest={q}
               moves={goLiveMoves}
               expandedMoveId={goLiveChange ? "change" : undefined}

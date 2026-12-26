@@ -97,7 +97,7 @@ const supported = () => typeof window !== "undefined" &&
   window.isSecureContext !== false &&
   "serviceWorker" in navigator &&
   "PushManager" in window &&
-  "Notification" in window
+  typeof window.Notification?.requestPermission === "function"
 
 const currentPerm = (): PushState["permission"] => supported() ? Notification.permission : "unsupported"
 export const timeZone = () => {
@@ -119,11 +119,29 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
-async function readyWorker(): Promise<ServiceWorkerRegistration | undefined> {
-  const reg = await worker
-  if (!reg) return
-  if (reg.active) return reg
-  try { return await navigator.serviceWorker.ready } catch { return reg }
+// Browser push APIs do not accept an AbortSignal. Never leave the device switch locked.
+async function bounded<T>(task: Promise<T>, ms = 12_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([task, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new DOMException("Timed out", "TimeoutError")), ms)
+    })])
+  } finally { clearTimeout(timer) }
+}
+
+function readyWorker(retry = false) {
+  return bounded(worker(retry).then(reg => reg && !reg.active ? navigator.serviceWorker.ready : reg)).catch(() => undefined)
+}
+
+async function subscribeDevice(manager: PushManager, key: string) {
+  const options = { userVisibleOnly: true, applicationServerKey: base64UrlToBytes(key) }
+  try { return await bounded(manager.subscribe(options), 50_000) } catch (e) {
+    if (!(e instanceof DOMException && ["AbortError", "NetworkError"].includes(e.name))) throw e
+    await new Promise(resolve => setTimeout(resolve, 650))
+    if (currentPerm() !== "granted" || navigator.onLine === false) throw e
+    // A delayed registration may already exist. Never prompt again on an automatic retry.
+    return await bounded(manager.getSubscription()) ?? bounded(manager.subscribe(options), 50_000)
+  }
 }
 
 async function readError(r: Response, fallback: string) {
@@ -166,6 +184,7 @@ let saveSeq = 0
 async function postJson(path: string, body: object) {
   return fetch(path, {
     method: "POST",
+    signal: AbortSignal.timeout?.(30_000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   })
@@ -187,11 +206,12 @@ export async function syncAfterHello(owner: boolean) {
     return
   }
   let sub: PushSubscription | null = null
-  try { sub = await reg.pushManager.getSubscription() } catch {}
+  try { sub = await bounded(reg.pushManager.getSubscription()) } catch {}
   if (seq !== syncSeq) return
   const livePerm = currentPerm()
   if (!sub || livePerm !== "granted") {
-    if (sub && livePerm !== "granted") await sub.unsubscribe().catch(() => {})
+    if (sub && livePerm !== "granted") await bounded(sub.unsubscribe()).catch(() => {})
+    if (seq !== syncSeq) return
     const defs = defaultPushPrefs(owner)
     set({ checked: true, on: false, endpoint: "", prefs: defs, savedPrefs: defs, permission: livePerm })
     return
@@ -206,13 +226,14 @@ export async function syncAfterHello(owner: boolean) {
     set({ checked: true, permission: livePerm })
     return
   }
-  const data = await res.json() as { key: string; subscribed: boolean; prefs?: Partial<PushPrefs>; defaults?: Partial<PushPrefs> }
+  const data = await res.json().catch(() => null) as { key: string; subscribed: boolean; prefs?: Partial<PushPrefs>; defaults?: Partial<PushPrefs> } | null
   if (seq !== syncSeq) return
+  if (!data || typeof data.subscribed !== "boolean") { set({ checked: true, permission: livePerm }); return }
   const defs = normalizePrefs(data.defaults, owner)
   const prefs = normalizePrefs(data.prefs, owner)
   if (!data.subscribed) {
     // Subscription belongs to another user or was removed on the server: unsubscribe and show off.
-    await sub.unsubscribe().catch(() => {})
+    await bounded(sub.unsubscribe()).catch(() => {})
     if (seq !== syncSeq) return
     set({ checked: true, on: false, endpoint: "", key: data.key, prefs: defs, savedPrefs: defs, permission: livePerm })
     return
@@ -223,8 +244,8 @@ export async function syncAfterHello(owner: boolean) {
     // VAPID key rotated: silently subscribe anew with `old`, else show off.
     const oldEndpoint = sub.endpoint
     try {
-      await sub.unsubscribe()
-      const next = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(data.key) })
+      await bounded(sub.unsubscribe())
+      const next = await subscribeDevice(reg.pushManager, data.key)
       const json = next.toJSON()
       if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) throw new Error("missing keys")
       const r2 = await postJson("/push/subscribe", {
@@ -234,8 +255,9 @@ export async function syncAfterHello(owner: boolean) {
         tz: timeZone(),
         v: SW_VERSION,
       })
-      if (!r2.ok) { await next.unsubscribe().catch(() => {}); throw new Error("refused") }
-      const d2 = await r2.json() as { prefs?: Partial<PushPrefs> }
+      if (!r2.ok) { await bounded(next.unsubscribe()).catch(() => {}); throw new Error("refused") }
+      const d2 = await r2.json() as { ok?: boolean; prefs?: Partial<PushPrefs> }
+      if (d2?.ok !== true) throw new Error("unconfirmed")
       if (seq !== syncSeq) return
       const nextPrefs = normalizePrefs(d2.prefs, owner)
       set({ checked: true, on: true, endpoint: json.endpoint, key: data.key, prefs: nextPrefs, savedPrefs: nextPrefs, permission: livePerm, error: "" })
@@ -245,7 +267,7 @@ export async function syncAfterHello(owner: boolean) {
     }
     return
   }
-  set({ checked: true, on: true, endpoint: sub.endpoint, key: data.key, prefs, savedPrefs: prefs, permission: livePerm })
+  set({ checked: true, on: true, endpoint: sub.endpoint, key: data.key, prefs, savedPrefs: prefs, permission: livePerm, error: "" })
 }
 
 /** Turns notifications on or off. Permission is requested synchronously inside the tap when turning on. */
@@ -275,39 +297,46 @@ export async function toggle(want: boolean, owner: boolean) {
     }
     const seq = ++syncSeq
     try {
-      const keyRes = await fetch("/push/key")
+      const keyRes = await fetch("/push/key", { signal: AbortSignal.timeout?.(15_000) })
       if (!keyRes.ok) {
         set({ busy: false, error: await readError(keyRes, "Could not reach Ichor.") })
         return
       }
       const { key } = await keyRes.json() as { key: string }
-      const reg = await readyWorker()
+      const reg = await readyWorker(true)
       if (!reg?.pushManager) {
-        set({ busy: false, error: "The service worker is not ready yet. Reload and try again." })
+        if (reg) set({ busy: false, permission: "unsupported" })
+        else set({ busy: false, error: "Ichor couldn’t start notifications. Check your connection and try again." })
         return
       }
-      let sub = await reg.pushManager.getSubscription()
+      let sub = await bounded(reg.pushManager.getSubscription())
       let oldEndpoint: string | undefined
       if (sub) {
         const rawKey = sub.options?.applicationServerKey
         const subKey = rawKey ? bytesToBase64Url(new Uint8Array(rawKey)) : ""
         if (subKey && subKey !== key) {
           oldEndpoint = sub.endpoint
-          await sub.unsubscribe().catch(() => {})
+          await bounded(sub.unsubscribe()).catch(() => {})
           sub = null
         }
       }
       if (!sub) {
         try {
-          sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(key) })
-        } catch {
-          set({ busy: false, on: false, error: "This browser could not subscribe to its push service." })
+          sub = await subscribeDevice(reg.pushManager, key)
+        } catch (e) {
+          if (seq !== syncSeq) return
+          const permission = currentPerm()
+          const error = permission === "denied" ? "" : navigator.onLine === false ? "Reconnect to the internet to turn on notifications."
+            : e instanceof DOMException && e.name === "NotAllowedError" ? "Allow notifications for Ichor in site settings, then try again."
+            : isIOS() ? "Check your connection and allow Ichor in Settings › Notifications."
+            : "This browser couldn’t start notifications. Check your connection or open Ichor directly in Chrome, Firefox or Safari."
+          set({ busy: false, on: false, permission, error })
           return
         }
       }
       const json = sub.toJSON()
       if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
-        await sub.unsubscribe().catch(() => {})
+        await bounded(sub.unsubscribe()).catch(() => {})
         set({ busy: false, on: false, error: "The push keys of this browser could not be read." })
         return
       }
@@ -319,11 +348,12 @@ export async function toggle(want: boolean, owner: boolean) {
         ...(oldEndpoint ? { old: oldEndpoint } : {}),
       })
       if (!res.ok) {
-        await sub.unsubscribe().catch(() => {})
+        await bounded(sub.unsubscribe()).catch(() => {})
         set({ busy: false, on: false, error: await readError(res, "Could not turn notifications on.") })
         return
       }
-      const data = await res.json() as { prefs?: Partial<PushPrefs> }
+      const data = await res.json() as { ok?: boolean; prefs?: Partial<PushPrefs> }
+      if (data?.ok !== true) throw new Error("unconfirmed")
       if (seq !== syncSeq) { set({ busy: false }); return }
       const prefs = normalizePrefs(data.prefs, owner)
       set({ checked: true, busy: false, on: true, endpoint: json.endpoint, key, prefs, savedPrefs: prefs, error: "", permission: currentPerm() })
@@ -339,7 +369,7 @@ export async function toggle(want: boolean, owner: boolean) {
   set({ busy: true, error: "", testMsg: "", testWrong: false })
   try {
     const reg = await readyWorker()
-    const sub = await reg?.pushManager?.getSubscription().catch(() => null)
+    const sub = reg?.pushManager && await bounded(reg.pushManager.getSubscription()).catch(() => null)
     const endpoint = state.endpoint || sub?.endpoint || ""
     if (endpoint) {
       order("push.look", { endpoint, visible: false })
@@ -348,8 +378,9 @@ export async function toggle(want: boolean, owner: boolean) {
         set({ busy: false, error: await readError(res, "Could not turn notifications off.") })
         return
       }
+      if ((await res.json() as { ok?: boolean })?.ok !== true) throw new Error("unconfirmed")
     }
-    await sub?.unsubscribe().catch(() => {})
+    if (sub) await bounded(sub.unsubscribe()).catch(() => {})
     if (seq !== syncSeq) { set({ busy: false }); return }
     const defs = defaultPushPrefs(owner)
     set({ checked: true, busy: false, on: false, endpoint: "", prefs: defs, savedPrefs: defs, error: "" })
@@ -412,17 +443,17 @@ export async function sendTest() {
     const res = await postJson("/push/test", { endpoint: state.endpoint })
     let data: { ok?: boolean; wrong?: string; gone?: boolean } = {}
     try { data = await res.json() as typeof data } catch {}
-    if (res.ok) {
+    if (res.ok && data?.ok === true) {
       set({ testing: false, testMsg: "Sent.", testWrong: false })
       return
     }
-    if (data.gone) {
+    if (data?.gone) {
       const reg = await readyWorker()
       await reg?.pushManager?.getSubscription().then(s => s?.unsubscribe()).catch(() => {})
-      set({ testing: false, on: false, endpoint: "", testMsg: data.wrong || "Subscription expired.", testWrong: true })
+      set({ testing: false, on: false, endpoint: "", testMsg: data?.wrong || "Subscription expired.", testWrong: true })
       return
     }
-    set({ testing: false, testMsg: data.wrong || "Could not send a test.", testWrong: true })
+    set({ testing: false, testMsg: data?.wrong || "Could not send a test.", testWrong: true })
   } catch {
     set({ testing: false, testMsg: "Could not reach Ichor.", testWrong: true })
   }

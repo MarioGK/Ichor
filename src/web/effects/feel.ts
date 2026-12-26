@@ -5,7 +5,7 @@
 import { answer, tapped } from "./answer.ts"
 import { metMove } from "./met.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
-import { noteUserGesture, playMoveSound } from "./sound.ts"
+import { noteUserGesture, playMoveSound, soundEligible } from "./sound.ts"
 import type { MomentName, MoveFeel, Strength } from "./types.ts"
 
 const MOVE_VIBRATE: Record<MoveFeel, number | number[]> = {
@@ -50,6 +50,29 @@ let feelCount = 0
 let feelCoalesced = 0
 let vibrateCount = 0
 
+// Allow the control's own handler (including an explicitly silent one) first choice.
+// Wait until after dispatch, even when a menu stops propagation or disappears.
+let activation: { event: MouseEvent; handled: boolean } | undefined
+if (typeof window !== "undefined") {
+  window.addEventListener("click", event => {
+    if (!event.isTrusted || !soundEligible() || !(event.target instanceof Element)) return
+    const el = event.target.closest("button,a[href],summary,input[type=checkbox],input[type=radio],[role=button],[role=tab],[role=option],[role=switch]")
+    if (!el || el.closest(':disabled,[aria-disabled="true"],.fx-lists')) return
+    const click = activation = { event, handled: false }
+    const expanded = el.getAttribute("aria-expanded")
+    const kind = el.matches("button.gk-btn") ? null // Shared buttons own their sound, including feelKind=false.
+      : expanded !== null ? expanded === "true" ? "close" : "open"
+      : el.matches("summary") ? el.parentElement?.hasAttribute("open") ? "close" : "open"
+      : el.matches("input,[role=switch],[role=option]") ? "tick"
+      : el.matches("[role=tab],[aria-pressed]") ? "switch"
+      : el.matches("a,[aria-haspopup]") ? "open" : "press"
+    setTimeout(() => {
+      if (activation === click) activation = undefined
+      if (kind && !click.handled && !event.defaultPrevented) playMoveSound(kind, prefs().strength === "calm" ? .38 : .56)
+    }, 0)
+  }, { capture: true, passive: true })
+}
+
 function scalePattern(pat: number | number[], strength: Strength): number | number[] | null {
   const k = VIBRATE_SCALE[strength]
   if (k <= 0) return null
@@ -84,6 +107,9 @@ export function feel(
 ): boolean {
   if (typeof document !== "undefined" && document.hidden) return false
   if (opts?.gesture !== false) noteUserGesture()
+  const click = opts?.gesture !== false && activation?.event.eventPhase ? activation : undefined
+  const alreadyAnswered = click?.handled
+  if (click) click.handled = true
 
   const now = performance.now()
   const prev = lastFeelAt.get(kind) ?? -1e9
@@ -99,7 +125,7 @@ export function feel(
   const power = POWER[p.strength]
   const scale = p.strength === "wild" ? 0.92 : p.strength === "calm" ? 0.48 : 0.72
 
-  if (!opts?.silent && p.sound) {
+  if (!alreadyAnswered && !opts?.silent && p.sound) {
     playMoveSound(kind, scale)
   }
   if (opts?.vibrate !== false && power > 0) {

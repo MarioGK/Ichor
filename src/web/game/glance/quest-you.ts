@@ -1,6 +1,6 @@
 // --- Quest owner actions (You), progress, and stats projections ---
 import type { ModelNames } from "../../../model-words.ts"
-import { noticeOf } from "../../../notice.ts"
+import { noticeOf, releaseMove } from "../../../notice.ts"
 import { can } from "../../../rights.ts"
 import { inferStuckCause, modelChoiceName, needsYou, shownQuestions, whoLabel } from "../../../status.ts"
 import type { ActionWhat } from "../../../status.ts"
@@ -74,9 +74,7 @@ function allYou(
     return {
       text: noticeOf(q).line,
       moves: [
-        opts.live
-          ? { id: "push", say: "Go live", tip: "Put the finished work live.", main: true }
-          : { id: "push", say: "Add it to the project", tip: "Add the finished work to the project.", main: true },
+        releaseMove(!!opts.live),
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
       ],
     }

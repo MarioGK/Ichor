@@ -26,7 +26,7 @@
 .gask.gk-plate[data-tone="you"] {
   border-color: var(--seam-2);
   border-left: 3px solid var(--gold);
-  background: color-mix(in srgb, var(--gold-soft) 48%, var(--plate));
+  background: var(--plate);
 }
 
 .gask-head {
@@ -66,7 +66,6 @@
 
 .gask-quest {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
   min-height: var(--tap);
@@ -93,6 +92,8 @@
 }
 
 .gask-space {
+  flex: none;
+  max-width: 35%;
   padding: var(--space-hair) var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
@@ -120,9 +121,7 @@
 
 .gask-text {
   margin: 0;
-  font-size: var(--size-3);
-  font-weight: 560;
-  line-height: 1.4;
+  font: 680 var(--size-4)/1.35 var(--font-head);
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -144,6 +143,16 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
+}
+
+.gask-part + .gask-part {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam);
+}
+
+.gask-part .gask-field-label {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .gask-part-num {
@@ -177,8 +186,9 @@
   height: auto;
   min-height: var(--tap);
   max-width: 100%;
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--size-2);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--size-3);
+  font-weight: 650;
   white-space: normal;
   text-align: left;
   justify-content: flex-start;
@@ -196,9 +206,25 @@
 .gask-recommended {
   display: block;
   font-size: var(--size-1);
+  font-weight: 520;
   text-transform: none;
   letter-spacing: normal;
 }
+
+.gask-choice[aria-pressed="false"]:has(.gask-recommended) { border-color: var(--gold-border); }
+.gask-choice[aria-pressed="false"] .gask-recommended { color: var(--gold); }
+
+.gask-progress {
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: var(--size-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.gask-progress .gk-btn { min-width: 36%; }
+.gask-custom { border-top: 1px solid var(--seam); }
+.gask-custom .gask-form { border-top: 0; padding: 0; }
+.gask-body:has(> .gask-custom[open]) > .gask-progress { display: none; }
 
 .gask-guest-choices {
   margin: 0;
@@ -242,7 +268,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1) var(--space-2);
   min-width: 0;
-  padding-top: var(--space-1);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
 }
 
@@ -366,6 +392,7 @@
 .gask-form textarea {
   field-sizing: content;
   max-height: 10lh;
+  resize: none;
 }
 
 .gask-form > .gask-actions .gk-btn {
@@ -381,7 +408,7 @@
 }
 
 @container question (max-width: 440px) {
-  .gask-choice.gk-btn { flex: 1 0 auto; justify-content: center; text-align: center; }
+  .gask-choice.gk-btn { flex: 1 1 124px; justify-content: center; text-align: center; }
 }
 
 @container question (max-width: 299px) {

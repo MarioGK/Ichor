@@ -195,7 +195,7 @@ const ALL_STATES: readonly QuestState[] = [
   eq(sPushNoLive.needs, true, "push? no-live needs")
   eq(sPushNoLive.group, "you", "push? no-live group")
   eq(sPushNoLive.act?.what, "push", "push? no-live act.what")
-  eq(sPushNoLive.act?.label, "Add it to the project", "push? no-live act.label")
+  eq(sPushNoLive.act?.label, "Update repository", "push? no-live act.label")
 
   // q.wants picks first model without a limit
   const sWants = say(byKey.working_wants!, tasks, { now: NOW })
@@ -1493,7 +1493,7 @@ const ALL_STATES: readonly QuestState[] = [
 
   const pushNoLive = say({ ...baseSmall, state: "push?", may: moves({ by: "member", state: "push?" }, "member") }, [], { live: false, now: NOW })
   eq(pushNoLive.now, "The work passed the Angel and is ready.", "member small push? no-live now")
-  eq(pushNoLive.next, "It is added to the project once the owner approves.", "member small push? no-live next")
+  eq(pushNoLive.next, "Ichor updates the repository once the owner approves.", "member small push? no-live next")
   eq(pushNoLive.group, "wait", "member small push? no-live group")
   eq(pushNoLive.needs, false, "member small push? no-live needs")
   eq(pushNoLive.act, undefined, "member small push? no-live act")

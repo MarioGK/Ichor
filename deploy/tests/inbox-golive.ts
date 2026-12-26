@@ -4,7 +4,7 @@
  * - Checks parity with QuestPageView across harmless, payments, stored data, unsure, still-reading,
  *   and long-words quests (same three plain answers, Go live / Change something / Stop once,
  *   no "safe", no file names outside closed Details, no green proof styling).
- * - Checks no-live workspaces keep "Add it to the project", guests/members see nothing, archived
+ * - Checks no-live workspaces keep "Update repository", guests/members see nothing, archived
  *   workspaces produce no open need, and plan/stuck/model decisions expose inline actions.
  * - When Chromium is installed, opens a real seeded Ichor server at 360x640, 390x664 and 1440x900
  *   and verifies: zero sideways overflow, tap targets >= 44px, text fields >= 16px, whole "Go live"
@@ -99,7 +99,7 @@ const owner: User = { id: "u-owner", name: "Owner", email: "owner@example.invali
 const guest: User = { id: "u-guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: GOLIVE_NOW }
 const member: User = { id: "u-member", name: "Member", email: "member@example.invalid", role: "member", at: GOLIVE_NOW }
 const data = makeGoLiveData({ projectId: goLiveProject.id, now: GOLIVE_NOW })
-const noLiveProject: Project = { ...goLiveProject, live: undefined }
+const noLiveProject: Project = { ...goLiveProject, branch: "releases/stable", live: undefined }
 const archivedProject: Project = { ...goLiveProject, archived: GOLIVE_NOW - 10_000 }
 const FILE_PATHS = [
   "reading-bar.css",
@@ -175,10 +175,14 @@ for (const q of data.quests) {
   need(!inboxHtml.includes('data-proof="true"'), `${tag}: GoLiveCard must not use green proof styling`)
   for (const f of FILE_PATHS) need(!vis.includes(f), `${tag}: file path "${f}" leaked outside closed Details`)
 
-  // No-live project keeps "Add it to the project"
+  // No-live project keeps "Update repository"
   const localHtml = renderInbox(q, { project: noLiveProject })
-  need(countMatches(localHtml, />Add it to the project</g) === 1 && !localHtml.includes(">Go live<"),
-    `${tag}: no-live workspace must show "Add it to the project"`)
+  need(countMatches(localHtml, />Update repository</g) === 1 && !localHtml.includes(">Go live<"),
+    `${tag}: no-live workspace must show "Update repository"`)
+
+  const pushNote = "Ichor marks this delivered when the repository updates, without checking a live site."
+  need(visibleOutsideDetails(localHtml).includes(pushNote) && !inboxHtml.includes(pushNote), `${tag}: only no-live approvals explain the push`)
+  need(localHtml.includes(noLiveProject.branch) && !visibleOutsideDetails(localHtml).includes(noLiveProject.branch), `${tag}: target branch must be in Details only`)
 
   // Guests and members never see Inbox or GoLiveCard
   need(renderInbox(q, { me: guest }) === "", `${tag}: guest must see nothing`)

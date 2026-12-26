@@ -1,7 +1,7 @@
 /**
  * SSR checks for the redesigned board, quest card and chat state lines:
  * - every made-up.ts quest renders say()'s now/next/you sentences, StepLine, and at most one main button
- * - all owner actions from the inventory exist in their states (Go, Go live / Add it to the project,
+ * - all owner actions from the inventory exist in their states (Go, Go live / Update repository,
  *   Try again, Resume, This one first, model choice + Other models, Change something, Add something,
  *   Pause, Stop, Open the quest, thread links, History, Show older)
  * - no raw q.why outside of a closed Details disclosure; no Way/Party/JudgeRounds on cards
@@ -193,7 +193,7 @@ for (const q of quests) {
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
   need(!askNoUsual.includes("%"), "card must never invent percentages")
 
-  // push?: Go live (with live), Add it to the project (without live), proof count above What the Judge saw, Change something, Stop
+  // push?: Go live (with live), Update repository (without live), proof count above What the Judge saw, Change something, Stop
   const pushLive = renderCard("push_ask")
   need(pushLive.includes(">Go live<"), "push? (live): missing Go live")
   need(pushLive.includes('class="card-proof"'), "push?: missing proof count line")
@@ -203,7 +203,7 @@ for (const q of quests) {
 
   const noLiveProject: Project = { ...project, live: undefined }
   const pushNoLive = renderCard("push_ask", { project: noLiveProject })
-  need(pushNoLive.includes(">Add it to the project<"), "push? (no live): missing Add it to the project")
+  need(pushNoLive.includes(">Update repository<"), "push? (no live): missing Update repository")
 
   // stuck: Try again (main), Change something, Stop, raw why only in closed Details
   const stuckHtml = renderCard("stuck_rounds")

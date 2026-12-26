@@ -1,6 +1,7 @@
 /**
  * Owner-facing quest status handlers per quest state.
  */
+import { releaseMove } from "../notice.ts"
 import { inferCause } from "../history.ts"
 import type { Quest, QuestState, Task } from "../types.ts"
 import { stuckNow } from "./reasons.ts"
@@ -322,10 +323,10 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
   },
 
   "push?": (_q, _qTasks, opts) => {
-    const label = opts.live ? "Go live" : "Add it to the project"
+    const label = releaseMove(!!opts.live).say
     return {
       now: "The Angel passed this quest and it is ready.",
-      next: opts.live ? "Once you approve, it will be added and go live." : "Once you approve, it will be added to the project.",
+      next: opts.live ? "Once you approve, it will be added and go live." : "Ichor will save the reviewed changes to the repository.",
       you: `Check the proof and press ${label}.`,
       needs: true,
       group: "you",

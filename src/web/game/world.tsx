@@ -69,8 +69,9 @@ export function citadelStageFor(deliveredCount: number): CitadelStage {
 }
 
 /** Small keeps grow through five levels, then become the three largest citadels. */
-export const GodFort = memo(function GodFort({ id, stage, working, damaged, needs, size }: {
+export const GodFort = memo(function GodFort({ id, stage, working, damaged, needs, size, delivered }: {
   id: string
+  delivered?: number
   stage: CitadelStage
   working: boolean
   damaged: boolean
@@ -78,8 +79,8 @@ export const GodFort = memo(function GodFort({ id, stage, working, damaged, need
   size?: number
 }) {
   const capital = stage > 5
-  const svg = pixelFort(capital ? -1 : hashStr(id) % 10, capital ? stage - 3 : stage,
-    needs ? "you" : working ? "run" : "calm", false, damaged)
+  const svg = pixelFort(capital ? -1 : hashStr(id) % 10, stage,
+    needs ? "you" : working ? "run" : "calm", false, damaged, delivered)
   return <SvgArt svg={svg} size={size} />
 })
 
@@ -557,7 +558,7 @@ export function World({
                     }}
                   >
                     <div className="wd-citadel-art">
-                      <GodFort id={g.id} stage={stage} working={isWorking} damaged={hasStuck} needs={needsCount > 0} />
+                      <GodFort id={g.id} stage={stage} delivered={deliveredCount} working={isWorking} damaged={hasStuck} needs={needsCount > 0} />
                       {needsCount > 0 ? (
                         <span className="wd-place-badge" data-tone="you" aria-label={needsLabel(needsCount)}>
                           <CountUp value={needsCount} />

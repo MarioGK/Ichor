@@ -36,11 +36,18 @@
   background: var(--plate);
 }
 .atlas-growth-progress { display: grid; gap: var(--space-1); }
-.atlas-growth-progress progress {
+.atlas-growth-body p { margin: 0; }
+.atlas-growth-body progress {
   width: 100%;
+  min-width: 0;
   height: var(--space-2);
-  accent-color: var(--done-ink);
+  appearance: none;
+  border: 0;
+  background: var(--seam-2);
 }
+.atlas-growth-body progress::-webkit-progress-bar { background: var(--seam-2); }
+.atlas-growth-body progress::-webkit-progress-value { background: var(--done-ink); }
+.atlas-growth-body progress::-moz-progress-bar { background: var(--done-ink); }
 .atlas-growth-options {
   display: flex;
   flex-wrap: wrap;
@@ -62,8 +69,15 @@
   overflow-wrap: anywhere;
 }
 .atlas-growth-cities strong { color: var(--text); }
-.atlas-growth-cities small { font-size: var(--size-1); }
+.atlas-growth-cities progress { align-self: center; height: var(--space-1); }
+.atlas-growth-cities small {
+  color: var(--dim);
+  font-size: var(--size-1);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 .atlas-growth-cities li > span {
   color: var(--done-ink);
   font: var(--size-1)/1.45 var(--mono);
+  text-align: right;
 }

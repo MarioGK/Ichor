@@ -174,6 +174,6 @@ export function Any<T>({ draw, text, ...p }: Common<T> & { draw: (v: T, put: (v:
 }
 
 /** Anything else: buttons, lists and forms of their own. */
-export function Own({ s, children, side }: { s: Named; children?: ReactNode; side?: ReactNode }) {
-  return <Row s={s} side={side}>{children}</Row>
+export function Own({ s, id, children, side }: { s: Named; id?: string; children?: ReactNode; side?: ReactNode }) {
+  return <Row s={s} id={id} side={side}>{children}</Row>
 }

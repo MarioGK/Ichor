@@ -111,7 +111,7 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
         : first.state === "asking"
           ? "Waits for your Go: "
           : first.state === "push?"
-            ? (hasLive(first.project) ? "Waits for your OK to put it live: " : "Waits for your OK to add it to the project: ")
+            ? (hasLive(first.project) ? "Waits for your OK to put it live: " : "Waits for your OK to update the repository: ")
             : first.state === "stuck"
               ? "Stuck, needs you: "
               : activeCase(first) && first.help!.state === "asked"

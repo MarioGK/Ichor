@@ -8,6 +8,7 @@ import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts
 import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
 import type { Quest, Question, QuestionPart } from "../../types.ts"
+import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 
@@ -415,13 +416,9 @@ export const QuestionCard = memo(function QuestionCard({
     if (localError) setLocalError("")
   }
 
-  const allPartsReady = multiPart
-    ? parts.every((part, i) => (
-        part.choices.length > 0
-          ? (picks[i]?.length ?? 0) > 0
-          : (partTexts[i] ?? "").trim().length > 0
-      ))
-    : (picks[0]?.length ?? 0) > 0
+  const grouped = multiPart || (hasAnyChoices && singlePart.multi)
+  const ready = parts.filter((part, i) => part.choices.length ? picks[i]?.length : partTexts[i]?.trim()).length
+  const allPartsReady = ready === parts.length
 
   const submitPicks = () => {
     if (!allPartsReady || disabled) return
@@ -437,6 +434,43 @@ export const QuestionCard = memo(function QuestionCard({
     if (!draft.trim() || disabled) return
     sendReply(draft, "__free__")
   }
+
+  const initiallyExpanded = useRef(Boolean(draft))
+  const replyForm = isOpen && owner && !isFallbackKind && !isSecret && (
+    <form className="gask-form" aria-label="Answer" onSubmit={submitFree}>
+      <label htmlFor={inputId} className={grouped ? "gk-sr" : "gask-field-label"}>
+        {hasAnyChoices && !grouped ? "Or answer in your own words" : "Answer in your own words"}
+      </label>
+      <textarea
+        aria-describedby={inputId + "-warning"}
+        id={inputId}
+        className="gask-input"
+        rows={1}
+        maxLength={20_000}
+        value={draft}
+        disabled={!connected || archived || busy}
+        placeholder="Write your answer…"
+        onChange={e => updateDraft(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
+            e.preventDefault()
+            if (draft.trim() && !disabled) sendReply(draft, "__free__")
+          }
+        }}
+      />
+      <div className="gask-actions">
+        <Button
+          type="submit"
+          kind={hasAnyChoices && !draft.trim() ? "quiet" : "you"}
+          disabled={disabled || !draft.trim()}
+          loading={busyTag === "__free__"}
+        >
+          {busyTag === "__free__" ? "Sending…" : "Send answer"}
+        </Button>
+      </div>
+      <span className="gask-field-label" id={inputId + "-warning"}>{WARNING}</span>
+    </form>
+  )
 
   const tone = isOpen && owner ? "you" : "calm"
 
@@ -469,7 +503,7 @@ export const QuestionCard = memo(function QuestionCard({
               {quest && projectName && <span className="gask-space">{projectName}</span>}
               <span>{quest ? `Quest #${quest.n}: ${quest.title}` : "Open chat"}</span>
             </a>
-          ) : quest ? (
+          ) : quest && !compact ? (
             <span className="gask-quest-text">
               {projectName ? `${projectName} · ` : ""}{quest.title}
             </span>
@@ -480,7 +514,7 @@ export const QuestionCard = memo(function QuestionCard({
       <div className="gask-body">
         {isFallbackKind ? (
           <>
-            {body ?? <p className="gask-text">{singlePart.text}</p>}
+            {body ?? <p className="gask-text" role="heading" aria-level={3}>{singlePart.text}</p>}
             {isOpen && owner && (
               <div className="gask-actions">
                 <Button
@@ -497,7 +531,7 @@ export const QuestionCard = memo(function QuestionCard({
         ) : isSecret ? (
           <>
             {body ?? parts.map((part, i) => (
-              <p key={i} className="gask-text">
+              <p key={i} className="gask-text" role="heading" aria-level={3}>
                 {parts.length > 1 && <span className="gask-part-num">{i + 1}. </span>}
                 {part.text}
               </p>
@@ -541,7 +575,7 @@ export const QuestionCard = memo(function QuestionCard({
                 const recommended = canRecommend ? recommendedChoice(part) : undefined
                 return (
                   <li key={i} className="gask-part">
-                    <p className="gask-text">
+                    <p className="gask-text" role="heading" aria-level={3}>
                       <span className="gask-part-num">{i + 1}. </span>
                       {part.text}
                     </p>
@@ -558,6 +592,8 @@ export const QuestionCard = memo(function QuestionCard({
                                   kind={selected ? "you" : "quiet"}
                                   className="gask-choice"
                                   aria-pressed={selected}
+                                  icon={selected && <Icon name="check" size={14} />}
+                                  feelKind={false}
                                   disabled={disabled}
                                   onClick={() => togglePick(i, choice, part.multi)}
                                 >
@@ -572,28 +608,31 @@ export const QuestionCard = memo(function QuestionCard({
                           {part.choices.map(choice => <li key={choice}>{choice}</li>)}
                         </ul>
                       ) : null
-                    ) : isOpen && owner && hasAnyChoices ? (
+                    ) : isOpen && owner ? (
                       <label className="gask-field-label">
-                        {WARNING}
                         <input
                           type="text"
                           className="gask-input gask-part-input"
                           value={partTexts[i] ?? ""}
                           disabled={disabled}
                           aria-label={`Answer for part ${i + 1}`}
-                          placeholder={`Answer for part ${i + 1}`}
+                          aria-describedby={inputId + "-warning-" + i}
+                          placeholder="Write your answer…"
                           onChange={e => updatePartText(i, e.target.value)}
                         />
+                        <span id={inputId + "-warning-" + i}>{WARNING}</span>
                       </label>
                     ) : null}
                   </li>
                 )
               })}
             </ol>
-            {isOpen && owner && hasAnyChoices && (
-              <div className="gask-actions">
+            {isOpen && owner && (
+              <div className="gask-actions gask-progress">
+                <span role="status">{ready} of {parts.length} ready</span>
                 <Button
-                  kind="you"
+                  kind="you" icon={<Icon name="send" size={15} />}
+                  aria-label="Send all answers"
                   disabled={disabled || !allPartsReady}
                   loading={busyTag === "__picks__"}
                   onClick={submitPicks}
@@ -605,10 +644,10 @@ export const QuestionCard = memo(function QuestionCard({
           </>
         ) : (
           <>
-            {body ?? <p className="gask-text">{singlePart.text}</p>}
+            {body ?? <p className="gask-text" role="heading" aria-level={3}>{singlePart.text}</p>}
             {singlePart.choices.length > 0 && isOpen && owner && (
               <>
-                {singlePart.multi && <p className="gask-hint">Pick one or more</p>}
+                <p className="gask-hint">{singlePart.multi ? "Pick one or more" : "Choose an answer to send it now"}</p>
                 <div className="gask-choices" role="group" aria-label="Answer choices">
                   {singlePart.choices.map((choice, idx) => {
                     const suggested = choice === recommended
@@ -620,6 +659,8 @@ export const QuestionCard = memo(function QuestionCard({
                           kind={selected ? "you" : "quiet"}
                           className="gask-choice"
                           aria-pressed={selected}
+                          icon={selected && <Icon name="check" size={14} />}
+                          feelKind={false}
                           disabled={disabled}
                           onClick={() => togglePick(0, choice, true)}
                         >
@@ -642,9 +683,11 @@ export const QuestionCard = memo(function QuestionCard({
                   })}
                 </div>
                 {singlePart.multi && (
-                  <div className="gask-actions">
+                  <div className="gask-actions gask-progress">
+                    <span role="status">{picks[0]?.length ?? 0} selected</span>
                     <Button
-                      kind="you"
+                      kind="you" icon={<Icon name="send" size={15} />}
+                      aria-label="Send selected answers"
                       disabled={disabled || !(picks[0]?.length)}
                       loading={busyTag === "__picks__"}
                       onClick={submitPicks}
@@ -664,40 +707,11 @@ export const QuestionCard = memo(function QuestionCard({
         )}
 
         {/* Free-text reply for open non-secret, non-unread, non-approval questions (owner only). */}
-        {isOpen && owner && !isFallbackKind && !isSecret && (
-          <form className="gask-form" aria-label="Answer" onSubmit={submitFree}>
-            <label htmlFor={inputId} className="gask-field-label">
-              {hasAnyChoices ? "Or answer in your own words" : "Answer in your own words"}
-            </label>
-            <span className="gask-field-label" id={inputId + "-warning"}>{WARNING}</span>
-            <textarea
-              aria-describedby={inputId + "-warning"}
-              id={inputId}
-              className="gask-input"
-              rows={1}
-              maxLength={20_000}
-              value={draft}
-              disabled={!connected || archived || busy}
-              placeholder="Write your answer…"
-              onChange={e => updateDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  if (draft.trim() && !disabled) sendReply(draft, "__free__")
-                }
-              }}
-            />
-            <div className="gask-actions">
-              <Button
-                type="submit"
-                kind={hasAnyChoices ? "quiet" : "you"}
-                disabled={disabled || !draft.trim()}
-                loading={busyTag === "__free__"}
-              >
-                {busyTag === "__free__" ? "Sending…" : "Send answer"}
-              </Button>
-            </div>
-          </form>
+        {replyForm && (
+          grouped ? <details className="gask-custom ib-context" key={question.id} open={initiallyExpanded.current || undefined}>
+            <summary><Icon name="down" size={14} />Or answer in your own words</summary>
+            {replyForm}
+          </details> : replyForm
         )}
 
         {/* Guest waiting note */}

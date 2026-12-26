@@ -16,6 +16,18 @@ const AREA_LABEL: Record<TouchArea, string> = {
   data: "stored data",
 }
 
+/** Shared by the owner status, Inbox, board, chat and quest approval cards. */
+export function releaseMove(live: boolean) {
+  return {
+    id: "push",
+    say: live ? "Go live" : "Update repository",
+    tip: live ? "Put the finished work live." : "Save the reviewed changes to the project repository.",
+    main: true,
+  }
+}
+
+export const PUSH_NOTE = "Ichor marks this delivered when the repository updates, without checking a live site."
+
 const LINE_MAX = 110
 const READING = "Ichor is still reading the changes."
 const CUSTOMERS_UNSURE = "Ichor is not sure what customers will notice."
