@@ -72,6 +72,6 @@ say("full", "completed", 1, "I am somewhere."); writeFileSync(`${shown}-no-full`
 await look("full"); await Bun.sleep(QUIET)
 const early = await look("full"); await Bun.sleep(pauseTiming.lostMs + AGAIN)
 const late = await see("full")
-ok("a server that refuses for too long is lost, which costs no try", early === "busy" && late.state === "failed" && late.lost === true && !!late.why?.includes("did not take the question for three minutes"), `${early}, ${late.state}, lost=${late.lost}, ${late.why}`)
+ok("a server that refuses for too long is lost, which costs no try", early === "busy" && late.state === "failed" && late.lost === true && late.why === "The server here did not answer for three minutes.", `${early}, ${late.state}, lost=${late.lost}, ${late.why}`)
 console.log(bad ? `FAIL: ${bad} wrong` : "Pauses work.")
 process.exit(bad ? 1 : 0)

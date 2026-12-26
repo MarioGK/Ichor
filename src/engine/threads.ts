@@ -51,19 +51,31 @@ export type WaitAnswer = {
   paused?: () => boolean
 }
 
+const outage = (r: Run) => `The server ${r.server} did not answer for three minutes.`
+
+function failedLook(r: Run, e: unknown): t3.Look {
+  const gone = e instanceof t3.AgentFailure ? e.gone : undefined
+  return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: message(e), gone }
+}
+
+function disappeared(r: Run, look: t3.Look): Seen {
+  looks.delete(r.thread)
+  return { ...look, state: "failed", lost: look.gone === "server" }
+}
+
 /** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. Only the God uses this, because a person waits; the others go through `patientAnswer()`. */
 export async function patient(r: KeptRun): Promise<Seen> {
   const now = Date.now(), last = looks.get(r.thread)
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
   if (sending.has(r.thread)) return busy()
   if (last && now - last.at < LOOK_MS && !heard(r)) return busy(last.look)
-  let look: t3.Look
-  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  const look = await t3.look(r).catch(e => failedLook(r, e))
   if (sending.has(r.thread)) return busy()
+  if (look.gone) return disappeared(r, look)
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
   looks.set(r.thread, { at: now, look, started: r.started, lost, empty })
-  if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
+  if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: outage(r) } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
   const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
@@ -86,15 +98,15 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
   if (sending.has(r.thread)) return busy()
   if (last && now - last.at < pauseTiming.lookMs && !heard(r)) return busy(last.look)
-  let look: t3.Look
-  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  const look = await t3.look(r).catch(e => failedLook(r, e))
   if (sending.has(r.thread)) return busy()
+  if (look.gone) return disappeared(r, look)
   const at = Date.now()
   if (look.state === "unknown") {
     const lost = last?.lost ?? at
     looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause, refused: last?.refused })
     return at - lost > pauseTiming.lostMs
-      ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` }
+      ? { ...look, state: "failed", lost: true, why: outage(r) }
       : busy(look)
   }
   if (look.state === "failed" || look.state === "asks" || limitHit(look)) {
@@ -160,11 +172,12 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     })
     return busy(look)
   } catch (e) {
+    if (e instanceof t3.AgentFailure && e.gone) return disappeared(r, failedLook(r, e))
     console.warn("Could not ask thread for answer:", message(e))
     const failed = Date.now(), refused = last?.refused ?? failed
     if (failed - refused > pauseTiming.lostMs) {
       looks.delete(r.thread)
-      return { ...look, state: "failed", lost: true, why: `${r.server} did not take the question for three minutes.` }
+      return { ...look, state: "failed", lost: true, why: outage(r) }
     }
     looks.set(r.thread, { at: failed, look, started: r.started, pause, refused })
     return busy(look)
@@ -178,6 +191,10 @@ export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
+    if (before.gone) {
+      looks.delete(r.thread)
+      throw Object.assign(new t3.AgentFailure(before.why ?? "The agent is gone."), { gone: before.gone })
+    }
     if (opts?.guardAsk) {
       if (before.state === "asks" || before.state === "unknown" || before.state === "failed") {
         looks.delete(r.thread)

@@ -136,15 +136,6 @@ function setQuestionSentHeard(questId: string, questionId: string, heard: number
   if (changed) save("quest", { ...cur, questions: next })
 }
 
-const MULTI_QUESTION_ERR = /\bwaiting on (\d+) questions?\b/i
-const PERMANENT_TOOL_REFUSAL = /\bwaiting on (?:\d+ questions?|a permission approval)\b/i
-
-function refusedQuestionCount(err: string, qIdsCount: number): number | undefined {
-  const m = MULTI_QUESTION_ERR.exec(err)
-  const n = m ? Number(m[1]) : 0
-  const count = Math.max(Number.isFinite(n) ? n : 0, qIdsCount)
-  return count > 1 ? count : undefined
-}
 /** Reopens an unsent answered question whose stored text violates allowedAnswer, without sending or restarting. */
 function reopenInvalidAnswer(questId: string, questionId: string) {
   const cur = get("quest", questId)
@@ -282,8 +273,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
   }
 
-  /** Restarts only the single agent that asked `question`, without counting a try. */
-  function restartAgentForQuestion(q: Q, question: Pick<EngineQuestion, "who" | "task" | "thread">) {
+  /** Restarts only the matching agent, without counting a try. */
+  function restartAgent(q: Q, question: Pick<EngineQuestion, "who" | "task" | "thread">) {
     const cur = d.fresh(q)
     if (!cur || get("project", cur.project)?.archived) return
     if (question.who === "leader") {
@@ -432,17 +423,17 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       )
     } catch (e) {
       if (get("project", p.id)?.archived) return
-      const err = d.message(e)
-      if (/\bthread\b[^\r\n]*no longer available/i.test(err)) {
+      const failure = e instanceof t3.AgentFailure ? e : undefined
+      if (failure?.gone || !d.serverOf(r)) {
         const nowQ = d.fresh(q)
-        if (nowQ) restartAgentForQuestion(nowQ, { who: target.who, task, thread: r.thread })
+        if (nowQ) restartAgent(nowQ, { who: target.who, task, thread: r.thread })
         return
       }
-      if (t3.isApprovalRefusal(err)) return recordApproval()
+      if (failure?.refusal === "approval") return recordApproval()
       stampSlot(target, r.thread, { toolAsking: undefined })
-      const count = refusedQuestionCount(err, pendingCount)
+      const count = Math.max(failure?.questionCount ?? 0, pendingCount)
       const rec = recordQuestion(d.fresh(q) ?? q, {
-        who: target.who, task, run: r, parts: unreadParts(target.who, task, count), about: "unknown", kind: "unread", atRunCount: l.runCount,
+        who: target.who, task, run: r, parts: unreadParts(target.who, task, count > 1 ? count : undefined), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
     }
@@ -488,21 +479,31 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const last = watchedQuestions.get(question.id) ?? question.at
     if (now - last < askTiming.watchMs) return
     const s = d.serverOf(r)
-    if (!s || !s.on || !s.load?.online || (s.rented && s.rented.state !== "awake")) return
-    watchedQuestions.set(question.id, now)
-    let l: t3.Look
-    try { l = await t3.look(r) } catch { return }
+    let l: t3.Look | undefined
+    let gone: t3.Look["gone"]
+    if (!s || s.rented?.state === "leaving") gone = "server"
+    else {
+      if (!s.on || !s.load?.online || (s.rented && s.rented.state !== "awake")) return
+      watchedQuestions.set(question.id, now)
+      try {
+        l = await t3.look(r)
+        gone = l.gone
+      } catch (e) {
+        if (e instanceof t3.AgentFailure) gone = e.gone
+      }
+    }
     const curQ = d.fresh(q)
     if (!curQ || get("project", p.id)?.archived) return
     const curQuestion = openQuestionForThread(curQ, r.thread)
     if (!curQuestion || curQuestion.id !== question.id) return
-    if (l.state === "unknown") return
-    if (l.gone) {
-      closeQuestions(curQ, "The agent is gone; trying again.", x => x.id === curQuestion.id)
+    if (gone) {
+      const why = gone === "server" ? `The server ${r.server} is gone.` : "The agent is gone."
+      closeQuestions(curQ, why, x => x.id === curQuestion.id)
       const afterClose = d.fresh(curQ)
-      if (afterClose) restartAgentForQuestion(afterClose, curQuestion)
+      if (afterClose) restartAgent(afterClose, curQuestion)
       return
     }
+    if (!l || l.state === "unknown") return
     const wentOn = curQuestion.kind === "asked" && curQuestion.atTextHash
       ? (l.state === "busy" || (l.state === "done" && (
           (curQuestion.atRunCount !== undefined && l.runCount !== undefined && l.runCount > curQuestion.atRunCount)
@@ -536,7 +537,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       answerRetryAt.delete(question.id)
       markQuestionSent(q.id, question.id)
       const curQ = d.fresh(q)
-      if (curQ) restartAgentForQuestion(curQ, question)
+      if (curQ) restartAgent(curQ, question)
       void d.halt(run)
       return
     }
@@ -549,10 +550,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       answerRetryAt.delete(question.id)
       const curQ = d.fresh(q)
       const curQuestion = (curQ?.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
-      if (!curQ || !curQuestion || curQuestion.sent) return
+      if (!curQ || !curQuestion || curQuestion.state !== "answered" || curQuestion.sent || !hasLiveRunForQuestion(curQ, curQuestion)) return
       markQuestionSent(curQ.id, curQuestion.id)
       const afterMark = d.fresh(curQ)
-      if (afterMark) restartAgentForQuestion(afterMark, curQuestion)
+      if (afterMark) restartAgent(afterMark, curQuestion)
       if (alsoHalt) void d.halt(run)
     }
 
@@ -584,14 +585,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
 
     // After a restart, check whether the answer already arrived before the crash so it is never sent twice.
     if (question.atRunCount !== undefined) {
-      const probe = await t3.look(run).catch(() => undefined)
-      if (!probe || probe.state === "unknown") {
-        return deferOrRestart(probe?.why ?? `Server ${s.id} did not answer.`)
+      let probe: t3.Look
+      try { probe = await t3.look(run) } catch (e) {
+        if (e instanceof t3.AgentFailure && e.gone) return restartNow(false)
+        return deferOrRestart(d.message(e))
       }
-      if (probe.gone) {
-        restartNow(false)
-        return
-      }
+      if (probe.gone) return restartNow(false)
+      if (probe.state === "unknown") return deferOrRestart(probe.why ?? `The server ${s.id} did not answer.`)
       if (probe.state === "busy" || (probe.state === "done" && !question.atTextHash) || (probe.runCount !== undefined && probe.runCount > question.atRunCount)) {
         answerLost.delete(question.id)
         answerRetryAt.delete(question.id)
@@ -628,13 +628,15 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         run,
         async () => {
           const curSlot = readSlot(target)
-          const curQ = curSlot?.q ?? d.fresh(q) ?? q
-          const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id) ?? question
+          if (!curSlot || curSlot.q.state === "paused" || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started) return ""
+          const curQ = curSlot.q
+          const curQuestion = unsentAnswerForThread(curQ, run.thread)
+          if (!curQuestion || curQuestion.id !== question.id) return ""
           const curChecked = allowedAnswer(curQuestion, curQuestion.answer ?? "")
           if (curQuestion.by !== "owner" || !curChecked.ok) return ""
           const sendQuestion = curChecked.text === curQuestion.answer ? curQuestion : { ...curQuestion, answer: curChecked.text }
-          const curRun = curSlot?.run ?? run
-          const curTask = curSlot?.task
+          const curRun = curSlot.run
+          const curTask = curSlot.task
           const wantsWords = target.who === "leader" || target.who === "task"
           const eff = wantsWords ? effectiveHeard(curTask, curRun) : curRun
           const addedWords = wantsWords ? unheard(curQ, eff) : []
@@ -702,13 +704,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       )
     } catch (e) {
       if (get("project", q.project)?.archived) return
-      const err = d.message(e)
-      const gone = /\bthread\b[^\r\n]*no longer available/i.test(err)
-      const serverRemoved = !d.serverOf(run) || /\bserver\b[^\r\n]*is gone/i.test(err)
-      const toolRefused = PERMANENT_TOOL_REFUSAL.test(err)
-      if (!gone && !serverRemoved && !toolRefused) return deferOrRestart(err)
-      console.warn(`Quest ${q.n}: answer could not reach agent, starting a new one:`, err)
-      restartNow(!gone)
+      const failure = e instanceof t3.AgentFailure ? e : undefined
+      if (failure?.gone || !d.serverOf(run)) return restartNow(false)
+      if (failure?.refusal) return restartNow(true)
+      deferOrRestart(d.message(e))
     }
   }
 
@@ -781,6 +780,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (!after || after.run.thread !== r.thread || after.run.started !== r.started) return { handled: true }
     if (l.state === "busy" && l.link && l.link !== after.run.link) {
       stampSlot(target, r.thread, { link: l.link })
+    }
+
+    // A missing agent needs a fresh run, even when there are words still to deliver.
+    if (l.gone === "agent") {
+      restartAgent(after.q, { who: target.who, task: after.task?.n, thread: r.thread })
+      return { handled: true }
     }
 
     // 3. Agent waits on its tool.

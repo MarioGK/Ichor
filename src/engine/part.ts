@@ -288,7 +288,7 @@ export async function taskStep(questId: string, id: string) {
   const current = () => {
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q), s = nq?.state
     if (get("project", q.project)?.archived || !now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (s !== "working" && s !== "paused")) return undefined
-    if (nq && unheard(nq, effectiveHeard(now, now.run!)).length > 0) return undefined
+    if (!l.lost && nq && unheard(nq, effectiveHeard(now, now.run!)).length > 0) return undefined
     return now
   }
   const now = current()
