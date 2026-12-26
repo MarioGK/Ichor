@@ -916,6 +916,9 @@ export const GodHead = memo(function GodHead({
     return "Ready"
   }, [archived, thinking, shared, guest, needsCount, scope.forOwner, runningCount, waitingCount, resolvedGlance, members])
 
+  // A long line gets a row of its own on the phone. The counts decide, not what the God does, so that the head does not jump.
+  const wideLine = !archived && ([needsCount, runningCount, waitingCount].filter(n => n > 0).length > 1 || summaryLine.includes(", next live in "))
+
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
     : needsCount > 0
@@ -1006,7 +1009,7 @@ export const GodHead = memo(function GodHead({
 
   return (
     <>
-      <header className="gchat-head" data-tone={headTone}>
+      <header className="gchat-head" data-tone={headTone} data-wide={wideLine || undefined}>
         <button
           type="button"
           className="gchat-icon-btn gchat-back"

@@ -842,9 +842,12 @@ function ForgeCard({
   const turns = up ? agents.length + other : 0
   const shownAgents = expandAgents ? agents : agents.slice(0, 4)
 
+  const workParts: string[] = []
+  if (up && agents.length > 0) workParts.push(agentsLabel(agents.length))
+  if (up && other > 0) workParts.push(`${other} other work`)
   const stateLabel =
     away ? "Away"
-    : up && turns > 0 ? agentsLabel(turns)
+    : workParts.length > 0 ? workParts.join(" · ")
     : sg.state
 
   const cpuRatio = up && l ? l.load1 / Math.max(1, l.cores) : 0
