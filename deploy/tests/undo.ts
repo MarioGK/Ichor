@@ -189,6 +189,87 @@ const OUTSIDE = { title: "A change made outside of a quest" }
   eq(got.found.newer, [OUTSIDE], "by hand newer")
 }
 
+// A change by hand in a file that a later quest also changed is named once, after that quest.
+for (const [what, order] of [["hand after", ["two", "hand"]], ["hand before", ["hand", "two"]], ["two by hand", ["two", "hand", "again"]]] as const) {
+  const r = makeRepo({ "read me.txt": lines() })
+  const q = r.quest(1, { "read me.txt": lines({ 1: "one" }) })
+  const change: Record<number, string> = { 1: "one" }
+  let next: Required<UndoQuest> | undefined
+  for (const step of order) {
+    if (step === "two") {
+      change[12] = "two"
+      next = r.quest(2, { "read me.txt": lines(change) })
+    } else {
+      change[step === "hand" ? 20 : 27] = step
+      r.byHand({ "read me.txt": lines(change) })
+    }
+  }
+  need(next, "Quest 2 is missing.")
+  eq((await found(r, q, [next])).found.newer, [{ n: 2, title: next.title }, OUTSIDE], `shared file, ${what}`)
+}
+
+// A later quest alone in the file, with two commits on its own branch joined by a merge, is no outside change.
+{
+  const r = makeRepo({ "page.txt": lines() })
+  const q = r.quest(1, { "page.txt": lines({ 1: "one" }) })
+  const base = r.main()
+  gitCmd(["checkout", "-q", "-b", "side"], r.work)
+  r.commit({ "page.txt": lines({ 1: "one", 12: "two a" }) }, "Quest 2, first")
+  const tip = r.commit({ "page.txt": lines({ 1: "one", 12: "two a", 20: "two b" }) }, "Quest 2, second")
+  gitCmd(["checkout", "-q", "main"], r.work)
+  gitCmd(["merge", "-q", "--no-ff", "-m", "Quest 2", "side"], r.work)
+  const commit = gitCmd(["rev-parse", "HEAD"], r.work).trim()
+  r.push()
+  eq((await found(r, q, [{ n: 2, title: "Quest number 2", base, tip, commit }])).found.newer, [{ n: 2, title: "Quest number 2" }], "later quest alone in the file")
+}
+
+// A later quest that was taken back is neither newer work nor an outside change.
+{
+  const r = makeRepo({ "page.txt": lines() })
+  const q = r.quest(1, { "page.txt": lines({ 1: "one" }) })
+  const two = r.quest(2, { "page.txt": lines({ 1: "one", 12: "two" }) })
+  const three = r.quest(3, { "page.txt": lines({ 1: "one", 12: "two", 20: "three" }) })
+  const back = await takeBack(r.project, { from: two.base, commit: two.tip, n: 2, title: two.title })
+  need("back" in back, `takeBack failed: ${JSON.stringify(back)}`)
+  gitCmd(["pull", "-q", "--ff-only", "origin", "main"], r.work)
+  const later = [{ ...two, taken: true }, three]
+  eq((await found(r, q, later)).found.newer, [{ n: 3, title: three.title }], "taken back beside a later quest")
+  r.byHand({ "page.txt": lines({ 1: "one", 20: "three", 27: "hand" }) })
+  eq((await found(r, q, later)).found.newer, [{ n: 3, title: three.title }, OUTSIDE], "taken back, then by hand")
+}
+
+// Only a quest that was taken back came later.
+{
+  const r = makeRepo({ "page.txt": lines() })
+  const q = r.quest(1, { "page.txt": lines({ 1: "one" }) })
+  const two = r.quest(2, { "page.txt": lines({ 1: "one", 12: "two" }) })
+  const back = await takeBack(r.project, { from: two.base, commit: two.tip, n: 2, title: two.title })
+  need("back" in back, `takeBack failed: ${JSON.stringify(back)}`)
+  eq((await found(r, q, [{ ...two, taken: true }])).found.newer, [], "only a taken back quest")
+  eq((await found(r, q, [{ ...two, taken: true, builds: true }])).found.newer, [], "taken back quest that built on it")
+}
+
+// Many shared files with spaces in their names, more than one batch.
+{
+  const names = Array.from({ length: 250 }, (_, i) => `many files/file number ${String(i).padStart(3, "0")}.txt`)
+  const all = (change: Record<number, string> = {}) => Object.fromEntries(names.map(n => [n, lines(change)]))
+  const r = makeRepo(all())
+  const q = r.quest(1, all({ 1: "one" }))
+  const two = r.quest(2, all({ 1: "one", 12: "two" }))
+  eq((await found(r, q, [two])).found.newer, [{ n: 2, title: two.title }], "many files")
+  r.byHand({ [names.at(-1)!]: lines({ 1: "one", 12: "two", 27: "hand" }) })
+  eq((await found(r, q, [two])).found.newer, [{ n: 2, title: two.title }, OUTSIDE], "many files, by hand in the last")
+}
+
+// A change by hand in a file that the quest did not change does not count.
+{
+  const r = makeRepo({ "page.txt": lines(), "other.txt": "v0\n" })
+  const q = r.quest(1, { "page.txt": lines({ 1: "one" }) })
+  const two = r.quest(2, { "page.txt": lines({ 1: "one", 12: "two" }) })
+  r.byHand({ "other.txt": "by hand\n" })
+  eq((await found(r, q, [two])).found.newer, [{ n: 2, title: two.title }], "by hand in another file")
+}
+
 // Two quests in one version: only the quest's own files count.
 {
   const r = makeRepo({ "one.txt": "v0\n", "two.txt": "v0\n" })
@@ -271,5 +352,5 @@ const OUTSIDE = { title: "A change made outside of a quest" }
   need("wait" in got && got.wait, `Expected to wait, got ${JSON.stringify(got)}`)
 }
 
-console.log("All undo tests passed (harmless, other place, same lines, builds, by hand, two in one version, migration, very large, unknown, taken back, seven later, waits; main never moved and the clone stayed clean).")
+console.log("All undo tests passed (harmless, other place, same lines, builds, by hand, two in one version, migration, very large, unknown, taken back, seven later, waits, by hand beside a later quest, later quest alone, later quest taken back, many shared files, by hand elsewhere; main never moved and the clone stayed clean).")
 process.exit(0)

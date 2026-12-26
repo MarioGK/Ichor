@@ -4,6 +4,7 @@
  * repeated wishes within 21 days, things taken back (undone routines, declined cards, stopped quests,
  * folder take-back commits), and proved Leader skills. Never includes rooms with guests or secrets.
  */
+import { overAt } from "./clock.ts"
 import { inferCause, stateWord } from "./history.ts"
 import * as home from "./home.ts"
 import { alike, NOTE, SKILL, tag } from "./leaders.ts"
@@ -209,10 +210,10 @@ export function collectSources(
   // 1. Quests (delivered, stopped, stuck), Angel findings, and failed task checks.
   const reviewedQuests = safeQuests
     .filter(q => q.state === "delivered" || q.state === "stopped" || q.state === "stuck")
-    .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.at - a.at || b.n - a.n)
+    .sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.at - a.at || b.n - a.n)
 
   for (const q of reviewedQuests) {
-    const qAt = q.state === "stuck" ? q.at : (q.ended ?? q.at)
+    const qAt = q.state === "stuck" ? q.at : (overAt(q) ?? q.at)
     const fresh = qAt > since
     const hero = q.hero ? get("leader", q.hero) : undefined
     const leaderPart = hero && !hero.archived ? `, Leader [${tag(hero.id)}]` : ""
@@ -306,7 +307,7 @@ export function collectSources(
 
   // 2. Owner chat corrections & repeated wishes (never guests/members, other Gods, or habits).
   const chat = all("message")
-    .filter(m => m.project === p.id && !m.wake && !isGuestUser(m.by))
+    .filter(m => m.project === p.id && !m.wake && !m.todo && !m.todos && !m.todoOnly && !isGuestUser(m.by))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 
   const msgSourceByMsgId = new Map<string, Source>()

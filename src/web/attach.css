@@ -1,0 +1,227 @@
+/* Attachment tray status bar, picture thumb/mark touch targets, and inline message picture button. */
+
+.tray-wrap {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tray-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.tray-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tray-status[data-wait],
+.tray-status[data-wrong] {
+  border-color: var(--ask);
+  border-left: 3px solid var(--ask);
+}
+
+.tray-status[data-wrong] {
+  border-style: dashed;
+}
+
+.tray-status-name {
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tray-status-text {
+  color: var(--dim);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.tray-status[data-wait] .tray-status-text,
+.tray-status[data-wrong] .tray-status-text {
+  color: var(--ask);
+}
+
+/* Message attachment button replacing the old <a class="shot"> new-tab link. */
+
+button.shot {
+  display: block;
+  padding: 0;
+  margin: 0;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  cursor: pointer;
+  max-width: 100%;
+  text-align: left;
+  touch-action: manipulation;
+}
+
+button.shot:hover {
+  border: 0;
+  background: none;
+}
+
+button.shot:hover img {
+  border-color: var(--seam-2);
+}
+
+button.shot:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+/* Lightweight loading and chunk-error shell for lazy Picture and Mark dialogs. */
+
+.media-host-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--ground, #000);
+  color: var(--text, #eceef3);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.media-host-dialog::backdrop {
+  background: var(--ground, #000);
+}
+
+.media-host-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ground, #000);
+}
+
+.media-host-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: calc(56px + env(safe-area-inset-top));
+  padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+  background: var(--plate, #0a0b0e);
+  border-bottom: 1px solid var(--seam, #23262f);
+}
+
+.media-host-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text, #eceef3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-host-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px max(16px, env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.media-host-card {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  text-align: center;
+  max-width: 34ch;
+  padding: 20px 22px;
+  border-radius: 14px;
+  border: 1px solid var(--seam, #23262f);
+  background: var(--plate, #0a0b0e);
+  color: var(--text, #eceef3);
+}
+
+.media-host-card p {
+  margin: 0;
+  color: var(--dim, #969cab);
+}
+
+.media-host-card[role="alert"] p {
+  color: var(--text, #eceef3);
+}
+
+.media-host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.media-host-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 11px;
+  border: 1px solid var(--seam, #23262f);
+  background: var(--raise, #14161b);
+  color: var(--text, #eceef3);
+  font: 550 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.media-host-btn-quiet {
+  background: transparent;
+  border-color: transparent;
+}
+
+.media-host-btn-go {
+  background: var(--blood, #d41328);
+  border-color: var(--blood, #d41328);
+  color: #fff;
+}
+
+.media-host-btn:focus-visible {
+  outline: 2px solid var(--bright, #ff5565);
+  outline-offset: 2px;
+}

@@ -616,7 +616,7 @@ const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/")
 
 const ownOnlineServers = (): Server[] =>
   all("server")
-    .filter(s => s.on && !s.rented && s.load?.online)
+    .filter(s => s.on && !s.rented && !s.only && s.load?.online)
     .sort((a, b) => a.id.localeCompare(b.id))
 
 const LS_REMOTE_SCRIPT = `GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=6' git -c protocol.ext.allow=never ls-remote --symref -- "$URL" HEAD 'refs/heads/*'`

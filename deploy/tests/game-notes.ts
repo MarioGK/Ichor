@@ -43,14 +43,14 @@ const REPO = resolve(import.meta.dir, "../..")
     "workspace-tavern must be removed from src/web/routes.ts",
   )
 
-  // 1b. Board tabs must be Quests, Heroes, Trophies (no Tavern)
+  // 1b. Board tabs must be Quests, To-do, Heroes, Trophies (no Tavern)
   const boardTabs = (boardMod as { BOARD_TABS?: readonly { id: string; label: string }[] }).BOARD_TABS
   if (boardTabs) {
     const ids = boardTabs.map(t => t.id)
     const labels = boardTabs.map(t => t.label)
     need(
-      ids.join(",") === "board,leaders,trophies" && labels.join(",") === "Quests,Heroes,Trophies",
-      `Expected BOARD_TABS to be Quests, Heroes, Trophies, got ${JSON.stringify(boardTabs)}`,
+      ids.join(",") === "board,todo,leaders,trophies" && labels.join(",") === "Quests,To-do,Heroes,Trophies",
+      `Expected BOARD_TABS to be Quests, To-do, Heroes, Trophies, got ${JSON.stringify(boardTabs)}`,
     )
   } else {
     const src = readFileSync(join(REPO, "src/web/game/board.tsx"), "utf8")
@@ -660,7 +660,7 @@ try {
 
   // 3b. Open old link to the OLDEST of 110 notes on phone (390px): must redirect, show visible note (not desktop hidden copy), and Back must return to board without loop
   await evalPage(`location.hash = "#w/lantern/tavern/tv-many-000"`)
-  await waitFor(`location.hash === "#w/lantern/quest/q-110/note/tv-many-000"`, "redirect to oldest quest note")
+  await waitFor(`location.pathname === "/lantern/3-quest-with-110-notes/note/tv-many-000"`, "redirect to oldest quest note")
   await waitFor(`(() => {
     const els = [...document.querySelectorAll('[data-note="tv-many-000"]')];
     return els.some(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= -20 && r.bottom <= window.innerHeight + 20; });
@@ -679,9 +679,9 @@ try {
 
   // Browser Back must return cleanly to #w/lantern/board (no redirect loop!)
   await evalPage(`history.back()`)
-  await waitFor(`location.hash === "#w/lantern/board"`, "Back from replaced old quest-note link returns to board")
+  await waitFor(`location.pathname === "/lantern/board"`, "Back from replaced old quest-note link returns to board")
   await Bun.sleep(150)
-  need(await evalPage<string>(`location.hash`) === "#w/lantern/board", "Back must not loop back to the old Tavern link")
+  need(await evalPage<string>(`location.pathname`) === "/lantern/board", "Back must not loop back to the old Tavern link")
 
   // 3c. Paginate through all 110 notes on phone (newest first, 20 at a time, >=44px button)
   await evalPage(`location.hash = "#w/lantern/quest/q-110"`)
@@ -706,14 +706,14 @@ try {
 
   // 3d. Old link to live quest note
   await evalPage(`location.hash = "#w/lantern/tavern/tv-live-1"`)
-  await waitFor(`location.hash === "#w/lantern/quest/q-live/note/tv-live-1"`, "live quest old link redirect")
+  await waitFor(`location.pathname === "/lantern/5-live-quest-with-note/note/tv-live-1"`, "live quest old link redirect")
   await waitFor(`[...document.querySelectorAll('[data-note="tv-live-1"]')].some(e => e.getBoundingClientRect().height > 0)`, "live quest note visible")
 
   // 3e. Old link #w/lantern/tavern -> History with fold open, unsent draft preserved across fold toggle, submit works, Back works
   await evalPage(`location.hash = "#w/lantern/board"`)
   await waitFor(`document.querySelector(".board-quests")`, "board before tavern link")
   await evalPage(`location.hash = "#w/lantern/tavern"`)
-  await waitFor(`location.hash === "#w/lantern/history/notes"`, "redirect #w/lantern/tavern -> #w/lantern/history/notes")
+  await waitFor(`location.pathname === "/lantern/history/notes"`, "redirect #w/lantern/tavern -> #w/lantern/history/notes")
   await waitFor(`document.querySelector('.ghist-notes-fold[open] .gn-input')`, "History notes fold open with composer")
 
   const histCheck = await evalPage<{ fs: number; hasOrphan: boolean; overflow: number }>(`(() => {
@@ -750,11 +750,11 @@ try {
 
   // Back from #w/lantern/history/notes returns to #w/lantern/board without loop
   await evalPage(`history.back()`)
-  await waitFor(`location.hash === "#w/lantern/board"`, "Back from History notes returns to board")
+  await waitFor(`location.pathname === "/lantern/board"`, "Back from History notes returns to board")
 
   // 3f. Unknown old note link -> History with fold open
   await evalPage(`location.hash = "#w/lantern/tavern/unknown-note-id"`)
-  await waitFor(`location.hash === "#w/lantern/history/notes" && Boolean(document.querySelector('.ghist-notes-fold[open]'))`, "unknown note opens History fold")
+  await waitFor(`location.pathname === "/lantern/history/notes" && Boolean(document.querySelector('.ghist-notes-fold[open]'))`, "unknown note opens History fold")
 
   // 3g. Archived workspace History hides composer, keeps note readable
   await evalPage(`location.hash = "#w/cinder/history/notes"`)

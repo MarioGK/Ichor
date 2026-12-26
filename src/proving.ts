@@ -8,8 +8,8 @@ import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
-/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. */
-const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? cores : Math.floor(cores / 12)) }
+/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
+const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -307,7 +307,9 @@ shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
-  if ! flock -w "$LIMIT" 8 && [ ! -s "$root/done/$KEY" ]; then
+  # What was cut off counts again only for one that would give it the same time.
+  known() { for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done; return 1; }
+  if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
     # The same command began before Ichor was started again and has not ended in all this time either.
     for i in 1 2 3; do
       for o in $(grep -z -l -F -x -- "KEY=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do [ "$o" = "$$" ] || kill -KILL "$o" 2>/dev/null || true; done
@@ -316,7 +318,7 @@ if [ -z "\${AGAIN:-}" ]; then
     rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
     printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
   fi
-  if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
+  if had=$(known); then cat "$had"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 else
   # Who asks for the same after a restart waits for this second try, and does not begin it again.
   flock -n 8 || true
@@ -370,6 +372,11 @@ kill_proof_procs() {
       sleep 0.05
     done
   fi
+  # A test starts programs without the mark, such as an Ichor of its own, and leaves them behind when it is cut off. They still stand in the
+  # folder of this run, or in one that is gone already. On 25 December 26 of them held 6 of the 8 GB of a rented machine.
+  for p in $(find /proc -mindepth 2 -maxdepth 2 -name cwd \\( -lname "$wt" -o -lname "$wt/*" -o -lname "$wt (deleted)" -o -lname "$root/wt-* (deleted)" \\) -printf '%h\\n' 2>/dev/null | sed 's|/proc/||'); do
+    [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null || true
+  done
 }
 
 cleaned_procs=0
@@ -449,10 +456,12 @@ cleaned_procs=1
 ms=$((t1 - t0))
 [ "$ms" -lt 0 ] && ms=0
 got=$(cat "$rcf" 2>/dev/null || true)
-# Killed long before its time was over: somebody ended it, so there is no answer.
-if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then exit 1; fi
 late=0
 code="$got"
+# Killed before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
+if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then
+  echo "@busy"; exit 0
+fi
 if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
   late=1
   code=""
@@ -503,11 +512,12 @@ else
 fi
 printf '@proof-done\\n'
 }
-# What was cut off says nothing for the next time, which may give it longer.
-if [ "$late" -eq 1 ]; then answer; exit 0; fi
-answer > "$root/done/$KEY.new"
-mv "$root/done/$KEY.new" "$root/done/$KEY"
-cat "$root/done/$KEY"`
+# What was cut off says nothing for one that gives it longer. But it is kept: tests that were cut off at four minutes began again after each release
+# of Ichor and never came to an end (quests 38 and 57, 26 December 2026).
+to="$root/done/$KEY"; [ "$late" -eq 0 ] || to="$to.$LIMIT"
+answer > "$to.new"
+mv "$to.new" "$to"
+cat "$to"`
 
 type PrepInfo = {
   commitTree: string
@@ -991,6 +1001,7 @@ export async function prove(
         publish(r.index, proof)
         continue
       }
+      if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; continue }
       // On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026).
       if (main && mainTree && !r.what.before && nowFailed(r.what, retryRes.run)) {
         const there = await executeRun(second, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, mainTree, r.spec.cmd, r.spec.limitSec])), checkout: main, tree: mainTree, newCommit: main, files: [] }, job, true, false, !!again)

@@ -2023,7 +2023,7 @@ export function buildForecast(
     const q = quests[i]!
     if (project && q.project !== project) continue
     if (q.state === "delivered") {
-      if (!q.report) {
+      if (!q.report && !q.small) {
         delivered.push(q)
         if (beginsWithPosted(q)) fullCount++
       }

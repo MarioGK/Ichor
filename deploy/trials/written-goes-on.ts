@@ -5,8 +5,8 @@ import type { Trial } from "../trial.ts"
 
 const plan = (json: Trial["json"]) => json({ summary: "One.", hard: 1, tests: ["ok"], ask: false, tasks: [{ n: 1, title: "Write it", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "grep -q right a.txt", before: true }], files: ["a.txt"], after: [] }] })
 
-export default async ({ scenario, json, byRole, finishFakeThread, ...kit }: Trial) => {
-  const need: Trial["need"] = kit.need
+export default async ({ scenario, need: must, json, byRole, finishFakeThread }: Trial) => {
+  const need: Trial["need"] = must
   await scenario("the hour never ends a quest whose parts are all written", async c => {
     const p = c.project({ push: "alone" }), was = { ...HOUR }
     let repairs = 0

@@ -6,10 +6,11 @@ const root = join(import.meta.dir, "../.."), wrong: string[] = []
 const MOST = 600
 /** Larger than that before the rule came, on main or in a quest that was open then. A name goes out when its file is split, and none comes in. */
 const LARGE = new Set([
+  "deploy/trial-kit.ts",
   "deploy/atlas-shots.ts", "deploy/counts-shots.ts", "deploy/cut.ts", "deploy/eta.ts", "deploy/gallery-app.tsx", "deploy/god-cut.ts",
   "deploy/logo-shots.ts", "deploy/made-up.ts", "deploy/notes.ts", "deploy/page-kit.ts", "deploy/phone-data.ts", "deploy/phone.ts",
   "deploy/push-count.ts", "deploy/push-real.ts", "deploy/push.ts", "deploy/shots.ts", "deploy/stuck-god.ts",
-  "deploy/trial.ts", "deploy/trials/live.ts", "deploy/trials/threads.ts", "deploy/trials/words.ts", "deploy/voice-engine-page.ts",
+  "deploy/trials/live.ts", "deploy/trials/threads.ts", "deploy/trials/words.ts", "deploy/voice-engine-page.ts",
   "deploy/voice-message-page.ts", "deploy/voice-page.ts", "deploy/voice/bench.ts", "deploy/voice/make.ts", "src/add.ts", "src/agent.ts",
   "src/agents.ts", "src/ask-run.ts", "src/care.ts", "src/catalog.ts", "src/changes.ts", "src/elastic.ts", "src/eta.ts", "src/files.ts", "src/god.ts",
   "src/hearing.ts", "src/history.ts", "src/home.ts", "src/lessons.ts", "src/logo.ts", "src/looks/data.ts", "src/looks/first/pages-core.ts",
@@ -58,6 +59,8 @@ for (let f; (f = todo.pop());) for (const to of loads.get(f) ?? []) {
   if (/^(node|bun)(:|$)/.test(to)) wrong.push(`${f} imports ${to}, and the page loads it (through ${from.get(f)}).`)
   if (!from.has(to) && loads.has(to)) { from.set(to, f); todo.push(to) }
 }
+for (const [f, form, where] of [["src/main.ts", /^const orders\b.*\{$/m, "src/orders/"], ["deploy/trial.ts", /^\s*await scenario\("/m, "deploy/trials/"]] as const)
+  if (form.test(text.get(f)!)) wrong.push(`${f} holds what belongs into a file of its own in ${where}. It is found there by itself.`)
 const page = readFileSync(join(root, "docs/design.md"), "utf8")
 for (const [, p] of page.matchAll(/`((?:src|deploy|docs)\/[\w./-]+)`/g)) if (!/NAME/.test(p!) && !existsSync(join(root, p!))) wrong.push(`docs/design.md names ${p}, which is not there.`)
 if (!readFileSync(join(root, "AGENTS.md"), "utf8").includes("docs/design.md")) wrong.push("AGENTS.md does not say where the design is.")

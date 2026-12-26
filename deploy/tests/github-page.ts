@@ -61,7 +61,7 @@ try {
     await page.waitFor(`location.href.startsWith(${JSON.stringify(g.url)}) && !!document.querySelector("#create")`, { label: "GitHub's page" })
     need(g.form?.manifest.name === "Ichor Gods" && g.form.state.length > 30, "The app does not arrive filled in.")
     await page.eval(`document.querySelector("#create").click()`)
-    await page.waitFor(`location.hash === "#settings/github"`, { label: "the way back" })
+    await page.waitFor(`location.pathname === "/settings/github"`, { label: "the way back" })
     await says(page, "0 of 3 workspaces work.")
     await sized(page, "2-install", "Install on bryta-tech")
     need(await page.eval(`document.querySelectorAll('.gh-page [data-kind="you"]').length`) === 1, "There is not one golden button.")

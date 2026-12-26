@@ -10,7 +10,7 @@
  *   quest sigil lit up, one sentence of what is new, large "Try it", inline proof, small beaten Judge, everything else folded.
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
-import { clockSay } from "../../clock.ts"
+import { clockSay, overAt } from "../../clock.ts"
 import {
   memo,
   useCallback,
@@ -36,6 +36,7 @@ import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
+import { attachMarked } from "../composer.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { agentsLabel, counts } from "../counts.ts"
@@ -636,7 +637,7 @@ type TimelineItem = {
   server?: string
 }
 
-function buildTimeline(
+export function buildTimeline(
   q: Quest,
   tasks: Task[],
   leaders: Leader[],
@@ -666,7 +667,7 @@ function buildTimeline(
       const name = whoName(e.who)
       let text = ""
       let plainWhy: string | undefined
-      const why = e.why?.trim() || undefined
+      let why = e.why?.trim() || undefined
       let whyPlain = false
       switch (e.what) {
         case "posted": text = "Quest posted"; break
@@ -718,6 +719,10 @@ function buildTimeline(
           plainWhy = eventReason(e, tasks)
           break
         case "on": text = "Wait is over"; break
+        case "large":
+          text = "Not small after all: a Leader takes over"
+          if (!why && q.large?.why) why = q.large.why.trim() || undefined
+          break
         default: text = "Quest updated"; break
       }
       items.push({ key: `ev-${i}-${e.at}`, at: e.at, order: i, kind: e.what, text, plainWhy, why, whyPlain, server: e.server })
@@ -733,6 +738,7 @@ function buildTimeline(
   }
 
   push(q.at, 1, "posted", "Quest posted")
+  if (q.large?.at) push(q.large.at, 1.5, "large", "Not small after all: a Leader takes over", { why: q.large.why?.trim() || undefined })
   if (q.leader?.started) push(q.leader.started, 2, "taken", hero ? `${hero.name} started planning` : "Leader started", { server: q.leader.server })
   if (q.leader?.ended) push(q.leader.ended, 3, "planned", hero ? `${hero.name} finished planning` : "Leader finished", { server: q.leader.server })
   for (const t of tasks) {
@@ -760,7 +766,7 @@ function buildTimeline(
   if (q.ended) {
     const endKind: Happened["what"] = q.state === "delivered" ? "delivered" : q.state === "stopped" ? "stopped" : "stuck"
     const endText = q.state === "delivered" ? "Delivered" : q.state === "stopped" ? (q.undo ? "Taken back" : "Stopped") : badge(q)
-    push(q.ended, 8, endKind, endText)
+    push(overAt(q), 8, endKind, endText)
   }
 
   items.sort((a, b) => a.at - b.at || a.order - b.order)
@@ -815,7 +821,9 @@ const PartsMap = memo(function PartsMap({
   showDoneMap,
   onToggleDoneMap,
   flashedTaskId,
+  onMark,
 }: {
+  onMark?: (file: File) => true | string | Promise<true | string>
   q: Quest
   tasks: Task[]
   guest?: boolean
@@ -1167,7 +1175,7 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {taskShots.length > 0 && <ProofShots shots={taskShots} label={`Part #${selectedTask.n} pictures`} />}
+            {taskShots.length > 0 && <ProofShots shots={taskShots} label={`Part #${selectedTask.n} pictures`} onMark={onMark} />}
 
             {!guest && (
               <>
@@ -1287,8 +1295,8 @@ const StepBreakdown = memo(function StepBreakdown({
       <div className="gq-sec-head">
         <h2>Steps & minutes</h2>
       </div>
-      <ol className="gq-steps" data-way="">
-        {stepList.map(s => {
+      <ol className="gq-steps" data-way="" data-steps={stepList.length}>
+        {stepList.map((s, idx) => {
           const isCur = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCur)
           const overRange = !!(isCur && questEta?.longer)
@@ -1303,7 +1311,7 @@ const StepBreakdown = memo(function StepBreakdown({
             >
               <span
                 className="gq-step-dot"
-                data-way-start={s.step === "plan" ? "" : undefined}
+                data-way-start={idx === 0 ? "" : undefined}
                 data-goal={s.step === "live" ? "" : undefined}
                 aria-hidden="true"
               >
@@ -1424,7 +1432,7 @@ function QuestOrders({
     feel("send")
     pushToast(
       composerMode === "change"
-        ? "Change sent to the Leader."
+        ? (q.small ? "Change sent." : "Change sent to the Leader.")
         : sorted
           ? "Addition arrived, sorting now."
           : "Note added to the quest.",
@@ -1472,7 +1480,7 @@ function QuestOrders({
               kind="quiet"
               size="sm"
               aria-expanded={composerMode === "change"}
-              tip="Tell the Leader what to adjust."
+              tip={q.small ? "Tell the builder what to adjust." : "Tell the Leader what to adjust."}
               onClick={() => onComposerMode(composerMode === "change" ? null : "change")}
             >
               Change something
@@ -1483,7 +1491,7 @@ function QuestOrders({
               kind="quiet"
               size="sm"
               aria-expanded={composerMode === "add"}
-              tip="Add a note for the Leader and builders."
+              tip={q.small ? "Add a note for the builder." : "Add a note for the Leader and builders."}
               onClick={() => onComposerMode(composerMode === "add" ? null : "add")}
             >
               Add something
@@ -1533,7 +1541,7 @@ function QuestOrders({
             value={draft}
             onChange={e => setDraft(e.target.value)}
             aria-label={composerMode === "change" ? "What to change" : "What to add"}
-            placeholder={composerMode === "change" ? "What should be different?" : "What else should the Leader know or do?"}
+            placeholder={composerMode === "change" ? "What should be different?" : q.small ? "What else should the builder know or do?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
               if (sends(e)) {
                 e.preventDefault()
@@ -1961,7 +1969,7 @@ export function QuestPageView({
         label: "Toggle plan",
         group: "Quest",
         run: () => {
-          if (!q?.plan) return false
+          if (q?.small || !q?.plan) return false
           setPlanOpen(v => !v)
           setPlanTouched(true)
           feel("switch")
@@ -2133,7 +2141,7 @@ export function QuestPageView({
   const showStandaloneShots = !isLive && !showFight && looseShots.length > 0
 
   const hasAsked = !!(q.goal || q.words?.length || q.media?.length)
-  const hasPlan = !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
+  const hasPlan = !q.small && !!(q.plan && (q.plan.summary || q.plan.assumed?.length || q.plan.risks?.length || q.plan.tests?.length))
   const hasShortJudge = !!(q.short?.by && q.short.by.thread !== q.judge?.thread)
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
@@ -2191,8 +2199,12 @@ export function QuestPageView({
   }
 
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
+  const markProof = locked ? undefined : (file: File) => attachMarked(q.project, { project: q.project }, file, {
+    prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
+    open: `w/${q.project}/chat`,
+  })
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
-    <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} />
+    <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} />
   )
 
   const planSection = hasPlan && q.plan && (
@@ -2277,7 +2289,7 @@ export function QuestPageView({
         <div className="gq-sub">
           <h3>Files</h3>
           <ul className="gq-media">
-            {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} /></li>)}
+            {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} onMark={markProof} /></li>)}
           </ul>
         </div>
       )}
@@ -2838,6 +2850,7 @@ export function QuestPageView({
                 />
               </Plate>
             ) : <VictoryHero
+              onMark={markProof}
               q={q}
               tasks={tasks}
               project={project}
@@ -2888,7 +2901,7 @@ export function QuestPageView({
               <summary className="gq-fold-head">
                 <span className="gq-fold-left">
                   <Glyph name="down" size={14} className="gq-fold-chev" />
-                  <span className="gq-fold-title">Parts, plan & history</span>
+                  <span className="gq-fold-title">{q.small ? "Parts & history" : "Parts, plan & history"}</span>
                 </span>
                 {tasks.length > 0 && <span className="gq-sec-sub gk-num">{tasks.length} {tasks.length === 1 ? "part" : "parts"}</span>}
               </summary>
@@ -2896,6 +2909,7 @@ export function QuestPageView({
                 <div className="gq-fold-body gq-victory-more">
                   {tasks.length > 0 && (
                     <PartsMap
+                      onMark={markProof}
                       q={q}
                       tasks={tasks}
                       guest={guest}
@@ -3191,7 +3205,7 @@ export function QuestPageView({
                 <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
-                    <ProofShots shots={looseShots} label="Pictures" />
+                    <ProofShots shots={looseShots} label="Pictures" onMark={markProof} />
                   </Plate>
                 )}
                 {devDetailsSection}
@@ -3203,6 +3217,7 @@ export function QuestPageView({
               <div className="gq-col-battle">
                 {showFight && (
                   <JudgeFight
+                    onMark={markProof}
                     q={q}
                     tasks={tasks}
                     project={project}
@@ -3225,6 +3240,7 @@ export function QuestPageView({
 
                 {tasks.length > 0 && (
                   <PartsMap
+                    onMark={markProof}
                     q={q}
                     tasks={tasks}
                     guest={guest}
@@ -3249,7 +3265,7 @@ export function QuestPageView({
               <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
-                  <ProofShots shots={looseShots} label="Pictures" />
+                  <ProofShots shots={looseShots} label="Pictures" onMark={markProof} />
                 </Plate>
               )}
               {devDetailsSection}

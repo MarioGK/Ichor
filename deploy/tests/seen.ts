@@ -1166,7 +1166,7 @@ if (!chromeBin) {
       await desktop.type("cobalt-7742")
       await desktop.waitFor(`document.querySelector(".sr-hit")`, "search hit for cobalt-7742")
       await desktop.key("Enter")
-      await desktop.waitFor(`location.hash === "#w/jumps/chat/m-j-new-25" && document.querySelector('.gchat-item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
+      await desktop.waitFor(`location.pathname === "/jump-ridge/chat/m-j-new-25" && document.querySelector('.gchat-item[data-item="m-j-new-25"][data-flash]')`, "search jumped to last message of jumps")
       await Bun.sleep(250)
       eq(readOwnerMark("w:jumps"), jumpsMark, "search jump to last message must NOT move the mark")
 

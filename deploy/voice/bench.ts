@@ -981,7 +981,7 @@ async function measureOneAfter(
     await cdp.waitFor("composer ready", `!!document.querySelector(".say .voice-btn") && !!document.querySelector(".say textarea")`)
     // Navigate explicitly to Vesper so workspace vocabulary is active and wait for live session + GET /voice/words.
     await cdp.eval(`location.hash = ${JSON.stringify(`w/${server.projectId}`)}`)
-    await cdp.waitFor("Vesper workspace and vocabulary loaded", `location.hash.includes(${JSON.stringify(server.projectId)}) && window.__bench.wordsLoaded === true && !!document.querySelector(".say .voice-btn")`, 10_000)
+    await cdp.waitFor("Vesper workspace and vocabulary loaded", `location.pathname !== "/" && !location.hash && window.__bench.wordsLoaded === true && !!document.querySelector(".say .voice-btn")`, 10_000)
     await Bun.sleep(150)
 
     // Tap Dictate

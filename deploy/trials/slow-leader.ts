@@ -2,8 +2,8 @@
 import { HOUR } from "../../src/clock.ts"
 import type { Trial, Turn } from "../trial.ts"
 
-export default async ({ scenario, json, byRole, ...kit }: Trial) => {
-  const need: Trial["need"] = kit.need
+export default async ({ scenario, need: must, json, byRole }: Trial) => {
+  const need: Trial["need"] = must
   await scenario("a Leader far over its time hands on what it has found", async c => {
     const p = c.project({ push: "alone" }), seen: Turn[] = [], was = HOUR.plan
     c.agent(byRole({

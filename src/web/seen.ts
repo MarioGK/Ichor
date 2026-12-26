@@ -15,7 +15,7 @@ export type Person = Pick<User, "id" | "role"> & { looked?: Record<string, numbe
 export type SeenEntry = {
   key: string
   at: number
-  message?: Pick<Message, "from" | "by">
+  message?: Pick<Message, "from" | "by" | "todos">
   quest?: Pick<Quest, "id">
 }
 
@@ -132,7 +132,7 @@ export function firstNew(
   for (const entry of entries) {
     if (entry.message === undefined && entry.quest === undefined) continue
     if (!Number.isFinite(entry.at) || !(entry.at > mark)) continue
-    if (entry.message && isOwnMessage(me, entry.message, users)) continue
+    if (entry.message && (entry.message.todos?.length || isOwnMessage(me, entry.message, users))) continue
     found.push(entry)
   }
   const first = found[0]

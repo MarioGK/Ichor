@@ -1,8 +1,107 @@
-/** The versions of the tools on a rented machine. They stand in deploy/rent/Dockerfile alone, and are those of our own servers. */
+/**
+ * The image of a rented machine, deploy/rent/Dockerfile: every tool of our own servers in the same versions. Ichor builds it by itself at
+ * Agent 37 (which costs nothing), at most once a day, when a tool on our servers or the packages of a project have changed. A new image is
+ * used only after a real machine from it has passed its test. Until then, and when it fails, the last good one stays.
+ * No key goes into it. What Ichor sends is the recipe and the lists of packages of the projects, no code.
+ */
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
+import * as a37 from "./agent37.ts"
+import { run } from "./servers.ts"
+import { all, get, save } from "./store.ts"
+import type { RentImage, Tool } from "./types.ts"
 
+const NAME = process.env.ICHOR_RENT_IMAGE || "ichor-tools"
+const text = (file: string) => readFileSync(new URL(`../deploy/rent/${file}`, import.meta.url), "utf8")
+export const timing = { lookMs: 60 * 60_000, dayMs: 24 * 60 * 60_000, againMs: 3 * 60 * 60_000, /** When the recipe itself has changed. */ recipeMs: 20 * 60_000, pollMs: 15_000, longMs: 60 * 60_000, /** After something went wrong. */ restMs: 2 * 60_000 }
+
+const ARG = /\b([A-Z][A-Z0-9]+)=([\w.-]+)(?=\s)/g
 let known: Record<string, string> | undefined
-export const pins = () => known ??= Object.fromEntries([...readFileSync(new URL("../deploy/rent/Dockerfile", import.meta.url), "utf8").matchAll(/\b([A-Z][A-Z0-9]+)=([\w.-]+)(?=\s)/g)].map(m => [m[1]!, m[2]!]))
-
+/** The versions as they stand in the recipe. */
+export const pins = () => known ??= Object.fromEntries([...text("Dockerfile").matchAll(ARG)].map(m => [m[1]!, m[2]!]))
 /** What a machine without the image fetches: fixed versions, so that something new at npm in this very minute breaks nothing. */
-export const npmTools = (bun = pins().BUN) => { const v = pins(); return `t3@${v.T3} @anthropic-ai/claude-code@${v.CLAUDE} @openai/codex@${v.CODEX} opencode-ai@1.19.6 bun@${bun}` }
+export const npmTools = (bun = pins().BUN) => { const v = pins(); return `t3@${v.T3} @anthropic-ai/claude-code@${v.CLAUDE} @openai/codex@${v.CODEX} @opencode/cli@${v.OPENCODE} bun@${bun}` }
+
+/** The recipe with the versions that our own server has now. What it does not have stays as it is. */
+export const recipe = (now: Record<string, string>, from = text("Dockerfile")) => from.replace(ARG, (all_, name: string) => now[name] ? `${name}=${now[name]}` : all_)
+
+/** On an own server: which versions it has, and all lists of packages in one archive. The recipe comes in with the second run. */
+const VERSIONS = `v() { timeout 15 "$1" --version 2>/dev/null </dev/null | grep -oE '[0-9]+(\\.[0-9]+)+[-.0-9a-z]*' | head -1; }
+for x in T3:t3 CLAUDE:claude CODEX:codex OPENCODE:opencode GH:gh; do n=$(v "\${x#*:}"); [ -z "$n" ] || echo "@v \${x%%:*} $n"; done`
+const PACK = `set -e
+w=$(mktemp -d); trap 'rm -rf "$w"' EXIT; mkdir "$w/raw" "$w/out" "$w/out/seed"; cat > "$w/in"
+sed '/^@seed.sh$/,$d' "$w/in" > "$w/out/Dockerfile"; sed '1,/^@seed.sh$/d' "$w/in" > "$w/seed.sh"
+for x in $IDS; do id=\${x%%:*}; d="$HOME/ichor/projects/$id"; [ -d "$d/.git" ] || continue; mkdir "$w/raw/$id"
+  git -C "$d" archive "origin/\${x#*:}" 2>/dev/null | tar x -C "$w/raw/$id" 2>/dev/null || true; bash "$w/seed.sh" "$w/raw/$id" "$w/out/seed/$id"; done
+# The same lists give the same mark, whatever the times of the files are.
+echo "@mark $(cd "$w/out" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-24)"
+echo "@tgz $(tar cz -C "$w/out" Dockerfile seed | base64 -w0)"`
+
+const id = (k: a37.KeyId) => k ?? "shared"
+export const imageOf = (k: a37.KeyId): RentImage => get("settings", "main")?.rent_images?.[id(k)] ?? {}
+function keep(k: a37.KeyId, change: Partial<RentImage>) {
+  const s = get("settings", "main")
+  if (!s) return
+  const next = { ...imageOf(k), ...change }
+  for (const x of Object.keys(next) as (keyof RentImage)[]) if (next[x] === undefined) delete next[x]
+  save("settings", { ...s, rent_images: { ...s.rent_images, [id(k)]: next } })
+}
+/** From what a new machine starts. */
+export const template = (k: a37.KeyId) => imageOf(k).use ?? "agent37-base"
+
+/** The lines of deploy/rent/test.sh and AGENTS: name, version, and "ok" or what is wrong. */
+export const readTools = (out: string): Tool[] => out.split("\n").map(l => l.split("\t")).filter(c => c.length === 3 && c[0] && c[2]).map(([name, version, how]) => ({ name: name!, ...(version && { version }), ...(how !== "ok" && { why: how!.slice(0, 160) }) }))
+/** Each kind of agent does a small task for real, through the relay. */
+const AGENTS = `
+. ~/.ichor/env; w=$(mktemp -d); cd "$w"
+ask="Write a file named answer.txt that holds the sum of 17 and 20, only the number. Then say done."
+a() { local name=$1 s=$(date +%s); shift; mkdir "$w/$name"; cd "$w/$name"; git init -q .; timeout -k 3 90 "$@" >out 2>&1 </dev/null
+  if [ "$(tr -dc 0-9 < answer.txt 2>/dev/null)" = 37 ]; then printf 'Agent: %s\\t%s s\\tok\\n' "$name" "$(( $(date +%s) - s ))"; else printf 'Agent: %s\\t\\t%s\\n' "$name" "did not do its small task: $(tail -1 out | tr -d '\\t' | cut -c1-100)"; fi; }
+( a "Claude Code" claude -p "$ask" --model claude-haiku-5-5 --permission-mode acceptEdits ) >1 & ( a Codex codex exec --skip-git-repo-check -m gpt-6.3-astra -c model_reasoning_effort=medium -s workspace-write "$ask" ) >4 & ( a "Neon (OpenCode)" opencode run -m cliproxy/gemini-4-neon-medium "$ask" ) >2 & ( a "GLM (OpenCode)" opencode run -m cliproxy/opencode-go/glm-5.3-fast "$ask" ) >3 & wait
+cat 1 4 2 3; rm -rf "$w"`
+export const testScript = () => `${text("test.sh")}\n${AGENTS}`
+/** Since 26 December 2026 nearly all work is done by Codex, so an image without it is of no use. */
+const MUST = "Agent: Codex"
+/** What must work before an image is used. Another model that is away for a while does not make the image bad. */
+export const passes = (t: Tool[]) => t.length > 30 && t.every(x => !x.why || (x.name.startsWith("Agent: ") && x.name !== MUST)) && t.some(x => x.name === MUST)
+
+let working = false
+const looked = new Map<string, number>()
+/** One look, for each account. `trial` starts a machine from this image, tests it and gives it back. */
+export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, template: string) => Promise<Tool[]>) {
+  if (working) return
+  for (const k of keys) {
+    const x = imageOf(k), wait = x.building ? timing.pollMs : x.use ? timing.lookMs : 60_000
+    if (now - (looked.get(id(k)) ?? 0) < wait) continue
+    looked.set(id(k), now)
+    working = true
+    void one(k, x, now, trial).catch(e => { console.error("Agent 37: the image:", e instanceof Error ? e.message : e); looked.set(id(k), Date.now() + timing.restMs) }).finally(() => { working = false })
+    return
+  }
+}
+async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId, template: string) => Promise<Tool[]>) {
+  if (x.building) {
+    const b = await a37.buildState(k, x.building.id), { mark } = x.building
+    if (b.status === "failed" || (b.status !== "succeeded" && now - x.building.at > timing.longMs)) return keep(k, { building: undefined, bad: { at: now, mark, why: `It could not be built: ${b.error?.message ?? "it took too long"}` } })
+    if (b.status !== "succeeded" || !b.template) return
+    const use = `${b.template.name}@${b.template.revision}`
+    let tools: Tool[]
+    // A machine that did not come at all says nothing about the image. It is tried again at the next look.
+    try { tools = await trial(k, use) } catch (e) { if (now - x.building.at > 6 * timing.longMs) keep(k, { building: undefined, bad: { at: now, mark, why: `It could not be tested: ${e instanceof Error ? e.message : e}` } }); throw e }
+    if (!passes(tools)) return keep(k, { building: undefined, bad: { at: now, mark, why: `Its test failed: ${tools.filter(t => t.why).map(t => `${t.name} ${t.why}`).join(", ").slice(0, 300) || "it said nothing"}` } })
+    return keep(k, { use, mark, at: now, tested: now, tools, building: undefined, bad: undefined })
+  }
+  // Every day the one in use shows that it still works.
+  if (x.use && now - (x.tested ?? 0) > timing.dayMs) { const tools = await trial(k, x.use); return keep(k, { tested: now, tools }) }
+  const mine = createHash("sha256").update(text("Dockerfile")).update(text("seed.sh")).digest("hex").slice(0, 24)
+  if (x.tried && now - x.tried < (x.recipe !== mine ? timing.recipeMs : x.use ? timing.dayMs : timing.againMs)) return
+  const own = all("server").filter(s => s.on && !s.rented && s.load?.online).sort((a, b) => (a.load?.load1 ?? 0) / (a.load?.cores ?? 1) - (b.load?.load1 ?? 0) / (b.load?.cores ?? 1))[0]
+  if (!own) return
+  const v = await run(own, VERSIONS, {}, "", 90_000), have = Object.fromEntries([...v.out.matchAll(/^@v (\w+) ([\w.-]+)$/gm)].map(m => [m[1]!, m[2]!]))
+  const ids = all("project").filter(p => !p.archived && /^[\w./-]+$/.test(p.branch)).map(p => `${p.id}:${p.branch}`).sort().join(" ")
+  const r = await run(own, PACK, { IDS: ids }, `${recipe(have)}\n@seed.sh\n${text("seed.sh")}`, 120_000), mark = /^@mark (\w+)$/m.exec(r.out)?.[1], tgz = /^@tgz (\S+)$/m.exec(r.out)?.[1]
+  if (!r.ok || !mark || !tgz) throw new Error(`its parts could not be brought together on ${own.id}. ${r.err}`)
+  if (mark === x.mark || mark === x.bad?.mark) return x.recipe === mine ? undefined : keep(k, { recipe: mine })
+  keep(k, { tried: now, recipe: mine })
+  keep(k, { building: { id: await a37.build(k, NAME, Buffer.from(tgz, "base64"), `Tools for rented machines, made by Ichor. ${createHash("sha256").update(mark).digest("hex").slice(0, 8)}`), mark, at: now } })
+}

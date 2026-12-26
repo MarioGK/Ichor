@@ -1059,7 +1059,7 @@ async function runBrowserChecks(writeShots: boolean) {
     // Back gesture (history.back()) closes the phone sheet without leaving setup route!
     await cdp.eval(`history.back()`)
     await waitFor(cdp, `!document.querySelector(".mp-sheet")`, "Back gesture closes phone sheet")
-    const stillOnSetup = await cdp.eval<boolean>(`location.hash.includes("setup") && document.body.dataset.mpOpen === undefined`)
+    const stillOnSetup = await cdp.eval<boolean>(`location.pathname.includes("/settings") && document.body.dataset.mpOpen === undefined`)
     need(stillOnSetup, "Back gesture must stay on setup page and unlock scroll")
 
     // Tap outside backdrop closes phone sheet.

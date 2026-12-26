@@ -1,8 +1,8 @@
 /** The command of the plan is wrong itself, and who repairs names the right one. Quest 83 of 25 December 2026 was planned anew for that. */
 import type { Trial } from "../trial.ts"
 
-export default async ({ scenario, json, byRole, ...kit }: Trial) => {
-  const need: Trial["need"] = kit.need
+export default async ({ scenario, need: must, json, byRole }: Trial) => {
+  const need: Trial["need"] = must
   await scenario("a wrong command of the plan is put right by whoever repairs, without a new plan", async c => {
     c.rawAnswers(true)
     const WRONG = "grep -q ready made/tool.txt && grep -q '^new$' val.txt", RIGHT = `(mkdir -p made && echo ready > made/tool.txt) && ${WRONG}`

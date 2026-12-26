@@ -11,6 +11,7 @@ import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type 
 import { isBehind } from "./promises.tsx"
 import { folderHref, parseRoute, type Route } from "./routes.ts"
 import { sigil, sigils, vacant } from "./sigils.ts"
+import { go, onWhere, where } from "./where.ts"
 
 export { folderHref, Icon, mark, parseRoute, StateIcon }
 export type { Route, Surface }
@@ -199,13 +200,12 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 let route: Route, from = ""
 function read(): Route {
-  if (route && from === location.hash) return route
-  from = location.hash
-  return route = parseRoute(from)
+  const at = where()
+  if (route && from === at) return route
+  return route = parseRoute(from = at)
 }
-const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
-export const useRoute = () => useSyncExternalStore(moved, read)
-export const go = (to: string) => { location.hash = to }
+export const useRoute = () => useSyncExternalStore(onWhere, read)
+export { go }
 
 /** The address of a quest page. */
 export const questPath = (q: Pick<Quest, "id" | "project">) => `w/${q.project}/quest/${q.id}`
