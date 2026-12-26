@@ -53,6 +53,7 @@ export function leaveLane(q: Kept, why: string, branch?: string) {
       passed: undefined,
       alone: undefined,
       rest: undefined,
+      scope: undefined,
       files: undefined,
       findings: undefined,
       found: undefined,

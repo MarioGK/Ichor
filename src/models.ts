@@ -9,17 +9,33 @@ import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 const MIN = 60_000, DAY = 86_400_000
 /** Without a word about when it ends: soon at first, then less often. */
 const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
-// Launch, retry and failed turns share this check. A local limit or a number
-// in a filename, line number or exit code says nothing about model capacity.
-export const LIMIT = new RegExp([
-  /(?:^|["':\n]\s*|\b(?:model|provider|api|your) )usage[ _-]limit[ _-](?:was )?(?:reached|exceeded|exhausted)\b/,
-  /\b(?:rate|session|weekly|daily|spending)[ _-]limit[ _-](?:was )?(?:reached|exceeded|exhausted|error)\b/,
-  /\b(?:hit|reached|exceeded) (?:your|the) (?:rate|usage|session|weekly|daily|spending) limit\b/,
-  /\b(?:individual|model|api|token|request|antigravity) quota (?:reached|exceeded|exhausted)\b/,
-  /\b(?:reached|exceeded|exhausted) your (?:antigravity |api |model |token |request )?quota\b/,
-  /\b(?:insufficient[ _-](?:credits?|balance|funds|quota)|credit balance (?:is )?(?:too low|exhausted)|out of credits)\b/,
-  /\b(?:429[ :_-]+(?:too many requests|monthly spending limit)|(?:provider|model) (?:returned )?(?:http )?429)\b/,
-].map(pattern => pattern.source).join("|"), "i")
+// T3 can report errors from any tool the agent used. A rate limit only
+// belongs to the model when the provider identifies itself or the whole
+// error is a known model quota response. Never search the surrounding log.
+const modelProvider = /^(?:OpenAI|Codex|Anthropic|Claude(?:Agent)?|Antigravity|Gemini|DeepSeek|OpenCode|model provider)$/i
+const capacity = /^(?:(?:HTTP )?429\b|(?:rate|usage|session|weekly|daily|spending)[ _-]limit[ _-](?:reached|exceeded|exhausted|error)|insufficient[ _-](?:credits?|balance|funds|quota)|quota (?:reached|exceeded|exhausted)|credit balance is too low)\b/i
+
+function providerLimit(raw: string): boolean {
+  // The two wrappers come from t3.start and t3.send.
+  let detail = raw.trim().replace(/^The server \S+ (?:started nothing|did not take the message):\s*/, "")
+  if (detail.startsWith('"') || detail.startsWith("{")) {
+    let error: unknown
+    try { error = JSON.parse(detail) } catch { return false }
+    if (typeof error === "string") detail = error
+    else if (error && typeof error === "object") {
+      const { providerInstanceId, provider: name, code, type, message, status } = error as Record<string, unknown>
+      const source = providerInstanceId ?? name
+      if (typeof source !== "string" || !modelProvider.test(source)) return false
+      return [code, type, status, message].some(value => (typeof value === "string" || typeof value === "number") && capacity.test(String(value)))
+    } else return false
+  }
+  const named = /^(model provider|\w+)(?: API| AI)?(?: returned)?[: ]+(.+)$/i.exec(detail)
+  if (named && modelProvider.test(named[1]!)) return capacity.test(named[2]!)
+  return /^(?:You hit your usage limit|You have reached your Antigravity quota for this period)\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)
+}
+
+// The same evidence is required on launch, on retry and after a failed turn.
+export const LIMIT = { test: providerLimit }
 
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key

@@ -125,12 +125,17 @@ try {
     const nAns = mkNeed({
       key: "k-ans",
       kind: "question",
-      answers: [{ label: "Yes", do: "say", text: "Yes" }, { label: "No", do: "say", text: "No" }],
+      answers: [{ label: "Use tabs", do: "say", text: "Use tabs" }, { label: "Use spaces", do: "say", text: "Use spaces" }],
     })
     const v2 = push.decide({ now: t0 + 120_000, device: devBase({ v: 2 }), needs: [nAns], seen: new Map([[nAns.key, t0]]), told: [] })
     eq(v2.send?.payload.actions?.length, 2, "v=2 must include actions")
-    eq(v2.send?.payload.actions?.[0]?.action, "0", "First action id is '0'")
-    eq(v2.send?.payload.actions?.[1]?.title, "No", "Second action title")
+    need(v2.send?.payload.actions?.[0]?.action !== v2.send?.payload.actions?.[1]?.action, "Distinct choices need distinct actions")
+    eq(v2.send?.payload.actions?.[1]?.title, "Use spaces", "Second action title")
+    const mixed = push.decide({
+      now: t0 + 120_000, device: devBase(), seen: new Map([[nAns.key, t0]]), told: [],
+      needs: [{ ...nAns, answers: [...nAns.answers, { label: "No", do: "say", text: "No" }] }],
+    })
+    need(mixed.send && !mixed.send.payload.actions, "A bare answer suppresses all buttons")
     const v1 = push.decide({ now: t0 + 120_000, device: devBase({ v: 1 }), needs: [nAns], seen: new Map([[nAns.key, t0]]), told: [] })
     need(v1.send && !v1.send.payload.actions, "v=1 must omit actions")
   }
@@ -639,13 +644,16 @@ try {
     })
     const askNeed = push.currentNeeds().find(n => n.message === mAsk.id)!
     const beforeMsgs = store.all("message").length
-    const rSay1 = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: askNeed.key, action: "1" })).json() as { ok: boolean }
+    const action = push.decide({
+      now: clock, device: devBase(), needs: [askNeed], seen: new Map([[askNeed.key, clock - 120_000]]), told: [],
+    }).send!.payload.actions![1]!.action
+    const rSay1 = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: askNeed.key, action })).json() as { ok: boolean }
     eq(rSay1.ok, true, "Say answer should succeed")
     eq(store.all("message").length, beforeMsgs + 1, "Say answer creates exactly one message")
     const replyMsg = store.get("message", auth.sha(`push-answer:${askNeed.key}`).slice(0, 24))
     need(replyMsg && replyMsg.text === "Light" && replyMsg.from === "you", `Deterministic reply message wrong: ${JSON.stringify(replyMsg)}`)
     // Second tap does nothing twice!
-    const rSay2 = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: askNeed.key, action: "1" })).json() as { ok: boolean; url?: string }
+    const rSay2 = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: askNeed.key, action })).json() as { ok: boolean; url?: string }
     eq(rSay2.ok, false, "Second tap on say must return ok:false")
     eq(store.all("message").length, beforeMsgs + 1, "Second tap must not create a second message")
 

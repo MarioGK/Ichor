@@ -2588,7 +2588,7 @@ export const QuestLineView = memo(function QuestLineView({
                 }
               }}
             />
-            <Dictation field={voice.field} target={voice.target} value={draft} onChange={typeDraft} textarea={areaRef} onSend={sendDraft} hideOffer />
+            <Dictation field={voice.field} target={voice.target} value={draft} onChange={typeDraft} textarea={areaRef} hideOffer />
             <div className="gchat-qcard-actions">
               <Button type="submit" kind="main" disabled={!draft.trim()}>Send</Button>
               <Button kind="quiet" onClick={() => setWriteMode(undefined)}>Cancel</Button>

@@ -127,7 +127,10 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/voice.ts",
   "src/zip.ts",
   "src/hear.py",
+  // Controls that can discard saved work, change access, or start paid servers.
+  "src/web/dictation.tsx",
   "src/web/folder.tsx",
+  "src/web/fresh.tsx",
   "src/web/game/gate.tsx",
   "src/web/game/github.tsx",
   "src/web/game/heroes.tsx",
@@ -144,6 +147,7 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/web/settings/tabs/end.tsx",
   "src/web/skills.tsx",
   "src/web/todo.tsx",
+  "src/web/ui.tsx",
 ])
 
 /** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
@@ -294,7 +298,7 @@ export function forbiddenPathReason(rawPath: string): string | undefined {
 
   if (ICHOR_ENGINE_PATHS.has(lower)) return `Touches Ichor engine file (${norm}).`
   if (lower.startsWith("src/orders/")) return `Touches Ichor order handler (${norm}).`
-  if (lower.startsWith("src/web/settings/")) return `Touches settings file (${norm}).`
+  if (lower.startsWith("src/web/settings/")) return `Touches workspace settings (${norm}).`
 
   if (base === "package.json") return `Touches package.json (${norm}).`
   if (LOCK_FILES.has(base) || base.endsWith(".lock") || base.endsWith(".lockb")) return `Touches lock file (${norm}).`

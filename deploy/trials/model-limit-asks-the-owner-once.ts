@@ -47,7 +47,7 @@ await scenario("model limit asks the owner once", async c => {
       ask: false,
     }),
     builder: [
-      () => ({ text: "", error: "usage limit reached (429)", status: "failed" }),
+      () => ({ text: "", error: "Claude usage limit reached (429)", status: "failed" }),
       t => {
         secondModel = t.model
         t.write("asked.txt", "ok\n")

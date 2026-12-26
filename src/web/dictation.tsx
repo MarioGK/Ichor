@@ -1,10 +1,6 @@
-/**
- * One dictation component for every answer field in Ichor.
- *
- * Example for future fields (such as src/web/question.tsx or an inbox reply):
- *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
- */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
+/** One lasting dictation button for each field. The composer places it beside Send
+ * and can ask the current take to finish before submitting the message. */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
 import type { Project, Quest } from "../types.ts"
@@ -28,8 +24,9 @@ export type DictationProps = {
   onChange: (text: string) => void
   /** Ref to the field's textarea so new words go to the cursor without overwriting. */
   textarea: RefObject<HTMLTextAreaElement | null>
-  /** Optional send callback used only when "Send right away" is on. */
-  onSend?: () => void
+  /** Called once for the take the user explicitly asked to send. */
+  onSend?: (takeId: string) => void
+  around?: (button: ReactNode) => ReactNode
   /** Optional attachment handler for fields that hold files (such as Composer). */
   onRecording?: (blob: Blob, name: string, voice: "done" | "later" | undefined, meta?: RecordingMeta) => Promise<RecordingResult> | RecordingResult
   /** True on the primary message composer so desktop shortcut targets it when no field has focus. */
@@ -38,7 +35,6 @@ export type DictationProps = {
   hideOffer?: boolean
 }
 
-export const AUTO_SEND_KEY = "ichor.voice.autoSend"
 const REFUSED_KEY = "ichor.voice.refused"
 const SLIDE_CANCEL_PX = 64
 const HOLD_MS = 350
@@ -47,28 +43,6 @@ const RIGHT_TIMEOUT_MS = 6_000
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "")
 const SHORTCUT_TEXT = IS_MAC ? "Cmd+Shift+Space" : "Ctrl+Shift+Space"
-
-// --- Device preference: "Send right away" (off at first) ---
-
-let autoSendValue = false
-try { autoSendValue = typeof localStorage !== "undefined" && localStorage.getItem(AUTO_SEND_KEY) === "1" } catch {}
-const autoSendListeners = new Set<() => void>()
-
-export function setAutoSend(on: boolean) {
-  if (autoSendValue === on) return
-  autoSendValue = on
-  try { localStorage.setItem(AUTO_SEND_KEY, on ? "1" : "0") } catch {}
-  for (const fn of autoSendListeners) fn()
-}
-
-export function useAutoSend(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(
-    fn => { autoSendListeners.add(fn); return () => { autoSendListeners.delete(fn) } },
-    () => autoSendValue,
-    () => false,
-  )
-  return [on, setAutoSend]
-}
 
 // --- Refused word-list offers (persisted per device) ---
 
@@ -230,8 +204,7 @@ type FieldEntry = {
   isRecording: () => boolean
   toggle: () => void
   cancel: () => void
-  hasPendingRecording: () => boolean
-  sendLater: () => boolean
+  sendWhenSpoken: () => boolean
   onFieldSent: (sentText?: string) => void
 }
 
@@ -316,17 +289,10 @@ function syncShortcutListener() {
   }
 }
 
-/** True when this field has an unfinished recording ready to be uploaded with voice=later on Send. */
-export function usePendingVoice(field: string): boolean {
-  const live = useLive()
-  const voice = useVoice(field, live.me?.id)
-  return !!voice && !voice.whole && (voice.state === "ending" || voice.state === "waits") && !!voice.recording
-}
-
-/** Starts a voice=later upload for an unfinished recording when the user taps Send before text arrives. */
-export function sendVoiceLater(field: string): boolean {
+/** True if this take owns the Send press, including a second press to skip the wait. */
+export function sendWhenSpoken(field: string): boolean {
   for (const entry of entries.values()) {
-    if (entry.field === field) return entry.sendLater()
+    if (entry.field === field) return entry.sendWhenSpoken()
   }
   return false
 }
@@ -358,6 +324,8 @@ function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
 }
+
+const UPLOAD_FAILED = "The upload failed, but your recording is safe on this device."
 
 function waitingSentence(why?: string): string {
   const base = why?.trim() || "Waiting to turn your recording into text."
@@ -491,10 +459,7 @@ type TextSession = {
   userTouched: boolean
   settled: boolean
   uploadStarted: boolean
-  uploadOk: boolean
   uploadFailed: boolean
-  wholeHandled: boolean
-  fromUndo: boolean
   sentEarly: boolean
   rawText: string
   tidiedText: string
@@ -512,7 +477,6 @@ type ToggleState = {
   lastWritten: string
 }
 
-const undoneFields = new Set<string>()
 const settledTakeIds = new Set<string>()
 
 function spliceText(s: Pick<TextSession, "prefix" | "lead" | "trail" | "suffix">, inserted: string): string {
@@ -520,12 +484,10 @@ function spliceText(s: Pick<TextSession, "prefix" | "lead" | "trail" | "suffix">
   return `${s.prefix}${s.lead}${inserted}${s.trail}${s.suffix}`
 }
 
-export function Dictation({ field, target, value, onChange, textarea, onSend, onRecording, primary, hideOffer }: DictationProps) {
+export function Dictation({ field, target, value, onChange, textarea, onSend, onRecording, primary, hideOffer, around }: DictationProps) {
   const live = useLive()
   const voice = useVoice(field, live.me?.id)
-  const [autoSend, toggleAutoSend] = useAutoSend()
   const minutes = useMinutesLeft(voice?.later)
-  const switchId = useId()
 
   const valueRef = useRef(value)
   valueRef.current = value
@@ -535,8 +497,6 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   onSendRef.current = onSend
   const onRecordingRef = useRef(onRecording)
   onRecordingRef.current = onRecording
-  const autoSendRef = useRef(autoSend)
-  autoSendRef.current = autoSend
   const targetRef = useRef(target)
   targetRef.current = target
   const voiceRef = useRef(voice)
@@ -549,6 +509,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   }, [])
 
   const sessionRef = useRef<TextSession | null>(null)
+  const [pending, setPending] = useState<{ session: TextSession; early: boolean } | null>(null)
+  const [uploaded, setUploaded] = useState<TextSession | null>(null)
   const cursorRef = useRef<{ pos: number; seen: boolean }>({ pos: value.length, seen: false })
   const toggleRef = useRef<ToggleState | null>(null)
   const [toggleView, setToggleView] = useState<"tidied" | "raw" | null>(null)
@@ -644,7 +606,6 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     const suffix = curVal.slice(pos)
     const lead = prefix.length > 0 && !/[\s(\[{“"']$/.test(prefix) ? " " : ""
     const trail = suffix.length > 0 && !/^[\s.,!?;:)\]}”"']/.test(suffix) ? " " : ""
-    const fromUndo = undoneFields.delete(field)
     return {
       takeId,
       prefix,
@@ -656,10 +617,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       userTouched: false,
       settled: false,
       uploadStarted: false,
-      uploadOk: false,
       uploadFailed: false,
-      wholeHandled: false,
-      fromUndo,
       sentEarly: false,
       rawText: "",
       tidiedText: "",
@@ -706,26 +664,27 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       const aborted = !!res && !!res.aborted
       if (!mountedRef.current) return { ok, text: res ? res.text : undefined, aborted }
       if (ok) {
-        s.uploadOk = true
         s.uploadFailed = false
         setRetryUpload(false)
-        setNote(prev => prev === "The upload did not get through." ? "" : prev)
+        setNote(prev => prev === UPLOAD_FAILED ? "" : prev)
         return { ok: true, text: res ? res.text : undefined }
       }
+      setPending(current => current?.session === s ? null : current)
       if (aborted) {
-        s.uploadFailed = false
+        s.uploadStarted = false
         setRetryUpload(false)
         return { ok: false, aborted: true }
       }
       s.uploadFailed = true
       setRetryUpload(true)
-      setNote("The upload did not get through.")
+      setNote(UPLOAD_FAILED)
       return { ok: false }
     } catch {
       if (mountedRef.current) {
+        setPending(current => current?.session === s ? null : current)
         s.uploadFailed = true
         setRetryUpload(true)
-        setNote("The upload did not get through.")
+        setNote(UPLOAD_FAILED)
       }
       return { ok: false }
     }
@@ -750,9 +709,9 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         const nextVal = spliceText(s, ruledClean)
         s.lastWritten = nextVal
         onChangeRef.current(nextVal)
-      } else if (v.parts.length > s.appliedFirmCount) {
-        const tail = cleanDictated(v.parts.slice(s.appliedFirmCount).map(p => p.text).join(" ").trim())
-        s.appliedFirmCount = v.parts.length
+      } else if (rawParts.length > s.appliedFirmCount) {
+        const tail = cleanDictated(rawParts.slice(s.appliedFirmCount).map(p => p.text).join(" ").trim())
+        s.appliedFirmCount = rawParts.length
         if (tail) {
           const cur = valueRef.current
           const sep = cur.length > 0 && !/\s$/.test(cur) ? " " : ""
@@ -800,12 +759,6 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         return await res.json().catch(() => null) as { text?: string; by?: string } | null
       })
       .catch(() => null)
-      .finally(() => {
-        clearTimeout(timeout)
-        if (mountedRef.current && rightAbortRef.current === controller) {
-          setTidying(false)
-        }
-      })
       .then(data => {
         if (!mountedRef.current || sessionRef.current !== s || s.sentEarly) return
         const modelText = typeof data?.text === "string" ? data.text.trim() : ""
@@ -838,37 +791,34 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
             }
           }
         }
-
-        // Send right away: only when switch is ON and every safety guard holds.
-        const canAutoSendBase = () =>
-          mountedRef.current &&
-          autoSendRef.current &&
-          !!onSendRef.current &&
-          !v.resumed &&
-          !s.fromUndo &&
-          !s.userTouched &&
-          !s.sentEarly &&
-          !s.uploadFailed &&
-          sessionRef.current === s &&
-          (!toggleRef.current || toggleRef.current.showing === "tidied") &&
-          s.lastWritten.trim().length > 0
-
-        if (canAutoSendBase()) {
-          // Wait for React to flush the final text into controlled fields before onSend runs.
-          setTimeout(() => {
-            if (canAutoSendBase() && valueRef.current === s.lastWritten) {
-              onSendRef.current!()
-            }
-          }, 25)
+      })
+      .finally(() => {
+        clearTimeout(timeout)
+        if (mountedRef.current && rightAbortRef.current === controller) {
+          setTidying(false)
         }
       })
   }, [field, replaceWithoutMovingCursor])
+
+  const attachRecording = useCallback(async (v: Voice, s: TextSession) => {
+    if (!onRecordingRef.current || !v.recording || !v.name) return
+    const mode = v.whole ? undefined : s.sentEarly ? "later" : "done"
+    const res = await runUpload(v, s, mode)
+    if (res.ok || res.aborted) taken(v.id)
+    if (!res.ok || !mountedRef.current || sessionRef.current !== s) return
+    if (v.whole) {
+      const returned = res.text?.trim()
+      if (returned) applyPostStopRepair(v, s, [{ text: returned }], resolveTarget())
+      else setNote("The recording is attached. It could not be turned into text.")
+    }
+    setUploaded(s)
+  }, [runUpload, applyPostStopRepair, resolveTarget])
 
   // Sync voice engine snapshots into field text, live screen-reader announcements, post-stop repair, and uploads.
   useEffect(() => {
     if (!voice) {
       setRetryUpload(false)
-      setNote(prev => prev === "The upload did not get through." ? "" : prev)
+      setNote(prev => prev === UPLOAD_FAILED ? "" : prev)
       return
     }
     if (voice.state === "done" && settledTakeIds.has(voice.id)) return
@@ -881,8 +831,10 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       setNote(voice.resumed && voice.state === "done" ? "Your earlier dictation is ready." : "")
     }
 
+    if (s.sentEarly) return
+
     const firmParts = voice.parts.filter(p => p.firm)
-    if (!voice.whole && !s.sentEarly && firmParts.length > s.appliedFirmCount && voice.state !== "done") {
+    if (!voice.whole && firmParts.length > s.appliedFirmCount && voice.state !== "done") {
       const newlyFirm = firmParts.slice(s.appliedFirmCount).map(p => p.text).join(" ").trim()
       if (newlyFirm) setFirmSpeak(cleanDictated(newlyFirm))
 
@@ -913,23 +865,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       if (voice.resumed) setNote("Your earlier dictation is ready.")
 
       if (voice.whole) {
-        if (!s.wholeHandled) {
-          s.wholeHandled = true
-          if (onRecordingRef.current && voice.recording && voice.name) {
-            void runUpload(voice, s, undefined).then(res => {
-              if (!mountedRef.current) return
-              if (res.aborted) { taken(voice.id); return }
-              if (!res.ok) return
-              const returned = res.text?.trim()
-              if (returned) {
-                applyPostStopRepair(voice, s!, [{ text: returned }], t)
-              } else {
-                setNote("The recording is attached. It could not be turned into text.")
-              }
-              taken(voice.id)
-            })
-          }
-        }
+        void attachRecording(voice, s)
         return
       }
 
@@ -954,18 +890,43 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         setNote("The recording is attached. No speech was heard.")
       }
 
-      // Attach recording for fields that hold files (Composer), and call taken() only once upload succeeds.
-      if (onRecordingRef.current && voice.recording && voice.name && !s.uploadStarted && !s.sentEarly) {
-        void runUpload(voice, s, "done").then(res => {
-          if (res.ok || res.aborted) taken(voice.id)
-        })
-      }
+      if (!s.uploadStarted) void attachRecording(voice, s)
     }
-  }, [voice, makeSession, resolveTarget, runUpload, applyPostStopRepair])
+  }, [voice, makeSession, resolveTarget, attachRecording, applyPostStopRepair])
+
+  // The upload removes the take from useVoice before its promise resolves. Keep
+  // the request on the session until both the attachment and final render exist.
+  useEffect(() => {
+    if (!pending) return
+    const s = pending.session
+    if (!live.speech || sessionRef.current !== s || s.uploadFailed || voice?.state === "failed" ||
+        (!voice && !s.uploadStarted)) {
+      setPending(null)
+      return
+    }
+    if (uploaded === s) {
+      if (tidying && !pending.early) return
+      setPending(null)
+      onSendRef.current?.(s.takeId)
+      if (s.sentEarly) setNote("Your recording is safe even though the words aren’t ready yet.")
+      return
+    }
+    if (!voice || s.uploadStarted) return
+    if ((voice.state === "done" || voice.state === "waits") && (!voice.recording || !voice.name)) {
+      setPending(null)
+      setNote("The recording could not be attached.")
+      return
+    }
+    if (voice.whole || !voice.recording || !voice.name) return
+    // The recorder handles speech timeouts. Only a second Send skips an in-flight request.
+    if (voice.state !== "waits" && !(pending.early && voice.state === "ending")) return
+    s.sentEarly = true
+    void attachRecording(voice, s)
+  }, [pending, voice, uploaded, tidying, attachRecording, live.speech])
 
   // Actions: start, stop, cancel, undo, retry upload, toggle Raw/Tidied.
   const startRecording = useCallback(() => {
-    if (!person) return
+    if (!person || pending) return
     clearTimeout(undoTimerRef.current)
     setUndoReady(false)
     setNote("")
@@ -977,7 +938,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     void fetchWords(resolveTarget())
     const most = primary ? (isOwner(live.me) ? 1500 : 300) : (owner ? 600 : 300)
     void start({ field, person, target: resolveTarget(), most })
-  }, [field, person, owner, primary, live.me, resolveTarget])
+  }, [field, person, owner, primary, live.me, resolveTarget, pending])
 
   const stopRecording = useCallback(() => {
     setSlidingCancel(false)
@@ -993,6 +954,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       s.lastWritten = restored
       onChangeRef.current(restored)
     }
+    setPending(null)
     sessionRef.current = null
     rightAbortRef.current?.abort()
     setSlidingCancel(false)
@@ -1008,11 +970,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   const handleUndo = useCallback(() => {
     clearTimeout(undoTimerRef.current)
     setUndoReady(false)
-    undoneFields.add(field)
-    if (!undo()) {
-      undoneFields.delete(field)
-    }
-  }, [field])
+    undo()
+  }, [])
 
   const handleToggleRaw = useCallback(() => {
     const tog = toggleRef.current
@@ -1033,16 +992,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   const handleRetryUpload = useCallback(() => {
     const v = voiceRef.current
     const s = sessionRef.current
-    if (!v || !s || !v.recording || !v.name || !onRecordingRef.current) return
-    const mode = v.whole ? undefined : s.sentEarly ? "later" : "done"
-    void runUpload(v, s, mode).then(res => {
-      if (!mountedRef.current || !res.ok) return
-      if (v.whole && res.text?.trim()) {
-        applyPostStopRepair(v, s, [{ text: res.text.trim() }], resolveTarget())
-      }
-      taken(v.id)
-    })
-  }, [runUpload, applyPostStopRepair, resolveTarget])
+    if (v && s && s.takeId === v.id && s.uploadFailed) void attachRecording(v, s)
+  }, [attachRecording])
 
   // Register this field for keyboard shortcuts, open-field tracking, send-early, and notifySent.
   useEffect(() => {
@@ -1064,23 +1015,20 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         else startRecording()
       },
       cancel: cancelRecording,
-      hasPendingRecording: () => {
+      sendWhenSpoken: () => {
         const v = voiceRef.current
-        return !!v && !v.whole && (v.state === "ending" || v.state === "waits") && !!v.recording
-      },
-      sendLater: () => {
-        const v = voiceRef.current
+        if (v?.state === "asking") {
+          stopRecording()
+          return false
+        }
+        if (!onSendRef.current || !onRecordingRef.current) return false
         const s = sessionRef.current
-        if (!v || !v.recording || !v.name || !onRecordingRef.current) return false
-        const sess = s && s.takeId === v.id ? s : makeSession(v.id, valueRef.current)
-        sessionRef.current = sess
-        // The composer sends again by itself when the upload has its id: the same sound must not go up twice.
-        if (sess.sentEarly && !sess.uploadFailed) return false
-        sess.sentEarly = true
-        rightAbortRef.current?.abort()
-        void runUpload(v, sess, "later").then(res => {
-          if (res.ok || res.aborted) taken(v.id)
-        })
+        if (!s || s.uploadFailed || v?.state === "failed") return false
+        // After taken(), only the upload callback or the final text may still be outstanding.
+        if (!v && (!s.uploadStarted || (uploaded === s && !tidying && !pending))) return false
+        if (pending) rightAbortRef.current?.abort()
+        setPending(current => ({ session: s, early: current?.session === s }))
+        if (v?.state === "on") stopRecording()
         return true
       },
       onFieldSent: (sentText?: string) => {
@@ -1107,7 +1055,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       syncShortcutListener()
       emitMounted()
     }
-  }, [live.speech, field, primary, owner, textarea, startRecording, stopRecording, cancelRecording, makeSession, runUpload])
+  }, [live.speech, field, primary, owner, textarea, startRecording, stopRecording, cancelRecording, pending, uploaded, tidying])
 
   // Pointer gestures: tap to start/stop, hold to talk, slide away to cancel; system pointercancel keeps the sound.
   const isRecording = voice?.state === "asking" || voice?.state === "on"
@@ -1116,6 +1064,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   const isFailed = voice?.state === "failed"
 
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (pending || gestureRef.current) return
     if (e.pointerType === "mouse" && e.button !== 0) return
     try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
     if (isRecording) {
@@ -1126,11 +1075,19 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     startRecording()
   }
 
+  const shouldCancel = (e: ReactPointerEvent<HTMLButtonElement>, start: { startX: number; startY: number }) => {
+    if (Math.hypot(e.clientX - start.startX, e.clientY - start.startY) >= SLIDE_CANCEL_PX) return true
+    // Pointer capture keeps the mic as the target even over the nearer Send button.
+    const send = e.currentTarget.nextElementSibling
+    if (!send?.matches("button.send")) return false
+    const r = send.getBoundingClientRect()
+    return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
+  }
+
   const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const g = gestureRef.current
     if (!g || g.pointerId !== e.pointerId || g.action !== "start") return
-    const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY)
-    const next = dist >= SLIDE_CANCEL_PX
+    const next = shouldCancel(e, g)
     if (next !== g.sliding) {
       g.sliding = next
       setSlidingCancel(next)
@@ -1141,12 +1098,11 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     const g = gestureRef.current
     if (!g || g.pointerId !== e.pointerId) return
     gestureRef.current = null
-    try { e.currentTarget.releasePointerCapture?.(e.pointerId) } catch {}
     if (g.action === "stop") {
       stopRecording()
       return
     }
-    if (g.sliding) {
+    if (g.sliding || shouldCancel(e, g)) {
       cancelRecording()
       return
     }
@@ -1171,7 +1127,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     else startRecording()
   }
 
-  if (!live.speech) return null
+  if (!live.speech && !around) return null
 
   const firmText = voice?.parts.filter(p => p.firm).map(p => p.text).join(" ").trim() ?? ""
   const softText = voice?.parts.filter(p => !p.firm).map(p => p.text).join(" ").trim() ?? ""
@@ -1179,6 +1135,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
   const statusText =
     isFailed ? (voice?.why || "Could not use the microphone.")
+      : retryUpload ? note
+      : pending ? "Sends when your words are ready."
       : isRecording && voice?.quiet && voice?.why ? voice.why
       : minutes ? laterSentence(minutes)
       : isWaiting ? waitingSentence(voice?.why)
@@ -1186,103 +1144,78 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       : tidying ? "Tidying up…"
       : note
 
+  const button = <button
+    key="voice-main"
+    type="button"
+    className={isRecording ? "voice-btn voice-stop" : "voice-btn"}
+    ref={isRecording ? button => {
+      if (!button) return
+      // Stop runs on pointerup. Suppress the synthetic click as the controls change.
+      const preventClick = (e: TouchEvent) => e.preventDefault()
+      button.addEventListener("touchstart", preventClick, { passive: false })
+      return () => button.removeEventListener("touchstart", preventClick)
+    } : undefined}
+    aria-label={slidingCancel ? "Release to cancel recording" : isRecording ? "Stop dictation" : "Dictate"}
+    title={`${isRecording ? "Stop" : "Dictate"} (${SHORTCUT_TEXT})`}
+    onPointerDown={onPointerDown}
+    onPointerMove={onPointerMove}
+    onPointerUp={onPointerUp}
+    onPointerCancel={onPointerCancel}
+    onClick={onButtonClick}
+    onContextMenu={e => e.preventDefault()}
+  >
+    <Icon name={isRecording ? "stop" : "mic"} size={18} />
+    {!around && <span>{slidingCancel ? "Cancel" : isRecording ? "Stop" : "Dictate"}</span>}
+  </button>
+  const cancel = isRecording && <button
+    type="button"
+    className="icon-button voice-cancel"
+    aria-label="Throw the recording away"
+    title="Throw away (Esc)"
+    onClick={cancelRecording}
+  >
+    <Icon name="close" />
+  </button>
+  const meter = isRecording && <div className="voice-meter">
+    <VoiceWave active={voice?.state === "on"} />
+    <span className="voice-time" aria-label="Recording time">{formatTime(voice?.seconds ?? 0)}</span>
+    {slidingCancel && <span className="voice-slide-hint" role="status">Release to cancel</span>}
+    {!slidingCancel && gestureRef.current?.action === "start" && <span className="voice-slide-hint">Slide away to cancel</span>}
+  </div>
+
   return <div className="dictation" data-state={voice?.state ?? "idle"} data-sliding={slidingCancel || undefined}>
-    <span className="sr-only" aria-live="polite" aria-atomic="true">{firmSpeak}</span>
+    {live.speech && <>
+      <span className="sr-only" aria-live="polite" aria-atomic="true">{firmSpeak}</span>
 
-    {showLiveLine && <p className="voice-live" aria-label="Heard so far">
-      {firmText && <span className="voice-firm">{firmText}</span>}
-      {firmText && softText ? " " : ""}
-      {softText && <span className="voice-soft">{softText}</span>}
-    </p>}
+      {showLiveLine && <p className="voice-live" aria-label="Heard so far">
+        {firmText && <span className="voice-firm">{firmText}</span>}
+        {firmText && softText ? " " : ""}
+        {softText && <span className="voice-soft">{softText}</span>}
+      </p>}
 
-    <div className="voice-bar">
-      {isRecording ? <>
-        <button
-          type="button"
-          className="icon-button voice-cancel"
-          aria-label="Throw the recording away"
-          title="Throw away (Esc)"
-          onClick={cancelRecording}
-        >
-          <Icon name="close" />
-        </button>
-        <div className="voice-meter">
-          <VoiceWave active={voice?.state === "on"} />
-          <span className="voice-time" aria-label="Recording time">{formatTime(voice?.seconds ?? 0)}</span>
-          {slidingCancel && <span className="voice-slide-hint" role="status">Release to cancel</span>}
-          {!slidingCancel && gestureRef.current?.action === "start" && <span className="voice-slide-hint">Slide away to cancel</span>}
-        </div>
-        <button
-          type="button"
-          className="voice-btn voice-stop"
-          ref={button => {
-            if (!button) return
-            // Pointerup replaces Stop with the switch. Cancel the synthetic click before it can land there.
-            const preventClick = (e: TouchEvent) => e.preventDefault()
-            button.addEventListener("touchstart", preventClick, { passive: false })
-            return () => button.removeEventListener("touchstart", preventClick)
-          }}
-          aria-label={slidingCancel ? "Release to cancel recording" : "Stop dictation"}
-          title={`Stop (${SHORTCUT_TEXT})`}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerCancel}
-          onClick={onButtonClick}
-          onContextMenu={e => e.preventDefault()}
-        >
-          <Icon name="stop" size={18} />
-          <span>{slidingCancel ? "Cancel" : "Stop"}</span>
-        </button>
-      </> : <>
-        <button
-          type="button"
-          className="voice-btn"
-          aria-label="Dictate"
-          title={`Dictate (${SHORTCUT_TEXT})`}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerCancel}
-          onClick={onButtonClick}
-          onContextMenu={e => e.preventDefault()}
-        >
-          <Icon name="mic" size={18} />
-          <span>Dictate</span>
-        </button>
-
-        {toggleView && <button
-          type="button"
-          className="quiet voice-toggle"
-          onClick={handleToggleRaw}
-        >
+      {(!around || isRecording || toggleView) && <div className="voice-bar">
+        {!around && button}
+        {around && cancel}
+        {meter}
+        {!around && cancel}
+        {!isRecording && toggleView && <button type="button" className="quiet voice-toggle" onClick={handleToggleRaw}>
           {toggleView === "tidied" ? "As I said it" : "Tidied"}
         </button>}
+      </div>}
 
-        {onSend && <label className="switch voice-auto" htmlFor={switchId}>
-          <input
-            id={switchId}
-            type="checkbox"
-            role="switch"
-            checked={autoSend}
-            onChange={e => toggleAutoSend(e.target.checked)}
-          />
-          <span>Send right away</span>
-        </label>}
-      </>}
-    </div>
+      {undoReady && !isRecording && <div className="voice-undo" role="status">
+        <span>Thrown away.</span>
+        <button type="button" className="quiet" onClick={handleUndo}>Undo</button>
+      </div>}
 
-    {undoReady && !isRecording && <div className="voice-undo" role="status">
-      <span>Thrown away.</span>
-      <button type="button" className="quiet" onClick={handleUndo}>Undo</button>
-    </div>}
+      {statusText && <div className="voice-status" data-kind={isFailed ? "error" : isWaiting || minutes || (isRecording && voice?.quiet) ? "warn" : "info"} role={isFailed ? "alert" : "status"}>
+        <span>{statusText}</span>
+        {retryUpload && <button type="button" className="quiet" onClick={handleRetryUpload}>Try again</button>}
+      </div>}
 
-    {statusText && <div className="voice-status" data-kind={isFailed ? "error" : isWaiting || minutes || (isRecording && voice?.quiet) ? "warn" : "info"} role={isFailed ? "alert" : "status"}>
-      <span>{statusText}</span>
-      {retryUpload && <button type="button" className="quiet" onClick={handleRetryUpload}>Try again</button>}
-    </div>}
-
-    {!hideOffer && <VoiceOffer field={field} />}
+      {!hideOffer && <VoiceOffer field={field} />}
+    </>}
+    {around?.(live.speech ? button : null)}
   </div>
 }
 

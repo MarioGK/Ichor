@@ -9,6 +9,7 @@ import { brief, heroFor, known, overlap, setField, speak, tavernFor } from "../l
 import { limitHit } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { planProofProblems } from "../proving.ts"
+import { cutScope, keepProblem, scopeChange } from "../proof-scope.ts"
 import { questsWait } from "../shop.ts"
 import { lookOnly } from "../status.ts"
 import { all, get, remove, save } from "../store.ts"
@@ -254,6 +255,8 @@ fi`
   const cut = smaller ? readCut(now, a) : undefined
   if (smaller && !retry && (!cut || !Array.isArray(a.tasks) || tasks.length !== a.tasks.length))
     return unusable(now, "leader", r, l, "The smaller plan needs a goal with True when done, open must numbers and a prerequisite or empty string")
+  const kept = cut ? keepProblem(existing, a.keep) : undefined
+  if (kept) return unusable(now, "leader", r, { ...l, why: kept }, kept)
   if (!tasks.length && !(cut && doneTasks.some(t => t.role === "builder" || (t.role === "repair" && !(t as KeptTask).merge))))
     return unusable(now, "leader", r, l, "The Leader made no plan")
   const big = allowCut && !now.cutAsked && !lookOnly(tasks) ? tooBig(tasks) : undefined
@@ -295,6 +298,9 @@ fi`
   // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
   const existingNow = tasksOf(latest)
+  // Before the unfinished parts go: what their checks said is kept with the cut.
+  const scope = cut ? cutScope({ tasks: existingNow, keep: texts(a.keep, 200, 2_000), tests: texts(a.tests, FINDINGS_MAX, FINDING_MAX), had: fresh(latest)?.proofs, before: latest.scope }) : undefined
+  const scoped = scope ? scopeChange(fresh(latest) ?? latest, scope, existingNow) : undefined
   for (const t of existingNow) if (t.state !== "done") {
     if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
     if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
@@ -322,7 +328,7 @@ fi`
   const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, storedTasks)) && !hasLiveAgent({ ...latest, leader: nextLeader }, storedTasks)
   // Use the answer before task renumbering and moving findings change what a replay sees.
   const planId = hash(JSON.stringify([r.thread, r.started, a.tasks, a.summary, a.tests, a.ask, a.judge, a.rest, a.movedFindings, a.restWait]))
-  const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), ...planned(latest, planId))
+  const next = move(latest, { ...scoped, leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), ...planned(latest, planId))
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   const rest = !reviewOnly && !smaller && now.clock?.again && typeof a.rest === "string" ? clean(a.rest, a.rest.length) : ""

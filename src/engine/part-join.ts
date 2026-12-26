@@ -1,6 +1,7 @@
 /** A finished part goes on the branch of its quest. */
 import { git } from "../git.ts"
 import { mergeProve } from "../proving.ts"
+import { required } from "../proof-scope.ts"
 import { get, save } from "../store.ts"
 import type { MergeFrom, Project, Proof, Quest, Task } from "../types.ts"
 import { type Kept, type KeptTask, hash, clean, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
@@ -133,7 +134,7 @@ export async function joinPart(p: Project, q: Kept, t: KeptTask, B: string) {
   const target = t.commit ?? t.proofTarget
   if (get("project", p.id)?.archived || !target) return
   if (t.check && !t.check.ended) void halt(t.check)
-  const wants = mergeProve(t.prove, t.agentProve)
+  const wants = required((fresh(q) ?? q).scope, t.n, mergeProve(t.prove, t.agentProve))
   const updated = save("task", {
     ...t, check: t.check && (t.check.ended ? t.check : over(t.check)), proved: target,
     proofs: wants.map((what, i): Proof => ({ id: `P${i + 1}`, n: t.n, what, state: "waits" })),

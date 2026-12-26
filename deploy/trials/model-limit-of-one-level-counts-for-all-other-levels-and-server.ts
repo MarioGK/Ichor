@@ -55,7 +55,7 @@ await scenario("model: limit of one level counts for all other levels and server
       builder: [
         t => {
           gotModels.push(t.model)
-          return { text: "", error: "rate limit exceeded (429)", status: "failed" }
+          return { text: "", error: "Claude API rate limit exceeded (429)", status: "failed" }
         },
         t => {
           gotModels.push(t.model)

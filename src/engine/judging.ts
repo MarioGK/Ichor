@@ -90,6 +90,7 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
       const m = await git(p, `git checkout -q -B judge "origin/$B"
 onto=$(git rev-parse "origin/$MAIN")
 echo "@own $(git rev-parse HEAD)"
+git merge-base --is-ancestor "$onto" HEAD || echo @newer
 ok=1
 for r in "origin/$MAIN" $CARS; do git merge -q --no-edit "$r" >/dev/null 2>&1 || { ok=0; break; }; done
 if [ "$ok" -eq 0 ]; then
@@ -127,6 +128,7 @@ fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small 
       const stored = move(latest, {
         commit,
         ...(latest.small && onto && { onto }),
+        ...(/^@newer$/m.test(m.out) && { joinedMain: true }),
         smallChecked: latest.commit === commit ? latest.smallChecked : undefined,
         provedCommit: latest.commit === commit ? latest.provedCommit : undefined,
         ...clearMoved,
@@ -154,7 +156,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       cur = checked
     }
     if (cur.provedCommit !== cur.commit) {
-      const plan = collectQuestProofs(tasksOf(cur), cur.proofs)
+      const plan = collectQuestProofs(tasksOf(cur), cur.proofs, cur.scope)
       // The next free workshop takes it, together with other quests that are ready.
       if (plan.runWants.length) return
       const proven = move(cur, { ...(plan.entries.length && { proofs: mergeQuestProofs(plan) }), provedCommit: cur.commit, tested: undefined })

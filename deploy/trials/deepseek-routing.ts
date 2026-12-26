@@ -78,7 +78,10 @@ await scenario("DeepSeek routing switches Astra only on a provider error, never 
     [undefined, false],
     ["EFBIG: file size limit exceeded while writing build.log", false],
     ["Syntax error at build.ts:429:1", false],
-    [{ code: 429, message: "Rate limit exceeded" }, true],
+    ["git fetch failed: remote: API rate limit exceeded for GitHub", false],
+    ["HTTP 429 Too Many Requests from registry.npmjs.org", false],
+    [{ provider: "github", code: 429, message: "Rate limit exceeded" }, false],
+    [{ provider: "codex", code: 429, message: "Rate limit exceeded" }, true],
   ] as const) {
     const p = c.project({ ...options, models: { ...defaultModels, party: astra, judge: astra },
       allowed: { party: [strong], judge: [strong] } })
@@ -110,10 +113,10 @@ await scenario("DeepSeek routing parks on 429 and resumes without an expensive r
   let recovered = ""
   c.agent(byRole({
     builder: [
-      t => { t.write("copy.txt", "parked\n"); return { status: "failed", text: "", error: "usage limit reached (429)" } },
+      t => { t.write("copy.txt", "parked\n"); return { status: "failed", text: "", error: "DeepSeek usage limit reached (429)" } },
       t => { recovered = readFileSync(join(t.worktree, "copy.txt"), "utf8"); return write(t) },
     ],
-    judge: [{ status: "failed", text: "", error: "usage limit reached (429)" }, passed],
+    judge: [{ status: "failed", text: "", error: "Claude usage limit reached (429)" }, passed],
   }))
   const q = c.post(p, wish)
   try {
