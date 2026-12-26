@@ -25,7 +25,7 @@ const cues = [
 // Consume a whole negated cue, so "not build on top of" cannot retry at "on top of".
 const negative = "(?:not|never|without|no|não|nao|nunca|sem|[a-z]+n['’]t)(?: (?:to|be|se))? "
 const article = "(?:(?:the|a|o|as|os) )?"
-const work = "(?:(?:work (?:of|from|in)|trabalho d(?:e|[ao]s?)) " + article + ")?"
+const work = "(?:(?:(?:work|changes?|code|api) (?:of|from|in)|(?:trabalho|mudanças?|alterações|código|api) d(?:e|[ao]s?)) " + article + ")?"
 const cue = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(${negative})?(?:${cues}|(us(?:a|ar|e|ando))) ${article}${work}`,
   "giu",
@@ -38,7 +38,8 @@ const asBase = / como base\b/iy
 
 // Read the entire numeric token before validating it. A bad range must not
 // turn into its first number, or hide the next item in a list.
-const token = /(?:\d[\p{L}\p{N}_]*(?:\.\d+)*|(?=[-–]))(?: *[-–](?: (?!and |e ))?#?[\p{L}\p{N}_.]*)*/iuy
+// A spaced dash introducing prose ends the list. Keep numeric and broken ranges intact.
+const token = /(?:\d[\p{L}\p{N}_]*(?:\.\d+)*|(?=[-–]))(?:(?! [-–] \p{L}) *[-–](?: (?!and |e ))?#?[\p{L}\p{N}_.]*)*/iuy
 const valid = /^(\d+)(?: *[-–] *#?(\d+)\.?)?$/
 const rangeLimit = 100
 
@@ -85,8 +86,8 @@ export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words">
   }
   for (const field of [q.title, q.goal, ...(q.words ?? [])]) {
     if (!field) continue
+    for (const branch of field.matchAll(/\bichor\/q(\d+)(?![\w-])/gi)) add(Number(branch[1]))
     const text = field.replace(quoted, "|").replace(/[ \t]+/g, " ")
-    for (const branch of text.matchAll(/\bichor\/q(\d+)(?![\w-])/gi)) add(Number(branch[1]))
     for (const match of text.matchAll(cue)) {
       if (!match[1]) readList(text, match.index + match[0].length, !!match[2], add)
     }

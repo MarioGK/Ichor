@@ -2,9 +2,9 @@ import { buildsOnNumbers } from "../../src/quests.ts"
 
 const failures: string[] = []
 let cases = 0
-function checkParse(goal: string, want: number[], title = "Follow-up", words: string[] = [], n = 20) {
+function checkParse(goal: string, want: number[], title = "Follow-up", words: string[] = [], n = 20, whole = 0) {
   cases++
-  const wish = { n, title, goal, words }
+  const wish = { n, title, goal, words, whole }
   const got = buildsOnNumbers(wish)
   if (got.length !== want.length || got.some((v, i) => v !== want[i])) {
     failures.push(`${JSON.stringify(wish)} expected [${want}], got [${got}]`)
@@ -87,6 +87,19 @@ checkParse("3", [], "Build on quest", ["wait for quest", "4"])
 checkParse("quest 3", [], "Build on", ["depends on", "#4"])
 checkParse("depends on quest", [], "", ["5"])
 checkParse("wait for quest 4", [1, 2, 3, 4], "Build on quest 1", ["depende da quest 2", "build on quest\r\n3"])
+
+checkParse("Build on the changes from quest 3", [3])
+checkParse("Depende da API da quest 3", [3])
+checkParse("Depende da API que vi na quest 3", [])
+checkParse("Build on the changes I saw in quest 3", [])
+checkParse("Build on quest 3 - update docs", [3])
+checkParse("Build on quest 3 – update docs", [3])
+checkParse("Build on quests 3 - 5 – update docs", [3, 4, 5])
+checkParse("Build on quests 3 - 5x, 7 – 9.5, 11 - -12 and 14", [14])
+checkParse('Use branch "origin/ichor/q3"', [3])
+checkParse('Print “after quest 1” and use “ichor/q2” or "ichor/q3-task"', [2])
+checkParse("", [], "", ["Build on quest 4"], 20, 1)
+checkParse("wait for quest 2", [2, 5], "", ["Use ichor/q4", "Build on quest 5"], 20, 1)
 
 checkParse("quests 3-5 and #6-8", [])
 checkParse("depends on quests 7, 3-5, #4, 1-2 and quest 9", [1, 2, 3, 4, 5, 7, 9])
