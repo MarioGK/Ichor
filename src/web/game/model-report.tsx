@@ -2,7 +2,10 @@ import { useMemo, type ReactNode } from "react"
 import { MIN_TASKS, type ModelReport } from "../../model-history.ts"
 import { compareEveryday, type SavingComparison } from "../../model-savings.ts"
 import { Section } from "../settings/row.tsx"
-import "./model-report.css"
+import { injectStyleOnce } from "../style-once.ts"
+import modelReportCss from "./model-report.css" with { type: "text" }
+
+injectStyleOnce("model-report", modelReportCss)
 
 type Row = ModelReport["rows"][number]
 type Name = (model: string) => string

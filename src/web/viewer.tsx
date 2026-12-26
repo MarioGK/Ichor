@@ -12,7 +12,10 @@ import { Markdown } from "./markdown.tsx"
 import { activePdfPages, freeCanvas, openPdfDocument, PdfLoadError, renderPdfPage, type PdfSession } from "./pdfview.ts"
 import { Icon, size } from "./ui.tsx"
 import { where } from "./where.ts"
-import "./viewer.css"
+import { injectStyleOnce } from "./style-once.ts"
+import viewerCss from "./viewer.css" with { type: "text" }
+
+injectStyleOnce("viewer", viewerCss)
 
 export type ViewerFile = {
   id: string

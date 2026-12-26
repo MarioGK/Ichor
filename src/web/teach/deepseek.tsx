@@ -9,7 +9,10 @@ import { Button } from "../game/kit.tsx"
 import { useLive } from "../live.ts"
 import { limitFor, type ModelsHook } from "../models.tsx"
 import { useNow } from "../ui.tsx"
-import "./deepseek.css"
+import { injectStyleOnce } from "../style-once.ts"
+import deepseekCss from "./deepseek.css" with { type: "text" }
+
+injectStyleOnce("teach-deepseek", deepseekCss)
 
 type Props = {
   cat: ModelsHook

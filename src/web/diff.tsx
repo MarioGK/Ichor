@@ -26,7 +26,10 @@ import {
   type WorkerPoolOptions,
 } from "@pierre/diffs/react"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import "./diff.css"
+import { injectStyleOnce } from "./style-once.ts"
+import diffCss from "./diff.css" with { type: "text" }
+
+injectStyleOnce("diff", diffCss)
 import { DIFF_WORKER_URL, isSupportedDiffLang } from "./diff-langs.ts"
 import { reducedMotion } from "./effects/prefs.ts"
 import { useTheme } from "./plate.ts"

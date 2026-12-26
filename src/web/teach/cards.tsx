@@ -11,7 +11,10 @@ import { change, useLive } from "../live.ts"
 import { ModelPick, unavailableWhy, useModels, type ModelsHook } from "../models.tsx"
 import { useKeeper } from "../settings/save.ts"
 import { DeepSeek } from "./deepseek.tsx"
-import "./teach.css"
+import { injectStyleOnce } from "../style-once.ts"
+import teachCss from "./teach.css" with { type: "text" }
+
+injectStyleOnce("teach-cards", teachCss)
 
 const MAX_EXAMPLES = 12
 const PHONE = "(max-width: 999px)"

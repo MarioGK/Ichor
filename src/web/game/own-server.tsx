@@ -3,7 +3,10 @@ import type { OwnUse } from "../../own-use.ts"
 import { useLive, useOwn } from "../live.ts"
 import { span } from "../ui.tsx"
 import { Meter, useClock } from "./kit.tsx"
-import "./own-server.css"
+import { injectStyleOnce } from "../style-once.ts"
+import ownServerCss from "./own-server.css" with { type: "text" }
+
+injectStyleOnce("own-server", ownServerCss)
 
 const STALE_MS = 15_000
 const MB = 1024 * 1024

@@ -9,7 +9,7 @@ import { label as modelLabel, splitModel, type Pickable } from "../model-words.t
 import { containsWords } from "../transcript.ts"
 import type { Media, Run, Went } from "../types.ts"
 import { FileName } from "./filename.tsx"
-import { useModels } from "./models.tsx"
+import { useModels } from "./models-store.ts"
 import { Icon, size } from "./ui.tsx"
 import {
   chooseRecording,

@@ -2,7 +2,10 @@
 import { label } from "../../model-words.ts"
 import type { Project, RuleMark, Stands, Task } from "../../types.ts"
 import { useOwner } from "../live.ts"
-import "./try.css"
+import { injectStyleOnce } from "../style-once.ts"
+import tryCss from "./try.css" with { type: "text" }
+
+injectStyleOnce("teach-try", tryCss)
 
 const MODEL_SPEC = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+(?::[a-z0-9._-]+)?$/i
 
