@@ -2,14 +2,14 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
-import { canRun } from "./catalog.ts"
+import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { onlyOf } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
-import { godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
+import { allowedFor, godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
@@ -21,7 +21,9 @@ import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
+import { rulesOf } from "./taught.ts"
+import { fitting, teachText } from "./teach.ts"
+import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TeachRule, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -481,6 +483,19 @@ function formatTurnCarry(carry: TurnCarry | undefined): string {
   return parts.length ? `\n${parts.join("\n\n")}\n` : ""
 }
 
+/** At most three of the owner's examples that share words with the open notes, each with the name of its rule. */
+function fittingExamples(rules: TeachRule[], text: string): string | undefined {
+  const lines: string[] = []
+  for (const r of fitting(rules, text)) {
+    for (const example of r.examples) {
+      // The same matching as for rules, on this one example alone.
+      if (lines.length < 3 && fitting([{ ...r, name: "", for: "", examples: [example] }], text).length)
+        lines.push(`${JSON.stringify(example.replace(/\s+/g, " ").trim())} -> ${r.name}`)
+    }
+  }
+  return lines.join("\n") || undefined
+}
+
 /** Builds either a full prompt (new thread, legacy thread, or after miss) or a delta prompt for a later turn. */
 export function buildTurn(
   p: Project,
@@ -512,6 +527,11 @@ export function buildTurn(
 
   const routing = theirs ? "" : (p.routing ?? "").trim()
   const routingHash = routing ? shortHash(routing) : ""
+  // The owner's rules for models, told like the owner's words: once, and again when they change.
+  const modelRules = theirs ? [] : rulesOf(p)
+  const models = theirs ? [] : modelList().models, party = allowedFor(p, "party")
+  const teach = theirs ? "" : teachText(modelRules, models, party)
+  const teachHash = teach ? shortHash(teach) : ""
 
   const activeLeaders = all("leader").filter(l => l.project === p.id && !l.archived)
   const leaderMap: Record<string, string> = {}
@@ -541,6 +561,7 @@ export function buildTurn(
   }
 
   const noteLines = formatNotes(p, notes, wakeDir)
+  const examples = theirs || wakeTurn ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(wakeTurn ? [] : nearLines(p, notes))
   const rules = shortHash(prompts.GOD), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))
 
@@ -555,6 +576,7 @@ export function buildTurn(
       leaders: leaderMap,
       gods: godMap,
       routing: routingHash,
+      teach: teachHash,
       folder: wakeTurn ? "" : folderHash,
       chat: chat.last,
     }
@@ -570,6 +592,8 @@ export function buildTurn(
       memory: Object.values(memMap),
       routines: Object.values(routineMap),
       routing: routing || undefined,
+      teach: teach || undefined,
+      examples,
       leaders: Object.values(leaderMap),
       gods: Object.values(godMap),
       noSave,
@@ -609,6 +633,8 @@ export function buildTurn(
   }
 
   const changedRouting = routingHash !== prevTold.routing ? (routing || "(cleared)") : undefined
+  // A thread from before the rules has no mark, so it gets them once.
+  const changedTeach = teachHash !== (prevTold.teach ?? "") ? (teach || "(cleared)") : undefined
 
   const changedLeaders: string[] = []
   for (const [id, label] of Object.entries(leaderMap)) {
@@ -643,6 +669,7 @@ export function buildTurn(
     leaders: leaderMap,
     gods: godMap,
     routing: routingHash,
+    teach: teachHash,
     folder: wakeTurn ? prevTold.folder : folderHash,
     chat: Math.max(since?.last ?? 0, prevTold.chat ?? 0, ...notes.map(m => m.at)),
   }
@@ -657,6 +684,8 @@ export function buildTurn(
     memory: changedMemory.length ? changedMemory : undefined,
     routines: changedRoutines.length ? changedRoutines : undefined,
     routing: changedRouting,
+    teach: changedTeach,
+    examples,
     leaders: changedLeaders.length ? changedLeaders : undefined,
     gods: changedGods.length ? changedGods : undefined,
     chat: since?.lines.length ? since.lines : undefined,
