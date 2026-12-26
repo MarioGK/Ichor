@@ -208,19 +208,44 @@ const citeOf = (c: Cite): Cite => ({
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
-const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
+const isOwners = (m: Message | undefined) => !!m?.ownerOnly || m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
 
-/** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
+/** True for owner-only messages (private notes, archived-room handoffs, rule/skill cards, to-dos) and any reply, wait, or citation chain quoting one. */
 export function ownerOnlyMessage(m: Message): boolean {
-  if (isOwners(m)) return true
-  const visited = new Set<string>([m.id])
-  let ref = m.re?.message
-  while (ref && !visited.has(ref)) {
-    visited.add(ref)
-    const target = get("message", ref)
-    if (!target) break
-    if (isOwners(target)) return true
-    ref = target.re?.message
+  const visited = new Set<string>()
+  const queue: Message[] = [m]
+  while (queue.length) {
+    const cur = queue.pop()!
+    if (visited.has(cur.id)) continue
+    visited.add(cur.id)
+    if (isOwners(cur)) return true
+    if (cur.re?.message && !visited.has(cur.re.message)) {
+      const target = get("message", cur.re.message)
+      if (target) queue.push(target)
+    }
+    if (cur.about && !visited.has(cur.about)) {
+      const target = get("message", cur.about)
+      if (target) queue.push(target)
+    }
+    if (cur.cites?.length) {
+      for (const c of cur.cites) {
+        if (!c.message || visited.has(c.message)) continue
+        const target = get("message", c.message)
+        if (target) queue.push(target)
+      }
+    }
+  }
+  return false
+}
+
+/** True for owner-only media and any derived media whose source (`of`) is owner-only. */
+export function ownerOnlyMedia(m: Media): boolean {
+  const visited = new Set<string>()
+  let cur: Media | undefined = m
+  while (cur && !visited.has(cur.id)) {
+    visited.add(cur.id)
+    if (cur.ownerOnly) return true
+    cur = cur.of ? get("media", cur.of) : undefined
   }
   return false
 }
@@ -273,7 +298,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "media": {
       const m = doc as Media
-      if (!m.project || !s.gods.has(m.project)) return
+      if (!m.project || !s.gods.has(m.project) || ownerOnlyMedia(m)) return
       const makeMedia = (): Media => ({
         ...pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros", "hearing", "seconds", "peaks"),
         ...(m.voice === true && { voice: true }),

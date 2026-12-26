@@ -147,10 +147,16 @@ export function habitsDue(now = Date.now()): Message[] {
       continue
     }
 
-    const prevOpen = (last !== undefined && get("message", habitMessageId(h.id, last))?.note === "open")
-      || all("message").some(m => m.habit === h.id && m.note === "open")
-    if (prevOpen) {
-      save("habit", { ...h, ...(last !== undefined && { last }), next, skipped: "Skipped because the last run is still open on the God's board." })
+    const openPrev = [
+      ...(last !== undefined ? [get("message", habitMessageId(h.id, last))].filter((m): m is Message => m?.note === "open") : []),
+      ...all("message").filter(m => m.habit === h.id && m.note === "open"),
+    ]
+    if (openPrev.length) {
+      const exhausted = openPrev.some(m => m.state === "failed" || (m.missed ?? 0) >= 3)
+      const skipped = exhausted
+        ? "Skipped because the last run failed and is still open on the God's board. Open it to Try again or pause the routine."
+        : "Skipped because the last run is still open on the God's board."
+      save("habit", { ...h, ...(last !== undefined && { last }), next, skipped })
       continue
     }
 

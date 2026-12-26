@@ -23,6 +23,7 @@ import { quickAnswers } from "./quick-answer.ts"
 import { act, bringWithSound, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
 import { HOPS } from "./engine/requesters.ts"
+import { clearGodWait, recordGodWait } from "./god-waits.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { line as statusLine, openWait, say, stateWord } from "./status.ts"
@@ -109,7 +110,27 @@ const tag = (id: string) => id.slice(-6)
 const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 /** Notes of members, of the owner, of another God, of a routine and wake notes get turns of their own, and never share one. */
-const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : isOwnerNote(m) ? "owner" : "member"
+const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
+const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
+const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
+const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
+const missedLine = (m: Note, why: string, tries?: number) => {
+  const label = privateNote(m) ? "your private message" : `"${oneLine(m.text || citePreview(m.cites)).slice(0, 200)}"`
+  const head = tries ? `I could not deal with this message in ${tries} tries` : "I could not deal with this message"
+  return `${head} (${oneLine(why).slice(0, 200)}): ${label}. It stays open on my board. Use Try again or say it again in other words.`
+}
+function affectedWaitNotes(p: Kept, extra: readonly Note[] = []): Note[] {
+  const byId = new Map<string, Note>()
+  for (const m of extra) byId.set(m.id, m)
+  for (const m of openNotes(p)) byId.set(m.id, m)
+  for (const turn of Object.values(p.turns ?? {})) {
+    for (const id of turn.notes) {
+      const m = get("message", id) as Note | undefined
+      if (m?.note === "open") byId.set(m.id, m)
+    }
+  }
+  return [...byId.values()]
+}
 /** Preserves the stored lane key for a carried turn until it finishes. */
 function turnLane(p: Kept, turn: RunTurn | undefined, fallback: Note): string {
   if (turn && p.turns) {
@@ -1011,24 +1032,23 @@ export async function godStep(project_: Project) {
   return after.reading?.length ? reading(after) : starting(after, project_)
 }
 
-/** Says once for each waiting message why nothing happens. The message stays on the board. */
-function waits(p: Project, m: Note, why: string, owner = false) {
-  if (m.wake) return blockWake(p.id, m, wakeReason.start, owner)
-  tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
-    ...(owner && { asks: true, about: m.id }),
-    ...(m.todo && { todoOnly: true }),
-  })
+/** Records a durable wait episode across all affected open notes. */
+function waits(p: Kept, notes: readonly Note[], key: string, why: string, owner = false) {
+  const all = affectedWaitNotes(p, notes)
+  const wake = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
+  if (wake) blockWake(p.id, wake, wakeReason.start, owner)
+  if (all.some(m => !m.wake && (m.missed ?? 0) < MISSES)) recordGodWait(p.id, all, key, why, owner)
 }
 
-// Model, placement and T3 start failures block every wake queued for this attempt.
-function projectWait(p: Project, first: Note, reason: string, owner = false, chat?: string, queued = openNotes(p)) {
-  if (!first.wake && chat !== undefined) waits(p, first, chat, owner)
+// Model, placement and T3 start failures block every wake queued for this attempt and record one durable wait episode.
+function projectWait(p: Kept, first: Note, reason: string, owner = false, key = "start:failed", chat?: string, queued = openNotes(p)) {
+  if (chat !== undefined) recordGodWait(p.id, affectedWaitNotes(p, [first, ...queued]), key, chat, owner)
   for (const m of queued) if (m.wake) blockWake(p.id, m, reason, owner)
 }
 
 // once() passes the same project snapshot to godStep and its failure callback.
 // Keep the original queue so a replacement wake cannot inherit a late failure.
-const failedStarts = new WeakMap<Project, { first: Note; queued: Note[] }>()
+const failedStarts = new WeakMap<Project, { first: Note; queued: Note[]; carried: Note[] }>()
 
 export function godFailed(p: Project, why: string) {
   const attempted = failedStarts.get(p)
@@ -1036,12 +1056,15 @@ export function godFailed(p: Project, why: string) {
   const cur = project(p.id)
   if (!cur || cur.archived) return
   const queued = attempted?.queued ?? openNotes(cur)
+  const carriedNotes = attempted?.carried ?? Object.values(cur.turns ?? {}).flatMap(t => t.notes.map(id => get("message", id)).filter((m): m is Note => !!m))
   const m = attempted?.first ?? queued.find(m => (m.missed ?? 0) < MISSES)
     ?? nextCarried(cur)?.notes[0]
-  if (!m) return
-  const chat = attempted && get("message", m.id)?.note !== "open" ? undefined : why
-  const reason = attempted && /limit|quota/i.test(why) ? wakeReason.model : wakeReason.start
-  projectWait(cur, m, reason, false, chat, queued)
+  if (!m) { clearGodWait(cur.id); return }
+  const stillOpen = affectedWaitNotes(cur, [...queued, ...carriedNotes]).some(n => !n.wake && (n.missed ?? 0) < MISSES)
+  const chat = attempted && get("message", m.id)?.note !== "open" && !stillOpen ? undefined : why
+  const isLimit = !!attempted && /limit|quota/i.test(why)
+  const reason = isLimit ? wakeReason.model : wakeReason.start
+  projectWait(cur, m, reason, false, isLimit ? "model:limit" : "start:failed", chat, queued)
 }
 
 /** Notes one line in the chat when the God's model changes; keeps only the last before the next message. */
@@ -1136,7 +1159,7 @@ async function starting(p: Kept, snapshot: Project) {
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
     const candidate = open.find(m => (m.missed ?? 0) < MISSES)
-    if (!candidate) return
+    if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
     // All open notes of one lane (a wake note is always alone), the ones given up too.
@@ -1168,19 +1191,21 @@ async function starting(p: Kept, snapshot: Project) {
     if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) return false
     // A successful turn in any lane ends the outage for wakes queued at its start.
     for (const m of open) if (m.wake && m.id !== wakeNote?.id) wakeStarted(p.id, m)
+    clearGodWait(p.id)
     return true
   }
   const chosen = pick(p, "god")
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
-    return projectWait(p, first, owner && !chosen.wants ? wakeReason.missing : wakeReason.model, owner, chosen.wait)
+    const key = chosen.wants ? (owner ? `model:choice:${chosen.wants.model}` : `model:limit:${chosen.wants.model}`) : owner ? "model:missing" : "model:limit"
+    return projectWait(p, first, owner && !chosen.wants ? wakeReason.missing : wakeReason.model, owner, key, chosen.wait)
   }
 
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   // The home of the Gods has only just gone, such as after a start of Ichor: a moment later it is there again.
-  if (soonHome(p, can, old?.server)) return projectWait(p, first, wakeReason.server)
+  if (soonHome(p, can, old?.server)) return projectWait(p, first, wakeReason.server, false, "server:soon-home", "The home for the Gods is starting back up.")
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
@@ -1253,9 +1278,10 @@ async function starting(p: Kept, snapshot: Project) {
   }
   const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) {
-    if (s.full === "The servers are being measured.") return projectWait(p, first, wakeReason.measuring)
+    if (s.full === "The servers are being measured.") return projectWait(p, first, wakeReason.measuring, false, "server:measuring", s.full)
     const owner = s.cause === "owner"
-    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner,
+    const key = owner ? (s.none ? "server:missing" : "server:owner") : "server:room"
+    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, key,
       s.none ? noServer(chosen.model) : s.full)
   }
   const [brought, folder, wakeDir] = await Promise.all([
@@ -1298,7 +1324,7 @@ async function starting(p: Kept, snapshot: Project) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    failedStarts.set(snapshot, { first, queued: open })
+    failedStarts.set(snapshot, { first, queued: open, carried: allNotes })
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
     throw e
   }
@@ -1553,20 +1579,21 @@ function cloneTurn(run: Run, notes: Note[]): RunTurn {
 function flushTurnNotices(p: Project, turn: RunTurn, notes: Note[]) {
   const first = get("message", turn.notes[0]!) ?? notes[0]!
   const todoTurn = !!first.todo || notes.some(m => !!m.todo)
+  const isPrivate = privateTurn(notes)
   const saved = (turn.done.saved ?? []).map(s => ({ ...s, ...home.saveState(s.id) }))
   if (saved.length) {
     const id = `reply-${first.id}-${turn.started}`
     if (!get("message", id)) {
-      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, turn: turn.started, saved, ...(todoTurn && { todoOnly: true }), at: Math.max(Date.now(), freshAt(p)) })
+      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, turn: turn.started, saved, ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }), at: Math.max(Date.now(), freshAt(p)) })
     }
   }
   for (let i = 0; i < turn.refused.length; i++) {
     const r = turn.refused[i]!
     const prefix = r.malformed ? "save-bad" : "save-refused"
-    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, formatRefusedLine(r), todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, formatRefusedLine(r), (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined)
   }
   if (turn.readStopped) {
-    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, `Could not read from the folder (${turn.readStopped}).`, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, `Could not read from the folder (${turn.readStopped}).`, (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined)
   }
 }
 
@@ -1599,7 +1626,7 @@ function handleGodAsking(
       const nowM = get("message", m.id) as Note | undefined
       if (nowM?.note !== "open") continue
       save("message", { ...nowM, missed: MISSES, state: "failed" })
-      tellChat(`missed-${m.id}`, p.id, `I could not deal with this message (${oneLine(why).slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`)
+      tellChat(missedId(nowM), p.id, missedLine(nowM, why), (nowM.todo || privateNote(nowM)) ? { ...(nowM.todo && { todoOnly: true }), ...(privateNote(nowM) && { ownerOnly: true }) } : undefined)
     }
     setTurn(p, theirs, undefined, undefined, { lane, turn: undefined })
     return
@@ -1631,11 +1658,12 @@ function failTurn(
     } else {
       const first = (get("message", cleanTurn.notes[0]!) as Note | undefined) ?? notes[0]
       if (first) {
+        const priv = privateNote(first) || privateTurn(notes)
         tellChat(
           `unanswered-${first.id}-${cleanTurn.started}`,
           p.id,
-          `I could not answer the question in "${oneLine(first.text || citePreview(first.cites)).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
-          first.todo ? { todoOnly: true } : undefined,
+          `I could not answer the question in ${priv ? "your private message" : `"${oneLine(first.text || citePreview(first.cites)).slice(0, 200)}"`} (${oneLine(why).slice(0, 200)}). Ask it again.`,
+          (first.todo || priv) ? { ...(first.todo && { todoOnly: true }), ...(priv && { ownerOnly: true }) } : undefined,
         )
       }
     }
@@ -1727,7 +1755,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
     }
     const serverGone = !get("server", run.server) || /\bserver\b[^\r\n]*is gone/i.test(errMsg)
     if (serverGone) {
-      if (notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
+      if (notesForPrompt[0]) waits(cur, notesForPrompt, "follow:server-gone", errMsg)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
       setTurn(cur, theirs, undefined, undefined, { lane, turn: carried })
       return
@@ -1742,7 +1770,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
     const nextPending: PendingFollow = { ...pending, tries, retryAt: Date.now() + Math.min(15_000, tries * 1_500) }
     const turnWithPending: RunTurn = { ...turn, follow, pending: nextPending }
     setTurn(cur, theirs, { ...run, link: link || run.link, turn: turnWithPending }, notesForPrompt.map(m => m.id), { lane, turn: turnWithPending })
-    if (tries >= MISSES && notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
+    if (tries >= MISSES && notesForPrompt[0]) waits(cur, notesForPrompt, "follow:failed", errMsg)
   }
 }
 
@@ -1800,7 +1828,7 @@ async function reading(p: Kept) {
     }
     if (look.state === "failed" && !sentAlready) {
       if (look.lost) {
-        if (notes[0]) waits(now, notes[0], look.why ?? "The server is gone.")
+        if (notes[0]) waits(now, notes, "read:lost", look.why ?? "The server is gone.")
         const carried: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
         setTurn(now, theirs, undefined, undefined, { lane, turn: carried })
         return
@@ -1846,7 +1874,7 @@ async function reading(p: Kept) {
     return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
   if (l.lost) {
-    waits(now, notes[0]!, l.why ?? "The server is gone.")
+    waits(now, notes, "read:lost", l.why ?? "The server is gone.")
     noteGodEnd(now.id, run.started, "lost", l.why ?? "The server is gone.")
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, theirs, undefined, undefined, carried ? { lane, turn: carried } : undefined)
@@ -1939,7 +1967,7 @@ function miss(p: Project, notes: Note[], why: string) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue
     }
-    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${(m.text || citePreview(m.cites)).slice(0, 200)}". It stays open on my board. Say it again in other words.`, m.todo ? { todoOnly: true } : undefined)
+    if (missed === MISSES) tellChat(missedId(now), p.id, missedLine(now, why, MISSES), (now.todo || privateNote(now)) ? { ...(now.todo && { todoOnly: true }), ...(privateNote(now) && { ownerOnly: true }) } : undefined)
   }
 }
 
@@ -2806,8 +2834,9 @@ function applyStep(
   }
 
   if (follow) {
+    const priv = privateTurn(notePool)
     for (const line of decideNotices) {
-      tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, todoTurn ? { todoOnly: true } : undefined)
+      tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, (todoTurn || priv) ? { ...(todoTurn && { todoOnly: true }), ...(priv && { ownerOnly: true }) } : undefined)
     }
     if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
     // Hold back "answer" closure, in-between replies, and Not saved lines until the last turn.
@@ -2892,6 +2921,8 @@ function applyStep(
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.
   const otherGod = notePool.find(m => m.other)?.other
+  const isPrivate = privateTurn(notePool)
+  const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     save("message", {
@@ -2904,6 +2935,7 @@ function applyStep(
       ...(!decideStrippedReply && asks && theirs && { to: first.by }),
       ...(otherGod && { other: otherGod }),
       ...(todoTurn && { todoOnly: true }),
+      ...(isPrivate && { ownerOnly: true }),
       ...(!decideStrippedReply && answers.length > 0 && { answers }),
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
@@ -2913,14 +2945,14 @@ function applyStep(
   for (let i = 0; i < refusalLines.length; i++) {
     const r = turn.refused[i]!
     const prefix = r.malformed ? "save-bad" : "save-refused"
-    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, refusalLines[i]!, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, refusalLines[i]!, privOpt)
   }
   for (const line of decideNotices) {
-    tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, privOpt)
   }
   const readFailedLine = readFailedWhy ? `Could not read from the folder (${readFailedWhy}).` : undefined
   if (readFailedLine) {
-    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, readFailedLine, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, readFailedLine, privOpt)
   }
   // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
   if (newlySaved.length) home.homeTick()

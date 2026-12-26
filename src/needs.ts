@@ -386,6 +386,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
 
     for (const m of x.messages) {
       if (isArchivedPlace(m.project)) continue
+      if (x.member && m.ownerOnly) continue
 
       // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {

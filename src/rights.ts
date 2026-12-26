@@ -17,6 +17,7 @@ export const SETTINGS = ["name", "rule", "servers", "models", "allowed", "fallba
 export const ORDERS = {
   // Talking and looking.
   say: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all,
+  "note.retry": owner,
   // The daily work.
   quest: member("quest", "id", "what", "text"),
   project: member("project", "id", ...SETTINGS),
