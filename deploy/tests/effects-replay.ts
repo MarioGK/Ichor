@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
-import { createReplay } from "../../src/web/effects/replay.ts"
+import { existsSync } from "node:fs"
 import type { MomentDetail } from "../../src/web/effects/types.ts"
+
+assert.ok(existsSync(new URL("../../src/web/effects/replay.ts", import.meta.url)), "Missed moments have no replay queue")
+const { createReplay } = await import("../../src/web/effects/replay.ts")
 
 let now = 0, serial = 0
 const timers = new Map<number, { at: number; run: () => void }>()
