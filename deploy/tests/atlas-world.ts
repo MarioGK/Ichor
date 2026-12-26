@@ -387,7 +387,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "night/rising/run",
-      place: { name: "Ichor Citadel", quests: [], wishes: [], tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
+      place: { name: "Ichor Citadel", quests: ["q1", "q2"], wishes: [], tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
       expectedStage: "rising",
       expectedArtState: "night",
       expectedCap: "6 delivered",
@@ -395,7 +395,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "cracked/grown/you",
-      place: { name: "Ichor Citadel", quests: [], wishes: [], tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
+      place: { name: "Ichor Citadel", quests: ["q9"], wishes: [], tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
       expectedStage: "grown",
       expectedArtState: "cracked",
       expectedCap: "1 stuck",

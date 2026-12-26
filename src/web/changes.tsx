@@ -28,7 +28,6 @@ import { formatChangeWhere } from "../cite.ts"
 import {
   CiteGoneBanner,
   clearLineCiteSelection,
-  GONE_OR_CHANGED_LINE,
   passageStillInText,
   registerCiteHandler,
   setLineCiteSelection,
@@ -2120,8 +2119,7 @@ export function ChangesView({
       {goneCite && (
         <CiteGoneBanner
           cite={goneCite}
-          message={GONE_OR_CHANGED_LINE}
-          onDismiss={() => setGoneCite(undefined)}
+          onClose={() => setGoneCite(undefined)}
         />
       )}
 

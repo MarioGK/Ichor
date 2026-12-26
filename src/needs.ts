@@ -136,7 +136,6 @@ export const RULE = {
 const TITLE_MAX = 90
 const BODY_MAX = 300
 const ANSWER_MAX = 30
-
 const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
 
 
