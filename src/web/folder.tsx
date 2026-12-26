@@ -7,6 +7,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
+import folderCss from "./folder.css" with { type: "text" }
 import { holds, onFolder, order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { where } from "./where.ts"
@@ -806,6 +807,44 @@ export function FolderPage({ path }: { path: string }) {
   const [restoredDraft, setRestoredDraft] = useState(false)
   const [conflict, setConflict] = useState<ReadResult | undefined>(undefined)
   const [showNewer, setShowNewer] = useState(false)
+  const editor = useRef<HTMLFormElement>(null)
+
+  useEffect(() => {
+    const form = editor.current
+    const page = form?.closest<HTMLElement>(".page")
+    if (!form || !page) return
+    const viewport = window.visualViewport
+    const fit = () => {
+      if (!window.matchMedia("(max-width: 759px)").matches) return
+      const box = page.getBoundingClientRect()
+      const offset = viewport?.offsetTop ?? 0
+      const top = Math.max(box.top, offset)
+      const bottom = Math.min(box.bottom, offset + (viewport?.height ?? window.innerHeight))
+      if (bottom <= top) return
+      form.style.setProperty("--editor-space", `${bottom - top}px`)
+      form.style.setProperty("--editor-above", `${top - box.top}px`)
+      form.style.setProperty("--editor-below", `${box.bottom - bottom}px`)
+
+      // Move only the outer page, leaving the text selection and its own scroll alone.
+      const field = document.activeElement
+      if (!field || !form.contains(field)) return
+      const rect = field.getBoundingClientRect()
+      if (rect.top < top + 4) page.scrollTop += rect.top - top - 4
+      else if (rect.bottom > bottom - 4) page.scrollTop += rect.bottom - bottom + 4
+    }
+    fit()
+    form.addEventListener("focusin", fit)
+    viewport?.addEventListener("resize", fit)
+    viewport?.addEventListener("scroll", fit)
+    const size = new ResizeObserver(fit)
+    size.observe(page)
+    return () => {
+      form.removeEventListener("focusin", fit)
+      viewport?.removeEventListener("resize", fit)
+      viewport?.removeEventListener("scroll", fit)
+      size.disconnect()
+    }
+  }, [mode, path, creating])
 
   // New skill form state
   const [skillName, setSkillName] = useState("")
@@ -813,6 +852,8 @@ export function FolderPage({ path }: { path: string }) {
   const [skillBody, setSkillBody] = useState("")
   const [skillWhy, setSkillWhy] = useState("")
   const [createError, setCreateError] = useState("")
+
+  const focusOnOpen = typeof window !== "undefined" && window.matchMedia("(min-width: 760px)").matches
 
   // New workspace instructions form state
   const [wsTarget, setWsTarget] = useState("")
@@ -1332,8 +1373,9 @@ export function FolderPage({ path }: { path: string }) {
         <h1>God's folder</h1>
       </header>
       <div className="page">
+        <style>{folderCss}</style>
         <div className="folder-column">
-          {creating === "skill" ? <form className="folder-editor boxed" onSubmit={submitNewSkill}>
+          {creating === "skill" ? <form ref={editor} className="folder-editor folder-writing boxed" onSubmit={submitNewSkill}>
             <div className="folder-editor-head">
               <h2>New skill</h2>
               <p className="dim">Give a name, a short description and the instructions for this skill.</p>
@@ -1345,7 +1387,7 @@ export function FolderPage({ path }: { path: string }) {
                 value={skillName}
                 maxLength={64}
                 required
-                autoFocus
+                autoFocus={focusOnOpen}
                 placeholder="deploy-checks"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -1485,8 +1527,9 @@ export function FolderPage({ path }: { path: string }) {
       {mode === "history" && <button type="button" className="quiet" onClick={() => setMode("read")}>File</button>}
     </header>
     <div className="page">
+      <style>{folderCss}</style>
       <div className="folder-column">
-        {mode === "edit" ? <form className="folder-editor" onSubmit={e => submitEdit(e)}>
+        {mode === "edit" ? <form ref={editor} className="folder-editor folder-writing" onSubmit={e => submitEdit(e)}>
           <FolderStatusBanner status={home} onRetry={retrySync} />
 
           {restoredDraft && <div className="folder-banner" role="status">
@@ -1543,7 +1586,7 @@ export function FolderPage({ path }: { path: string }) {
             <textarea
               className="folder-textarea"
               rows={16}
-              autoFocus
+              autoFocus={focusOnOpen}
               value={draftText}
               onChange={e => setDraftText(e.target.value)}
             />

@@ -7,7 +7,7 @@ import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
-import { CiteGoneBanner, CiteLayer, GONE_OR_CHANGED_LINE, registerCiteHandler, type CiteTarget } from "./cite.tsx"
+import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
@@ -275,7 +275,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage, QuotaPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [live.seen])
   useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
@@ -339,7 +339,7 @@ function MissingPlace({ title, text, backTo, backLabel, project, scopeName, cite
     </header>
     <div className="qp-scroll">
       <div className="nothing qp-missing">
-        {goneCite && <CiteGoneBanner cite={goneCite} message={GONE_OR_CHANGED_LINE} onDismiss={() => setGoneCite(undefined)} />}
+        {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
         <img src={mark} alt="" width={56} height={56} />
         <h1>{title}</h1>
         <p>{text}</p>

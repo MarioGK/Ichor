@@ -221,6 +221,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   min-height: 28px;
   padding: 2px 8px;
   border-radius: 2px;
@@ -229,7 +230,8 @@
   color: var(--bad-bright);
   font: 660 12px/1.2 inherit;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .gb-alert-inline:hover {
@@ -511,6 +513,11 @@
   border-left-color: var(--wait);
 }
 
+.gb-row[data-first="true"] {
+  border-color: var(--silver-mid);
+  border-left-color: var(--silver-bright);
+}
+
 .gb-row[data-row="done"] {
   border-left-color: var(--silver-mid);
 }
@@ -633,8 +640,9 @@
 
 .gb-row-head {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
   width: 100%;
   min-width: 0;
 }
@@ -656,7 +664,7 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
-  flex: 1;
+  flex: 1 1 115px;
   min-width: 0;
 }
 
@@ -668,6 +676,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gb-row[data-first="true"] .gb-row-why,
+.gb-row[data-moved-up="true"] .gb-row-why {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--silver);
 }
 
 .gb-row[data-row="you"] .gb-row-why {
@@ -1195,6 +1212,10 @@
   min-width: 0;
 }
 
+.gb-wait-row[data-first="true"] {
+  border-left: 2px solid var(--silver-bright);
+}
+
 .gb-wait-row[data-selected="true"] {
   outline: 1px solid var(--silver-bright);
   background: var(--raise);
@@ -1203,13 +1224,14 @@
 .gb-wait-row-body {
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: 2px;
 }
 
 .gb-wait-row-title {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
   min-width: 0;
   font-size: 13px;
   font-weight: 620;
@@ -1218,6 +1240,7 @@
 
 .gb-wait-row-title a,
 .gb-wait-row-title span:last-child {
+  flex: 1 1 110px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1240,6 +1263,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gb-wait-row-first {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--silver);
+  line-height: 1.32;
 }
 
 .gb-wait-row-acts {

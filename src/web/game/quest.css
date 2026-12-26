@@ -857,6 +857,7 @@ button.gq-line:hover {
 
 .gq-dev-body { gap: 12px; }
 .gq-dev-block { display: grid; gap: 5px; min-width: 0; }
+.gq-dev-act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .gq-dev-block[data-flash="true"] { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
 .gq-raw-why { padding: 8px 10px; border: 1px solid var(--blood-border); border-radius: 3px; background: var(--blood-soft); font-size: 13px; overflow-wrap: anywhere; }
 .gq-threads { display: grid; gap: 6px; }
@@ -1116,7 +1117,9 @@ button.gq-line:hover {
 .report-fold > summary::-webkit-details-marker { display: none; }
 .report-fold > summary > .icon { color: var(--dim); transform: rotate(-90deg); }
 .report-fold[open] > summary > .icon { transform: none; }
-.report-fold > summary code { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+.report-fold > summary code { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: normal; min-width: 0; }
+.report-body { min-width: 0; overflow-wrap: anywhere; }
+.report-body .gk-btn, .way-result .more-btn, .task-details > summary { min-height: 44px; }
 .report-suggests { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .report-suggests li { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--seam); justify-items: start; }
 .report-suggests li > span { color: var(--dim); }

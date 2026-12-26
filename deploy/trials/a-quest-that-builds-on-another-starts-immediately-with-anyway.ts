@@ -4,7 +4,6 @@ import { json, byRole } from "../trial-t3.ts"
 import { scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("a quest that builds on another starts immediately with anyway", async c => {
-  const shared = ["a.ts", "b.ts", "c.ts"]
   const p = c.project({ push: "alone" }, { "a.ts": "0\n", "b.ts": "0\n", "c.ts": "0\n" })
   let releaseQ1!: () => void
   const q1Gate = new Promise<void>(r => { releaseQ1 = r })
@@ -16,7 +15,7 @@ await scenario("a quest that builds on another starts immediately with anyway", 
       return json({
         summary: first ? "Q1 plan." : "Q2 plan.",
         hard: 2,
-        tasks: [{ n: 1, title: first ? "Task Q1" : "Task Q2", brief: first ? "Edit a.ts" : "Edit b.ts", role: "builder", done_means: "file updated", files: shared, after: [] }],
+        tasks: [{ n: 1, title: first ? "Task Q1" : "Task Q2", brief: first ? "Edit a.ts" : "Edit b.ts", role: "builder", done_means: "file updated", files: [first ? "a.ts" : "b.ts"], after: [] }],
         tests: ["file updated"],
         ask: false,
       })

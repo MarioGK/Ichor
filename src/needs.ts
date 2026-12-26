@@ -130,7 +130,6 @@ export const RULE = {
 const TITLE_MAX = 90
 const BODY_MAX = 300
 const ANSWER_MAX = 30
-
 const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
@@ -174,7 +173,14 @@ const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "wor
 
 type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "question"
 
-function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): QuestNeedKind | undefined {
+function behindStoppedNums(q: Pick<Quest, "state"> & Partial<Pick<Quest, "anyway" | "behind" | "behindStopped">>): number[] {
+  if (q.state !== "planning" && q.state !== "working") return []
+  if (q.anyway || !q.behind?.length || !q.behindStopped?.length) return []
+  const behindSet = new Set(q.behind)
+  return [...new Set(q.behindStopped)].filter(n => Number.isFinite(n) && behindSet.has(n)).sort((a, b) => a - b)
+}
+
+function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "anyway" | "behind" | "behindStopped">>): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
   if (RULE.questState[q.state].yes) {
     if (q.state === "asking") return "plan"
@@ -190,6 +196,7 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
     return "question"
   }
+  if (behindStoppedNums(q).length) return "owner"
   const w = openWait({ events: q.events })
   if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
   return undefined
@@ -197,7 +204,7 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
 
 const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model" } as const
 /** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may">>): boolean {
+export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may" | "anyway" | "behind" | "behindStopped">>): boolean {
   const kind = questNeedKind(q)
   return kind !== undefined && (!q.may || (kind !== "owner" && kind !== "question" && can(q, NEEDED[kind])))
 }
@@ -247,6 +254,8 @@ function openWaitWhy(q: Quest): string {
 }
 
 function ownerWaitKind(q: Quest): string {
+  const stopped = behindStoppedNums(q)
+  if (stopped.length) return `behind-stopped/${stopped.join(",")}`
   const w = oneLine(openWaitWhy(q)).toLowerCase()
   const modelTier = w.match(/no model is chosen for the ([a-z]+)/)?.[1]
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
@@ -259,6 +268,7 @@ function ownerWaitKind(q: Quest): string {
 function ownerWaitTitle(ws: string, q: Quest): string {
   const reason = ownerWaitKind(q)
   const qt = oneLine(q.title) || "this work"
+  if (reason.startsWith("behind-stopped/")) return framedTitle(`${ws}: '`, qt, "' waits on a stopped quest")
   if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
   if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
   if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
@@ -303,23 +313,18 @@ function questionParts(text: string): { head: string; rest: string } {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   if (!lines.length) return { head: "", rest: "" }
 
-  type Segment = { text: string; lineIdx: number }
-  const segments: Segment[] = []
-  for (let i = 0; i < lines.length; i++) {
-    const parts = lines[i]!.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean)
-    for (const part of parts) segments.push({ text: part, lineIdx: i })
-  }
+  const segments = lines.flatMap(line => line.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean))
 
   let qIdx = -1
   for (let i = segments.length - 1; i >= 0; i--) {
-    if (/[?？]["')\]»”’]*$/.test(segments[i]!.text)) {
+    if (/[?？]["')\]»”’]*$/.test(segments[i]!)) {
       qIdx = i
       break
     }
   }
   if (qIdx >= 0) {
-    const head = segments[qIdx]!.text
-    const rest = segments.filter((_, i) => i !== qIdx).map(s => s.text).join(" ")
+    const head = segments[qIdx]!
+    const rest = segments.filter((_, i) => i !== qIdx).join(" ")
     return { head, rest }
   }
   return { head: lines[0]!, rest: lines.slice(1).join(" ") }

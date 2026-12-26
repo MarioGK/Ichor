@@ -3,6 +3,7 @@ import { Fragment } from "react"
 import type { BracketBlock } from "../blocks.ts"
 import { badge } from "../status.ts"
 import type { Project, Quest } from "../types.ts"
+import { markQuest } from "./mark-quest.ts"
 import { Markdown } from "./markdown.tsx"
 import { Shots } from "./promises.tsx"
 import { QuestLine } from "./game/chat.tsx"
@@ -14,6 +15,7 @@ export type MessageBlocksProps = {
   names?: string[]
   /** True for God messages; false for people so bracket forms stay plain text. */
   allowBrackets?: boolean
+  canMark?: boolean
   projectId?: string
   projects?: Project[]
   quests?: Quest[]
@@ -37,6 +39,7 @@ export function MessageBlocks({
   text,
   names = [],
   allowBrackets = false,
+  canMark = false,
   projectId,
   projects = [],
   quests = [],
@@ -61,7 +64,9 @@ export function MessageBlocks({
     if (b.kind === "pictures") {
       const q = findQuest(b.n)
       if (!q || !q.shots?.length) return <p key={key}>{b.raw}</p>
-      return <div key={key} className="md-pictures"><Shots shots={q.shots} heading={false} /></div>
+      return <div key={key} className="md-pictures">
+        <Shots shots={q.shots} heading={false} onMark={canMark ? markQuest(q) : undefined} />
+      </div>
     }
     if (b.kind === "logo") {
       const project = projectId ? projects.find(p => p.id === projectId) : undefined

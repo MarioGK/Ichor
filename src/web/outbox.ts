@@ -27,6 +27,7 @@ export type DraftCiteChange = Omit<CiteChange, "commit">
 export type DraftCite = {
   key: string
   message?: string
+  sourceAt?: number
   quest?: string
   project?: string
   part?: string
@@ -76,7 +77,7 @@ export function parseDraftReply(x: unknown): DraftReply | undefined {
   return { ...(message ? { message } : { quest: quest! }), who, text }
 }
 
-function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
+export function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
   if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
   const o = x as Record<string, unknown>
   const view = typeof o.view === "string" && o.view ? o.view : undefined
@@ -99,6 +100,8 @@ export function parseDraftCite(x: unknown, makeKey: () => string = makeId): Draf
   const task = typeof o.task === "string" && o.task ? o.task : undefined
   const agent = typeof o.agent === "string" && o.agent ? o.agent : undefined
   const turn = typeof o.turn === "number" && Number.isInteger(o.turn) && o.turn >= 0 ? o.turn : undefined
+  const sourceAt = message && typeof o.sourceAt === "number" && Number.isInteger(o.sourceAt)
+    && Math.abs(o.sourceAt) <= 8_640_000_000_000_000 ? o.sourceAt : undefined
   const change = parseDraftCiteChange(o.change)
   if (!message && !quest && turn === undefined) return undefined
   if (typeof o.text !== "string") return undefined
@@ -112,6 +115,7 @@ export function parseDraftCite(x: unknown, makeKey: () => string = makeId): Draf
   return {
     key,
     ...(message ? { message } : {}),
+    ...(sourceAt !== undefined ? { sourceAt } : {}),
     ...(quest ? { quest } : {}),
     ...(project ? { project } : {}),
     ...(part ? { part } : {}),
@@ -425,7 +429,13 @@ export function removeQueued(id: string) {
   drain()
 }
 
+// Only the exact draft rendered by the composer can enter the outgoing queue.
+export const visibleCites = new WeakSet<DraftCite[]>()
+
 export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[]; re?: DraftReply; cites?: DraftCite[] }): { ok: true } | { ok: false; note: string } {
+  if (input.cites?.length && !visibleCites.has(input.cites)) {
+    return { ok: false, note: "Wait for your citations to appear, then review them and send again." }
+  }
   const person = input.person || who
   if (!person) return { ok: false, note: "Still signing in. Try again in a moment." }
   const clean = hide(input.text)

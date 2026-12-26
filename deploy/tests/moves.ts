@@ -85,6 +85,8 @@ eq(settleHead(code, "", "", ""), code, "a clash in the code stays for the one wh
 
 // --- Joining an open branch ---
 
+need(!readFileSync(join(root, "deploy/moves/join.ts"), "utf8").includes("--merge-base="), "Git before 2.40, as on rented machines, does not know merge-tree --merge-base")
+
 const dir = mkdtempSync("/tmp/ichor-moves-"), home = mkdtempSync("/tmp/ichor-moves-home-")
 const env = { PATH: process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }
 const sh = (cmd: string[], ok = [0]) => { const r = Bun.spawnSync(cmd, { cwd: dir, env, stdout: "pipe", stderr: "pipe" }); need(ok.includes(r.exitCode ?? -1), `${cmd.slice(0, 4).join(" ")}: exit ${r.exitCode} ${r.stderr}${r.stdout}`); return { code: r.exitCode, out: r.stdout.toString().trim() } }

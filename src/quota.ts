@@ -65,7 +65,9 @@ export function forOwner(now = Date.now()): OwnerLine {
   const spent = [...limited].filter(([m, until]) => until > now && used.has(splitModel(m).key)).map(([m, until]) => ({ name: label(m, modelList().models) || m, until })).sort((a, b) => a.until - b.until)
   // Counted from the reading itself, so that it is the same for every page. Old numbers say nothing about the pace.
   const out = numbers.at !== undefined && now - numbers.at < 30 * 60_000 ? runsOut(numbers.accounts, numbers.at) : undefined
-  return { reads: quotaNow().reads, spent, ...(out && { out }) }
+  const { reads } = quotaNow()
+  const last = reads ? undefined : forMember()
+  return { reads, spent, ...(out && { out }), ...(last?.models.length && { last }) }
 }
 
 // --- Asking the gateway: no other host, a time and a size for every answer ---

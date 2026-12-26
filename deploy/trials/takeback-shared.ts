@@ -8,7 +8,7 @@ import type { Trial } from "../trial.ts"
 export default async ({ scenario, need: must, gitCmd }: Trial) => {
   const need: Trial["need"] = must
 
-  await scenario("the train: finished quests that wait are joined — take it back: a change that two of a train both made stays for the other", async c => {
+  await scenario("take it back: a change that two of a train both made stays for the other", async c => {
     const { lookUndo } = await import("../../src/undo.ts")
     // The engine runs Git in a login shell. Reproduce Git 2.39's missing option even on newer hosts.
     writeFileSync(join(root, ".bash_profile"), `

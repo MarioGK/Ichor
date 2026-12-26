@@ -37,6 +37,10 @@ import {
   selectSubstring,
   shadowSelectionText,
 } from "../cite-helpers.ts"
+import {
+  checkKeyboardReturn, checkRailNote, checkRailPreview, checkTranscript, phoneTranscript, railPassage, sentCard, touchSelect,
+} from "../cite-places-phone.ts"
+import { tapVisible } from "../cite-touch.ts"
 import { leaders, NOW, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage, type SeedDoc } from "../page.ts"
 
@@ -169,6 +173,7 @@ const shotsDir = parseShotsDir()
       ],
       first: 0,
       total: 3,
+      live: false,
       mark: "m1",
     },
     now: NOW,
@@ -183,6 +188,7 @@ const shotsDir = parseShotsDir()
       messages: [{ i: 0, turn: 1, who: "agent", text: "Archived agent answer" }],
       first: 0,
       total: 1,
+      live: false,
       mark: "m1",
     },
     now: NOW,
@@ -196,6 +202,7 @@ const shotsDir = parseShotsDir()
       messages: [{ i: 0, turn: 1, who: "agent", text: "SSR God turn text", result: { reply: "SSR God reply" } }],
       first: 0,
       total: 1,
+      live: false,
       mark: "m2",
     },
     now: NOW,
@@ -243,6 +250,7 @@ const shotsDir = parseShotsDir()
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  if (process.env.ICHOR_REQUIRE_CHROME === "1") throw new Error("Chromium required for cite-places.ts")
   console.log("Chromium not installed; skipping browser checks in cite-places.ts.")
   process.exit(0)
 }
@@ -272,8 +280,6 @@ async function clickVisible(page: BrowserPage, selector: string, label: string) 
     const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.getClientRects().length > 0);
     if (!el) return false;
     el.scrollIntoView({ block: "center" });
-    // A real tap also puts the cursor into a field, el.click() alone does not.
-    if (el.matches("input, textarea")) el.focus();
     el.click();
     return true;
   })()`)
@@ -408,14 +414,14 @@ try {
         id: "q-page-done",
         n: 8,
         project: "lantern",
-        title: "Delivered dark steel rail",
+        title: "Keep the navigation rail readable across desktop and narrow phone screens",
         goal: "Polish steel rail",
         state: "delivered",
         round: 1,
         at: ago(30),
         ended: ago(10),
         built: "Delivered the dark steel navigation rail cleanly.",
-        look: "Open the left rail on desktop or bottom bar on phone.",
+        look: `Open the left rail on desktop. ${railPassage}`,
       }
       const ichor = await startIchor({
         docs: [
@@ -573,16 +579,10 @@ try {
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.eval(`location.hash = "#w/lantern/quest/q-page-done"`)
         await page.waitFor(`Boolean(document.querySelector(".jf-v-look"))`, "s1 delivered quest loaded on phone")
-        const lookPt = await page.eval<{ x: number; y: number }>(`(() => {
-          const r = document.querySelector(".jf-v-look").getBoundingClientRect();
-          return { x: Math.round(r.left + 12), y: Math.round(r.top + 8) };
-        })()`)
-        await page.touchStart(lookPt.x, lookPt.y)
-        await selectSubstring(page, ".jf-v-look", "bottom bar on phone.")
-        await page.touchEnd()
-        await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s1 touch bar appeared on quest page")
+        await touchSelect(page, ".jf-v-look", railPassage)
+        await checkRailPreview(page, shotsDir)
         eq(await page.eval<number>(`document.querySelectorAll(".cite-float").length`), 0, "s1 touch must not show mouse float")
-        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "tap touch Cite")
+        await tapVisible(page, ".cite-touch-bar .cite-touch-btn", "tap touch Cite")
         await page.waitFor(`Boolean(document.querySelector(".cite-away-bar"))`, "s1 away bar appeared after touch Cite")
         eq(await page.eval<boolean>(`document.activeElement?.classList?.contains("cite-away-note")`), false, "s1 touch must NOT auto-focus away bar comment input")
 
@@ -596,22 +596,21 @@ try {
         }
         await checkAwayBarPhoneGeometry(page, "s1 phone away bar")
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
-        await clickVisible(page, ".cite-away-note", "tap comment input on phone")
-        await page.type("Check iPhone safe area.")
-        await clickVisible(page, ".cite-away-go", "tap Write to the God on phone")
+        const phoneNote = "Check iPhone safe area."
+        await checkRailNote(page, phoneNote, shotsDir)
+        await tapVisible(page, ".cite-away-go", "tap Write to the God on phone")
         await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 1`, "s1 phone Write to the God reached chat")
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-places-chips-phone-dark.png"))
         }
-        await page.eval(`document.querySelector(".say .send").click()`)
-        await page.waitFor(`document.querySelectorAll(".cite-chip").length === 0 && [...document.querySelectorAll(".cite-card-note")].some(e => e.textContent.includes("Check iPhone safe area."))`, "s1 phone touch cite sent")
-
-        // Tap the phone cite card -> jumps to delivered quest page & lights up `where to look` at 390px!
-        await page.eval(`(() => {
-          const cards = [...document.querySelectorAll(".cite-card")];
-          const c = cards.find(el => el.textContent.includes("bottom bar on phone."));
-          c.querySelector(".cite-card-main").click();
-        })()`)
+        await tapVisible(page, ".say .send", "s1 phone Send")
+        const card = await sentCard(page, phoneNote)
+        const phoneMessage = await fetchStoredMessage(ichor.url, ichor.key, card.id)
+        eq(phoneMessage.cites?.length, 1, "s1 phone stored one passage")
+        eq(phoneMessage.cites?.[0]?.text, railPassage, "s1 phone full passage")
+        eq(phoneMessage.cites?.[0]?.quest, qDone.id, "s1 phone quest")
+        eq(phoneMessage.cites?.[0]?.note, phoneNote, "s1 phone comment")
+        await tapVisible(page, card.selector, "s1 phone return to where to look")
         await page.waitFor(`location.pathname.startsWith("/lantern/8-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 phone lit where to look")
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-places-lit-phone-dark.png"))
@@ -622,7 +621,7 @@ try {
         }
 
         await assertNoPageErrors(page, "scene 1 quest page")
-        proofSummaryLines.push("scene 1 (quest page + proof + Show all + long cut + gone): PASS")
+        proofSummaryLines.push("scene 1 (quest page + proof + Show all + long cut + gone + 360/390 preview and focused comment at keyboard height): PASS")
       } finally {
         await Promise.all([page.close(), ichor.close()])
       }
@@ -758,15 +757,8 @@ try {
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.goto(`${ichor.url}/#w/lantern/quest/q-fight-1`)
         await page.waitFor(`Boolean(document.querySelector('[data-target="later"] .jf-later-list'))`, "s2 later list on phone")
-        const lp = await page.eval<{ x: number; y: number }>(`(() => {
-          const r = document.querySelector('[data-target="later"] .jf-later-list').getBoundingClientRect();
-          return { x: Math.round(r.left + 14), y: Math.round(r.top + 8) };
-        })()`)
-        await page.touchStart(lp.x, lp.y)
-        await selectSubstring(page, '[data-target="later"] .jf-later-list', "bronze-later-404")
-        await page.touchEnd()
-        await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s2 phone touch bar on later")
-        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "s2 tap touch Cite")
+        await touchSelect(page, '[data-target="later"] .jf-later-list', "bronze-later-404")
+        await tapVisible(page, ".cite-touch-bar .cite-touch-btn", "s2 tap touch Cite")
         await page.waitFor(`Boolean(document.querySelector(".cite-away-bar"))`, "s2 phone away bar on later")
         eq(await page.eval<boolean>(`document.activeElement?.classList?.contains("cite-away-note")`), false, "s2 phone touch did not auto-focus comment")
         await checkAwayBarPhoneGeometry(page, "s2 phone away bar")
@@ -899,15 +891,8 @@ try {
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.goto(`${ichor.url}/#w/lantern/quest/q-tasks-1/task/q-task-3`)
         await page.waitFor(`Boolean(document.querySelector('[data-task-detail="q-task-3"]'))`, "s3 phone task 3 open")
-        const tp = await page.eval<{ x: number; y: number }>(`(() => {
-          const r = document.querySelector('[data-task-detail="q-task-3"]').getBoundingClientRect();
-          return { x: Math.round(r.left + 20), y: Math.round(r.top + 40) };
-        })()`)
-        await page.touchStart(tp.x, tp.y)
-        await selectSubstring(page, '[data-task-detail="q-task-3"]', "quartz-summary-703")
-        await page.touchEnd()
-        await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s3 phone touch bar on task summary")
-        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "s3 phone tap Cite")
+        await touchSelect(page, '[data-task-detail="q-task-3"]', "quartz-summary-703")
+        await tapVisible(page, ".cite-touch-bar .cite-touch-btn", "s3 phone tap Cite")
         await page.waitFor(`Boolean(document.querySelector(".cite-away-bar"))`, "s3 phone away bar on task summary")
         await checkAwayBarPhoneGeometry(page, "s3 phone task bar")
         await assertNoPageErrors(page, "scene 3 tasks")
@@ -1215,9 +1200,16 @@ try {
         await page.type("Why did you pick quest 31?")
         await page.key("Enter")
 
-        // Send all 4 cites to the God
+        await selectSubstring(page, ".ag-result", "GOD_REPLY_904")
+        await page.waitFor(`document.querySelector(".cite-float")`, "s5 keyboard float on God reply")
+        await page.key("q")
+        await page.waitFor(`document.querySelector(".cite-away-count")?.textContent === "5" && document.activeElement?.matches(".cite-away-note")`, "s5 God keyboard comment")
+        await page.type("Confirm the reply.")
+        await page.key("Enter")
+
+        // Send all 5 cites to the God
         await clickVisible(page, ".cite-away-go", "s5 Write to the God")
-        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 4`, "s5 4 chips in chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 5`, "s5 5 chips in chat")
         await page.type("Review these agent and God turn passages.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these agent and God turn passages."))`, "s5 sent message")
@@ -1227,16 +1219,12 @@ try {
           return item?.getAttribute("data-msg") || "";
         })()`)
         const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
-        eq(stored.cites?.length, 4, "s5 stored 4 cites")
-        eq(stored.cites![0]!.agent, "thr-ag-1", "s5 cite 0 agent thread")
-        eq(stored.cites![0]!.text, draggedAgent, "s5 cite 0 exact dragged text")
-        eq(stored.cites![0]!.note, "Double check mobile alignment.", "s5 cite 0 note")
-        eq(stored.cites![1]!.agent, "thr-ag-1", "s5 cite 1 agent result thread")
-        eq(stored.cites![1]!.text, "AGENT_RESULT_902", "s5 cite 1 text")
-        eq(stored.cites![2]!.text, "TAIL_PART_MARKER_912_IN_PART_TWO", "s5 cite 2 part 2 marker")
-        eq(stored.cites![3]!.turn, godTurnAt, "s5 cite 3 god turn timestamp")
-        eq(stored.cites![3]!.text, draggedGod, "s5 cite 3 exact dragged text")
-        eq(stored.cites![3]!.note, "Why did you pick quest 31?", "s5 cite 3 note")
+        eq(stored.cites?.length, 5, "s5 stored 5 cites")
+        checkTranscript(stored.cites![0]!, undefined, draggedAgent, "Double check mobile alignment.")
+        checkTranscript(stored.cites![1]!, undefined, "AGENT_RESULT_902", "Good summary.")
+        checkTranscript(stored.cites![2]!, undefined, "TAIL_PART_MARKER_912_IN_PART_TWO")
+        checkTranscript(stored.cites![3]!, godTurnAt, draggedGod, "Why did you pick quest 31?")
+        checkTranscript(stored.cites![4]!, godTurnAt, "GOD_REPLY_904", "Confirm the reply.")
 
         // 5c. Way back to long multi-part agent message: auto-loads part 2 and lights it up!
         await page.eval(`(() => {
@@ -1256,23 +1244,19 @@ try {
         await page.waitFor(`location.pathname === ${JSON.stringify(`/lantern/god/${godTurnAt}`)}`, "s5 jumped to god turn")
         await page.waitFor(`Boolean(document.querySelector('[data-cite-lit], [data-flash]')) || Boolean(window.CSS?.highlights?.get("ichor-cite")?.size)`, "s5 god turn passage lit")
 
-        // 5e. Phone (390px touch) on agent page & God's turn
-        await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
-        await page.eval(`location.hash = "#w/lantern/quest/q-ag-1/agent/thr-ag-1"`)
-        await page.waitFor(`document.querySelector('[data-msg="2"] .ag-said')`, "s5 phone agent loaded")
-        const tp = await page.eval<{ x: number; y: number }>(`(() => {
-          const el = document.querySelector('[data-msg="2"] .ag-said');
-          el.scrollIntoView({ block: "center" });
-          const r = el.getBoundingClientRect();
-          return { x: Math.round(r.left + 20), y: Math.round(r.top + 12) };
-        })()`)
-        await page.touchStart(tp.x, tp.y)
-        await selectSubstring(page, '[data-msg="2"] .ag-said', "AGENT_SAID_901")
-        await page.touchEnd()
-        await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s5 phone touch bar on agent")
-        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "s5 phone tap Cite on agent")
-        await page.waitFor(`Boolean(document.querySelector(".cite-away-bar"))`, "s5 phone away bar on agent")
-        await checkAwayBarPhoneGeometry(page, "s5 phone agent bar")
+        await checkKeyboardReturn(page, msgId, undefined, "AGENT_RESULT_902")
+        await checkKeyboardReturn(page, msgId, godTurnAt, "GOD_REPLY_904")
+        proofSummaryLines.push(
+          "scene 5 agent thr-ag-1 mouse AGENT_SAID_901, keyboard AGENT_RESULT_902, multipart jump: PASS",
+          `scene 5 God turn ${godTurnAt} mouse GOD_TURN_903, keyboard GOD_REPLY_904 and jumps: PASS`,
+        )
+
+        // 5e. Separate sends and return taps, even when the desktop cards have the same text.
+        const fetchPhone = (id: string) => fetchStoredMessage(ichor.url, ichor.key, id)
+        await phoneTranscript(page, undefined, fetchPhone, checkAwayBarPhoneGeometry)
+        proofSummaryLines.push("scene 5 agent thr-ag-1 touch AGENT_SAID_901, note, send and jump: PASS")
+        await phoneTranscript(page, godTurnAt, fetchPhone, checkAwayBarPhoneGeometry)
+        proofSummaryLines.push(`scene 5 God turn ${godTurnAt} touch GOD_TURN_903, note, send and jump: PASS`)
 
         // 5f. Gone agent (no kept transcript / deleted quest) still shows kept passage with gone line
         await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
@@ -1290,7 +1274,7 @@ try {
         need(agGoneText.includes(GONE_OR_CHANGED_LINE) && agGoneText.includes(draggedAgent), `s5 gone agent banner missing passage: ${agGoneText}`)
 
         await assertNoPageErrors(page, "scene 5 agent & god turn")
-        proofSummaryLines.push("scene 5 (agent page + long part auto-load + God's turn + mouse/keyboard/touch + gone): PASS")
+        proofSummaryLines.push("scene 5 gone agent passage: PASS")
       } finally {
         await Promise.all([page.close(), ichor.close()])
       }
@@ -1489,7 +1473,7 @@ try {
         await page.waitFor(`Boolean(document.querySelector(".cite-touch-bar .cite-touch-btn"))`, "s6 phone touch bar on line 5")
         await tapLineNumber(6)
         await page.waitFor(`document.querySelector(".cite-touch-head")?.textContent?.includes("lines 5 to 6")`, "s6 phone touch bar extended to lines 5 to 6")
-        await clickVisible(page, ".cite-touch-bar .cite-touch-btn", "s6 phone tap Cite on lines 5 to 6")
+        await tapVisible(page, ".cite-touch-bar .cite-touch-btn", "s6 phone tap Cite on lines 5 to 6")
         await page.waitFor(`Boolean(document.querySelector(".cite-away-bar")) && document.querySelector(".cite-away-count")?.textContent?.trim() === "5"`, "s6 phone away bar after line range count 5")
         await checkAwayBarPhoneGeometry(page, "s6 phone diff away bar")
         if (shotsDir) {

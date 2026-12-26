@@ -19,6 +19,8 @@ export type Server = {
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
+  /** Workspaces that it cannot start work for now, see ill.ts. */
+  ill?: Record<string, import("./ill.ts").Ill>
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
@@ -132,7 +134,7 @@ export type Project = {
   todoMissed?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared" | "todo"
+export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "cut" | "shared" | "todo"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -321,6 +323,8 @@ export type CiteChange = {
 /** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
 export type Cite = {
   message?: string
+  /** Source message time in epoch milliseconds, when saved by the server. */
+  sourceAt?: number
   quest?: string
   project?: string
   from: "you" | "god" | "quest"
@@ -649,6 +653,8 @@ export type Quest = {
   joined?: number
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */
+  whole?: number
   /** Fast lane for one clear riskless change in one or two places. */
   small?: boolean
   /** Timestamp of the first message this quest was made from. */
@@ -676,6 +682,8 @@ export type Quest = {
   behind?: number[]
   /** Numbers in `behind` that are stuck. */
   behindStuck?: number[]
+  /** Numbers in `behind` that were stopped. */
+  behindStopped?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
   /** Set on every quest that came from a Leader's cut: id of the cut quest, the whole wish's goal before the cut, and how many leading `words` belong to the whole wish. */
@@ -683,6 +691,10 @@ export type Quest = {
   /** True once the current Leader thread was already asked once to cut a big plan. */
   cutAsked?: boolean
   anyway?: boolean
+  /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
+  first?: { at: number; with: number[] }
+  /** Number of the marked quest that this quest moved up for. */
+  firstFor?: number
   pushed?: number
   /** What was tried before the new plan. */
   replanned?: string
@@ -705,6 +717,8 @@ export type Quest = {
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
+  /** Fixed by the first accepted plan, even if all its tasks are later replaced. */
+  reviewOnly?: boolean
   plan?: { summary: string; gets?: string; sigil?: { subject: SubjectId; act: ActId; ground: GroundId }; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
@@ -773,7 +787,7 @@ export type Quest = {
 }
 
 export type Suggestion = { title: string; goal: string; quest?: number }
-export type Report = { short: string; text: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string }[] }
+export type Report = { short: string; text: string; ref?: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string; ref?: string }[] }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
 export type Task = {
@@ -813,6 +827,7 @@ export type Task = {
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string
+  summaryRef?: string
   /** Things a scout found worth doing. */
   suggests?: Suggestion[]
   why?: string
