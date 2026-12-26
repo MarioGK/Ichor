@@ -661,6 +661,8 @@ export type Quest = {
   joined?: number
   /** Quests that were joined into this one, kept even if their `better` entry rolls off or is separated. */
   joinedFrom?: string[]
+  /** A historical addition lost its source before later edits arrived. */
+  unlinkedAddition?: boolean
   /** The exact words of the person, and what was added later. */
   words?: string[]
   /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */

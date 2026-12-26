@@ -4,7 +4,7 @@
  */
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
-import { joinedGoal, publicQuest, safeQuestTitle } from "./member.ts"
+import { canCopyQuest, hasUnlinkedAddition, publicQuest, safeQuestTitle } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -58,7 +58,7 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     const viewQ = member ? publicQuest(q) : q
     const tasks = tasksOf(q), at = stage(q, tasks, now)
     const wants = viewQ.better?.length ? `${viewQ.better.at(-1)!.text} ${viewQ.wish ?? viewQ.goal}` : viewQ.goal
-    const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
+    const doing = at === "open" || at === "late" ? ` Now: ${line(say(viewQ, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived })
     const when = est?.known ? ` ${est.text}.` : ""
@@ -78,7 +78,7 @@ export function naming(p: Project, x: { title: string; goal: string; words?: str
   if (/\bquests? #?\d+|#\d+/i.test(`${x.title}\n${x.goal}`)) return x.goal
   const there = inPlace(p), over = there.filter(q => q.state === "delivered" || q.state === "stopped")
   const old = there.find(q => q.n === said) ?? doubleOf(x, over, DOUBLE)?.q ?? nearest(`${x.title} ${(x.words ?? []).join(" ").slice(0, 400)}`, over, 1).find(n => n.title > 0.9)?.q
-  return old ? `${x.goal}\n\nNear: quest ${old.n} ("${old.title}"), which ${old.state === "delivered" ? "is live" : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
+  return old ? `${x.goal}\n\nNear: quest ${old.n}${canCopyQuest(old) ? ` ("${old.title}")` : ""}, which ${old.state === "delivered" ? "is live" : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
 }
 
 // --- Improving ---
@@ -90,7 +90,7 @@ const whole = (wish: string, better: NonNullable<Quest["better"]>) =>
 /** Ensures a campaign on `base` when active (or continues its existing one) and returns the campaign entry for the next quest. */
 export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undefined {
   const cur = get("quest", base.id) ?? base
-  const res = nextCampaign(cur, all("quest").filter(o => o.project === p.id), newId)
+  const res = nextCampaign({ ...cur, title: safeQuestTitle(cur) }, all("quest").filter(o => o.project === p.id), newId)
   if (!res) return undefined
   if (res.baseCampaign) save("quest", { ...cur, campaign: res.baseCampaign })
   return res.next
@@ -108,11 +108,13 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
+    const copy = canCopyQuest(now)
+    const title = copy ? (at === "late" ? `${now.title}: the next step` : now.title) : "Follow-up quest"
+    const reference = copy ? `quest ${now.n} ("${now.title}")` : `quest ${now.n}`
+    const instruction = x.privateSource && explicitChange ? "Public instruction" : "What is wanted now"
+    const goal = `Builds on ${reference}, which ${how}.` + (change ? ` ${instruction}:\n${change}` : "")
     const campaign = joinCampaign(p, now)
-    const goal = change
-      ? `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`
-      : `Builds on quest ${now.n} ("${now.title}"), which ${how}.`
-    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
+    return post(p, { title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
   const joinedFrom = x.from ? [...new Set([...(now.joinedFrom ?? []), x.from])] : now.joinedFrom
@@ -125,7 +127,8 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   }
   const wish = now.wish ?? now.goal
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
-  save("quest", { ...now, wish, better, goal: whole(wish, better), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
+  // This save publishes before add records its event. A new entry cannot vouch for an older orphan.
+  save("quest", { ...now, wish, better, goal: whole(wish, better), ...(hasUnlinkedAddition(now) && { unlinkedAddition: true }), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
   return add(now, x.text, x.media, { by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
@@ -140,12 +143,15 @@ export function alsoFor(q: Quest, by: string | undefined) {
 /** Puts everything of `from` into `into`. `from` ends as joined, not as failed, and `apart` takes it out again. */
 export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
-  // improve publishes immediately, so shorten only the member-visible goal.
-  const visible = publicQuest(from)
-  const change = joinedGoal(visible, short(visible.goal, 6_000))
+  // Decide before improve's first save, including the later full-length goal.
+  const copy = canCopyQuest(from)
+  const joinedGoal = (goal: string) => copy
+    ? `Quest ${from.n} ("${from.title}") is now part of this one. It wants:\n${goal}`
+    : `Quest ${from.n} is now part of this one.`
+  const change = joinedGoal(short(from.goal, 6_000))
   improve(into, { text: (from.words?.length ? from.words : [from.goal]).join("\n\n"), change, media: from.media, by: from.by, from: from.id })
-  // What it wants is read in full by everybody who works on the quest.
-  const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from, from.goal) } : b)
+  // Keep the full public goal when available.
+  const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from.goal) } : b)
   save("quest", { ...now, better, goal: whole(now.wish!, better) })
   stop(from)
   save("quest", { ...get("quest", from.id)!, joined: into.n, why: `Joined with quest ${into.n}.` })
@@ -178,5 +184,5 @@ export const postNear = (p: Project, h: Held, why = "") => {
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
   const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
+  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near && canCopyQuest(near) ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
 }

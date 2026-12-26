@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
-import { clearPrivacyCache, hasPrivateSource, isPrivateNote, joinedGoal, ownerOnlyMessage, safeGoalParts, safeQuestEvents, safeQuestNotes, safeQuestTitle, safeQuestWords, visibleBetter } from "./member-privacy.ts"
+import { canCopyQuest, clearPrivacyCache, hasUnlinkedAddition, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -62,7 +62,7 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
-export { joinedGoal, ownerOnlyMessage, safeQuestTitle }
+export { canCopyQuest, hasUnlinkedAddition, memberCite, ownerOnlyMessage, safeQuestTitle }
 function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
   let all = cache.get(doc)
   if (!all) cache.set(doc, all = new Map())
@@ -103,23 +103,11 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
 }
 
 function questOf(q: Quest): Quest {
-  const hideSource = hasPrivateSource(q)
-  const keptBetter = visibleBetter(q, hideSource)
-  const parts = safeGoalParts(q, hideSource, keptBetter)
-  const words = safeQuestWords(q, hideSource)
-  const notes = safeQuestNotes(q)
-  const events = safeQuestEvents(q, hideSource)
   return {
     ...deep(pick(q, "id", "n", "project", "campaign", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
       "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
-    title: deep(safeQuestTitle(q)),
-    goal: deep(parts.goal),
-    ...(parts.wish !== undefined && { wish: deep(parts.wish) }),
-    ...(words && { words: deep(words) }),
-    ...(parts.better !== undefined && { better: deep(parts.better) }),
-    ...(notes && { notes: deep(notes) }),
-    ...(events && { events: deep(events) }),
+    ...deep(memberText(q)),
     ...pick(q, "commit"),
     // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
     ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
@@ -204,24 +192,26 @@ const citeOf = (c: Cite): Cite => ({
 }) as Cite
 
 listen(c => {
-  if (c.kind === "message") {
-    clearPrivacyCache("message")
-    if ("gone" in c || isPrivateNote(c.doc) || c.doc.quest || c.doc.became?.quest || c.doc.became?.also?.length) questMade = new WeakMap()
-  } else if (c.kind === "quest") {
-    clearPrivacyCache("quest")
-    questMade = new WeakMap()
-  } else if (c.kind === "todo") {
-    clearPrivacyCache("todo")
+  if (c.kind === "message" || c.kind === "quest") {
+    clearPrivacyCache(c.kind)
     questMade = new WeakMap()
   }
 })
 
+export function replyTitle(id: string, text: string) {
+  const q = get("quest", id)
+  return q && canCopyQuest(q) ? text : q ? safeQuestTitle(q) : "Quest"
+}
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 const messageOf = (m: Message): Message => ({
   ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
-  ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
+  ...(m.re && { re: deep({
+    ...pick(m.re, "message", "quest", "project", "from", "by", "text", "files"),
+    ...(m.re.quest && { text: replyTitle(m.re.quest, m.re.text) }),
+  }) }),
   ...(m.went && { went: wentOf(m.went) }),
-  ...(m.cites && { cites: m.cites.map(citeOf) }),
+  ...(m.cites && { cites: m.cites.map(memberCite).map(citeOf) }),
 }) as Message
 
 /** A document as a member may see it, or undefined for nothing. */
@@ -239,7 +229,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const q = doc as Quest
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
-      const keptBetter = visibleBetter(q, hasPrivateSource(q))
+      const keptBetter = q.better
       const base = once(s, q, () => questOf(q), questMade)
       const better = keptBetter && base.better && keptBetter.some(b => b.by && !writer(s, b.by))
         ? base.better.map((b, i) => {
@@ -284,7 +274,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
+      return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m), m.re?.quest || m.cites?.length ? questMade : made)
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return

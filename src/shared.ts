@@ -142,8 +142,13 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
         const docs = docsFor(me)
         for (const k of kinds) for (const doc of docs[k]) if (!known.has(`${k} ${doc.id}`)) tell(k, doc)
         if (role !== roleOf(me)) send(JSON.stringify({ role: role = roleOf(me) }))
-      } else if ("gone" in c) gone(c.kind, c.gone)
-      else look(s, c.kind, c.doc.id, c.doc)
+      } else if ("gone" in c) {
+        gone(c.kind, c.gone)
+        // A removed source can also invalidate a descendant's saved quote.
+        if (c.kind === "message" || c.kind === "quest") {
+          for (const q of all("quest")) if (s.gods.has(q.project)) look(s, "quest", q.id, q)
+        }
+      } else look(s, c.kind, c.doc.id, c.doc)
     },
   }
 }
@@ -268,7 +273,7 @@ export function resolveReply(me: Me, input: ReplyInput | undefined, project: str
       ...(t.message.media?.length && { files: t.message.media.length }),
     }
   }
-  return { quest: t.quest.id, project: t.project, from: "quest", text: snippet(t.quest.title), ...(t.quest.media?.length && { files: t.quest.media.length }) }
+  return { quest: t.quest.id, project: t.project, from: "quest", text: snippet(t.visible.title), ...(t.quest.media?.length && { files: t.quest.media.length }) }
 }
 
 function hhmmUtc(at: number): string {
