@@ -141,7 +141,7 @@ export function getBeingSpec(input: string | number | BeingSpec): BeingSpec | un
 
 /**
  * Pure synchronous SVG generator for any loaded being (<= 7 paths, <= 1.2 KB at Lv 1–5).
- * Returns a tiny vacant mask if the being's pack has not been loaded yet; call `loadBeings()` or `beingSvgAsync()` first.
+ * Returns a tiny vacant mask if the being's pack has not been loaded yet; call `loadBeings()` first.
  */
 export function beingSvg(
   being: string | number | BeingSpec,
@@ -154,15 +154,4 @@ export function beingSvg(
   const sc = SCULPT_CACHE.get(id)
   if (!spec || !sc) return vacantBeingSvg(id, options)
   return renderSculpt(spec, sc, level, state, options)
-}
-
-/** Lazy-loading convenience wrapper: loads only the pack for `being`, then returns the SVG string. */
-export async function beingSvgAsync(
-  being: string | number | BeingSpec,
-  level = 1,
-  state: BeingState = "working",
-  options: BeingOptions = {},
-): Promise<string> {
-  await loadBeings([being])
-  return beingSvg(being, level, state, options)
 }

@@ -678,7 +678,7 @@ const thereInfo = (p?: Project) => (p ? { id: p.id, name: p.name, archived: !!p.
 
 // --- 1. GET /add/repos ---
 
-/** The repositories where the Ichor app is installed. Undefined when there is no app, or it does not answer. */
+/** The repositories where the Ichor app is installed. Undefined when there is no app. */
 async function listOfApp(): Promise<ReposReply | undefined> {
   if (!known()) return
   try {
@@ -689,7 +689,7 @@ async function listOfApp(): Promise<ReposReply | undefined> {
       return { name: x.full_name, url, private: !!x.private, pushed: Date.parse(x.pushed_at ?? "") || 0, ...(about && { about }), ...(hit && { there: hit.id }) }
     })
     return { key: true, app: true, repos: repos.sort((a, b) => b.pushed - a.pushed || a.name.localeCompare(b.name)) }
-  } catch { return }
+  } catch { return { key: true, app: true, repos: [], why: "GitHub does not answer right now. Paste a repository address instead, or try again." } }
 }
 /** What Ichor may use to look at a repository: a token of the app for it alone, the personal key, or nothing. */
 const keyFor = (owner: string, repo: string) => tokenFor(`${owner}/${repo}`, "read").then(x => x.token, () => undefined)
@@ -898,7 +898,7 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
       const notes: string[] = []
       if (apiData.archived) notes.push("This repository is archived on GitHub (read-only).")
       if (token && token === secret("GITHUB_TOKEN") && apiData.permissions && apiData.permissions.push === false) {
-        notes.push("Ichor's GitHub key can only read this repository.")
+        notes.push(known() ? "The Ichor app may not use this repository yet: choose it in Settings, GitHub." : "Ichor's GitHub key can only read this repository.")
       }
 
       if (apiEmpty === true) {
@@ -980,7 +980,7 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
           }
         }
         const notes: string[] = []
-        if (apiStatus === 401) notes.push("GitHub did not accept Ichor's key; checked from an own server instead.")
+        if (apiStatus === 401 && !known()) notes.push("GitHub did not accept Ichor's key; checked from an own server instead.")
         else if (apiRateLimited) notes.push("GitHub's request limit was reached; checked from an own server instead.")
         return {
           ok: true,
@@ -996,7 +996,7 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
     }
 
     let fault: Fault
-    if (apiStatus === 401) {
+    if (apiStatus === 401 && !known()) {
       fault = { kind: "key", text: "GitHub does not know Ichor's old key any more. Make the Ichor app in Settings, GitHub." }
     } else if (apiTimeout || anyServerSlow) {
       fault = { kind: "slow", text: "GitHub took too long to answer. Try again in a moment." }

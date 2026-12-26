@@ -4,9 +4,9 @@ import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
-import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
+import { audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { playWhenBack } from "./effects/back.ts"
-import { announceQuiet, dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
+import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { currentFeast, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
 
@@ -24,14 +24,29 @@ export {
   renderOfflineSound,
   resetAudioCounters,
   resetFeelStats,
-  sampleMoment,
   savePrefs,
   subscribePrefs,
-  triggerMoment,
   vibrate,
   vibrateMoment,
 }
 export type { MomentDetail, MomentName, MoveFeel, Prefs, Strength }
+
+// --- The stage, with all its pictures, comes when it is first needed ---
+
+type Stage = typeof import("./effects/stage.ts")
+let stage: Stage | undefined, coming: Promise<void> | undefined
+/** Fetches the stage. Asked for quietly soon after the first page stands, so that the first moment does not wait. */
+export function loadStage(): Promise<void> {
+  // A failed try is forgotten: after a new version, or without a connection, the next moment asks again.
+  return coming ??= import("./effects/stage.ts").then(s => { stage = s }, () => { coming = undefined })
+}
+
+/** Plays a moment where its quest is seen. */
+export function triggerMoment(m: MomentDetail) {
+  if (stage) return stage.triggerMoment(m)
+  if (document.hidden) return metMoment(m.name, "hidden")
+  void loadStage().then(() => stage?.triggerMoment(m))
+}
 
 // --- Unseen deliveries & live moment wiring ---
 
@@ -144,13 +159,16 @@ if (typeof document !== "undefined") {
   })
 }
 
-if (typeof document !== "undefined") playWhenBack(questsHeard)
+if (typeof document !== "undefined") {
+  playWhenBack(questsHeard)
+  const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
+}
 
 // Read-only diagnostic helper on window for automated verification (no listeners or resources held).
 declare global {
   interface Window {
     __ichorEffects?: {
-      status: typeof engineStatus
+      status: Stage["engineStatus"]
       renderOffline: typeof renderOfflineSound
       renderOfflineMove: typeof renderOfflineMoveSound
       feelStats: typeof feelStats
@@ -161,7 +179,7 @@ declare global {
 }
 if (typeof window !== "undefined") {
   window.__ichorEffects = {
-    status: engineStatus,
+    status: () => stage?.engineStatus() ?? { playing: "", queued: 0, audio: audioState(), played: [] },
     renderOffline: renderOfflineSound,
     renderOfflineMove: renderOfflineMoveSound,
     feelStats,
@@ -183,7 +201,7 @@ export function Feast() {
       </div>
       {ui.offer && (
         <aside className="effect-offer" aria-label="Sound for quest effects">
-          <p>Hear a deep sound when quests move?</p>
+          <p>Hear a deep sound when quests move?<small>You find it again under Settings, Look and sound.</small></p>
           <div className="orders">
             <button
               type="button"
