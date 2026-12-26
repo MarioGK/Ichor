@@ -592,6 +592,7 @@ try {
   // ============================================================================
   // 3. With agent connected, measuring uses NO exec and an idle machine gets NO exec
   // ============================================================================
+  await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   const execBeforeIdle = execLog.filter(e => e.inst === inst1Id).length
   void servers.watchServers()
   await until("watchServers did not measure rented machine over agent", () => {
@@ -652,6 +653,7 @@ try {
   wantWork = false
   servers.forgetWaiting("p1")
 
+  await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   need(apiLog.filter(a => a.what === "start" && a.inst === inst1Id).length === 1, "Expected start call on fresh-memory wake")
   need(readFileSync(keyFile1, "utf8").trim() === key1, "Fresh-memory wake replaced the agent key instead of keeping the same key")
   need(agents.list().filter(j => j.server === srv1Id).length === joinsBeforeFreshWake, "Fresh-memory wake created a duplicate join instead of reusing working key")
@@ -680,6 +682,7 @@ try {
   wantWork = false
   servers.forgetWaiting("p1")
 
+  await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   need(readKeepPid(inst1.home) === pidBeforeKeptSleep, "Kept-memory wake did not keep the same agent process")
   need(readFileSync(keyFile1, "utf8").trim() === key1, "Kept-memory wake changed agent key")
   const execBeforeKeptCmd = execLog.filter(e => e.inst === inst1Id).length
@@ -808,7 +811,7 @@ try {
     owner.order("skills.take", { name: "only-on-own", server: "own", hash: ownOnlyHash })
     const taken = await owner.until("Owner got no skills.take answer", m => m.skillTaken && m)
     need(taken.skillTaken.ok === true && taken.skillTaken.name === "only-on-own", `skills.take failed: ${JSON.stringify(taken.skillTaken)}`)
-    need(taken.skills.find((s: any) => s.name === "only-on-own")?.library === true, "Taken skill missing from library in returned view")
+    need(taken.skills.skills.find((s: any) => s.name === "only-on-own")?.library === true, "Taken skill missing from library in returned view")
 
     // Owner home.save touching skills/ calls ownerSaved and auto-accepts without waiting.
     owner.told.length = 0
