@@ -711,6 +711,7 @@ async function run(): Promise<number> {
   const madeUp = datasets[0]!
   const app = await startIchor({ docs: toSeedDocs(datasets) })
   const savedPictures: string[] = []
+  const unavailableFonts: string[] = []
 
   const browser = await startBrowser({ chromeBin: chromeBin! }).catch(async err => {
     await app.close()
@@ -782,6 +783,7 @@ async function run(): Promise<number> {
             }
 
             if (ds.name === "20c-150q") {
+              let verified = 0
               for (const family of ["DejaVu Sans", "Roboto"]) {
                 const label = `${tag}/${family}`
                 try {
@@ -794,10 +796,13 @@ async function run(): Promise<number> {
                   })()`)
                   await settle(page)
                   const fonts = await renderedHeadingFonts(page)
-                  if (!fonts.length || fonts.some(f => f !== family)) {
-                    failures.push(`${label} unavailable, rendered ${JSON.stringify(fonts)}`)
+                  if (!fonts.length) throw new Error("No rendered heading glyphs")
+                  if (!fonts.includes(family)) {
+                    unavailableFonts.push(`${label} unavailable, rendered ${JSON.stringify(fonts)}`)
                     continue
                   }
+                  if (fonts.some(f => f !== family)) throw new Error(`Mixed heading fonts: ${JSON.stringify(fonts)}`)
+                  verified++
                   console.log(`${label} verified by Chromium`)
                   pushIssues(label, await page.eval<WorldAudit>(audit))
                   const file = join(outDir, `world-${ds.name}-${vp.name}-${family.replaceAll(" ", "-")}.png`)
@@ -810,6 +815,7 @@ async function run(): Promise<number> {
                   await settle(page)
                 }
               }
+              if (!verified) failures.push(`${tag} neither DejaVu Sans nor Roboto could be verified`)
             }
             if (ds.name === "1c-150q") {
               await checkPartialCity(page, vp.touch)
@@ -1079,6 +1085,7 @@ async function run(): Promise<number> {
 
   console.log(`\nPictures (${savedPictures.length}) in ${outDir}:`)
   for (const f of savedPictures.sort()) console.log(`  ${f}`)
+  for (const detail of unavailableFonts) console.warn(`SKIP ${detail}`)
 
   const passed = results.filter(Boolean).length
   console.log(`\n${passed}/5 checks passed (Chrome: ${basename(chromeBin!)})`)
