@@ -730,7 +730,7 @@ export default function Atlas({ project }: { project: Project }) {
         ? "citadel"
       : null
 
-  return <main className="atlas" data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
+  return <main className="atlas" data-project={project.id} data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}</style>
     <AtlasHead project={project} runningCount={runningCount} pulse={!inCity && !pageHidden} />
 

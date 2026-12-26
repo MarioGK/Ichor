@@ -198,7 +198,7 @@ function petalPath(c: CanvasRenderingContext2D, w: number) {
   c.closePath()
 }
 
-function halo(c: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
+export function halo(c: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
   if (!(r > 0)) return
   const g = c.createRadialGradient(x, y, 0, x, y, r)
   g.addColorStop(0, color)

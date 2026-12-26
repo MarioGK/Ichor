@@ -1,4 +1,5 @@
 /** Target lookup, visibility checks, landmark extraction, and writing-area masks. */
+import { mapPlace } from "./map-place.ts"
 import type { Landmarks, MomentDetail, Place, Point } from "./types.ts"
 
 export type VisibleBox = {
@@ -118,6 +119,8 @@ export function findPlace(detail: MomentDetail): Place | null {
     const el = detail.sample
     return seen(el) ? { find: () => (el.isConnected ? el : null), sample: true } : null
   }
+  const map = mapPlace(detail)
+  if (map) return map
   const look = (): QuestPlace | null => {
     if (detail.name === "level") {
       const l = leaderElement(detail.leaderId)
@@ -126,7 +129,7 @@ export function findPlace(detail: MomentDetail): Place | null {
     let best: QuestPlace | null = null
     for (const id of detail.questIds?.length ? detail.questIds : [detail.questId]) {
       const p = questPlace(id, detail.project)
-      if (p && (!p.city || CITY.has(detail.name)) && (!best || (best.city && !p.city))) best = p
+      if (p && !p.el.closest("main.atlas") && (!p.city || CITY.has(detail.name)) && (!best || (best.city && !p.city))) best = p
     }
     return best
   }

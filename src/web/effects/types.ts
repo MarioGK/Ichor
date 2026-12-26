@@ -67,6 +67,8 @@ export type MomentDetail = {
   why?: string
   /** Set when triggered from the Settings sample plate. */
   sample?: HTMLElement
+  /** This moment has already sounded or missed its chance to play. */
+  silent?: boolean
   /** True when this is a real delivery (eligible for the one-time sound offer and feast update). */
   delivery?: boolean
   /** All quest IDs covered by a coalesced delivery batch. */
@@ -169,6 +171,13 @@ export type Landmarks = {
 
 export type Place = {
   find: () => Element | null
+  map?: () => {
+    rect: DOMRect
+    visible: DOMRect
+    clip: DOMRect
+    edge?: "top" | "right" | "bottom" | "left"
+    masks: DOMRect[]
+  } | null
   middle?: boolean
   /** Found on a place that is drawn small, such as a city or a sign on the map. */
   small?: boolean

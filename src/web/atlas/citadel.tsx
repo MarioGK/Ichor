@@ -142,6 +142,7 @@ export const Citadel = memo(function Citadel({
       data-tone={place.tone}
       data-stage={stage}
       data-holds={place.holds.join(" ")}
+      data-members={place.quests.join(" ")}
       data-citadel-stage={artStage}
       data-citadel-state={artState}
       data-cracked={damaged || undefined}
