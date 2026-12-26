@@ -1,0 +1,499 @@
+/**
+ * Verification for the pre-"Go live" gold card (src/web/game/golive.tsx & golive.css):
+ * - Renders the same GoLiveCard component on quest page, God's conversation, and board.
+ * - Verifies all three plain answers from src/notice.ts across harmless, payments, stored data,
+ *   unsure, still-reading, and long-words quests.
+ * - Verifies Go live, Stop (asksFirst) and Change something appear exactly once per surface
+ *   (and no-live workspaces keep "Add it to the project" on conversation & board).
+ * - Verifies no "safe" anywhere, no file names above closed Details, no green for "nothing found",
+ *   no empty frame without a pair, pair pictures not duplicated among other pictures, Angel evidence
+ *   stays readable once on the quest page, and guests/archived workspaces see no card.
+ * - Verifies glance.ts buildYou returns noticeOf(q).line for push?.
+ * - When Chromium is installed, verifies real browser touch layout at 360x640 and 390x664
+ *   (all 3 answers + whole Go live button visible above bottom bar without scrolling, targets >= 44px,
+ *   zero sideways overflow), tapping switches Before/After with zero height jump, missing picture
+ *   shows a one-line message, Stop asks first, and nothing goes live without tapping Go live.
+ */
+import { existsSync, readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { defaults as rentDefaults } from "../../src/elastic.ts"
+import { noticeOf } from "../../src/notice.ts"
+import type { Project, Quest, Task } from "../../src/types.ts"
+import { QuestCardView } from "../../src/web/game/board.tsx"
+import { QuestLineView } from "../../src/web/game/chat.tsx"
+import { questGlance } from "../../src/web/game/glance.ts"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
+import {
+  GOLIVE_AFTER_ID,
+  GOLIVE_BEFORE_ID,
+  GOLIVE_NOW,
+  goLiveProject,
+  makeGoLiveData,
+} from "../golive-data.ts"
+import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
+
+const REPO = resolve(import.meta.dir, "..", "..")
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#x27;")
+}
+
+function hasText(html: string, text: string): boolean {
+  return html.includes(text) || html.includes(escapeHtml(text))
+}
+
+function countMatches(html: string, re: RegExp): number {
+  return [...html.matchAll(re)].length
+}
+
+/** Strips hidden bodies of closed `<details>` tags while keeping `<summary>...</summary>`. */
+function visibleOutsideDetails(html: string): string {
+  let out = ""
+  let i = 0
+  while (i < html.length) {
+    const start = html.indexOf("<details", i)
+    if (start < 0) {
+      out += html.slice(i)
+      break
+    }
+    out += html.slice(i, start)
+    const openEnd = html.indexOf(">", start)
+    if (openEnd < 0) break
+    const openTag = html.slice(start, openEnd + 1)
+    const isOpen = /\bopen(?:=|\s|>)/.test(openTag)
+    let depth = 1
+    let pos = openEnd + 1
+    while (depth > 0 && pos < html.length) {
+      const nextOpen = html.indexOf("<details", pos)
+      const nextClose = html.indexOf("</details>", pos)
+      if (nextClose < 0) { pos = html.length; break }
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        depth++
+        pos = nextOpen + 8
+      } else {
+        depth--
+        pos = nextClose + 10
+      }
+    }
+    const block = html.slice(start, pos)
+    if (isOpen) {
+      out += block
+    } else {
+      const s0 = block.indexOf("<summary")
+      const s1 = block.indexOf("</summary>")
+      if (s0 >= 0 && s1 >= 0) out += block.slice(s0, s1 + 10)
+    }
+    i = pos
+  }
+  return out
+}
+
+// ==========================================================================
+// 1. Architecture & source checks: one component, kit.tsx only, no global state
+// ==========================================================================
+
+{
+  const golivePath = join(REPO, "src/web/game/golive.tsx")
+  const goliveCssPath = join(REPO, "src/web/game/golive.css")
+  need(existsSync(golivePath), "Missing src/web/game/golive.tsx")
+  need(existsSync(goliveCssPath), "Missing src/web/game/golive.css")
+
+  const glSrc = readFileSync(golivePath, "utf8")
+  const glCode = glSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
+  need(/export\s+const\s+GoLiveCard\b/.test(glCode), "src/web/game/golive.tsx must export GoLiveCard")
+  need(!/from\s+["']\.\.\/live\.ts["']/.test(glCode), "golive.tsx must not import global store from live.ts")
+  need(!/\buseLive\b|\border\s*\(/.test(glCode), "golive.tsx must use no global state")
+  need(/from\s+["']\.\/kit\.tsx["']/.test(glCode), "golive.tsx must build from kit.tsx")
+  need(/from\s+["']\.\.\/\.\.\/notice\.ts["']/.test(glCode), "golive.tsx must take words from src/notice.ts")
+
+  for (const rel of ["src/web/game/quest.tsx", "src/web/game/chat.tsx", "src/web/game/board.tsx"]) {
+    const src = readFileSync(join(REPO, rel), "utf8")
+    need(src.includes("./golive.tsx") && src.includes("GoLiveCard"), `${rel} must import and use GoLiveCard from ./golive.tsx`)
+  }
+
+  const uiDoc = readFileSync(join(REPO, "docs/ui.md"), "utf8")
+  need(uiDoc.includes("GoLiveCard") && /inbox/i.test(uiDoc), "docs/ui.md must document GoLiveCard and its props for the inbox")
+}
+
+// ==========================================================================
+// 2. SSR checks across Quest page, Conversation, Board, and Glance
+// ==========================================================================
+
+const data = makeGoLiveData({ projectId: goLiveProject.id, now: GOLIVE_NOW })
+const noLiveProject: Project = { ...goLiveProject, live: undefined }
+const archivedProject: Project = { ...goLiveProject, archived: GOLIVE_NOW - 10_000 }
+const noopTell = () => true
+
+function renderQuestPage(q: Quest, opts?: { project?: Project; tasks?: Task[]; guest?: boolean; locked?: boolean }) {
+  const proj = opts?.project ?? goLiveProject
+  const qTasks = opts?.tasks ?? data.tasks.filter(t => t.quest === q.id)
+  return renderToStaticMarkup(createElement(QuestPageView, {
+    q,
+    tasks: qTasks,
+    quests: data.quests,
+    allTasks: data.tasks,
+    project: proj,
+    leaders: [],
+    users: [],
+    media: data.media,
+    locked: opts?.locked ?? !!proj.archived,
+    guest: opts?.guest ?? false,
+    backTo: `w/${proj.id}/board`,
+    backLabel: "Back to board",
+    backShort: "Board",
+    now: GOLIVE_NOW,
+    tell: noopTell,
+  }))
+}
+
+function renderChatCard(q: Quest, opts?: { project?: Project; tasks?: Task[]; owner?: boolean; locked?: boolean }) {
+  const proj = opts?.project ?? goLiveProject
+  const qTasks = opts?.tasks ?? data.tasks.filter(t => t.quest === q.id)
+  return renderToStaticMarkup(createElement(QuestLineView, {
+    q,
+    tasks: qTasks,
+    project: proj,
+    owner: opts?.owner ?? true,
+    locked: opts?.locked ?? !!proj.archived,
+    tell: noopTell,
+    now: GOLIVE_NOW,
+  }))
+}
+
+function renderBoardCard(q: Quest, opts?: { project?: Project; tasks?: Task[]; owner?: boolean; locked?: boolean }) {
+  const proj = opts?.project ?? goLiveProject
+  const qTasks = opts?.tasks ?? data.tasks.filter(t => t.quest === q.id)
+  return renderToStaticMarkup(createElement(QuestCardView, {
+    q,
+    tasks: qTasks,
+    project: proj,
+    allQuests: data.quests,
+    owner: opts?.owner ?? true,
+    locked: opts?.locked ?? !!proj.archived,
+    full: true,
+    expandable: true,
+    defaultExpanded: true,
+    tell: noopTell,
+    now: GOLIVE_NOW,
+  }))
+}
+
+const FILE_PATHS = [
+  "reading-bar.css",
+  "charge.ts",
+  "yearly.ts",
+  "014_drop_draft_notes.sql",
+  "rounding.ts",
+  "superlongunbrokeninvoicinghelperfilename.ts",
+  "015_receipt_address.sql",
+]
+
+for (const q of data.quests) {
+  const view = noticeOf(q)
+
+  // glance.ts buildYou returns noticeOf(q).line for push?
+  const g = questGlance(q, { tasks: data.tasks.filter(t => t.quest === q.id), project: goLiveProject, now: GOLIVE_NOW })
+  need(g.you?.text === view.line, `glance.you.text mismatch for ${q.id}: got "${g.you?.text}", expected "${view.line}"`)
+
+  const surfaces = [
+    { name: "quest", html: renderQuestPage(q) },
+    { name: "chat", html: renderChatCard(q) },
+    { name: "board", html: renderBoardCard(q) },
+  ]
+
+  for (const s of surfaces) {
+    const tag = `${s.name}[${q.id}]`
+
+    // Same GoLiveCard component rendered once per surface
+    need(countMatches(s.html, /data-golive-card="true"/g) === 1, `${tag}: expected exactly 1 GoLiveCard`)
+
+    // All three plain answers from src/notice.ts appear in order inside the GoLiveCard
+    const vis = visibleOutsideDetails(s.html)
+    const cardStart = vis.indexOf('data-golive-card="true"')
+    need(cardStart >= 0, `${tag}: missing visible GoLiveCard`)
+    const cardVis = vis.slice(cardStart)
+    need(hasText(cardVis, view.customers), `${tag}: missing customers answer "${view.customers}"`)
+    need(hasText(cardVis, view.touches), `${tag}: missing touches answer "${view.touches}"`)
+    need(hasText(cardVis, view.takeBack), `${tag}: missing takeBack answer "${view.takeBack}"`)
+    const iCust = cardVis.indexOf(escapeHtml(view.customers))
+    const iTouch = cardVis.indexOf(escapeHtml(view.touches))
+    const iBack = cardVis.indexOf(escapeHtml(view.takeBack))
+    need(iCust >= 0 && iTouch >= 0 && iBack >= 0, `${tag}: failed to locate three answers`)
+    if (view.ready) {
+      need(iCust < iTouch && iTouch < iBack, `${tag}: answers out of order (${iCust}, ${iTouch}, ${iBack})`)
+    }
+
+    // Go live, Change something, Stop each appear exactly once
+    need(countMatches(s.html, />Go live</g) === 1, `${tag}: expected Go live button once, got ${countMatches(s.html, />Go live</g)}`)
+    need(countMatches(s.html, />Stop</g) === 1, `${tag}: expected Stop button once, got ${countMatches(s.html, />Stop</g)}`)
+    need(countMatches(s.html, />Change something</g) === 1, `${tag}: expected Change something button once, got ${countMatches(s.html, />Change something</g)}`)
+
+    // Buttons come after the 3 answers and (when present) before the picture pair
+    const iBtn = cardVis.indexOf(">Go live<")
+    need(iBtn > iBack, `${tag}: Go live button must appear after the three answers`)
+    if (view.pair) {
+      const iPair = cardVis.indexOf('class="gl-pair"')
+      need(iPair > iBtn, `${tag}: Before/After picture must appear below Go live button`)
+      need(cardVis.includes(">Before<") && cardVis.includes(">After<"), `${tag}: missing Before/After tabs`)
+    } else {
+      need(!s.html.includes('class="gl-pair"'), `${tag}: must render no empty picture frame without a pair`)
+    }
+
+    // Never says "safe" anywhere
+    need(!/\bsafe\w*\b/i.test(s.html), `${tag}: forbidden word "safe" appeared in rendered HTML`)
+
+    // Never green for "nothing found"
+    need(!s.html.includes('data-proof="true"'), `${tag}: GoLiveCard / push? card must not use green proof styling`)
+
+    // No file names visible above closed Details
+    for (const f of FILE_PATHS) {
+      need(!vis.includes(f), `${tag}: file name "${f}" leaked above closed Details`)
+    }
+    if (q.notice) {
+      need(s.html.includes('class="gl-details"'), `${tag}: missing folded Details section`)
+      need(!/<details class="gl-details"[^>]*\bopen\b/.test(s.html), `${tag}: Details must start closed`)
+      const noticeFiles = Object.values(q.notice.areas).flatMap(a => a.files ?? [])
+      for (const f of noticeFiles) {
+        need(s.html.includes(f), `${tag}: changed file "${f}" missing inside folded Details`)
+      }
+    }
+
+    // Still being read: Go live button stays enabled (not disabled)
+    if (!view.ready) {
+      need(!/<button[^>]*data-main-button=""[^>]*\bdisabled\b/.test(s.html), `${tag}: Go live button must still work while reading`)
+    }
+  }
+
+  // Quest page keeps "What the Angel saw" readable once, and never duplicates pair pictures in otherShots
+  const qpHtml = renderQuestPage(q)
+  if (q.evidence?.length) {
+    const ev = escapeHtml(q.evidence[0]!)
+    need(countMatches(qpHtml, new RegExp(ev.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) === 1,
+      `quest[${q.id}]: Angel evidence must stay readable exactly once on quest page`)
+  }
+  if (view.pair) {
+    need(!qpHtml.includes("jf-shots-wrap"), `quest[${q.id}]: pair pictures must not be duplicated in ProofShots`)
+    need(countMatches(qpHtml, new RegExp(`<img[^>]+${GOLIVE_BEFORE_ID}`, "g")) === 1, `quest[${q.id}]: before picture must appear once as an <img>`)
+    need(countMatches(qpHtml, new RegExp(`<img[^>]+${GOLIVE_AFTER_ID}`, "g")) === 0, `quest[${q.id}]: only one picture from the pair may be rendered at a time`)
+  }
+
+  // Workspace without live address keeps its existing button words
+  const noLiveChat = renderChatCard(q, { project: noLiveProject })
+  const noLiveBoard = renderBoardCard(q, { project: noLiveProject })
+  need(countMatches(noLiveChat, />Add it to the project</g) === 1, `chat no-live[${q.id}]: must keep "Add it to the project"`)
+  need(countMatches(noLiveBoard, />Add it to the project</g) === 1, `board no-live[${q.id}]: must keep "Add it to the project"`)
+
+  // Guest and archived workspaces see NO card and NO buttons
+  for (const [label, html] of [
+    ["quest guest", renderQuestPage(q, { guest: true })],
+    ["quest archived", renderQuestPage(q, { project: archivedProject, locked: true })],
+    ["chat guest", renderChatCard(q, { owner: false })],
+    ["chat archived", renderChatCard(q, { project: archivedProject, locked: true })],
+    ["board guest", renderBoardCard(q, { owner: false })],
+    ["board archived", renderBoardCard(q, { project: archivedProject, locked: true })],
+  ] as const) {
+    need(!html.includes('data-golive-card="true"'), `${label}[${q.id}]: must show no GoLiveCard`)
+    need(!/>Go live</.test(html) && !/>Add it to the project</.test(html), `${label}[${q.id}]: must show no Go live button`)
+  }
+}
+
+console.log(`SSR checks passed (${data.quests.length} quests x 3 surfaces, guest/archived hidden, no "safe", no leaked files, pair deduped).`)
+
+// ==========================================================================
+// 3. Real browser checks at 360x640 and 390x664 with touch (skipped if no Chromium)
+// ==========================================================================
+
+const chromeBin = findChromium()
+if (!chromeBin) {
+  console.log("Skipped browser checks in deploy/tests/golive-card.ts: Chromium is not installed in this environment.")
+  process.exit(0)
+}
+
+const now = Date.now()
+const liveData = makeGoLiveData({ projectId: goLiveProject.id, now })
+const docs: SeedDoc[] = [
+  { kind: "user", doc: { id: "owner", name: "Nora", email: "nora@example.invalid", role: "owner", at: now - 10_000 } },
+  { kind: "project", doc: goLiveProject },
+  ...liveData.quests.map(q => ({ kind: "quest", doc: q })),
+  { kind: "quest", doc: liveData.byKey.missingShot },
+  ...liveData.tasks.map(t => ({ kind: "task", doc: t })),
+  ...liveData.media.map(m => ({ kind: "media", doc: m })),
+  { kind: "media", doc: { id: "golive_missing_before_png", name: "missing-before.png", type: "image/png", size: 12, by: "owner", project: goLiveProject.id, at: now } },
+  { kind: "media", doc: { id: "golive_missing_after_png", name: "missing-after.png", type: "image/png", size: 12, by: "owner", project: goLiveProject.id, at: now } },
+  ...liveData.messages.map(m => ({ kind: "message", doc: m })),
+  { kind: "server", doc: { id: "north", ssh: null, on: true, load: { at: now, online: true, cores: 4, load1: 0.2, freeGb: 8, totalGb: 16, diskGb: 50 } } },
+  { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
+]
+
+const ichor = await startIchor({ docs, media: liveData.mediaBytes, ownerEmail: "nora@example.invalid" })
+const browser = await startBrowser({ chromeBin })
+
+try {
+  const page = await browser.newPage({ width: 360, height: 640, mobile: true, theme: "dark" })
+  await page.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
+  await page.waitFor(`document.querySelector(".app")`, "app mounted")
+
+  type FitReport = {
+    overflowX: boolean
+    scrollWidth: number
+    clientWidth: number
+    barTop: number
+    rowsVisible: boolean
+    btnTop: number
+    btnBottom: number
+    btnHeight: number
+    minTargetH: number
+  }
+
+  const measureFit = async (cardSelector: string): Promise<FitReport> =>
+    page.eval<FitReport>(`(() => {
+      const card = document.querySelector(${JSON.stringify(cardSelector)});
+      const tabbar = document.querySelector(".tabbar");
+      const composer = document.querySelector(".say");
+      const barTopCandidates = [window.innerHeight];
+      if (tabbar) { const r = tabbar.getBoundingClientRect(); if (r.height > 0 && r.top > 100) barTopCandidates.push(r.top); }
+      if (composer) { const r = composer.getBoundingClientRect(); if (r.height > 0 && r.top > 100) barTopCandidates.push(r.top); }
+      const barTop = Math.min(...barTopCandidates);
+      const rows = [...card.querySelectorAll(".gl-row")];
+      const rowsVisible = rows.length === 3 && rows.every(el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= -1 && r.bottom <= barTop + 1;
+      });
+      const btn = card.querySelector('[data-main-button=""]');
+      const br = btn.getBoundingClientRect();
+      const targets = [...card.querySelectorAll('button, summary, [role="tab"]')].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      const minTargetH = Math.min(...targets.map(el => el.getBoundingClientRect().height));
+      return {
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        barTop: Math.round(barTop),
+        rowsVisible,
+        btnTop: Math.round(br.top),
+        btnBottom: Math.round(br.bottom),
+        btnHeight: Math.round(br.height),
+        minTargetH: Math.round(minTargetH),
+      };
+    })()`)
+
+  // 3a. Quest page visibility at 360x640 and 390x664 across harmless, payments, data, longWords
+  for (const vp of [{ width: 360, height: 640 }, { width: 390, height: 664 }] as const) {
+    await page.setViewport({ width: vp.width, height: vp.height, mobile: true, theme: "dark" })
+    for (const q of [liveData.byKey.harmless, liveData.byKey.payments, liveData.byKey.data, liveData.byKey.longWords]) {
+      await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/quest/${q.id}`)}`)
+      await page.waitFor(
+        `document.querySelector(".gq-page")?.getAttribute("data-quest") === ${JSON.stringify(q.id)} && Boolean(document.querySelector('[data-golive-card="true"] [data-main-button=""]'))`,
+        `quest ${q.id} at ${vp.width}x${vp.height}`,
+      )
+      await page.eval(`(() => { const s = document.querySelector(".gq-scroll"); if (s) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+      const fit = await measureFit('[data-golive-card="true"]')
+      need(!fit.overflowX, `${q.id} @ ${vp.width}x${vp.height}: horizontal overflow (${fit.scrollWidth} > ${fit.clientWidth})`)
+      need(fit.rowsVisible, `${q.id} @ ${vp.width}x${vp.height}: all 3 answers must be visible above ${fit.barTop}px without scrolling (${JSON.stringify(fit)})`)
+      need(fit.btnTop >= 0 && fit.btnBottom <= fit.barTop + 1, `${q.id} @ ${vp.width}x${vp.height}: Go live button (${fit.btnTop}..${fit.btnBottom}) must be fully visible above ${fit.barTop}px`)
+      need(fit.minTargetH >= 44, `${q.id} @ ${vp.width}x${vp.height}: interactive control < 44px (${fit.minTargetH}px)`)
+    }
+
+    // 3b. Conversation card visibility at 360x640 and 390x664
+    await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/chat`)}`)
+    await page.waitFor(
+      `Boolean(document.querySelector('.gchat-qcard[data-quest="${liveData.byKey.harmless.id}"][data-golive-card="true"] [data-main-button=""]'))`,
+      `chat card at ${vp.width}x${vp.height}`,
+    )
+    await page.eval(`(() => {
+      const card = document.querySelector('.gchat-qcard[data-quest="${liveData.byKey.harmless.id}"]');
+      card.scrollIntoView({ block: "start" });
+      return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()`)
+    const chatFit = await measureFit(`.gchat-qcard[data-quest="${liveData.byKey.harmless.id}"]`)
+    need(!chatFit.overflowX, `chat card @ ${vp.width}x${vp.height}: horizontal overflow`)
+    need(chatFit.rowsVisible, `chat card @ ${vp.width}x${vp.height}: all 3 answers must fit above composer/bar (${JSON.stringify(chatFit)})`)
+    need(chatFit.btnTop >= 0 && chatFit.btnBottom <= chatFit.barTop + 1, `chat card @ ${vp.width}x${vp.height}: Go live button (${chatFit.btnTop}..${chatFit.btnBottom}) must fit above ${chatFit.barTop}px`)
+  }
+
+  // 3c. Tap picture switches Before -> After without height jump; tap Before tab switches back
+  await page.setViewport({ width: 390, height: 664, mobile: true, theme: "dark" })
+  await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/quest/${liveData.byKey.harmless.id}`)}`)
+  await page.waitFor(`document.querySelector(".gl-pair-img")?.complete && document.querySelector(".gl-pair-img")?.naturalWidth > 0`, "before image loaded")
+
+  const beforeState = await page.eval<{ src: string; stageH: number; pairH: number; side: string; tapX: number; tapY: number; text: string }>(`(() => {
+    const pair = document.querySelector(".gl-pair");
+    const stage = pair.querySelector(".gl-pair-stage");
+    stage.scrollIntoView({ block: "center" });
+    const r = stage.getBoundingClientRect();
+    return {
+      src: pair.querySelector(".gl-pair-img").getAttribute("src"),
+      stageH: Math.round(r.height),
+      pairH: Math.round(pair.getBoundingClientRect().height),
+      side: pair.getAttribute("data-side"),
+      tapX: Math.round(r.left + r.width / 2),
+      tapY: Math.round(r.top + r.height / 2),
+      text: pair.querySelector(".gl-pair-state").textContent,
+    };
+  })()`)
+  need(beforeState.side === "before" && beforeState.src.includes(GOLIVE_BEFORE_ID), `Initial picture should be Before: ${JSON.stringify(beforeState)}`)
+
+  await page.touchTap(beforeState.tapX, beforeState.tapY)
+  await page.waitFor(`document.querySelector(".gl-pair")?.getAttribute("data-side") === "after" && document.querySelector(".gl-pair-img")?.complete && document.querySelector(".gl-pair-img")?.naturalWidth > 0`, "after image loaded after tap")
+
+  const afterState = await page.eval<{ src: string; stageH: number; pairH: number; side: string; text: string; beforeTabX: number; beforeTabY: number; afterSelected: string | null }>(`(() => {
+    const pair = document.querySelector(".gl-pair");
+    const stage = pair.querySelector(".gl-pair-stage");
+    const tabs = [...pair.querySelectorAll('[role="tab"]')];
+    const br = tabs[0].getBoundingClientRect();
+    return {
+      src: pair.querySelector(".gl-pair-img").getAttribute("src"),
+      stageH: Math.round(stage.getBoundingClientRect().height),
+      pairH: Math.round(pair.getBoundingClientRect().height),
+      side: pair.getAttribute("data-side"),
+      text: pair.querySelector(".gl-pair-state").textContent,
+      beforeTabX: Math.round(br.left + br.width / 2),
+      beforeTabY: Math.round(br.top + br.height / 2),
+      afterSelected: tabs[1].getAttribute("aria-selected"),
+    };
+  })()`)
+  need(afterState.side === "after" && afterState.src.includes(GOLIVE_AFTER_ID), `Tap must switch to After: ${JSON.stringify(afterState)}`)
+  need(afterState.afterSelected === "true" && afterState.text.includes("After"), `Screen-reader/tab state must say After: ${JSON.stringify(afterState)}`)
+  need(Math.abs(afterState.stageH - beforeState.stageH) <= 1 && Math.abs(afterState.pairH - beforeState.pairH) <= 1,
+    `Picture height jumped on switch: stage ${beforeState.stageH}->${afterState.stageH}, pair ${beforeState.pairH}->${afterState.pairH}`)
+
+  await page.touchTap(afterState.beforeTabX, afterState.beforeTabY)
+  await page.waitFor(`document.querySelector(".gl-pair")?.getAttribute("data-side") === "before"`, "Before tab switches back")
+
+  // 3d. Stop asks first (first tap arms, does not stop the quest)
+  const stopPos = await page.eval<{ x: number; y: number }>(`(() => {
+    const btn = document.querySelector('[data-golive-card="true"] [data-move="stop"]');
+    btn.scrollIntoView({ block: "center" });
+    const r = btn.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`)
+  await page.touchTap(stopPos.x, stopPos.y)
+  await page.waitFor(`document.querySelector('[data-golive-card="true"] [data-move="stop"]')?.getAttribute("data-armed") === "true"`, "Stop asks first")
+  const stillPush = await page.eval<string | null>(`document.querySelector(".gq-page")?.getAttribute("data-state")`)
+  need(stillPush === "push?", `First tap on Stop must not stop quest: state=${stillPush}`)
+
+  // 3e. Missing picture shows one-line fallback message
+  await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/quest/${liveData.byKey.missingShot.id}`)}`)
+  await page.waitFor(`Boolean(document.querySelector(".gl-pair-missing"))`, "missing picture fallback shown")
+  const missText = await page.eval<string>(`document.querySelector(".gl-pair-missing").textContent.trim()`)
+  need(missText.length > 0 && !missText.includes("\n"), `Missing picture fallback must be one line: "${missText}"`)
+
+  await page.close()
+  console.log("Browser checks passed (360x640 & 390x664 touch visibility, 44px targets, tap switch with 0px height jump, Stop asks first, missing picture fallback).")
+} finally {
+  await browser.close()
+  await ichor.close()
+}

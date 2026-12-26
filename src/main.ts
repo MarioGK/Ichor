@@ -12,7 +12,7 @@ import { care, careNow, undo } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -86,6 +86,8 @@ const safety = {
   "cache-control": "no-store",
   ...(https && { "strict-transport-security": "max-age=31536000" }),
 }
+/** Only the page of the owner may show another page in a frame, and only the one of the quota. */
+const ownerRules = `${safety["content-security-policy"]}; frame-src ${quota.quotaPage}`
 function guard(r: Response) {
   for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
   return r
@@ -251,7 +253,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const project = opt(x.project, id)
     return { found: { ask, hits: search(me, { project, text: q }) } }
   },
-  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.id) },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   async "agent.say"(x) {
     const q = quest(x.quest)
@@ -411,10 +413,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
   "rent.of": setRentOf,
-  "rent.key": x => setRentKey(x),
+  "rent.key": async x => { const a = await setRentKey(x); if (!a.rentKey.ok) no(a.rentKey.why ?? "Nothing was saved."); return a },
   "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  // Saving the work of each takes a while, so nobody is kept waiting for the answer.
+  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
   words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
@@ -645,8 +649,9 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const x = await body(r)
       // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
       if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-      act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
-      return Response.json(withTasks(get("quest", q.id)!))
+      const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+      const out = withTasks(get("quest", q.id)!)
+      return Response.json(res?.note ? { ...out, note: res.note } : out)
     }
   }
   return missing()
@@ -664,7 +669,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -717,7 +722,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
   if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
-  if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
+  if (first === "quota" && more === undefined) return await quota.route(r, rest, ours(r), stopping, origin || url.origin)
   if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -799,6 +804,13 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const me = session(r)
     if (!me) return wrong(401, "Sign in first.")
     return changesRoute(r, url, me)
+  }
+  if (first === "looks" && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return toPage()
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    const { looksRoute } = await import("./looks/serve.ts")
+    return await looksRoute(path) ?? missing()
   }
   return new Response("Nothing here.", { status: 404 })
 }

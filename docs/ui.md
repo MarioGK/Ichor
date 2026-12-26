@@ -54,7 +54,7 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 
 People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
 
-Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
+Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
 
@@ -79,3 +79,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 - `kit.tsx` and `kit.css` hold every shared part. A page takes them and brings only its own layout. No second button, card, tooltip or meter.
 - No library. No build step. Load what is large only when it is shown.
 - AGENTS.md counts, above all "Great on the phone" and "Proof, not words".
+
+## Pre-"Go live" card (for Quest page, Conversation, Board, and Inbox)
+
+`GoLiveCard` in `src/web/game/golive.tsx` (`golive.css`) is the one gold card shown for a quest in state `push?` (never for guests or archived workspaces). It uses only parts from `kit.tsx`, takes all wording from `src/notice.ts`, and reads no global state so the inbox (Quest 17) can drop it in unchanged. Pass `quest` (fields used by `noticeOf`), `moves` (ordered `Move[]` such as Go live / Add it to the project, Change something, and Stop with `asksFirst: true`), and `onMove(move)`; optional `header`, `composer`, `footer`, `expandedMoveId`, `busyId`, `disabled`, `mediaUrl`, `title`, and `as` adapt the outer forged `Plate` to each surface without duplicating buttons or sentences.
