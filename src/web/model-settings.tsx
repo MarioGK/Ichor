@@ -1,16 +1,17 @@
 /** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
 import { useMemo, useState } from "react"
-import type { ModelStats } from "../model-history.ts"
+import { recentModelHistory, type ModelStats } from "../model-history.ts"
 import { changes, sets, type SetId } from "../model-sets.ts"
 import { isThere, label, splitModel } from "../model-words.ts"
 import type { Project, Tier } from "../types.ts"
 import { isOwner } from "../rights.ts"
-import { change, useLive } from "./live.ts"
-import { ModelPick, useModels, type ModelsHook } from "./models.tsx"
+import { ModelHistory } from "./game/model-report.tsx"
+import { change, useAllTasks, useLive } from "./live.ts"
+import { limitFor, limitNotice, ModelPick, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
 import { Any, Choice, Own, Section } from "./settings/row.tsx"
 import { items } from "./settings/tab.ts"
 import { TeachLink } from "./teach/link.tsx"
-import { Icon } from "./ui.tsx"
+import { Icon, useNow } from "./ui.tsx"
 
 export const MODEL_ITEMS = items({
   sets: { name: "Ready sets", what: "Fills all five roles at once. You see what changes before it does.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. You can change each role afterwards.", words: "preset balanced best saving quick" },
@@ -33,21 +34,36 @@ const TIER_NAMES: Record<Tier, string> = {
 
 const MAX_ALLOWED = 20
 
+function PreviewLimit({ model }: { model: CatalogModel }) {
+  const now = Math.max(useNow(), Date.now())
+  // When the first server resets, the others may still be limited.
+  const limit = model.limit?.until !== undefined && model.limit.until <= now
+    ? limitFor(model.key, model.servers, undefined, now)
+    : model.limit
+  const notice = limitNotice(limit, now)
+  return notice ? <span className="mp-limit">{notice}</span> : null
+}
+
 export function ModelSettings({
   p,
   catalog,
   history,
+  initialPreview,
 }: {
   p: Project
   /** Optional overrides for tests. */
+  initialPreview?: SetId
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
 }) {
   const fetched = useModels()
   // The words about models speak for the owner, so only the owner writes them.
-  const owner = isOwner(useLive().me)
+  const { me, quest } = useLive()
+  const owner = isOwner(me)
+  const tasks = useAllTasks()
+  const report = useMemo(() => recentModelHistory(quest, tasks, p.id), [quest, tasks, p.id])
   const cat = catalog ?? fetched
-  const [previewId, setPreviewId] = useState<SetId | undefined>()
+  const [previewId, setPreviewId] = useState<SetId | undefined>(initialPreview)
   const [dupNote, setDupNote] = useState<Partial<Record<Tier, string>>>({})
 
   const [why, setWhy] = useState("")
@@ -125,7 +141,7 @@ export function ModelSettings({
       const allowed = p.allowed?.[tier] ?? []
       return <div key={tier} className="ms-tier">
         <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}
-          draw={(m, put) => <ModelPick value={m} onPick={m => { if (m) put(m) }} label={`Model of the ${name}`} tier={tier} project={p.id} first={inUse} catalog={catalog} history={history} />}>
+          draw={(m, put) => <ModelPick value={m} onPick={m => { if (m) put(m) }} label={`Model of the ${name}`} tier={tier} project={p.id} first={inUse} catalog={catalog} history={history} report={report} />}>
         <details className="st-fold">
           <summary className="fold-sum"><Icon name="down" size={14} />{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
           <div className="ms-allowed">
@@ -185,6 +201,7 @@ export function ModelSettings({
               disabled={allowed.length >= MAX_ALLOWED}
               catalog={catalog}
               history={history}
+              report={report}
             />
             {dupNote[tier] && <p className="dim">{dupNote[tier]}</p>}
           </div>
@@ -195,6 +212,7 @@ export function ModelSettings({
 
   return <div className="ms-section">
     {why && <p className="st-note" data-bad="" role="alert">Not saved. {why}</p>}
+    <ModelHistory workspace={p.name} report={report} name={m => cat.models.length ? displayChip(m) : m}>
     <Section><Own s={MODEL_ITEMS.sets}>
     <div className="ms-sets">
       <div className="ms-sets-grid" role="group" aria-label="Ready model sets">
@@ -221,20 +239,21 @@ export function ModelSettings({
           <small>{previewSet.about}</small>
         </div>
         <ul className="ms-diff">
-          {previewDiff.map(d => (
-            <li key={d.tier}>
+          {previewDiff.map(d => {
+            const key = splitModel(d.to).key
+            const model = cat.models.find(m => m.key === key)
+            return <li key={d.tier}>
               <span className="ms-diff-tier">{TIER_NAMES[d.tier]}</span>
-              {d.same ? (
-                <span className="ms-diff-same">{displayChip(d.from) || "None"} — stays the same</span>
-              ) : (
-                <>
-                  <span className="ms-diff-from">{displayChip(d.from) || "None"}</span>
-                  <span className="ms-diff-arrow" aria-hidden="true">→</span>
-                  <span className="ms-diff-to">{displayChip(d.to)}</span>
-                </>
-              )}
+              {!d.same && <>
+                <span className="ms-diff-from">{displayChip(d.from) || "None"}</span>
+                <span className="ms-diff-arrow" aria-hidden="true">→</span>
+              </>}
+              <span className={d.same ? "ms-diff-same" : "ms-diff-to"}>
+                {displayChip(d.to) || "None"}{d.same && " — stays the same"}
+                {model?.limit && <PreviewLimit model={model} />}
+              </span>
             </li>
-          ))}
+          })}
         </ul>
         <div className="orders">
           <button
@@ -261,5 +280,6 @@ export function ModelSettings({
         <TeachLink project={p.id} />
       </div>}
     </Section>
+    </ModelHistory>
   </div>
 }

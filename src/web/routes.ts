@@ -58,6 +58,10 @@ export function cityPath(projectId: string, key: string, questId?: string): stri
   return questId ? `${path}/${encodeURIComponent(questId)}` : path
 }
 
+export function citadelPath(projectId: string): string {
+  return `w/${encodeURIComponent(projectId)}/citadel`
+}
+
 /** Encodes a folder file path so its slashes survive the hash route reader. */
 export function folderHref(path?: string): string {
   return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
@@ -162,6 +166,9 @@ export function parseRoute(hash: string): Route {
   const id = at === "w" ? decodeSeg(rawId) : rawId
   const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
   if (at === "w" && id) {
+    if (view === "citadel" && segs.length === 3) {
+      return { name: "workspace-atlas", at, id, view, quest, raw, matched: true }
+    }
     if (view === "chat" && segs.length <= 4) {
       const name = "workspace-chat" as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }

@@ -37,6 +37,48 @@
   min-width: 0;
 }
 
+/* Keep the actions beside the title and give the Gods the whole chat column. */
+.gchat-head:has(.mp-head-models[data-multiple]) {
+  flex-wrap: wrap;
+}
+
+.gchat-head .mp-head-models[data-multiple] {
+  order: 1;
+  flex: 0 0 100%;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+}
+
+.mp-head-god {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@container gchat-head (min-width: 560px) {
+  .mp-head-god {
+    grid-template-columns: fit-content(35%) minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+.mp-head-god .mp-head-btn.mp-trigger {
+  height: auto;
+  width: 100%;
+  padding-block: 4px;
+}
+
+.mp-head-god .mp-head-btn .mp-trigger-val,
+.mp-head-god .mp-head-val {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+
 .gchat-head[data-tone="run"] {
   border-bottom-color: color-mix(in srgb, var(--blood) 50%, var(--seam));
 }
@@ -901,6 +943,24 @@ a.gchat-sline-text {
   border-left: 2px solid var(--wait);
 }
 
+.gchat-qrow[data-first="true"] {
+  border-color: var(--silver-mid);
+  border-left: 2px solid var(--silver-bright);
+}
+
+.gchat-first-mark {
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.gchat-qrow-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 8px;
+}
+
 .gchat-qrow-bar {
   display: flex;
   align-items: center;
@@ -930,6 +990,18 @@ a.gchat-sline-text {
   cursor: default;
 }
 
+a.gchat-qrow-hit,
+a.gchat-qcard-hit {
+  -webkit-user-drag: none;
+}
+
+a .gchat-qtitle-text {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.gchat-qcard-hit:focus-visible,
 .gchat-qrow-hit:focus-visible {
   outline: 2px solid var(--blood-bright);
   outline-offset: -2px;
@@ -971,6 +1043,16 @@ a.gchat-sline-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gchat-qrow[data-first="true"] .gchat-qrow-now,
+.gchat-qrow[data-moved-up="true"] .gchat-qrow-now {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--silver);
+  line-height: 1.32;
 }
 
 .gchat-qrow-end {
@@ -1378,15 +1460,19 @@ a.gchat-sline-text {
 
   /* A long count line stands under the name row, from the sign to the edge, so that all of it is read.
      It stays inside the name button: a tap on it opens the sheet. */
-  .gchat-head[data-wide] {
+  .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) {
     padding-bottom: 20px;
   }
 
-  .gchat-head[data-wide] .gchat-head-line {
+  .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) .gchat-head-line {
     position: absolute;
     left: 56px;
     right: 10px;
     bottom: 4px;
+  }
+
+  .gchat-head:has(.mp-head-models[data-multiple]) .gchat-head-line {
+    white-space: normal;
   }
 
   .gchat-icon-btn.gchat-back {
@@ -1430,6 +1516,58 @@ a.gchat-sline-text {
 
   .gchat-msg[data-from="me"] {
     max-width: 94%;
+  }
+
+  /* Metadata is a grid item, then two nested wrapping flex rows. Let
+     each shrink inside its parent, including the sign's padding and border. */
+  .gchat-msg-meta,
+  .gchat-signs,
+  .gchat-sign {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .gchat-sign > span:not(.gchat-sign-dot) { min-width: 0 }
+  a.gchat-sign { min-width: 44px; min-height: 44px }
+
+  .gchat-msg:has(.md-table-wrap, .md-chart) { width: 100% }
+  .gchat-msg-body:has(.md-table-wrap, .md-chart) { width: 100% }
+  .gchat-msg .md-chart { grid-template-columns: minmax(0, 1fr) }
+  .gchat-msg .md-chart-svg { min-width: 0 }
+
+  .gchat-msg .md-table {
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .gchat-msg .md-table :is(th, td) {
+    padding-inline: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Beyond four columns, keep the heading beside each value instead
+     of squeezing the text into columns only a few letters wide. */
+  .gchat-msg .md-table:has(.md-cell-heading) {
+    display: block;
+
+    thead { display: none }
+    tbody, tr { display: block }
+    tr + tr { border-top: 2px solid var(--seam-2) }
+    td {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      gap: 8px;
+      max-width: none;
+      padding-inline: 10px;
+      text-align: left;
+    }
+    .md-cell-heading {
+      display: block;
+      color: var(--dim);
+      font-weight: 650;
+    }
   }
 
   .gchat-qrow,
@@ -1496,12 +1634,6 @@ a.gchat-sline-text {
 /* On a phone the bar at the bottom has the map. */
 @media (max-width: 759px) {
   .gchat-map { display: none }
-}
-
-/* Small signs keep their size, and the thumb has room around them. */
-@media (max-width: 759px) {
-  a.gchat-sign { position: relative }
-  a.gchat-sign::after { content: ""; position: absolute; inset: -12px -4px }
 }
 
 /* A quest that waits is calm, not red. */

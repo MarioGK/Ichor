@@ -375,7 +375,7 @@ const FULL: Pickable[] = [
       { at: at(17), what: "done", n: 1, server: "delta" },
     ]),
     // Task 4: model changed in the middle after a real fault (neon fails -> opus takes over and finishes in 12m).
-    // Neon gets 1 task / 0 firstTry (6m); opus gets 1 task / 1 firstTry (12m).
+    // Neon gets 1 task / 0 firstTry (6m); opus finishes the rescue without a first try.
     mkQ("c4", 4, [
       { at: at(0), what: "begun", n: 1, server: "gamma", model: "antigravity/gemini-4-neon:high" },
       { at: at(6), what: "again", n: 1, server: "gamma", model: "antigravity/gemini-4-neon:high", cause: "fault", why: "Broken build." },
@@ -432,8 +432,8 @@ const FULL: Pickable[] = [
   const sonnet = hc["claudeAgent/claude-sonnet-5-6"]
   const haiku = hc["claudeAgent/claude-haiku-5-5"]
 
-  // Opus: c1 (10m, 1st), c2 (8m, 1st), c4 rescue (12m, 1st) -> 3 tasks, 3 firstTry, median 10m.
-  need(!!opus && opus.tasks === 3 && opus.firstTry === 3 && opus.medianMinutes === 10, `Opus complex stats wrong: ${JSON.stringify(opus)}`)
+  // Opus: c1 (10m, 1st), c2 (8m, 1st), c4 rescue excluded -> 2 tasks, 2 firstTry, median 9m.
+  need(!!opus && opus.tasks === 2 && opus.firstTry === 2 && opus.medianMinutes === 9, `Opus complex stats wrong: ${JSON.stringify(opus)}`)
   // Neon: c3 (14m, 1st), c4 fault (6m, not 1st), c5 check-fault+retry (5+5=10m, not 1st) -> 3 tasks, 1 firstTry, median 10m.
   need(!!neon && neon.tasks === 3 && neon.firstTry === 1 && neon.medianMinutes === 10, `Neon complex stats wrong: ${JSON.stringify(neon)}`)
   // Sonnet: only c6 repair task (9m, 1st). Planned c3/c6-4, missing-time c6-5, running c6-6, and p2 c7 all excluded.

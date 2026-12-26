@@ -9,10 +9,11 @@ import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
 import { levelOf } from "../../level.ts"
+import type { ModelNames } from "../../model-words.ts"
 import { noticeOf } from "../../notice.ts"
 import { can } from "../../rights.ts"
 import { caseLookingLine } from "../../slow-words.ts"
-import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
+import { inferStuckCause, lookOnly, modelChoiceName, needsYou } from "../../status.ts"
 import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
@@ -62,6 +63,7 @@ type QuestWithCampaign = Quest & { campaign?: { id: string; name: string; order:
 // --- Public input & ETA model types ---
 
 export type QuestGlanceCtx = {
+  modelNames?: ModelNames
   tasks: readonly Task[]
   project?: Project
   quests?: readonly Quest[]
@@ -948,10 +950,7 @@ export const passedFirstTry = (q: Pick<Quest, "round" | "events">) =>
 
 // --- Quest text builders (plain human words, <= 90 chars per line) ---
 
-const isJoinTask = (t: Task, q: Quest): boolean => {
-  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
-  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
-  if (t.state === "done") return false
+function lastBackIsMerge(q: Quest): boolean {
   const evs = q.events ?? []
   for (let i = evs.length - 1; i >= 0; i--) {
     const e = evs[i]!
@@ -959,6 +958,13 @@ const isJoinTask = (t: Task, q: Quest): boolean => {
     if (e.what === "planned" || e.what === "posted") break
   }
   return false
+}
+
+const isJoinTask = (t: Task, q: Quest): boolean => {
+  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
+  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
+  if (t.state === "done") return false
+  return lastBackIsMerge(q)
 }
 
 function cleanGoalText(goal?: string): string {
@@ -1402,14 +1408,18 @@ function buildDoing(
     }
 
     if (!out.length && q.state === "working" && !an.openWait.open && !(!q.anyway && q.behind?.length)) {
-      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined) {
+      const allDone = qTasks.length > 0 && qTasks.every(t => t.state === "done")
+      if (
+        (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined)
+        || (allDone && lastBackIsMerge(q))
+      ) {
         out.push({
           key: `join-${q.id}`,
           who: leader ? leaderName : "Ichor",
           ...(leader && { sigil: leader.avatar }),
           kind: leader ? "leader" : "ichor",
           does: `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`,
-          since: an.lastEvent.at,
+          since: an.lastEvent?.at ?? q.at,
         })
       } else if (qTasks.some(t => t.role === "repair" && t.state === "waiting" && isJoinTask(t, q))) {
         out.push({
@@ -1419,7 +1429,7 @@ function buildDoing(
           does: "Preparing to join it with what went live meanwhile",
           since: an.lastEvent?.at ?? q.at,
         })
-      } else if (qTasks.length > 0 && qTasks.every(t => t.state === "done")) {
+      } else if (allDone) {
         out.push({
           key: `prep-judge-${q.id}`,
           who: "Ichor",
@@ -1757,20 +1767,26 @@ function buildDone(q: Quest, qTasks: readonly Task[], an: QuestAnalysis): Line[]
   return out
 }
 
-function buildYou(q: Quest, opts: { live?: boolean; archived?: boolean; guest?: boolean }): { text: string; moves: Move[] } | undefined {
+export function modelFromMove(id: string): string | undefined {
+  return id.startsWith("model:") ? id.slice("model:".length) : undefined
+}
+
+type YouOptions = { live?: boolean; archived?: boolean; guest?: boolean; modelNames?: ModelNames }
+
+function buildYou(q: Quest, opts: YouOptions): { text: string; moves: Move[] } | undefined {
   const you = allYou(q, opts)
-  return you && { ...you, moves: you.moves.filter(m => can(q, (m.id.startsWith("model:") ? "model" : m.id) as ActionWhat)) }
+  return you && { ...you, moves: you.moves.filter(m => can(q, (modelFromMove(m.id) !== undefined ? "model" : m.id) as ActionWhat)) }
 }
 function allYou(
   q: Quest,
-  opts: { live?: boolean; archived?: boolean; guest?: boolean },
+  opts: YouOptions,
 ): { text: string; moves: Move[] } | undefined {
   if (opts.guest || opts.archived || !needsYou(q)) return undefined
 
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
     const free = q.wants.models.filter(m => m.until === undefined)
     const moves: Move[] = free.slice(0, 3).map((m, i) => {
-      const label = shortModel(m.model, 24) ?? "Another model"
+      const label = modelChoiceName(m.model, opts.modelNames)
       return {
         id: `model:${m.model}`,
         say: label,
@@ -1838,6 +1854,18 @@ function allYou(
       moves: [
         { id: "say", say: "Answer", tip: "Answer the God's question for this quest.", main: true },
         { id: "stop", say: "Stop", tip: "Stop this quest.", asksFirst: true },
+      ],
+    }
+  }
+  if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length && (q.behindStopped ?? []).some(n => q.behind!.includes(n))) {
+    const stopped = [...new Set(q.behindStopped!)].filter(n => q.behind!.includes(n))
+    const text = stopped.length === 1
+      ? `Quest ${stopped[0]} was stopped. Restart it or open Details to skip the wait.`
+      : "An earlier quest was stopped. Restart it or open Details to skip the wait."
+    return {
+      text,
+      moves: [
+        { id: "stop", say: "Stop", tip: "Close this quest without starting it.", asksFirst: true },
       ],
     }
   }
@@ -2064,6 +2092,7 @@ function getAnalysis(q: Quest, qTasks: readonly Task[], now: number): QuestAnaly
 }
 
 type QuestCacheEntry = {
+  modelNames?: ModelNames
   project?: Project
   guest: boolean
   tasks: readonly Task[]
@@ -2142,6 +2171,7 @@ function questGlanceInternal(
   slots: number,
   now: number,
   guest: boolean,
+  modelNames?: ModelNames,
 ): QuestGlance {
   const closed = q.state === "delivered" || q.state === "stopped"
   const bucket = closed ? 0 : Math.floor(now / TIME_BUCKET_MS)
@@ -2159,6 +2189,7 @@ function questGlanceInternal(
     hit
     && hit.project === project
     && hit.guest === guest
+    && hit.modelNames === modelNames
     && hit.leader === leader
     && hit.behindKey === behindKey
     && hit.etaModel === model
@@ -2182,7 +2213,7 @@ function questGlanceInternal(
   const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
     : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
   const done = buildDone(q, qTasks, an)
-  const you = buildYou(q, { live, archived, guest })
+  const you = buildYou(q, { live, archived, guest, modelNames })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
   const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)
@@ -2206,7 +2237,7 @@ function questGlanceInternal(
     stats,
   }
 
-  questCache.set(q, { project, guest, tasks: qTasks, leader, behindKey, etaModel: model, slots, bucket, value })
+  questCache.set(q, { project, guest, modelNames, tasks: qTasks, leader, behindKey, etaModel: model, slots, bucket, value })
   return value
 }
 
@@ -2243,7 +2274,7 @@ export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
   }
   const model = ctx.etaModel ?? (ctx.quests?.length ? getCachedEtaModel(ctx.quests, ctx.tasks, q.project, undefined, now) : undefined)
   const slots = countSlots(ctx.servers)
-  return questGlanceInternal(q, qTasks, ctx.project, leader, questByN, tasksByQuest, model, slots, now, guest)
+  return questGlanceInternal(q, qTasks, ctx.project, leader, questByN, tasksByQuest, model, slots, now, guest, ctx.modelNames)
 }
 
 // --- GodGlance ---

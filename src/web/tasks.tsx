@@ -2,10 +2,12 @@
 import { memo, useEffect, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
 import type { Quest, Role, Run, Task } from "../types.ts"
+import { questCiteAttr } from "./cite.tsx"
 import { ChangeCount } from "./diff-lazy.tsx"
 import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
+import { ScoutNote } from "./report-body.tsx"
 import { TaskProofLine } from "./proof.tsx"
 import { TaskRule } from "./teach/why.tsx"
 import { Icon, span, useNow } from "./ui.tsx"
@@ -89,6 +91,7 @@ function TaskMark({ state }: { state: TaskVisualState }) {
 export type TaskListProps = {
   q: Quest
   tasks: Task[]
+  citeDisabled?: boolean
   now?: number
   scope?: PlaceScope
   place?: PlaceFn
@@ -105,6 +108,7 @@ function TaskRow({
   q,
   t,
   tasks,
+  citeDisabled,
   now,
   scope,
   place,
@@ -117,6 +121,7 @@ function TaskRow({
   q: Quest
   t: Task
   tasks: Task[]
+  citeDisabled?: boolean
   now?: number
   scope?: PlaceScope
   place?: PlaceFn
@@ -192,6 +197,9 @@ function TaskRow({
   }, [cacheKey, preloadedCount, hasChangesLink, loadTaskCount, q.id, t.n])
 
   const count = preloadedCount ?? loadedCount
+  const [localOpen, setLocalOpen] = useState(false)
+  const detailsOpen = onToggleDetails ? isOpen : isOpen || localOpen
+  const taskCite = questCiteAttr(q, { task: t, disabled: citeDisabled })
 
   return <li
     ref={rowRef}
@@ -201,6 +209,7 @@ function TaskRow({
     data-target={`task:${t.id}`}
     data-task={st}
     data-flash={flashed || undefined}
+    {...taskCite}
   >
     <div className="task-lead">
       <TaskMark state={st} />
@@ -228,7 +237,7 @@ function TaskRow({
         <p className="task-again">{ts.again}</p>
       )}
 
-      <TaskProofLine q={q} task={t} />
+      <TaskProofLine q={q} task={t} citeDisabled={citeDisabled} />
 
       {hasAnyLink && scope && (
         <div className="task-links">
@@ -258,10 +267,11 @@ function TaskRow({
 
       <details
         className="task-details"
-        open={isOpen || undefined}
+        open={detailsOpen || undefined}
         onToggle={e => {
           const next = e.currentTarget.open
-          if (next !== isOpen) onToggleDetails?.(t.id, next)
+          if (!onToggleDetails) setLocalOpen(next)
+          else if (next !== isOpen) onToggleDetails(t.id, next)
         }}
       >
         <summary><Icon name="down" size={14} />Details</summary>
@@ -325,9 +335,9 @@ function TaskRow({
             </ol>
           </div>}
 
-          {t.summary && <div className="task-raw-block qp-task-result">
+          {(t.summary || (detailsOpen && t.summaryRef)) && <div className="task-raw-block qp-task-result">
             <span className="qp-kicker">Note for the next one</span>
-            <Markdown text={t.summary} place={place} />
+            <ScoutNote task={t} place={place} />
           </div>}
         </div>
       </details>
@@ -338,6 +348,7 @@ function TaskRow({
 export const TaskList = memo(function TaskList({
   q,
   tasks,
+  citeDisabled,
   now,
   scope,
   place,
@@ -356,6 +367,7 @@ export const TaskList = memo(function TaskList({
         q={q}
         t={t}
         tasks={tasks}
+        citeDisabled={citeDisabled}
         now={now}
         scope={scope}
         place={place}

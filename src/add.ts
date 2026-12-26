@@ -52,6 +52,7 @@ export type Look = {
   about?: string
   there?: { id: string; name: string; archived: boolean }
   fault?: Fault
+  accessWarning?: string
   notes?: string[]
 }
 
@@ -140,9 +141,10 @@ type CachedGhRepo = { status: 200; data: GhRepoData }
 const reposCache = new Map<string, Timed<RawRepo[]>>()
 const ghRepoCache = new Map<string, Timed<CachedGhRepo>>()
 const seeCache = new Map<string, Timed<{ reply: SeeReply; facts: Facts }>>()
-const factsCache = new Map<string, Timed<Facts>>()
+// Undefined means still looking, null means the files could not be read.
+const factsCache = new Map<string, Timed<Facts | null>>()
+const inspectionKey = (url: string, branch: string) => `${repoKey(url)}\0${branch}`
 const aboutCache = new Map<string, Timed<string>>()
-const pendingHello = new Set<string>()
 
 // --- Address parsing ---
 
@@ -433,16 +435,16 @@ export function factsFrom(
   }
 }
 
-function joinWords(items: readonly string[]): string {
+function joinWords(items: readonly string[], conjunction = "and"): string {
   if (items.length <= 1) return items[0] ?? ""
-  if (items.length === 2) return `${items[0]} and ${items[1]}`
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+  return `${items.slice(0, -1).join(", ")} ${conjunction} ${items.at(-1)}`
 }
 
 /** Builds a 2 to 4 short line God greeting using only what was really seen. */
-export function helloText(name: string, facts?: Facts): string {
+export function helloText(name: string, facts?: Facts | null): string {
   const cleanName = cleanRepoText(name) || "this workspace"
   const greet = `I am the God of ${cleanName}. Tell me what you want built, and I will turn it into quests.`
+  if (facts === null) return `${greet}\nI could not read the repository files. Pick a wish below or write your own.`
   if (!facts) {
     return `${greet}\nI am still looking through the repository; pick a wish below or write your own.`
   }
@@ -465,14 +467,15 @@ export function helloText(name: string, facts?: Facts): string {
   const have: string[] = []
   const missing: string[] = []
   ;(facts.hasTests ? have : missing).push("tests")
-  ;(facts.hasReadme ? have : missing).push("a README")
+  if (facts.hasReadme) have.push("a README")
+  else missing.push("README")
   ;(facts.hasChecks ? have : missing).push("automatic checks")
   if (have.length && missing.length) {
-    lines.push(`It has ${joinWords(have)}, with no ${joinWords(missing)} yet.`)
+    lines.push(`It has ${joinWords(have)}, with no ${joinWords(missing, "or")} yet.`)
   } else if (have.length) {
     lines.push(`It has ${joinWords(have)}.`)
   } else {
-    lines.push(`There are no ${joinWords(missing)} yet.`)
+    lines.push(`There are no ${joinWords(missing, "or")} yet.`)
   }
   return lines.join("\n")
 }
@@ -484,7 +487,7 @@ const GENERAL_WISHES: readonly string[] = [
 ]
 
 /** Chooses exactly 3 complete wishes purely from structural facts (never from untrusted repo text). */
-export function helloWishes(facts?: Facts): string[] {
+export function helloWishes(facts?: Facts | null): string[] {
   if (!facts) return [...GENERAL_WISHES]
   const out: string[] = []
   const add = (w: string) => { if (out.length < 3 && !out.includes(w)) out.push(w) }
@@ -619,7 +622,8 @@ const ownOnlineServers = (): Server[] =>
     .filter(s => s.on && !s.rented && !s.only && s.load?.online)
     .sort((a, b) => a.id.localeCompare(b.id))
 
-const LS_REMOTE_SCRIPT = `GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=6' git -c protocol.ext.allow=never ls-remote --symref -- "$URL" HEAD 'refs/heads/*'`
+const LS_REMOTE = `GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=6' git -c protocol.ext.allow=never ls-remote --symref -- "$URL"`
+const LS_REMOTE_SCRIPT = `${LS_REMOTE} HEAD 'refs/heads/*'`
 
 /** Parses `git ls-remote --symref HEAD refs/heads/*` output into emptiness and default branch. */
 export function parseLsRemote(out: string): { empty: boolean; branch?: string } {
@@ -915,19 +919,21 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
         }
       }
 
+      let accessWarning: string | undefined
       if (!servers.length) {
-        notes.push("No own server answers right now.")
+        if (isPrivate) accessWarning = "GitHub shows this private repository, but no own server is online to reach it."
+        else notes.push("No own server answers right now.")
       } else if (isPrivate) {
         const left = deadline - Date.now()
         if (left > 500) {
           const checks = await Promise.all(servers.map(async s => ({ id: s.id, res: await lsRemote(s, url, left) })))
           const unreachable = checks.filter(c => !c.res.ok).map(c => c.id)
-          if (unreachable.length) {
-            notes.push(
-              unreachable.length === 1
-                ? `Server ${unreachable[0]} cannot reach this private repository yet.`
-                : `Servers ${unreachable.join(", ")} cannot reach this private repository yet.`,
-            )
+          if (unreachable.length === servers.length) {
+            const who = unreachable.length === 1 ? `server ${unreachable[0]}` : `servers ${joinWords(unreachable)}`
+            accessWarning = `GitHub shows this private repository, but ${who} cannot reach it yet.`
+          } else if (unreachable.length) {
+            const who = unreachable.length === 1 ? `Server ${unreachable[0]}` : `Servers ${joinWords(unreachable)}`
+            notes.push(`${who} cannot reach this private repository yet.`)
           }
           const sawEmpty = checks.some(c => c.res.ok && c.res.empty)
           if (sawEmpty) {
@@ -953,6 +959,7 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
         name,
         branch,
         private: isPrivate,
+        ...(accessWarning && { accessWarning }),
         ...(sizeKb !== undefined && { sizeKb }),
         ...(about && { about }),
         ...(there && { there }),
@@ -1059,6 +1066,56 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
   }
 }
 
+// Only an explicit branch choice needs this extra lookup.
+async function checkBranch(rawUrl: unknown, branch: unknown): Promise<Response> {
+  const parsed = parseAddress(rawUrl)
+  if (!parsed.ok) return wrong(400, parsed.text)
+  if (typeof branch !== "string" || !BRANCH_RE.test(branch) ||
+      branch.endsWith(".") || branch.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))) {
+    return wrong(400, "That is no branch name.")
+  }
+
+  const deadline = Date.now() + LOOK_TOTAL_MS
+  if (parsed.github) {
+    const { owner, repo } = parsed.github
+    const token = await keyFor(owner, repo)
+    const base = `${ghBase()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`
+    const read = (suffix: string) => safeFetch(base + suffix, {
+      token, timeoutMs: Math.min(API_CALL_MS, deadline - Date.now()), maxBytes: 256 * 1024,
+    })
+    const res = await read(`/${encodeURIComponent(branch)}`)
+    if (res.ok) {
+      try {
+        const data = JSON.parse(new TextDecoder().decode(res.bytes))
+        if (data?.name === branch) return Response.json({ exists: true })
+      } catch {}
+    } else if (res.status === 404) {
+      // GitHub hides inaccessible repositories behind the same 404 as missing branches.
+      const list = await read("?per_page=1")
+      if (list.ok) {
+        try {
+          const rows = JSON.parse(new TextDecoder().decode(list.bytes))
+          if (Array.isArray(rows)) return Response.json({ exists: rows.some(row => row?.name === branch) })
+        } catch {}
+      }
+    }
+  }
+
+  const ref = `refs/heads/${branch}`
+  for (const server of ownOnlineServers()) {
+    const left = deadline - Date.now()
+    if (left <= 300) break
+    const res = await run(server, `${LS_REMOTE} "$REF"`, { URL: parsed.url, REF: ref }, "", Math.min(left, LS_REMOTE_MS)).catch(() => undefined)
+    if (!res?.ok) continue
+    const exists = res.out.split("\n").some(line => {
+      const [hash, name] = line.split("\t")
+      return name === ref && GIT_SHA_RE.test(hash!)
+    })
+    return Response.json({ exists })
+  }
+  return wrong(503, "I could not check that branch. Check access to the repository and try again.")
+}
+
 // --- 3. POST /add/see ---
 
 async function poolMap<T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -1092,28 +1149,19 @@ function toDataUrl(bytes: Uint8Array, type: string): string | undefined {
   return `data:${type};base64,${Buffer.from(bytes).toString("base64")}`
 }
 
-function recordFacts(url: string, facts: Facts) {
-  const key = repoKey(url)
-  if (!key) return
+function recordInspection(url: string, branch: string, facts: Facts | null) {
+  const key = inspectionKey(url, branch)
+  // A slower failed attempt must never displace a successful read.
+  if (!facts && cacheGet(factsCache, key, FACTS_CACHE_MS)) return
   cacheSet(factsCache, key, facts, 200, FACTS_CACHE_MS)
-  for (const projectId of [...pendingHello]) {
-    const p = get("project", projectId)
-    if (!p || p.archived) {
-      pendingHello.delete(projectId)
-      continue
-    }
-    if (repoKey(p.url) !== key) continue
-    pendingHello.delete(projectId)
-    // Do not overwrite the hello if the person has written already.
-    if (all("message").some(m => m.project === p.id && m.from === "you")) continue
-    const old = get("message", `hello-${p.id}`)
-    if (!old) continue
-    save("message", {
-      ...old,
-      text: helloText(p.name, facts),
-      wishes: helloWishes(facts),
-    })
-  }
+  const p = existingFor(url)
+  if (!p || p.archived || p.branch !== branch) return
+  const old = get("message", `hello-${p.id}`)
+  if (!old) return
+  // A retry can improve a failed greeting, but never replace facts or a conversation.
+  if (old.text !== helloText(p.name) && !(facts && old.text === helloText(p.name, null))) return
+  if (all("message").some(m => m.project === p.id && m.from === "you")) return
+  save("message", { ...old, text: helloText(p.name, facts), wishes: helloWishes(facts) })
 }
 
 function isSafeRepoPath(path: string): boolean {
@@ -1325,7 +1373,7 @@ async function seeRepo(rawUrl: unknown, rawBranch: unknown): Promise<SeeReply | 
   const cacheKey = `${token ? sha(token) : ""}\0${ghBase()}\0${rawBase()}\0${parsed.url}\0${branch}`
   const cached = cacheGet(seeCache, cacheKey, SEE_CACHE_MS)
   if (cached) {
-    recordFacts(parsed.url, cached.facts)
+    recordInspection(parsed.url, branch, cached.facts)
     return cached.reply
   }
 
@@ -1333,18 +1381,17 @@ async function seeRepo(rawUrl: unknown, rawBranch: unknown): Promise<SeeReply | 
   let result: { reply: SeeReply; facts: Facts } | undefined
 
   if (parsed.github) {
-    result = await seeViaApi(parsed.github.owner, parsed.github.repo, parsed.url, branch, token, deadline)
+    result = await seeViaApi(parsed.github.owner, parsed.github.repo, parsed.url, branch, token, deadline).catch(() => undefined)
   }
   if (!result) {
     for (const s of ownOnlineServers()) {
       if (Date.now() + 1_000 >= deadline) break
-      result = await seeViaServer(s, parsed.url, branch, deadline)
+      result = await seeViaServer(s, parsed.url, branch, deadline).catch(() => undefined)
       if (result) break
     }
   }
+  recordInspection(parsed.url, branch, result?.facts ?? null)
   if (!result) return {}
-
-  recordFacts(parsed.url, result.facts)
   cacheSet(seeCache, cacheKey, result, 100, SEE_CACHE_MS)
   return result.reply
 }
@@ -1370,7 +1417,7 @@ function createWorkspace(
   const project = make(input)
   if (!project) return { wrong: "The workspace could not be created.", status: 500 }
 
-  const facts = cacheGet(factsCache, repoKey(project.url), FACTS_CACHE_MS)
+  const facts = cacheGet(factsCache, inspectionKey(project.url, project.branch), FACTS_CACHE_MS)
   save("message", {
     id: `hello-${project.id}`,
     project: project.id,
@@ -1380,7 +1427,6 @@ function createWorkspace(
     asks: false,
     at: Date.now(),
   })
-  if (!facts) pendingHello.add(project.id)
 
   return { id: project.id }
 }
@@ -1419,6 +1465,7 @@ export async function route(
   if (action === "look") {
     return Response.json(await lookRepo(x.text, { fresh: x.fresh === true }))
   }
+  if (action === "branch") return checkBranch(x.url, x.branch)
   if (action === "see") {
     const res = await seeRepo(x.url, x.branch)
     if ("wrong" in res) return wrong(res.status, res.wrong)

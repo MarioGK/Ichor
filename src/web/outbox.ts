@@ -1,7 +1,9 @@
 /** Sent messages wait here until the server confirms them with "got". */
 import { useSyncExternalStore } from "react"
 import type { Kind } from "../kinds.ts"
+import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL } from "../cite.ts"
 import { hide } from "../secret.ts"
+import type { CiteChange } from "../types.ts"
 
 export type Target = { project?: string }
 export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean }
@@ -21,6 +23,35 @@ export type DraftReply = {
   who: string
   text: string
 }
+export type DraftCiteChange = Omit<CiteChange, "commit">
+export type DraftCite = {
+  key: string
+  message?: string
+  sourceAt?: number
+  quest?: string
+  project?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: DraftCiteChange
+  where: string
+  text: string
+  of?: number
+  note?: string
+}
+export type WireCite = {
+  message?: string
+  quest?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: DraftCiteChange
+  text: string
+  of?: number
+  note?: string
+}
 export type OutboxItem = {
   id: string
   person: string
@@ -30,6 +61,7 @@ export type OutboxItem = {
   media?: string[]
   files?: StoredFile[]
   re?: DraftReply
+  cites?: DraftCite[]
   at: number
   wrong?: string
 }
@@ -44,6 +76,124 @@ export function parseDraftReply(x: unknown): DraftReply | undefined {
   const text = typeof o.text === "string" ? o.text : ""
   return { ...(message ? { message } : { quest: quest! }), who, text }
 }
+
+export function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
+  const o = x as Record<string, unknown>
+  const view = typeof o.view === "string" && o.view ? o.view : undefined
+  const path = typeof o.path === "string" && o.path ? o.path : undefined
+  const line = typeof o.line === "number" && Number.isInteger(o.line) && o.line >= 1 ? o.line : undefined
+  const to = typeof o.to === "number" && Number.isInteger(o.to) && o.to >= 1 ? o.to : undefined
+  const side = o.side === "old" || o.side === "new" ? o.side : undefined
+  if (!view || !path || line === undefined || !side) return undefined
+  return { view, path, line, ...(to !== undefined && to >= line ? { to } : {}), side }
+}
+
+/** Parses one DraftCite keeping only known fields. Drops unknown or malformed fields. */
+export function parseDraftCite(x: unknown, makeKey: () => string = makeId): DraftCite | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
+  const o = x as Record<string, unknown>
+  const message = typeof o.message === "string" && o.message ? o.message : undefined
+  const quest = typeof o.quest === "string" && o.quest ? o.quest : undefined
+  const project = typeof o.project === "string" && o.project ? o.project : undefined
+  const part = typeof o.part === "string" && o.part ? o.part : undefined
+  const task = typeof o.task === "string" && o.task ? o.task : undefined
+  const agent = typeof o.agent === "string" && o.agent ? o.agent : undefined
+  const turn = typeof o.turn === "number" && Number.isInteger(o.turn) && o.turn >= 0 ? o.turn : undefined
+  const sourceAt = message && typeof o.sourceAt === "number" && Number.isInteger(o.sourceAt)
+    && Math.abs(o.sourceAt) <= 8_640_000_000_000_000 ? o.sourceAt : undefined
+  const change = parseDraftCiteChange(o.change)
+  if (!message && !quest && turn === undefined) return undefined
+  if (typeof o.text !== "string") return undefined
+  const rawText = o.text.replace(/\r\n?/g, "\n").trim()
+  if (!rawText) return undefined
+  const rawOf = typeof o.of === "number" && Number.isInteger(o.of) && o.of > rawText.length && o.of <= 1_000_000 ? o.of : undefined
+  const cutRes = cut(rawText, MAX_CITE_CHARS, rawOf)
+  const where = typeof o.where === "string" ? o.where.slice(0, 200) : ""
+  const note = typeof o.note === "string" ? o.note.replace(/\r\n?/g, "\n").slice(0, MAX_CITE_NOTE) : undefined
+  const key = typeof o.key === "string" && o.key ? o.key : makeKey()
+  return {
+    key,
+    ...(message ? { message } : {}),
+    ...(sourceAt !== undefined ? { sourceAt } : {}),
+    ...(quest ? { quest } : {}),
+    ...(project ? { project } : {}),
+    ...(part ? { part } : {}),
+    ...(task ? { task } : {}),
+    ...(agent ? { agent } : {}),
+    ...(turn !== undefined ? { turn } : {}),
+    ...(change ? { change } : {}),
+    where,
+    text: cutRes.text,
+    ...(cutRes.of !== undefined ? { of: cutRes.of } : {}),
+    ...(note !== undefined && note !== "" ? { note } : {}),
+  }
+}
+
+export function parseDraftCites(x: unknown, makeKey: () => string = makeId): DraftCite[] {
+  if (!Array.isArray(x)) return []
+  const out: DraftCite[] = []
+  for (const item of x) {
+    if (out.length >= MAX_CITES) break
+    const parsed = parseDraftCite(item, makeKey)
+    if (parsed) out.push(parsed)
+  }
+  return out
+}
+
+/** Strips client-only display metadata before sending cites over the WebSocket: pointer, passage and comment only. */
+export function toWireCite(c: DraftCite): WireCite {
+  const note = c.note?.trim()
+  return {
+    ...(c.message ? { message: c.message } : {}),
+    ...(c.quest ? { quest: c.quest } : {}),
+    ...(c.part ? { part: c.part } : {}),
+    ...(c.task ? { task: c.task } : {}),
+    ...(c.agent ? { agent: c.agent } : {}),
+    ...(c.turn !== undefined ? { turn: c.turn } : {}),
+    ...(c.change ? { change: c.change } : {}),
+    text: c.text,
+    ...(c.of !== undefined && c.of > c.text.length ? { of: c.of } : {}),
+    ...(note ? { note } : {}),
+  }
+}
+
+/** Water-fills total passage characters across DraftCites so total stays within `MAX_CITES_TOTAL`. */
+function fitDraftCites(cites: readonly DraftCite[]): DraftCite[] {
+  if (!cites.length) return []
+  const capped = cites.slice(0, MAX_CITES).map(c => {
+    const res = cut(c.text, MAX_CITE_CHARS, c.of)
+    return { ...c, text: res.text, ...(res.of !== undefined ? { of: res.of } : { of: undefined }) }
+  })
+  const sum = capped.reduce((acc, c) => acc + c.text.length, 0)
+  if (sum <= MAX_CITES_TOTAL) {
+    return capped.map(c => {
+      const next = { ...c }
+      if (next.of === undefined) delete next.of
+      return next
+    })
+  }
+  const alloc = new Array<number>(capped.length).fill(0)
+  const order = capped.map((_, i) => i).sort((a, b) => capped[a]!.text.length - capped[b]!.text.length)
+  let rem = MAX_CITES_TOTAL
+  for (let idx = 0; idx < order.length; idx++) {
+    const i = order[idx]!
+    const share = Math.floor(rem / (order.length - idx))
+    const take = Math.min(capped[i]!.text.length, share)
+    alloc[i] = take
+    rem -= take
+  }
+  return capped.map((c, i) => {
+    const limit = alloc[i]!
+    const res = c.text.length <= limit ? { text: c.text, of: c.of } : cut(c.text, Math.max(0, limit), c.of ?? c.text.length)
+    const next: DraftCite = { ...c, text: res.text }
+    if (res.of !== undefined) next.of = res.of
+    else delete next.of
+    return next
+  })
+}
+
+const MAX_SOCKET_BYTES = 256 * 1024
 
 export const HIDDEN_NOTICE = "A key was hidden. Ichor does not keep keys or show them to agents."
 const KEY = "ichor.outbox"
@@ -103,6 +253,7 @@ function parse(raw: string | null): OutboxItem[] {
         ? o.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
         : undefined
       const re = parseDraftReply(o.re)
+      const cites = parseDraftCites(o.cites)
       const wrong = typeof o.wrong === "string" && o.wrong ? o.wrong : undefined
       out.push({
         id: o.id,
@@ -113,6 +264,7 @@ function parse(raw: string | null): OutboxItem[] {
         ...(media ? { media } : {}),
         ...(files?.length ? { files } : {}),
         ...(re ? { re } : {}),
+        ...(cites.length ? { cites } : {}),
         at: o.at,
         ...(wrong ? { wrong } : {}),
       })
@@ -199,14 +351,17 @@ function drain() {
   const wait = (retryAt.get(next.id) ?? 0) - now
   if (wait > 0) return schedule(wait)
 
-  const ok = sendRaw({
+  const wireCites = next.cites?.length ? fitDraftCites(next.cites).map(toWireCite) : undefined
+  const payload = {
     order: "say",
     id: next.id,
     ...(next.target.project ? { project: next.target.project } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
     ...(next.re?.message ? { re: { message: next.re.message } } : next.re?.quest ? { re: { quest: next.re.quest } } : {}),
-  })
+    ...(wireCites?.length ? { cites: wireCites } : {}),
+  }
+  const ok = sendRaw(payload)
   if (!ok) { inFlight = undefined; clearTimer(); return }
   inFlight = { id: next.id, sentAt: now }
   schedule(RESEND_MS)
@@ -274,11 +429,17 @@ export function removeQueued(id: string) {
   drain()
 }
 
-export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[]; re?: DraftReply }): { ok: true } | { ok: false; note: string } {
+// Only the exact draft rendered by the composer can enter the outgoing queue.
+export const visibleCites = new WeakSet<DraftCite[]>()
+
+export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[]; re?: DraftReply; cites?: DraftCite[] }): { ok: true } | { ok: false; note: string } {
+  if (input.cites?.length && !visibleCites.has(input.cites)) {
+    return { ok: false, note: "Wait for your citations to appear, then review them and send again." }
+  }
   const person = input.person || who
   if (!person) return { ok: false, note: "Still signing in. Try again in a moment." }
   const clean = hide(input.text)
-  const hid = clean !== input.text
+  let hid = clean !== input.text
   const at = Date.now()
   const rawTarget = input.target(clean)
   const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}) }
@@ -286,14 +447,54 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   const media = files.length ? files.map(f => f.id) : undefined
   const parsedRe = parseDraftReply(input.re)
   const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
+  const cleanedCites: DraftCite[] = []
+  for (const raw of input.cites ?? []) {
+    const parsed = parseDraftCite(raw)
+    if (!parsed) continue
+    const cleanText = hide(parsed.text)
+    const cleanNote = parsed.note !== undefined ? hide(parsed.note) : undefined
+    if (cleanText !== parsed.text || cleanNote !== parsed.note) hid = true
+    const cleanRes = cut(cleanText, MAX_CITE_CHARS, parsed.of)
+    const trimmedNote = cleanNote?.trim()
+    cleanedCites.push({
+      ...parsed,
+      text: cleanRes.text,
+      ...(cleanRes.of !== undefined ? { of: cleanRes.of } : { of: undefined }),
+      ...(trimmedNote ? { note: trimmedNote } : { note: undefined }),
+    })
+  }
+  const cites = cleanedCites.length
+    ? fitDraftCites(cleanedCites).map(c => {
+        const next = { ...c }
+        if (next.of === undefined) delete next.of
+        if (next.note === undefined) delete next.note
+        return next
+      })
+    : undefined
+  const id = makeId(at)
+  if (cites?.length) {
+    const wire = JSON.stringify({
+      order: "say",
+      id,
+      ...(target.project ? { project: target.project } : {}),
+      text: clean,
+      ...(media ? { media } : {}),
+      ...(re?.message ? { re: { message: re.message } } : re?.quest ? { re: { quest: re.quest } } : {}),
+      cites: cites.map(toWireCite),
+    })
+    if (new TextEncoder().encode(wire).byteLength > MAX_SOCKET_BYTES) {
+      return { ok: false, note: "This message is too large to send. Shorten it or remove a citation." }
+    }
+  }
   const item: OutboxItem = {
-    id: makeId(at),
+    id,
     person,
     chat: input.chat,
     target,
     text: clean,
     ...(media ? { media, files } : {}),
     ...(re ? { re } : {}),
+    ...(cites?.length ? { cites } : {}),
     at,
   }
   const stored = readStored()

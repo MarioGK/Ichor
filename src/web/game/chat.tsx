@@ -20,15 +20,36 @@ import {
   type RefObject,
 } from "react"
 import { sends } from "../device.ts"
-import { badge, eta, line, say, steps, usual, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
+import { badge, canBeFirst, eta, line, say, steps, usual, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
+import { visibleMarkdown } from "../../cite.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
+import { freshNote } from "../../fresh-notes.ts"
+import { freshChat, type FreshView } from "./fresh-chat.ts"
 import { isOwner } from "../../rights.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Run, SavedFile, Settings, Task, Todo, User } from "../../types.ts"
 import { counts, formatCountLine, liveCounts, needsLabel, type ScopeCounts } from "../counts.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
+import {
+  clearActiveHighlight,
+  citeAllowedInChat,
+  citeAttr,
+  citeCurrentSelection,
+  citeWholeItem,
+  highlightPassageInElement,
+  MessageCites,
+  passageStillInText,
+  pinCiteSelection,
+  readCiteSource,
+  readValidSelection,
+  registerCiteHandler,
+  useCiteSelection,
+  useRegisterChatScope,
+  type CiteOpenRequest,
+} from "../cite.tsx"
+import { citeLabel } from "../cite-label.ts"
 import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
@@ -67,7 +88,7 @@ import { questPath } from "../ui.tsx"
 import { where } from "../where.ts"
 import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../todo.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { ChatModels, LimitModels } from "../model-places.tsx"
+import { ChatModels, LimitModels, useLimitNames } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {
   busy,
@@ -90,6 +111,7 @@ import { questGlance, type EtaModel } from "./glance.ts"
 import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
+  FirstMark,
   formatEtaParts,
   formatSince,
   Glyph,
@@ -487,6 +509,7 @@ export function buildChatStream(opts: {
   /** The "Fresh start" lines that show. */
   fresh?: readonly Fresh[]
   since?: number
+  freshView?: FreshView
   guest?: boolean
   meId?: string
   mine?: ReadonlySet<string>
@@ -494,10 +517,8 @@ export function buildChatStream(opts: {
   revealedQuests?: ReadonlySet<string>
   now?: number
   scope?: ScopeCounts
-}): { stream: ChatStreamEntry[]; gold: GoldItem[] } {
+}): { stream: ChatStreamEntry[]; gold: GoldItem[]; cut: number; localBefore: boolean; decisionJump: boolean } {
   const {
-    messages,
-    quests,
     projects,
     tasks,
     users,
@@ -506,13 +527,15 @@ export function buildChatStream(opts: {
     guest = false,
     meId,
     focus,
-    fresh = [],
     revealedQuests,
     now,
     scope,
   } = opts
   const mineOpt = !guest && "mine" in opts ? { mine: opts.mine } : {}
   const mine = guest ? undefined : "mine" in opts ? opts.mine : OWNER
+  const view = opts.freshView && freshChat(opts.messages, opts.quests, opts.fresh ?? [], since, !guest, !!mine, opts.freshView)
+  const { messages, quests, fresh = [] } = view ?? opts
+  const cut = view?.cut ?? 0
   const questById = new Map(quests.map(q => [q.id, q]))
   const gold = collectGoldItems({ messages, quests, projects, tasks, users, settings, guest, meId, ...mineOpt, now, scope })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
@@ -576,16 +599,22 @@ export function buildChatStream(opts: {
     const history = foldedByQuest.get(q.id) ?? []
     const latest = latestLineByQuest.get(q.id)
     const latestAt = history.length ? history[history.length - 1]!.at : (q.at ?? Number.MAX_SAFE_INTEGER)
-    if (!history.length && (q.at ?? 0) < since && !revealedQuests?.has(q.id)) continue
+    if (!history.length && !view?.pending.has(q.id)) {
+      if (latestAt < cut || (latestAt < since && !revealedQuests?.has(q.id))) continue
+    }
     base.push({ kind: "quest", at: latestAt, id: q.id, quest: q, history, latestLine: latest })
   }
 
-  base.sort((a, b) => a.at - b.at || Number(b.kind === "fresh") - Number(a.kind === "fresh") || a.id.localeCompare(b.id))
+  // Carried decisions follow the divider. Only grouping and ordering use its
+  // date, so read marks and the cards themselves keep their original times.
+  const placedAt = (b: Base) => Math.max(cut, b.at)
+  base.sort((a, b) => placedAt(a) - placedAt(b) || Number(b.kind === "fresh") - Number(a.kind === "fresh")
+    || a.at - b.at || a.id.localeCompare(b.id))
 
   const dayCounts = new Map<string, number>()
   for (const b of base) {
     if (b.at === Number.MAX_SAFE_INTEGER || b.kind === "fresh" || b.kind === "todo-line") continue
-    const ds = new Date(b.at).toDateString()
+    const ds = new Date(placedAt(b)).toDateString()
     dayCounts.set(ds, (dayCounts.get(ds) ?? 0) + 1)
   }
 
@@ -594,7 +623,7 @@ export function buildChatStream(opts: {
   let prevBubble: MessageDoc | undefined
 
   for (const b of base) {
-    const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(b.at).toDateString() : ""
+    const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(placedAt(b)).toDateString() : ""
     if (b.kind === "fresh") {
       // The line says its own time, so the first day after it needs no header.
       if (!out.length && dayStr) prevDay = dayStr
@@ -674,7 +703,7 @@ export function buildChatStream(opts: {
     if (compact.size) e.compactQuests = [...compact]
   }
 
-  return { stream: out, gold }
+  return { stream: out, gold, cut, localBefore: !!view?.localBefore, decisionJump: !!view?.decisionJump }
 }
 
 /** All rows of the chat, in the normal flow of the page: nothing can overlap, and what somebody opened or wrote in a row stays. */
@@ -1087,7 +1116,7 @@ export const GodHead = memo(function GodHead({
           </span>
         </button>
 
-        {!guest && <ChatModels project={project} archived={archived} />}
+        {!guest && <ChatModels project={project} gods={gods} archived={archived} />}
 
         {!guest && devChips.length > 0 && (
           <div className="gchat-devbar" role="group" aria-label="God status numbers">
@@ -1552,6 +1581,16 @@ export const Message = memo(function Message({
 
   const isFolded = fold.shouldFold && !expanded
   const showAuthor = !mine && (!follows || isAsk)
+  const msgCite = !m.suggest && m.text
+    ? citeAttr({
+        message: m.id,
+        sourceAt: m.at,
+        project: m.project,
+        where: mine ? "You" : author,
+        from: god ? "god" : "you",
+      })
+    : {}
+  const showBody = isAsk || !!m.suggest || !!m.text || !!m.media?.length
 
   return (
     <div
@@ -1588,6 +1627,15 @@ export const Message = memo(function Message({
         />
       )}
 
+      {!!m.cites?.length && (
+        <MessageCites
+          cites={m.cites}
+          messages={messages}
+          projectId={m.project}
+        />
+      )}
+
+      {showBody && (
       <div className="gchat-msg-body">
         {isAsk && (
           <div className="gchat-ask-banner">
@@ -1615,7 +1663,9 @@ export const Message = memo(function Message({
         ) : m.text ? (
           isFolded ? (
             <>
-              <p className="gchat-fold-preview">{fold.preview}</p>
+              <div className="gchat-msg-text" {...msgCite}>
+                <p className="gchat-fold-preview">{fold.preview}</p>
+              </div>
               <button
                 type="button"
                 className="gchat-fold-btn"
@@ -1632,17 +1682,19 @@ export const Message = memo(function Message({
             </>
           ) : (
             <>
-              <MessageBlocks
-                text={m.text}
-                names={names}
-                allowBrackets={god}
-                projectId={m.project}
-                projects={projects as Project[]}
-                quests={quests as Quest[]}
-               
-                guest={guest}
-                compactQuests={compactQuests}
-              />
+              <div className="gchat-msg-text" {...msgCite}>
+                <MessageBlocks
+                  text={m.text}
+                  names={names}
+                  allowBrackets={god}
+                  canMark={!!onMark}
+                  projectId={m.project}
+                  projects={projects as Project[]}
+                  quests={quests as Quest[]}
+                  guest={guest}
+                  compactQuests={compactQuests}
+                />
+              </div>
               {fold.shouldFold && (
                 <button
                   type="button"
@@ -1664,6 +1716,7 @@ export const Message = memo(function Message({
           <Attachment key={id} id={id} media={media.find(x => x.id === id)} onMark={onMark} />
         ))}
       </div>
+      )}
 
       {god && !guest && !archived && !!m.wishes?.length && chat && target && (
         <FirstWishes wishes={m.wishes} chat={chat} target={target} person={meId} sentTexts={sentWishes} />
@@ -1729,12 +1782,22 @@ export const StateLine = memo(function StateLine({
   guest,
   now,
 }: StateLineProps) {
+  const lineCite = m.text
+    ? citeAttr({
+        message: m.id,
+        sourceAt: m.at,
+        project: m.project,
+        where: q ? (guest ? q.title : `Quest ${q.n}: ${q.title}`) : "God",
+        from: "god",
+      })
+    : {}
+  const modelNames = useLimitNames(q, isLatest && !guest && !project?.archived)
   const twoLines = isLatest && kind === "done" && q?.state === "delivered" ? deliveryLinesOf(m) : undefined
   if (twoLines) {
     return (
       <div className="gchat-sline" data-kind={kind} data-two="true" data-latest="true">
         <StateIcon state={stateLineToQuestState[kind]} size={14} />
-        <div className="gchat-sline-body">
+        <div className="gchat-sline-body" {...lineCite}>
           <span className="gchat-sline-text">{twoLines[0]}</span>
           <span className="gchat-sline-look">{twoLines[1]}</span>
         </div>
@@ -1745,6 +1808,7 @@ export const StateLine = memo(function StateLine({
   const words = isLatest && q
     ? asAngel(line(
         say(q, tasks, {
+          modelNames,
           guest,
           ask: project ? project.push === "ask" : undefined,
           live: !!project?.live,
@@ -1759,9 +1823,9 @@ export const StateLine = memo(function StateLine({
   return (
     <div className="gchat-sline" data-kind={kind} data-latest={isLatest || undefined}>
       <StateIcon state={iconState} size={14} />
-      <div className="gchat-sline-body">
+      <div className="gchat-sline-body" {...lineCite}>
         {!isLatest && href ? (
-          <a className="gchat-sline-text" href={href}>{words}</a>
+          <a className="gchat-sline-text" href={href} draggable={false}>{words}</a>
         ) : (
           <span className="gchat-sline-text">{words}</span>
         )}
@@ -1871,6 +1935,7 @@ export type QuestLineProps = {
   hideBuilt?: boolean
   focusedMsgId?: string
   revealMsgId?: string
+  revealQuest?: boolean
   /** Optional internal Ichor agent page resolver. */
   agentHref?: (run: Run) => string | undefined
   tell: (what: string, text?: string) => boolean
@@ -1878,6 +1943,42 @@ export type QuestLineProps = {
   now?: number
   /** Where the quest with this number is shown, for the report's suggestions. */
   linkOf?: (n: number) => string | undefined
+}
+
+// Links can receive a click even after selecting words. Cancel only the click
+// belonging to this drag, before both React and the window router see it.
+function selectLinkedTitle(e: React.PointerEvent<HTMLAnchorElement>) {
+  if (e.pointerType !== "mouse" || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  const title = (e.target as Element).closest(".gchat-qtitle-text")
+  if (!title) return
+  const link: HTMLAnchorElement = e.currentTarget
+  const start = document.caretRangeFromPoint?.(e.clientX, e.clientY)
+  const gesture = new AbortController()
+  const options = { capture: true, signal: gesture.signal }
+  const clear = () => gesture.abort()
+  window.addEventListener("pointerdown", clear, options)
+  window.addEventListener("pointercancel", clear, options)
+  window.addEventListener("blur", clear, { signal: gesture.signal })
+  link.addEventListener("dragstart", event => event.preventDefault(), options)
+  window.addEventListener("pointerup", up => {
+    if (up.pointerId !== e.pointerId) return
+    const selection = window.getSelection()
+    const distance = Math.hypot(up.clientX - e.clientX, up.clientY - e.clientY)
+    if (!selection || !link.isConnected || distance < 3) return clear()
+    // Some engines reserve drags inside links even with draggable=false.
+    if (selection.isCollapsed && start && title.contains(start.startContainer)) {
+      const end = document.caretRangeFromPoint(up.clientX, up.clientY)
+      if (end && title.contains(end.startContainer)) {
+        selection.setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset)
+      }
+    }
+    if (selection.isCollapsed || !title.contains(selection.anchorNode)) return clear()
+    link.addEventListener("click", click => {
+      if (click.detail) click.preventDefault()
+      clear()
+    }, options)
+    setTimeout(clear, 0)
+  }, options)
 }
 
 export const QuestLineView = memo(function QuestLineView({
@@ -1895,6 +1996,7 @@ export const QuestLineView = memo(function QuestLineView({
   locked = false,
   focusedMsgId,
   revealMsgId,
+  revealQuest,
   agentHref,
   tell,
   onOpen,
@@ -1908,6 +2010,7 @@ export const QuestLineView = memo(function QuestLineView({
   const hasFocusedHistory =
     (!!focusedMsgId && history.some(h => h.id === focusedMsgId))
     || (!!revealMsgId && history.some(h => h.id === revealMsgId))
+    || !!revealQuest
   const [unfolded, setUnfolded] = useState(hasFocusedHistory)
   const [writeMode, setWriteMode] = useState<"change" | "add">()
   const [draft, setDraft] = useKeptText(`quest ${q.id}`)
@@ -1924,10 +2027,12 @@ export const QuestLineView = memo(function QuestLineView({
 
   const isLiveRow = !(canAct && needs(q)) && (q.state === "delivered" || q.state === "stopped")
 
+  const modelNames = useLimitNames(q, canAct)
   // Skip say() completely on collapsed Tier-1 live/stopped rows so 60 live quests cost zero CPU during scroll.
   const status: Status | undefined = useMemo(() => {
     if (isLiveRow && !isUnfolded) return undefined
     return say(q, tasks, {
+      modelNames,
       guest: !owner,
       ask: project ? project.push === "ask" : undefined,
       live: !!project?.live,
@@ -1935,10 +2040,13 @@ export const QuestLineView = memo(function QuestLineView({
       title: titleOf,
       now,
     })
-  }, [isLiveRow, isUnfolded, q, tasks, owner, project?.push, project?.live, locked, titleOf, now])
+  }, [isLiveRow, isUnfolded, q, tasks, modelNames, owner, project?.push, project?.live, locked, titleOf, now])
 
   const isGoldCard = canAct && (!!status?.needs || needs(q))
-  const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q))
+  const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q) || status?.group === "wait")
+  const canFirst = canAct && canBeFirst(q, tasks, { guest: !owner, archived: locked })
+  const isFirst = canAct && !!q.first && !over(q)
+  const isMovedUp = canAct && q.firstFor !== undefined && !q.first && !over(q)
   const canChange = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const voice = useQuestVoice(q, writeMode, setWriteMode, isGoldCard && canChange, false)
   const sendDraft = () => {
@@ -1977,6 +2085,7 @@ export const QuestLineView = memo(function QuestLineView({
   const href = `#${questPath(q)}`
   const handleRowOpen = onOpen
     ? (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
         feel("open", { el: e.currentTarget })
         onOpen(q)
@@ -1999,9 +2108,32 @@ export const QuestLineView = memo(function QuestLineView({
     return out
   }, [owner, agentHref, isUnfolded, q, tasks])
 
+  const questLabel = owner && q.n !== undefined ? `Quest ${q.n}: ${q.title}` : q.title
+  const titleCite = citeAttr({
+    quest: q.id,
+    project: q.project,
+    where: questLabel,
+    from: "quest",
+  })
+  const planCite = citeAttr({
+    quest: q.id,
+    project: q.project,
+    part: "plan",
+    where: `${questLabel}, plan`,
+    from: "quest",
+  })
+  const builtCite = citeAttr({
+    quest: q.id,
+    project: q.project,
+    part: "built",
+    where: `${questLabel}, what was built`,
+    from: "quest",
+  })
+
+  const showPlanInFold = !isGoldCard && q.state === "asking" && !!q.plan?.summary
   const hasFoldContent =
     (owner && (history.length > 0 || !!q.built || !!q.look || !!q.why?.trim() || !!q.evidence?.length || (resolvedGlance?.stats.length ?? 0) > 0 || agentLinks.length > 0)) ||
-    (!owner && (!!q.built || !!q.look))
+    (!owner && (!!q.built || !!q.look || showPlanInFold))
 
   // Green is for what Ichor ran itself; the Angel's own words stay plain.
   const counted = owner && isUnfolded || q.state === "push?" ? provenCount(provenRows(q, tasks)) : undefined
@@ -2009,7 +2141,8 @@ export const QuestLineView = memo(function QuestLineView({
 
   const foldDrawer = isUnfolded && hasFoldContent ? (
     <div id={foldId} className="gchat-qfold">
-      {q.built && !q.report && <p className="gchat-qfold-built">{q.built}</p>}
+      {showPlanInFold && <p className="gchat-qfold-built" {...planCite}>{q.plan!.summary}</p>}
+      {q.built && !q.report && <p className="gchat-qfold-built" {...builtCite}>{q.built}</p>}
       {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
       {owner && q.state !== "push?" && !!q.evidence?.length && (
@@ -2027,26 +2160,31 @@ export const QuestLineView = memo(function QuestLineView({
         <Stats items={resolvedGlance.stats} dense label={`Stats for quest ${q.n}`} />
       )}
 
-      {owner && isBehind(q) && status?.act?.what !== "anyway" && (
-        <div className="gchat-qcard-actions">
-          <Button kind="quiet" size="sm" onClick={() => tell("anyway")}>Start anyway</Button>
-        </div>
-      )}
-
       {owner && history.length > 0 && (
         <div className="gchat-qfold-history" aria-label="Quest updates">
-          {history.filter(hm => !q.report || stateLineKind(hm) !== "done").map(hm => (
-            <div
-              key={hm.id}
-              className="gchat-qfold-hitem"
-              data-msg={hm.id}
-              data-flash={focusedMsgId === hm.id ? "true" : undefined}
-            >
-              <span className="gchat-qfold-htext">{firstStoredLine(hm)}</span>
-              <time className="gchat-sline-time">{clock(hm.at)}</time>
-              {!q.may && hm.from === "god" && hm.turn && hm.project ? <a className="agent-open quiet-open gchat-agent-link" href={godTurnHref(hm.project, hm.turn)}>Open</a> : null}
-            </div>
-          ))}
+          {history.filter(hm => !q.report || stateLineKind(hm) !== "done").map(hm => {
+            const hmCite = hm.text
+              ? citeAttr({
+                  message: hm.id,
+                  sourceAt: hm.at,
+                  project: hm.project,
+                  where: questLabel,
+                  from: "god",
+                })
+              : {}
+            return (
+              <div
+                key={hm.id}
+                className="gchat-qfold-hitem"
+                data-msg={hm.id}
+                data-flash={focusedMsgId === hm.id ? "true" : undefined}
+              >
+                <span className="gchat-qfold-htext" {...hmCite}>{firstStoredLine(hm)}</span>
+                <time className="gchat-sline-time">{clock(hm.at)}</time>
+                {!q.may && hm.from === "god" && hm.turn && hm.project ? <a className="agent-open quiet-open gchat-agent-link" href={godTurnHref(hm.project, hm.turn)}>Open</a> : null}
+              </div>
+            )
+          })}
         </div>
       )}
 
@@ -2108,7 +2246,7 @@ export const QuestLineView = memo(function QuestLineView({
         <span className="gchat-qrow-main">
           <span className="gchat-qrow-title">
             {owner && q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
-            {q.title}
+            <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
           </span>
         </span>
         <span className="gchat-qrow-end">
@@ -2135,7 +2273,7 @@ export const QuestLineView = memo(function QuestLineView({
       >
         <div className="gchat-qrow-bar">
           {owner ? (
-            <a className="gchat-qrow-hit" href={href} onClick={handleRowOpen}>
+            <a className="gchat-qrow-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
               {rowContent}
             </a>
           ) : (
@@ -2145,7 +2283,14 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
-        {q.report && <ReportView report={q.report} canAct={canAct} tell={tell} linkOf={linkOf} />}
+        {q.report && <ReportView
+          quest={q.id}
+          report={q.report}
+          cite={locked ? undefined : citeAttr({ quest: q.id, project: q.project, part: "report", where: `${questLabel}, report`, from: "quest" })}
+          canAct={canAct}
+          tell={tell}
+          linkOf={linkOf}
+        />}
         {voice.offers}
         {foldDrawer}
       </article>
@@ -2171,7 +2316,8 @@ export const QuestLineView = memo(function QuestLineView({
         <span className="gchat-qrow-main">
           <span className="gchat-qrow-title">
             {owner && q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
-            {q.title}
+            {isFirst && <FirstMark className="gchat-first-mark" />}
+            <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
           </span>
           <span className="gchat-qrow-now">{nowText}</span>
         </span>
@@ -2187,11 +2333,13 @@ export const QuestLineView = memo(function QuestLineView({
         data-tier={isWaitRow ? "wait" : "run"}
         data-quest={q.id}
         data-state={q.state}
+        data-first={isFirst || undefined}
+        data-moved-up={isMovedUp || undefined}
         data-guest={!owner || undefined}
       >
         <div className="gchat-qrow-bar">
           {owner ? (
-            <a className="gchat-qrow-hit" href={href} onClick={handleRowOpen}>
+            <a className="gchat-qrow-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
               {rowContent}
             </a>
           ) : (
@@ -2201,6 +2349,19 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
+        {canFirst && (
+          <div className="gchat-qrow-acts">
+            <Button
+              kind="quiet"
+              size="sm"
+              data-main-button=""
+              tip={status?.next || "Move this quest and what it waits for to the front of the line."}
+              onClick={() => tell("first")}
+            >
+              This one first
+            </Button>
+          </div>
+        )}
         <div
           className="gchat-thin-bar"
           data-way=""
@@ -2220,7 +2381,7 @@ export const QuestLineView = memo(function QuestLineView({
 
   // --- TIER 3: NEEDS THE OWNER -> Forged Gold Card with Buttons ---
   const showChangeBtn = canChange
-  const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
+  const showFirstBtn = canFirst && status?.act?.what !== "first"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
   if (q.state === "push?" && !q.wants) {
@@ -2252,7 +2413,7 @@ export const QuestLineView = memo(function QuestLineView({
         }}
         header={(
           <header className="gchat-qcard-top">
-            <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+            <a className="gchat-qcard-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
               <SigilFrame
                 kind="quest"
                 quest={questSigilProp}
@@ -2262,7 +2423,7 @@ export const QuestLineView = memo(function QuestLineView({
               <span className="gchat-qrow-main">
                 <span className="gchat-qcard-title">
                   {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
-                  {q.title}
+                  <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
                 </span>
               </span>
             </a>
@@ -2323,11 +2484,13 @@ export const QuestLineView = memo(function QuestLineView({
       data-tier="you"
       data-quest={q.id}
       data-state={q.state}
+      data-first={isFirst || undefined}
+      data-moved-up={isMovedUp || undefined}
       data-needs="true"
     >
       <div className="gchat-qcard-inner">
         <header className="gchat-qcard-top">
-          <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+          <a className="gchat-qcard-hit" href={href} draggable={false} onPointerDown={selectLinkedTitle} onClick={handleRowOpen}>
             <SigilFrame
               kind="quest"
               quest={questSigilProp}
@@ -2337,7 +2500,8 @@ export const QuestLineView = memo(function QuestLineView({
             <span className="gchat-qrow-main">
               <span className="gchat-qcard-title">
                 {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
-                {q.title}
+                {isFirst && <FirstMark className="gchat-first-mark" />}
+                <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
               </span>
               <span className="gchat-qcard-you">{asAngel(status?.you || status?.now || "")}</span>
             </span>
@@ -2346,7 +2510,7 @@ export const QuestLineView = memo(function QuestLineView({
         </header>
 
         {q.state === "asking" && q.plan?.summary && (
-          <div className="gchat-qcard-context">
+          <div className="gchat-qcard-context" {...planCite}>
             <p>{firstSentenceOf(q.plan.summary, 180)}</p>
           </div>
         )}
@@ -2364,9 +2528,9 @@ export const QuestLineView = memo(function QuestLineView({
             </Button>
           )}
 
-          {showStartAnyway && (
-            <Button kind="quiet" size="md" onClick={() => handleAction("anyway")}>
-              Start anyway
+          {showFirstBtn && (
+            <Button kind="quiet" size="md" onClick={() => handleAction("first")}>
+              This one first
             </Button>
           )}
 
@@ -2435,6 +2599,7 @@ export const QuestLine = memo(function QuestLine({
   latestLine,
   focusedMsgId,
   revealMsgId,
+  revealQuest,
   agentHref,
   onOpen,
   guest,
@@ -2451,6 +2616,7 @@ export const QuestLine = memo(function QuestLine({
   latestLine?: { message: MessageDoc; kind: StateLineKind }
   focusedMsgId?: string
   revealMsgId?: string
+  revealQuest?: boolean
   agentHref?: (run: Run) => string | undefined
   onOpen?: (q: Quest) => void
 }) {
@@ -2492,6 +2658,7 @@ export const QuestLine = memo(function QuestLine({
       hideBuilt={hideBuilt}
       focusedMsgId={focusedMsgId}
       revealMsgId={revealMsgId}
+      revealQuest={revealQuest}
       agentHref={agentHref}
       tell={tell}
       onOpen={onOpen}
@@ -2584,9 +2751,11 @@ type ActionableEntry = Exclude<ChatStreamEntry, { kind: "day" } | { kind: "fresh
 type JumpTarget = {
   key: string
   seq: number
-  source: "url" | "reply" | "gold"
+  source: "url" | "reply" | "gold" | "cite"
   messageId?: string
   questId?: string
+  citePart?: string
+  citeReq?: CiteOpenRequest
   viaKeyboard?: boolean
 }
 
@@ -2631,6 +2800,7 @@ function Scroll({
   scrollRef,
   innerRef,
   chatKey,
+  divider,
   count,
   first,
   last,
@@ -2646,12 +2816,14 @@ function Scroll({
   onToEnd,
   hasItems,
   hasNewLine,
+  touchCite,
   overlay,
 }: {
   children: ReactNode
   scrollRef: RefObject<HTMLDivElement | null>
   innerRef?: RefObject<HTMLDivElement | null>
   chatKey: string
+  divider: string
   count: number
   first?: string
   last?: string
@@ -2667,11 +2839,13 @@ function Scroll({
   onToEnd?: () => void
   hasItems?: boolean
   hasNewLine?: boolean
+  touchCite?: boolean
   overlay?: ReactNode
 }) {
   const localInner = useRef<HTMLDivElement>(null)
   const box = scrollRef
   const inner = innerRef ?? localInner
+  const previousDivider = useRef(divider)
   const restored = savedScroll.get(chatKey)
   const stuck = useRef(focus ? false : restored ? restored.stuck : true)
   const height = useRef(0)
@@ -2750,6 +2924,15 @@ function Scroll({
 
   useLayoutEffect(() => {
     const b = box.current!
+    if (previousDivider.current !== divider) {
+      previousDivider.current = divider
+      needsRestore.current = false
+      handledPlaceSeq.current = placeUnreadSeq
+      scrollToEnd()
+      seen.current = { first, last, count }
+      height.current = b.scrollHeight
+      return
+    }
     if (cancelledPending.current) {
       cancelledPending.current = false
       stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
@@ -2778,7 +2961,7 @@ function Scroll({
         onReached?.(targetId)
         requestAnimationFrame(() => {
           const b2 = box.current
-          if (!b2 || !inner.current?.contains(el) || stuck.current) return
+          if (!b2 || previousDivider.current !== divider || !inner.current?.contains(el) || stuck.current) return
           runProgrammaticScroll(() => { el.scrollIntoView({ block: "center" }) })
           anchor.current = { el, offset: relTop(b2, el) - b2.scrollTop }
           const far2 = b2.scrollHeight - b2.scrollTop - b2.clientHeight >= 80
@@ -2880,7 +3063,7 @@ function Scroll({
     height.current = b.scrollHeight
     recordAnchor()
     savedScroll.set(chatKey, { top: b.scrollTop, stuck: stuck.current })
-  }, [count, first, last, chatKey, focus, focusSeq, placeUnreadSeq, hasNewLine, runProgrammaticScroll])
+  }, [count, first, last, chatKey, divider, scrollToEnd, focus, focusSeq, placeUnreadSeq, hasNewLine, runProgrammaticScroll])
 
   // Pictures that load and cards that grow must not push the end out of sight.
   useEffect(() => {
@@ -2904,7 +3087,7 @@ function Scroll({
   const showUnreadCount = unreadCount > 0 && showEndButton
 
   return (
-    <div className="scroller">
+    <div className="scroller" data-touch-cite={touchCite ? "" : undefined}>
       <div
         ref={box}
         className="chat"
@@ -3023,8 +3206,37 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   const prevHellosRef = useRef(live.hellos)
   const prevChatVisibleRef = useRef(false)
 
-  // Reconcile URL focus / search jumpSeq changes so whichever jump was asked for last wins.
-  if (focus !== prevUrl.focus || jumpSeq !== prevUrl.jumpSeq) {
+  const archived = !!project?.archived
+  if (archived) archiveHoldRef.current = true
+  const gods = project ? [project] : []
+  const owners = ownerIds(live.me, live.user)
+  // Who shares this chat: the owner once, and the members.
+  const memberIds = project?.members?.length ? [[...live.user].find(u => u.role === "owner" && (u.id === live.me?.id || live.here[project.id]?.users.includes(u.id)))?.id ?? "owner", ...project.members] : []
+  const projectId = project?.id
+  const freshLines = useMemo(
+    () => [...(project?.fresh ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
+    [project?.fresh],
+  )
+  const latestFresh = freshLines.at(-1)
+  const latestFreshId = latestFresh?.id ?? ""
+  // Consume the URL that was present at reset. A new search sequence can
+  // intentionally revisit even that same URL without remounting Chat.
+  const [divider, setDivider] = useState(latestFreshId)
+  const previousJump = useRef<JumpTarget | undefined>(undefined)
+  if (divider !== latestFreshId) {
+    setDivider(latestFreshId)
+    setPrevUrl({ focus, jumpSeq })
+    setShowBefore(false)
+    setActiveJump(undefined)
+    setRevealedQuests(new Set())
+    setFlashed(undefined)
+    setFocusedKey(undefined)
+    setHoveredKey(undefined)
+    setRovingKey(undefined)
+    setJumpFeedback(undefined)
+    setAnsweredSeq(0)
+    jumpHoldRef.current = false
+  } else if (focus !== prevUrl.focus || jumpSeq !== prevUrl.jumpSeq) {
     setPrevUrl({ focus, jumpSeq })
     if (focus) {
       const seq = ++nextJumpSeq.current
@@ -3040,65 +3252,25 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     jumpHoldRef.current = true
   }
 
-  const archived = !!project?.archived
-  if (archived) archiveHoldRef.current = true
-  const gods = project ? [project] : []
-  const owners = ownerIds(live.me, live.user)
-  // Who shares this chat: the owner once, and the members.
-  const memberIds = project?.members?.length ? [[...live.user].find(u => u.role === "owner" && (u.id === live.me?.id || live.here[project.id]?.users.includes(u.id)))?.id ?? "owner", ...project.members] : []
-  const projectId = project?.id
-  const freshLines = useMemo(
-    () => [...(project?.fresh ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
-    [project?.fresh],
-  )
-  const latestFresh = freshLines.at(-1)
-  const latestFreshId = latestFresh?.id ?? ""
-  const prevFreshId = useRef(latestFreshId)
-  useEffect(() => {
-    if (prevFreshId.current !== latestFreshId) {
-      prevFreshId.current = latestFreshId
-      setShowBefore(false)
-    }
-  }, [latestFreshId])
-
   const shownMessages = useWithMine(live)
-  const { messages, openNotes, quests, full, stream, gold, chatScope, hiddenBefore, localBefore } = useMemo(() => {
+  const { messages, openNotes, quests, full, historyBefore, stream, gold, chatScope, hiddenBefore, localBefore, decisionJump } = useMemo(() => {
     const msgs = shownMessages.filter(m => m.project === projectId)
     const qs = live.quest.filter(q => q.project === projectId)
+    const boundary = live.historyStart?.[projectId!]
     const fullIds = !live.first[projectId!] && msgs.length >= 300 ? [projectId!] : []
-    const since = fullIds.length && msgs.length ? Math.min(...msgs.map(m => m.at)) : 0
-
-    const lastAt = new Map<string, number>()
-    for (const m of msgs) if (m.quest) lastAt.set(m.quest, Math.max(lastAt.get(m.quest) ?? 0, m.at))
-    const questAt = (q: Quest) => lastAt.get(q.id) ?? q.at ?? Number.MAX_SAFE_INTEGER
-
-    // After "Start fresh" only what came later shows, until somebody asks for more or a link leads further back.
-    const focusBeforeLine = (() => {
-      if (!activeJump || !latestFresh) return false
-      if (activeJump.messageId) {
-        const m = msgs.find(x => x.id === activeJump.messageId)
-        return !m || m.at < latestFresh.at
-      }
-      if (activeJump.questId) {
-        const q = qs.find(x => x.id === activeJump.questId)
-        const at = q ? questAt(q) : undefined
-        return at === undefined || at < latestFresh.at
-      }
-      return false
-    })()
-    const reveal = showBefore || focusBeforeLine
-    const cut = latestFresh && !reveal ? latestFresh.at : 0
-    const before = !!latestFresh && (msgs.some(m => m.at < latestFresh.at) || qs.some(q => questAt(q) < latestFresh.at))
+    const historyBefore = boundary ?? (msgs.length ? Math.min(...msgs.map(m => m.at)) : Date.now() + 1)
+    const since = fullIds.length ? historyBefore : 0
     const allCounts = liveCounts(live, allTasks)
     const chatScope = allCounts.forProject(project!.id)
     const built = buildChatStream({
-      messages: cut ? msgs.filter(m => m.at >= cut) : msgs,
-      quests: cut ? qs.filter(q => questAt(q) >= cut || revealedQuests.has(q.id)) : qs,
+      messages: msgs,
+      quests: qs,
+      fresh: freshLines,
+      freshView: { archived, showBefore, jump: activeJump, fetched: activeJump?.seq === answeredSeq },
       projects: live.project,
       tasks: allTasks,
       users: live.user,
       settings: live.settings[0],
-      fresh: !latestFresh ? [] : reveal ? freshLines.filter(f => f.at >= since || f.id === latestFresh.id) : [latestFresh],
       since,
       guest,
       meId: live.me?.id,
@@ -3109,14 +3281,16 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     })
     return {
       messages: msgs,
-      openNotes: msgs.filter(m => m.note === "open" && !m.wake),
+      openNotes: msgs.filter(freshNote),
       quests: qs,
       full: fullIds,
       stream: built.stream,
       gold: built.gold,
       chatScope,
-      hiddenBefore: !!cut && (before || fullIds.length > 0),
-      localBefore: before,
+      historyBefore,
+      hiddenBefore: !!built.cut && (built.localBefore || fullIds.length > 0),
+      localBefore: built.localBefore,
+      decisionJump: built.decisionJump,
     }
   }, [
     shownMessages,
@@ -3128,11 +3302,18 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     owners?.size,
     live.me?.id,
     activeJump,
+    answeredSeq,
     freshLines,
     latestFresh,
     showBefore,
     revealedQuests,
   ])
+
+  // Resolving a decision that was jumped to must not convert that jump
+  // into a request to reveal the original discussion.
+  const [decisionSeq, setDecisionSeq] = useState<number>()
+  if (decisionJump && activeJump && decisionSeq !== activeJump.seq) setDecisionSeq(activeJump.seq)
+  if (!decisionJump && !showBefore && activeJump && activeJump.seq === decisionSeq) setActiveJump(undefined)
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
   const named = useMemo(
@@ -3490,13 +3671,12 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     }
 
     const cutAt = latestFresh && !showBefore ? latestFresh.at : 0
-    const oldestLoadedAt = messages.length ? Math.min(...messages.map(m => m.at)) : Infinity
-    const needOlder = markVal !== undefined && full.length > 0 && oldestLoadedAt > Math.max(markVal, cutAt) && !unreadOlderDoneRef.current
+    const needOlder = markVal !== undefined && full.length > 0 && historyBefore > Math.max(markVal, cutAt) && !unreadOlderDoneRef.current
 
     if (needOlder) {
       setPlacingUnread(true)
       if (!inFlightUnread.current) {
-        const before = messages.length ? oldestLoadedAt : Date.now() + 1
+        const before = historyBefore
         const sent = order("older", { project: projectId!, before, since: markVal })
         if (!sent) {
           unreadOlderDoneRef.current = true
@@ -3544,6 +3724,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     seenEntries,
     messages,
     full,
+    historyBefore,
     latestFresh,
     showBefore,
     newestNonOwnAt,
@@ -3685,6 +3866,24 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     setJumpFeedback(undefined)
   }, [])
 
+  const committedDivider = useRef(latestFreshId)
+  useLayoutEffect(() => {
+    if (committedDivider.current !== latestFreshId) {
+      committedDivider.current = latestFreshId
+      previousJump.current?.citeReq?.resolve("gone")
+      cancelInFlight()
+      cancelInFlightUnread()
+      placedSeqRef.current = pendingPlaceSeqRef.current
+      clearHold()
+      clearActiveHighlight()
+      clearTimeout(jumpNoticeTimer.current)
+      clearTimeout(flashTimer.current)
+      if (flashRaf.current !== undefined) cancelAnimationFrame(flashRaf.current)
+      if (flashRaf2.current !== undefined) cancelAnimationFrame(flashRaf2.current)
+    }
+    previousJump.current = activeJump
+  }, [latestFreshId, activeJump, cancelInFlight, cancelInFlightUnread, clearHold])
+
   useEffect(() => () => {
     clearTimeout(flashTimer.current)
     if (flashRaf.current !== undefined) cancelAnimationFrame(flashRaf.current)
@@ -3743,7 +3942,9 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     const who = messageAuthor(m, { users: live.user, projects: live.project, meId: live.me?.id })
     const preview = m.text.trim()
       ? replySnippet(m.text, 80)
-      : (m.media?.length ? (live.media.find(x => x.id === m.media![0])?.name || (m.media.length === 1 ? "1 attached file" : `${m.media.length} attached files`)) : "")
+      : (m.media?.length
+          ? (live.media.find(x => x.id === m.media![0])?.name || (m.media.length === 1 ? "1 attached file" : `${m.media.length} attached files`))
+          : (m.cites?.length ? "Cited a passage" : ""))
     return {
       who,
       preview,
@@ -3753,6 +3954,34 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       copyLabel: own ? "Copy your message" : `Copy message from ${who}`,
     }
   }, [guest, live.user, live.project, live.media, live.todo, live.me?.id, projectById])
+
+  useRegisterChatScope(chat, archived)
+  const citeSel = useCiteSelection()
+  const touchCiteSel = !archived && citeSel?.mode === "touch" && citeSel.chat === chat ? citeSel : undefined
+
+  const citeEntry = useCallback((it: ActionableEntry) => {
+    if (archived) return
+    const info = entryInfo(it)
+    if (it.kind === "quest") {
+      citeWholeItem(chat, {
+        quest: it.quest.id,
+        project: it.quest.project,
+        where: info.itemLabel,
+        from: "quest",
+      }, it.quest.title, { openComment: true })
+      return
+    }
+    const m = it.message
+    if (!m.text.trim() || m.suggest) return
+    const text = it.kind === "msg" ? (visibleMarkdown(m.text) || m.text) : m.text
+    citeWholeItem(chat, {
+      message: m.id,
+      sourceAt: m.at,
+      project: m.project,
+      where: info.who,
+      from: m.from,
+    }, text, { openComment: true })
+  }, [archived, chat, entryInfo])
 
   const startReply = useCallback((it: ActionableEntry) => {
     if (archived) return
@@ -3841,12 +4070,136 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       if (e.key === "c" || e.key === "C") {
         e.preventDefault()
         void doCopy(it)
+        return
+      }
+      if (e.key === "q" || e.key === "Q") {
+        if (archived) return
+        e.preventDefault()
+        const sel = readValidSelection("mouse")
+        if (sel && citeAllowedInChat(chat, sel.source)) {
+          citeCurrentSelection({ targetChat: chat, openComment: true, mode: "mouse" })
+        } else {
+          citeEntry(it)
+        }
       }
     }
-  }, [archived, chat, doCopy, focusStreamItem, itemEntries, startReply])
+  }, [archived, chat, citeEntry, doCopy, focusStreamItem, itemEntries, startReply])
 
   const heldEntry = heldKey ? itemEntries.find(it => it.key === heldKey) : undefined
-  const heldInfo = heldEntry ? entryInfo(heldEntry) : undefined
+  const touchSelEntry = useMemo(() => {
+    if (!touchCiteSel) return undefined
+    if (touchCiteSel.source.message) {
+      return itemEntries.find(it =>
+        (it.kind === "msg" || it.kind === "line") && it.message.id === touchCiteSel.source.message
+        || (it.kind === "quest" && it.history.some(h => h.id === touchCiteSel.source.message)),
+      )
+    }
+    if (touchCiteSel.source.quest) {
+      return itemEntries.find(it => it.kind === "quest" && it.quest.id === touchCiteSel.source.quest)
+    }
+    return undefined
+  }, [touchCiteSel, itemEntries])
+  const barEntry = heldEntry ?? touchSelEntry
+  const heldInfo = heldEntry ? entryInfo(heldEntry) : (barEntry ? entryInfo(barEntry) : undefined)
+  const touchLabel = touchCiteSel ? citeLabel(touchCiteSel.source) : undefined
+  const showHoldBar = Boolean(heldEntry || touchCiteSel)
+
+  // If a touch selection lies near the bottom where HoldBar sits, nudge the stream up so HoldBar never covers it.
+  useEffect(() => {
+    if (!touchCiteSel) return
+    const raf = requestAnimationFrame(() => {
+      const scroller = scrollRef.current
+      const bar = scroller?.parentElement?.querySelector<HTMLElement>(".hold-bar")
+      if (!scroller || !bar) return
+      const barRect = bar.getBoundingClientRect()
+      if (touchCiteSel.rect.bottom > barRect.top - 4) {
+        scroller.scrollTop += Math.ceil(touchCiteSel.rect.bottom - barRect.top + 16)
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [touchCiteSel?.sourceEl, touchCiteSel?.rect.bottom])
+
+  const messagesRef = useRef(messages)
+  const questsRef = useRef(quests)
+  messagesRef.current = messages
+  questsRef.current = quests
+
+  // Register local `openCite` handler so tapping a cite chip jumps locally (preserving Back history).
+  useEffect(() => registerCiteHandler(req => {
+    const c = req.cite
+    // Quest-page-only places (tasks, findings, changes, agent work) belong to QuestPage, a turn of the God to its own page, not Chat.
+    if (c.turn !== undefined || c.task || c.agent || c.change || (c.part && c.part !== "plan" && c.part !== "built")) return false
+    if (c.project && c.project !== projectId) return false
+    clearHold()
+    cancelInFlight()
+    clearJumpNotice()
+    if (c.message) {
+      const existing = messagesRef.current.find(x => x.id === c.message)
+      if (existing && !passageStillInText(c.text, existing.text)) {
+        req.resolve("gone")
+        return true
+      }
+      const seq = ++nextJumpSeq.current
+      setActiveJump({ key: c.message, seq, source: "cite", messageId: c.message, viaKeyboard: req.viaKeyboard, citeReq: req })
+      return true
+    }
+    if (c.quest) {
+      const q = questsRef.current.find(x => x.id === c.quest)
+      const targetText = !q ? undefined
+        : c.part === "plan" ? q.plan?.summary
+        : c.part === "built" ? q.built
+        : [q.title, q.plan?.summary, q.built].filter(Boolean).join("\n")
+      if (q && !passageStillInText(c.text, targetText)) {
+        // Plan lists (assumed/risks/tests) and `look` live on the quest page, not the chat card.
+        const questPageText = c.part === "plan"
+          ? [...(q.plan?.assumed ?? []), ...(q.plan?.risks ?? []), ...(q.plan?.tests ?? [])].join("\n")
+          : c.part === "built"
+            ? q.look
+            : undefined
+        if (passageStillInText(c.text, questPageText)) return false
+      }
+      if (!q || !passageStillInText(c.text, targetText)) {
+        req.resolve("gone")
+        return true
+      }
+      const seq = ++nextJumpSeq.current
+      setActiveJump({ key: `quest-${c.quest}`, seq, source: "cite", questId: c.quest, citePart: c.part, viaKeyboard: req.viaKeyboard, citeReq: req })
+      return true
+    }
+    req.resolve("gone")
+    return true
+  }), [projectId, cancelInFlight, clearHold, clearJumpNotice])
+
+  const citeVerified = useMemo(() => {
+    if (!activeJump || activeJump.source !== "cite" || !activeJump.citeReq) return true
+    const c = activeJump.citeReq.cite
+    if (activeJump.messageId) {
+      const m = messages.find(x => x.id === activeJump.messageId)
+      return !!m && passageStillInText(c.text, m.text)
+    }
+    if (activeJump.questId) {
+      const q = quests.find(x => x.id === activeJump.questId)
+      if (!q) return false
+      const targetText = activeJump.citePart === "plan" ? q.plan?.summary
+        : activeJump.citePart === "built" ? q.built
+        : [q.title, q.plan?.summary, q.built].filter(Boolean).join("\n")
+      return passageStillInText(c.text, targetText)
+    }
+    return false
+  }, [activeJump, messages, quests])
+
+  // If a cite target is loaded in state but its words are gone, resolve "gone" immediately without scrolling.
+  useEffect(() => {
+    if (!activeJump || activeJump.source !== "cite" || !activeJump.citeReq || citeVerified) return
+    const loadedDoc = activeJump.messageId
+      ? messages.some(x => x.id === activeJump.messageId)
+      : activeJump.questId ? quests.some(x => x.id === activeJump.questId) : true
+    if (!loadedDoc) return
+    const req = activeJump.citeReq
+    setActiveJump(undefined)
+    clearJumpNotice()
+    req.resolve("gone")
+  }, [activeJump, citeVerified, messages, quests, clearJumpNotice])
 
   const onOpenReply = useCallback((re: ReplyRef, viaKeyboard?: boolean) => {
     clearHold()
@@ -3907,6 +4260,8 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     if (req.since !== undefined && reply.since !== req.since) return
     cancelInFlight()
     if (reply.lost) {
+      const cur = activeJumpRef.current
+      if (cur?.seq === req.seq && cur.citeReq) cur.citeReq.resolve("offline")
       setActiveJump(prev => (prev?.seq === req.seq ? undefined : prev))
       showJumpNotice("offline", "No connection. Could not load the original.", 4500)
       return
@@ -3914,6 +4269,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     const off = onLive(() => {
       off()
       if (offFlush.current === off) offFlush.current = undefined
+      if (activeJumpRef.current?.seq !== req.seq) return
       if (req.questId) {
         setRevealedQuests(prev => {
           if (prev.has(req.questId!)) return prev
@@ -3942,22 +4298,25 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       if (!q) {
         fetchedSeq.current = activeJump.seq
         setActiveJump(undefined)
-        showJumpNotice("gone", "That quest is no longer here.", 4500)
+        if (activeJump.citeReq) activeJump.citeReq.resolve("gone")
+        else showJumpNotice("gone", "That quest is no longer here.", 4500)
         return
       }
       if (live.state !== "open") {
         fetchedSeq.current = activeJump.seq
         setActiveJump(undefined)
+        activeJump.citeReq?.resolve("offline")
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
         return
       }
       const sinceArg = Math.max(0, (q.at ?? 0) - 1)
-      const before = messages.length ? Math.min(...messages.map(m => m.at)) : Date.now() + 1
+      const before = historyBefore
       fetchedSeq.current = activeJump.seq
       cancelInFlight()
       const sent = order("older", { project: projectId!, before, since: sinceArg })
       if (!sent) {
         setActiveJump(undefined)
+        activeJump.citeReq?.resolve("offline")
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
         return
       }
@@ -3966,6 +4325,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       jumpTimeout.current = setTimeout(() => {
         if (inFlight.current?.seq !== activeJump.seq) return
         cancelInFlight()
+        activeJump.citeReq?.resolve("offline")
         setActiveJump(prev => (prev?.seq === activeJump.seq ? undefined : prev))
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
       }, JUMP_TIMEOUT_MS)
@@ -3976,21 +4336,24 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       if (live.first[scopeKey]) {
         fetchedSeq.current = activeJump.seq
         setActiveJump(undefined)
-        showJumpNotice("gone", "That message is no longer here.", 4500)
+        if (activeJump.citeReq) activeJump.citeReq.resolve("gone")
+        else showJumpNotice("gone", "That message is no longer here.", 4500)
         return
       }
       if (live.state !== "open") {
         fetchedSeq.current = activeJump.seq
         setActiveJump(undefined)
+        activeJump.citeReq?.resolve("offline")
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
         return
       }
-      const before = messages.length ? Math.min(...messages.map(m => m.at)) : Date.now() + 1
+      const before = historyBefore
       fetchedSeq.current = activeJump.seq
       cancelInFlight()
       const sent = order("older", { project: projectId!, before, to: activeJump.messageId })
       if (!sent) {
         setActiveJump(undefined)
+        activeJump.citeReq?.resolve("offline")
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
         return
       }
@@ -3999,22 +4362,29 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       jumpTimeout.current = setTimeout(() => {
         if (inFlight.current?.seq !== activeJump.seq) return
         cancelInFlight()
+        activeJump.citeReq?.resolve("offline")
         setActiveJump(prev => (prev?.seq === activeJump.seq ? undefined : prev))
         showJumpNotice("offline", "No connection. Could not load the original.", 4500)
       }, JUMP_TIMEOUT_MS)
     }
-  }, [activeJump, streamHasTarget, live.state, live.first, scopeKey, projectId, quests, messages, cancelInFlight, showJumpNotice])
+  }, [activeJump, streamHasTarget, live.state, live.first, scopeKey, projectId, quests, historyBefore, cancelInFlight, showJumpNotice])
 
   // After `older` answered and flushed, if the target is still absent from the stream, report that it is gone.
   useEffect(() => {
     if (!activeJump || answeredSeq !== activeJump.seq || streamHasTarget) return
+    const req = activeJump.citeReq
     setActiveJump(undefined)
-    showJumpNotice(
-      "gone",
-      activeJump.questId && !activeJump.messageId ? "That quest is no longer here." : "That message is no longer here.",
-      4500,
-    )
-  }, [activeJump, answeredSeq, streamHasTarget, showJumpNotice])
+    clearJumpNotice()
+    if (req) {
+      req.resolve("gone")
+    } else {
+      showJumpNotice(
+        "gone",
+        activeJump.questId && !activeJump.messageId ? "That quest is no longer here." : "That message is no longer here.",
+        4500,
+      )
+    }
+  }, [activeJump, answeredSeq, streamHasTarget, clearJumpNotice, showJumpNotice])
 
   const flash = useCallback((itemKey: string) => {
     clearTimeout(flashTimer.current)
@@ -4040,8 +4410,51 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   const onReached = useCallback((itemKey: string) => {
     cancelInFlight()
     setJumpFeedback(prev => (prev?.kind === "loading" ? undefined : prev))
+    const jump = activeJumpRef.current
+    if (jump && jump.source === "cite" && jump.key === itemKey && jump.citeReq) {
+      const req = jump.citeReq
+      const tryHighlight = (attempt: number) => {
+        if (activeJumpRef.current?.seq !== jump.seq) return req.resolve("gone")
+        const root = streamInnerRef.current
+        if (!root) {
+          req.resolve("gone")
+          return
+        }
+        let targetEl: HTMLElement | null = null
+        if (req.cite.message) {
+          const msgHost = root.querySelector<HTMLElement>(`[data-msg="${CSS.escape(req.cite.message)}"]`)
+          targetEl = msgHost?.querySelector<HTMLElement>("[data-cite]") ?? msgHost
+        } else if (req.cite.quest) {
+          const qHost = root.querySelector<HTMLElement>(`[data-quest="${CSS.escape(req.cite.quest)}"]`)
+          if (qHost) {
+            const sources = [...qHost.querySelectorAll<HTMLElement>("[data-cite]")]
+            if (req.cite.part) {
+              targetEl = sources.find(el => readCiteSource(el)?.part === req.cite.part) ?? qHost
+            } else {
+              targetEl = sources.find(el => !readCiteSource(el)?.part) ?? qHost
+            }
+          }
+        }
+        if (targetEl && highlightPassageInElement(targetEl, req.cite.text, () => flash(itemKey))) {
+          req.resolve("reached")
+          if (jump.viaKeyboard) {
+            setRovingKey(itemKey)
+            itemRefs.current.get(itemKey)?.focus({ preventScroll: true })
+          }
+          return
+        }
+        // Retry once on the next frame in case a folded long message or quest fold just expanded.
+        if (attempt === 0) {
+          requestAnimationFrame(() => tryHighlight(1))
+        } else {
+          req.resolve("gone")
+        }
+      }
+      requestAnimationFrame(() => tryHighlight(0))
+      return
+    }
     flash(itemKey)
-    if (activeJumpRef.current?.key === itemKey && activeJumpRef.current.viaKeyboard) {
+    if (jump?.key === itemKey && jump.viaKeyboard) {
       setRovingKey(itemKey)
       itemRefs.current.get(itemKey)?.focus({ preventScroll: true })
     }
@@ -4072,7 +4485,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     for (const id of full) {
       order("older", {
         project: id,
-        before: Math.min(...live.message.filter(m => m.project === id).map(m => m.at)),
+        before: historyBefore,
       })
     }
   }
@@ -4159,6 +4572,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
                 latestLine={it.latestLine}
                 focusedMsgId={flashed}
                 revealMsgId={activeJump?.messageId}
+                revealQuest={activeJump?.source === "cite" && activeJump.questId === it.quest.id && (activeJump.citePart === "built" || activeJump.citePart === "plan")}
                 agentHref={!guest && !it.quest.may ? r => (r.thread ? internalAgentHref(qScope, it.quest.id, r.thread) : undefined) : undefined}
               />
             </div>
@@ -4245,7 +4659,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
               sentWishes={sentWishes}
               needsAnswer={it.needsAnswer}
               compactQuests={it.compactQuests}
-              focused={flashed === it.message.id}
+              focused={flashed === it.message.id || (activeJump?.source === "cite" && activeJump.messageId === it.message.id)}
               onReplyAsk={() => (archived ? focusChatComposer(chat) : startReply(it))}
               onOpenReply={onOpenReply}
               onMark={archived ? undefined : markOnDraft}
@@ -4270,7 +4684,10 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       usualByProject,
       tasksByQuest,
       flashed,
+      activeJump?.source,
       activeJump?.messageId,
+      activeJump?.questId,
+      activeJump?.citePart,
       guest,
       owners,
       live.user,
@@ -4324,10 +4741,11 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
         scrollRef={scrollRef}
         innerRef={streamInnerRef}
         chatKey={chatKey}
+        divider={latestFreshId}
         count={stream.length}
         first={firstKey}
         last={lastKey}
-        focus={activeJump?.key}
+        focus={activeJump && (activeJump.source !== "cite" || citeVerified) ? activeJump.key : undefined}
         focusSeq={activeJump?.seq ?? 0}
         onReached={onReached}
         placeUnreadSeq={placeUnreadSeq}
@@ -4338,17 +4756,26 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
         onToEnd={onToEnd}
         hasItems={itemEntries.length > 0}
         hasNewLine={Boolean(visitLineKey)}
+        touchCite={Boolean(touchCiteSel)}
         overlay={
           <>
-            {heldEntry && heldInfo && (
+            {showHoldBar && (
               <HoldBar
-                who={heldInfo.who}
-                preview={heldInfo.preview}
-                canReply={!archived}
-                replyLabel={heldInfo.replyLabel}
-                copyLabel={heldInfo.copyLabel}
-                onReply={() => startReply(heldEntry)}
-                onCopy={() => void doCopy(heldEntry)}
+                who={(touchCiteSel?.source.message ? touchLabel : heldInfo?.who) ?? touchLabel ?? "Selected passage"}
+                preview={touchCiteSel ? replySnippet(touchCiteSel.text, 80) : heldInfo?.preview}
+                canCite={Boolean(touchCiteSel)}
+                citeLabel={touchLabel ? `Cite selected passage from ${touchLabel}` : "Cite selected passage"}
+                onCitePointerDown={() => pinCiteSelection()}
+                onCite={() => {
+                  citeCurrentSelection({ targetChat: chat, openComment: false, mode: "touch" })
+                  clearHold()
+                }}
+                canReply={!archived && Boolean(barEntry)}
+                canCopy={Boolean(barEntry)}
+                replyLabel={heldInfo?.replyLabel ?? "Reply"}
+                copyLabel={heldInfo?.copyLabel ?? "Copy"}
+                onReply={() => { if (barEntry) startReply(barEntry) }}
+                onCopy={() => { if (barEntry) void doCopy(barEntry) }}
               />
             )}
             <JumpNotice feedback={jumpFeedback} />
