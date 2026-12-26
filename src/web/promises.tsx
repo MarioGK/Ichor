@@ -1,5 +1,6 @@
 /** Engine promises on the page: short model names, overlap waits, proof pictures and cleanup left-overs. */
 import { Fragment, useState } from "react"
+import { canBeFirst } from "../status.ts"
 import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
 import { order, useRole } from "./live.ts"
 import { openPicture } from "./picture-open.ts"
@@ -18,11 +19,28 @@ export function shortModel(raw?: string): string {
 export const isBehind = (q: Quest) => (q.state === "planning" || q.state === "working") && !q.anyway && !!q.behind?.length
 
 /** Whether the small card in chat needs the Orders row (MainButton handles model choices). */
-export const canOrderSmall = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || isBehind(q)
+export const canOrderSmall = (q: Quest, tasks?: readonly Task[]) =>
+  q.state === "asking" || q.state === "push?" || q.state === "stuck" || canBeFirst(q, tasks)
 
-export function StartAnyway({ q }: { q: Quest }) {
-  if (!isBehind(q)) return null
-  return <button type="button" className="anyway" onClick={() => order("quest", { id: q.id, what: "anyway" })}>Start anyway</button>
+export function ThisOneFirst({
+  q,
+  tasks,
+  tell,
+}: {
+  q: Quest
+  tasks?: readonly Task[]
+  tell?: (what: string, text?: string) => boolean
+}) {
+  if (!canBeFirst(q, tasks)) return null
+  return (
+    <button
+      type="button"
+      className="first-act"
+      onClick={() => (tell ? tell("first") : order("quest", { id: q.id, what: "first" }))}
+    >
+      This one first
+    </button>
+  )
 }
 
 export const taskModel = (t: Task) => t.run?.model || t.model
