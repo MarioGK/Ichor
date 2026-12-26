@@ -367,8 +367,6 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
-  /** Internal quest ID for a private Chat with the God. */
-  questChat?: string
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -410,6 +408,8 @@ export type Message = {
   answers?: string[]
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
+  /** Quest id when this message belongs to that quest's God chat. */
+  questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** The owner explicitly started this routine with Run now. */

@@ -195,7 +195,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
-  if (!cur || cur.note !== "open" || !cur.about || cur.wake) return false
+  if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined) return false
   if (project(p.id)?.archived) return false
   if (consumeDeletion(p, cur)) return true
   const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
@@ -217,10 +217,11 @@ export function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
   // Unrelated pending guest messages are not part of an authenticated correction.
-  for (const m of currentOpen) if (!m.questChat && m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
+  for (const m of currentOpen) if (m.questChat === undefined && m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
-    if (m.questChat && !chatQuest(p.id, m.questChat, m.by)) {
-      close(m, "dropped", undefined, "This quest chat is unavailable.")
+    // Quest Chat must recover the private reply as well as any linked work.
+    if (m.questChat !== undefined) {
+      if (!chatQuest(p.id, m.questChat, m.by)) close(m, "dropped", undefined, "This quest chat is unavailable.")
       continue
     }
     if (m.wake) {
