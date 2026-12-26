@@ -253,6 +253,25 @@ for (const q of quests) {
   need(planHtml.includes(">Pause<") && planHtml.includes(">Add something<") && planHtml.includes(">Stop<"), "planning: missing Pause / Add something / Stop")
 }
 
+// Only the owner's running row shortens the Angel's status.
+for (const [key, leader, suffix] of [
+  ["judging", "Bramble", ""],
+  ["judging_round2", "Sable", " (round 2)"],
+] as const) {
+  const q = byKey[key]!
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  const board = (guest: boolean) => renderToStaticMarkup(createElement(QuestsView, {
+    quests: [q], tasks: qTasks, leaders, project, notes: [], chosen: "", guest, now: NOW,
+  }))
+  const full = say(q, qTasks, { now: NOW }).now
+  need(full === `The Angel is trying the whole quest${suffix}.`, `${key}: unexpected full status: ${full}`)
+  const ownerRow = board(false)
+  need(hasText(ownerRow, `${leader} + Angel · Trial in progress`), `${key}: missing compact trial status`)
+  const guestRow = board(true)
+  need(hasText(guestRow, say(q, qTasks, { guest: true, now: NOW }).now), `${key}: missing guest status`)
+  need(!guestRow.includes("Trial in progress") && !guestRow.includes(leader), `${key}: guest saw owner party details`)
+}
+
 // 3. Board grouping: exact order, Done folded with count, chosen in Done opens fold, Show older, guest & empty board.
 {
   const openNote: Message = {
