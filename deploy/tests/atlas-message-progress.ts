@@ -312,10 +312,22 @@ try {
     assert.equal(replyHref, `#w/${project.id}/chat/msg-answered-reply`, "Confirmed reply must use chat deep link")
 
     // Clarification button opens the existing question sheet without repeating controls.
-    await tapOrClick(page, '.atlas-mp [data-message-id="msg-map-views"][data-stage="clarification"] button')
+    const answer = '.atlas-mp [data-message-id="msg-map-views"][data-stage="clarification"] button'
+    await tapOrClick(page, answer)
     await page.waitFor(`!!${query('.atlas-sheet[data-kind="question"]')}`, { label: "existing question sheet opened" })
     await page.press("Escape")
     await page.waitFor(`!${query('.atlas-sheet[data-kind="question"]')}`, { label: "question sheet dismissed" })
+
+    // A single-quest city can open the quest directly. Enter a city with multiple quests.
+    await tapOrClick(page, 'button.atlas-city[data-members*=" "]')
+    await page.waitFor(`!!${query(".atlas-city-view")}`, { label: "city opened" })
+    assert.equal(await page.eval<string>(`${query(answer)}?.textContent.trim() || ""`), "Answer", "Open clarification must remain actionable in a city")
+    await tapOrClick(page, answer)
+    await page.waitFor(`!!${query('.atlas-sheet[data-kind="question"]')}`, { label: "city clarification opened" })
+    await page.press("Escape")
+    await page.waitFor(`!${query('.atlas-sheet[data-kind="question"]')}`, { label: "city clarification dismissed" })
+    await tapOrClick(page, ".atlas-city-back")
+    await ready(page)
 
     // Draft protection: Edit on refused outbox item must not overwrite an active draft.
     await page.eval(`${query("form.say textarea")}.focus()`)

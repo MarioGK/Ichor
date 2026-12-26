@@ -499,7 +499,7 @@ export default function Atlas({ project }: { project: Project }) {
   )
 
   const stripEntries = useMemo(
-    () => inCity ? needs.filter(entry => city?.quests.includes(entry.id)) : needs,
+    () => inCity ? needs.filter(entry => entry.messageQuestion || city?.quests.includes(entry.id)) : needs,
     [inCity, needs, city],
   )
 
