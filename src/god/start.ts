@@ -24,6 +24,7 @@ import {
   inOrder,
   MISSES,
   heldTranscript,
+  nextFreshNote,
   missedId,
   privateNote,
   noteLane,
@@ -174,7 +175,7 @@ export async function starting(p: Kept, snapshot: Project) {
     allClosed = carried.allClosed
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
-    const candidate = open.find(m => (m.missed ?? 0) < MISSES)
+    const candidate = nextFreshNote(p, open)
     if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
@@ -204,6 +205,18 @@ export async function starting(p: Kept, snapshot: Project) {
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
+  const dueAtStart = first.todo && get("todo", first.todo.id)
+  // Preparation can yield to an owner edit, a new request or a quest claim.
+  // Leave the next choice to the normal engine tick if this slot changed.
+  function stillDue(cur: Project) {
+    if (cur.archived || cur.reading?.length) return false
+    if (carriedTurn || !first.todo) return true
+    if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
+    settleNotes(cur)
+    const next = nextFreshNote(cur, openNotes(cur))
+    return !nextCarried(cur) && next?.id === first.id && next.todo?.id === first.todo.id
+      && next.todo.why === first.todo.why && next.text === first.text
+  }
   function holdDelivery(error: t3.SoundDeliveryUnknown | TranscriptUnavailable) {
     for (const note of notes) {
       const cur = get("message", note.id) as Note | undefined
@@ -262,8 +275,10 @@ export async function starting(p: Kept, snapshot: Project) {
         if (!after || after.archived) throw new Archived()
         const current = await t3.refresh(server, after, old.branch)
         if (changed()) throw new FreshChanged()
+        const latest = project(p.id)
+        if (!latest || !stillDue(latest)) return ""
         const suffix = current ? "" : t3.OLD_COPY
-        const built = buildTurn(after, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
+        const built = buildTurn(latest, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
         nextTold = built.told
         turnWent = brought?.went ?? []
         nextHeardNews = built.heardNews
@@ -364,7 +379,7 @@ export async function starting(p: Kept, snapshot: Project) {
   const carry = await buildCarry(p, allNotes, folder, carriedTurn, allClosed, noteGuard)
   if (changed()) return
   const now = project(p.id)
-  if (!now || now.archived) return
+  if (!now || !stillDue(now)) return
   let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`
