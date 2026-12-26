@@ -140,10 +140,10 @@ export function findPlace(detail: MomentDetail): Place | null {
   return { find: () => (el.isConnected ? el : (el = look()?.el ?? el).isConnected ? el : null), small: first.small }
 }
 
-/** Middle-of-page fallback used only when a delivered quest has no visible card. */
+/** Use the viewport-sized app because the phone board hides main and shows aside. */
 export function middlePlace(): Place {
   return {
-    find: () => document.querySelector("main") ?? document.body,
+    find: () => document.querySelector(".app") ?? document.body,
     middle: true,
   }
 }
