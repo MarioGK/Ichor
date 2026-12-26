@@ -28,7 +28,7 @@ export type Server = {
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
-  agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; why?: string }
+  agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; revoked?: true; why?: string }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 

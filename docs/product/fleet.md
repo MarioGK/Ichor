@@ -15,6 +15,12 @@ The role of the work decides placement. A worker uses the Leader’s model for m
 
 Check **Servers** for load, disk, memory and availability, then the workspace’s allowed machines. Writing agents start in waves. Each [placement decision](../../src/servers.ts) counts active agents and reservations once across eligible servers. The [worker capacity check](../../deploy/tests/worker-placement.ts) exercises one and three servers. Heavy commands have a separate [workshop queue](delivery.md). The application’s own load on the page is informational.
 
+## Automatic agent setup
+
+Owners can open **Servers → Add server** and enter a short name and, if different, the SSH destination. Ichor [installs the agent automatically](../../src/agents/machine-auto.ts) on enabled SSH and local workers, including the dedicated God server. SSH setup needs a reachable HTTPS Ichor address and a non-root account with Bun and curl. Disconnected agents get time to reconnect with their existing key. On failure, Ichor shows the reason, keeps the shell available and retries with increasing delays up to five minutes. Rentals use their own setup when they wake.
+
+**Who joined** identifies automatic setups. **Take the key back** disconnects the agent and stops automatic pairing for that server. The owner can use **Pair again** to restore access. For a machine without SSH, use **Add server → Pair without SSH** and run its one-time command there. Verify [setup and retry safeguards](../../deploy/tests/agent-auto.ts) and the [phone flow](../../deploy/tests/skills-page.ts).
+
 ## Thread continuity
 
 Ichor follows agent activity and falls back to direct thread lookups when its server feed is unavailable or disagrees. For a native T3 move, verify the linked destination is the dedicated environment. A handoff gives the imported conversation a new ID. [Adoption](../../src/god-handoff.ts) checks the old God lane, matching branch and imported thread before updating the saved link. A matching title alone is insufficient. Check both owner and member lanes before retrying a move.

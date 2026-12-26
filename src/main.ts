@@ -12,6 +12,7 @@ import { forOwnerApi } from "./owner-view.ts"
 import { answerQuestion } from "./ask.ts"
 import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
+import { maintainMachineAgents } from "./agents/machine-auto.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { serviceWorkerSource } from "./recovery-style.ts"
@@ -669,6 +670,6 @@ if (automationPaused) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
     const automaticJobs = manualOnly ? [] : [habits, schedules]
-    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+    for (const loop of [watchServers, () => maintainMachineAgents(() => stopping), hearing, quotas, engine, behind, elastic, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
   }
 }

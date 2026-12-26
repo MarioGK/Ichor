@@ -387,12 +387,12 @@ function makeServersFixture(now = NOW): State {
   checkNoGitJargon(tableHtml, "skills table")
 
   // 3d. Servers page: .invalid never shown, agent statuses, agent.why, agent.only warning, rented has no Install button,
-  //     Add server line + countdown + one sentence + folded SSH, expired line, joined state, folded Who joined.
+  //     Add server line + countdown + one sentence + folded pairing, expired line, joined state, folded Who joined.
   need(visibleSsh("gamma.invalid") === undefined && visibleSsh("GAMMA.INVALID") === undefined, "visibleSsh must hide .invalid")
   need(visibleSsh("ops@north") === "ops@north", "visibleSsh must keep real SSH names")
   need(agentStatusText(live.server[0]!, NOW) === "Ichor agent connected", "Connected agent status mismatch")
   need(agentStatusText(live.server[1]!, NOW)?.startsWith("Ichor agent not connected, last seen "), "Disconnected agent status mismatch")
-  need(agentStatusText(live.server[2]!, NOW) === "No Ichor agent", "No-agent own server status mismatch")
+  need(agentStatusText(live.server[2]!, NOW) === "Automatic agent setup", "No-agent own server status mismatch")
   need(agentStatusText(live.server[3]!, NOW) === "Ichor agent connected", "Connected rented agent status mismatch")
 
   const joins: AgentJoinEntry[] = [
@@ -410,13 +410,13 @@ function makeServersFixture(now = NOW): State {
   need(!serversHtml.includes(".invalid"), "Servers page must NEVER show an ssh name ending in .invalid")
   need(serversHtml.includes("Ichor agent connected"), "Servers page missing connected agent state")
   need(serversHtml.includes("Ichor agent not connected, last seen "), "Servers page missing disconnected agent state")
-  need(serversHtml.includes("No Ichor agent"), "Servers page missing no-agent state")
+  need(serversHtml.includes("Automatic agent setup"), "Servers page missing automatic setup state")
   need(serversHtml.includes("Update failed to connect; kept the previous version."), "Servers page missing agent.why note")
   need(serversHtml.includes("Ichor cannot reach this server while the agent is away."), "Servers page missing agent.only away notice")
-  need(serversHtml.includes("Install the agent") && serversHtml.includes("Take the key back"), "Servers page missing Install/Revoke buttons")
+  need(!serversHtml.includes("Install the agent") && serversHtml.includes("Take the key back"), "Normal servers need only a Revoke button for their agent")
   need(serversHtml.includes(lineText) && serversHtml.includes("Works once. Needs Bun, and must not run as root."), "Servers page missing one-line code or note")
   need(serversHtml.includes("Works for 9 min."), "Servers page missing countdown")
-  need(serversHtml.includes("Or add by SSH name"), "Servers page missing folded SSH form")
+  need(serversHtml.includes("Pair without SSH"), "Servers page missing folded pairing form")
   need(serversHtml.includes("Who joined") && serversHtml.includes("gamma-box") && serversHtml.includes("Key taken back"), "Servers page missing folded join log")
 
   // Verify rented machine gets NO Install button even when it has no agent.
@@ -957,7 +957,21 @@ try {
   // Open Add server form -> enter "zeta" -> get one-line code -> verify >=44px Copy button + clipboard fallback + no localStorage -> auto-joined!
   await setViewport(390, 844, true, "dark")
   await evalPage(`([...document.querySelectorAll("button")].find(b => b.textContent?.includes("Add server")))?.click()`)
-  await waitFor(`document.querySelector('input[name="id"]')`, "Add server input opened")
+  await waitFor(`document.querySelector('input[name="sshId"]')`, "Add server input opened")
+  need(await evalPage<boolean>(`document.querySelector(".sv-ssh-form").offsetHeight > 0 && !document.querySelector(".sv-ssh-fold").open`), "Automatic setup should be the default")
+  await measureLayout("servers add SSH 390px dark", true)
+  await takeShot("servers-auto-390-dark.png")
+  await evalPage(`(() => {
+    const form = document.querySelector(".sv-ssh-form");
+    form.elements.sshId.value = "east";
+    form.elements.ssh.value = "ops@east";
+    form.requestSubmit();
+  })()`)
+  await waitFor(`window.__sentOrders.some(o => o.order === "server" && o.id === "east" && o.ssh === "ops@east" && o.on) && !document.querySelector(".sv-ssh-form")`, "SSH server submitted and form closed")
+  need(await evalPage<boolean>(`!window.__sentOrders.some(o => o.order === "agent.code")`), "Adding by SSH must never request a visible code")
+  await evalPage(`([...document.querySelectorAll("button")].find(b => b.textContent?.includes("Add server")))?.click()`)
+  await waitFor(`document.querySelector(".sv-ssh-fold summary")`, "Manual pairing available for servers without SSH")
+  await evalPage(`document.querySelector(".sv-ssh-fold summary").click()`)
   await evalPage(`(() => {
     const inp = document.querySelector('input[name="id"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;

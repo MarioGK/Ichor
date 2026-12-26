@@ -215,7 +215,11 @@ export function agentStatusText(s: Server, now: number): string | undefined {
       ? `Ichor agent not connected, last seen ${span(Math.max(0, now - s.agent.seen))} ago`
       : "Ichor agent not connected"
   }
-  return s.rented ? undefined : "No Ichor agent"
+  if (s.rented) return undefined
+  if (s.agent?.only || !visibleSsh(s.ssh) && s.ssh !== null) return "No Ichor agent"
+  if (s.agent?.revoked) return "Agent access revoked"
+  if (!s.on || s.agent?.why) return undefined
+  return "Automatic agent setup"
 }
 
 function formatCountdown(ms: number): string {
@@ -567,109 +571,110 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                 }}
               >
                 <span className="sv-sec-title">Add a server</span>
+                <p className="sv-m-meta">Ichor installs the agent automatically over SSH. Use a non-root account with Bun.</p>
                 <form
-                  className="sv-agent-form"
+                  className="sv-ssh-form"
                   onSubmit={e => {
                     e.preventDefault()
                     const form = new FormData(e.currentTarget)
-                    const id = String(form.get("id")).trim().toLowerCase()
-                    if (!id) return
-                    feel("send")
-                    requestAgentCode(id, "add")
+                    const id = String(form.get("sshId")).trim().toLowerCase()
+                    const ssh = String(form.get("ssh")).trim()
+                    if (id && order("server", { id, ssh: ssh || id, on: true })) {
+                      feel("send")
+                      setAdding(false)
+                    }
                   }}
                 >
-                  <label className="sv-field">
-                    Server name
-                    <input
-                      className="sv-input"
-                      name="id"
-                      autoFocus
-                      required
-                      pattern="[a-z0-9][a-z0-9\-]*"
-                      maxLength={40}
-                      placeholder="gamma"
-                      defaultValue={codeSlot?.target === "add" ? codeSlot.server : ""}
-                      autoCapitalize="none"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </label>
+                  <div className="sv-form-grid">
+                    <label className="sv-field">
+                      Short name
+                      <input
+                        className="sv-input"
+                        name="sshId"
+                        autoFocus
+                        required
+                        pattern="[a-z0-9][a-z0-9\-]*"
+                        maxLength={40}
+                        placeholder="delta"
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="sv-field">
+                      SSH name (if different)
+                      <input
+                        className="sv-input"
+                        name="ssh"
+                        pattern="[\w.@:\/\-]+"
+                        placeholder="me@delta"
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
+                  </div>
                   <div className="sv-m-actions">
-                    <Button type="submit" kind="main" loading={codeSlot?.target === "add" && codeSlot.loading}>
-                      Get install line
-                    </Button>
-                    <Button
-                      kind="quiet"
-                      onClick={() => {
-                        setAdding(false)
-                        if (codeSlot?.target === "add") setCodeSlot(undefined)
-                      }}
-                    >
-                      Cancel
-                    </Button>
+                    <Button type="submit" kind="main">Add server</Button>
                   </div>
                 </form>
 
-                {codeSlot?.target === "add" && (
-                  <AgentInstallBox
-                    slot={codeSlot}
-                    joined={codeJoined}
-                    now={now}
-                    onNewLine={srv => requestAgentCode(srv, "add")}
-                    onClose={() => {
-                      setCodeSlot(undefined)
-                      setAdding(false)
-                    }}
-                  />
-                )}
-
-                <details className="sv-ssh-fold">
-                  <summary className="fold-sum"><Icon name="down" size={14} />Or add by SSH name</summary>
+                <details className="sv-ssh-fold" open={codeSlot?.target === "add" || undefined}>
+                  <summary className="fold-sum"><Icon name="down" size={14} />Pair without SSH</summary>
                   <form
-                    className="sv-ssh-form"
+                    className="sv-agent-form"
                     onSubmit={e => {
                       e.preventDefault()
                       const form = new FormData(e.currentTarget)
-                      const id = String(form.get("sshId")).trim().toLowerCase()
-                      const ssh = String(form.get("ssh")).trim()
-                      if (id && order("server", { id, ssh: ssh || id, on: true })) {
-                        feel("send")
-                        setAdding(false)
-                      }
+                      const id = String(form.get("id")).trim().toLowerCase()
+                      if (!id) return
+                      feel("send")
+                      requestAgentCode(id, "add")
                     }}
                   >
-                    <div className="sv-form-grid">
-                      <label className="sv-field">
-                        Short name
-                        <input
-                          className="sv-input"
-                          name="sshId"
-                          required
-                          pattern="[a-z0-9][a-z0-9\-]*"
-                          maxLength={40}
-                          placeholder="delta"
-                          autoCapitalize="none"
-                          autoComplete="off"
-                          spellCheck={false}
-                        />
-                      </label>
-                      <label className="sv-field">
-                        SSH name (if different)
-                        <input
-                          className="sv-input"
-                          name="ssh"
-                          pattern="[\w.@:\/\-]+"
-                          placeholder="me@delta"
-                          autoCapitalize="none"
-                          autoComplete="off"
-                          spellCheck={false}
-                        />
-                      </label>
-                    </div>
+                    <label className="sv-field">
+                      Server name
+                      <input
+                        className="sv-input"
+                        name="id"
+                        required
+                        pattern="[a-z0-9][a-z0-9\-]*"
+                        maxLength={40}
+                        placeholder="gamma"
+                        defaultValue={codeSlot?.target === "add" ? codeSlot.server : ""}
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
                     <div className="sv-m-actions">
-                      <Button type="submit" kind="quiet">Add by SSH</Button>
+                      <Button type="submit" kind="quiet" loading={codeSlot?.target === "add" && codeSlot.loading}>
+                        Get pairing command
+                      </Button>
+                      <Button
+                        kind="quiet"
+                        onClick={() => {
+                          setAdding(false)
+                          if (codeSlot?.target === "add") setCodeSlot(undefined)
+                        }}
+                      >
+                        Cancel
+                      </Button>
                     </div>
                   </form>
+
+                  {codeSlot?.target === "add" && (
+                    <AgentInstallBox
+                      slot={codeSlot}
+                      joined={codeJoined}
+                      now={now}
+                      onNewLine={srv => requestAgentCode(srv, "add")}
+                      onClose={() => {
+                        setCodeSlot(undefined)
+                        setAdding(false)
+                      }}
+                    />
+                  )}
                 </details>
               </div>
             )}
@@ -758,7 +763,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                             <time dateTime={new Date(j.at).toISOString()}>{day(j.at)}, {clock(j.at)}</time>
                           </div>
                           <p className="sv-join-meta">
-                            <span>{j.via === "rented" ? "Rented machine" : "Owner"}</span>
+                            <span>{j.via === "rented" ? "Rented machine" : j.via === "automatic" ? "Automatic" : "Owner"}</span>
                             {j.host && <><span>·</span><span>{j.host}</span></>}
                             {j.from && j.from !== j.host && <><span>·</span><span>{j.from}</span></>}
                             {j.revoked !== undefined && (
@@ -863,7 +868,7 @@ function ForgeCard({
             ? "This machine"
             : undefined
   const agentLine = owner ? agentStatusText(s, now) : undefined
-  const showInstall = owner && !r && !hasAgentKey
+  const showInstall = owner && !r && !hasAgentKey && (s.agent?.only || s.agent?.revoked || s.agent?.why || (!cleanSsh && s.ssh !== null))
   const showRevoke = owner && !r && hasAgentKey
 
   return (
@@ -1014,7 +1019,7 @@ function ForgeCard({
             size="sm"
             onClick={onInstallAgent}
           >
-            Install the agent
+            {s.agent?.only || s.agent?.revoked ? "Pair again" : "Pair without SSH"}
           </Button>
         )}
         {showRevoke && onRevokeAgent && (

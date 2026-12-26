@@ -17,7 +17,7 @@ export const DEAD_MS = Math.max(PING_MS * 2.5, 5_000)
 export const SERVER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/
 export const VALID_ID = /^[A-Za-z0-9_-]{1,80}$/
 
-export type AgentVia = "owner" | "rented"
+export type AgentVia = "owner" | "rented" | "automatic"
 export type AgentSocketData = { kind: "agent"; server: string; keyHash: string; ip: string }
 export type AgentJoinEntry = { server: string; at: number; from: string; host: string; via: AgentVia; revoked?: number }
 
@@ -37,7 +37,7 @@ export const isLoopback = (addr: string) => {
 // --- Private store: server-only tables, hashes only ---
 
 export type KeyRow = { server: string; hash: string; joined: number }
-export type CodeRow = { hash: string; server: string; via: AgentVia; made: number; until: number }
+export type CodeRow = { hash: string; server: string; via: AgentVia; made: number; until: number; ssh?: string | null }
 export type JoinRow = { id: number; server: string; at: number; from_ip: string; host: string; via: AgentVia; revoked?: number }
 
 export const codesTable = privateTable<CodeRow>("agent_codes")
@@ -70,6 +70,11 @@ export function recordJoin(codeHash: string, now: number, fromIp: string, host: 
   const row = codesTable.get(codeHash)
   if (!row || row.until <= now) return undefined
   codesTable.del(codeHash)
+  if (row.via === "automatic") {
+    // Setup raced with a pause, address change or another successful pairing.
+    const s = get("server", row.server)
+    if (!s?.on || s.ssh !== row.ssh || s.rented || s.agent?.only || s.agent?.revoked || keysTable.has(row.server)) return undefined
+  }
   const key = token()
   const keyHash = sha(key)
   for (const [id, j] of joinsTable.entries()) {

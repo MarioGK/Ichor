@@ -47,7 +47,7 @@ export function code(server: string, via: AgentVia = "owner", ttlMs = CODE_TTL_M
   const until = now + ttlMs
   codesTable.delWhere(c => c.until <= now)
   const hash = sha(raw)
-  codesTable.set(hash, { hash, server, via, made: now, until })
+  codesTable.set(hash, { hash, server, via, made: now, until, ...(via === "automatic" && { ssh: get("server", server)?.ssh }) })
   const line = `curl -fsS ${org}/agent/install | ICHOR_CODE=${raw} bash`
   return { server, code: raw, line, until }
 }
@@ -67,13 +67,11 @@ export function revoke(server: string): void {
   }
   failServerPending(server, "Connection closed: the agent key was revoked.")
   const s = get("server", server)
-  if (s?.agent) {
-    if (s.agent.only) {
-      save("server", { ...s, agent: { joined: 0, only: true } })
-    } else {
-      const { agent: _, ...rest } = s
-      save("server", rest)
-    }
+  if (s && !s.rented) {
+    save("server", { ...s, agent: { joined: 0, revoked: true, ...(s.agent?.only && { only: true }) } })
+  } else if (s?.agent) {
+    const { agent: _, ...rest } = s
+    save("server", rest)
   }
 }
 
@@ -107,7 +105,12 @@ export function list(): AgentJoinEntry[] {
 
 /** Clears stale in-memory connected flags after an Ichor restart. */
 export function onStart() {
+  // Older versions removed the whole agent field on revocation. Respect those decisions too.
+  const revoked = new Set(joinsTable.all().filter(j => j.revoked != null).map(j => j.server))
   for (const s of all("server")) {
+    if (!s.agent && !s.rented && revoked.has(s.id) && !keysTable.has(s.id)) {
+      show("server", { ...s, agent: { joined: 0, revoked: true } })
+    }
     if (s.agent?.connected) show("server", { ...s, agent: { ...s.agent, connected: false } })
   }
 }
@@ -261,7 +264,7 @@ export async function route(
     } else {
       save("server", {
         ...existing,
-        agent: { ...existing.agent, joined: now, connected: false, why: undefined },
+        agent: { ...existing.agent, joined: now, connected: false, revoked: undefined, why: undefined },
       })
     }
 

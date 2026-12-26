@@ -117,6 +117,12 @@ const html = renderToStaticMarkup(createElement(Servers, { live: makeServersFixt
   need(!cardFor(page, "a-paused").includes('data-kind="main"'), "Paused machines should have quiet controls")
 }
 
+{
+  const card = cardFor(html, "north")
+  need(!card.includes("Install the agent") && !card.includes("Pair again"), "SSH servers should not require manual installation")
+  need(card.includes("Automatic agent setup"), "SSH servers should explain automatic agent setup")
+}
+
 // (a) agent-only without a key and with load.error 'The Ichor agent there is not connected.'
 {
   const card = cardFor(html, "revoked")
@@ -133,8 +139,8 @@ const html = renderToStaticMarkup(createElement(Servers, { live: makeServersFixt
   )
   need(!card.includes(NOT_CONNECTED_ERROR), `revoked agent-only card must not repeat load.error: ${card}`)
   need(
-    /<button\b[^>]*>[\s\S]*?Install the agent[\s\S]*?<\/button>/.test(card),
-    `revoked agent-only card must show 'Install the agent' button: ${card}`,
+    /<button\b[^>]*>[\s\S]*?Pair again[\s\S]*?<\/button>/.test(card),
+    `revoked agent-only card must show 'Pair again' button: ${card}`,
   )
 }
 
