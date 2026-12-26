@@ -1,4 +1,5 @@
 /** One full-screen viewer for any picture in Ichor, with pinch/wheel/double-tap zoom and Mark over it. */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Icon } from "./icons.tsx"
 import { holds } from "./live.ts"
@@ -464,7 +465,7 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
               <div className="pic-empty" role="alert">
                 <div className="pic-empty-card">
                   <p>{loadError || "This picture could not be opened."}</p>
-                  <button type="button" className="pic-btn" onClick={closeViewer}>Close</button>
+                  <Button feelKind={false} type="button" onClick={closeViewer}>Close</Button>
                 </div>
               </div>
             )}

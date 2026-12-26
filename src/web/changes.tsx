@@ -2066,13 +2066,13 @@ export function ChangesView({
                       {unloadedSearchFiles.length}{" "}
                       {unloadedSearchFiles.length === 1 ? "file is" : "files are"} not loaded yet, so search only checked loaded files.
                     </span>
-                    <button
+                    <Button feelKind={false}
                       type="button"
                       disabled={loadingRemaining}
                       onClick={() => { void loadUnloadedForSearch() }}
                     >
                       {loadingRemaining ? "Loading files…" : "Load them"}
-                    </button>
+                    </Button>
                   </>
                 )}
                 {partialLoadedCount > 0 && (
@@ -2406,13 +2406,13 @@ export function ChangesView({
                                 {patchState.moreError && (
                                   <span className="chg-err-inline" role="alert">{patchState.moreError}</span>
                                 )}
-                                <button
+                                <Button feelKind={false}
                                   type="button"
                                   disabled={patchState.loadingMore}
                                   onClick={() => { void fetchFilePart(file, lastPart.next, true) }}
                                 >
                                   {patchState.loadingMore ? "Loading more…" : "Load more of this file"}
-                                </button>
+                                </Button>
                               </div>
                             )}
                           </div>

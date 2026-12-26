@@ -37,7 +37,7 @@ function Row({ s, id, k, usual, put, side, children, below }: RowProps) {
       <Help s={s} usual={usual?.label} />
       <span className="st-said">
         <span role="status">{said}</span>
-        {now?.before && now.state !== "saving" && <button type="button" className="st-undo" onClick={() => void k!.undo()}>Undo</button>}
+        {now?.before && now.state !== "saving" && <Button size="sm" feelKind={false} type="button" className="st-undo" onClick={() => void k!.undo()}>Undo</Button>}
         {lone && usual && !same(now!.shown, usual.value) && <Tip text={`Back to the usual: ${usual.label}`}><button type="button" className="st-undo" aria-label={`${s.name}: back to the usual, ${usual.label}`} onClick={() => put!(usual.value)}><ArtIcon name="undo" size={15} /></button></Tip>}
       </span>
       {side}

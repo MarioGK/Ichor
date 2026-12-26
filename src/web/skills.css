@@ -18,14 +18,14 @@
   gap: var(--space-3);
   min-height: 54px;
   max-height: 64px;
-  padding: var(--space-2) 20px;
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--seam);
 }
 
 .sk-head-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -42,7 +42,7 @@
 
 .sk-page {
   min-height: 0;
-  padding: 14px 20px calc(var(--space-5) + env(safe-area-inset-bottom));
+  padding: var(--space-3) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
 }
 
 .sk-wrap {
@@ -70,7 +70,7 @@
 .sk-loading {
   font-size: var(--size-3);
   color: var(--dim);
-  padding: 6px 2px;
+  padding: var(--space-2) var(--space-half);
 }
 
 /* --- Banners & notices --- */
@@ -81,7 +81,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
@@ -95,7 +95,7 @@
 }
 
 .sk-note {
-  padding: 9px 13px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--done-border);
   background: var(--done-soft);
@@ -105,7 +105,7 @@
 }
 
 .sk-error {
-  padding: var(--space-2) 11px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--bad-border);
   border-left: 3px solid var(--bad);
@@ -120,9 +120,9 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 28px 18px;
+  padding: var(--space-5) var(--space-4);
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   justify-items: center;
   text-align: center;
 }
@@ -144,11 +144,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
   font-size: var(--size-3);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
-  padding-bottom: 10px;
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -167,7 +167,7 @@
 
 .sk-away-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .sk-away-item {
@@ -191,7 +191,7 @@
 .sk-sec {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -224,7 +224,7 @@
   place-items: center;
   min-width: 22px;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border-radius: var(--round);
   background: var(--raise);
   border: 1px solid var(--seam-2);
@@ -244,7 +244,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: var(--space-2) var(--space-3);
 }
 
 .sk-search {
@@ -264,7 +264,7 @@
 .sk-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -273,7 +273,7 @@
   align-items: baseline;
   gap: var(--space-2);
   border-bottom: 1px solid var(--seam);
-  padding-bottom: 6px;
+  padding-bottom: var(--space-2);
 }
 
 .sk-group-head h3 {
@@ -293,7 +293,7 @@
 .sk-waiting-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -301,7 +301,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
-  padding: 13px 15px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--gold-border);
   border-left: 3px solid var(--gold);
   border-radius: var(--round);
@@ -312,7 +312,7 @@
 .sk-waiting-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px var(--space-2);
+  gap: var(--space-1) var(--space-2);
   font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -341,8 +341,8 @@
 .sk-reader {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding-top: 10px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam-2);
   min-width: 0;
 }
@@ -357,14 +357,14 @@
 .sk-reader-files {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sk-reader-file {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -378,7 +378,7 @@
   background: var(--ground);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   overflow-x: auto;
   max-width: 100%;
   max-height: 360px;
@@ -395,15 +395,15 @@
 .sk-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sk-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
-  padding: 13px 14px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -428,7 +428,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
@@ -444,7 +444,7 @@
   flex: none;
   font-size: var(--size-1);
   font-weight: 660;
-  padding: 2px 7px;
+  padding: var(--space-half) var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--raise);
@@ -476,15 +476,15 @@
 .sk-srv-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-  padding-top: 6px;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
   min-width: 0;
 }
 
 .sk-srv-row {
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -493,7 +493,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
@@ -521,7 +521,7 @@
 .sk-state {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   font-weight: 640;
   color: var(--silver);
@@ -585,19 +585,19 @@
 
 .sk-where {
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sk-where-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .sk-where-btn {
   min-height: 36px;
-  padding: 5px 11px;
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--ground);
@@ -620,7 +620,7 @@
 .sk-where-confirm {
   display: grid;
   gap: var(--space-2);
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--gold-border);
   background: var(--gold-soft);
@@ -644,8 +644,8 @@
 
 .sk-take-confirm {
   display: grid;
-  gap: 9px;
-  padding: 10px var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--ground);
@@ -680,7 +680,7 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 2px 14px var(--space-3);
+  padding: var(--space-half) var(--space-3) var(--space-3);
   min-width: 0;
 }
 
@@ -689,7 +689,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 44px;
   font-size: var(--size-3);
   list-style: none;
@@ -738,7 +738,7 @@
 }
 
 .sk-table thead th {
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--seam-2);
   background: var(--plate-2);
   font-size: var(--size-1);
@@ -761,7 +761,7 @@
 }
 
 .sk-table tbody td {
-  padding: 11px var(--space-3);
+  padding: var(--space-3);
   border-top: 1px solid var(--seam);
   vertical-align: top;
 }
@@ -786,7 +786,7 @@
 
 .sk-cell-state {
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .sk-td-where {
@@ -806,7 +806,7 @@
   }
 
   .sk-page {
-    padding: 10px var(--space-3) calc(18px + env(safe-area-inset-bottom));
+    padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
 
   .sk-search {
@@ -820,7 +820,7 @@
   }
 
   .sk-fold {
-    padding: 2px 10px 10px;
+    padding: var(--space-half) var(--space-2) var(--space-2);
   }
 }
 

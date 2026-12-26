@@ -441,8 +441,8 @@ export function Orders({
       {showFirst && <ThisOneFirst q={q} tasks={tasks} tell={tell} />}
       {showResume && <Button kind={quiet ? "quiet" : "main"} type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</Button>}
       {showAgain && <Button kind={quiet ? "quiet" : "main"} type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</Button>}
-      {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}
-      {adds && <button type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</button>}
+      {changes && <Button feelKind={false} type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</Button>}
+      {adds && <Button feelKind={false} type="button" aria-expanded={write === "add"} onClick={() => setWrite(write === "add" ? undefined : "add")}>Add something</Button>}
       {showPause && <Button feelKind={false} type="button" onClick={() => tell("pause")}>Pause</Button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>}

@@ -325,41 +325,11 @@ export function BeingArt({
 
 /** Quiet two-tap forget link (no giant red danger box spam). */
 function QuietForget({ label, onConfirm }: { label: string; onConfirm: () => void }) {
-  const [armed, setArmed] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current) }, [])
-
-  const onClick = () => {
-    if (!armed) {
-      setArmed(true)
-      feel("arm")
-      timer.current = setTimeout(() => setArmed(false), 4000)
-      return
-    }
-    if (timer.current !== undefined) clearTimeout(timer.current)
-    setArmed(false)
-    feel("press")
-    onConfirm()
-  }
-
   return (
-    <button
-      type="button"
-      className="gh-quiet-forget"
-      data-armed={armed || undefined}
-      aria-label={armed ? `Confirm: ${label}` : label}
-      onClick={onClick}
-      onBlur={() => setArmed(false)}
-      onKeyDown={e => {
-        if (armed && e.key === "Escape") {
-          e.stopPropagation()
-          setArmed(false)
-        }
-      }}
-    >
-      {armed ? "Forget it?" : "Forget"}
-    </button>
+    <Button size="sm" className="gh-quiet-forget" aria-label={label}
+      asksFirst confirmLabel="Forget it?" onClick={onConfirm}>
+      Forget
+    </Button>
   )
 }
 
@@ -824,9 +794,9 @@ function HeroStage({
               <span className="gh-archetype">
                 {r.being.archetype} · {r.rankName}
               </span>
-              <button type="button" className="gh-change-being" onClick={onOpenPicker}>
+              <Button size="sm" feelKind={false} type="button" className="gh-change-being" onClick={onOpenPicker}>
                 Change being
-              </button>
+              </Button>
             </div>
           </div>
 

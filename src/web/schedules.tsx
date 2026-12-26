@@ -430,7 +430,7 @@ function ScheduleCard({
       {placeEntries.length > 0 && (
         <div className="sched-notices">
           {placeEntries.map(pl => (
-            <div key={pl.pid} style={{ display: "grid", gap: 6 }}>
+            <div key={pl.pid} style={{ display: "grid", gap: "var(--space-2)" }}>
               {pl.waits && (
                 <p className="sched-wait-line" role="status">
                   <b>{pl.name}:</b> waits since {clockInZone(pl.waits.since, schedule.tz)}, {lowerLead(pl.waits.why)}

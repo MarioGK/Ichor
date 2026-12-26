@@ -3,7 +3,7 @@
 
 .dictation {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -19,10 +19,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-height: 40px;
   min-width: 44px;
-  padding: 6px 14px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   background: var(--raise);
   border: 1px solid var(--seam-2);
@@ -84,7 +84,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 10px;
+  padding: var(--space-2);
   border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam);
@@ -123,19 +123,19 @@
   margin-left: auto;
   font-size: var(--size-2) !important;
   color: var(--dim) !important;
-  gap: 7px !important;
+  gap: var(--space-2) !important;
 }
 
 .voice-toggle {
   min-height: 32px;
-  padding: 3px 10px;
+  padding: var(--space-1) var(--space-2);
   font-size: var(--size-2);
   border-radius: var(--round);
 }
 
 .voice-live {
   margin: 0;
-  padding: 7px 11px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam);
@@ -160,8 +160,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
-  padding: 6px 10px;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam);
@@ -183,7 +183,7 @@
 .voice-undo button,
 .voice-status button {
   min-height: 28px;
-  padding: 2px 9px;
+  padding: var(--space-half) var(--space-2);
   font-size: var(--size-2);
   color: var(--text);
 }
@@ -200,13 +200,13 @@
 .voice-offer-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   margin-left: auto;
 }
 
 .voice-offer-actions button {
   min-height: 28px;
-  padding: 2px 10px;
+  padding: var(--space-half) var(--space-2);
   font-size: var(--size-2);
 }
 
@@ -221,10 +221,10 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   width: max-content;
   max-width: min(520px, calc(100vw - 24px));
-  padding: 7px 13px;
+  padding: var(--space-2) var(--space-3);
   border-radius: 22px;
   background: var(--raise);
   border: 1px solid color-mix(in srgb, var(--ask) 60%, var(--seam-2));
@@ -251,17 +251,17 @@
 
 .voice-words-block {
   display: grid;
-  gap: 9px;
+  gap: var(--space-2);
   width: 100%;
   justify-self: stretch;
   margin-top: var(--space-2);
-  padding-top: 10px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
 }
 
 .voice-words-list {
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .voice-word-row,
@@ -269,7 +269,7 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 9px var(--space-3);
+  padding: var(--space-2) var(--space-3);
 }
 
 .voice-word-row {
@@ -282,7 +282,7 @@
 
 .voice-word-text {
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
   flex: 1 1 160px;
   min-width: 0;
 }
@@ -303,7 +303,7 @@
 .voice-word-actions button {
   min-height: 44px;
   min-width: 44px;
-  padding: 6px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   font-size: var(--size-2);
 }
 
@@ -327,7 +327,7 @@
   .voice-btn {
     min-height: 48px;
     min-width: 48px;
-    padding: var(--space-2) 18px;
+    padding: var(--space-2) var(--space-4);
     font-size: var(--size-4);
     border-radius: var(--round);
   }

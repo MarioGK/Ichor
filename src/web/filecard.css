@@ -36,7 +36,7 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 52px;
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
   margin: 0;
   border: 0;
   border-radius: 0;
@@ -45,7 +45,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: var(--space-2);
   text-align: left;
   font-weight: 400;
   cursor: pointer;
@@ -89,7 +89,7 @@
   flex: 1 1 auto;
   min-width: 0;
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .fc-name {
@@ -107,7 +107,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) 6px;
+  gap: var(--space-1);
   min-width: 0;
   font-size: var(--size-1);
   line-height: 1.25;
@@ -131,7 +131,7 @@
 .fc-mark {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: var(--space-hair) var(--space-2);
   border-radius: var(--round);
   font-size: var(--size-1);
   font-weight: 700;
@@ -146,11 +146,11 @@
   flex: none;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1);
   border-left: 1px solid var(--seam);
   background: transparent;
   color: var(--dim);
@@ -172,7 +172,7 @@
 
 .fc-odd {
   margin: 0;
-  padding: 7px 11px;
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid color-mix(in srgb, var(--ask) 45%, var(--seam));
   background: color-mix(in srgb, var(--ask) 10%, var(--plate));
   color: var(--text);
@@ -185,7 +185,7 @@
 
 .fc-media {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   justify-items: start;
   max-width: 100%;
   min-width: 0;
@@ -237,11 +237,11 @@
 .fc-media-dl {
   min-width: 44px;
   min-height: 44px;
-  padding: 0 10px 0 6px;
+  padding: 0 var(--space-2) 0 var(--space-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1);
   border-radius: var(--round);
   border: 1px solid transparent;
   background: transparent;
@@ -288,15 +288,15 @@
   z-index: 60;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: var(--space-4);
   background: color-mix(in srgb, var(--ground) 74%, transparent);
 }
 
 .fc-load-sheet {
   width: min(420px, 100%);
-  padding: 18px;
+  padding: var(--space-4);
   display: grid;
-  gap: 14px;
+  gap: var(--space-3);
   background: var(--plate);
   color: var(--text);
   border: 1px solid var(--seam-2);
@@ -320,12 +320,6 @@
   justify-content: flex-end;
 }
 
-.fc-load-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 14px;
-}
-
 /* --- Compact phone layout: keep maximum width for file names while keeping Download >=44px --- */
 
 @media (max-width: 599px) {
@@ -347,8 +341,8 @@
   }
 
   .fc-open {
-    padding: var(--space-2) 9px;
-    gap: 9px;
+    padding: var(--space-2);
+    gap: var(--space-2);
   }
 
   .fc-icon {

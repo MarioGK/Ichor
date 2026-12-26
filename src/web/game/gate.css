@@ -8,7 +8,7 @@
   width: 100%;
   display: grid;
   place-items: center;
-  padding: calc(20px + env(safe-area-inset-top)) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
+  padding: calc(var(--space-4) + env(safe-area-inset-top)) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   background: var(--ground);
   color: var(--text);
   overflow-y: auto;
@@ -39,7 +39,7 @@
   display: grid;
   justify-items: center;
   text-align: center;
-  gap: 14px;
+  gap: var(--space-3);
   padding: var(--space-3) var(--space-2);
 }
 
@@ -72,7 +72,7 @@
 .gt-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .gt-brand img {
@@ -118,7 +118,7 @@
 .gt-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-2);
   justify-content: center;
   align-items: center;
   width: 100%;
@@ -127,10 +127,10 @@
 
 .gt-works {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   text-align: left;
   width: 100%;
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--seam);
   border-bottom: 1px solid var(--seam);
 }
@@ -145,7 +145,7 @@
 
 .gt-works ul {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   list-style: none;
 }
 
@@ -177,7 +177,7 @@
   width: 40%;
   height: 100%;
   background: var(--blood);
-  animation: gtSweep 1.2s ease-in-out infinite;
+  animation: gtSweep var(--sweep) infinite;
 }
 
 /* Inline empty / welcome / not-found */
@@ -186,13 +186,13 @@
   min-height: 100%;
   display: grid;
   place-items: center;
-  padding: 20px var(--space-4);
+  padding: var(--space-4);
   background: var(--ground);
 }
 
 .gt-form {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   width: 100%;
   text-align: left;
   margin-top: var(--space-1);
@@ -200,7 +200,7 @@
 
 .gt-form label {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
@@ -224,7 +224,7 @@
 
 .gt-archive-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   width: 100%;
   text-align: left;
 }
@@ -232,9 +232,9 @@
 .gt-archive-item {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--space-3);
   flex-wrap: wrap;
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -242,7 +242,7 @@
   flex: 1;
   min-width: 140px;
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .gt-archive-info a {
@@ -275,7 +275,7 @@
   top: calc(66px + env(safe-area-inset-top));
   width: min(400px, calc(100vw - 24px));
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
   pointer-events: none;
 }
 
@@ -283,8 +283,8 @@
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   border-left: 3px solid var(--silver);
@@ -312,7 +312,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   overflow-wrap: anywhere;
 }
 
@@ -325,7 +325,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .gt-notice-dismiss {
@@ -380,7 +380,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .gt-share-head h2 {
@@ -395,7 +395,7 @@
   background: var(--bad-soft);
   border: 1px solid var(--bad-border);
   border-radius: var(--round);
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
 }
 
@@ -407,7 +407,7 @@
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--ground);
@@ -421,7 +421,7 @@
 
 .gt-share-files {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
   list-style: none;
 }
@@ -429,9 +429,9 @@
 .gt-share-file {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
-  padding: 7px 9px;
+  padding: var(--space-2);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -463,7 +463,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .gt-share-name {
@@ -494,7 +494,7 @@
   overflow-y: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-half);
   list-style: none;
 }
 
@@ -503,8 +503,8 @@
   min-height: 50px;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: var(--space-2) 10px;
+  gap: var(--space-3);
+  padding: var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--round);
   background: transparent;
@@ -527,7 +527,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .gt-share-row-info b {

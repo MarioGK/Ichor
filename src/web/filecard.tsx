@@ -200,16 +200,16 @@ export function Files() {
             <p className="fc-load-msg">{error ?? "Opening file…"}</p>
             <div className="fc-load-actions">
               {error ? (
-                <button type="button" className="fc-load-btn" onClick={() => openViewer(pending)}>Try again</button>
+                <Button feelKind={false} type="button" onClick={() => openViewer(pending)}>Try again</Button>
               ) : null}
               <a
-                className="button fc-load-btn"
+                className="button"
                 href={`/media/${encodeURIComponent(pending.id)}?download=1`}
                 download={pending.name}
               >
                 Download
               </a>
-              <Button feelKind={false} type="button" className="quiet fc-load-btn" onClick={cancelPending}>Close</Button>
+              <Button feelKind={false} type="button" className="quiet" onClick={cancelPending}>Close</Button>
             </div>
           </div>
         </div>

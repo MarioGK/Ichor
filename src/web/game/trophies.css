@@ -10,7 +10,7 @@
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
+  gap: var(--space-4);
   padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom));
   min-width: 0;
   container-type: inline-size;
@@ -35,7 +35,7 @@
 
 .gt-topbar {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--seam);
   min-width: 0;
@@ -122,7 +122,7 @@
   justify-items: center;
   text-align: center;
   gap: var(--space-2);
-  padding: 28px var(--space-4);
+  padding: var(--space-5) var(--space-4);
 }
 
 .gt-empty h2 {
@@ -142,7 +142,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 18px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -179,7 +179,7 @@
   display: grid;
   place-items: center;
   gap: var(--space-1);
-  padding: 18px 14px var(--space-3);
+  padding: var(--space-4) var(--space-3) var(--space-3);
   background: transparent;
   border-bottom: 1px solid var(--seam);
   overflow: hidden;
@@ -197,7 +197,7 @@
   .gt-altar-plinth {
     border-bottom: 0;
     border-right: 1px solid var(--seam);
-    padding: 20px var(--space-4) 14px;
+    padding: var(--space-4) var(--space-4) var(--space-3);
   }
 }
 
@@ -240,8 +240,8 @@
 
 .gt-altar-info {
   display: grid;
-  gap: 10px;
-  padding: 14px var(--space-4);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
   align-content: center;
   min-width: 0;
 }
@@ -250,7 +250,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px var(--space-2);
+  gap: var(--space-1) var(--space-2);
   font-size: var(--size-2);
 }
 
@@ -304,7 +304,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
 }
@@ -319,7 +319,7 @@
 .gt-leader-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-height: 44px;
   font-size: var(--size-2);
   color: var(--dim);
@@ -368,7 +368,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  padding-bottom: 6px;
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -395,14 +395,14 @@
 @container (min-width: 620px) {
   .gt-shelf-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px 14px;
+    gap: var(--space-4) var(--space-3);
   }
 }
 
 @container (min-width: 980px) {
   .gt-shelf-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 20px var(--space-4);
+    gap: var(--space-4);
   }
 }
 
@@ -412,7 +412,7 @@
   align-content: start;
   text-align: center;
   gap: var(--space-1);
-  padding: 6px var(--space-1) 10px;
+  padding: var(--space-2) var(--space-1) var(--space-2);
   min-height: 44px;
   border: 0;
   border-radius: var(--round);
@@ -501,13 +501,13 @@
 
 .gt-sheet-body {
   display: grid;
-  gap: 14px;
+  gap: var(--space-3);
 }
 
 .gt-sheet-hero {
   display: grid;
   grid-template-columns: 104px minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--space-3);
   align-items: center;
 }
 
@@ -523,13 +523,13 @@
 
 .gt-sheet-copy {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .gt-sheet-block {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   padding-top: var(--space-3);
   border-top: 1px solid var(--seam);
 }
@@ -557,12 +557,12 @@
 .gt-proof-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .gt-evidence-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .gt-evidence-list li {
@@ -570,7 +570,7 @@
   grid-template-columns: 16px minmax(0, 1fr);
   gap: var(--space-2);
   align-items: start;
-  padding: 6px 0;
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--seam);
   font-size: var(--size-2);
   line-height: 1.4;

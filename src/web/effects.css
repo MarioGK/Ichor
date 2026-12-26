@@ -23,7 +23,7 @@
   margin: 0;
   width: max-content;
   max-width: calc(100vw - 32px);
-  padding: 6px 14px;
+  padding: var(--space-2) var(--space-3);
   border-radius: 99px;
   background: color-mix(in srgb, var(--plate) 92%, transparent);
   color: var(--text);
@@ -79,8 +79,8 @@
   right: 16px;
   width: min(320px, calc(100vw - 24px));
   display: grid;
-  gap: 10px;
-  padding: var(--space-3) 14px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--round);
   background: var(--plate);
   border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--seam-2));
@@ -97,7 +97,7 @@
     width: auto;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    padding: var(--space-2) var(--space-2) var(--space-2) 14px;
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   }
   /* The box to write in stays free. */
   .app:has(.say) .effect-offer { bottom: calc(140px + env(safe-area-inset-bottom)) }
@@ -117,7 +117,7 @@
 
 .effect-offer button {
   min-height: 32px;
-  padding: 5px var(--space-3);
+  padding: var(--space-1) var(--space-3);
   font-size: var(--size-2);
 }
 
@@ -125,7 +125,7 @@
 
 .effects-strength {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   justify-self: stretch;
 }
 
@@ -137,14 +137,14 @@
 .strength-group {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .strength-group button {
   background: var(--plate);
   border-color: var(--seam);
   color: var(--dim);
-  padding: 6px var(--space-2);
+  padding: var(--space-2);
   font-size: var(--size-3);
 }
 
@@ -157,7 +157,7 @@
 
 .effects-volume {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   justify-self: stretch;
 }
 
@@ -192,7 +192,7 @@
 .sample-plate-head {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--space-3);
 }
 
 .sample-plate-head .face {
@@ -200,7 +200,7 @@
   height: 38px;
   display: inline-grid;
   place-items: center;
-  padding: 3px;
+  padding: var(--space-1);
 }
 
 .sample-plate-head .face svg {
@@ -224,7 +224,7 @@
   grid-template-columns: auto 1fr auto 1fr auto 1fr auto 1fr auto;
   align-items: center;
   gap: var(--space-1);
-  padding: 6px var(--space-1);
+  padding: var(--space-2) var(--space-1);
 }
 
 .sample-plate-way .way-line {
@@ -311,7 +311,7 @@
 .back-light[data-tone="part"] { --light: var(--silver) }
 .back-light > i { position: absolute; inset: 0; border: 2px solid var(--light); opacity: 0 }
 .back-light > b { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; opacity: 0; background: linear-gradient(90deg, transparent, var(--light), transparent) }
-.back-light > span { position: absolute; left: 50%; top: 4px; padding: 3px 9px; background: var(--plate); border: 1px solid var(--light); color: var(--text); font: 650 var(--size-2)/1.35 var(--font-body); white-space: nowrap; opacity: 0 }
+.back-light > span { position: absolute; left: 50%; top: 4px; padding: var(--space-1) var(--space-2); background: var(--plate); border: 1px solid var(--light); color: var(--text); font: 650 var(--size-2)/1.35 var(--font-body); white-space: nowrap; opacity: 0 }
 
 /* The answer to a tap, over what was tapped (effects/answer.ts). */
 .tap-answer { position: fixed; z-index: 45; pointer-events: none; contain: layout }

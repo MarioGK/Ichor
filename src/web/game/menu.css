@@ -23,7 +23,7 @@
   gap: var(--space-2);
   min-height: 54px;
   max-height: 64px;
-  padding: env(safe-area-inset-top) var(--space-3) 0 10px;
+  padding: env(safe-area-inset-top) var(--space-3) 0 var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -57,7 +57,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-3);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -70,8 +70,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--round);
   background: transparent;
@@ -96,7 +96,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .mn-world-sub {
@@ -115,7 +115,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   margin-top: 10px;
-  padding: 2px var(--space-1) 2px var(--space-2);
+  padding: var(--space-half) var(--space-1) var(--space-half) var(--space-2);
 }
 
 .mn-sec-head h2 {
@@ -147,7 +147,7 @@
 /* Rows of Gods — always calm on ground; gold is ONLY the waiting count badge */
 .mn-list {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   list-style: none;
 }
 
@@ -157,8 +157,8 @@
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  padding: 6px 9px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--round);
   background: transparent;
@@ -186,14 +186,14 @@
 .mn-row-body {
   min-width: 0;
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .mn-row-top,
 .mn-row-bottom {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -236,7 +236,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .mn-row-time {
@@ -253,7 +253,7 @@
   place-items: center;
   min-width: 20px;
   height: 19px;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border-radius: var(--round);
   font: 760 var(--size-1)/1 var(--mono);
   font-variant-numeric: tabular-nums;
@@ -283,7 +283,7 @@
   align-items: center;
   justify-content: flex-start;
   gap: var(--space-2);
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   border: 1px dashed var(--seam);
   border-radius: var(--round);
   background: transparent;
@@ -307,13 +307,13 @@
   max-height: 50%;
   overflow-y: auto;
   border-top: 1px solid var(--seam);
-  padding: 6px var(--space-2) calc(6px + env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom));
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   background: var(--ground);
 }
 
-.mn-foot .mn-teach { justify-content: flex-start; padding-inline: 10px }
+.mn-foot .mn-teach { justify-content: flex-start; padding-inline: var(--space-2) }
 @media (max-width: 759px) {
   .app:has(.mn-ptab[aria-label="Teach models"]) .mn-teach { display: none }
 }
@@ -324,8 +324,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
-  padding: 0 10px;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--round);
   background: transparent;
@@ -379,7 +379,7 @@
   grid-row: 2;
   background: var(--ground);
   border-top: 1px solid var(--seam);
-  padding: 3px 6px calc(3px + env(safe-area-inset-bottom));
+  padding: var(--space-1) var(--space-2) calc(var(--space-1) + env(safe-area-inset-bottom));
 }
 
 .mn-phonebar[data-cols="3"] {
@@ -406,10 +406,10 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: var(--space-1);
   min-height: 50px;
   min-width: 0;
-  padding: var(--space-1) 2px;
+  padding: var(--space-1) var(--space-half);
   border: 0;
   border-top: 2px solid transparent;
   background: transparent;

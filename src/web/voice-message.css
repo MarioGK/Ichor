@@ -15,7 +15,7 @@
 .vm-player {
   position: relative;
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -75,7 +75,7 @@
   flex: 1 1 auto;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 /* Seek slider: at least 44px tall touch target, touch-action: none for smooth thumb scrubbing */
@@ -88,7 +88,7 @@
   min-width: 0;
   height: 44px;
   min-height: 44px;
-  padding: 6px 2px;
+  padding: var(--space-2) var(--space-half);
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -106,7 +106,7 @@
 .vm-peaks {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-half);
   width: 100%;
   height: 30px;
   min-width: 0;
@@ -230,15 +230,15 @@
 .chip-sound-main {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 5px 6px 5px 7px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .chip-sound-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
   font-size: var(--size-1);
   line-height: 1.25;
@@ -254,7 +254,7 @@
 }
 
 .vm-player[data-compact="true"] .vm-controls {
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .vm-player[data-compact="true"] .vm-peaks {
@@ -263,7 +263,7 @@
 
 .chip-sound-words {
   margin: 0;
-  padding: var(--space-1) var(--space-2) 5px;
+  padding: var(--space-1) var(--space-2) var(--space-1);
   border-top: 1px solid var(--seam);
   font-size: var(--size-1);
   line-height: 1.35;
@@ -280,11 +280,11 @@
 
 .vm-card {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   width: min(400px, 100%);
   max-width: 100%;
   min-width: 0;
-  padding: 9px 10px 7px;
+  padding: var(--space-2) var(--space-2) var(--space-2);
   background: var(--plate);
   border: 1px solid var(--seam-2);
   border-left: 2px solid var(--blood);
@@ -321,7 +321,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
   margin-top: -2px;
 }
@@ -332,7 +332,7 @@
   display: grid;
   gap: var(--space-1);
   min-width: 0;
-  padding-top: 6px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
 }
 
@@ -355,14 +355,14 @@
 .vm-words-toggle {
   justify-self: start;
   min-height: 36px;
-  padding: 2px var(--space-2);
+  padding: var(--space-half) var(--space-2);
   font-size: var(--size-2);
   border-radius: var(--round);
 }
 
 .vm-words-status {
   margin: 0;
-  padding-top: 5px;
+  padding-top: var(--space-1);
   border-top: 1px solid var(--seam);
   font-size: var(--size-2);
   line-height: 1.35;
@@ -385,22 +385,22 @@
 @media (max-width: 759px), (pointer: coarse) {
   .vm-card {
     width: 100%;
-    padding: var(--space-2) 9px 6px;
+    padding: var(--space-2) var(--space-2) var(--space-2);
   }
 
   .vm-words-toggle {
     min-height: 44px;
-    padding: var(--space-1) 10px;
+    padding: var(--space-1) var(--space-2);
   }
 
   .vm-peaks {
-    gap: 1.5px;
+    gap: var(--space-half);
   }
 }
 
 @media (max-height: 480px) {
   .chip-sound-main {
-    padding: 3px 5px 3px 6px;
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
   }
 
   .vm-player[data-compact="true"] .vm-peaks {

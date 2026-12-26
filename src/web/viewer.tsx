@@ -2,7 +2,7 @@
  * In-chat file viewer for text, code, HTML/SVG source, CSV/TSV/Excel tables, PDF canvases,
  * Word, PowerPoint, zip listings, script source, and safe fallback for unreadable files.
  */
-import { Tabs } from "./game/kit.tsx"
+import { Button, Tabs } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind, type Readable } from "../kinds.ts"
 import { parseDelimited } from "./csv.ts"
@@ -443,14 +443,14 @@ function TextView({
               : `${text.split("\n").length.toLocaleString("en-US")} lines`}
           </span>
           {mono && (
-            <button
+            <Button size="sm"
               type="button"
               className="vf-btn vf-wrap-btn"
               aria-pressed={wrap}
               onClick={() => setWrap(w => !w)}
             >
               Wrap lines
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -943,7 +943,7 @@ function PdfView({
       <div className="vf-state" role="alert">
         <p>{error.message}</p>
         {error.retryable && (
-          <button type="button" className="vf-btn" onClick={onRetry}>Try again</button>
+          <Button feelKind={false} type="button" className="vf-btn" onClick={onRetry}>Try again</Button>
         )}
       </div>
     )
@@ -967,7 +967,7 @@ function PdfView({
           Page {currentPage} of {session.numPages}
         </span>
         <div className="vf-pdf-zoom" role="group" aria-label="Zoom">
-          <button
+          <Button size="sm" feelKind={false}
             type="button"
             className="vf-btn"
             aria-label="Zoom out"
@@ -975,16 +975,16 @@ function PdfView({
             onClick={() => setZoom(z => clampZoom(z - 0.25))}
           >
             −
-          </button>
-          <button
+          </Button>
+          <Button size="sm" feelKind={false}
             type="button"
             className="vf-btn"
             aria-label="Reset zoom"
             onClick={() => setZoom(1)}
           >
             {zoomPct}%
-          </button>
-          <button
+          </Button>
+          <Button size="sm" feelKind={false}
             type="button"
             className="vf-btn"
             aria-label="Zoom in"
@@ -992,7 +992,7 @@ function PdfView({
             onClick={() => setZoom(z => clampZoom(z + 0.25))}
           >
             +
-          </button>
+          </Button>
         </div>
       </div>
       <div
@@ -1262,7 +1262,7 @@ export function Files() {
             <div className="vf-state" role="alert">
               <p>{error.message}</p>
               {error.retryable && (
-                <button type="button" className="vf-btn" onClick={retry}>Try again</button>
+                <Button feelKind={false} type="button" className="vf-btn" onClick={retry}>Try again</Button>
               )}
             </div>
           ) : content?.view === "text" ? (

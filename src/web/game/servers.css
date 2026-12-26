@@ -25,14 +25,14 @@
   gap: var(--space-3);
   min-height: 54px;
   max-height: 64px;
-  padding: var(--space-2) 20px;
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--seam);
 }
 
 .sv-head-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -52,9 +52,9 @@
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: var(--space-3) 20px calc(var(--space-5) + env(safe-area-inset-bottom));
+  padding: var(--space-3) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   display: grid;
-  gap: 14px;
+  gap: var(--space-3);
   align-content: start;
 }
 
@@ -63,11 +63,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
   font-size: var(--size-3);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
-  padding-bottom: 10px;
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -83,13 +83,13 @@
 
 .sv-main {
   display: grid;
-  gap: 18px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
 .sv-sec {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -97,14 +97,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .sv-sec-title {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   font-size: var(--size-1);
   font-weight: 760;
   letter-spacing: 0.09em;
@@ -123,9 +123,9 @@
 
 .sv-machine {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   align-content: start;
-  padding: 14px 15px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -156,7 +156,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -165,13 +165,13 @@
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .sv-mname {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
   font-size: var(--size-4);
   font-weight: 740;
@@ -221,7 +221,7 @@
 /* Two meters (CPU + Memory) + quiet disk text */
 .sv-meters {
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .sv-disk-row {
@@ -261,8 +261,8 @@
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 5px 7px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--round);
   background: var(--plate-2);
@@ -293,7 +293,7 @@
 .sv-m-agent-body {
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .sv-m-agent-who {
@@ -343,28 +343,28 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
-  padding-top: 2px;
+  padding-top: var(--space-half);
 }
 
 /* Add server inline form */
 .sv-form-box {
-  padding: 14px 15px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
   background: var(--plate);
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .sv-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .sv-field {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
@@ -373,7 +373,7 @@
 .sv-input {
   width: 100%;
   min-height: 44px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
   background: var(--ground);
@@ -389,7 +389,7 @@
 /* Ichor agent install line, status, folded SSH, and folded join log */
 .sv-agent-form {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .sv-agent-box {
@@ -434,7 +434,7 @@
   min-width: 0;
   max-width: 100%;
   margin: 0;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
   background: var(--plate);
@@ -487,8 +487,8 @@
 
 .sv-ssh-form {
   display: grid;
-  gap: 10px;
-  padding-top: 6px;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
 }
 
 .sv-agent-line {
@@ -510,7 +510,7 @@
 
 .sv-joins-fold {
   border-top: 1px solid var(--seam);
-  padding-top: 6px;
+  padding-top: var(--space-2);
 }
 
 .sv-joins-fold > summary {
@@ -518,7 +518,7 @@
   min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   font-size: var(--size-3);
   font-weight: 640;
   color: var(--dim);
@@ -548,13 +548,13 @@
 
 .sv-joins-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .sv-join-row {
   display: grid;
-  gap: 3px;
-  padding: 9px 11px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -566,7 +566,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .sv-join-top strong {
@@ -586,7 +586,7 @@
 .sv-join-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 7px;
+  gap: var(--space-half) var(--space-2);
   font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -600,7 +600,7 @@
 .sv-rent {
   display: grid;
   gap: var(--space-3);
-  padding-top: 14px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--seam);
 }
 
@@ -610,7 +610,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   min-height: 44px;
-  padding: 6px 0;
+  padding: var(--space-2) 0;
   cursor: pointer;
 }
 
@@ -625,8 +625,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--bad-border);
   border-left: 3px solid var(--bad);
   border-radius: var(--round);
@@ -637,7 +637,7 @@
 .sv-spend-line {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) 20px;
+  gap: var(--space-2) var(--space-4);
   font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -670,14 +670,14 @@
 .sv-limits-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-  gap: 10px;
+  gap: var(--space-2);
   margin: var(--space-2) 0 10px;
 }
 
 .sv-limit-input {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .sv-limit-input small {
@@ -689,12 +689,12 @@
 /* The tab with the orders of today */
 .sv-orders {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .sv-order {
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-1);
   border-bottom: 1px solid var(--seam);
   min-width: 0;
@@ -732,25 +732,9 @@
 .sv-order-foot {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   font-size: var(--size-1);
   color: var(--dim);
-}
-
-.sv-order-link {
-  font-size: var(--size-1);
-  font-weight: 620;
-  color: var(--silver);
-  background: transparent;
-  border: 0;
-  padding: 2px 0;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.sv-order-link:hover {
-  color: var(--text);
 }
 
 @media (max-width: 759px) {
@@ -768,7 +752,7 @@
   }
 
   .sv-body {
-    padding: 10px var(--space-3) calc(18px + env(safe-area-inset-bottom));
+    padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
 
   .sv-back-phone {

@@ -51,7 +51,7 @@
 
 .ichor-diff-plain {
   margin: 0;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   background: var(--plate);
   color: var(--text);
   border: 1px solid var(--seam);

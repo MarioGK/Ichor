@@ -180,7 +180,7 @@ function Cards({ p }: { p?: Project }) {
       {/* Its place is always kept, so that nothing moves away under the finger when it is saved. */}
       {own && <div className="tc-said">
         <span role="status">{saying}</span>
-        {undo && <button type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</button>}
+        {undo && <Button size="sm" feelKind={false} type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</Button>}
       </div>}
       {now?.state === "waiting" && <p className="st-note" role="status">Not there yet: {now.why} It goes by itself as soon as Ichor answers.</p>}
       {now?.state === "wrong" && <div className="st-note" data-bad="" role="alert"><p>Not saved. {now.why}</p>
@@ -196,7 +196,7 @@ function Cards({ p }: { p?: Project }) {
         <p>These hold for all Gods.</p>
         <a className="tc-link" href="#settings/teach">Change them for all Gods</a>
         <Button size="sm" onClick={() => { setWas(undefined); void turn(theirs) }}>Let this God differ</Button>
-        {was && <button type="button" className="st-undo" onClick={() => void turn(was).then(ok => { if (ok) setWas(undefined) })}>Undo</button>}
+        {was && <Button size="sm" feelKind={false} type="button" className="st-undo" onClick={() => void turn(was).then(ok => { if (ok) setWas(undefined) })}>Undo</Button>}
       </>}
       {why && <p className="st-note" data-bad="" role="alert">{why}</p>}
     </div>}

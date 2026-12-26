@@ -1,5 +1,5 @@
 /* The report of a quest that only looked, on its page and in the chat. */
-.report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; overflow-wrap: anywhere; color: var(--text); line-height: 1.45; text-align: left; }
+.report { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; color: var(--text); line-height: 1.45; text-align: left; }
 .report-short { margin: 0; font-size: var(--size-4); font-weight: 600; }
 .report-fold { min-width: 0; border-top: 1px solid var(--seam); }
 .report-fold > summary { min-height: 44px; display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-weight: 600; list-style: none; }
@@ -14,5 +14,5 @@
 .report-suggests li > span { color: var(--dim); }
 .report-suggests .gk-btn { min-height: 44px; }
 .report-suggests a { min-height: 44px; display: inline-flex; align-items: center; }
-.gchat-qrow > .report { padding: var(--space-2) 10px 10px; border-top: 1px solid var(--seam); font-size: var(--size-3); }
+.gchat-qrow > .report { padding: var(--space-2) var(--space-2) var(--space-2); border-top: 1px solid var(--seam); font-size: var(--size-3); }
 .gchat-qrow > .report .report-short { font-size: var(--size-4); }

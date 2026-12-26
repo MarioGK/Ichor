@@ -34,11 +34,11 @@
 .gn-day {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   font-size: var(--size-1);
   font-weight: 660;
   color: var(--dim);
-  padding: 10px 0 var(--space-1);
+  padding: var(--space-2) 0 var(--space-1);
 }
 
 .gn-day::before,
@@ -51,16 +51,16 @@
 .gn-row {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   align-items: start;
-  padding: 11px var(--space-1);
+  padding: var(--space-3) var(--space-1);
   border-bottom: 1px solid var(--seam);
   min-width: 0;
 }
 
 .gn-row[data-kind="you"] {
   border-left: 2px solid var(--silver);
-  padding-left: 10px;
+  padding-left: var(--space-2);
   background: color-mix(in srgb, var(--plate) 60%, var(--ground));
 }
 
@@ -104,7 +104,7 @@
 .gn-topic {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   min-width: 0;
 }
@@ -117,7 +117,7 @@
 .gn-topic-link {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--space-1);
   color: var(--silver);
   font-weight: 600;
   text-decoration: none;
@@ -159,7 +159,7 @@
 .gn-more-wrap {
   display: flex;
   justify-content: flex-start;
-  padding-top: 6px;
+  padding-top: var(--space-2);
 }
 
 .gn-more-btn {
@@ -173,7 +173,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2);
   align-items: end;
-  padding: 6px 0 var(--space-1);
+  padding: var(--space-2) 0 var(--space-1);
   min-width: 0;
 }
 
@@ -181,7 +181,7 @@
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   font-size: var(--size-4); /* Prevents iOS Safari zoom */
   line-height: 1.4;
   border-radius: var(--round);
@@ -209,9 +209,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 44px;
-  padding: 0 13px;
+  padding: 0 var(--space-3);
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -254,7 +254,7 @@
 .gn-fold-body {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-3) 13px 14px;
+  padding: var(--space-3) var(--space-3) var(--space-3);
   border-top: 1px solid var(--seam);
   min-width: 0;
 }

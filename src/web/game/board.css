@@ -74,7 +74,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: var(--space-2) var(--space-3) calc(18px + env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
 }
 
 /* Container-adaptive board root (360px phone, 420px aside, 1440px full width) */
@@ -82,7 +82,7 @@
   container-type: inline-size;
   container-name: gb;
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
 }
@@ -94,7 +94,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
   border-left: 3px solid var(--wait);
   background: var(--plate);
   border-bottom: 1px solid var(--seam);
@@ -126,7 +126,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 2px 10px;
+  gap: var(--space-half) var(--space-2);
   min-width: 0;
   font-size: var(--size-1);
   color: var(--dim);
@@ -136,14 +136,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 10px;
+  gap: 0 var(--space-2);
   min-width: 0;
   flex: 1;
 }
 
 .gb-dev-sep {
   color: var(--seam-2);
-  padding: 0 3px;
+  padding: 0 var(--space-1);
   user-select: none;
 }
 
@@ -151,7 +151,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 26px;
-  padding: 1px var(--space-1);
+  padding: var(--space-hair) var(--space-1);
   border: 0;
   border-radius: var(--round);
   background: transparent;
@@ -176,27 +176,7 @@
 .gb-dev-item[data-tone="run"] { color: var(--text); }
 .gb-dev-item[data-tone="bad"] { color: var(--bad-bright); font-weight: 660; }
 
-.gb-history-link {
-  flex: none;
-  min-height: 28px;
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--round);
-  background: transparent;
-  color: var(--silver);
-  font: 600 var(--size-1)/1.2 var(--font-body);
-  cursor: pointer;
-}
-
-.gb-history-link:hover {
-  color: var(--text);
-  background: var(--raise);
-}
-
-.gb-history-link:focus-visible {
-  outline: 2px solid var(--blood-bright);
-  outline-offset: 1px;
-}
+.gb-history-link { flex: none }
 
 /* One summary line for the whole board (zero gold, zero frame) */
 .gb-summary-row {
@@ -204,7 +184,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
@@ -220,10 +200,10 @@
 .gb-alert-inline {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
   min-height: 28px;
-  padding: 2px var(--space-2);
+  padding: var(--space-half) var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--bad-border);
   background: var(--bad-soft);
@@ -252,7 +232,7 @@
 .gb-state-tabs {
   display: flex;
   align-items: stretch;
-  gap: 2px;
+  gap: var(--space-half);
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -266,9 +246,9 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   min-height: 36px;
-  padding: 0 9px;
+  padding: 0 var(--space-2);
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: var(--round) var(--round) 0 0;
@@ -330,7 +310,7 @@
 .gb-filter-inputs {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   flex: 1 1 200px;
   min-width: 0;
 }
@@ -354,7 +334,7 @@
 .gb-search {
   width: 100%;
   min-height: 44px;
-  padding: 0 var(--tap) 0 30px;
+  padding: 0 var(--tap) 0 var(--space-6);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
@@ -439,7 +419,7 @@
 
 .gb-section {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -449,14 +429,14 @@
   justify-content: space-between;
   gap: var(--space-2);
   min-width: 0;
-  padding-bottom: 3px;
+  padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--seam);
 }
 
 .gb-section-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   margin: 0;
   font-size: var(--size-1);
   font-weight: 760;
@@ -477,7 +457,7 @@
 
 .gb-rows {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -550,7 +530,7 @@
   pointer-events: none;
   border: 2px solid var(--blood-bright);
   opacity: 0;
-  animation: gbFlash 1.4s ease-out 1;
+  animation: gbFlash var(--flash) 1;
   z-index: 2;
 }
 
@@ -569,8 +549,8 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 7px 9px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   min-width: 0;
 }
 
@@ -612,7 +592,7 @@
 
 .gb-row-main {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   width: 100%;
   min-width: 0;
   text-align: left;
@@ -644,7 +624,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) 6px;
+  gap: var(--space-1);
   width: 100%;
   min-width: 0;
 }
@@ -709,7 +689,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
+  gap: var(--space-half) var(--space-1);
   width: 100%;
   font-size: var(--size-1);
   line-height: 1.25;
@@ -720,7 +700,7 @@
 .gb-row-party-who {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   color: var(--text);
   font-weight: 560;
   min-width: 0;
@@ -751,13 +731,13 @@
 .gb-row-act {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   flex: none;
 }
 
 /* Thin progress line pinned neatly across the bottom of the compact row */
 .gb-row-bar {
-  padding: 0 9px 6px;
+  padding: 0 var(--space-2) var(--space-2);
 }
 
 .gb-row[data-part-done="true"] .gk-meter-fill {
@@ -768,7 +748,7 @@
 .gb-row-detail {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-2) 10px 10px;
+  padding: var(--space-2) var(--space-2) var(--space-2);
   border-top: 1px solid var(--seam);
   background: var(--plate-2);
   min-width: 0;
@@ -781,7 +761,7 @@
 
 .gb-status {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
 }
 
@@ -825,8 +805,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) 10px;
-  padding: 6px var(--space-2);
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2);
   border-left: 2px solid var(--seam-2);
   background: var(--plate);
   min-width: 0;
@@ -835,7 +815,7 @@
 .gb-step {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -892,7 +872,7 @@
 
 .gb-steps-wrap .eta-line {
   border-top: 1px solid var(--seam);
-  padding-top: 6px;
+  padding-top: var(--space-2);
 }
 
 /* Active workers list inside unfolded running card */
@@ -913,10 +893,10 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   width: 100%;
   max-width: 100%;
-  padding: 5px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-left: 2.5px solid var(--blood);
   background: var(--plate);
   font-size: var(--size-2);
@@ -941,7 +921,7 @@
 .gb-worker-meta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-1);
   color: var(--blood-bright);
   font-variant-numeric: tabular-nums;
@@ -959,7 +939,7 @@
 .gb-decide {
   display: grid;
   gap: var(--space-2);
-  padding: 6px 10px;
+  padding: var(--space-2);
   border-left: 2px solid var(--seam-2);
   background: var(--plate);
   min-width: 0;
@@ -991,7 +971,7 @@
 
 .gb-decide-list li {
   position: relative;
-  padding-left: 14px;
+  padding-left: var(--space-3);
   font-size: var(--size-2);
   line-height: 1.38;
   color: var(--text);
@@ -1019,7 +999,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -1032,7 +1012,7 @@
 .gb-inline-form textarea {
   width: 100%;
   min-height: 76px;
-  padding: 9px 10px;
+  padding: var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
@@ -1059,7 +1039,7 @@
 .gb-open-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   min-height: 36px;
   font-size: var(--size-2);
   font-weight: 640;
@@ -1076,14 +1056,14 @@
 /* Closed Details disclosure */
 .gb-details {
   border-top: 1px solid var(--seam);
-  padding-top: 5px;
+  padding-top: var(--space-1);
   min-width: 0;
 }
 
 .gb-details summary {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-height: 36px;
   font-size: var(--size-1);
   font-weight: 620;
@@ -1097,7 +1077,7 @@
 
 .gb-details-body {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   margin-top: 5px;
   font-size: var(--size-2);
   color: var(--dim);
@@ -1112,21 +1092,21 @@
 .gb-details-threads {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px var(--space-3);
+  gap: var(--space-1) var(--space-3);
 }
 
 .gb-details-commit code {
   font-family: var(--mono);
   color: var(--text);
   background: var(--raise);
-  padding: 1px 5px;
+  padding: var(--space-hair) var(--space-1);
   border-radius: var(--round);
 }
 
 .gb-space {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   color: var(--text);
   font-size: var(--size-1);
   font-weight: 600;
@@ -1146,8 +1126,8 @@
 
 .gb-chain {
   display: grid;
-  gap: 6px;
-  padding: var(--space-2) 10px;
+  gap: var(--space-1);
+  padding: var(--space-2);
   border: 1px solid var(--seam);
   border-left: 3px solid var(--wait);
   border-radius: var(--round);
@@ -1162,13 +1142,13 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
 .gb-chain-main {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   flex: 1;
   min-width: 0;
 }
@@ -1177,7 +1157,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-3);
   font-weight: 720;
   color: var(--text);
@@ -1198,7 +1178,7 @@
 .gb-chain-list {
   display: grid;
   gap: var(--space-1);
-  padding-left: 9px;
+  padding-left: var(--space-2);
   border-left: 2px solid var(--wait-border);
   min-width: 0;
 }
@@ -1208,7 +1188,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
-  padding: 5px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--round);
   background: var(--plate-2);
   min-width: 0;
@@ -1226,14 +1206,14 @@
 .gb-wait-row-body {
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .gb-wait-row-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) 6px;
+  gap: var(--space-1);
   min-width: 0;
   font-size: var(--size-2);
   font-weight: 620;
@@ -1279,7 +1259,7 @@
 .gb-wait-row-acts {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   flex: none;
 }
 
@@ -1290,7 +1270,7 @@
 .gb-wins-row {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(185px, 100%), 1fr));
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -1300,7 +1280,7 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--space-2);
-  padding: 6px 9px;
+  padding: var(--space-2);
   min-height: 44px;
   border: 1px solid var(--blood-border);
   border-left: 3px solid var(--blood);
@@ -1309,7 +1289,7 @@
   color: var(--text);
   text-decoration: none;
   min-width: 0;
-  transition: transform 90ms ease-out;
+  transition: transform var(--move-fast);
 }
 
 a.gb-win-item:hover {
@@ -1325,7 +1305,7 @@ a.gb-win-item:hover {
 /* The ONE big moment of the board: a quest just went live and stays lit red */
 .gb-win-item[data-just-live="true"] {
   border-color: var(--blood-bright);
-  animation: gbLiveIgnite 1.6s cubic-bezier(0.16, 1, 0.3, 1) 1;
+  animation: gbLiveIgnite var(--ignite) 1;
 }
 
 .gb-win-item[data-just-live="true"]::after {
@@ -1336,7 +1316,7 @@ a.gb-win-item:hover {
   border-radius: var(--round);
   pointer-events: none;
   opacity: 0;
-  animation: gbLiveHalo 1.6s ease-out 1;
+  animation: gbLiveHalo var(--halo) 1;
 }
 
 @keyframes gbLiveIgnite {
@@ -1353,14 +1333,14 @@ a.gb-win-item:hover {
 .gb-win-body {
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .gb-win-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-1);
   font-weight: 700;
   color: var(--blood-bright);
@@ -1384,8 +1364,8 @@ a.gb-win-item:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 10px;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
@@ -1426,14 +1406,14 @@ a.gb-win-item:hover {
 
 .gb-notes {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .gb-note {
   display: grid;
-  gap: 3px;
-  padding: 7px 10px;
+  gap: var(--space-1);
+  padding: var(--space-2);
   min-height: 44px;
   border: 1px solid var(--seam);
   border-left: 3px solid var(--wait);
@@ -1456,7 +1436,7 @@ a.gb-win-item:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-1);
 }
 
@@ -1480,7 +1460,7 @@ a.gb-win-item:hover {
 .gb-suggest-diff {
   display: grid;
   gap: var(--space-1);
-  padding: 6px var(--space-2);
+  padding: var(--space-2);
   border-left: 2px solid var(--gold-border);
   background: var(--plate);
 }
@@ -1546,39 +1526,39 @@ a.gb-win-item:hover {
 
   .gb-rows[data-cols="2"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: var(--space-1);
   }
 }
 
 @container gb (min-width: 1220px) {
   .gb-deck[data-split="true"] {
     grid-template-columns: minmax(0, 1.58fr) minmax(380px, 0.88fr);
-    gap: 18px;
+    gap: var(--space-4);
   }
 }
 
 /* Phone tight polish (<= 480px): guaranteed >= 44px tap targets, zero sideways scroll */
 @media (max-width: 480px) {
   .gb-topbar {
-    padding: var(--space-1) 6px;
+    padding: var(--space-1) var(--space-2);
     padding-top: calc(var(--space-1) + env(safe-area-inset-top));
-    gap: 5px;
+    gap: var(--space-1);
   }
 
   .gb-topbar-tabs .gk-tab {
-    padding: 0 6px;
+    padding: 0 var(--space-2);
     font-size: var(--size-1);
-    gap: 3px;
+    gap: var(--space-1);
     letter-spacing: -0.01em;
   }
 
   .gb-panel {
-    padding: 6px 10px calc(var(--space-4) + env(safe-area-inset-bottom));
+    padding: var(--space-2) var(--space-2) calc(var(--space-4) + env(safe-area-inset-bottom));
   }
 
   .gb-ftab {
     min-height: 40px;
-    padding: 0 7px;
+    padding: 0 var(--space-2);
     font-size: var(--size-2);
   }
 
@@ -1590,8 +1570,8 @@ a.gb-win-item:hover {
   }
 
   .gb-row-top {
-    gap: 7px;
-    padding: 6px var(--space-2);
+    gap: var(--space-2);
+    padding: var(--space-2);
   }
 
   .gb-open-link,
@@ -1630,7 +1610,7 @@ a.gb-win-item:hover {
 /* A phone shows the numbers of this moment in one line. How it went is behind History. */
 @media (max-width: 759px) {
   .gb-dev-line { align-items: flex-start }
-  .gb-dev-items { gap: 0 10px }
+  .gb-dev-items { gap: 0 var(--space-2) }
   .gb-dev-items > :has([data-telem="today"], [data-telem="first"], [data-telem="median"]) { display: none }
   .gb-history-link { min-height: 44px }
   .gb-state-tabs {
@@ -1642,8 +1622,8 @@ a.gb-win-item:hover {
     min-width: 0;
     min-height: var(--tap);
     flex-direction: column;
-    gap: 2px;
-    padding: 2px 0;
+    gap: var(--space-half);
+    padding: var(--space-half) 0;
     font-size: var(--size-1);
     white-space: normal;
     overflow-wrap: anywhere;

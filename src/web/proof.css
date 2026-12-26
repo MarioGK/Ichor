@@ -1,7 +1,7 @@
 /* Proof of work section, task proof line, card count line, and plan proof list. */
 
 .proof-section {
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .proof-head {
@@ -9,7 +9,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px var(--space-3);
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
 }
 
@@ -30,7 +30,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-3);
   color: var(--dim);
 }
@@ -74,10 +74,10 @@
 .proof-summary {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) 16px;
-  column-gap: 10px;
+  column-gap: var(--space-2);
   align-items: start;
   min-height: 44px;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   cursor: pointer;
   list-style: none;
   min-width: 0;
@@ -93,14 +93,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding-top: 2px;
+  padding-top: var(--space-half);
 }
 
 .proof-chevron {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding-top: 3px;
+  padding-top: var(--space-1);
   color: var(--dim);
 }
 .proof-chevron .icon {
@@ -140,7 +140,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) 7px;
+  gap: var(--space-1) var(--space-2);
   font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
@@ -176,7 +176,7 @@
   background: var(--raise);
   border: 1px solid var(--seam);
   color: var(--text);
-  padding: 1px 6px;
+  padding: var(--space-hair) var(--space-2);
   border-radius: var(--round);
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -206,7 +206,7 @@
 .proof-thumbs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1);
   margin-top: 2px;
 }
 .proof-thumb {
@@ -253,7 +253,7 @@
   color: var(--bright);
 }
 .proof-mark[data-proof=runs] .icon {
-  animation: beat 1.8s infinite;
+  animation: beat var(--pulse) infinite;
 }
 .proof-mark[data-proof=waits] {
   color: var(--dim);
@@ -264,7 +264,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  padding: 10px var(--space-3) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-3);
   border-top: 1px solid var(--seam);
   background: var(--plate);
   min-width: 0;
@@ -273,11 +273,11 @@
 .proof-entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .proof-entry + .proof-entry {
-  padding-top: 10px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
 }
 
@@ -287,7 +287,7 @@
 .proof-page-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -297,7 +297,7 @@
   background: var(--ground);
   border: 1px solid var(--seam);
   color: var(--text);
-  padding: 7px 9px;
+  padding: var(--space-2);
   border-radius: var(--round);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -308,7 +308,7 @@
 .proof-facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: var(--space-1) var(--space-3);
   font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -318,7 +318,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
 }
@@ -334,14 +334,14 @@
 .proof-facts code {
   font: var(--size-1) var(--mono);
   background: var(--raise);
-  padding: 1px 5px;
+  padding: var(--space-hair) var(--space-1);
   border-radius: var(--round);
   color: var(--text);
 }
 
 .proof-out {
   margin: 0;
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   max-height: 50vh;
   overflow-y: auto;
   overflow-x: hidden;
@@ -361,18 +361,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: var(--space-1) var(--space-2);
   font-size: var(--size-2);
   color: var(--dim);
   background: var(--ground);
   border: 1px dashed var(--seam-2);
   border-radius: var(--round);
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
 }
 
 .proof-retry {
   min-height: 36px;
-  padding: var(--space-1) 10px;
+  padding: var(--space-1) var(--space-2);
   font-size: var(--size-2);
   color: var(--text);
   border-color: var(--seam-2);
@@ -402,7 +402,7 @@
 .proof-more-btn {
   justify-self: start;
   min-height: 44px;
-  padding: 6px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-color: var(--seam);
   color: var(--text);
   font-size: var(--size-3);
@@ -413,7 +413,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) 6px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
@@ -437,10 +437,10 @@
 .card-proof {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   width: fit-content;
   max-width: 100%;
-  padding: 5px 10px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--ground);
@@ -481,7 +481,7 @@
 .proof-plan-row {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
   border-radius: var(--round);
   background: var(--ground);
   border: 1px solid var(--seam);
@@ -522,7 +522,7 @@
 
 /* Delivered / built section placed after ProofList */
 .qp-delivered-section {
-  gap: 10px;
+  gap: var(--space-2);
 }
 .qp-delivered-section .qp-delivered {
   padding-top: 0;
@@ -531,11 +531,11 @@
 
 @media (max-width: 759px) {
   .proof-summary {
-    padding: 10px 10px;
+    padding: var(--space-2);
     column-gap: var(--space-2);
   }
   .proof-detail {
-    padding: 10px 10px var(--space-3);
+    padding: var(--space-2) var(--space-2) var(--space-3);
   }
 }
 

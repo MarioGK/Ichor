@@ -10,7 +10,7 @@
   gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
 }
 
 .gl-header {
@@ -20,7 +20,7 @@
 .gl-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-1);
   font-weight: 780;
   letter-spacing: 0.08em;
@@ -32,7 +32,7 @@
 .gl-rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
   margin: 0;
 }
@@ -40,8 +40,8 @@
 .gl-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  padding: 6px 9px;
+  gap: var(--space-half);
+  padding: var(--space-2);
   border-left: 2px solid var(--seam-2);
   background: color-mix(in srgb, var(--plate) 88%, var(--ground));
   min-width: 0;
@@ -74,7 +74,7 @@
 .gl-a {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-1);
   margin: 0;
   font-size: var(--size-3);
   font-weight: 560;
@@ -100,13 +100,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .gl-moves .gk-btn {
   min-height: 44px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   font-size: var(--size-3);
 }
 
@@ -114,7 +114,7 @@
 .gl-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: var(--space-1);
   padding-top: var(--space-1);
   border-top: 1px solid color-mix(in srgb, var(--gold-border) 45%, var(--seam));
   min-width: 0;
@@ -125,7 +125,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 
@@ -177,7 +177,7 @@
 
 .gl-pair-missing {
   display: block;
-  padding: var(--space-3) 14px;
+  padding: var(--space-3);
   font-size: var(--size-2);
   font-weight: 560;
   color: var(--dim);
@@ -214,9 +214,9 @@
 .gl-details-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-height: 44px;
-  padding: 0 2px;
+  padding: 0 var(--space-half);
   font-size: var(--size-2);
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -254,7 +254,7 @@
 
 .gl-details-note {
   margin: 0;
-  padding: 6px var(--space-2);
+  padding: var(--space-2);
   border-left: 2px solid var(--silver);
   background: var(--plate);
   font-size: var(--size-2);
@@ -264,15 +264,15 @@
 
 .gl-details-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   margin: 0;
   min-width: 0;
 }
 
 .gl-details-item {
   display: grid;
-  gap: 2px;
-  padding: 6px var(--space-2);
+  gap: var(--space-half);
+  padding: var(--space-2);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -317,7 +317,7 @@
 .gl-details-files {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) 6px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -326,7 +326,7 @@
 .gl-details-files code {
   display: inline-block;
   max-width: 100%;
-  padding: 1px 5px;
+  padding: var(--space-hair) var(--space-1);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
   background: var(--ground);
@@ -338,8 +338,8 @@
 /* Compact mobile rhythm so all 3 answers + Go live fit above bottom bar at 360x640 */
 @media (max-width: 760px) {
   .gl-card {
-    gap: 6px;
-    padding: var(--space-2) 10px;
+    gap: var(--space-1);
+    padding: var(--space-2);
   }
 
   .gl-rows {
@@ -347,8 +347,8 @@
   }
 
   .gl-row {
-    padding: 5px var(--space-2);
-    gap: 1px;
+    padding: var(--space-1) var(--space-2);
+    gap: var(--space-hair);
   }
 
   .gl-q {
@@ -361,11 +361,11 @@
   }
 
   .gl-moves {
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .gl-moves .gk-btn {
-    padding: 0 11px;
+    padding: 0 var(--space-3);
     font-size: var(--size-3);
   }
 
@@ -377,7 +377,7 @@
 /* Leave room for the composer or bottom bar when an answer wraps. */
 @media (max-width: 760px) and (max-height: 700px) {
   .gl-row {
-    padding: 3px 6px;
+    padding: var(--space-1) var(--space-2);
   }
 
   .gl-q {

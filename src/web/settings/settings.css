@@ -9,21 +9,21 @@
   .st-page .bar-top .back { display: inline-flex }
 }
 .st-body { flex: 1; min-height: 0; display: flex }
-.st-side { flex: none; width: 272px; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3) 10px 20px; border-right: 1px solid var(--seam); display: flex; flex-direction: column; gap: var(--space-3) }
-.st-main { min-width: 0; padding: 18px 22px 40px }
+.st-side { flex: none; width: 272px; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3) var(--space-2) var(--space-4); border-right: 1px solid var(--seam); display: flex; flex-direction: column; gap: var(--space-3) }
+.st-main { min-width: 0; padding: var(--space-4) var(--space-5) calc(var(--space-6) + var(--space-2)) }
 .st-lead { color: var(--dim); font-size: var(--size-4); margin-bottom: 14px; overflow-wrap: anywhere }
 
 .st-search { position: sticky; top: 0; background: var(--ground); z-index: 1; flex: none; display: flex; align-items: center }
 .st-search > span { position: absolute; left: 12px; pointer-events: none }
-.st-search input { min-height: 44px; padding: var(--space-2) 44px var(--space-2) 38px; border-radius: var(--round) }
+.st-search input { min-height: 44px; padding: var(--space-2) var(--tap) var(--space-2) calc(var(--tap) - var(--space-1)); border-radius: var(--round) }
 .st-search input::-webkit-search-cancel-button { display: none }
 .st-search .icon-button { position: absolute; right: 2px }
 
 .st-groups { display: grid; gap: var(--space-2) }
 .st-group { min-width: 0; border: 1px solid transparent; border-radius: var(--round) }
 .st-group[data-open] { background: var(--plate); border-color: var(--seam) }
-.st-group ul { padding: 0 6px 6px; display: grid; gap: 2px }
-.st-whose, .st-tab { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 6px 10px; text-decoration: none; border-radius: var(--round); min-width: 0 }
+.st-group ul { padding: 0 var(--space-2) var(--space-2); display: grid; gap: var(--space-half) }
+.st-whose, .st-tab { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-2); text-decoration: none; border-radius: var(--round); min-width: 0 }
 .st-whose > span:not(.logo-tile, .sigil, .st-all), .st-tab > span:last-child { display: grid; flex: 1; min-width: 0 }
 .st-whose b, .st-tab b { font-weight: 600; font-size: var(--size-3); line-height: 1.3; overflow-wrap: anywhere }
 .st-whose small, .st-tab small { overflow-wrap: anywhere; line-height: 1.35 }
@@ -31,32 +31,33 @@
 .st-whose:hover, .st-tab:hover { background: var(--raise) }
 .st-tab[aria-current] { background: var(--raise); box-shadow: inset 2px 0 var(--text) }
 
-.st-hits { display: grid; gap: 6px }
-.st-hit { display: grid; gap: 2px; padding: 10px var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate); text-decoration: none; min-width: 0; overflow-wrap: anywhere }
+.st-hits { display: grid; gap: var(--space-1) }
+.st-hit { display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate); text-decoration: none; min-width: 0; overflow-wrap: anywhere }
 a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background: var(--raise) }
-.st-hit em { font-style: normal; font-size: var(--size-1); color: var(--dim); display: flex; align-items: center; gap: 6px }
+.st-hit em { font-style: normal; font-size: var(--size-1); color: var(--dim); display: flex; align-items: center; gap: var(--space-1) }
 .st-hit b { font-weight: 600; font-size: var(--size-3) }
 .st-hit .orders { margin-top: 6px } .st-hit .button { max-width: 100%; min-height: 44px }
-.st-none { padding: var(--space-2) 6px }
+.st-none { padding: var(--space-2) }
 
 /* Columns fill the whole width, and no section is cut in two. */
 .st-grid { columns: 400px 3; column-gap: var(--space-4) }
 .st-section { break-inside: avoid; display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: var(--space-4) }
 .st-section[data-wide] { column-span: all }
-.st-section > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--seam) }
+.st-section > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-half) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--seam) }
 .st-section > header h2 { font-size: var(--size-4) }
 .st-section > :not(header, .st-row, .gk-plate-tick) { margin: var(--space-3) var(--space-4) }
 
-.st-row { padding: 6px var(--space-4) 14px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
+.st-row { padding: var(--space-2) var(--space-4) var(--space-3); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
 .st-row + .st-row { border-top: 1px solid var(--seam) }
-.st-row[data-marked] { background: var(--raise); box-shadow: inset 2px 0 var(--text); transition: background .3s }
-.st-head { display: flex; align-items: center; min-height: 44px; padding-block: 3px; min-width: 0 }
+.st-row[data-marked] { background: var(--raise); box-shadow: inset 2px 0 var(--text); transition: background var(--move) }
+.st-head { display: flex; align-items: center; min-height: 44px; padding-block: var(--space-1); min-width: 0 }
 .st-head > label, .st-head > h3 { font-size: var(--size-4); font-weight: 600; line-height: 1.3; min-width: 0 }
 .st-head .gk-tip-btn { padding: 0; border: 0 }
 .st-q { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--seam-2); border-radius: 50%; font-size: var(--size-1); font-weight: 700; line-height: 1 }
 .st-said { margin-left: auto; display: flex; align-items: center; font-size: var(--size-2); color: var(--text); text-align: right }
-.st-undo { flex: none; min-width: 44px; min-height: 44px; padding: 0 var(--space-2); background: none; border: 0; color: var(--text); font-size: var(--size-2); text-decoration: underline; text-decoration-color: var(--blood); text-underline-offset: 3px }
-.st-row[data-state=saving] .st-said > span { animation: st-late .15s .35s both }
+.st-undo { flex: none }
+.st-undo:not(.gk-btn) { min-width: 44px; min-height: 44px; padding: 0 var(--space-2); background: none; border: 0; color: var(--text); font-size: var(--size-2); text-decoration: underline; text-decoration-color: var(--blood); text-underline-offset: 3px }
+.st-row[data-state=saving] .st-said > span { animation: st-late var(--move) var(--saving-delay) both }
 @keyframes st-late { from { opacity: 0 } }
 .st-switch { flex: none; margin-left: var(--space-2); min-width: 44px; min-height: 44px; justify-content: flex-end; position: relative }
 .st-switch input::before { content: ""; position: absolute; inset: -11px -3px }
@@ -69,32 +70,32 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-note { border-left: 2px solid var(--seam-2); padding: var(--space-1) 0 var(--space-1) var(--space-3); font-size: var(--size-3); display: grid; gap: var(--space-2) }
 .st-note[data-bad] { border-color: var(--bright) }
 
-.st-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px }
+.st-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: var(--space-1) }
 .st-choice[data-tall], .st-choice[role=group] { grid-template-columns: minmax(0, 1fr) }
-.st-choice label { position: relative; display: grid; align-content: center; justify-items: center; text-align: center; min-height: 44px; padding: var(--space-2) 6px; border: 1px solid var(--seam-2); border-radius: var(--round); background: var(--ground); cursor: pointer; min-width: 0 }
-.st-choice :is([data-tall], [role=group]) label, .st-choice[data-tall] label, .st-choice[role=group] label { justify-items: start; text-align: left; padding: 9px 14px }
+.st-choice label { position: relative; display: grid; align-content: center; justify-items: center; text-align: center; min-height: 44px; padding: var(--space-2); border: 1px solid var(--seam-2); border-radius: var(--round); background: var(--ground); cursor: pointer; min-width: 0 }
+.st-choice :is([data-tall], [role=group]) label, .st-choice[data-tall] label, .st-choice[role=group] label { justify-items: start; text-align: left; padding: var(--space-2) var(--space-3) }
 .st-choice label:hover { background: var(--raise) }
 .st-choice label[data-on] { border-color: var(--blood); background: var(--mine) }
 .st-choice label:has(:focus-visible) { outline: 2px solid var(--bright); outline-offset: 2px }
 .st-choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; cursor: pointer }
-.st-choice b { font-weight: 550; font-size: var(--size-3); display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 100% }
+.st-choice b { font-weight: 550; font-size: var(--size-3); display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100% }
 .st-choice small { line-height: 1.35 }
 /* What is chosen is told by shape too, not only by colour. */
 .st-choice[data-tall] label[data-on] b::after, .st-choice[role=group] label[data-on] b::after { content: ""; width: 11px; height: 6px; border: solid var(--text); border-width: 0 0 2px 2px; rotate: -45deg; translate: 0 -2px }
 
-.st-num { display: grid; grid-template-columns: 52px minmax(0, 1fr) 52px; gap: 6px }
+.st-num { display: grid; grid-template-columns: 52px minmax(0, 1fr) 52px; gap: var(--space-1) }
 .st-num > button { min-height: 44px; padding: 0; border-radius: var(--round); border-color: var(--seam-2); font-size: var(--size-5) }
-.st-num-in { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--seam-2); border-radius: var(--round); background: var(--ground); min-width: 0 }
+.st-num-in { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--space-1); border: 1px solid var(--seam-2); border-radius: var(--round); background: var(--ground); min-width: 0 }
 .st-num-in:focus-within { border-color: var(--text) }
 .st-row .st-num-in input { width: 5.5ch; flex: 0 1 auto; border: 0; background: none; padding: 0; text-align: center; font-variant-numeric: tabular-nums; min-height: 44px; outline: 0 }
 
 .st-list { display: grid; gap: var(--space-2) }
-.st-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 11px; padding: 10px var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground); min-width: 0; overflow-wrap: anywhere }
-.st-list > li > .st-grow { flex: 1; min-width: 130px; display: grid; gap: 1px }
+.st-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground); min-width: 0; overflow-wrap: anywhere }
+.st-list > li > .st-grow { flex: 1; min-width: 130px; display: grid; gap: var(--space-hair) }
 .st-list b { font-weight: 600 }
-.st-fold > summary { cursor: pointer; min-height: 44px; padding: 11px 0; font-weight: 550 }
+.st-fold > summary { cursor: pointer; min-height: 44px; padding: var(--space-3) 0; font-weight: 550 }
 .st-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: var(--space-2) }
-.st-facts > div { display: grid; min-width: 0; padding: 10px; border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground) }
+.st-facts > div { display: grid; min-width: 0; padding: var(--space-2); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground) }
 .st-facts b { font-size: var(--size-5); font-variant-numeric: tabular-nums; font-weight: 600 }
 
 @media (min-width: 1000px) { .st-page .back:not(.always) { display: none } }
@@ -109,12 +110,12 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
   .st-group[data-open] { background: none; border-color: transparent }
   .st-group[data-open] > .st-whose { display: none }
   .st-group[data-open] ul { padding: 0 }
-  .st-tab { min-height: 58px; padding: 9px var(--space-3); background: var(--plate); border: 1px solid var(--seam) }
+  .st-tab { min-height: 58px; padding: var(--space-2) var(--space-3); background: var(--plate); border: 1px solid var(--seam) }
   .st-whose { min-height: 58px; border: 1px solid var(--seam) }
   .st-tab b, .st-whose b { font-size: var(--size-4) } .st-tab small, .st-whose small { font-size: var(--size-2) }
-  .st-group[data-open] + .st-group::before { content: "Other settings"; display: block; padding: 14px 2px var(--space-2); font-size: var(--size-2); color: var(--dim) }
-  .st-main { padding: 14px var(--space-3) var(--space-6) }
-  .st-row { padding-inline: 14px } .st-section > header { padding-inline: 14px } .st-section > :not(header, .st-row, .gk-plate-tick) { margin-inline: 14px }
+  .st-group[data-open] + .st-group::before { content: "Other settings"; display: block; padding: var(--space-3) var(--space-half) var(--space-2); font-size: var(--size-2); color: var(--dim) }
+  .st-main { padding: var(--space-3) var(--space-3) var(--space-6) }
+  .st-row { padding-inline: var(--space-3) } .st-section > header { padding-inline: var(--space-3) } .st-section > :not(header, .st-row, .gk-plate-tick) { margin-inline: 14px }
 }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion="anyway"]) { .st-row[data-marked] { transition: none } .st-row[data-state=saving] .st-said > span { animation: none } } }
 
@@ -127,17 +128,17 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .ms-teach a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px }
 .st-main .ms-missing-tiers .check { min-height: 44px }
 .mp-foot { flex-wrap: wrap }
-.mp-foot a { display: inline-flex; align-items: center; gap: 6px; font-size: var(--size-2); min-height: 32px; color: var(--text) }
+.mp-foot a { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--size-2); min-height: 32px; color: var(--text) }
 .mp-foot > a { margin-right: auto }
 @media (max-width: 640px), (pointer: coarse) { .mp-foot a { min-height: 44px } }
-@media (min-width: 641px) and (max-height: 520px) { .mp-popover .mp-foot { row-gap: 2px } }
+@media (min-width: 641px) and (max-height: 520px) { .mp-popover .mp-foot { row-gap: var(--space-half) } }
 
 /* Rented machines */
 .st-machines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2) }
-.st-machines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-3); padding: 10px var(--space-3); border: 1px solid var(--seam); border-left: 2px solid var(--seam-2); border-radius: var(--round); background: var(--ground); font-size: var(--size-3) }
-.st-tools { list-style: none; margin: 0 0 var(--space-2); padding: 0 } .st-tools > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 2px var(--space-3); padding: 6px 0; border-top: 1px solid var(--seam) }
+.st-machines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-half) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-left: 2px solid var(--seam-2); border-radius: var(--round); background: var(--ground); font-size: var(--size-3) }
+.st-tools { list-style: none; margin: 0 0 var(--space-2); padding: 0 } .st-tools > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-half) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--seam) }
 .st-tools > li > * { overflow-wrap: anywhere } .st-tools > li[data-bad] > small { grid-column: 1 / -1; color: var(--blood-text, inherit) }
 .st-machines > li[data-awake] { border-left-color: var(--blood) }
 .st-machines b { overflow-wrap: anywhere } .st-machines li > :is(p, small) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere }
-.st-key { margin: 0 } .st-keyform { display: grid; gap: 10px } .st-keyform input { width: 100%; min-height: 44px; font-size: var(--size-4) }
-.st-sample { padding: 10px var(--space-3); border-left: 2px solid var(--seam-2) }
+.st-key { margin: 0 } .st-keyform { display: grid; gap: var(--space-2) } .st-keyform input { width: 100%; min-height: 44px; font-size: var(--size-4) }
+.st-sample { padding: var(--space-2) var(--space-3); border-left: 2px solid var(--seam-2) }

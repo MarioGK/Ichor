@@ -19,9 +19,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 50px;
-  padding: 5px 10px 5px var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--seam);
   background: var(--plate);
 }
@@ -54,7 +54,7 @@
   justify-content: center;
   min-width: 22px;
   height: 22px;
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--blood-border);
   background: var(--blood-soft);
@@ -67,7 +67,7 @@
 .nw-got {
   flex: none;
   min-height: 44px;
-  padding: 0 14px;
+  padding: 0 var(--space-3);
   font-size: var(--size-3);
 }
 
@@ -82,7 +82,7 @@
 .nw-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
   border-top: 1px solid var(--seam);
 }
@@ -97,8 +97,8 @@
   min-height: 48px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px 6px var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -122,7 +122,7 @@
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
+  gap: var(--space-hair);
 }
 
 .nw-row-gets {
@@ -141,7 +141,7 @@
 .nw-row-meta {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
   font-size: var(--size-1);
   line-height: 1.25;
@@ -173,7 +173,7 @@
   min-height: 44px;
   min-width: 44px;
   margin-right: var(--space-2);
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--blood-border);
   border-radius: var(--round);
   background: var(--raise);
@@ -234,13 +234,13 @@
 
   .nw-head {
     min-height: 48px;
-    padding: var(--space-1) var(--space-2) var(--space-1) 10px;
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
   }
 
   .nw-row-main {
     min-height: 46px;
     gap: var(--space-2);
-    padding: 5px 6px 5px 10px;
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
   }
 
   .nw-row-gets {
@@ -251,7 +251,7 @@
 
   .nw-try {
     margin-right: 6px;
-    padding: 0 10px;
+    padding: 0 var(--space-2);
   }
 }
 

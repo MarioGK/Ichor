@@ -390,14 +390,14 @@ export function TeachTry({ p }: { p?: Project }) {
 
         <div className="teach-try-samples" role="group" aria-label="Example wishes">
           {SAMPLE_WISHES.map(sample => (
-            <button
+            <Button size="sm"
               key={sample}
               type="button"
               className="teach-try-sample"
               onClick={() => fillSample(sample)}
             >
               {sample}
-            </button>
+            </Button>
           ))}
         </div>
 

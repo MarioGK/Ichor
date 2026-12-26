@@ -1,22 +1,22 @@
 /* The GitHub page: one calm column, one gold button at a time. */
-.gh-page { max-width: 620px; display: grid; gap: 22px; align-content: start; overflow-wrap: anywhere }
+.gh-page { max-width: 620px; display: grid; gap: var(--space-5); align-content: start; overflow-wrap: anywhere }
 .gh-page p { margin: 0 }
 .gh-page h2 { margin: 0; font-size: var(--size-4); font-weight: 600 }
 .gh-page a.gk-btn { text-decoration: none; min-height: 48px }
 .gh-page .gk-btn-label { white-space: normal; overflow-wrap: anywhere }
 .gh-page .why button { min-height: 44px; margin-left: 6px }
-.gh-make { display: grid; gap: 14px }
+.gh-make { display: grid; gap: var(--space-3) }
 .gh-make h2 { font-size: var(--size-5) }
 .gh-page form, .gh-make form .gk-btn { width: 100% }
-.gh-steps { margin: 0; padding-left: 22px; list-style: decimal; display: grid; gap: var(--space-2) }
-.gh-sum { display: grid; gap: 6px; font-size: var(--size-4) }
+.gh-steps { margin: 0; padding-left: var(--space-5); list-style: decimal; display: grid; gap: var(--space-2) }
+.gh-sum { display: grid; gap: var(--space-1); font-size: var(--size-4) }
 .gh-account { display: grid; gap: var(--space-3); padding: var(--space-4); background: var(--plate); border: 1px solid var(--seam) }
 .gh-account ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3) }
 .gh-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: var(--space-3); align-items: start }
-.gh-row > span { display: grid; gap: 2px; min-width: 0 }
+.gh-row > span { display: grid; gap: var(--space-half); min-width: 0 }
 .gh-row small { color: var(--dim); font-size: var(--size-2) }
-.gh-row .gh-state { padding-top: 3px; white-space: nowrap }
+.gh-row .gh-state { padding-top: var(--space-1); white-space: nowrap }
 .gh-row[data-ok] .gh-state { color: var(--text) }
 .gh-mark { margin-top: 2px; color: var(--text) }
-.gh-foot { display: flex; flex-wrap: wrap; gap: 10px }
+.gh-foot { display: flex; flex-wrap: wrap; gap: var(--space-2) }
 .gh-foot .gk-btn { min-height: 48px }

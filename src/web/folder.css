@@ -14,8 +14,8 @@
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  padding-bottom: 28px;
+  gap: var(--space-4);
+  padding-bottom: var(--space-5);
 }
 
 .folder-list-wrap,
@@ -39,7 +39,7 @@
   background: var(--plate);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-3);
   font-size: var(--size-3);
   overflow-wrap: anywhere;
 }
@@ -54,7 +54,7 @@
   background: var(--folder-alert-bg);
   color: var(--text);
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .folder-failed-list {
@@ -72,7 +72,7 @@
   background: var(--plate);
   border: 1px solid color-mix(in srgb, var(--done) 45%, var(--seam));
   border-radius: var(--round);
-  padding: 9px 13px;
+  padding: var(--space-2) var(--space-3);
   font-size: var(--size-3);
   color: var(--text);
 }
@@ -80,16 +80,16 @@
 .folder-loading {
   font-size: var(--size-3);
   color: var(--dim);
-  padding: var(--space-1) 2px;
+  padding: var(--space-1) var(--space-half);
 }
 
 .folder-empty {
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 28px 18px;
+  padding: var(--space-5) var(--space-4);
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   justify-items: center;
   text-align: center;
 }
@@ -110,7 +110,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px var(--space-3);
+  gap: var(--space-2) var(--space-3);
 }
 
 .folder-search {
@@ -124,7 +124,7 @@
 .folder-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -133,7 +133,7 @@
   align-items: baseline;
   gap: var(--space-2);
   border-bottom: 1px solid var(--seam);
-  padding-bottom: 6px;
+  padding-bottom: var(--space-2);
 }
 
 .folder-group-head h2 {
@@ -150,7 +150,7 @@
 .folder-rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -158,7 +158,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
-  padding: 11px 14px;
+  padding: var(--space-3);
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
@@ -200,7 +200,7 @@
   flex: none;
   font-size: var(--size-1);
   font-weight: 600;
-  padding: 1px 7px;
+  padding: var(--space-hair) var(--space-2);
   border-radius: 99px;
   border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--seam));
   color: var(--ask);
@@ -216,7 +216,7 @@
 .folder-row-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 7px;
+  gap: var(--space-half) var(--space-2);
   font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
@@ -236,21 +236,21 @@
 
 .folder-plan-ws {
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .folder-plan-ws h3 {
   font-size: var(--size-2);
   color: var(--dim);
   font-weight: 600;
-  padding-left: 2px;
+  padding-left: var(--space-half);
 }
 
 .folder-fold {
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 2px var(--space-3) 10px;
+  padding: var(--space-half) var(--space-3) var(--space-2);
 }
 
 .folder-fold > summary {
@@ -258,7 +258,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 42px;
   font-size: var(--size-3);
   list-style: none;
@@ -306,7 +306,7 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 18px;
+  padding: var(--space-4);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -320,13 +320,13 @@
 .folder-skill-meta {
   display: grid;
   gap: var(--space-2);
-  padding-bottom: 14px;
+  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--seam);
 }
 
 .folder-skill-meta > div {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .folder-skill-meta dt {
@@ -353,9 +353,9 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-3);
   display: grid;
-  gap: 7px;
+  gap: var(--space-2);
   font-size: var(--size-2);
 }
 
@@ -368,7 +368,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -405,7 +405,7 @@
 
 .folder-editor-head {
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .folder-editor-head h2 {
@@ -414,7 +414,7 @@
 
 .folder-editor label {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   color: var(--dim);
 }
@@ -432,9 +432,9 @@
   background: var(--folder-offline-bg);
   border: 1px solid var(--folder-offline-seam);
   border-radius: var(--round);
-  padding: 13px 15px;
+  padding: var(--space-3) var(--space-4);
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   font-size: var(--size-3);
 }
 
@@ -455,7 +455,7 @@
   background: var(--ground);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   overflow-x: auto;
   max-width: 100%;
   max-height: 240px;
@@ -467,7 +467,7 @@
 .folder-hist-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
+  gap: var(--space-2);
 }
 
 .folder-hist-item {
@@ -492,7 +492,7 @@
   background: none;
   border: 0;
   border-radius: 0;
-  padding: var(--space-3) 14px;
+  padding: var(--space-3);
   min-height: 52px;
   font-weight: 400;
 }
@@ -513,7 +513,7 @@
 
 .folder-hist-main {
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
   min-width: 0;
   flex: 1;
 }
@@ -527,7 +527,7 @@
 .folder-hist-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 7px;
+  gap: var(--space-half) var(--space-2);
   font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -535,7 +535,7 @@
 
 .folder-hist-detail {
   border-top: 1px solid var(--seam);
-  padding: 14px;
+  padding: var(--space-3);
   background: var(--ground);
   display: grid;
   gap: var(--space-3);
@@ -556,7 +556,7 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: 14px;
+  padding: var(--space-3);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -586,7 +586,7 @@
 .folder-diff li {
   display: flex;
   gap: var(--space-2);
-  padding: 2px 10px;
+  padding: var(--space-half) var(--space-2);
   min-width: max-content;
 }
 
@@ -628,7 +628,7 @@
 }
 
 .qp-plan-link {
-  padding-left: 10px;
+  padding-left: var(--space-2);
   padding-right: var(--space-3);
   border-color: var(--seam);
   color: var(--text);
@@ -638,7 +638,7 @@
 
 @media (max-width: 759px) {
   .folder-column {
-    gap: 14px;
+    gap: var(--space-3);
   }
 
   .folder-editor:not(.folder-writing) .folder-textarea {
@@ -663,7 +663,7 @@
     display: flex;
     flex-direction: column;
     min-height: 100%;
-    gap: 10px;
+    gap: var(--space-2);
   }
 
   .folder-writing.boxed {
@@ -700,15 +700,15 @@
   }
 
   .folder-card {
-    padding: 13px;
+    padding: var(--space-3);
   }
 
   .folder-hist-detail {
-    padding: 11px;
+    padding: var(--space-3);
   }
 
   .folder-row {
-    padding: 10px var(--space-3);
+    padding: var(--space-2) var(--space-3);
   }
 
   .folder-row-head {

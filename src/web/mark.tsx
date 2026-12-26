@@ -1,4 +1,5 @@
 /** Full-screen drawing surface for marking a picture with pen, arrow and short text. */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Icon } from "./icons.tsx"
 import { ensureMarkCss } from "./mark-style.ts"
@@ -1088,15 +1089,15 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
                 <span>Whole picture</span>
               </button>
             )}
-            <button
+            <Button kind="main" feelKind={false}
               type="button"
-              className="mark-btn mark-btn-go"
+              className="mark-btn-go"
               aria-label="Attach marked copy"
               disabled={!canAttach}
               onClick={handleAttach}
             >
               {attaching ? "Attaching…" : "Attach"}
-            </button>
+            </Button>
           </div>
         </header>
 
@@ -1128,7 +1129,7 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
             <div className="mark-empty" role="alert">
               <div className="mark-empty-card">
                 <p>{loadError || "This picture could not be opened."}</p>
-                <button type="button" className="mark-btn" onClick={() => finishClose(false)}>Close</button>
+                <Button feelKind={false} type="button" onClick={() => finishClose(false)}>Close</Button>
               </div>
             </div>
           )}
@@ -1286,13 +1287,13 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
                 >
                   Keep drawing
                 </button>
-                <button
+                <Button kind="main" feelKind={false}
                   type="button"
-                  className="mark-btn mark-btn-go"
+                  className="mark-btn-go"
                   onClick={() => finishClose(false)}
                 >
                   Throw away
-                </button>
+                </Button>
               </div>
             </div>
           </div>

@@ -1414,7 +1414,7 @@ export function ModelPick({
                 onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
               />
               {/* A tap must not take focus from the field: the layout would shift before the click. */}
-              <button type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</button>
+              <Button feelKind={false} type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</Button>
             </div>
             {manualErr && <p className="why" role="alert">{manualErr}</p>}
           </div>}

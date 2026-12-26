@@ -31,7 +31,7 @@
 }
 
 .atlas-city-back {
-  padding-inline-end: 8px;
+  padding-inline-end: var(--space-2);
   position: sticky;
   top: 0;
   background: var(--plate);
@@ -66,7 +66,7 @@
   display: flow-root;
   white-space: normal;
   pointer-events: auto;
-  padding: 0 var(--space-4) 20px;
+  padding: 0 var(--space-4) var(--space-4);
 }
 
 .atlas-city-scroll h2 {
@@ -179,7 +179,7 @@
   height: 7px;
   margin-right: 6px;
   background: var(--blood);
-  animation: atlasVeinPulse 2.4s ease-in-out infinite;
+  animation: atlasVeinPulse var(--map-pulse) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

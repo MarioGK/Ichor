@@ -66,8 +66,8 @@
 }
 .shot-cap {
   display: grid;
-  gap: 2px;
-  padding: 7px 9px;
+  gap: var(--space-half);
+  padding: var(--space-2);
   min-width: 0;
 }
 .shot-what {
@@ -82,7 +82,7 @@
   display: grid;
   place-items: center;
   min-height: 76px;
-  padding: 10px;
+  padding: var(--space-2);
   background: var(--raise);
   border-bottom: 1px solid var(--seam);
   font-size: var(--size-1);
@@ -110,8 +110,8 @@
   justify-self: stretch;
   min-width: 0;
   display: grid;
-  gap: 10px;
-  padding: var(--space-3) 14px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--round);
   border: 1px solid color-mix(in srgb, var(--ask) 56%, var(--seam));
   background: var(--plate);
@@ -133,7 +133,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 9px;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
 }
 .suggest-badge {
@@ -143,7 +143,7 @@
   font-weight: 700;
   letter-spacing: .03em;
   text-transform: uppercase;
-  padding: 2px 7px;
+  padding: var(--space-half) var(--space-2);
   border-radius: var(--round);
   border: 1px solid color-mix(in srgb, var(--ask) 50%, var(--seam));
   background: color-mix(in srgb, var(--ask) 14%, var(--raise));
@@ -167,8 +167,8 @@
 }
 .suggest-diff {
   display: grid;
-  gap: 6px;
-  padding: 9px 11px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--ground);
@@ -177,7 +177,7 @@
 .suggest-row {
   display: grid;
   grid-template-columns: 98px minmax(0, 1fr);
-  gap: var(--space-1) 10px;
+  gap: var(--space-1) var(--space-2);
   align-items: baseline;
   min-width: 0;
 }
@@ -218,7 +218,7 @@
 }
 .suggest-fold {
   border-top: 1px solid var(--seam);
-  padding-top: 6px;
+  padding-top: var(--space-2);
   margin-top: 2px;
   min-width: 0;
 }
@@ -234,7 +234,7 @@
 }
 .suggest-skill-text {
   margin-top: 6px;
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
@@ -248,7 +248,7 @@
 @media (max-width: 759px), (pointer: coarse) {
   .suggest-fold > summary {
     min-height: 44px;
-    padding-block: 11px;
+    padding-block: var(--space-3);
   }
 }
 .suggest-why {
@@ -259,7 +259,7 @@
 }
 .suggest-actions {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
 }
 .suggest-wait {
   font-size: var(--size-1);
@@ -280,8 +280,8 @@
   color: var(--dim);
 }
 @media (max-width: 440px) {
-  .suggest-card { padding: 11px var(--space-3) }
-  .suggest-row { grid-template-columns: minmax(0, 1fr); gap: 1px }
+  .suggest-card { padding: var(--space-3) }
+  .suggest-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-hair) }
 }
 
 /* --- Cleanup left-over line --- */

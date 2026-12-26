@@ -3,7 +3,7 @@
 .tray-wrap {
   position: relative;
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
 }
@@ -25,11 +25,11 @@
   align-items: center;
   justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 2px var(--space-2);
+  gap: var(--space-half) var(--space-2);
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 6px 11px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
@@ -139,7 +139,7 @@ button.shot:focus-visible {
   align-items: center;
   gap: var(--space-2);
   min-height: calc(56px + env(safe-area-inset-top));
-  padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+  padding: calc(var(--space-2) + env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) var(--space-2) max(var(--space-2), env(safe-area-inset-left));
   background: var(--plate);
   border-bottom: 1px solid var(--seam);
 }
@@ -160,16 +160,16 @@ button.shot:focus-visible {
   min-height: 0;
   display: grid;
   place-items: center;
-  padding: 20px max(var(--space-4), env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(var(--space-4), env(safe-area-inset-left));
+  padding: var(--space-4) max(var(--space-4), env(safe-area-inset-right)) calc(var(--space-4) + env(safe-area-inset-bottom)) max(var(--space-4), env(safe-area-inset-left));
 }
 
 .media-host-card {
   display: grid;
-  gap: 14px;
+  gap: var(--space-3);
   justify-items: center;
   text-align: center;
   max-width: 34ch;
-  padding: 20px 22px;
+  padding: var(--space-4) var(--space-5);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
@@ -190,38 +190,4 @@ button.shot:focus-visible {
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-2);
-}
-
-.media-host-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: var(--round);
-  border: 1px solid var(--seam);
-  background: var(--raise);
-  color: var(--text);
-  font: 550 var(--size-3)/1 var(--font-body);
-  cursor: pointer;
-  white-space: nowrap;
-  touch-action: manipulation;
-}
-
-.media-host-btn-quiet {
-  background: transparent;
-  border-color: transparent;
-}
-
-.media-host-btn-go {
-  background: var(--blood);
-  border-color: var(--blood);
-  color: var(--text);
-}
-
-.media-host-btn:focus-visible {
-  outline: 2px solid var(--bright);
-  outline-offset: 2px;
 }

@@ -1,3 +1,4 @@
+import { Button } from "../../game/kit.tsx"
 import { useLive } from "../../live.ts"
 import { Person } from "../../ui.tsx"
 import { saveDevice, useDevice, usualDevice, type Device } from "../../device.ts"
@@ -22,7 +23,7 @@ function View() {
   </Section>
   <Section title="Your account">
     <Own s={S.account}>{me && <ul className="st-list"><li><Person id={me.id} /><span className="st-grow"><b>{me.name || "The owner"}</b><small>{me.email ? `${me.email} · ` : ""}{role}</small></span></li></ul>}</Own>
-    <Own s={S.out}><form method="post" action="/auth/logout"><button>Sign out</button></form></Own>
+    <Own s={S.out}><form method="post" action="/auth/logout"><Button type="submit">Sign out</Button></form></Own>
     <Own s={S.data}><p><a className="button" href="/about/data" download>Download</a></p></Own>
   </Section></>
 }

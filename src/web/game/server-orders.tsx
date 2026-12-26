@@ -24,7 +24,7 @@ export function OrdersToday({ orders, onGo }: { orders: readonly TodayOrderItem[
             <div className="sv-order-foot">
               <span>{item.place}</span>
               {item.undoRoutineId && <Button kind="quiet" size="sm" onClick={() => order("routine.undo", { id: item.undoRoutineId })}>Undo</Button>}
-              {item.href && <button type="button" className="sv-order-link" onClick={() => { feel("open"); onGo(item.href!) }}>Open</button>}
+              {item.href && <Button size="sm" feelKind={false} type="button" className="sv-order-link" onClick={() => { feel("open"); onGo(item.href!) }}>Open</Button>}
             </div>
           </div>
         ))}

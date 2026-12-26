@@ -21,7 +21,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .todo-title {
@@ -34,7 +34,7 @@
 .todo-counts {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   font-variant-numeric: tabular-nums;
 }
@@ -46,7 +46,7 @@
 .todo-count-due {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: var(--space-hair) var(--space-2);
   border-radius: var(--round);
   background: var(--blood);
   color: var(--text);
@@ -59,7 +59,7 @@
 .todo-form-wrap,
 .todo-full-wrap {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -85,7 +85,7 @@
   min-height: 44px;
   font-size: var(--size-4);
   line-height: 1.3;
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
@@ -116,47 +116,6 @@
   flex: 1 1 180px;
 }
 
-.todo-add-btn,
-.todo-save-btn {
-  min-height: 44px;
-  min-width: 68px;
-  padding: 0 14px;
-  border-radius: var(--round);
-  border: 1px solid var(--blood);
-  background: var(--blood);
-  color: var(--text);
-  font-size: var(--size-3);
-  font-weight: 660;
-}
-
-.todo-add-btn:hover:not(:disabled),
-.todo-save-btn:hover:not(:disabled) {
-  border-color: var(--blood-bright);
-}
-
-.todo-add-btn:disabled,
-.todo-save-btn:disabled {
-  background: var(--raise);
-  border-color: var(--seam);
-  color: var(--dim);
-}
-
-.todo-cancel-btn {
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  border-radius: var(--round);
-  border: 1px solid var(--seam);
-  background: transparent;
-  color: var(--silver);
-  font-size: var(--size-3);
-  font-weight: 560;
-}
-
-.todo-cancel-btn:hover {
-  color: var(--text);
-  border-color: var(--seam-2);
-}
-
 .todo-edit-actions {
   display: flex;
   flex-wrap: wrap;
@@ -171,7 +130,7 @@
 }
 
 .todo-full {
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--blood-border);
   border-left: 3px solid var(--blood);
   border-radius: var(--round);
@@ -189,7 +148,7 @@
 }
 
 .todo-empty {
-  padding: 14px var(--space-3);
+  padding: var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -203,15 +162,15 @@
 
 .todo-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .todo-row {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-1) 6px;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--seam);
   border-left: 2px solid var(--seam-2);
   border-radius: var(--round);
@@ -276,7 +235,7 @@
 .todo-body {
   flex: 1;
   min-width: 0;
-  padding: var(--space-2) 2px;
+  padding: var(--space-2) var(--space-half);
   display: grid;
   gap: var(--space-1);
 }
@@ -292,7 +251,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   line-height: 1.35;
 }
@@ -300,7 +259,7 @@
 .todo-due-tag {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: var(--space-hair) var(--space-2);
   border-radius: var(--round);
   background: var(--blood);
   color: var(--text);
@@ -320,7 +279,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 10px;
+  gap: var(--space-half) var(--space-2);
   font-size: var(--size-2);
   line-height: 1.35;
   color: var(--dim);
@@ -349,24 +308,9 @@
 .todo-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 6px var(--space-1);
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2) var(--space-1);
   border-top: 1px solid var(--seam);
-}
-
-.todo-act {
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  border-radius: var(--round);
-  border: 1px solid var(--seam);
-  background: var(--raise);
-  color: var(--text);
-  font-size: var(--size-3);
-  font-weight: 560;
-}
-
-.todo-act:hover:not(:disabled) {
-  border-color: var(--seam-2);
 }
 
 .todo-drop {
@@ -385,7 +329,7 @@
 
 .todo-done {
   border-top: 1px solid var(--seam);
-  padding-top: 6px;
+  padding-top: var(--space-2);
   min-width: 0;
 }
 
@@ -422,7 +366,7 @@
   place-items: center;
   min-width: 20px;
   height: 19px;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border-radius: var(--round);
   background: var(--seam);
   color: var(--text);
@@ -433,7 +377,7 @@
 
 .todo-done-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   margin-top: 6px;
   min-width: 0;
 }
@@ -443,7 +387,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) 10px;
+  padding: var(--space-2);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -454,7 +398,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 3px;
+  gap: var(--space-1);
 }
 
 .todo-done-text {
@@ -491,7 +435,7 @@
 .todo-putback {
   flex: none;
   min-height: 44px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: transparent;
@@ -528,7 +472,7 @@
   gap: var(--space-2);
   width: 100%;
   min-height: 44px;
-  padding: 6px 10px;
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--round);
   background: transparent;
@@ -562,8 +506,8 @@
 
 .gchat-todo-details {
   display: grid;
-  gap: 6px;
-  padding: 2px 10px var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-half) var(--space-2) var(--space-2);
   border-top: 1px solid var(--seam);
 }
 
@@ -575,7 +519,7 @@
 .gchat-todo-item {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) 6px;
+  gap: var(--space-1);
   font-size: var(--size-2);
   line-height: 1.38;
   color: var(--text);
@@ -620,7 +564,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 @media (prefers-reduced-motion: reduce) {

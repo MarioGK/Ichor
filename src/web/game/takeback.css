@@ -3,14 +3,14 @@
 .tb-open {
   display: grid;
   justify-items: start;
-  gap: 6px;
+  gap: var(--space-1);
 }
 
 .tb-open .gk-btn,
 .tb .gk-btn {
   min-height: 44px;
   max-width: 100%;
-  padding-block: 6px;
+  padding-block: var(--space-2);
   white-space: normal;
 }
 
@@ -45,7 +45,7 @@
 
 .tb-scroll {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   min-height: 0;
   overflow-y: auto;
 }
@@ -106,7 +106,7 @@
 .tb-text {
   width: 100%;
   min-height: 82px;
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   font-family: inherit;
   font-size: var(--size-4);
   line-height: 1.45;

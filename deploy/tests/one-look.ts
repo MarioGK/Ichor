@@ -1,5 +1,6 @@
 /** Every web stylesheet and page is covered, including lazy routes. */
 import { Glob } from "bun"
+import ts from "typescript"
 import { ratio } from "../../src/looks/measure.ts"
 
 const TOKENS = "src/web/design/tokens.css"
@@ -13,6 +14,7 @@ const required = `
   hist-planning hist-preparing hist-building hist-repairing hist-judging hist-room hist-quest hist-owner hist-live hist-other hist-unknown
   font-head font-body mono size-1 size-2 size-3 size-4 size-5 size-6
   space-1 space-2 space-3 space-4 space-5 space-6 tap round cut-sm cut-md cut-lg move-fast move
+  space-half space-hair spin pulse sweep flow flash ignite halo highlight map-pulse map-glow map-wave dot-delay saving-delay
 `.trim().split(/\s+/)
 
 async function css(file: string) {
@@ -74,6 +76,20 @@ for (const file of MOVED) {
   const text = await css(file)
   reject(file, text, rawColour, "use a colour token")
   reject(file, text, rawSize, "use a type token")
+  // Only the kit and chat have sub-grid separators and their own live indicators.
+  const compact = file === "src/web/game/kit.css" || file === "src/web/game/chat.css"
+  for (const m of text.matchAll(/(?<![\w-])(?:padding[\w-]*|(?:row-|column-)?gap)\s*:[^;{}]+/gi)) {
+    for (const px of m[0].matchAll(/[\d.]+px\b/gi)) {
+      if (px[0] === "0px" || (compact && /^(1|2)px$/.test(px[0]))) continue
+      errors.push(file + ":" + line(text, m.index) + " use spacing tokens: " + m[0].trim())
+      break
+    }
+  }
+  reject(file, text, /\btransition(?:-duration|-delay)?\s*:[^;{}]*?\d(?:ms|s)\b/gi, "use --move or --move-fast")
+  for (const m of text.matchAll(/\banimation(?:-duration|-delay)?\s*:[^;{}]*?\d(?:ms|s)\b/gi)) {
+    if (compact && /^(?:animation: (?:gkSpin 750ms|gkPulse 1\.6s|gchat-pulse 1\.[35]s|gchat-flash 1\.1s)|animation-delay: 0\.(18|36)s)$/.test(m[0])) continue
+    errors.push(file + ":" + line(text, m.index) + " use a motion token: " + m[0])
+  }
   for (const m of text.matchAll(/--([\w-]+)\s*:/g)) {
     if (values.has(m[1]!)) errors.push(`${file}:${line(text, m.index)} redefines --${m[1]}`)
   }
@@ -90,26 +106,59 @@ if (!(await css("src/web/style.css")).startsWith('@import "./design/tokens.css";
 const parts = "Button|Plate|Field|Tag|Tabs|Sheet|Dialog|List|Empty|Skeleton|Toast|Meter|Tip"
 const duplicate = new RegExp(`\\b(?:function|class|const|let|var)\\s+(?:${parts}|Card|Modal|Badge)\\b`, "g")
 const kit = await Bun.file(KIT).text()
+// Parse labels independently of class names, attribute order and arrows in callbacks.
+function checkActions(file: string, text: string) {
+  if (!text.includes("<button")) return
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX)
+  function visit(node: ts.Node) {
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "button") {
+      const attrs = node.openingElement.attributes.properties
+      const has = (name: string) => attrs.some(a => ts.isJsxAttribute(a) && a.name.getText(source) === name)
+      const children = node.children.filter(child => !ts.isJsxText(child) || child.text.trim().length > 0)
+      const label = children.length === 1 && children.some(child => {
+        if (ts.isJsxText(child)) return /[a-z]/i.test(child.text)
+        if (!ts.isJsxExpression(child) || !child.expression) return false
+        const e = child.expression
+        return ts.isStringLiteralLike(e) || (ts.isConditionalExpression(e) &&
+          ts.isStringLiteralLike(e.whenTrue) && ts.isStringLiteralLike(e.whenFalse))
+      })
+      function literal(name: string) {
+        for (const a of attrs) {
+          if (ts.isJsxAttribute(a) && a.name.getText(source) === name && a.initializer &&
+            ts.isStringLiteral(a.initializer)) return a.initializer.text
+        }
+        return ""
+      }
+      const classes = literal("className").split(/\s+/)
+      const styledAction = classes.some(name => ["go", "quiet", "button", "gk-btn"].includes(name))
+      // Preserve focus refs, segmented toggles, menu keyboard navigation and the inline chat reply.
+      const specialized = has("ref") || has("aria-pressed") || literal("role") === "menuitem" ||
+        (file === "src/web/game/chat.tsx" && classes.includes("gchat-ask-reply"))
+      // A retry can have both an icon and a label wrapped in a span.
+      const retry = children.some(child => /\bTry again\b/i.test(child.getText(source)))
+      if (retry || (!specialized && (label || styledAction))) {
+        errors.push(file + ":" + line(text, node.getStart(source)) + " use Button for ordinary actions")
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+}
 for (const name of parts.split("|")) {
   if (!kit.includes(`export function ${name}`)) errors.push(`${KIT}:1 missing shared ${name}`)
 }
 for (const file of new Glob("src/web/**/*.tsx").scanSync(".")) {
   const text = await Bun.file(file).text()
   reject(file, text, /\bfontSize:\s*(?:\d[\d.]*|["']\d[\d.]*px["'])/g, "use a type token")
+  reject(file, text, /\b(?:gap|rowGap|columnGap|padding\w*)\s*:\s*(?:[1-9]\d*|["'][^"']*\dpx)/g, "use spacing tokens")
+  reject(file, text, /\b(?:transition|animation)(?:Duration|Delay)?\s*:\s*["'][^"']*\d(?:ms|s)\b/g, "use motion tokens")
   reject(file, text, /\b(?:color|background|backgroundColor|borderColor):\s*["'](?:#|rgba?\(|hsla?\()/gi, "use a colour token")
   if (file === KIT) continue
+  checkActions(file, text)
   reject(file, text, duplicate, "use the shared kit part")
   for (const tag of text.matchAll(/<[a-z]+\b[^<>]*?role=["'](tablist|tab)["'][^<>]*/g)) {
     const part = tag[1] === "tablist" ? "gk-tabs" : "gk-tab"
     if (!tag[0].includes(part)) errors.push(`${file}:${line(text, tag.index)} use Tabs or its shared ${part} style`)
-  }
-  reject(file, text, /<button\s+(?:type=["']button["']\s+)?onClick=/g, "use Button for ordinary actions")
-  for (const action of text.matchAll(/<button\b[^<>]*?\bclassName=["']([^"']+)["']/g)) {
-    // Focus restoration in the file viewer requires a native button ref.
-    if (action[0].includes("ref={")) continue
-    if (action[1]!.split(/\s+/).some(name => ["go", "quiet", "button", "gk-btn"].includes(name))) {
-      errors.push(`${file}:${line(text, action.index)} use Button for ${action[1]}`)
-    }
   }
   reject(file, text, /\bclassName=["'](?:card|plate|tabs|field|tag|dialog|sheet|toast|skeleton|empty)["']/g, "use the kit")
 }

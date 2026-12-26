@@ -1348,9 +1348,9 @@ export function AgentView({
         </div>
 
         {hasNew && (
-          <button type="button" className="ag-fresh" onClick={jumpToNewest}>
+          <Button kind="main" feelKind={false} type="button" className="ag-fresh" onClick={jumpToNewest}>
             New messages
-          </button>
+          </Button>
         )}
       </div>
 
