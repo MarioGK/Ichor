@@ -9,7 +9,7 @@ import { privateTable } from "./private-store.ts"
 import { act } from "./quests.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
-import { inside, seen } from "./member.ts"
+import { seen } from "./member.ts"
 import { can } from "./rights.ts"
 import { names, partOf, resolveReply, view } from "./shared.ts"
 import { say } from "./status.ts"
@@ -802,8 +802,7 @@ function inWords<T extends object>(me: Me, x: T): T {
   if (!("url" in x) || typeof x.url !== "string") return x
   const url = x.url, quests = all("quest").filter(q => url.includes(q.id))
   if (me.owner) return { ...x, url: spoken(url, all("project"), quests) }
-  // A title may name what this person does not see.
-  return { ...x, url: spoken(url, godsOf(me).filter(p => !p.archived).map(p => ({ ...p, names: formerly(p.names) })), quests.map(q => ({ ...q, title: inside(me, q.title) }))) }
+  return { ...x, url: spoken(url, godsOf(me).filter(p => !p.archived).map(p => ({ ...p, names: formerly(p.names) })), quests) }
 }
 
 export async function sendTest(me: Me, endpoint: string, sender: typeof send = send): Promise<{ ok: true } | { ok: false; status: number; wrong: string; gone?: true }> {

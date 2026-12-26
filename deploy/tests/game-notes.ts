@@ -667,7 +667,7 @@ try {
 
   // 3b. Open old link to the OLDEST of 110 notes on phone (390px): must redirect, show visible note (not desktop hidden copy), and Back must return to board without loop
   await evalPage(`location.hash = "#w/lantern/tavern/tv-many-000"`)
-  await waitFor(`location.pathname === "/lantern/3-quest-with-110-notes/note/tv-many-000"`, "redirect to oldest quest note")
+  await waitFor(`location.pathname === "/lantern/3/note/tv-many-000"`, "redirect to oldest quest note")
   await waitFor(`(() => {
     const els = [...document.querySelectorAll('[data-note="tv-many-000"]')];
     return els.some(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= -20 && r.bottom <= window.innerHeight + 20; });
@@ -713,7 +713,7 @@ try {
 
   // 3d. Old link to live quest note
   await evalPage(`location.hash = "#w/lantern/tavern/tv-live-1"`)
-  await waitFor(`location.pathname === "/lantern/5-live-quest-with-note/note/tv-live-1"`, "live quest old link redirect")
+  await waitFor(`location.pathname === "/lantern/5/note/tv-live-1"`, "live quest old link redirect")
   await waitFor(`[...document.querySelectorAll('[data-note="tv-live-1"]')].some(e => e.getBoundingClientRect().height > 0)`, "live quest note visible")
 
   // 3e. Old link #w/lantern/tavern -> History with fold open, unsent draft preserved across fold toggle, submit works, Back works
