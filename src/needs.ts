@@ -76,6 +76,7 @@ export const RULE = {
     waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
     on: { yes: false, why: "A wait ended and work continued." },
     step: { yes: false, why: "Internal progress step." },
+    large: { yes: false, why: "Small quest left the fast lane and goes the normal way." },
   } satisfies Record<Happened["what"], RuleEntry>,
 
   doc: {
@@ -91,6 +92,8 @@ export const RULE = {
     media: { yes: false, why: "Uploaded files never stop work on their own." },
     routine: { yes: false, why: "Nightly care runs and suggestions stand in chat; work does not stop." },
     habit: { yes: false, why: "Scheduled routines run on their own." },
+    todo: { yes: false, why: "God's own to-do list; the God handles due items itself." },
+    schedule: { yes: false, why: "Built-in schedules run on their own." },
     settings: { yes: true, why: "Rented server billing or missing key can block waiting quests." },
   } satisfies Record<Kind, RuleEntry>,
 
@@ -101,7 +104,7 @@ export const RULE = {
     asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
     push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
     done: { yes: false, why: "Delivery notice; stands in chat." },
-    cut: { yes: false, why: "Says that the finished part goes live and the rest is the next quest; stands in chat." },
+    cut: { yes: false, why: "Says that a quest was cut into smaller parts or the finished part goes live and the rest is the next quest; stands in chat." },
     late: { yes: false, why: "Says that a quest starts again smaller after its hour; stands in chat." },
     takeback: { yes: false, why: "Says that a quest broke the live page and was taken back; it is open again by itself." },
     "backs-ask": { yes: true, why: "Two in a row broke the live page, so nothing goes live by itself until the owner says so." },
@@ -111,6 +114,7 @@ export const RULE = {
     "habit-bad": { yes: false, why: "Routine schedule notice; stands in chat." },
     "habit-often": { yes: false, why: "Routine frequency notice; stands in chat." },
     "habit-limit": { yes: false, why: "Routine count limit notice; stands in chat." },
+    "todo-limit": { yes: false, why: "To-do list limit notice; stands in chat." },
     hops: { yes: false, why: "Hop-limit notice between Gods; stands in chat." },
     tell: { yes: false, why: "Message passed to another God; stands in chat." },
     suggest: { yes: false, why: "Nightly care suggestion; stands in chat." },
@@ -347,7 +351,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   const isArchivedPlace = (projectId: string) => Boolean(projectById.get(projectId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
-    m.from === "you" && !m.wake && !m.habit && !m.back && !(m.by && projectById.has(m.by))
+    m.from === "you" && !m.wake && !m.habit && !m.todo && !m.back && !(m.by && projectById.has(m.by))
   const wsName = (projectId: string) => oneLine(projectById.get(projectId)?.name ?? "") || "Ichor"
 
   // 1. Quests: plan, ready, stuck, model, owner
@@ -506,7 +510,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         continue
       }
 
-      if (m.from !== "god" || m.asks !== true || m.suggest) continue
+      if (m.from !== "god" || m.asks !== true || m.suggest || m.todos) continue
       const ruleNotice = noticeEntry(m.id)
       if (ruleNotice && !ruleNotice.yes) continue
 

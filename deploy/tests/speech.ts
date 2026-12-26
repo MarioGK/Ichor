@@ -94,7 +94,7 @@ function makeWav(opts: {
   need(!acceptModelOutput("Do not push to main now.", "Push to main now.", vocab), "Dropped negation must be rejected.")
   need(!acceptModelOutput("Deploy Ichor.", "Deploy Ichor. Also remember to check staging, monitor logs, and notify everyone on Slack!", vocab), "Added content must be rejected.")
 
-  // Direct vocabulary() checks: leaders, open quest names vs delivered quests, guest room quests, 300 cap, prompt < 200 tokens, ICHOR_RIGHT_MODEL
+  // Direct vocabulary() checks: leaders, open quest names vs delivered quests, member isolation, 300 cap, prompt < 200 tokens, ICHOR_RIGHT_MODEL
   const models = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
   save("user", { id: "u-owner", name: "Mario", email: "m@example.com", role: "owner", at: 1 })
   save("user", { id: "u-guest", name: "Beatriz", email: "b@example.com", role: "guest", at: 2 })
@@ -430,9 +430,10 @@ try {
   owner.order("word.add", { word: "OpenTofu", heard: "open tofu" })
   await owner.until("word.add did not merge.", m => m.kind === "settings" && m.doc?.words?.length === 2)
 
-  // Add a person to Atlas
+  // Add guest to Atlas by email, then sign them in via OAuth
   owner.order("people.add", { project: atlas.id, email: "guest@example.com" })
-  await owner.until("Nobody was added.", m => (m.kind === "project" && (m.doc?.expected ?? m.set?.expected)?.length) || undefined)
+  await owner.until("Guest email not added to Atlas.", m => (m.kind === "project" && (m.doc?.expected ?? m.set?.expected)?.includes("guest@example.com")) || undefined)
+
   const start = await stay("/auth/login"), loginCookie = cookieOf(start, "ichor-login")
   asked = new URL(start.headers.get("location") ?? url).searchParams
   const back = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
@@ -445,7 +446,7 @@ try {
   guest.order("words", { words: [{ word: "Hack", heard: [] }] })
   await guest.until("Guest was allowed to edit words.", m => m.wrong === "Only the owner can do that.")
 
-  // --- 1. GET /voice/words: Auth, origin, owner vocabulary, guest isolation ---
+  // --- 1. GET /voice/words: Auth, origin, owner vocabulary, member isolation ---
   need((await fetch(`${url}/voice/words?project=${atlas.id}`)).status === 401, "GET /voice/words must require session.")
   need((await fetch(`${url}/voice/words?project=${atlas.id}`, { headers: { cookie: ownerCookie, origin: "https://evil.example" } })).status === 403, "GET /voice/words must reject wrong origin.")
 
@@ -469,12 +470,12 @@ try {
   need(guestWordsRes.ok, `Guest GET /voice/words failed: ${guestWordsRes.status}`)
   const guestWords = (await guestWordsRes.json() as { words: { word: string; heard: string[] }[] }).words
   const guestNames = guestWords.map(w => w.word)
-  need(guestNames.includes("Atlas"), "Guest vocabulary must include room's God.")
-  need(guestNames.includes("Camila"), "Guest vocabulary must include room member's name.")
-  need(guestNames.includes("Ichor") && guestNames.includes("TerraScale"), "Guest vocabulary must include built-ins.")
-  need(!guestNames.includes("SecretVault"), "Guest vocabulary leaked another workspace!")
-  need(!guestNames.includes("OwnerSpecialTerm") && !guestNames.includes("OpenTofu"), "Guest vocabulary leaked owner's word list!")
-  need(!guestNames.includes("gamma-node") && !guestNames.includes("secret-delta"), "Guest vocabulary leaked server names!")
+  need(guestNames.includes("Atlas"), "Member vocabulary must include their God.")
+  need(guestNames.includes("Camila"), "Member vocabulary must include member's name.")
+  need(guestNames.includes("Ichor") && guestNames.includes("TerraScale"), "Member vocabulary must include built-ins.")
+  need(!guestNames.includes("SecretVault"), "Member vocabulary leaked another workspace!")
+  need(!guestNames.includes("OwnerSpecialTerm") && !guestNames.includes("OpenTofu"), "Member vocabulary leaked owner's word list!")
+  need(!guestNames.includes("gamma-node") && !guestNames.includes("secret-delta"), "Member vocabulary leaked server names!")
 
   // --- 2. POST /voice: WAV checks, silence, spoken, hallucinations, prompt echo, lang retry, 429, concurrency gate ---
   const spokenWav = makeWav({ seconds: 1.0, amplitude: 0.25 })

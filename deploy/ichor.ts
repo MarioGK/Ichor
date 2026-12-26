@@ -9,7 +9,7 @@ import { eta, say, stateWord, taskSay, usual, type QuestEta, type Status, type S
 import type { Message, Project, Quest, Server, Task } from "../src/types.ts"
 
 export type QuestWithSay = Quest & { say?: Status; eta?: QuestEta }
-export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[] }
+export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[]; /** What each workshop compiles and tests, and since when. */ shops?: { server: string; what: string; since: number }[] }
 export type Full = QuestWithSay & { tasks: Task[] }
 
 /** States in which nothing goes on without somebody. */
@@ -17,6 +17,13 @@ export const waits = ["asking", "push?", "stuck", "paused", "delivered", "stoppe
 
 const GROUP_ORDER: Record<StatusGroup, number> = { you: 0, run: 1, wait: 2, done: 3 }
 
+/** Whether the version that runs has this commit in it, as far as this copy of the repository knows. */
+const within = (commit: string, version: string) => {
+  if (!/^[0-9a-f]{40,64}$/.test(version)) return false
+  const git = (...a: string[]) => { try { return Bun.spawnSync(["git", ...a], { stdout: "ignore", stderr: "ignore" }).exitCode === 0 } catch { return false } }
+  if (!git("cat-file", "-e", `${version}^{commit}`)) git("fetch", "-q", "origin", "main")
+  return git("merge-base", "--is-ancestor", commit, version)
+}
 /** Present first line of a quest without the raw reason in brackets. */
 export const questLine = (q: Pick<Quest, "n" | "state" | "title">) => `Q${q.n} ${stateWord(q.state)}: ${q.title}`
 
@@ -67,6 +74,8 @@ export function formatState(s: State, opts: { now?: number } = {}): string {
   const lines: string[] = [`Ichor ${s.version.slice(0, 9)}`]
   for (const x of s.servers) {
     lines.push(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.working ? `${x.working} at work` : "free"}, ${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
+    const job = s.shops?.find(j => j.server === x.id)
+    if (job) lines.push(`    Workshop: ${job.what}, for ${Math.max(0, Math.round(((opts.now ?? Date.now()) - job.since) / 60_000))} min`)
   }
   for (const p of s.projects) {
     lines.push(p.archived ? `${p.name} (archived)` : p.name)
@@ -214,7 +223,8 @@ async function main(argv: string[]) {
     if (!/^[0-9a-f]{7,64}$/.test(want)) fail("ichor live COMMIT", 2)
     for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(1_000)) {
       const v = await fetch(`${url}/health`).then(r => r.json() as Promise<{ version: string }>).catch(() => undefined)
-      if (v?.version.startsWith(want)) { console.log(`${want.slice(0, 9)} is live`); process.exit(0) }
+      // Several versions may go live together. Then a newer one runs that has this one in it.
+      if (v?.version.startsWith(want) || (v && within(want, v.version))) { console.log(`${want.slice(0, 9)} is live`); process.exit(0) }
     }
     fail(`${want.slice(0, 9)} is not live after four minutes. Look at: ssh beta /usr/local/bin/container logs ichor-app`)
   } else {

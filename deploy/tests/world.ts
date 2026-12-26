@@ -252,6 +252,8 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     habit: [
       { id: "hb-1", project: "forge", text: "Check pending webhook retries", by: "u-owner", on: true, tz: "UTC", when: { days: [1, 2, 3, 4, 5], at: "09:00" }, at: ago(5000), last: ago(140) },
     ],
+    todo: [],
+    schedule: [],
     settings: [
       {
         id: "main",

@@ -56,11 +56,21 @@ People who share a God are in `src/web/people.tsx`; the head of the chat says wh
 
 "Teach" lives in the settings (`#settings/teach` for all Gods and `#w/ID/setup/teach` for one God), reached from the settings list, the Models tab and the model picker. Rules about which model does which work are cards with examples in `src/web/teach/`, not a text field (any earlier text stays under "Your earlier words" for that God).
 
-Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
+Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
 
 One truth for each thing: words, time left and "first try" from `glance.ts`; counts come from `src/web/counts.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
+
+## The map
+
+- From far away, the map shows only the citadel and the cities, never single quests.
+- One road leads from the citadel to each city; no lines between single quests in the world view.
+- Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
+- Counts come only from `src/web/counts.ts`.
+- Gold is used only for what needs the owner.
+- Only what is running moves, and at most one thing moves in each city.
+- World map CSS rules live in `src/web/atlas/world-map.css` (same reduced-motion, hidden-pause and >= 12 px rules as `atlas.css`).
 
 ## Settings: how to add a tab or a setting
 
@@ -71,7 +81,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 5. `View` draws it with the rows of `settings/row.tsx`: `Switch`, `Choice`, `Several`, `Text`, `Num`, `Time`, `Slide`, and `Own` for everything else, inside a `Section`.
 6. `save` of a row is `v => change("order", {...})`. `change` waits for the answer of Ichor, so "Saved", "Not saved", Undo, no connection and two people at once are done for you. Never use `order` for a value.
 7. Give `usual`, and the row offers the way back to it. Give `ask` with a sentence when a change is dangerous or costs money.
-8. A new value needs its check in `src/main.ts`, its line in `src/rights.ts` and its field in `src/member.ts` when a member may see it.
+8. A new value needs its check in its file in `src/orders/`, its line in `src/rights.ts` and its field in `src/member.ts` when a member may see it.
 9. What is large loads in the tab: `later(...)`, as in `tabs/github.tsx`.
 10. Add it to `deploy/tests/settings-page.ts` (changed in the page, looked for in the store). `deploy/tests/settings.ts` checks the words by itself.
 
@@ -81,3 +91,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 - `kit.tsx` and `kit.css` hold every shared part. A page takes them and brings only its own layout. No second button, card, tooltip or meter.
 - No library. No build step. Load what is large only when it is shown.
 - AGENTS.md counts, above all "Great on the phone" and "Proof, not words".
+
+## Pre-"Go live" card (for Quest page, Conversation, Board, and Inbox)
+
+`GoLiveCard` in `src/web/game/golive.tsx` (`golive.css`) is the one gold card shown for a quest in state `push?` (never for guests or archived workspaces). It uses only parts from `kit.tsx`, takes all wording from `src/notice.ts`, and reads no global state so the inbox (Quest 17) can drop it in unchanged. Pass `quest` (fields used by `noticeOf`), `moves` (ordered `Move[]` such as Go live / Add it to the project, Change something, and Stop with `asksFirst: true`), and `onMove(move)`; optional `header`, `composer`, `footer`, `expandedMoveId`, `busyId`, `disabled`, `mediaUrl`, `title`, and `as` adapt the outer forged `Plate` to each surface without duplicating buttons or sentences.

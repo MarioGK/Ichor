@@ -10,6 +10,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { eta, usual, type QuestEta, type Usual } from "../../src/status.ts"
 import type { Quest } from "../../src/types.ts"
+import { counts } from "../../src/web/counts.ts"
 import { QuestCardView as GameBoardCardView } from "../../src/web/game/board.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { QuestCardView as PlainCardView } from "../../src/web/quest.tsx"
@@ -161,14 +162,14 @@ for (const key of ["delivered", "stopped", "stuck_rounds", "paused_working"] as 
 const atlasDir = join(import.meta.dir, "..", "..", "src", "web", ["at", "las"].join(""))
 const modelPath = join(atlasDir, ["mo", "del.ts"].join(""))
 const sheetPath = join(atlasDir, ["sh", "eet.tsx"].join(""))
-const mapPath = join(atlasDir, ["m", "ap.tsx"].join(""))
-const layoutPath = join(atlasDir, ["lay", "out.ts"].join(""))
+const mapPath = join(atlasDir, ["world", "-map.tsx"].join(""))
+const citiesPath = join(atlasDir, ["cit", "ies.ts"].join(""))
 
 if (existsSync(modelPath)) {
   const modelMod = await import(pathToFileURL(modelPath).href)
   const sheetMod = await import(pathToFileURL(sheetPath).href)
   const mapMod = await import(pathToFileURL(mapPath).href)
-  const layoutMod = await import(pathToFileURL(layoutPath).href)
+  const citiesMod = await import(pathToFileURL(citiesPath).href)
 
   const mFull = modelMod.atlasModel({
     project,
@@ -179,26 +180,38 @@ if (existsSync(modelPath)) {
     leaders,
     now: NOW,
   })
-  const laid = layoutMod.layoutAtlas({
-    width: 960,
-    height: 680,
-    campaigns: mFull.campaigns,
-    places: mFull.places,
-    links: mFull.links,
-  })
-  const mapHtml = renderToStaticMarkup(createElement(mapMod.AtlasMapView, {
+
+  // The map shows cities, not quests: each card carries the soonest eta() of the quests running there.
+  const scope = counts({ projects: [project], quests, tasks, leaders, now: NOW }).forProject(project.id)
+  const world = citiesMod.worldModel({ project, quests, leaders, scope, model: mFull, now: NOW })
+  const mapHtml = renderToStaticMarkup(createElement(mapMod.WorldView, {
     project,
-    model: mFull,
-    layout: laid,
-    leaderAvatars: Object.fromEntries(leaders.map(l => [l.id, l.avatar])),
+    world,
+    layout: citiesMod.worldLayout(world, { width: 1172, height: 760 }),
     selectedId: null,
-    focusedId: null,
-    onSelectPlace: () => {},
-    onSelectEntry: () => {},
+    onSelectCity: () => {},
     onSelectCitadel: () => {},
-    onClearSelection: () => {},
-    onFocusPlace: () => {},
   }))
+  const runningIds = new Set(scope.runningQuests.map(q => q.id))
+  let placesWithEta = 0
+  for (const place of [world.citadel, ...world.cities] as { name?: string; quests: string[]; eta?: string }[]) {
+    const where = place.name ?? "citadel"
+    const soonest = quests
+      .filter(q => runningIds.has(q.id) && place.quests.includes(q.id))
+      .map(q => eta(q, tasks.filter(t => t.quest === q.id), usualFull, { now: NOW, live: !!project.live }))
+      .filter((e): e is QuestEta => !!e?.short)
+      .sort((a, b) => (a.atMostOnly ? a.high : a.middle) - (b.atMostOnly ? b.high : b.middle))[0]
+    if (!soonest) {
+      need(place.eta === undefined, `${where}: the map invented a time (${place.eta})`)
+      continue
+    }
+    placesWithEta++
+    const sign = soonest.atMostOnly ? "<" : "~"
+    const numbers = (text: string) => (text.match(/\d+/g) ?? []).join(":")
+    need(place.eta?.startsWith(sign) && numbers(place.eta) === numbers(soonest.short!), `${where}: the map shows "${place.eta}", eta() says "${soonest.short}"`)
+    need(hasText(mapHtml, place.eta!), `${where}: "${place.eta}" missing on the map`)
+  }
+  need(placesWithEta > 0, "No place on the map shows an estimate")
 
   for (const c of cases.filter(x => x.expectKnown)) {
     const qTasks = tasks.filter(t => t.quest === c.q.id)
@@ -213,9 +226,8 @@ if (existsSync(modelPath)) {
       need(detail.eta?.longer === expected.longer, `${MAP_FAIL} (case=${c.name}, missing longer)`)
     }
     need(listEntry && listEntry.summary.includes(expected.text), `${MAP_FAIL} (case=${c.name}, list missing eta.text)`)
-    need(hasText(mapHtml, expected.text), `${MAP_FAIL} (case=${c.name}, SR list missing eta.text)`)
     if (expected.longer) {
-      need(listEntry.summary.includes(expected.longer) && hasText(mapHtml, expected.longer), `${MAP_FAIL} (case=${c.name}, SR list missing eta.longer)`)
+      need(listEntry.summary.includes(expected.longer), `${MAP_FAIL} (case=${c.name}, list missing eta.longer)`)
     }
 
     const sheetHtml = renderToStaticMarkup(createElement(sheetMod.AtlasSheetView, {

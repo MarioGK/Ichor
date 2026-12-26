@@ -11,8 +11,14 @@ import type { Happened, Quest, QuestState, Role, Run, Task, WaitCause } from "./
 export const MIN_FORECAST_QUESTS = 5
 const MIN_GLANCE_ETA_QUESTS = 4
 export const MAX_HISTORY_QUESTS = 60
+/** One clock step for every place that shows an estimate, so they all say the same. */
+export const ETA_STEP_MS = 30_000
 
 const MINUTE = 60_000
+/** The share of past go-lives that the upper end of going live covers. */
+const LIVE_HI_P = 0.95
+/** How far into the future a time stamp may be and still count as happened (server clocks differ a little). */
+const CLOCK_SLACK_MS = 30_000
 const RANK_DECAY = 0.90
 const LEGACY_WEIGHT = 0.35
 
@@ -1669,7 +1675,7 @@ export function estimateEta(
   const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
   const liveLo = tableQuantile(liveTable, 0.1)
   const liveMid = tableQuantile(liveTable, 0.5)
-  const liveHi = Math.max(2, tableQuantile(liveTable, 0.88))
+  const liveHi = Math.max(2, tableQuantile(liveTable, LIVE_HI_P))
 
   // Pre-plan (posted / planning)
   if (q.state === "posted" || q.state === "planning") {
@@ -1894,12 +1900,20 @@ export function estimateEta(
     const hazMult = Math.max(0.75, Math.min(1.25, 0.75 + 0.25 * (pExtra / avgP)))
     postMid = fjMed * hazMult
   }
+  // Empirical floor, as for repairs: how long past quests still took after their plan.
+  let plannedAt = q.at
+  for (const e of q.events ?? []) if (e.what === "planned" && e.at <= now && e.at > plannedAt) plannedAt = e.at
+  const sincePlan = useElapsed ? Math.max(0, workingMs(q, qTasks, plannedAt, now) / MINUTE) : 0
+  const floor = model.postPlanDurs.length
+    ? Math.ceil(condRemaining(model.postPlanDurs, Math.max(0.7, hardMult), sincePlan, 0.88))
+    : 0
+  const high = Math.max(rssHigh, floor)
   const rawMid = bMid + postMid
-  const mid = Math.min(rssHigh, Math.max(low, Math.max(1, Math.round(rawMid))))
+  const mid = Math.min(high, Math.max(low, Math.max(1, Math.round(rawMid))))
   return {
     low,
     mid,
-    high: rssHigh,
+    high,
     at: now + mid * MINUTE,
     why: `Working time from ${model.count} delivered quests.`,
   }
@@ -2009,7 +2023,7 @@ export function buildForecast(
     const q = quests[i]!
     if (project && q.project !== project) continue
     if (q.state === "delivered") {
-      if (!q.report) {
+      if (!q.report && !q.small) {
         delivered.push(q)
         if (beginsWithPosted(q)) fullCount++
       }
@@ -2100,7 +2114,7 @@ function estimateStepRange(
     const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
     const el = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
     const mid = Math.max(1, Math.round(tableQuantile(liveTable, 0.5) - el))
-    const hi = Math.max(mid, Math.ceil(Math.max(2, tableQuantile(liveTable, 0.88)) - el), 2)
+    const hi = Math.max(mid, Math.ceil(Math.max(2, tableQuantile(liveTable, LIVE_HI_P)) - el), 2)
     return { step: "live", midMin: mid, highMin: hi }
   }
   if (step === "judge") {
@@ -2208,6 +2222,96 @@ export function estimateOwn(
   }
 }
 
+/** When something last happened on a quest: its start, an event, a push, or a run that started or ended. */
+export function lastHappened(q: Quest, qTasks: readonly Task[], now: number): number {
+  const latest = now + CLOCK_SLACK_MS
+  let last = q.at
+  const see = (at: number | undefined) => {
+    if (at !== undefined && at > last && at <= latest) last = at
+  }
+  const seeRun = (r: Run | undefined) => {
+    see(r?.started)
+    see(r?.ended)
+  }
+  for (const e of q.events ?? []) see(e.at)
+  see(q.pushed)
+  seeRun(q.leader)
+  seeRun(q.judge)
+  seeRun(q.short?.by)
+  for (const t of qTasks) {
+    seeRun(t.run)
+    seeRun(t.check)
+  }
+  return last
+}
+
+/** The times after something happened at which the estimate is looked at again: each minute to 10, then 10% apart. */
+const HOLD_OFFSETS_MS: readonly number[] = (() => {
+  const out: number[] = []
+  for (let m = 1; m <= 10; m++) out.push(m * MINUTE)
+  for (let m = 11; m <= 14 * 24 * 60; m = Math.ceil(m * 1.1)) out.push(m * MINUTE)
+  return out
+})()
+
+/**
+ * estimateOwn() with an upper end that stays still until something happens. The survival tables move
+ * in steps, so a later look alone could say "at most" more than before. This takes the smallest upper
+ * end of all looks since the last thing that happened, and keeps the "about" or "at most" of that moment.
+ */
+export function estimateHeld(
+  q: Quest,
+  qTasks: readonly Task[],
+  forecast: Forecast,
+  now: number,
+  way?: WayId,
+): CalibratedEstimate {
+  const from = lastHappened(q, qTasks, now)
+  const until = Math.max(now, from)
+  const first = estimateOwn(q, qTasks, forecast, from, way)
+  if (first.highMs <= 0) return first
+
+  let highMs = first.highMs
+  let stepHighMs = first.stepHighMs
+  // The looks depend only on `from`, so a later `now` always includes every earlier look.
+  for (const offset of HOLD_OFFSETS_MS) {
+    if (from + offset > until) break
+    const est = estimateOwn(q, qTasks, forecast, from + offset, way)
+    if (est.highMs <= 0) continue
+    highMs = Math.min(highMs, est.highMs)
+    stepHighMs = Math.min(stepHighMs, est.stepHighMs)
+  }
+  const atNow = estimateOwn(q, qTasks, forecast, until, way)
+  const latest = atNow.highMs > 0 ? atNow : first
+
+  const lowMs = Math.min(latest.lowMs, highMs)
+  stepHighMs = Math.min(stepHighMs, highMs)
+  const atMostOnly = first.atMostOnly
+  let middleMs = highMs
+  let stepMiddleMs = stepHighMs
+  if (!atMostOnly) {
+    // The raw middle, also when estimateOwn would call it too wide at this moment.
+    const mid = estimateEta(q, qTasks, forecast.model, until, 2, {
+      allowPrePlan: true,
+      allowWaiting: true,
+      minQuests: MIN_FORECAST_QUESTS,
+    })?.mid
+    const rawMiddle = mid !== undefined ? Math.round(mid * MINUTE) : first.middleMs
+    middleMs = Math.max(lowMs, Math.min(highMs, rawMiddle))
+    const stepInfo = estimateStepRange(q, qTasks, forecast.model, until, 2)
+    stepMiddleMs = Math.max(6_000, Math.min(stepHighMs, middleMs, Math.round(stepInfo.midMin * MINUTE)))
+  }
+
+  return {
+    ...latest,
+    lowMs,
+    middleMs,
+    highMs,
+    atMostOnly,
+    stepMiddleMs: Math.min(stepMiddleMs, stepHighMs),
+    stepHighMs,
+  }
+}
+
 const NON_ESTIMABLE_STATES: ReadonlySet<QuestState> = new Set(["delivered", "stopped", "stuck", "paused"])
 
 /**
@@ -2222,7 +2326,7 @@ export function estimateWithBehind(
   wayOverride?: WayId,
   visited = new Set<number>(),
 ): FullEstimate {
-  const own = estimateOwn(q, qTasks, forecast, now, wayOverride)
+  const own = estimateHeld(q, qTasks, forecast, now, wayOverride)
   if (own.highMs <= 0) return { ...own, blockedUnknown: true }
   if (q.anyway || !q.behind?.length) return own
 
@@ -2231,6 +2335,7 @@ export function estimateWithBehind(
   let maxWaitLow = 0
   let maxWaitHigh = 0
   let maxWaitAtMostOnly = false
+  let anyWaitAtMostOnly = false
   let waitQuestN: number | undefined
 
   const uniqueBehind = [...new Set(q.behind)].filter(n => Number.isFinite(n))
@@ -2248,10 +2353,12 @@ export function estimateWithBehind(
     if (bEst.blockedUnknown || !Number.isFinite(bEst.highMs) || bEst.highMs <= 0) {
       return { ...own, blockedUnknown: true }
     }
+    // Each taken over all blockers: the upper end then stays still when another one gets the longest middle.
+    maxWaitLow = Math.max(maxWaitLow, bEst.lowMs)
+    maxWaitHigh = Math.max(maxWaitHigh, bEst.highMs)
+    anyWaitAtMostOnly ||= bEst.atMostOnly
     if (bEst.middleMs > maxWaitMid) {
       maxWaitMid = bEst.middleMs
-      maxWaitLow = bEst.lowMs
-      maxWaitHigh = bEst.highMs
       maxWaitAtMostOnly = bEst.atMostOnly
       waitQuestN = bn
     }
@@ -2259,7 +2366,7 @@ export function estimateWithBehind(
 
   if (maxWaitMid <= 0) return own
 
-  const atMostOnly = own.atMostOnly || maxWaitAtMostOnly
+  const atMostOnly = own.atMostOnly || anyWaitAtMostOnly
   const lowMs = own.lowMs + maxWaitLow
   const highMs = own.highMs + maxWaitHigh
   const middleMs = atMostOnly ? highMs : own.middleMs + maxWaitMid

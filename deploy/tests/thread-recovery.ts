@@ -1,0 +1,148 @@
+/** Stop in the middle of clearing threads, then recover from the same local store in another process. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Listed } from "../../src/t3.ts"
+import type { Routine } from "../../src/types.ts"
+
+const child = process.argv[2] === "--clear"
+const home = child ? process.argv[3]! : mkdtempSync(join(tmpdir(), "ichor-thread-recovery-"))
+process.env.HOME = home
+process.env.ICHOR_HOME = home
+process.env.T3CODE_HOME = join(home, ".t3")
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+
+if (!child) {
+  process.on("exit", () => rmSync(home, { recursive: true, force: true }))
+  const result = Bun.spawnSync([process.execPath, import.meta.path, "--clear", home], {
+    stdout: "inherit", stderr: "inherit",
+  })
+  assert.equal(result.exitCode, 42, "The run must stop after settling the owner's thread")
+}
+
+const { get, save } = await import("../../src/store.ts")
+const { byAgent } = await import("../../src/servers.ts")
+const { clearThreads, takeBackThreads } = await import("../../src/threads.ts")
+const now = Date.now()
+const old = new Date(now - 10 * 86_400_000).toISOString()
+const listed = (threadId: string, title: string, status: string): Listed => ({
+  threadId, title, status, projectId: "p", link: "", createdAt: old, updatedAt: old,
+})
+const careThread = listed("care", "[CARE] Tidy", "interrupted")
+const owner = listed("owner", "Private notes", "cancelled")
+const list = [careThread, listed("refused", "[CARE] Other", "completed"), owner, listed("next", "Private draft", "idle")]
+const current = () => get("routine", "clear")!
+const expected = [
+  { server: "alpha", thread: "care", title: careThread.title },
+  { server: "alpha", thread: "owner", title: "", own: true },
+]
+const success = (out = "") => ({ ok: true, out, err: "" })
+const failure = { ok: false, out: "", err: "busy" }
+
+if (child) {
+  save("server", { id: "alpha", on: true, ssh: "alpha.invalid", quietThreads: { on: true, days: 7 } })
+  const model = "a/b:low"
+  save("project", {
+    id: "p", name: "Test", url: "https://example.invalid/p", branch: "main", rule: "any", servers: [], push: "alone",
+    models: { god: model, leader: model, party: model, judge: model, helper: model },
+  })
+  save("schedule", { id: "threads", on: true, tz: "UTC", when: { days: [1], every: 360 }, from: now, keep: ["prior"] })
+  const routine = save("routine", { id: "clear", project: "", kind: "threads", state: "running", at: now })
+  const attempts: string[] = []
+  let first: Routine | undefined
+  byAgent.run = async (_, script, env) => {
+    if (attempts.length === 1 && !first) first = current()
+    if (attempts.at(-1) === "owner") {
+      // Stop at the very next operation, before clearThreads can return.
+      try {
+        assert.deepEqual(attempts, ["care", "refused", "owner"])
+        assert.deepEqual(first?.threads, expected.slice(0, 1))
+        assert.equal(first?.seen, "latest")
+        assert.deepEqual(current().threads, expected)
+      } catch (error) {
+        console.error(error)
+        process.exit(1)
+      }
+      process.exit(42)
+    }
+    if (script.includes("thread list")) return success(JSON.stringify(list))
+    if (script.includes("thread show")) {
+      const t = list.find(item => item.threadId === env.ID)!
+      return success(JSON.stringify({ thread: { ...t, branch: "ichor/care-old" } }))
+    }
+    if (env.MODE === "other") return success("@done")
+    if (env.SQL) return success('@projects [{"id":"p","dir":""}]')
+    if (script.includes("thread settle")) {
+      attempts.push(env.ID!)
+      if (env.ID === "care") save("routine", { ...current(), seen: "latest" })
+      return env.ID === "refused" ? failure : success()
+    }
+    throw new Error("Unexpected operation")
+  }
+  await clearThreads(routine, { now })
+  throw new Error("The run completed without interruption")
+}
+
+const { care } = await import("../../src/care.ts")
+const restored: string[] = []
+let allowOwner = false
+byAgent.run = async (_, script, env) => {
+  if (!script.includes("thread unsettle")) throw new Error("Unexpected operation")
+  restored.push(env.ID!)
+  return allowOwner && env.ID === "owner" ? success() : failure
+}
+
+assert.equal(current().state, "running")
+assert.equal(current().seen, "latest")
+assert.deepEqual(current().threads, expected)
+await assert.rejects(takeBackThreads(current()), /nothing to take back/)
+care()
+assert.equal(current().state, "failed")
+assert.deepEqual(current().threads, expected)
+for (const state of ["failed", "done"] as const) {
+  const empty = save("routine", { id: "empty", project: "", kind: "threads", state, at: now, threads: [] })
+  await assert.rejects(takeBackThreads(empty), /no settled threads/)
+}
+assert.deepEqual(restored, [])
+const failed = await takeBackThreads(current())
+assert.equal(failed.state, "failed")
+assert.deepEqual(restored, ["care", "owner"])
+assert.deepEqual(get("schedule", "threads")?.keep, ["prior"])
+assert.match(failed.why!, /your thread owner/)
+assert.doesNotMatch(JSON.stringify(failed), /Private/)
+allowOwner = true
+restored.length = 0
+const partial = await takeBackThreads(failed)
+assert.equal(partial.state, "undone")
+assert.match(partial.why!, /Brought back 1 of 2 threads/)
+assert.match(partial.why!, /care.*busy/)
+assert.match(partial.why!, /Removed folders do not come back\.$/)
+await assert.rejects(takeBackThreads(partial), /nothing to take back/)
+assert.deepEqual(restored, ["care", "owner"])
+assert.deepEqual(get("schedule", "threads")?.keep, ["prior", "owner"])
+
+// The restored owner thread still looks quiet on the next pass.
+const attempts: string[] = []
+byAgent.run = async (_, script, env) => {
+  if (script.includes("thread list")) return success(JSON.stringify([owner]))
+  if (script.includes("thread show")) return success(JSON.stringify({ thread: owner }))
+  if (env.MODE === "other") return success("@done")
+  if (env.SQL) return success('@projects [{"id":"p","dir":""}]')
+  attempts.push(script)
+  return failure
+}
+const next = save("routine", { id: "again", project: "", kind: "threads", state: "running", at: now })
+const result = await clearThreads(next, { now })
+assert.deepEqual(attempts, [])
+assert.equal(result.threads, undefined)
+assert.deepEqual(get("schedule", "threads")?.own?.alpha, { at: now, days: 7, quiet: 0 })
+byAgent.run = async (_, script, env) => {
+  if (script.includes("thread list")) return success("[]")
+  if (env.MODE === "other") return success("@done")
+  return { ok: false, out: "", err: "sqlite3: database is locked at /private/statev2.sqlite" }
+}
+await clearThreads(next, { now })
+assert.equal(get("schedule", "threads")?.own?.alpha?.why, "Could not read the list of projects.")
+console.log("Recovered both saved threads after interruption, retried failed restores and kept the restored thread.")

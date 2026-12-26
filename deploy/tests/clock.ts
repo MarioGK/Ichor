@@ -1,9 +1,10 @@
 /** The hour of a quest: what counts, what does not, and what it says. */
-import { clockSay, HOUR, spent, wouldFit } from "../../src/clock.ts"
-import type { Happened, Quest } from "../../src/types.ts"
+import { asksOwner, clockSay, HOUR, ownerTime, replacedByClock, replacedWhy, spent, wouldFit, writeTime, type Clock } from "../../src/clock.ts"
+import type { Happened, Quest, QuestHelpCase } from "../../src/types.ts"
 
 const M = 60_000
 const eq = (a: unknown, b: unknown, what: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`) }
+eq([writeTime(), writeTime(2), writeTime(9)], [30 * M, 50 * M, 70 * M], "who joins several quests gets more time, but not without end")
 const q = (state: Quest["state"], events: [number, Happened["what"], Partial<Happened>?][], more: Partial<Quest> = {}) =>
   ({ at: 0, state, events: events.map(([m, what, x]) => ({ at: m * M, what, ...x })), ...more }) as Quest
 const min = (x: Quest, now: number) => spent(x, now * M) / M
@@ -25,4 +26,57 @@ eq(clockSay(q("working", []), 23 * M), "23 of 60 minutes", "in simple words")
 eq(clockSay(q("working", []), 75 * M), "75 minutes, over its hour", "over the hour")
 eq(clockSay(q("delivered", [], { ended: 38 * M }), 99 * M), "Live after 38 minutes", "when live")
 eq([wouldFit(q("working", []), 10 * M), wouldFit(q("working", []), HOUR.add + 1), wouldFit(q("judging", []), M)], [true, false, false], "an addition fits early, and not once it is being tried")
+
+// Open God question stops the clock; answered question stays uncounted; overlaps count once.
+eq(min(q("working", [], { clock: { from: 0, owner: [{ from: 15 * M }] } }), 61), 15, "an open question stops the clock")
+eq(min(q("working", [], { clock: { from: 0, owner: [{ from: 15 * M, to: 45 * M }] } }), 60), 30, "an answered question stays uncounted")
+eq(min(q("working", [[10, "paused"], [30, "resumed"]], { clock: { from: 0, owner: [{ from: 20 * M, to: 40 * M }] } }), 60), 30, "overlap with a pause counts once")
+eq(min(q("working", [[10, "paused"], [40, "resumed"]], { clock: { from: 0, owner: [{ from: 15 * M, to: 25 * M }] } }), 60), 30, "question contained inside a pause counts once")
+eq(min(q("working", [[5, "waits", { cause: "owner" }], [25, "on"]], { clock: { from: 0, owner: [{ from: 15 * M, to: 35 * M }] } }), 50), 20, "overlap with waits(owner) counts once")
+eq(min(q("working", [], { clock: { from: 20 * M, owner: [{ from: 10 * M, to: 30 * M }] } }), 40), 10, "owner interval is cut to [from, now]")
+eq(min(q("delivered", [[40, "delivered"]], { ended: 40 * M, clock: { from: 0, owner: [{ from: 25 * M }] } }), 100), 25, "open question ends at quest.ended")
+
+// ownerTime() returns a new Clock only when something changes, and undefined otherwise.
+{
+  const c0: Clock = { from: 0 }
+  eq(ownerTime(c0, false, 5 * M), undefined, "closing with no open interval changes nothing")
+  const c1 = ownerTime(c0, true, 10 * M)
+  eq(c1, { from: 0, owner: [{ from: 10 * M }] }, "opening appends a new interval")
+  eq(c0.owner, undefined, "ownerTime must not mutate the input clock")
+  eq(ownerTime(c1!, true, 15 * M), undefined, "opening while already open changes nothing")
+  const c2 = ownerTime(c1!, false, 25 * M)
+  eq(c2, { from: 0, owner: [{ from: 10 * M, to: 25 * M }] }, "closing sets to on the open interval")
+  eq(ownerTime(c2!, false, 30 * M), undefined, "closing while already closed changes nothing")
+  const c3 = ownerTime(c2!, true, 40 * M)
+  eq(c3, { from: 0, owner: [{ from: 10 * M, to: 25 * M }, { from: 40 * M }] }, "re-opening appends a second interval")
+}
+
+// asksOwner() recognises open God questions on non-terminal/non-paused/non-stuck quests.
+{
+  const hCase: QuestHelpCase = { what: "slow", key: "build:thr-1", step: "build", n: 1, thread: "thr-1", since: 0, line: "slow" }
+  const asked = { state: "asked" as const, n: 1, reasons: [], total: 0, question: "Switch model?", case: hCase }
+  eq(asksOwner(q("working", [], { help: asked })), true, "working with asked case waits for owner")
+  eq(asksOwner(q("planning", [], { help: asked })), true, "planning with asked case waits for owner")
+  eq(asksOwner(q("judging", [], { help: asked })), true, "judging with asked case waits for owner")
+  eq(asksOwner(q("working", [], { help: { ...asked, state: "looking" } })), false, "looking is not asking the owner")
+  eq(asksOwner(q("working", [], { help: { ...asked, case: undefined } })), false, "asked without case is not an open case question")
+  for (const st of ["stuck", "paused", "delivered", "stopped"] as const) {
+    eq(asksOwner(q(st, [], { help: asked })), false, `${st} does not count as asksOwner`)
+  }
+}
+
+// replacedWhy() and replacedByClock() match all three clock replacement messages with any number.
+eq(replacedWhy("leader"), "The Leader took longer than 15 minutes, so another one plans.", "leader replacement wording")
+eq(replacedWhy("task"), "It took longer than 30 minutes, so another one goes on with it.", "task replacement wording")
+eq(replacedWhy("judge"), "The Angel took longer than 20 minutes, so another one looks.", "judge replacement wording")
+for (const who of ["leader", "task", "judge"] as const) {
+  eq(replacedByClock(replacedWhy(who)), true, `replacedByClock recognises ${who}`)
+}
+eq(replacedByClock("The Leader took longer than 0 minutes, so another one plans."), true, "leader replacement with 0 minutes")
+eq(replacedByClock("It took longer than 45 minutes, so another one goes on with it."), true, "task replacement with other minutes")
+eq(replacedByClock("The Angel took longer than 1 minutes, so another one looks."), true, "judge replacement with 1 minute")
+eq(replacedByClock(undefined), false, "undefined is not a clock replacement")
+eq(replacedByClock(""), false, "empty string is not a clock replacement")
+eq(replacedByClock("The Leader made no plan: empty"), false, "normal failure is not a clock replacement")
+
 console.log("All clock tests passed.")

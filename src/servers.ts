@@ -1,5 +1,6 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { exec } from "./agent37.ts"
+import { rentedCan } from "./rent-models.ts"
+import { exec, wanted } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
@@ -23,7 +24,10 @@ export const SHORT_MEMORY = "The servers are short of memory. It starts as soon 
 const STALE_MS = 60_000
 const WANTING_MS = 15_000
 
-export type Ran = { ok: boolean; out: string; err: string }
+export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
+export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number) => Promise<Ran | undefined>
+/** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
+export const byAgent: { run?: AgentRunner } = {}
 
 /** The command line that runs a script on an own server, and what has to come first on its stdin. */
 function command(server: Server, script: string, env: Record<string, string>, ms?: number) {
@@ -72,6 +76,18 @@ export function link(server: Server, script: string, env: Record<string, string>
  * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
  */
 export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+  if (server.rented) {
+    const at = get("server", server.id)?.rented?.state ?? server.rented.state
+    if (at === "asleep" || at === "leaving") {
+      if (at === "asleep") wanted.add(server.rented.instance)
+      return { ok: false, out: "", err: "This rented machine sleeps." }
+    }
+  }
+  const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms) : undefined
+  if (viaAgent !== undefined) return viaAgent
+  if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
+    return { ok: false, out: "", err: "The Ichor agent there is not connected." }
+  }
   if (server.rented) return exec(server.rented.instance, script, env, input, ms)
   const { cmd, payload } = command(server, script, env, ms)
   const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })
@@ -134,8 +150,13 @@ export function heardLoad(id: string, x: { average: number; cores: number; ticks
   misses.set(id, x.t3 ? 0 : 1)
   show("server", { ...now, load })
 }
+// Hoisted binding (no TDZ) so `hear.ts` can register itself even when evaluated before `servers.ts` in an import cycle.
+var hearsByItself: ((server: string) => boolean) | undefined
+export function setHears(fn: (server: string) => boolean) { hearsByItself = fn }
 /** Servers whose load comes by itself. Set by `hear.ts`, which needs this file. */
-export const byItself = { hears: (_: string) => false }
+/** An open line that brings no load is not enough: on 26 December a machine stood awake without work, because nobody knew how full it was. */
+const fresh = (s: Server) => !!s.load && Date.now() - s.load.at < 60_000
+export const byItself = { hears: (server: string) => (hearsByItself ? hearsByItself(server) : false) }
 
 const misses = new Map<string, number>()
 const measuring = new Set<string>()
@@ -143,7 +164,7 @@ export async function watchServers(): Promise<never> {
   for (;;) {
     for (const s of all("server")) {
       // A rented machine that sleeps must not be woken by looking at it.
-      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || byItself.hears(s.id)) continue
+      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)
@@ -159,12 +180,13 @@ export async function watchServers(): Promise<never> {
   }
 }
 
-/** The agents that a rented machine has. They reach their models through the relay. */
-const RENTED_CAN = new Set(["claudeAgent", "codex", "opencode"])
-export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slice(0, model.indexOf("/")))
+export { rentedCan }
 
-/** A rented machine works only for the workspace it was made for, whose code and work lie on it. */
-export const allowed = (p: Project, s: Server) => (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
+/** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
+export const forGods = (s: Server) => s.only === "gods"
+
+/** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */
+export const allowed = (p: Project, s: Server) => !forGods(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 
 /** Whether new work of this workspace may go there. A machine with a key that the workspace no longer uses only finishes what it has. */
 export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)
@@ -259,7 +281,7 @@ export function agentsFitOn(s: Server): number {
 /** How many more agents fit on the servers a project may use. */
 export function agentsFit(p: Project): number {
   let sum = 0
-  for (const s of all("server")) if (takes(p, s)) sum += agentsFitOn(s)
+  for (const s of all("server")) if (takes(p, s) && (!s.rented || rentOf(p.id).use !== "tests")) sum += agentsFitOn(s)
   return sum
 }
 
@@ -275,7 +297,7 @@ export function forgetWaiting(project: string) {
 
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
-  const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || rentedCan(model)))
+  const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
   const fit = can ? may.filter(can) : may
   const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
   if (best) {
@@ -289,7 +311,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
   if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
-  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on ? rentWait(p.id) ?? COMING : undefined
+  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
   if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }

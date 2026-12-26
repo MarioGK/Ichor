@@ -96,13 +96,15 @@ export function leaderElement(id: string | undefined): Element | null {
 
 export type QuestPlace = { el: Element; small: boolean; city: boolean }
 
-/** Where a quest is seen right now: its card or page, its line of news, its sign on the map, else the city of its God. */
+/** Where a quest is seen right now: its card or page, its line of news, its sign or city on the map, else the city of its God. */
 export function questPlace(id: string | undefined, project?: string): QuestPlace | null {
   if (id) {
     const card = questElement(id) ?? largestVisible(`[data-news-quest="${escapeAttr(id)}"]`)
     if (card) return { el: card, small: false, city: false }
     const sign = largestVisible(`[data-place="${escapeAttr(id)}"]`)
     if (sign) return { el: sign, small: true, city: false }
+    const held = largestVisible(`[data-holds~="${escapeAttr(id)}"]`)
+    if (held) return { el: held, small: true, city: true }
   }
   const city = project ? largestVisible(`[data-city="${escapeAttr(project)}"]`) : null
   return city ? { el: city, small: true, city: true } : null

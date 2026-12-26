@@ -376,7 +376,7 @@ const sampleServers: Server[] = [
     role: "builder",
     after: [],
     state: "running",
-    checked: true,
+    checked: "c0ffee1",
     tries: 1,
     run: { server: "north", thread: "th-pi-1", link: "", model: "atelier/spark:medium", started: NOW - 8 * M, ended: NOW - M },
   }
@@ -551,7 +551,7 @@ const sampleServers: Server[] = [
       label: "part 1 put in (running checked)",
       add: [{ at: at(4), what: "step", step: "join", n: 1 }],
       state: "working",
-      tasks: [mkT(1, "Build part 1", { state: "running", checked: true, run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2")],
+      tasks: [mkT(1, "Build part 1", { state: "running", checked: "c0ffee1", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2")],
       expectJoin: false,
       expectBadgeJoining: false,
     },
@@ -646,7 +646,7 @@ const sampleServers: Server[] = [
       tasks: [
         mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
         mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
-        mkT(3, "Bring it together with what others changed", { role: "repair", state: "running", checked: true, run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "running", checked: "c0ffee1", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
       ],
       expectJoin: true,
       expectBadgeJoining: true,

@@ -1,0 +1,375 @@
+/**
+ * Pure rules for the fast lane (small quests): forbidden-place path checks,
+ * git diff -z parsing, effort adjustment with allowed-model limit tracking,
+ * and small-quest main-chain verification. No store, no git, no servers.
+ */
+
+export type ChangedFile = { status: string; path: string }
+
+export const SMALL_MAX_FILES = 8
+
+/**
+ * Exact src/ paths that never go the fast lane: the engine, who may enter and see,
+ * keys, money, saved data, deleting and going live.
+ */
+export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
+  "src/quests.ts",
+  "src/god.ts",
+  "src/small.ts",
+  "src/prompts.ts",
+  "src/models.ts",
+  "src/t3.ts",
+  "src/git.ts",
+  "src/going.ts",
+  "src/servers.ts",
+  "src/relay.ts",
+  "src/elastic.ts",
+  "src/agent37.ts",
+  "src/main.ts",
+  "src/rooms.ts",
+  "src/home.ts",
+  "src/media.ts",
+  "src/webpush.ts",
+  "src/push.ts",
+  "src/quota.ts",
+  "src/about.ts",
+  "src/absent.ts",
+  "src/add.ts",
+  "src/after.ts",
+  "src/agent-say.ts",
+  "src/agents.ts",
+  "src/behind.ts",
+  "src/care.ts",
+  "src/catalog.ts",
+  "src/changes.ts",
+  "src/clock.ts",
+  "src/feed.ts",
+  "src/files.ts",
+  "src/github.ts",
+  "src/github-app.ts",
+  "src/groups.ts",
+  "src/habits.ts",
+  "src/hear.ts",
+  "src/leaders.ts",
+  "src/line.ts",
+  "src/live-try.ts",
+  "src/logo.ts",
+  "src/model-view.ts",
+  "src/move.ts",
+  "src/near.ts",
+  "src/own.ts",
+  "src/owner-view.ts",
+  "src/proof.ts",
+  "src/proving.ts",
+  "src/quota-live.ts",
+  "src/quota-parse.ts",
+  "src/same.ts",
+  "src/saying.ts",
+  "src/search.ts",
+  "src/shared.ts",
+  "src/shop.ts",
+  "src/slow.ts",
+  "src/speech.ts",
+  "src/spread.ts",
+  "src/structure.ts",
+  "src/stuck.ts",
+  "src/suggest.ts",
+  "src/takeback.ts",
+  "src/together.ts",
+  "src/tryout.ts",
+  "src/turn.ts",
+  "src/types.ts",
+  "src/voice.ts",
+  "src/hear.py",
+  "src/web/game/gate.tsx",
+  "src/web/game/github.tsx",
+  "src/web/settings/save.ts",
+  "src/web/settings/tabs/github.tsx",
+  "src/web/settings/tabs/people.tsx",
+  "src/web/settings/tabs/end.tsx",
+])
+
+/** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
+export const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
+  "auth", "login", "signin", "session", "oauth", "password",
+  "secret", "key", "keys", "token", "credential", "permission",
+  "store", "storage", "database", "db", "schema", "migration", "sql",
+  "payment", "billing", "invoice", "checkout", "price", "pricing",
+  "delete", "remove", "cleanup", "purge",
+  "deploy", "release",
+  "authentication", "authorization", "signup", "signout", "logout", "access",
+  "rights", "allow", "member", "invite", "money", "rent", "wallet", "cost",
+])
+
+const LOCK_FILES = new Set([
+  "bun.lock",
+  "bun.lockb",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "pnpm-lock.yml",
+  "cargo.lock",
+  "poetry.lock",
+  "pipfile.lock",
+  "uv.lock",
+  "gemfile.lock",
+  "composer.lock",
+  "go.sum",
+  "flake.lock",
+  "mix.lock",
+  "podfile.lock",
+  "pubspec.lock",
+  "packages.lock.json",
+  "gradle.lockfile",
+])
+
+const CI_FILES = new Set([
+  ".gitlab-ci.yml",
+  ".gitlab-ci.yaml",
+  ".travis.yml",
+  "jenkinsfile",
+  "azure-pipelines.yml",
+  "azure-pipelines.yaml",
+  "bitbucket-pipelines.yml",
+  ".drone.yml",
+  "cloudbuild.yml",
+  "cloudbuild.yaml",
+])
+
+const INFRA_DIRS = new Set([
+  "infra",
+  "infrastructure",
+  "terraform",
+  "tofu",
+  "k8s",
+  "kubernetes",
+  "helm",
+  "ansible",
+  "pulumi",
+  "cdk",
+  "cloudformation",
+  "systemd",
+])
+
+const INFRA_FILES = new Set([
+  "fly.toml",
+  "render.yaml",
+  "vercel.json",
+  "netlify.toml",
+  "wrangler.toml",
+  "wrangler.json",
+  "wrangler.jsonc",
+  "procfile",
+  "caddyfile",
+  "nginx.conf",
+  "haproxy.cfg",
+  "kustomization.yaml",
+  "kustomization.yml",
+  "chart.yaml",
+  "skaffold.yaml",
+  "vagrantfile",
+  "nixpacks.toml",
+  "railway.json",
+  "railway.toml",
+  "pulumi.yaml",
+  "pulumi.yml",
+  "serverless.yml",
+  "serverless.yaml",
+  "samconfig.toml",
+])
+
+const DEPLOY_TEST_FILES = new Set([
+  "deploy/trial.ts",
+  "deploy/shots.ts",
+  "deploy/smoke.ts",
+  "deploy/push.ts",
+  "deploy/made-up.ts",
+])
+
+/** Normalizes a repository-relative path for consistent matching. */
+export function normalizePath(p: string): string {
+  return p.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/")
+}
+
+/** Splits a path into words at punctuation, camelCase and letter/digit boundaries. */
+export function pathWords(filePath: string): string[] {
+  const out: string[] = []
+  const segments = filePath.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  for (const seg of segments) {
+    const lower = seg.toLowerCase()
+    out.push(lower)
+    const split = seg
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/([A-Za-z])([0-9])/g, "$1 $2")
+      .replace(/([0-9])([A-Za-z])/g, "$1 $2")
+      .split(" ")
+    for (let i = 0; i < split.length; i++) {
+      const wl = split[i]!.toLowerCase()
+      if (wl && wl !== lower) out.push(wl)
+      if (i + 1 < split.length) {
+        const pair = wl + split[i + 1]!.toLowerCase()
+        if (pair && pair !== lower) out.push(pair)
+      }
+    }
+  }
+  return out
+}
+
+/** Test files under deploy/ that are allowed despite the word "deploy" in their path. */
+export function isDeployTestException(normPath: string): boolean {
+  const lower = normPath.toLowerCase()
+  return (lower.startsWith("deploy/tests/") && lower.length > "deploy/tests/".length) || DEPLOY_TEST_FILES.has(lower)
+}
+
+/** Returns a plain reason if a single path is forbidden in the fast lane, else undefined. */
+export function forbiddenPathReason(rawPath: string): string | undefined {
+  const norm = normalizePath(rawPath)
+  if (!norm) return "Changed file path is empty."
+  const lower = norm.toLowerCase()
+  const parts = lower.split("/")
+  const base = parts[parts.length - 1] ?? ""
+
+  if (ICHOR_ENGINE_PATHS.has(lower)) return `Touches Ichor engine file (${norm}).`
+
+  if (base === "package.json") return `Touches package.json (${norm}).`
+  if (LOCK_FILES.has(base) || base.endsWith(".lock") || base.endsWith(".lockb")) return `Touches lock file (${norm}).`
+  if (base.startsWith(".env")) return `Touches environment file (${norm}).`
+
+  if (
+    lower.startsWith(".github/workflows/")
+    || lower.startsWith(".github/actions/")
+    || lower.startsWith(".circleci/")
+    || lower.startsWith(".buildkite/")
+    || CI_FILES.has(base)
+  ) return `Touches CI workflow (${norm}).`
+
+  if (
+    base === "dockerfile"
+    || base.startsWith("dockerfile.")
+    || base.endsWith(".dockerfile")
+    || base === "containerfile"
+    || base.startsWith("containerfile.")
+    || base === ".dockerignore"
+    || /^(?:docker-)?compose(?:\.[^/]+)?\.ya?ml$/.test(base)
+  ) return `Touches container file (${norm}).`
+
+  if (
+    INFRA_FILES.has(base)
+    || base.endsWith(".tf")
+    || base.endsWith(".tfvars")
+    || base.endsWith(".tf.json")
+    || base.endsWith(".hcl")
+    || base.endsWith(".service")
+    || base.endsWith(".timer")
+    || base.endsWith(".socket")
+    || parts.slice(0, -1).some(d => INFRA_DIRS.has(d))
+  ) return `Touches infrastructure file (${norm}).`
+
+  const allowDeploy = isDeployTestException(lower)
+  for (const w of pathWords(norm)) {
+    const forbidden = FORBIDDEN_WORDS.has(w) || (w.endsWith("s") && FORBIDDEN_WORDS.has(w.slice(0, -1)))
+    if (forbidden && !(allowDeploy && w === "deploy")) {
+      return `Touches forbidden area "${w}" (${norm}).`
+    }
+  }
+  return undefined
+}
+
+/**
+ * Pure check of the complete changed-file list of a fast-lane commit.
+ * Checks deletions and forbidden paths across every file (never truncated), then the 8-file cap.
+ */
+export function forbiddenSmall(files: readonly ChangedFile[]): string | undefined {
+  for (const f of files) {
+    if (f.status.trim().toUpperCase().startsWith("D")) {
+      return `Deletes a file (${normalizePath(f.path)}).`
+    }
+  }
+  for (const f of files) {
+    const why = forbiddenPathReason(f.path)
+    if (why) return why
+  }
+  if (files.length > SMALL_MAX_FILES) {
+    return `Changes ${files.length} files (at most ${SMALL_MAX_FILES} in the fast lane).`
+  }
+  return undefined
+}
+
+/** Extracts the raw payload between `<startTag>\0` and `<endTag>` from git script stdout. */
+export function extractBlock(out: string, startTag: string, endTag: string): string | undefined {
+  const marker = `${startTag}\0`
+  const from = out.indexOf(marker)
+  if (from < 0) return undefined
+  const start = from + marker.length
+  const end = out.indexOf(endTag, start)
+  if (end < 0) return undefined
+  return out.slice(start, end)
+}
+
+/** Parses complete `git diff --name-status -z --no-renames` output without truncating. */
+export function parseNameStatusZ(raw: string): ChangedFile[] {
+  if (!raw) return []
+  const tokens = raw.split("\0")
+  if (tokens.length && tokens[tokens.length - 1] === "") tokens.pop()
+  const out: ChangedFile[] = []
+  for (let i = 0; i < tokens.length;) {
+    const status = tokens[i++] ?? ""
+    if (!status) continue
+    const code = status[0]?.toUpperCase()
+    if (code === "R" || code === "C") {
+      const oldPath = tokens[i++] ?? ""
+      const newPath = tokens[i++] ?? ""
+      if (oldPath) out.push({ status: "D", path: oldPath })
+      if (newPath) out.push({ status: "A", path: newPath })
+    } else {
+      const path = tokens[i++] ?? ""
+      if (path) out.push({ status, path })
+    }
+  }
+  return out
+}
+
+/** Parses complete `git diff --name-only -z` output without truncating. */
+export function parseNameOnlyZ(raw: string): string[] {
+  if (!raw) return []
+  return raw.split("\0").filter(Boolean)
+}
+
+/** Changes the `:effort` suffix on `provider/name:effort`, only when the model already names an effort. */
+export function withEffort(model: string, effort: string): string {
+  const colon = model.indexOf(":")
+  if (colon < 0 || !model.slice(colon + 1)) return model
+  return `${model.slice(0, colon)}:${effort}`
+}
+
+/** Model name to charge limits against: the allowed model picked by pick(), even when run at another effort. */
+export const limitModelOf = (run: { model: string; picked?: string }): string => run.picked ?? run.model
+
+/**
+ * Follows `commit` -> `onto` across the project's small quests from `mainTip` back to `mergeBase`.
+ * Returns true only when an unbroken chain of small quests connects `mainTip` to `mergeBase`.
+ */
+export function allFromSmall(
+  mainTip: string,
+  mergeBase: string,
+  smallQuests: readonly { commit?: string; onto?: string }[],
+): boolean {
+  if (!mainTip || !mergeBase) return false
+  if (mainTip === mergeBase) return true
+  const byCommit = new Map<string, string>()
+  for (const q of smallQuests) {
+    if (q.commit && q.onto && q.commit !== q.onto) byCommit.set(q.commit, q.onto)
+  }
+  let cur = mainTip
+  const seen = new Set<string>()
+  while (cur !== mergeBase) {
+    if (seen.has(cur)) return false
+    seen.add(cur)
+    const prev = byCommit.get(cur)
+    if (!prev) return false
+    cur = prev
+  }
+  return true
+}

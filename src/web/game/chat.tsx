@@ -25,13 +25,13 @@ import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
 import { isOwner } from "../../rights.ts"
-import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Run, SavedFile, Settings, Task, User } from "../../types.ts"
+import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Run, SavedFile, Settings, Task, Todo, User } from "../../types.ts"
 import { counts, formatCountLine, liveCounts, needsLabel, type ScopeCounts } from "../counts.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
+import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
-import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
@@ -64,6 +64,8 @@ import {
   type Visit,
 } from "../seen.ts"
 import { questPath } from "../ui.tsx"
+import { where } from "../where.ts"
+import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../todo.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { ChatModels, LimitModels } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
@@ -85,6 +87,7 @@ import {
   WorkspaceLogo,
 } from "../ui.tsx"
 import { questGlance, type EtaModel } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
   formatEtaParts,
@@ -99,8 +102,10 @@ import {
   TipAnnouncer,
   useClock,
   useKeys,
+  useSlowClock,
   type Eta,
   type GodGlance,
+  type Move,
   type QuestGlance,
   type Stat,
   type Tone,
@@ -325,6 +330,8 @@ function safeInternalAgentHref(href?: string): string | undefined {
 export type ChatStreamEntry =
   | { kind: "day"; key: string; at: number; count: number }
   | { kind: "fresh"; key: string; at: number; line: Fresh }
+  | { kind: "todo-line"; key: string; at: number; message: MessageDoc }
+  | { kind: "todo-wake"; key: string; at: number; message: MessageDoc }
   | { kind: "msg"; key: string; at: number; message: MessageDoc; follows: boolean; needsAnswer: boolean; compactQuests?: readonly string[] }
   | { kind: "line"; key: string; at: number; message: MessageDoc; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
   | {
@@ -543,6 +550,8 @@ export function buildChatStream(opts: {
 
   type Base =
     | { kind: "fresh"; at: number; id: string; line: Fresh }
+    | { kind: "todo-line"; at: number; id: string; message: MessageDoc }
+    | { kind: "todo-wake"; at: number; id: string; message: MessageDoc }
     | { kind: "msg"; at: number; id: string; message: MessageDoc }
     | { kind: "orphan-line"; at: number; id: string; message: MessageDoc; lineKind: StateLineKind }
     | { kind: "quest"; at: number; id: string; quest: Quest; history: MessageDoc[]; latestLine?: { message: MessageDoc; kind: StateLineKind } }
@@ -550,6 +559,14 @@ export function buildChatStream(opts: {
   const base: Base[] = fresh.map(f => ({ kind: "fresh", at: f.at, id: f.id, line: f }))
   for (const m of sortedMsgs) {
     if (foldedMsgIds.has(m.id)) continue
+    if (m.todos?.length) {
+      if (!guest && mine !== undefined) base.push({ kind: "todo-line", at: m.at, id: m.id, message: m })
+      continue
+    }
+    if (m.todo) {
+      if (!guest && mine !== undefined) base.push({ kind: "todo-wake", at: m.at, id: m.id, message: m })
+      continue
+    }
     const lk = stateLineKind(m)
     if (lk) base.push({ kind: "orphan-line", at: m.at, id: m.id, message: m, lineKind: lk })
     else base.push({ kind: "msg", at: m.at, id: m.id, message: m })
@@ -567,7 +584,7 @@ export function buildChatStream(opts: {
 
   const dayCounts = new Map<string, number>()
   for (const b of base) {
-    if (b.at === Number.MAX_SAFE_INTEGER || b.kind === "fresh") continue
+    if (b.at === Number.MAX_SAFE_INTEGER || b.kind === "fresh" || b.kind === "todo-line") continue
     const ds = new Date(b.at).toDateString()
     dayCounts.set(ds, (dayCounts.get(ds) ?? 0) + 1)
   }
@@ -591,7 +608,13 @@ export function buildChatStream(opts: {
       prevBubble = undefined
     }
 
-    if (b.kind === "quest") {
+    if (b.kind === "todo-line") {
+      // A to-do change line must not break bubble grouping.
+      out.push({ kind: "todo-line", key: b.message.id, at: b.at, message: b.message })
+    } else if (b.kind === "todo-wake") {
+      out.push({ kind: "todo-wake", key: b.message.id, at: b.at, message: b.message })
+      prevBubble = undefined
+    } else if (b.kind === "quest") {
       const twoLineDone =
         b.latestLine?.kind === "done" &&
         b.quest.state === "delivered" &&
@@ -619,7 +642,7 @@ export function buildChatStream(opts: {
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!opts.mine?.has(m.to) : !guest))
+      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -839,6 +862,7 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
@@ -878,11 +902,11 @@ export const GodHead = memo(function GodHead({
         u = usual(quests, tasks, q.project, { live: !!p?.live })
         byProj.set(q.project, u)
       }
-      const est = eta(q, tasks, u, { now: overrideNow, live: !!p?.live, guest, archived })
+      const est = eta(q, tasks, u, { now: etaNow, live: !!p?.live, guest, archived })
       if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
     }
     return best
-  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, overrideNow])
+  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, etaNow])
 
   const runningCount = scope.running
   const waitingCount = scope.waiting
@@ -1273,8 +1297,8 @@ export const DayMark = memo(function DayMark({ at, count, className }: DayMarkPr
 // 5. ATTACHMENT — Media & file display
 // ==========================================================================
 
-export function Attachment({ id, media }: { id: string; media?: Media }) {
-  return <FileAttachment id={id} media={media} />
+export function Attachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
+  return <FileAttachment id={id} media={media} onMark={onMark} />
 }
 
 // ==========================================================================
@@ -1301,7 +1325,7 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "going": return { text: "Going live", tone: "run", pulse: true }
     case "delivered": return { text: "Live", tone: "run", live: true }
     case "paused": return { text: "Paused", tone: "wait" }
-    case "stopped": return { text: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+    case "stopped": return { text: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck": return { text: "Stuck", tone: "bad" }
     default: return { text: badge(q, { guest }), tone: "calm" }
   }
@@ -1468,6 +1492,8 @@ export type MessageProps = {
   compactQuests?: readonly string[]
   defaultExpanded?: boolean
   onReplyAsk?: (m: MessageDoc) => void
+  /** Puts a marked picture on the message being written. */
+  onMark?: (file: File) => true | string | Promise<true | string>
   onOpenReply?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }
 
@@ -1492,6 +1518,7 @@ export const Message = memo(function Message({
   compactQuests,
   defaultExpanded = false,
   onReplyAsk,
+  onMark,
   onOpenReply,
 }: MessageProps) {
   const inside = useInside()
@@ -1634,7 +1661,7 @@ export const Message = memo(function Message({
         ) : null}
 
         {m.media?.map(id => (
-          <Attachment key={id} id={id} media={media.find(x => x.id === id)} />
+          <Attachment key={id} id={id} media={media.find(x => x.id === id)} onMark={onMark} />
         ))}
       </div>
 
@@ -1744,6 +1771,82 @@ export const StateLine = memo(function StateLine({
   )
 })
 
+/** Compact collapsible line in chat for to-do list changes (not a bubble, never shown to guests or in rooms). */
+export const TodoChangeLine = memo(function TodoChangeLine({
+  m,
+  projectId,
+  defaultOpen = false,
+}: {
+  m: MessageDoc
+  projectId: string
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const items = m.todos ?? []
+  if (!items.length) return null
+  const summary = summarizeTodoLines(items) || m.text || "To-do updated"
+  return (
+    <div className="gchat-todo-line" data-todo-line="" data-msg={m.id}>
+      <button
+        type="button"
+        className="gchat-todo-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+      >
+        <span className="gchat-todo-toggle-text">{summary}</span>
+        <time className="gchat-sline-time">{clock(m.at)}</time>
+        <span className="gchat-todo-chev" data-open={open || undefined} aria-hidden="true"><Icon name="down" size={14} /></span>
+      </button>
+      {open && (
+        <div className="gchat-todo-details">
+          <ul className="gchat-todo-items">
+            {items.map((it, i) => (
+              <li key={`${it.what}-${i}`} className="gchat-todo-item">
+                <span className="gchat-todo-what">{todoLineLabel(it.what)}:</span>
+                <span>{it.text}</span>
+              </li>
+            ))}
+          </ul>
+          <a className="gchat-todo-open-link" href={`#w/${projectId}/todo`}>
+            Open To-do
+          </a>
+        </div>
+      )}
+    </div>
+  )
+})
+
+/** Compact line in chat for a to-do wake note from Ichor (not an owner bubble, keeps its note state). */
+export const TodoWakeLine = memo(function TodoWakeLine({
+  m,
+  todos,
+  projects,
+  quests,
+  guest,
+}: {
+  m: MessageDoc
+  todos?: readonly Todo[]
+  projects: readonly Project[]
+  quests: readonly Quest[]
+  guest: boolean
+}) {
+  if (guest) return null
+  const title = wakeTodoTitle(m, todos)
+  return (
+    <div className="gchat-sline gchat-todo-wake" data-todo-wake="" data-msg={m.id}>
+      <div className="gchat-sline-body">
+        <span className="gchat-sline-text">Due: {title}</span>
+        {(m.note || m.became || m.state === "failed") && (
+          <div className="gchat-todo-wake-meta">
+            <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} />
+          </div>
+        )}
+      </div>
+      <time className="gchat-sline-time">{clock(m.at)}</time>
+    </div>
+  )
+})
+
 // ==========================================================================
 // 8. QUEST LINE — 3 lightweight tiers:
 //    - Live: single <=56px row (picture, title <=2 lines, glowing red "Live", age, chevron)
@@ -1798,7 +1901,7 @@ export const QuestLineView = memo(function QuestLineView({
   now: overrideNow,
   linkOf,
 }: QuestLineProps) {
-  const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
+  const now = useSlowClock(overrideNow ?? (over(q) ? (q.ended ?? q.at) : undefined))
   const foldId = useId()
   const canAct = owner && !locked
 
@@ -1909,7 +2012,7 @@ export const QuestLineView = memo(function QuestLineView({
       {q.built && !q.report && <p className="gchat-qfold-built">{q.built}</p>}
       {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
-      {owner && !!q.evidence?.length && (
+      {owner && q.state !== "push?" && !!q.evidence?.length && (
         <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
           {q.evidence.slice(0, 4).map((ev, i) => (
             <div key={i} className="gchat-proof-item">
@@ -1985,7 +2088,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: q.title,
       sigil: q.plan?.sigil,
       tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
   )
@@ -2010,7 +2113,7 @@ export const QuestLineView = memo(function QuestLineView({
         </span>
         <span className="gchat-qrow-end">
           {isStopped ? (
-            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : "Stopped"}</span>
+            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : q.undo ? "Taken back" : "Stopped"}</span>
           ) : (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />
@@ -2120,6 +2223,96 @@ export const QuestLineView = memo(function QuestLineView({
   const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
+  if (q.state === "push?" && !q.wants) {
+    const mainSay = project?.live ? "Go live" : (status?.act?.label ?? "Add it to the project")
+    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+    const goLiveMoves: Move[] = [
+      { id: "push", say: mainSay, tip: mainTip, main: true },
+      { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+      { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+    ]
+    return (
+      <GoLiveCard
+        as="article"
+        className="gchat-qcard"
+        data-tier="you"
+        data-quest={q.id}
+        data-state={q.state}
+        data-needs="true"
+        quest={q}
+        moves={goLiveMoves}
+        expandedMoveId={writeMode === "change" ? "change" : undefined}
+        onMove={m => {
+          if (m.id === "change") {
+            setWriteMode(w => (w === "change" ? undefined : "change"))
+            return
+          }
+          if (m.id === "push") handleAction("push")
+          else if (m.id === "stop") handleAction("stop")
+        }}
+        header={(
+          <header className="gchat-qcard-top">
+            <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+              <SigilFrame
+                kind="quest"
+                quest={questSigilProp}
+                tone="you"
+                size={34}
+              />
+              <span className="gchat-qrow-main">
+                <span className="gchat-qcard-title">
+                  {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
+                  {q.title}
+                </span>
+              </span>
+            </a>
+            {chevronBtn}
+          </header>
+        )}
+        composer={writeMode ? (
+          <form
+            className="gchat-qcard-form"
+            onSubmit={e => {
+              e.preventDefault()
+              const text = draft.trim()
+              if (text && tell("say", text)) {
+                feel("send")
+                setDraft("")
+                setWriteMode(undefined)
+              }
+            }}
+          >
+            <textarea
+              name="text"
+              rows={3}
+              autoFocus
+              maxLength={8000}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              aria-label="What to change"
+              placeholder="What should be different?"
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form!.requestSubmit()
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation()
+                  setWriteMode(undefined)
+                }
+              }}
+            />
+            <div className="gchat-qcard-actions">
+              <Button type="submit" kind="main" disabled={!draft.trim()}>Send</Button>
+              <Button kind="quiet" onClick={() => setWriteMode(undefined)}>Cancel</Button>
+            </div>
+          </form>
+        ) : undefined}
+        footer={foldDrawer}
+      />
+    )
+  }
+
   return (
     <Plate
       as="article"
@@ -2155,17 +2348,6 @@ export const QuestLineView = memo(function QuestLineView({
         {q.state === "asking" && q.plan?.summary && (
           <div className="gchat-qcard-context">
             <p>{firstSentenceOf(q.plan.summary, 180)}</p>
-          </div>
-        )}
-
-        {q.state === "push?" && !!q.evidence?.length && (
-          <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
-            {q.evidence.slice(0, 2).map((ev, i) => (
-              <div key={i} className="gchat-proof-item">
-                <Glyph name={proven ? "check" : "next"} size={13} />
-                <span>{firstSentenceOf(ev, 140)}</span>
-              </div>
-            ))}
           </div>
         )}
 
@@ -2397,7 +2579,7 @@ export const Working = memo(function Working({
 // 10. DROP-IN CHAT PAGE — Windowed stream + viewport-aware NeedsBar + Scroll
 // ==========================================================================
 
-type ActionableEntry = Exclude<ChatStreamEntry, { kind: "day" } | { kind: "fresh" }>
+type ActionableEntry = Exclude<ChatStreamEntry, { kind: "day" } | { kind: "fresh" } | { kind: "todo-line" }>
 
 type JumpTarget = {
   key: string
@@ -2966,10 +3148,14 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
   const target = useCallback((): Target => ({ project: project!.id }), [project?.id])
   const chat = project!.id
+  const markOnDraft = useCallback(
+    (file: File) => attachMarked(chat, { project: project!.id }, file),
+    [chat, project?.id],
+  )
   const sentWishes = useMemo(() => {
     if (guest || archived) return undefined
     const s = new Set<string>()
-    for (const m of messages) if (m.from === "you" && m.text) s.add(m.text.trim())
+    for (const m of messages) if (m.from === "you" && !m.todo && !m.todos?.length && m.text) s.add(m.text.trim())
     return s
   }, [guest, archived, messages])
   const chatKey = `w:${project!.id}`
@@ -2980,13 +3166,14 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   const { heldKey, clearHold } = useTouchHold({ streamRef: streamInnerRef, scrollRef, chatKey })
 
   const itemEntries = useMemo(
-    () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh"),
+    () => stream.filter((it): it is ActionableEntry => it.kind !== "day" && it.kind !== "fresh" && it.kind !== "todo-line"),
     [stream],
   )
   const seenEntries = useMemo<SeenEntry[]>(() => {
     const list: SeenEntry[] = []
     for (const it of stream) {
       if (it.kind === "msg" || it.kind === "line") {
+        if (it.message.todos?.length) continue
         list.push({ key: it.key, at: it.at, message: it.message })
       } else if (it.kind === "quest") {
         list.push({ key: it.key, at: it.at, quest: it.quest })
@@ -2998,7 +3185,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     let max = 0
     for (const e of seenEntries) if (Number.isFinite(e.at) && e.at > max) max = e.at
     if (max > 0) return max
-    for (const m of messages) if (Number.isFinite(m.at) && m.at > max) max = m.at
+    for (const m of messages) if (!m.todos?.length && Number.isFinite(m.at) && m.at > max) max = m.at
     for (const q of quests) if (q.at !== undefined && Number.isFinite(q.at) && q.at > max) max = q.at
     return max
   }, [seenEntries, messages, quests])
@@ -3227,7 +3414,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     clearTimeout(lookTimerRef.current)
     cancelInFlightUnread()
     if (activeVisit?.visit.chatKey === chatKey) {
-      const nextRoute = parseRoute(location.hash)
+      const nextRoute = parseRoute(where())
       const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === "w" && nextRoute.id === projectId
       if (toQuest) {
         const suspended = leaveVisit(activeVisit.visit, "quest", Date.now())
@@ -3538,6 +3725,17 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
         copyLabel: `Copy ${label}`,
       }
     }
+    if (it.kind === "todo-wake") {
+      const title = `Due: ${wakeTodoTitle(it.message, live.todo)}`
+      return {
+        who: "Ichor",
+        preview: replySnippet(title, 80),
+        isMine: false,
+        itemLabel: `Ichor: ${title}`,
+        replyLabel: `Reply to ${title}`,
+        copyLabel: `Copy ${title}`,
+      }
+    }
     const m = it.message
     const god = m.from === "god"
     const fromProj = m.by ? projectById.get(m.by) : undefined
@@ -3554,7 +3752,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       replyLabel: own ? "Reply to your message" : `Reply to ${who}`,
       copyLabel: own ? "Copy your message" : `Copy message from ${who}`,
     }
-  }, [guest, live.user, live.project, live.media, live.me?.id, projectById])
+  }, [guest, live.user, live.project, live.media, live.todo, live.me?.id, projectById])
 
   const startReply = useCallback((it: ActionableEntry) => {
     if (archived) return
@@ -3892,6 +4090,10 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
           />
         )
       }
+      if (it.kind === "todo-line") {
+        if (!owners) return null
+        return <TodoChangeLine key={it.key} m={it.message} projectId={it.message.project} />
+      }
 
       const info = entryInfo(it)
       const showTools = hoveredKey === it.key || focusedKey === it.key
@@ -3992,6 +4194,29 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
           </Fragment>
         )
       }
+      if (it.kind === "todo-wake") {
+        if (!owners) return null
+        return (
+          <Fragment key={it.key}>
+            {newRule}
+            <div
+              {...itemProps}
+              className="gchat-item gchat-item-line"
+              data-msg={it.message.id}
+              data-flash={flashed === it.key ? "true" : undefined}
+            >
+              {tools}
+              <TodoWakeLine
+                m={it.message}
+                todos={live.todo}
+                projects={live.project}
+                quests={live.quest}
+                guest={guest}
+              />
+            </div>
+          </Fragment>
+        )
+      }
       return (
         <Fragment key={it.key}>
           {newRule}
@@ -4023,6 +4248,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
               focused={flashed === it.message.id}
               onReplyAsk={() => (archived ? focusChatComposer(chat) : startReply(it))}
               onOpenReply={onOpenReply}
+              onMark={archived ? undefined : markOnDraft}
             />
           </div>
         </Fragment>
@@ -4046,10 +4272,12 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       flashed,
       activeJump?.messageId,
       guest,
+      owners,
       live.user,
       live.project,
       live.quest,
       live.media,
+      live.todo,
       live.routine,
       live.me?.id,
       messages,
@@ -4059,6 +4287,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       target,
       sentWishes,
       onOpenReply,
+      markOnDraft,
     ],
   )
 

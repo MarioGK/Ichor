@@ -5,12 +5,14 @@ import { enter, start } from "./settings-kit.ts"
 
 const out = process.argv[2]!, widths = (process.argv[3] ?? "360,390,1440").split(",").map(Number)
 export const PAGES: [name: string, hash: string][] = [
-  ["list", "settings"], ...["you", "notifications", "look", "teach", "servers", "rent", "github", "folder", "about", "archive"].map(t => [`ichor-${t}`, `settings/${t}`] as [string, string]),
+  ["list", "settings"], ...["you", "notifications", "look", "voice", "teach", "servers", "rent", "github", "folder", "about", "archive"].map(t => [`ichor-${t}`, `settings/${t}`] as [string, string]),
   ["god", "w/harbor/setup"], ...["general", "people", "live", "models", "teach", "servers", "rent", "memory", "routines", "archive"].map(t => [`god-${t}`, `w/harbor/setup/${t}`] as [string, string]),
   ["long", "w/long/setup/servers"],
 ]
 /** What is wrong with what shows now: too wide, too small to tap, letters that make an iPhone zoom. */
 export const AUDIT = `(() => {
+  // A page glides in: it is measured where it comes to rest. What never ends cannot be finished.
+  for (const a of document.getAnimations()) try { a.finish() } catch {}
   const m = document.querySelector("main"), seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden" }
   const all = [...m.querySelectorAll("*")].filter(seen), W = innerWidth, bad = []
   if (document.documentElement.scrollWidth > W) bad.push("the page scrolls sideways")
