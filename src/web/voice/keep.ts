@@ -34,6 +34,7 @@ export type StoredTake = {
   updated: number
   seconds: number
   finished: boolean
+  textHandled?: boolean
   whole: boolean
   mediaType?: string
   mediaName?: string

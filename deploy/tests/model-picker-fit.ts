@@ -109,6 +109,7 @@ async function desktopNames(page: Page, where: string, trigger: string, shot: st
   await clickEl(page, trigger, `${where} trigger`)
   await panelStill(page)
   await page.waitFor(`document.activeElement === document.querySelector(".mp-popover input.mp-search")`, { label: `${where}: search focused` })
+  await page.waitFor(`Boolean(document.querySelector(".mp-popover .mp-row"))`, { label: `${where}: models loaded`, timeout: WAIT })
 
   const measure = async (name: string, how: string) => {
     const m = await page.eval<{ sw: number; cw: number } | null>(`(() => {
@@ -270,6 +271,9 @@ try {
       await desktopNames(page, "God's head", HEAD, "q85-1440-head.png")
     })
     await part("1440 settings", async () => {
+      // Open before the model list arrives. Search must still get focus.
+      await page.cdp("Network.enable", {})
+      await page.cdp("Network.emulateNetworkConditions", { offline: false, latency: 250, downloadThroughput: -1, uploadThroughput: -1 })
       await go(page, settings, `Boolean(${GOD_TRIGGER}?.textContent?.includes("Claude"))`)
       await desktopNames(page, "settings", GOD_TRIGGER, "q85-1440-settings.png")
     })
