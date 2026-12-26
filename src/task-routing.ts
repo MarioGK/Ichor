@@ -5,7 +5,7 @@
  * 1. Explicit quest owner choice (`q.own.party`).
  * 2. Deliberate quest replacement (`q.instead.party`, must be allowed).
  * 3. Allowed owner-named task model (`t.model`, distinguished from automatic/rule selections).
- * 4. Valid Leader rule mark (`t.rule`, resolved by stable rule id) or first applicable owner rule in card order.
+ * 4. First applicable owner rule in card order, with a compatible Leader mark for otherwise unmatched wording.
  * 5. Automatic routing from `assessTask(t, t, Boolean(q?.small))`:
  *    - Clear low-risk everyday work (`hard` 1–2, `risk === "low"`, complete assessment):
  *      allowed working DeepSeek Flash then Pro with positive current catalog evidence on an approved server.
@@ -347,13 +347,12 @@ function routeExplicitModel(
   env: RoutingEnv,
   now: number,
   assessment: AssessmentSummary,
-  isQuestOwn: boolean,
 ): TaskRoute | Wait {
   if (!runnableServers(model, approved, env, now).length) return noServerWait(model, approved, env)
   if (!isLimited(model, env)) return { model, modelSource: "owner", modelWhy: whyText }
   const runnableParty = allowedFor(p, "party").filter(m => runnableServers(m, approved, env, now).length > 0)
   if (p.fallback === "auto") {
-    const eligible = assessment.everyday && !isQuestOwn
+    const eligible = assessment.everyday
       ? orderedDeepSeek(p, approved, env, now).free
       : (assessment.hardOrRisky ? runnableParty.filter(isStrongModel) : runnableParty).filter(m => !isLimited(m, env))
     const alt = eligible[0]
@@ -386,20 +385,22 @@ export function routeTask(
   const assessment = readAssessment(t, q)
 
   const own = q?.own?.party?.trim() || undefined
-  if (own) return routeExplicitModel(p, own, "Owner chose this model for this quest.", approved, e, now, assessment, true)
-
   const instead = allow(p, "party", q?.instead?.party)
-  if (instead) return routeExplicitModel(p, instead, "Using the deliberate replacement model chosen for this quest.", approved, e, now, assessment, false)
+  if (own && (!instead || !isLimited(own, e)))
+    return routeExplicitModel(p, own, "Owner chose this model for this quest.", approved, e, now, assessment)
+  if (instead) return routeExplicitModel(p, instead, "Using the deliberate replacement model chosen for this quest.", approved, e, now, assessment)
 
   const rawSource = (t as { modelSource?: unknown }).modelSource
   const isOwnerNamed = rawSource === "owner" || (rawSource !== "automatic" && rawSource !== "rule" && !t.rule)
   const named = isOwnerNamed ? allow(p, "party", t.model) : undefined
-  if (named) return routeExplicitModel(p, named, "Owner-named model allowed for this task.", approved, e, now, assessment, false)
+  if (named) return routeExplicitModel(p, named, "Owner-named model allowed for this task.", approved, e, now, assessment)
 
   const taskTokens = tokensOf(`${t.title} ${t.brief}`)
   const marked = resolveMarkedRule(e.rules, t.rule)
-  const applicable = e.rules.filter(r => ruleApplies(r, taskTokens, assessment.hardOrRisky))
-  const orderedRules = marked ? [marked, ...applicable.filter(r => r.id !== marked.id)] : applicable
+  const orderedRules = e.rules.filter(r => ruleApplies(r, taskTokens, assessment.hardOrRisky))
+  // A Leader can recognize a topic without matching words, but cannot reorder
+  // the owner's cards or carry an everyday choice into risky work.
+  if (!orderedRules.length && marked && !assessment.hardOrRisky) orderedRules.push(marked)
 
   let firstUnusable: { rule: RuleMark; stands: Stands; hitModel?: string } | undefined
   for (const rule of orderedRules) {
@@ -456,6 +457,8 @@ function angelExplicit(
   now: number,
   order: (list: readonly string[]) => string[],
 ): { model: string } | Wait {
+  if (!isStrongModel(model))
+    return { owner: true, cause: "owner", wait: `The Angel needs a strong model. Choose a strong Angel for this quest instead of ${label(model, env.list.models)}.` }
   if (!runnableServers(model, approved, env, now).length) return noServerWait(model, approved, env)
   if (!isLimited(model, env)) return { model }
   if (p.fallback === "auto") {

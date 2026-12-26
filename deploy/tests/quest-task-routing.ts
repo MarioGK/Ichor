@@ -26,7 +26,8 @@ try {
   ] }))
   const store = await import("../../src/store.ts")
   const { dispatchTask, readTasks, resetTaskForRetry } = await import("../../src/quests.ts")
-  const { chosenFields, supportsTask } = await import("../../src/task-dispatch.ts")
+  const { chosenFields, planTask, supportsTask } = await import("../../src/task-dispatch.ts")
+  const { routeAngel } = await import("../../src/task-routing.ts")
   const { spent, clearLimits } = await import("../../src/models.ts")
   for (const id of ["listed", "unknown"]) {
     const s = store.save("server", { id, on: true, ssh: null })
@@ -45,6 +46,18 @@ try {
   assert("model" in choice && choice.model === cheap)
   const changed = dispatchTask(p, a, { ...q, small: true, words: ["Change sign-in permissions"] })
   assert("model" in changed && changed.model === strong)
+  const defaults = { ...p, teach: undefined }
+  const typo = { title: "Fix the typo on the help page", brief: raw.brief }
+  const lane = { ...typo, ...planTask(defaults, {}, typo, true) }
+  assert(lane.rule?.id === "everyday" && lane.model === cheap)
+  const sensitive = dispatchTask(defaults, lane, { ...q, small: true, words: ["Change sign-in permissions"] })
+  assert("model" in sensitive && sensitive.model === strong && sensitive.rule?.id !== "everyday")
+  const [migration] = readTasks([{ ...raw, title: "Migrate database storage", brief: "Migrate the database schema",
+    files: ["schema.sql"], hard: 5, risk: "high", riskWhy: "Existing rows must survive.", rule: "R5" }], defaults)
+  assert(migration && migration.model === strong && migration.rule?.id !== "everyday")
+  const cards = [strong, cheap].map((model, i) => ({ id: `card${i}`, model, name: `Card ${i}`, for: "spelling", examples: [] }))
+  const [marked] = readTasks([{ ...raw, rule: "R2" }], { ...p, teach: cards })
+  assert(marked?.rule?.id === "card0" && marked.model === strong)
   const override = { ...q, own: { party: strong } }
   const selected = dispatchTask(p, a, override)
   assert("model" in selected && selected.model === strong && selected.modelSource === "owner")
@@ -52,7 +65,18 @@ try {
   assert.deepEqual(dispatchTask(p, resumed, q), choice)
   spent(cheap, "429")
   assert("wait" in dispatchTask(p, a, q))
+  const pinned = { ...q, own: { party: cheap } }
+  const limited = dispatchTask(p, a, pinned)
+  assert("wait" in limited && limited.cause === "limit")
+  const replacement = dispatchTask(p, a, { ...pinned, instead: { party: strong } })
+  assert("model" in replacement && replacement.model === strong && replacement.modelSource === "owner")
   clearLimits()
+  const angels = { ...p, allowed: { ...p.allowed, judge: [cheap] } }
+  for (const override of [{ own: { judge: cheap } }, { instead: { judge: cheap } }]) {
+    const angel = routeAngel(angels, override, [cheap])
+    assert("wait" in angel && angel.cause === "owner" && /strong/i.test(angel.wait))
+  }
+  assert.deepEqual(routeAngel(angels, {}, [cheap]), { model: strong })
   assert.deepEqual(dispatchTask(p, a, q), choice)
   assert("wait" in dispatchTask({ ...p, allowed: {} }, a, q))
 
