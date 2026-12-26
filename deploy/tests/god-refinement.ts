@@ -10,6 +10,7 @@ try {
   const { all, get, save } = await import("../../src/store.ts")
   const { apply, wish } = await import("../../src/god.ts")
   const { removePerson } = await import("../../src/access.ts")
+  const { refinement } = await import("../../src/god/refinement.ts")
   const { improve } = await import("../../src/same.ts")
   const { publicQuest } = await import("../../src/member.ts")
   const { buildsOnNumbers } = await import("../../src/quests.ts")
@@ -39,6 +40,90 @@ try {
   })
   const outcome = (m: Message) => get("message", m.id)?.became
   const failures: unknown[] = []
+  const correction = "Update Q42 to cover Safari, don't create a new quest"
+  const requests = [
+    { text: correction, title: "Ocean", goal: "Map the coast" },
+    { text: "Add a page for Q3 results", title: "Results page", goal: "Display Q3 results on a dedicated page." },
+    { text: "Build a dashboard similar to Q42", title: "Usage dashboard", goal: "Build a usage dashboard styled like Q42." },
+    { text: "Make this button larger", title: "Larger button", goal: "Increase the selected button’s tap area." },
+  ]
+  for (const { text, title, goal } of requests) {
+    const { p, q, quests, send } = setup()
+    const correcting = text === correction
+    if (!correcting) {
+      const base = save("quest", { id: p.id + "-3", project: p.id, n: 3, state: "planning", at: 1, round: 1,
+        title: "Benchmark", goal: "Measure latency.", words: ["Measure latency."], by: "guest" })
+      improve(base, { text: "Include throughput.", by: "guest" })
+    }
+    const m = send(text)
+    const classification = refinement(m.text, [])
+    const submit = (note: Message) => apply(p, [note], {
+      ...proposal(note), quests: [{ title, goal, notes: [note.id] }],
+    }, run)
+    const snapshot = (when: string, note = m) => {
+      const work = structuredClone(quests())
+      const message = get("message", note.id)!
+      const questions = all("message").filter(r => r.project === p.id && r.from === "god" && r.asks)
+      console.log(JSON.stringify({ text, classification, when, count: work.length,
+        quests: work.map(({ id, n, title, goal, wish, by, better }) => ({ id, n, title, goal, wish, by, better })),
+        message: note.id, note: message.note, outcome: message.became ?? null, questions: questions.length }))
+      return { work, message, questions }
+    }
+    try {
+      const before = snapshot("before")
+      const prior = before.work.find(o => o.id === q.id)!
+      submit(m)
+      const after = snapshot("after")
+      submit(m)
+      const replay = snapshot("same message")
+      const again = correcting ? send(text) : undefined
+      if (again) submit(again)
+      const repeat = again && snapshot("fresh message", again)
+
+      assert.deepEqual(classification, correcting ? { kind: "target", n: 42, requirement: "cover Safari" } : { kind: "new" })
+      assert.deepEqual(replay.message.became, after.message.became)
+      if (again) assert.notEqual(again.id, m.id)
+      for (const state of [after, replay, ...(repeat ? [repeat] : [])]) {
+        const { work, message, questions } = state
+        assert.equal(questions.length, 0)
+        assert.equal(message.note, "done")
+        assert.equal(message.became?.replyId, undefined)
+        assert.equal(message.became?.also, undefined)
+        if (!correcting) {
+          assert.equal(work.length, 3)
+          for (const old of before.work) assert.deepEqual(work.find(o => o.id === old.id), old)
+          const made = work.find(o => o.id === message.became?.quest)
+          assert.equal(message.became?.kind, "quest")
+          assert.equal(made?.title, title)
+          assert.equal(made?.goal, goal)
+          assert.deepEqual(made?.notes, [m.id])
+          assert.deepEqual(made?.words, [text])
+          continue
+        }
+        assert.equal(work.length, 1)
+        const now = work[0]!
+        assert.equal(now.id, prior.id)
+        assert.equal(now.n, 42)
+        assert.equal(prior.wish, original)
+        assert.equal(now.wish, prior.wish)
+        assert.equal(now.by, prior.by)
+        assert.equal(prior.better?.length, 1)
+        assert.deepEqual(now.better?.slice(0, -1), prior.better)
+        assert.equal(now.better?.length, 2)
+        const entry = now.better!.at(-1)!
+        assert.equal(entry.by, "owner")
+        assert.equal(entry.words, text)
+        assert.equal(entry.text, "cover Safari")
+        assert.deepEqual(entry.notes, [m.id])
+        assert.deepEqual(now.better, after.work[0]!.better)
+        assert.equal(now.goal.match(/Safari/g)?.length, 1)
+        assert.ok(now.goal.includes(original) && now.goal.includes("Cover Firefox."))
+        assert.equal(now.goal, after.work[0]!.goal)
+        assert.equal(message.became?.kind, state === repeat ? "same" : "steer")
+        assert.equal(message.became?.quest, q.id)
+      }
+    } catch (error) { failures.push(new Error(text, { cause: error })) }
+  }
   for (const mode of ["number", "reply"]) {
     const { p, q, current, quests, send, reply } = setup()
     const m = mode === "number" ? send() : send("also cover Safari", { re: reply() })
@@ -71,7 +156,7 @@ try {
       assert.equal(current().goal, now.goal)
     } catch (error) { failures.push(error) } finally { show("replay") }
   }
-  if (failures.length) throw new AggregateError(failures, "Q42 refinement failed")
+  if (failures.length) throw new AggregateError(failures, "Quest routing and replay failed")
 
   {
     const { p, q, current, quests, send } = setup()

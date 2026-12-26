@@ -813,7 +813,11 @@ a.gchat-sign:hover {
 }
 
 .gchat-sign-pulse {
-  animation: gchat-pulse 1.5s ease-in-out infinite;
+  animation: gchat-pulse var(--pulse) infinite;
+}
+
+:root:has(> #effect:not([data-still])) :is(.gchat-sign-pulse, .gchat-working-dots i) {
+  animation-play-state: paused;
 }
 
 /* ==========================================================================

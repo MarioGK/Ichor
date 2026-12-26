@@ -42,6 +42,7 @@ import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { hearOwn } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
+import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
 import { readReport } from "./report-read.ts"
@@ -131,8 +132,6 @@ const OWNER: Me = { id: "owner", owner: true, session: "" }
 const byName = (ref: unknown) => typeof ref === "string"
   ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
   : undefined
-const find = (ref: string, p?: Project): Quest | undefined =>
-  get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
@@ -289,14 +288,25 @@ const withOwner = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Respon
 const notStopping = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Response | undefined | Promise<Response | undefined>) =>
   (ctx: Ctx<K>, me: Me) => stopping ? restarting() : fn(ctx, me)
 const hurried = (what: string, ip: string) => tooMany(`${what} ${ip}`, 20)
-const apiRoute = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>): Handler<K> =>
+const withBearer = <K extends string>(fn: Handler<K>): Handler<K> =>
   ctx => {
     if (!ready) return starting()
     if (!bearer(ctx.r)) return wrong(401, "Send the key of this Ichor as bearer.")
     if (ctx.r.headers.has("origin") && !ours(ctx.r)) return wrong(403, "Wrong origin.")
+    return fn(ctx)
+  }
+const apiRoute = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>): Handler<K> =>
+  withBearer<K>(ctx => {
     const asked = ctx.url.searchParams.get("project"), p = byName(asked)
     return asked && !p ? wrong(404, "There is no such workspace.") : fn(ctx, p)
-  }
+  })
+const questRoute = (fn: (ctx: Ctx<"ref">, q: Quest) => Response | Promise<Response>) =>
+  route(withBearer<"ref">(ctx => {
+    if (stopping && !ctx.reads) return restarting()
+    const q = resolveQuest(ctx.params.ref, ctx.url.searchParams)
+    if (!q) return missing()
+    return "status" in q ? wrong(q.status, q.why) : fn(ctx, q)
+  }))
 const apiPost = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>) =>
   ({ POST: route(apiRoute<K>((ctx, p) => stopping ? restarting() : fn(ctx, p))) })
 
@@ -466,11 +476,8 @@ const server = Bun.serve<Socket>({
     "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
     "/api/media/:ref": { GET: route(apiRoute<"ref">(({ r, url, params }) => { const m = get("media", params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
     "/api/quest/:ref": {
-      GET: route(apiRoute<"ref">(({ params }, p) => { const q = find(params.ref, p); return q ? Response.json(withTasks(q)) : missing() })),
-      POST: route(apiRoute<"ref">(async ({ r, params }, p) => {
-        if (stopping) return restarting()
-        const q = find(params.ref, p)
-        if (!q) return missing()
+      GET: questRoute((_, q) => Response.json(withTasks(q))),
+      POST: questRoute(async ({ r }, q) => {
         const x = await body(r)
         if (x.what === "answer") {
           const qId = id(x.question)
@@ -490,7 +497,7 @@ const server = Bun.serve<Socket>({
         const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
         const out = withTasks(get("quest", q.id)!)
         return Response.json(res?.note ? { ...out, note: res.note } : out)
-      })),
+      }),
     },
     "/api": route(apiRoute(() => missing())),
     "/api/*": route(apiRoute(() => missing())),

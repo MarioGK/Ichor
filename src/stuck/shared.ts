@@ -6,7 +6,7 @@ import { hide } from "../secret.ts"
 import type { EndedStep } from "../slow.ts"
 import { all, get, manualOnly, save } from "../store.ts"
 import { ichorWorkspace } from "../suggest.ts"
-import type { Project, Quest, QuestHelp, QuestHelpCase, QuestState, Run, StuckCause, Task, Tier } from "../types.ts"
+import type { Message, Project, Quest, QuestHelp, QuestHelpCase, QuestState, Run, StuckCause, Task, Tier } from "../types.ts"
 import type { WaitLookup } from "../wait-chain.ts"
 
 /**
@@ -56,6 +56,21 @@ export function cutWord(text: string, max: number): string {
 export const freshAt = (p: Project | undefined) => p?.fresh?.at(-1)?.at ?? 0
 
 export const wakeNoteId = (questId: string, n: number) => `wake-${questId}-${n}`
+
+export function matchesWake(m: Message, q: Quest, n: number) {
+  return m.project === q.project && m.id === wakeNoteId(q.id, n)
+    && (m.quest === undefined || m.quest === q.id)
+    && m.wake?.quest === q.id && m.wake.n === n && m.from === "you" && !m.by
+}
+
+/** Check the stored note too, since a God turn can outlive its wake. */
+export function ownsWake(project: string, m: Message, q: Quest) {
+  const p = get("project", project)
+  const saved = get("message", m.id)
+  return !!p && !p.archived && q.project === project && !!m.wake && m.note === "open"
+    && matchesWake(m, q, m.wake.n) && saved?.note === "open" && matchesWake(saved, q, m.wake.n)
+}
+
 export const fixChatId = (questId: string, n: number) => `fix-${questId}-${n}`
 
 /** Monotonic wake counter for a quest, never reused even after `help` is cleared by a person. */
@@ -241,7 +256,8 @@ export function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: 
 
 export function closeWakeNote(noteId: string, questId: string, kind: "answer" | "dropped", why?: string) {
   const m = get("message", noteId)
-  if (!m || m.note === "done") return
+  const q = get("quest", questId)
+  if (!q || !m?.wake || !matchesWake(m, q, m.wake.n) || m.note === "done") return
   save("message", { ...m, note: "done", state: undefined, became: { kind, quest: questId, ...(why && { why }) }, quest: questId })
 }
 

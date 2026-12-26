@@ -525,23 +525,23 @@ export const SCENES: Record<MomentName, Scene> = {
     still: 0.72,
     tick(s) {
       s.once("clasp", 0.36, () => {
-        s.shake(2.5)
-        s.burst("spark", 0, 0, 18, 65, 220, { drag: 0.92, life: 0.65, size: 2.2, white: true })
-        s.burst("ember", 0, 0, 10, 18, 70, { g: -20, drag: 0.96, life: 0.95, size: 1.9 })
+        s.shake(1.5)
+        s.burst("spark", 0, 0, 12, 58, 185, { drag: 0.92, life: 0.6, size: 2.1, white: true })
+        s.burst("ember", 0, 0, 6, 18, 64, { g: -20, drag: 0.96, life: 0.85, size: 1.8 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-52, s.up - 22, "spark", 2.4, 0, 0.8),
-        makeStill(56, s.up - 18, "spark", 2.4, 0, 0.5),
-        makeStill(-40, s.up + 26, "ember", 2.0, 0, 0.3),
-        makeStill(42, s.up + 20, "ember", 2.0, 0, 0.7),
+        makeStill(-52, s.up - 22, "spark", 2.2, 0, 0.8),
+        makeStill(56, s.up - 18, "spark", 2.2, 0, 0.5),
+        makeStill(-40, s.up + 26, "ember", 1.9, 0, 0.3),
+        makeStill(42, s.up + 20, "ember", 1.9, 0, 0.7),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const close = out3(span(t, 0.04, 0.42))
-      const alpha = span(t, 0, 0.14) * (1 - span(t, 1.02, 1.46))
+      const close = out3(span(t, 0.04, 0.4))
+      const alpha = span(t, 0, 0.14) * (1 - inOut(span(t, 1.06, 1.48)))
       if (alpha <= 0) return
       const y = s.up
       cardVeil(c, s, span(t, 0.05, 0.25) * (1 - span(t, 0.95, 1.4)) * 0.48, "silver")
@@ -582,24 +582,24 @@ export const SCENES: Record<MomentName, Scene> = {
     tick(s) {
       s.once("splash", 0.38, () => {
         const [tx, ty] = s.landmarks.task ?? s.landmarks.wayEnd
-        s.burst("spark", tx, ty, 14, 48, 165, { drag: 0.92, life: 0.55, size: 2.0, raw: true })
-        s.burst("petal", tx, ty, 7, 30, 105, { g: 55, drag: 0.95, life: 0.75, size: 4.5, sway: 35, raw: true })
+        s.burst("spark", tx, ty, 10, 44, 148, { drag: 0.92, life: 0.52, size: 1.9, raw: true })
+        s.burst("petal", tx, ty, 5, 28, 92, { g: 55, drag: 0.95, life: 0.7, size: 4.2, sway: 30, raw: true })
       })
     },
     seedStill(s) {
       const [tx, ty] = s.landmarks.task ?? s.landmarks.wayEnd
       s.seedParticles([
-        makeStill(tx - 18, ty - 14, "petal", 4.5, 0.6, 0.8),
-        makeStill(tx + 16, ty - 12, "petal", 4.2, -0.5, 0.3),
-        makeStill(tx + 12, ty + 14, "ember", 2.0, 0, 0.7),
+        makeStill(tx - 18, ty - 14, "petal", 4.2, 0.6, 0.8),
+        makeStill(tx + 16, ty - 12, "petal", 4.0, -0.5, 0.3),
+        makeStill(tx + 12, ty + 14, "ember", 1.9, 0, 0.7),
       ])
     },
     draw(s, c) {
       const t = s.t
       const [sx, sy] = s.landmarks.wayStart
       const [tx, ty] = s.landmarks.task ?? s.landmarks.wayEnd
-      const travel = out3(span(t, 0.02, 0.4))
-      const tailFade = 1 - span(t, 0.42, 0.92)
+      const travel = out3(span(t, 0.02, 0.38))
+      const tailFade = 1 - inOut(span(t, 0.48, 1.02))
       const cx = (sx + tx) / 2
       const cy = Math.min(sy, ty) - Math.min(26, Math.abs(tx - sx) * 0.12)
 
@@ -643,11 +643,31 @@ export const SCENES: Record<MomentName, Scene> = {
         c.restore()
       }
 
-      // Crisp crimson splash ring at the task node.
-      const sp = span(t, 0.36, 1.1)
+      // Crisp crimson splash ring and lit node diamond at the task landmark.
+      const nodePop = back(span(t, 0.32, 0.56))
+      const nodeFade = 1 - inOut(span(t, 0.84, 1.22))
+      if (nodePop > 0 && nodeFade > 0) {
+        const r = 11 * nodePop
+        c.save()
+        c.translate(tx, ty)
+        c.globalAlpha = nodeFade
+        halo(c, 0, 0, r * 2.4, s.light ? "rgba(212,19,40,.3)" : "rgba(255,44,68,.5)")
+        c.beginPath()
+        c.moveTo(0, -r)
+        c.lineTo(r, 0)
+        c.lineTo(0, r)
+        c.lineTo(-r, 0)
+        c.closePath()
+        c.fillStyle = s.light ? "#c81026" : "#d41328"
+        c.fill()
+        c.lineWidth = 2
+        c.strokeStyle = s.light ? "#2a303c" : "#edf0f7"
+        c.stroke()
+        c.restore()
+      }
+      const sp = span(t, 0.36, 1.12)
       if (sp > 0) {
         const a = 1 - sp
-        halo(c, tx, ty, 28 * (0.6 + 0.5 * a), s.light ? `rgba(212,19,40,${0.32 * a})` : `rgba(255,44,68,${0.48 * a})`)
         ring(
           c,
           tx,
@@ -674,21 +694,21 @@ export const SCENES: Record<MomentName, Scene> = {
     still: 0.78,
     tick(s) {
       s.once("meet", 0.45, () => {
-        s.burst("spark", 0, 0, 16, 55, 190, { drag: 0.93, life: 0.7, size: 2.0, white: true })
-        s.burst("dust", 0, 0, 10, 16, 55, { drag: 0.95, life: 0.95, size: 2.3 })
+        s.burst("spark", 0, 0, 12, 50, 165, { drag: 0.93, life: 0.65, size: 1.9, white: true })
+        s.burst("dust", 0, 0, 6, 16, 48, { drag: 0.95, life: 0.85, size: 2.1 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-48, s.up - 10, "spark", 2.2, 0, 0.9),
-        makeStill(48, s.up + 10, "spark", 2.2, 0, 0.8),
-        makeStill(0, s.up - 42, "dust", 2.4, 0, 0.5),
+        makeStill(-48, s.up - 10, "spark", 2.1, 0, 0.9),
+        makeStill(48, s.up + 10, "spark", 2.1, 0, 0.8),
+        makeStill(0, s.up - 42, "dust", 2.2, 0, 0.5),
       ])
     },
     draw(s, c) {
       const t = s.t
       const [hw, hh] = s.half
-      const fade = span(t, 0, 0.16) * (1 - span(t, 1.08, 1.5))
+      const fade = span(t, 0, 0.16) * (1 - inOut(span(t, 1.1, 1.52)))
       if (fade <= 0) return
       const y = s.up
       cardVeil(c, s, fade * 0.45, "silver")
@@ -769,30 +789,29 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 5. back: sharp silver-and-crimson fracture cracks across the card and flings metallic shards. */
+  /** 5. back: sharp silver-and-crimson fracture cracks across the card with a leftward return arrow. */
   back: {
     length: 1.6,
     still: 0.66,
     tick(s) {
       s.once("crack", 0.06, () => {
-        s.shake(4.8)
-        s.burst("shard", 0, 0, 16, 70, 230, { g: 240, drag: 0.96, life: 1.2, size: 3.4 })
-        s.burst("spark", 0, 0, 22, 95, 290, { drag: 0.92, life: 0.72, size: 2.3 })
+        s.shake(2.4)
+        s.burst("shard", 0, 0, 10, 62, 195, { g: 220, drag: 0.96, life: 1.05, size: 3.1 })
+        s.burst("spark", 0, 0, 14, 82, 235, { drag: 0.92, life: 0.65, size: 2.1 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-54, s.up - 20, "shard", 3.4, 0.7, 0.2),
-        makeStill(52, s.up - 24, "shard", 3.6, -0.9, 0.6),
-        makeStill(-34, s.up + 30, "shard", 3.0, 1.3, 0.4),
-        makeStill(44, s.up + 26, "shard", 3.2, -0.4, 0.8),
-        makeStill(18, s.up - 38, "spark", 2.4, 0, 0.3),
+        makeStill(-54, s.up - 20, "shard", 3.1, 0.7, 0.2),
+        makeStill(52, s.up - 24, "shard", 3.2, -0.9, 0.6),
+        makeStill(-34, s.up + 30, "shard", 2.8, 1.3, 0.4),
+        makeStill(18, s.up - 38, "spark", 2.2, 0, 0.3),
       ])
     },
     draw(s, c) {
       const t = s.t
       const grow = out3(span(t, 0.02, 0.24))
-      const fade = 1 - span(t, 0.78, 1.52)
+      const fade = 1 - inOut(span(t, 0.92, 1.56))
       if (fade <= 0) return
       const y = s.up
       cardVeil(c, s, span(t, 0, 0.12) * fade * 0.52, "crimson")
@@ -870,6 +889,27 @@ export const SCENES: Record<MomentName, Scene> = {
       }
       c.restore()
 
+      // Crisp directional return chevron sliding leftward to signal sent-back work.
+      const shift = lerp(18, -8, out3(span(t, 0.08, 0.48)))
+      c.save()
+      c.translate(shift, y)
+      c.globalAlpha = fade
+      c.lineCap = "square"
+      c.lineJoin = "miter"
+      c.beginPath()
+      c.moveTo(10, -18)
+      c.lineTo(-10, 0)
+      c.lineTo(10, 18)
+      c.moveTo(-10, 0)
+      c.lineTo(28, 0)
+      c.lineWidth = 6
+      c.strokeStyle = s.light ? "rgba(212,19,40,.45)" : "rgba(212,19,40,.7)"
+      c.stroke()
+      c.lineWidth = 2.6
+      c.strokeStyle = s.light ? "#2a303c" : "#f2f5fa"
+      c.stroke()
+      c.restore()
+
       const r = span(t, 0.06, 0.72)
       if (r > 0) {
         ring(
@@ -884,22 +924,22 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 6. asks: warm amber heartbeat glow (2-3 distinct beats around the card perimeter and center), then over. */
+  /** 6. asks: warm gold heartbeat glow (the only scene using gold, reserved for owner attention). */
   asks: {
     length: 2.05,
     still: 0.85,
     tick(s) {
       s.once("beat1", 0.1, () => {
-        s.burst("gold", 0, 0, 8, 20, 68, { g: -16, drag: 0.96, life: 0.95, size: 2.1 })
+        s.burst("gold", 0, 0, 6, 18, 60, { g: -16, drag: 0.96, life: 0.9, size: 2.0 })
       })
       s.once("beat2", 0.8, () => {
-        s.burst("gold", 0, 0, 10, 24, 78, { g: -18, drag: 0.96, life: 0.95, size: 2.3 })
+        s.burst("gold", 0, 0, 8, 22, 68, { g: -18, drag: 0.96, life: 0.9, size: 2.2 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-56, s.up - 20, "gold", 2.4, 0, 0.5),
-        makeStill(58, s.up - 16, "gold", 2.4, 0, 0.5),
+        makeStill(-56, s.up - 20, "gold", 2.3, 0, 0.5),
+        makeStill(58, s.up - 16, "gold", 2.3, 0, 0.5),
         makeStill(-32, s.up + 28, "gold", 2.0, 0, 0.5),
         makeStill(36, s.up + 24, "gold", 2.0, 0, 0.5),
       ])
@@ -907,7 +947,7 @@ export const SCENES: Record<MomentName, Scene> = {
     draw(s, c) {
       const t = s.t
       const [hw, hh] = s.half
-      const fade = span(t, 0, 0.14) * (1 - span(t, 1.65, 2.02))
+      const fade = span(t, 0, 0.14) * (1 - inOut(span(t, 1.58, 2.02)))
       if (fade <= 0) return
       const y = s.up
 
@@ -983,23 +1023,23 @@ export const SCENES: Record<MomentName, Scene> = {
     tick(s) {
       s.once("seal", 0.34, () => {
         const [gx, gy] = s.landmarks.goal
-        s.burst("spark", gx, gy, 18, 55, 195, { drag: 0.93, life: 0.72, size: 2.2, white: true, raw: true })
-        s.burst("ember", gx, gy, 10, 22, 72, { g: -24, drag: 0.96, life: 0.95, size: 1.9, raw: true })
+        s.burst("spark", gx, gy, 12, 48, 168, { drag: 0.93, life: 0.66, size: 2.0, white: true, raw: true })
+        s.burst("ember", gx, gy, 6, 20, 62, { g: -22, drag: 0.96, life: 0.85, size: 1.8, raw: true })
       })
     },
     seedStill(s) {
       const [gx, gy] = s.landmarks.goal
       s.seedParticles([
-        makeStill(gx - 38, gy - 20, "spark", 2.3, 0, 0.8),
-        makeStill(gx + 36, gy - 18, "spark", 2.3, 0, 0.9),
-        makeStill(gx + 22, gy + 24, "ember", 2.0, 0, 0.6),
+        makeStill(gx - 38, gy - 20, "spark", 2.1, 0, 0.8),
+        makeStill(gx + 36, gy - 18, "spark", 2.1, 0, 0.9),
+        makeStill(gx + 22, gy + 24, "ember", 1.9, 0, 0.6),
       ])
     },
     draw(s, c) {
       const t = s.t
       const [hw, hh] = s.half
       const [gx, gy] = s.landmarks.goal
-      const fade = span(t, 0, 0.14) * (1 - span(t, 1.08, 1.52))
+      const fade = span(t, 0, 0.14) * (1 - inOut(span(t, 1.1, 1.52)))
       if (fade <= 0) return
 
       // Clean diagonal luminous sweep across card.
@@ -1086,13 +1126,13 @@ export const SCENES: Record<MomentName, Scene> = {
     still: 1.65,
     tick(s) {
       s.once("open", 0.85, () => {
-        s.burst("petal", 0, 0, 24, 58, 200, { g: 68, drag: 0.955, life: 1.85, size: 6.8, sway: 55 })
-        s.burst("spark", 0, 0, 30, 88, 310, { drag: 0.93, life: 0.78, size: 2.4 })
+        s.burst("petal", 0, 0, 16, 54, 178, { g: 64, drag: 0.955, life: 1.7, size: 6.4, sway: 48 })
+        s.burst("spark", 0, 0, 18, 78, 255, { drag: 0.93, life: 0.72, size: 2.2 })
       })
       s.once("close", 1.32, () => {
-        s.shake(5)
-        s.burst("spark", 0, 62, 26, 60, 260, { a0: -2.7, a1: -0.4, g: 400, life: 0.78, size: 2.1, white: true })
-        s.burst("ember", 0, 0, 16, 20, 78, { g: -26, life: 1.45, size: 2.1 })
+        s.shake(2.5)
+        s.burst("spark", 0, 62, 14, 54, 210, { a0: -2.7, a1: -0.4, g: 360, life: 0.7, size: 2.0, white: true })
+        s.burst("ember", 0, 0, 10, 20, 68, { g: -24, life: 1.3, size: 2.0 })
       })
     },
     seedStill(s) {
@@ -1170,37 +1210,35 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 9. level: ascending silver-and-gold chevrons, radiant crest, and fountain of gold/crimson embers. */
+  /** 9. level: ascending silver-and-crimson chevrons, radiant crest, and fountain of crimson embers. */
   level: {
     length: 2.15,
     still: 1.05,
     tick(s) {
       s.once("rise", 0.14, () => {
-        s.burst("gold", 0, 22, 16, 48, 165, { a0: -Math.PI * 0.85, a1: -Math.PI * 0.15, g: -15, drag: 0.96, life: 1.4, size: 2.5 })
+        s.burst("ember", 0, 22, 12, 44, 148, { a0: -Math.PI * 0.85, a1: -Math.PI * 0.15, g: -15, drag: 0.96, life: 1.25, size: 2.3 })
       })
       s.once("crown", 0.46, () => {
-        s.shake(3)
-        s.burst("spark", 0, -6, 22, 70, 230, { drag: 0.93, life: 0.85, size: 2.3, white: true })
-        s.burst("gold", 0, 0, 14, 30, 110, { g: -26, drag: 0.96, life: 1.3, size: 2.4 })
+        s.shake(1.6)
+        s.burst("spark", 0, -6, 16, 62, 198, { drag: 0.93, life: 0.78, size: 2.1, white: true })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-52, s.up - 24, "gold", 2.6, 0, 0.5),
-        makeStill(54, s.up - 20, "gold", 2.6, 0, 0.5),
-        makeStill(-34, s.up - 48, "spark", 2.4, 0, 0.9),
-        makeStill(38, s.up - 44, "spark", 2.4, 0, 0.8),
-        makeStill(0, s.up + 42, "gold", 2.2, 0, 0.5),
+        makeStill(-52, s.up - 24, "ember", 2.4, 0, 0.4),
+        makeStill(54, s.up - 20, "ember", 2.4, 0, 0.7),
+        makeStill(-34, s.up - 48, "spark", 2.2, 0, 0.9),
+        makeStill(38, s.up - 44, "spark", 2.2, 0, 0.8),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const fade = span(t, 0, 0.15) * (1 - span(t, 1.68, 2.12))
+      const fade = span(t, 0, 0.15) * (1 - inOut(span(t, 1.58, 2.12)))
       if (fade <= 0) return
       const y = s.up
-      cardVeil(c, s, fade * 0.54, "amber")
+      cardVeil(c, s, fade * 0.5, "silver")
 
-      // Three ascending silver-and-gold chevrons rising behind the emblem.
+      // Three ascending silver-and-crimson chevrons rising behind the emblem.
       c.save()
       c.translate(0, y)
       for (let i = 0; i < 3; i++) {
@@ -1217,11 +1255,11 @@ export const SCENES: Record<MomentName, Scene> = {
         c.strokeStyle =
           i === 1
             ? s.light
-              ? `rgba(184,116,0,${0.85 * a})`
-              : `rgba(242,182,50,${0.9 * a})`
+              ? `rgba(200,16,38,${0.85 * a})`
+              : `rgba(255,85,101,${0.9 * a})`
             : s.light
               ? `rgba(74,83,100,${0.65 * a})`
-              : `rgba(226,232,244,${0.7 * a})`
+              : `rgba(226,232,244,${0.72 * a})`
         c.stroke()
       }
       c.restore()
@@ -1237,21 +1275,21 @@ export const SCENES: Record<MomentName, Scene> = {
         c.save()
         c.translate(0, y)
         c.globalAlpha = fade
-        halo(c, 0, 0, r * 2.5, s.light ? "rgba(184,116,0,.28)" : "rgba(242,182,50,.48)")
+        halo(c, 0, 0, r * 2.5, s.light ? "rgba(212,19,40,.24)" : "rgba(255,46,68,.42)")
         c.beginPath()
         c.moveTo(0, -r)
         c.lineTo(r, 0)
         c.lineTo(0, r)
         c.lineTo(-r, 0)
         c.closePath()
-        c.fillStyle = s.light ? "#b87200" : "#2b1d04"
+        c.fillStyle = s.light ? "#c81026" : "#2e0810"
         c.fill()
         c.lineWidth = 2.8
-        c.strokeStyle = s.light ? "#f4c556" : "#f2b632"
+        c.strokeStyle = silver(c, -r, -r, r, r, s.light)
         c.stroke()
 
         const lvl = s.detail.level !== undefined ? String(s.detail.level) : "↑"
-        c.fillStyle = s.light ? "#ffffff" : "#ffe69c"
+        c.fillStyle = s.light ? "#ffffff" : "#eef1f6"
         c.font = `750 ${Math.round(r * 0.85)}px system-ui, -apple-system, sans-serif`
         c.textAlign = "center"
         c.textBaseline = "middle"
@@ -1267,54 +1305,50 @@ export const SCENES: Record<MomentName, Scene> = {
           y,
           24 + 110 * out3(q),
           2.6 * (1 - q),
-          s.light ? `rgba(184,116,0,${0.75 * (1 - q)})` : `rgba(242,182,50,${0.8 * (1 - q)})`,
+          s.light ? `rgba(74,83,100,${0.75 * (1 - q)})` : `rgba(235,238,245,${0.8 * (1 - q)})`,
         )
       }
     },
   },
 
-  /** 10. stuck: heavy dark-crimson & amber warning shudder with stalled ring and sinking embers. */
+  /** 10. stuck: heavy dark-crimson warning shudder with stalled ring and sinking embers. */
   stuck: {
     length: 1.75,
     still: 0.72,
     tick(s) {
       s.once("halt1", 0.06, () => {
-        s.shake(3.4)
-        s.burst("dust", 0, 0, 14, 24, 86, { g: 48, drag: 0.94, life: 1.2, size: 2.8 })
-        s.burst("ember", 0, 0, 10, 20, 74, { g: 85, drag: 0.95, life: 1.15, size: 2.1 })
-      })
-      s.once("halt2", 0.42, () => {
-        s.shake(2.6)
-        s.burst("gold", 0, 0, 8, 18, 62, { g: 78, drag: 0.95, life: 1.0, size: 2.0 })
+        s.shake(2.0)
+        s.burst("dust", 0, 0, 10, 22, 74, { g: 48, drag: 0.94, life: 1.05, size: 2.5 })
+        s.burst("ember", 0, 0, 8, 18, 64, { g: 82, drag: 0.95, life: 1.0, size: 2.0 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-46, s.up + 18, "dust", 3.0, 0, 0.4),
-        makeStill(48, s.up + 22, "dust", 2.8, 0, 0.6),
-        makeStill(-26, s.up + 34, "ember", 2.2, 0, 0.3),
-        makeStill(30, s.up + 30, "gold", 2.1, 0, 0.5),
+        makeStill(-46, s.up + 18, "dust", 2.6, 0, 0.4),
+        makeStill(48, s.up + 22, "dust", 2.5, 0, 0.6),
+        makeStill(-26, s.up + 34, "ember", 2.0, 0, 0.3),
+        makeStill(30, s.up + 30, "ember", 2.0, 0, 0.5),
       ])
     },
     draw(s, c) {
       const t = s.t
       const [hw, hh] = s.half
-      const fade = span(t, 0, 0.12) * (1 - span(t, 1.25, 1.7))
+      const fade = span(t, 0, 0.12) * (1 - inOut(span(t, 1.24, 1.72)))
       if (fade <= 0) return
       const y = s.up
 
-      const thump = Math.exp(-(((t - 0.1) / 0.1) ** 2)) + Math.exp(-(((t - 0.45) / 0.14) ** 2)) * 0.85
-      cardVeil(c, s, fade * (0.36 + 0.25 * clamp(thump)), "amber")
+      const thump = Math.exp(-(((t - 0.1) / 0.1) ** 2)) + Math.exp(-(((t - 0.45) / 0.14) ** 2)) * 0.75
+      cardVeil(c, s, fade * (0.34 + 0.22 * clamp(thump)), "crimson")
 
-      // Dashed amber-crimson perimeter warning frame.
+      // Dashed crimson perimeter warning frame.
       c.save()
       c.beginPath()
       c.roundRect(-hw + 2, -hh + 2, hw * 2 - 4, hh * 2 - 4, s.round)
       c.setLineDash([10, 7])
-      c.lineWidth = 2.6 + clamp(thump) * 1.8
+      c.lineWidth = 2.6 + clamp(thump) * 1.6
       c.strokeStyle = s.light
-        ? `rgba(184,78,0,${0.72 * fade})`
-        : `rgba(242,140,48,${0.78 * fade})`
+        ? `rgba(184,15,36,${0.74 * fade})`
+        : `rgba(255,85,101,${0.8 * fade})`
       c.stroke()
       c.restore()
 
@@ -1339,10 +1373,10 @@ export const SCENES: Record<MomentName, Scene> = {
       c.save()
       c.translate(0, y)
       c.globalAlpha = fade
-      halo(c, 0, 0, 48, s.light ? "rgba(184,78,0,.22)" : "rgba(212,19,40,.38)")
+      halo(c, 0, 0, 48, s.light ? "rgba(184,15,36,.22)" : "rgba(212,19,40,.42)")
       c.lineCap = "square"
       c.lineWidth = 5.5
-      c.strokeStyle = s.light ? "#9b3c00" : "#f2b632"
+      c.strokeStyle = s.light ? "#8c0818" : "#d41328"
       c.beginPath()
       c.moveTo(-arm, -arm)
       c.lineTo(arm, arm)
@@ -1350,7 +1384,7 @@ export const SCENES: Record<MomentName, Scene> = {
       c.lineTo(-arm, arm)
       c.stroke()
       c.lineWidth = 2.2
-      c.strokeStyle = s.light ? "#fff4e6" : "#ff5565"
+      c.strokeStyle = s.light ? "#fff4f6" : "#edf0f7"
       c.stroke()
       c.restore()
     },
@@ -1362,21 +1396,21 @@ export const SCENES: Record<MomentName, Scene> = {
     still: 0.34,
     tick(s) {
       s.once("crack", 0.04, () => {
-        s.shake(3.6)
-        s.burst("shard", 0, 0, 12, 46, 155, { g: 92, drag: 0.95, life: 0.72, size: 3.1 })
-        s.burst("spark", 0, 0, 10, 52, 175, { g: 40, drag: 0.94, life: 0.65, size: 2.2 })
+        s.shake(1.8)
+        s.burst("shard", 0, 0, 8, 42, 138, { g: 92, drag: 0.95, life: 0.65, size: 2.9 })
+        s.burst("spark", 0, 0, 8, 46, 152, { g: 40, drag: 0.94, life: 0.58, size: 2.0 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-34, s.up - 14, "shard", 3.1, 0.4, 0.2),
-        makeStill(38, s.up + 12, "shard", 2.8, -0.6, 0.7),
-        makeStill(16, s.up - 24, "spark", 2.2, 0.2, 0.5),
+        makeStill(-34, s.up - 14, "shard", 2.9, 0.4, 0.2),
+        makeStill(38, s.up + 12, "shard", 2.7, -0.6, 0.7),
+        makeStill(16, s.up - 24, "spark", 2.0, 0.2, 0.5),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const fade = span(t, 0, 0.08) * (1 - span(t, 0.58, 0.92))
+      const fade = span(t, 0, 0.08) * (1 - inOut(span(t, 0.58, 0.92)))
       if (fade <= 0) return
       const y = s.up
       const cut = out3(span(t, 0, 0.24))
@@ -1426,18 +1460,18 @@ export const SCENES: Record<MomentName, Scene> = {
     still: 0.48,
     tick(s) {
       s.once("knit", 0.14, () => {
-        s.burst("spark", 0, 0, 12, 34, 120, { g: -20, drag: 0.96, life: 0.75, size: 2.2, white: true })
+        s.burst("spark", 0, 0, 10, 32, 112, { g: -20, drag: 0.96, life: 0.7, size: 2.0, white: true })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-26, s.up - 16, "spark", 2.2, 0, 0.3),
-        makeStill(28, s.up + 14, "spark", 2.0, 0, 0.7),
+        makeStill(-26, s.up - 16, "spark", 2.0, 0, 0.3),
+        makeStill(28, s.up + 14, "spark", 1.9, 0, 0.7),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const fade = span(t, 0, 0.1) * (1 - span(t, 0.76, 1.12))
+      const fade = span(t, 0, 0.1) * (1 - inOut(span(t, 0.78, 1.12)))
       if (fade <= 0) return
       const y = s.up
       const close = out3(span(t, 0.06, 0.56))
@@ -1486,23 +1520,23 @@ export const SCENES: Record<MomentName, Scene> = {
     tick(s) {
       s.once("surge", 0.22, () => {
         const [gx, gy] = s.landmarks.goal
-        s.burst("ember", gx, gy, 12, 32, 118, { g: 18, drag: 0.96, life: 0.65, size: 2.3, raw: true })
+        s.burst("ember", gx, gy, 10, 30, 108, { g: 18, drag: 0.96, life: 0.62, size: 2.2, raw: true })
       })
     },
     seedStill(s) {
       const [gx, gy] = s.landmarks.goal
       s.seedParticles([
-        makeStill(gx - 18, gy - 12, "ember", 2.4, 0, 0.2),
-        makeStill(gx + 16, gy + 10, "ember", 2.2, 0, 0.6),
+        makeStill(gx - 18, gy - 12, "ember", 2.2, 0, 0.2),
+        makeStill(gx + 16, gy + 10, "ember", 2.0, 0, 0.6),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const fade = span(t, 0, 0.08) * (1 - span(t, 0.62, 0.9))
+      const fade = span(t, 0, 0.08) * (1 - inOut(span(t, 0.62, 0.9)))
       if (fade <= 0) return
       const [x0, y0] = s.landmarks.wayStart
       const [x1, y1] = s.landmarks.wayEnd
-      const flow = out3(span(t, 0.02, 0.42))
+      const flow = out3(span(t, 0.02, 0.4))
       const hx = lerp(x0, x1, flow)
       const hy = lerp(y0, y1, flow)
 
@@ -1521,6 +1555,27 @@ export const SCENES: Record<MomentName, Scene> = {
       halo(c, hx, hy, 22, s.light ? "rgba(190,15,35,0.34)" : "rgba(255,85,101,0.68)")
       c.restore()
 
+      // Lit crimson-and-silver diamond node at wayEnd when flow arrives.
+      const node = back(span(t, 0.26, 0.48))
+      if (node > 0) {
+        const r = 10 * node
+        c.save()
+        c.translate(x1, y1)
+        c.globalAlpha = fade
+        c.beginPath()
+        c.moveTo(0, -r)
+        c.lineTo(r, 0)
+        c.lineTo(0, r)
+        c.lineTo(-r, 0)
+        c.closePath()
+        c.fillStyle = s.light ? "#be0f23" : "#d41328"
+        c.fill()
+        c.lineWidth = 1.8
+        c.strokeStyle = s.light ? "#2a303c" : "#edf0f7"
+        c.stroke()
+        c.restore()
+      }
+
       const q = span(t, 0.3, 0.85)
       if (q > 0) {
         ring(c, x1, y1, 10 + 54 * out3(q), 2.2 * (1 - q), s.light ? `rgba(190,15,35,${0.65 * (1 - q)})` : `rgba(255,85,101,${0.78 * (1 - q)})`)
@@ -1534,22 +1589,22 @@ export const SCENES: Record<MomentName, Scene> = {
     still: 0.92,
     tick(s) {
       s.once("ignite", 0.24, () => {
-        s.shake(3.2)
-        s.burst("ember", 0, 0, 22, 42, 168, { g: -32, drag: 0.96, life: 1.35, size: 2.6 })
-        s.burst("spark", 0, 0, 18, 56, 200, { g: 24, drag: 0.95, life: 1.1, size: 2.2, white: true })
+        s.shake(2.0)
+        s.burst("ember", 0, 0, 16, 40, 150, { g: -30, drag: 0.96, life: 1.25, size: 2.4 })
+        s.burst("spark", 0, 0, 14, 52, 180, { g: 24, drag: 0.95, life: 1.0, size: 2.1, white: true })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-48, s.up - 22, "ember", 2.6, 0, 0.2),
-        makeStill(52, s.up - 18, "spark", 2.3, 0, 0.5),
-        makeStill(-30, s.up + 26, "spark", 2.1, 0, 0.8),
-        makeStill(34, s.up + 24, "ember", 2.5, 0, 0.4),
+        makeStill(-48, s.up - 22, "ember", 2.4, 0, 0.2),
+        makeStill(52, s.up - 18, "spark", 2.2, 0, 0.5),
+        makeStill(-30, s.up + 26, "spark", 2.0, 0, 0.8),
+        makeStill(34, s.up + 24, "ember", 2.3, 0, 0.4),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const fade = span(t, 0, 0.14) * (1 - span(t, 1.65, 2.1))
+      const fade = span(t, 0, 0.14) * (1 - inOut(span(t, 1.58, 2.1)))
       if (fade <= 0) return
       const y = s.up
       const pop = back(span(t, 0.16, 0.56))
@@ -1597,35 +1652,48 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 15. streak: chained forged chevrons igniting in sequence for first-try Judge passes. */
+  /** 15. streak: chained forged silver-and-crimson diamonds igniting left to right for first-try Angel passes. */
   streak: {
     length: 1.75,
     still: 0.78,
     tick(s) {
-      s.once("s1", 0.08, () => s.burst("spark", -42, 0, 8, 30, 110, { g: -15, drag: 0.96, life: 0.85, size: 2.1, white: true }))
-      s.once("s2", 0.22, () => s.burst("gold", 0, 0, 12, 36, 130, { g: -18, drag: 0.96, life: 0.95, size: 2.4 }))
+      s.once("s1", 0.08, () => s.burst("spark", -42, 0, 6, 28, 102, { g: -15, drag: 0.96, life: 0.78, size: 2.0, white: true }))
+      s.once("s2", 0.22, () => s.burst("spark", 0, 0, 8, 32, 118, { g: -18, drag: 0.96, life: 0.85, size: 2.2, white: true }))
       s.once("s3", 0.36, () => {
-        s.shake(2.6)
-        s.burst("ember", 42, 0, 14, 40, 145, { g: -20, drag: 0.96, life: 1.0, size: 2.4 })
+        s.shake(1.6)
+        s.burst("ember", 42, 0, 10, 36, 132, { g: -20, drag: 0.96, life: 0.92, size: 2.2 })
       })
     },
     seedStill(s) {
       s.seedParticles([
-        makeStill(-46, s.up - 16, "spark", 2.2, 0, 0.2),
-        makeStill(0, s.up - 22, "gold", 2.5, 0, 0.5),
-        makeStill(46, s.up - 16, "ember", 2.4, 0, 0.8),
+        makeStill(-46, s.up - 16, "spark", 2.1, 0, 0.2),
+        makeStill(0, s.up - 22, "spark", 2.3, 0, 0.5),
+        makeStill(46, s.up - 16, "ember", 2.2, 0, 0.8),
       ])
     },
     draw(s, c) {
       const t = s.t
-      const fade = span(t, 0, 0.12) * (1 - span(t, 1.32, 1.72))
+      const fade = span(t, 0, 0.12) * (1 - inOut(span(t, 1.28, 1.72)))
       if (fade <= 0) return
       const y = s.up
-      cardVeil(c, s, fade * 0.4, "amber")
+      cardVeil(c, s, fade * 0.4, "silver")
 
       const count = Math.min(5, Math.max(3, s.detail.count ?? 3))
       const spacing = 34
       const startX = -((count - 1) * spacing) / 2
+      // Crisp forged silver thread connecting the streak chain.
+      const linkProg = out3(span(t, 0.08, 0.36 + (count - 1) * 0.11))
+      if (linkProg > 0) {
+        c.save()
+        c.globalAlpha = fade
+        c.beginPath()
+        c.moveTo(startX, y)
+        c.lineTo(lerp(startX, startX + (count - 1) * spacing, linkProg), y)
+        c.lineWidth = 2.4
+        c.strokeStyle = s.light ? "#4a5364" : "#d9dce1"
+        c.stroke()
+        c.restore()
+      }
       for (let i = 0; i < count; i++) {
         const k = back(span(t, 0.06 + i * 0.11, 0.36 + i * 0.11))
         if (k <= 0) continue
@@ -1634,7 +1702,7 @@ export const SCENES: Record<MomentName, Scene> = {
         c.save()
         c.translate(cx, y)
         c.globalAlpha = fade
-        halo(c, 0, 0, r * 2.2, s.light ? "rgba(190,15,35,0.22)" : "rgba(242,182,50,0.42)")
+        halo(c, 0, 0, r * 2.2, s.light ? "rgba(190,15,35,0.22)" : "rgba(255,66,88,0.4)")
         c.beginPath()
         c.moveTo(0, -r)
         c.lineTo(r, 0)
@@ -1643,7 +1711,7 @@ export const SCENES: Record<MomentName, Scene> = {
         c.closePath()
         c.fillStyle = i === count - 1
           ? (s.light ? "#be0f23" : "#d41328")
-          : (s.light ? "#814d00" : "#f2b632")
+          : (s.light ? "#4a5364" : "#8e96a6")
         c.fill()
         c.lineWidth = 2
         c.strokeStyle = s.light ? "#141822" : "#edf0f7"
@@ -1653,7 +1721,7 @@ export const SCENES: Record<MomentName, Scene> = {
 
       const q = span(t, 0.36, 1.2)
       if (q > 0) {
-        ring(c, 0, y, 26 + 98 * out3(q), 2.2 * (1 - q), s.light ? `rgba(129,77,0,${0.7 * (1 - q)})` : `rgba(242,182,50,${0.78 * (1 - q)})`)
+        ring(c, 0, y, 26 + 98 * out3(q), 2.2 * (1 - q), s.light ? `rgba(74,83,100,${0.7 * (1 - q)})` : `rgba(235,238,245,${0.78 * (1 - q)})`)
       }
     },
   },
