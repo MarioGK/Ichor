@@ -8,6 +8,9 @@ import { parkedRef } from "./t3.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
+import { modelList } from "./catalog.ts"
+import { rulesOf } from "./taught.ts"
+import { teachText } from "./teach.ts"
 
 const json = (shape: string) => `End with one \`\`\`json block, exact shape, nothing after:\n${shape}`
 const part = (head: string, text: string | undefined) => text ? `\n${head}\n${text}\n` : ""
@@ -139,6 +142,7 @@ export type GodState = {
   fix?: string
   instructions?: string
   notes: string[]; near?: string[]; quests: string[]; memory: string[]; routing?: string; leaders: string[]; gods: string[]; routines?: string[]
+  teach?: string; examples?: string
   todos?: string[]
   todoNews?: string[]
   now?: string
@@ -161,6 +165,8 @@ export type GodDelta = {
   todoNews?: string[]
   now?: string
   routing?: string
+  teach?: string
+  examples?: string
   leaders?: string[]
   gods?: string[]
   /** What others wrote since this thread was last told, where several people write. */
@@ -181,10 +187,10 @@ ${part("Notes:", notes.join("\n"))}`
 
 export const god = (x: GodState, chat: string[]) => `${GOD}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}${x.now ? ` Now: ${x.now}.` : ""}
-${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+${part("Abilities:", abilityBlock(x.abilities, x.fix))}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godRead = (
   contents: string,
@@ -249,14 +255,19 @@ ${refusals.map(r => r.path ? `- ${r.path}: ${r.error}` : `- ${r.error}`).join("\
 ${part("Already done (do not repeat these):", opts?.done)}Do not include "save". Give only your honest answer to any remaining question or part of the note without claiming the refused items were saved, and close every open note. Same \`\`\`json block as before.
 ${part("Open notes (handle every one):", notes.join("\n"))}`
 
-const modelGuide = (p: Project) => {
+export const modelGuide = (p: Project, wish = "") => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
+  const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n`
+  const rules = teachText(rulesOf(p), modelList().models, partyModels, wish)
+  if (rules) return `${tiers}The owner's rules, the first one that fits wins:
+${rules}
+For each task set "rule" to the R number whose kind of work it is, and "model" to its model. Rule not usable now: still name it, leave "model" empty; Ichor takes the next that fits. A model that the person names in this quest wins: set "model", leave "rule" empty. No rule fits: leave both empty. When one is at its limit, Ichor takes the next that fits. Leave "judge" empty for the usual Angel; whoever built something never checks it.${p.routing?.trim() ? " These rules win over the owner's older words." : ""}`
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n${p.routing?.trim() ? "The owner's text about models decides which to name." : `Name the model of each task: ${partyModels[0]} for simple parts (one place, clear words, little to think about), ${partyModels.slice(1).join(" or ") || partyModels[0]} for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
+    ? `${tiers}${p.routing?.trim() ? "The owner's text about models decides which to name." : `Name the model of each task: ${partyModels[0]} for simple parts (one place, clear words, little to think about), ${partyModels.slice(1).join(" or ") || partyModels[0]} for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
     : undefined
 }
 
-const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
+const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","rule":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 
 const SPLIT_JSON = `{"campaign":"short name","split":[{"n":1,"title":"short","goal":"complete goal with its own 'True when done'","after":[]}],"tavern":[],"helped":[]}`
 
@@ -291,6 +302,9 @@ Never name commands that change HOME (then mise does not find bun); isolate insi
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
 ${LEADER_CATALOGUE}`
 
+/** Without any rules a task has none to name. */
+const planJson = (p: Project, shape: string) => teachText(rulesOf(p), modelList().models, allowedFor(p, "party")) ? shape : shape.replace('"rule":"",', "")
+
 export const shorter = (lines: string[], proof: string[] = []) => {
   const parts: string[] = []
   if (lines.length) parts.push(`Your plan is over the limit:\n${lines.map(l => `- ${l}`).join("\n")}`)
@@ -305,6 +319,9 @@ export const shorter = (lines: string[], proof: string[] = []) => {
 
 const peersOf = (x: { campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[] }) =>
   x.campaignPeers ?? x.siblings?.flatMap(o => o.campaign ? [{ n: o.n, title: o.title, state: o.state, order: o.campaign.order }] : []).sort((a, b) => a.order - b.order || a.n - b.n)
+
+/** What the quest wishes, to pick the examples that fit. */
+const wishText = (q: Quest) => [q.title, q.goal, ...(ownWordsOf(q) ?? [])].join("\n")
 
 export const askCut = (big: Pick<TooBig, "reasons">) =>
   `Your plan is big (${big.reasons.join(" and ")}).\n\nCut it into 2 to 5 smaller independent goals using the cut JSON instead of the plan:\n${SPLIT_JSON}\n\nIf it truly cannot be cut (such as one mechanical change over many files), send the same plan again in the plan JSON block as before.`
@@ -326,14 +343,14 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Left the fast lane:", fromSmall)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Left the fast lane:", fromSmall)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
 1 task if small, else as many side by side as the files allow; each brief self-contained.
 ${PLAN_RULES}${allowCut ? `\n${SPLIT_RULE}` : ""}
 
-${json(PLAN_JSON)}`
+${json(planJson(p, PLAN_JSON))}`
 }
 
 export const replan = (p: Project, q: Quest, x: {
@@ -359,12 +376,12 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
 ${q.clock?.again ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
 
-${json(q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON)}`
+${json(planJson(p, q.clock?.again ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */

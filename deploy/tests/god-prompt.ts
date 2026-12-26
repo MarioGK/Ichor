@@ -572,6 +572,30 @@ try {
       `Foreign quest number must make a normal quest without touching foreign quest: ${JSON.stringify(madeNormal)}`)
   }
 
+  // 9. The rules for models: told once, again after a change, never in a member's turn.
+  {
+    const head = "Which model for what (owner's rules):"
+    const teach = [{ id: "pages", model: "a/b:medium", name: "Bee", for: "Pages and design", examples: ["Make the start page nicer"] }]
+    const taught = store.save("project", { id: "proj-teach", name: "Teach", url: "https://example.invalid/teach.git", branch: "main", rule: "any", servers: [], push: "ask", models, teach })
+    const mine = god.wish(taught, { text: "Make the start page nicer.", by: owner.id })
+    const off = { on: false, skills: [] }
+    const a = god.buildTurn(taught, [mine], "", off, undefined)
+    need(a.message.includes(head) && a.message.includes("R1 a/b") && a.told.teach, `The rules are missing:\n${a.message}`)
+    need(a.message.includes('Examples that fit:\n"Make the start page nicer" -> Bee'), `The fitting example is missing:\n${a.message}`)
+    const b = god.buildTurn(taught, [mine], "", off, a.told)
+    need(!b.message.includes(head), `Unchanged rules were told again:\n${b.message}`)
+    const older = god.buildTurn(taught, [mine], "", off, { ...a.told, teach: undefined })
+    need(older.message.includes(head), "A thread from before the rules gets them once.")
+    const c = god.buildTurn({ ...taught, teach: [{ ...teach[0]!, for: "Only the pages" }] }, [mine], "", off, b.told)
+    need(c.message.includes(head) && c.message.includes("Only the pages"), `Changed rules were not told:\n${c.message}`)
+    const d = god.buildTurn({ ...taught, teach: [] }, [mine], "", off, c.told)
+    need(d.message.includes(`${head}\n(cleared)`), `Cleared rules were not told:\n${d.message}`)
+    store.savePeople(taught.id, [guest.id], [])
+    const theirs = god.wish(taught, { text: "Make the start page nicer, please.", by: guest.id })
+    const m = god.buildTurn(store.get("project", taught.id)!, [theirs], "", off, undefined)
+    need(!m.message.includes(head) && !m.message.includes("Examples that fit:") && !m.message.includes("R1 a/b"), `A member's turn holds the rules:\n${m.message}`)
+  }
+
   console.log("All God prompt checks passed (400 fixed limit, 240 todo line, 1100 abilities limit, 1,500 folder budget & line cuts, FIRST_INSTRUCTIONS vs blocks.ts, state-based abilities, delta turns, removals, full resend, turns with a member's words).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
