@@ -1,5 +1,5 @@
 import { applySettledCorrection, hideSecretReply } from "../decide.ts"
-import { consumeDeletion } from "./delete.ts"
+import { consumeDeletion } from "./delete-quest.ts"
 import { directStatus } from "../direct-status.ts"
 import { freshNote } from "../fresh-notes.ts"
 import { wakeEngine } from "../hear.ts"

@@ -13,7 +13,7 @@ import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, 
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestsAndSteers } from "./apply-quests.ts"
-import { consumeDeletion } from "./delete.ts"
+import { consumeDeletion } from "./delete-quest.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {

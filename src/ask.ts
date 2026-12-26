@@ -521,7 +521,7 @@ export function answerQuestion(
 
   if (!noteId && /\bdelete\b/i.test(allowed.text)) {
     // The engine installs its answer handler while loading. Defer that dependency until dispatch.
-    const { deleteFromAnswer }: typeof import("./god/delete.ts") = require("./god/delete.ts")
+    const { deleteFromAnswer }: typeof import("./god/delete-quest.ts") = require("./god/delete-quest.ts")
     const actor = directAnswerActor(actionId)
     const deletion = actor && deleteFromAnswer(q, question, allowed.text, actor)
     if (deletion) return deletion

@@ -1,6 +1,6 @@
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
-import { DELETE_RULE } from "./delete.ts"
+import { DELETE_RULE } from "./delete-quest.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"

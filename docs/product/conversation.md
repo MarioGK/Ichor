@@ -22,9 +22,13 @@ The [God’s instructions](../../src/prompts.ts) keep related edits together and
 
 If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
-## Delete a quest
+## Correct or delete a quest
 
-The owner can send **Delete quest 3** in the workspace chat, using the intended number, or reply **Delete it** directly to a current question such as “Delete quest 3 or keep it as a cancelled record?” On a quest question, **Reject and delete this quest** explicitly requests removal. [Reject quest](quests.md) alone keeps a stopped record. To resolve an unclear target, send the exact number in a new message. Check the God’s reply for the result. A deletion request does not restart planning. See [request checks](../../src/god/delete.ts) and [regressions](../../deploy/tests/god-delete-quest.ts).
+Ask the God in the workspace conversation to change a wish. A further request can improve its quest or open a linked follow-up. To remove a quest permanently from History, the owner can send **Delete quest 3** using the intended number, or reply **Delete it** directly to a current question such as “Delete quest 3 or keep it as a cancelled record?”
+
+The God checks the owner’s original message or matching confirmation and acts only on one unambiguous quest in an active workspace. A member’s request, quoted text, agent instructions or a generic answer to another question never authorizes deletion. If the target is unclear or the confirmation is stale, the quest stays intact. Send the exact number in a new message.
+
+On a quest question, **Reject and delete this quest** explicitly requests permanent removal. [Reject quest](quests.md) alone keeps a recoverable stopped record. Ichor handles the deletion request once and does not also create a new quest, plan an improvement, restart planning or retry the old work. Check the God’s reply for the result or the reason for refusal. If another quest depends on this one, resolve that dependency before asking again. See [permanent deletion](quests.md#delete-a-quest-permanently), [God deletion handling](../../src/god/delete-quest.ts) and its [request checks](../../deploy/tests/god-delete-quest.ts).
 
 ## Continuity
 
