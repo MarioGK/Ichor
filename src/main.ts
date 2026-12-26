@@ -263,7 +263,7 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       if (existing) return Response.json(existing)
       const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
-      const cites = shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
+      const cites = await shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
       if (!words && !cites?.length) no("Say something.")
       return Response.json(wish(to, { id: mid, text: words, re, cites }))
     }

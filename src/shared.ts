@@ -8,14 +8,17 @@ import { isSecretPath } from "./changes.ts"
 import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL, standsInMarkdown } from "./cite.ts"
 import { wish } from "./god.ts"
 import { mark, missed, told, toldOwner } from "./feed.ts"
+import { read as readMedia } from "./media.ts"
 import { forOwner } from "./owner-view.ts"
-import { member, roleOf, seen, type Seen } from "./member.ts"
+import { inside, member, roleOf, seen, type Seen } from "./member.ts"
+import { matchesProof } from "./proof-passages.ts"
+import { matchesTimeline } from "./quest-timeline.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { isStateLine } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, LogoFile, Message, Quest, ReplyRef, Task } from "./types.ts"
+import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Message, Quest, ReplyRef, Task, User } from "./types.ts"
 
 /** The newest messages that a page starts with, for each workspace. The rest comes when it is asked for. */
 const PAGE = 300
@@ -260,15 +263,16 @@ function hhmmUtc(at: number): string {
   return `${new Date(at).toISOString().slice(11, 16)} UTC`
 }
 
-function messageWhere(m: Message, questId: string | undefined): string {
+function messageWhere(m: Message, questId: string | undefined, s?: Seen): string {
   const time = hhmmUtc(m.at)
   let whoLabel: string
   if (m.from === "god") {
-    const q = questId ? get("quest", questId) : undefined
+    const raw = questId ? get("quest", questId) : undefined
+    const q = raw && s ? partOf(s, "quest", raw) as Quest | undefined : raw
     whoLabel = q ? `The God (Quest ${q.n}: ${snippet(q.title, 60)})` : "The God"
   } else {
     const user = m.by ? get("user", m.by) : undefined
-    const other = !user?.name && m.by ? get("project", m.by) : undefined
+    const other = !user?.name && m.by && (!s || s.gods.has(m.by)) ? get("project", m.by) : undefined
     whoLabel = user?.name?.trim() || (other ? `The God of ${other.name}` : "Person")
   }
   return `${whoLabel}, ${time}`
@@ -326,42 +330,47 @@ function matchesTextList(passage: string, raw: (string | undefined)[]): boolean 
   return !!needle && alnum(visible.join(" ")).includes(needle)
 }
 
-function matchesMemberQuest(passage: string, q: Quest, part: string | undefined, task: Task | undefined): boolean {
-  if (task) {
-    if (part === "proof") return !!task.proofs?.length
+function memberCiteContext(me: Me, s: Seen, project: string) {
+  const outputs = new Map<string, Promise<string | undefined>>(), tasks = new Map<string, Task[]>()
+  let leaders: Leader[] | undefined, users: User[] | undefined
+  const readOutput = async (id: string): Promise<string | undefined> => {
+    const m = mayRead(me, id)
+    if (!m || m.project !== project || m.type !== "text/plain") return undefined
+    const file = await readMedia(m.id).catch(() => undefined)
+    if (!file) return undefined
+    const text = new TextDecoder().decode(file.bytes)
+    return !me.owner && !get("user", m.by) ? inside(me, text) : text
+  }
+  return {
+    output: (id: string) => { let p = outputs.get(id); if (!p) outputs.set(id, p = readOutput(id)); return p },
+    tasks: (qid: string) => { let l = tasks.get(qid); if (!l) tasks.set(qid, l = all("task").flatMap(x => x.quest === qid ? (partOf(s, "task", x) as Task | undefined) ?? [] : []).sort((a, b) => a.n - b.n)); return l },
+    leaders: () => (leaders ??= all("leader").flatMap(x => (partOf(s, "leader", x) as Leader | undefined) ?? [])),
+    users: () => (users ??= all("user").flatMap(x => (partOf(s, "user", x) as User | undefined) ?? [])),
+  }
+}
+
+async function matchesMemberQuest(passage: string, q: Quest, part: string | undefined, task: Task | undefined, ctx: ReturnType<typeof memberCiteContext>): Promise<boolean> {
+  if (part === "proof") return matchesProof(passage, q, ctx.tasks(q.id), task, ctx.output)
+  if (part === "timeline") {
+    const leaders = ctx.leaders()
+    return matchesTimeline(passage, q, ctx.tasks(q.id), leaders, ctx.users(), q.hero ? leaders.find(l => l.id === q.hero) : undefined)
+  }
+  if (task && !part) {
     return matchesTextList(passage, [
-      task.title, task.plain, task.brief, task.done_means, task.result, task.summary, task.checked, task.why,
-      ...(task.tried ?? []),
+      task.title, task.plain, task.brief, task.done_means, task.result, task.summary, task.checked, task.why, ...(task.tried ?? []),
       ...(task.prove?.flatMap(p => [p.run, p.why, p.picture, p.page]) ?? []),
       ...(task.proofs?.flatMap(p => [p.what.run, p.why, p.now?.last, p.before?.last]) ?? []),
     ])
   }
-  if (part === "proof") return !!q.proofs?.length
-  if (part === "timeline") return !!q.events?.length
   const finding = part ? /^finding[:-](\d+)$/.exec(part) : null
-  if (finding) {
-    const f = q.findings?.find(x => x.n === Number(finding[1]))
-    return !!f && matchesTextList(passage, [f.text, f.plain])
-  }
+  if (finding) { const f = q.findings?.find(x => x.n === Number(finding[1])); return !!f && matchesTextList(passage, [f.text, f.plain]) }
   if (part === "plan") return matchesTextList(passage, [q.plan?.summary, ...(q.plan?.assumed ?? []), ...(q.plan?.risks ?? []), ...(q.plan?.tests ?? [])])
   if (part === "built") return matchesTextList(passage, [q.built, q.look])
   if (part === "asked") return matchesTextList(passage, [q.title, q.goal, q.wish, ...(q.words ?? []), ...(q.better?.flatMap(b => [b.text, b.words]) ?? [])])
   if (part === "later") return matchesTextList(passage, q.findings?.filter(f => f.weight === "later").flatMap(f => [f.text, f.plain]) ?? [])
   if (part === "evidence" || (part && /^evidence[:-](\d+)$/.test(part))) return matchesTextList(passage, [...(q.evidence ?? []), ...(q.asked?.flatMap(a => [a.what, a.saw]) ?? [])])
-  if (part === "rounds" || (part && /^round[:-](\d+)$/.test(part))) {
-    return matchesTextList(passage, [
-      ...(q.findings?.flatMap(f => [f.text, f.plain]) ?? []),
-      ...(q.found ?? []),
-      ...(q.events?.map(e => e.why) ?? []),
-    ])
-  }
-  if (part === "report") {
-    return matchesTextList(passage, [
-      q.report?.short, q.report?.text,
-      ...(q.report?.parts?.flatMap(p => [p.title, p.text]) ?? []),
-      ...(q.report?.suggests.flatMap(s => [s.title, s.goal]) ?? []),
-    ])
-  }
+  if (part === "rounds" || (part && /^round[:-](\d+)$/.test(part))) return matchesTextList(passage, [...(q.findings?.flatMap(f => [f.text, f.plain]) ?? []), ...(q.found ?? []), ...(q.events?.map(e => e.why) ?? [])])
+  if (part === "report") return matchesTextList(passage, [q.report?.short, q.report?.text, ...(q.report?.parts?.flatMap(p => [p.title, p.text]) ?? []), ...(q.report?.suggests.flatMap(s => [s.title, s.goal]) ?? [])])
   if (part === "why") return matchesTextList(passage, [q.why, q.replanned, ...(q.events?.map(e => e.why) ?? [])])
   if (part === "learned") return matchesTextList(passage, [...(q.learned?.memory ?? []), ...(q.learned?.skills.flatMap(s => [s.name, s.text]) ?? [])])
   return matchesTextList(passage, [q.title, q.goal, q.plan?.summary, q.built, q.look])
@@ -445,10 +454,11 @@ function resolveChangeCite(q: Quest, ch: Omit<CiteChange, "commit">): CiteChange
 }
 
 /** Resolves and validates cited passages within a God's scope as this user sees it, building server-trusted snapshots and hiding secrets. */
-export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string): Cite[] | undefined {
+export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string): Promise<Cite[] | undefined> {
   if (!inputs?.length) return undefined
   if (inputs.length > MAX_CITES) throw new Error("At most 10 passages can be cited in one message.")
   const s = me.owner ? undefined : seen(me)
+  const memberCtx = s ? memberCiteContext(me, s, project) : undefined
   const out: Cite[] = []
 
   for (const input of inputs) {
@@ -487,7 +497,7 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
         project: t.project,
         from: t.from,
         ...(t.by && { by: t.by }),
-        where: messageWhere(t.message, t.questId),
+        where: messageWhere(t.visible, t.questId, s),
       }
     } else if (input.quest !== undefined && input.agent !== undefined) {
       if (input.part !== undefined || input.task !== undefined || input.change !== undefined) {
@@ -528,14 +538,14 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
         visibleTask = task && task.quest === t.quest.id ? (s ? partOf(s, "task", task) as Task | undefined : task) : undefined
         if (!task || !visibleTask) throw new Error(BAD_CITE)
       }
-      if (!me.owner && !matchesMemberQuest(rawText, t.visible, input.part, visibleTask)) throw new Error(BAD_CITE)
+      if (!me.owner && !(await matchesMemberQuest(rawText, t.visible, input.part, visibleTask, memberCtx!))) throw new Error(BAD_CITE)
       base = {
         quest: t.quest.id,
         project: t.project,
         from: "quest",
         ...(input.part && { part: input.part }),
         ...(task && { task: task.id }),
-        where: questWhere(t.quest, input.part, task),
+        where: questWhere(t.visible, input.part, visibleTask),
       }
     } else {
       throw new Error(BAD_CITE)
@@ -560,12 +570,15 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
 }
 
 /** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
-export function say(me: Me, x: { id?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
+export async function say(me: Me, x: { id?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
   const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
-  wish(p, { id: x.id, text: hide(x.text), by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id), cites: resolveCites(me, x.cites, p.id) })
+  const re = resolveReply(me, x.re, p.id)
+  const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id) : undefined
+  if (x.id && get("message", x.id)) return
+  wish(p, { id: x.id, text: hide(x.text), by: me.id, media: x.media.length ? x.media : undefined, re, cites })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }
