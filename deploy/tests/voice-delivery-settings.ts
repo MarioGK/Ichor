@@ -83,7 +83,7 @@ if (phase === "write") {
   assert.throws(() => orders.project({ ...first, id: "missing" }))
   assert.throws(() => orders.project({ url: legacy.url, voiceDelivery: first.voiceDelivery }))
   assert.throws(() => orders.project({ ...first, name: "Mixed edit" }))
-  assert.throws(() => orders.project({ id, models: { judge: opus } }), /Angel/)
+  assert.throws(() => orders.project({ id, models: { judge: "openrouter/deepseek/deepseek-chat" } }), /Angel/)
   for (const voiceDelivery of [
     null, undefined, [], "transcript", {}, { model: opus }, { mode: "automatic" },
     { [opus]: "transcript" }, { ...first.voiceDelivery, extra: true },
