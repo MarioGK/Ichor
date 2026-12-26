@@ -164,6 +164,30 @@ try {
     need("model" in rSmall && rSmall.model === DS_FLASH_42 && rSmall.modelSource === "automatic",
       `Expected fast-lane everyday task on DeepSeek Flash, got: ${JSON.stringify(rSmall)}`)
 
+    // Fast lane sensitive operations and new routing engine paths must NEVER bypass to DeepSeek via wording cues.
+    for (const riskyFast of [
+      { title: "Copy the production database to staging", brief: "Copy the production database to staging" },
+      { title: "Double the subscription price and update the label", brief: "Double the subscription price and update the label" },
+      { title: "Change the fallback in src/task-routing.ts", brief: "Change the fallback in src/task-routing.ts" },
+      { title: "Update matching in src/task-routing-match.ts", brief: "Adjust rule matcher in src/task-routing-match.ts" },
+      { title: "Adjust dispatch in src/task-dispatch.ts", brief: "Update chosenFields in src/task-dispatch.ts" },
+    ]) {
+      const rRiskyFast = routeTask(p, riskyFast, { small: true }, env)
+      need("model" in rRiskyFast && rRiskyFast.model === OPUS_MED && isStrongModel(rRiskyFast.model),
+        `Fast-lane sensitive task "${riskyFast.title}" must use strong model, got: ${JSON.stringify(rRiskyFast)}`)
+    }
+
+    // Genuine wording-only edits mentioning sensitive terms still stay low-risk everyday on DeepSeek Flash.
+    for (const safeWord of [
+      { title: "Fix typo in sign-in help text", brief: "Fix spelling of 'password' in docs/help.md", files: ["docs/help.md"] },
+      { title: "Rename payment button label", brief: "Change button label text from 'Pay' to 'Pay now' in src/web/labels.ts", files: ["src/web/labels.ts"] },
+      { title: "Update billing FAQ wording", brief: "Clarify invoice wording in README.md", files: ["README.md"] },
+    ]) {
+      const rSafeWord = routeTask(p, safeWord, { small: true }, env)
+      need("model" in rSafeWord && rSafeWord.model === DS_FLASH_42,
+        `Genuine wording-only fast-lane task "${safeWord.title}" should still use DeepSeek Flash, got: ${JSON.stringify(rSafeWord)}`)
+    }
+
     // When newest Flash is at limit, examine all eligible versions and pick older working Flash before Pro.
     const rOlderFlash = routeTask(p, everydayTask(), undefined, makeEnv({ limited: m => splitModel(m).key === splitModel(DS_FLASH_42).key }))
     need("model" in rOlderFlash && rOlderFlash.model === DS_FLASH_41,

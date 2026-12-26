@@ -21,7 +21,11 @@ export const ASSESSMENT_GUIDE =
 
 const EXTRA_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/task-assessment.ts",
+  "src/task-dispatch.ts",
+  "src/task-routing.ts",
+  "src/task-routing-match.ts",
   "src/teach.ts",
+  "src/teach-try.ts",
   "src/taught.ts",
   "src/model-sets.ts",
   "src/model-list.ts",
@@ -52,15 +56,50 @@ const INFRA_PATH_PREFIX = /(?:^|\/)(?:infra|infrastructure|terraform|tofu|k8s|ku
 
 const PATH_WITH_SLASH = /(?:^|[\s"'`(\[{,])((?:\.?\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_-]+)?)/g
 const KNOWN_PATH_ROOTS = /^(?:src|deploy|docs|doc|infra|db|migrations|api|server|app|lib|pkg|scripts|config|k8s|terraform|tofu|prisma|drizzle|\.github|\.circleci|\.buildkite)\//i
-const BARE_SENSITIVE_FILE = /\b(package\.json|bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.ya?ml|dockerfile(?:\.[a-z0-9_-]+)?|docker-compose(?:\.[a-z0-9_-]+)?\.ya?ml|\.env(?:\.[a-z0-9_-]+)?|quests\.ts|auth\.ts|store\.ts|schema\.ts|models\.ts|prompts\.ts|god\.ts|main\.ts|access\.ts|rights\.ts|member\.ts|secret\.ts)\b/gi
+const BARE_SENSITIVE_FILE = /\b(package\.json|bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.ya?ml|dockerfile(?:\.[a-z0-9_-]+)?|docker-compose(?:\.[a-z0-9_-]+)?\.ya?ml|\.env(?:\.[a-z0-9_-]+)?|quests\.ts|auth\.ts|store\.ts|schema\.ts|models\.ts|prompts\.ts|god\.ts|main\.ts|access\.ts|rights\.ts|member\.ts|secret\.ts|task-assessment\.ts|task-dispatch\.ts|task-routing\.ts|task-routing-match\.ts)\b/gi
 
 const READ_ONLY_CUE = /\b(?:read[- ]only|do not edit|don't edit|without editing|edit nothing|no code changes?|no file changes?|look up|lookup|find where|explain how|inspect|audit only|report only|answer (?:how|why|whether|what))\b/i
 const NEGATED_EDIT = /\b(?:do not|don't|never|without|no)\s+(?:code\s+|file\s+)?(?:edit(?:ing|s)?|chang(?:e|es|ing)|modif(?:y|ying)|updat(?:e|ing)|touch(?:ing)?)\b|\bedit nothing\b/gi
-const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|drop|refactor|implement|rewrite|patch|tweak|adjust|bypass|skip|disable|enable|migrate|enforce|charge|bill|deploy|rename|reword|set|lower|raise|increase|decrease|relax|loosen)\b/i
+const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|drop|refactor|implement|rewrite|patch|tweak|adjust|bypass|skip|disable|enable|migrate|enforce|charge|bill|deploy|rename|reword|set|lower|raise|increase|decrease|relax|loosen|copy|clone|double|halve)\b/i
 
-const WORDING_CUE = /\b(?:typo|typos|spelling|misspell\w*|wording|reword\w*|phrasing|copy(?:write|writing| edit| tweak| fix)?|label|labels|heading|headings|title text|button text|link text|tooltip|tooltips|placeholder|placeholders|caption|captions|microcopy|help text|help copy|faq|readme|docs|documentation|changelog|text only|copy only|wording only|strings? only|message text|error message|empty state text|translate|translation|glossary|clarify)\b/i
+const WORDING_CUE = /\b(?:typo|typos|spelling|misspell\w*|wording|reword\w*|phrasing|copy(?:write|writing|[- ]?only|[- ]?edit|[- ]?tweak|[- ]?fix)|(?:ui|ux|help|button|link|page|error|empty[- ]?state|welcome|onboarding|marketing|modal|dialog|banner|tooltip|label)\s+copy|label|labels|heading|headings|title text|button text|link text|tooltip|tooltips|placeholder|placeholders|caption|captions|microcopy|faq|readme|docs|documentation|changelog|text only|wording only|strings? only|message text|error message|empty state text|translate|translation|glossary|clarify)\b/i
 const STRONG_BEHAVIOR_ACTION = /\b(?:bypass|skip|disable|enable|relax|loosen|enforce|migrate|drop|purge|wipe|truncate|delete|remove|rotate|encrypt|decrypt|charge|refund|deploy|rollout|grant|revoke|deny|block|redact\w*|allow (?:guests?|members?|users?|anyone))\b/i
-const BEHAVIOR_CUE = /\b(?:logic|behavior|behaviour|flow|validation|validate|verify|verification|enforce|enforcement|guard|bypass|skip|disable|enable|relax|loosen|timeout|ttl|expir(?:e|y|ation|ed)|hash|encrypt|decrypt|hmac|jwt|sign(?:ing)?|rotate|rotation|refresh|redirect|callback|endpoint|handler|middleware|webhook|query|queries|schema|migration|migrate|table|column|index|drop|purge|wipe|truncate|delete|remove|cleanup|rollback|backup|restore|calculate|calculation|rounding|charge|refund|cap|budget|spend|rate[- ]limit|dispatch|orchestrat\w*|schedul\w*|fallback|routing|state machine|merge|deploy|rollout|release|pipeline|workflow|permission|grant|revoke|deny|block|redact\w*|sandbox|firewall|lockfile|dependency|dependencies|upgrade|downgrade|bug|crash|race|deadlock|retry|retries|allow (?:guests?|members?|users?|anyone)|who may sign in|check(?:s|ing)?|rule(?:s)?|policy|policies|header(?:s)?|cookie(?:s)?|token(?:s)?)\b/i
+const BEHAVIOR_CUE = /\b(?:logic|behavior|behaviour|flow|validation|validate|verify|verification|enforce|enforcement|guard|bypass|skip|disable|enable|relax|loosen|timeout|ttl|expir(?:e|y|ation|ed)|hash|encrypt|decrypt|hmac|jwt|sign(?:ing)?|rotate|rotation|refresh|redirect|callback|endpoint|handler|middleware|webhook|query|queries|database|databases|production|staging|clone|dump|export|import|replicate|sync|seed|transfer|overwrite|schema|migration|migrate|table|column|index|drop|purge|wipe|truncate|delete|remove|cleanup|rollback|backup|restore|calculate|calculation|rounding|price|prices|pricing|subscription|subscriptions|double|halve|discount|fee|fees|charge|refund|cap|budget|spend|rate[- ]limit|dispatch|orchestrat\w*|schedul\w*|fallback|routing|state machine|merge|deploy|rollout|release|pipeline|workflow|permission|grant|revoke|deny|block|redact\w*|sandbox|firewall|lockfile|dependency|dependencies|upgrade|downgrade|bug|crash|race|deadlock|retry|retries|allow (?:guests?|members?|users?|anyone)|who may sign in|check(?:s|ing)?|rule(?:s)?|policy|policies|header(?:s)?|cookie(?:s)?|token(?:s)?)\b/i
+
+const OP_WORD = "(?!(?:to|for|from|about|how|why|where|when|explain\\w*|describ\\w*|document\\w*|mention\\w*)\\b)[a-z0-9'_-]+"
+const OP_GAP = `(?:[ \\t]+${OP_WORD}){0,3}[ \\t]+`
+const NOT_WORDING_MODIFIER = "(?![ \\t]+(?:text|wording|copy|label|labels|heading|headings|title|button|link|tooltip|tooltips|placeholder|placeholders|caption|captions|docs?|documentation|readme|faq|help|guide|message|messages|prompt)\\b)"
+
+const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
+  {
+    label: "persistence/storage",
+    pattern: new RegExp(
+      `\\b(?:copy|clone|replicate|sync|dump|export|import|seed|migrate|move|transfer|overwrite|replace|reset|truncate|wipe|purge|drop|delete|remove|clear|modify|alter|change|update|edit|rename|restore|back[- ]?up)${OP_GAP}(?:database|databases|db|sqlite|postgres|schema|migrations?|tables?|columns?|indexes?|records?|rows?|store|storage|backups?|saved[- ]?documents?|production[- ]?data|user[- ]?data)\\b${NOT_WORDING_MODIFIER}`,
+      "i",
+    ),
+  },
+  {
+    label: "money/billing",
+    pattern: new RegExp(
+      `\\b(?:double|halve|triple|multiply|divide|raise|lower|increase|decrease|change|update|modify|set|adjust|cut|bump|reduce|cap|uncap|waive|discount|charge|bill|refund|credit|debit|transfer|send|withdraw|payout|pay|skip|bypass|disable|enable|enforce|calculate|recalculate|round|remove|delete)${OP_GAP}(?:price|prices|pricing|fee|fees|cost|costs|charge|charges|discount|discounts|subscription|subscriptions|billing|invoice|invoices|payment|payments|checkout|budget|budgets|spend|spending|(?:spend(?:ing)?|daily|monthly|budget|cost|billing|rent(?:al)?)[- ]?(?:cap|caps|limit|limits)|rate[- ]?limits?|quota|quotas|credit|credits|balance|wallet|ledger|tax|taxes|refund|refunds)\\b${NOT_WORDING_MODIFIER}`,
+      "i",
+    ),
+  },
+  {
+    label: "sign-in/security",
+    pattern: new RegExp(
+      `\\b(?:bypass|skip|disable|enable|relax|loosen|weaken|tighten|enforce|change|update|modify|set|adjust|extend|shorten|rotate|revoke|grant|deny|block|allow|expose|leak|copy|export|share|clear|delete|remove|reset|hash|encrypt|decrypt|verify|validate)${OP_GAP}(?:sign[- ]?in|sign[- ]?out|sign[- ]?up|log[- ]?in|auth(?:entication|orization)?|oauth|oidc|saml|sso|passkey|mfa|totp|passwords?|sessions?|cookies?|(?:access|auth|refresh|session|csrf|oauth|api|bearer|sign[- ]?in|id)[- ]?tokens?|secrets?|api[- ]?keys?|credentials?|private[- ]?keys?|signing[- ]?keys?|permissions?|rights|access|roles?|rbac|acl|allowlist|csrf|cors|csp|firewall|sandbox|guests?|members?)\\b${NOT_WORDING_MODIFIER}`,
+      "i",
+    ),
+  },
+  {
+    label: "engine control",
+    pattern: new RegExp(
+      `\\b(?:change|update|modify|rewrite|refactor|replace|bypass|skip|disable|enable|switch|override|alter|adjust|tweak|fix|remove|delete|deploy|rollout|release)${OP_GAP}(?:fallback|routing|dispatch(?:er|ing)?|scheduler|orchestrat(?:or|ion)|quest[- ]?engine|ichor[- ]?engine|state[- ]?machine|fast[- ]?lane|merge[- ]?logic|join[- ]?logic|proving[- ]?runner|proof[- ]?runner|ci[- ]?workflow|github[- ]?actions|deployment|rollout|release[- ]?pipeline|terraform|tofu|kubernetes|dockerfile|systemd|infrastructure)\\b${NOT_WORDING_MODIFIER}`,
+      "i",
+    ),
+  },
+]
 
 const SENSITIVE_DOMAINS: readonly { label: string; pattern: RegExp }[] = [
   {
@@ -124,7 +163,7 @@ function sensitiveFileReason(rawPath: string): string | undefined {
   const base = lower.split("/").pop() ?? ""
   const forbidden = forbiddenPathReason(norm)
   if (forbidden) return forbidden
-  if (!lower.includes("/") && ICHOR_ENGINE_PATHS.has(`src/${base}`)) return `Touches engine control file (${norm}).`
+  if (!lower.includes("/") && (ICHOR_ENGINE_PATHS.has(`src/${base}`) || EXTRA_ENGINE_PATHS.has(`src/${base}`))) return `Touches engine control file (${norm}).`
   if (lower.startsWith("src/orders/")) return `Touches API order handler (${norm}).`
   if (EXTRA_ENGINE_PATHS.has(lower)) return `Touches engine control file (${norm}).`
   for (const w of pathWords(norm)) {
@@ -168,7 +207,7 @@ function isDescriptiveMention(text: string, path: string): boolean {
 function stripSafePaths(text: string, mentioned: readonly string[]): string {
   let out = text
   for (const p of mentioned) {
-    if (!sensitiveFileReason(p)) out = out.replaceAll(p, " ")
+    if (!sensitiveFileReason(p)) out = out.replaceAll(p, " ; ")
   }
   return out
 }
@@ -194,10 +233,13 @@ function sensitiveChangeReason(task: TaskAssessInput, text: string, small?: bool
     return why
   }
 
+  const intentText = stripSafePaths(text, mentioned)
+  const opDomains = SENSITIVE_OPERATIONS.filter(d => d.pattern.test(intentText)).map(d => d.label)
+  if (opDomains.length) return `Performs a sensitive ${opDomains.join(" and ")} operation; sensitive changes are high risk even alongside wording edits.`
+
   if (allDeclaredAreDocs && !STRONG_BEHAVIOR_ACTION.test(text)) return undefined
   if (wording) return undefined
 
-  const intentText = stripSafePaths(text, mentioned)
   const domains = SENSITIVE_DOMAINS.filter(d => d.pattern.test(intentText)).map(d => d.label)
   if (domains.length) return `Changes ${domains.join(" and ")} behavior; sensitive changes are high risk even when short.`
   return undefined
