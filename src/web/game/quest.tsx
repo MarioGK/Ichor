@@ -1304,7 +1304,7 @@ function QuestOrders({
   const showStop = canAct && can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = canAct && can(q, "model") && !!(q.wants && !over(q))
 
-  const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || status.act.what === "first")
+  const showQuickAct = canAct && !!status.act && (status.act.what === "first" || (q.state === "paused" && !status.needs))
 
   const hasRow = showQuickAct || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !showModels && !additions.length) return shown && canAct ? voice.offers : null
@@ -2338,6 +2338,10 @@ export function QuestPageView({
 
   const handleMove = (m: Move) => {
     if (!canAct) return
+    if (m.target) {
+      navigate(m.target.href)
+      return
+    }
     if (m.id === "change") {
       setComposerMode(cur => (cur === "change" ? null : "change"))
       return
