@@ -1,9 +1,9 @@
-/** Addresses in words, such as /lantern/83-make-it-faster. Inside, Ichor names a place by ids ("w/ID/quest/ID", see `web/routes.ts`);
+/** Workspace names and stable quest numbers, such as /lantern/83. Inside, Ichor names a place by ids ("w/ID/quest/ID", see `web/routes.ts`);
  *  only here does one turn into the other. Pure, for the server and the page, and always with what the one who looks may see. */
 import type { Project, Quest } from "./types.ts"
 
 export type Space = Pick<Project, "id" | "name" | "names" | "named" | "was">
-export type Numbered = Pick<Quest, "id" | "n" | "project" | "title">
+export type Numbered = Pick<Quest, "id" | "n" | "project">
 
 /** What the server answers itself, by the first part of the path. A page never lies there. */
 export const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "media", "models", "open", "pdfjs", "push", "quota", "relay", "report", "share", "voice"]
@@ -79,7 +79,7 @@ export function words(inner: string, projects: readonly Space[], quests: readonl
   if (view === "setup") return say(name, "settings", ...tail)
   if (view !== "quest" || !rest[0]) return say(name, encode(decode(view)), ...tail)
   const q = quests.find(q => q.id === decode(rest[0]!) && q.project === p.id), [, sub = "", ...more] = rest
-  const quest = q ? [`${q.n}${plain(q.title) && `-${plain(q.title)}`}`] : ["quest", encode(decode(rest[0]))]
+  const quest = q ? [String(q.n)] : ["quest", encode(decode(rest[0]))]
   if (sub === "changes" && more[0]) return say(name, ...quest, sub, encode(decode(more[0])), ...spread(more.slice(1))) + query
   return say(name, ...quest, ...tail.slice(1)) + query
 }
@@ -102,7 +102,7 @@ export function inner(address: string, projects: readonly Space[], quests: reado
   if (second === "settings") return here(found, "w", id, "setup", ...rest)
   const n = /^\d+(?=-|$)/.exec(second)?.[0], numbered = second === "quest" && !!rest[0]
   if (!n && !numbered) return here(found, "w", id, second, ...rest)
-  // The number alone says which quest it is. The words behind it are for people.
+  // Older links may include a title after the number. Ignore it, even after a rename.
   const q = n && p ? quests.find(q => q.n === Number(n) && q.project === p.id) ?? quests.find(q => q.n === Number(n) && projects.some(p => p.id === q.project)) : undefined
   const [sub = "", ...more] = n ? rest : rest.slice(1)
   const tail = sub === "changes" && more.length > 1 ? [sub, more[0]!, gather(more.slice(1))] : [sub, ...more]

@@ -143,7 +143,7 @@ async function fallbacks(page: BrowserPage, touch: boolean) {
 
 async function navigation(page: BrowserPage, touch: boolean) {
   await activate(page, card(23), touch)
-  await page.waitFor('location.pathname === "/lantern/23-local-target" && !document.querySelector(".atlas-city-view")', "ordinary quest")
+  await page.waitFor('location.pathname === "/lantern/23" && !document.querySelector(".atlas-city-view")', "ordinary quest")
   await page.eval("history.back()")
   await page.waitFor(`location.pathname === "${city}" && ${element(card(23))}`, "quest return")
   await activate(page, world, touch)
