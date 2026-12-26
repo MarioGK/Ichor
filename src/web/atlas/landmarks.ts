@@ -83,12 +83,15 @@ function roadTo(home: { box: Box; art: Box }, city: { box: Box; art: Box }) {
     const bend = side * Math.min(60, Math.max(28, Math.abs(y - cy) * .38))
     return `M ${start} ${y} C ${start+bend} ${y} ${end+bend} ${cy} ${end} ${cy}`
   }
-  const start = x + side * (south ? a.w : home.art.w) * .46
+  // Short screens can put the southern gate level with the citadel label.
+  // Leave from the side facing that gate and keep the whole approach above the city name.
+  const beside = south && b.y < a.y + a.h + 16
+  const start = x + side * (beside ? a.w / 2 : (south ? a.w : home.art.w) * .46)
   const end = cx - side * city.art.w * .42
-  const y = south ? a.y + a.h * .8 : a.y - 10
+  const y = beside ? b.y - 18 : south ? a.y + a.h * .8 : a.y - 10
   const cy = b.y - 8
   const mx = (start + end) / 2
-  const bend = Math.min(48, Math.round(Math.hypot(start-end, y-cy) * .24))
+  const bend = Math.min(beside ? 8 : 48, Math.round(Math.hypot(start-end, y-cy) * .24))
   return `M ${start} ${y} C ${mx} ${y+bend} ${mx} ${cy-bend} ${end} ${cy}`
 }
 
