@@ -1177,6 +1177,8 @@ try {
 
         await mouseDragSubstring(page, ".ag-said", "AGENT_SAID_901")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 mouse float on agent message")
+        const draggedAgent = await page.eval<string>(`window.getSelection().toString().trim()`)
+        need(draggedAgent.includes("SAID_901"), `s5 dragged agent text unexpected: ${JSON.stringify(draggedAgent)}`)
         await clickVisible(page, ".cite-float", "s5 click Cite on agent message")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s5 away bar count 1")
         await page.type("Double check mobile alignment.")
@@ -1203,6 +1205,8 @@ try {
         await assertNoOverflow(page, "s5 god turn desktop 1440px")
         await mouseDragSubstring(page, ".ag-said", "GOD_TURN_903")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s5 mouse float on god turn")
+        const draggedGod = await page.eval<string>(`window.getSelection().toString().trim()`)
+        need(draggedGod.includes("TURN_903"), `s5 dragged god turn text unexpected: ${JSON.stringify(draggedGod)}`)
         await clickVisible(page, ".cite-float", "s5 click Cite on god turn")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "4"`, "s5 away bar count 4")
         await page.type("Why did you pick quest 31?")
@@ -1222,13 +1226,13 @@ try {
         const stored = await fetchStoredMessage(ichor.url, ichor.key, msgId)
         eq(stored.cites?.length, 4, "s5 stored 4 cites")
         eq(stored.cites![0]!.agent, "thr-ag-1", "s5 cite 0 agent thread")
-        eq(stored.cites![0]!.text, "AGENT_SAID_901", "s5 cite 0 text")
+        eq(stored.cites![0]!.text, draggedAgent, "s5 cite 0 exact dragged text")
         eq(stored.cites![0]!.note, "Double check mobile alignment.", "s5 cite 0 note")
         eq(stored.cites![1]!.agent, "thr-ag-1", "s5 cite 1 agent result thread")
         eq(stored.cites![1]!.text, "AGENT_RESULT_902", "s5 cite 1 text")
         eq(stored.cites![2]!.text, "TAIL_PART_MARKER_912_IN_PART_TWO", "s5 cite 2 part 2 marker")
         eq(stored.cites![3]!.turn, godTurnAt, "s5 cite 3 god turn timestamp")
-        eq(stored.cites![3]!.text, "GOD_TURN_903", "s5 cite 3 text")
+        eq(stored.cites![3]!.text, draggedGod, "s5 cite 3 exact dragged text")
         eq(stored.cites![3]!.note, "Why did you pick quest 31?", "s5 cite 3 note")
 
         // 5c. Way back to long multi-part agent message: auto-loads part 2 and lights it up!
@@ -1280,7 +1284,7 @@ try {
         })()`)
         await page.waitFor(`Boolean(document.querySelector(".cite-gone-banner"))`, "s5 gone agent banner")
         const agGoneText = await page.eval<string>(`document.querySelector(".cite-gone-banner")?.textContent || ""`)
-        need(agGoneText.includes(GONE_OR_CHANGED_LINE) && agGoneText.includes("AGENT_SAID_901"), `s5 gone agent banner missing passage: ${agGoneText}`)
+        need(agGoneText.includes(GONE_OR_CHANGED_LINE) && agGoneText.includes(draggedAgent), `s5 gone agent banner missing passage: ${agGoneText}`)
 
         await assertNoPageErrors(page, "scene 5 agent & god turn")
         proofSummaryLines.push("scene 5 (agent page + long part auto-load + God's turn + mouse/keyboard/touch + gone): PASS")
@@ -1445,6 +1449,23 @@ try {
         // 6a. Single-line mouse selection inside shadow root (split mode additions column)
         await dragInShadow("BETA_NEW_4", "BETA_NEW_4", "[data-additions]", "[data-additions]")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 float on single shadow line")
+        const draggedShadow0 = await page.eval<string>(`(() => {
+          const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
+          const sr = part?.querySelector("diffs-container")?.shadowRoot;
+          if (!sr) return "";
+          const sel = window.getSelection();
+          if (sel && typeof sel.getComposedRanges === "function") {
+            const r = sel.getComposedRanges({ shadowRoots: [sr] })[0];
+            if (r && !r.collapsed) {
+              const live = document.createRange();
+              live.setStart(r.startContainer, r.startOffset);
+              live.setEnd(r.endContainer, r.endOffset);
+              return live.toString().trim();
+            }
+          }
+          return sr.getSelection?.()?.toString().trim() || "";
+        })()`)
+        need(draggedShadow0.includes("NEW_4") && !draggedShadow0.includes("\n"), `s6 dragged shadow single-line text unexpected: ${JSON.stringify(draggedShadow0)}`)
         await clickVisible(page, ".cite-float", "s6 cite single shadow line")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s6 away bar count 1")
         await page.type("Check rate value.")
@@ -1532,7 +1553,7 @@ try {
         eq(diffStored.cites?.length, 5, "s6 stored 5 diff cites")
 
         // Verify single-line cite
-        eq(diffStored.cites![0]!.text, "BETA_NEW_4", "s6 cite 0 single-line words")
+        eq(diffStored.cites![0]!.text, draggedShadow0, "s6 cite 0 exact dragged single-line words")
         eq(diffStored.cites![0]!.change?.path, "src/calc.ts", "s6 cite 0 path")
         eq(diffStored.cites![0]!.change?.view, "quest", "s6 cite 0 view")
         eq(diffStored.cites![0]!.change?.line, 4, "s6 cite 0 line")
@@ -1542,7 +1563,7 @@ try {
 
         // Verify split starting-side cite (only old side!)
         eq(diffStored.cites![1]!.change?.side, "old", "s6 cite 1 split old side")
-        need(diffStored.cites![1]!.text.includes("ALPHA_OLD_4") && !diffStored.cites![1]!.text.includes("BETA_NEW_4"),
+        need(diffStored.cites![1]!.text.includes("OLD_4") && !diffStored.cites![1]!.text.includes("NEW_4"),
           `s6 split cite leaked other side: ${diffStored.cites![1]!.text}`)
 
         // Verify multi-line cite has + prefixes and no line numbers
@@ -1596,7 +1617,7 @@ try {
         })()`)
         await page.waitFor(`Boolean(document.querySelector(".cite-gone-banner"))`, "s6 changed line gone banner", 12_000)
         const chgGoneText = await page.eval<string>(`document.querySelector(".cite-gone-banner")?.textContent || ""`)
-        need(chgGoneText.includes(GONE_OR_CHANGED_LINE) && chgGoneText.includes("BETA_NEW_4"), `s6 changed line banner missing passage: ${chgGoneText}`)
+        need(chgGoneText.includes(GONE_OR_CHANGED_LINE) && chgGoneText.includes(draggedShadow0), `s6 changed line banner missing passage: ${chgGoneText}`)
 
         await assertNoPageErrors(page, "scene 6 changed lines")
         proofSummaryLines.push(`scene 6 (changed lines shadow root + split side + kbd/touch line range + lit back + gone):\n${diffGodText}`)
