@@ -109,6 +109,8 @@
   line-height: 1.35;
 }
 
+.effect-offer p small { display: block; margin-top: 2px; font-weight: 400; font-size: 12.5px; color: var(--dim) }
+
 .effect-offer .orders {
   justify-content: flex-end;
 }
@@ -304,7 +306,7 @@
 
 /* When one comes back: a line of light around each card or city with news. Only its edge, so that every word stays readable. */
 .back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict }
-.back-light { position: absolute; left: 0; top: 0; overflow: visible; --light: var(--blood-bright, var(--blood)) }
+.back-light { position: absolute; left: 0; top: 0; clip-path: inset(-8px); --light: var(--blood-bright, var(--blood)) }
 .back-light[data-tone="you"] { --light: var(--gold, #f2b632) }
 .back-light[data-tone="part"] { --light: var(--silver, #aab2c4) }
 .back-light > i { position: absolute; inset: 0; border: 2px solid var(--light); opacity: 0 }
@@ -314,7 +316,8 @@
 /* The answer to a tap, over what was tapped (effects/answer.ts). */
 .tap-answer { position: fixed; z-index: 45; pointer-events: none; contain: layout }
 .tap-answer > i { position: absolute; inset: 0; border: 2px solid var(--bright, #ff5565) }
-.tap-answer[data-kind="switch"], .tap-answer[data-kind="send"] { overflow: hidden }
-.tap-answer[data-kind="switch"] > i { inset: auto 0 0; height: 3px; border: 0; background: var(--bright, #ff5565) }
+.tap-answer[data-kind="send"] { overflow: hidden }
+.tap-answer[data-kind="switch"] > i { inset: auto 0 0; height: 3px; border: 0; transform-origin: 0 50%; background: var(--bright, #ff5565) }
+.tap-answer[data-side] > i { inset: 0 auto 0 0; width: 3px; height: auto }
 .tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, #ffffff66, transparent) }
 .gk-count { display: inline-block }

@@ -199,7 +199,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <NowNext status={status} />
 
-    <StepLine q={q} tasks={tasks} usualMap={usualMap} guest={!owner} now={now} />
+    <StepLine q={q} tasks={tasks} usualMap={usualMap} live={!!project?.live} archived={!!locked} guest={!owner} now={now} />
 
     {q.state === "asking" && q.plan?.summary && (
       <Clamp text={q.plan.summary} className="quest-summary" limit={full ? 360 : 180} />
@@ -304,8 +304,8 @@ export const QuestCard = memo(function QuestCard({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp

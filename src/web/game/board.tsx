@@ -17,7 +17,7 @@
  */
 import { sends } from "../device.ts"
 import { can, isOwner } from "../../rights.ts"
-import { Leaders, TavernView } from "./heroes.tsx"
+import { Leaders } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
 import {
   memo,
@@ -33,11 +33,12 @@ import { sortsThroughGod } from "../../additions.ts"
 import { hide } from "../../secret.ts"
 import {
   badge,
+  eta,
   needsYou,
   say,
   steps,
   usual,
-  usualWords,
+  type QuestEta,
   type QuestStep,
   type Status,
   type StatusGroup,
@@ -63,6 +64,7 @@ import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useOwner, useProjectArchived, useRole, useTasks, type State } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { EtaLine } from "../now.tsx"
 import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
@@ -105,10 +107,9 @@ export { questPath }
 
 const DONE_PAGE = 6
 const CHAIN_PREVIEW = 3
-const BOARD_TABS = [
+export const BOARD_TABS = [
   { id: "board", label: "Quests" },
   { id: "leaders", label: "Heroes" },
-  { id: "tavern", label: "Tavern" },
   { id: "trophies", label: "Trophies" },
 ] as const
 
@@ -413,7 +414,7 @@ export type BoardTelemetry = {
   todayLiveCount: number
   firstTryPct?: number
   medianMs?: number
-  nextLive?: { eta: Eta; quest: Quest }
+  nextLive?: { short: string; middle: number; quest: Quest }
   issues: {
     stuck: number
     failedNotes: number
@@ -547,22 +548,14 @@ export function computeBoardTelemetry({
     ? `Median time from wish to live across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
-  // 6. Soonest ETA among actively running quests (from src/web/counts.ts)
-  let nextLive: { eta: Eta; quest: Quest } | undefined
+  // 6. Soonest ETA among actively running quests (src/web/counts.ts), from status.ts eta()
+  let nextLive: { short: string; middle: number; quest: Quest } | undefined
   for (const q of runningList) {
     const qTasks = tasksByQuest.get(q.id) ?? []
-    const g = questGlance(q, {
-      tasks: qTasks,
-      project,
-      quests,
-      servers,
-      etaModel: model,
-      now,
-    })
-    const rawEta = g.eta
-    if (!rawEta) continue
-    if (!nextLive || rawEta.at < nextLive.eta.at) {
-      nextLive = { eta: rawEta, quest: q }
+    const est = eta(q, qTasks, usualMap, { now, live: !!project?.live })
+    if (!est?.known || !est.short) continue
+    if (!nextLive || est.middle < nextLive.middle) {
+      nextLive = { short: est.short, middle: est.middle, quest: q }
     }
   }
 
@@ -615,7 +608,7 @@ function buildSummarySentence({
   waitCount: number
   chains?: readonly WaitChainGroup[]
   todayCount: number
-  nextLive?: { eta: Eta; quest: Quest }
+  nextLive?: { short: string; middle: number; quest: Quest }
   guest?: boolean
   openSuggestions?: number
   limitWaits?: number
@@ -627,7 +620,7 @@ function buildSummarySentence({
   if (runCount > 0) parts.push(`${runCount} running`)
   if (waitCount > 0) parts.push(`${waitCount} waiting`)
   if (!guest && nextLive && runCount > 0) {
-    parts.push(`next live in ${formatAboutEta(nextLive.eta)}`)
+    parts.push(`next live in ${nextLive.short}`)
   } else if (parts.length < 3 && todayCount > 0) {
     parts.push(`${todayCount} live today`)
   }
@@ -895,14 +888,14 @@ const RunningPartySummary = memo(function RunningPartySummary({
   hero,
   workers,
   statusNow,
-  eta,
+  etaShort,
   owner,
   now: overrideNow,
 }: {
   hero?: Leader
   workers: readonly Doing[]
   statusNow: string
-  eta?: Eta
+  etaShort?: string
   owner: boolean
   now?: number
 }) {
@@ -938,7 +931,7 @@ const RunningPartySummary = memo(function RunningPartySummary({
         <span>{partyNames.length ? `${partyNames.join(" + ")} · ${compactNow}` : compactNow}</span>
       </span>
       {oldestSince !== undefined && <span className="gb-row-time">{formatSince(oldestSince, now)}</span>}
-      {eta && <span className="gb-row-eta">· {formatAboutEta(eta)}</span>}
+      {etaShort && <span className="gb-row-eta">· {etaShort}</span>}
     </span>
   )
   return tip ? <Tip text={tip} title="At work now">{content}</Tip> : content
@@ -953,19 +946,14 @@ function CardAge({ q, now: overrideNow }: { q: Quest; now?: number }) {
 
 /** Readable step words (>=12.5px) — rendered ONLY inside unfolded rows or standalone full cards. */
 function CardStepLine({
-  q,
   qSteps,
-  usualMap,
+  questEta,
   guest,
 }: {
-  q: Quest
   qSteps: readonly QuestStep[]
-  usualMap?: Usual
+  questEta?: QuestEta
   guest?: boolean
 }) {
-  const current = qSteps.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
-
   return (
     <div className="gb-steps-wrap">
       <ol className="gb-steps" data-way="" aria-label="Quest steps">
@@ -989,11 +977,7 @@ function CardStepLine({
           )
         })}
       </ol>
-      {usualText && current && (
-        <p className="gb-usual">
-          <span>{current.label}:</span> {usualText}
-        </p>
-      )}
+      {!guest && questEta && <EtaLine eta={questEta} />}
     </div>
   )
 }
@@ -1302,6 +1286,11 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, hero, project, allQuests, servers, modelProp, usualMap, titleOf, owner, locked, refNow],
   )
 
+  const questEta = useMemo(
+    () => eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }),
+    [q, tasks, usualMap, refNow, owner, project?.live, locked],
+  )
+
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
   const showNeeds = canAct && status.needs && rowKind === "you"
@@ -1335,7 +1324,7 @@ export const QuestCardView = memo(function QuestCardView({
           hero={owner ? hero : undefined}
           workers={owner ? glance.now : []}
           statusNow={status.now}
-          eta={owner ? glance.eta : undefined}
+          etaShort={questEta?.short}
           owner={owner}
           now={overrideNow}
         />
@@ -1444,7 +1433,7 @@ export const QuestCardView = memo(function QuestCardView({
 
           {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
 
-          <CardStepLine q={q} qSteps={qSteps} usualMap={usualMap} guest={!owner} />
+          <CardStepLine qSteps={qSteps} questEta={questEta} guest={!owner} />
 
           {q.state === "asking" && q.plan?.summary && (
             <Clamp text={q.plan.summary} className="gb-summary" limit={full ? 360 : 180} />
@@ -1530,8 +1519,8 @@ export const QuestCard = memo(function QuestCard({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
@@ -1925,9 +1914,12 @@ export const QuestsView = memo(function QuestsView({
     const pids = new Set(quests.map(q => q.project))
     if (project) pids.add(project.id)
     const m = new Map<string, Usual>()
-    for (const pid of pids) m.set(pid, usual(source, tasks, pid))
+    for (const pid of pids) {
+      const p = projectById.get(pid) ?? (project?.id === pid ? project : undefined)
+      m.set(pid, usual(source, tasks, pid, { live: !!p?.live }))
+    }
     return m
-  }, [guest, allQuests, quests, tasks, project])
+  }, [guest, allQuests, quests, tasks, project, projectById])
 
   const etaModelByProject = useMemo(() => {
     if (guest) return new Map<string, EtaModel>()
@@ -2869,7 +2861,6 @@ export function Board({
         )}
 
         {tab === "leaders" ? <Leaders project={project!} chosen={quest} />
-          : tab === "tavern" ? <TavernView project={project!} chosen={quest} />
           : tab === "trophies" ? <TrophyHall project={project!} />
           : <QuestsView
           quests={boardQuests}
