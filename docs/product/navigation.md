@@ -31,4 +31,6 @@ Use workspace setup for the name, repository, people, models, servers and releas
 
 Quest #83 in Lantern opens at `/lantern/83`. Renaming the quest leaves its link unchanged. Older links that include a title still open the same quest and show the shorter address. Internally the app uses workspace and quest IDs. Older room links lead into the associated workspace. A bookmark still goes through [access checks](access.md).
 
+Quest numbers belong to the workspace in the link. If Lantern has no quest #83, or a link pairs Lantern with another workspace’s quest ID, you’ll see **This quest is gone**. Ichor won’t open the other workspace or offer actions for its quest. Choose the correct workspace, open **List** and copy the link from the quest there. Bookmarks using a former workspace name still work. See the [address checks](../../deploy/tests/address.ts) and [owner and member browser checks](../../deploy/tests/address-page.ts).
+
 Check [address translation](../../src/address.ts), [diff collection](../../src/changes.ts), the [citadel route test](../../deploy/tests/atlas-citadel-route.ts) and the [quest page test](../../deploy/tests/questpage.ts). When changing navigation, try a direct link after reload and Back on both phone and desktop.

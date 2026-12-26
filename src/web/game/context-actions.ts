@@ -55,11 +55,16 @@ export function actionsFor(target: Element, project?: string): Context | undefin
   if (link && (!/^https?:$/.test(link.protocol) || link.hasAttribute("download"))) return
   const internal = link && link.origin === location.origin && isPage(link.pathname)
   const path = nav?.dataset.nav ?? (internal ? innerOf(link.pathname + link.search + link.hash) : undefined)
-  const route = path && allowed(path) ? parseRoute(path) : undefined
+  const parsed = path ? parseRoute(path) : undefined
+  const questLink = parsed?.name === "workspace-quest" || parsed?.name === "workspace-agent"
+  const linked = questLink && live.quest.find(q => q.id === parsed.quest && q.project === parsed.id)
+  if (questLink && !linked) return
+  const route = path && allowed(path) ? parsed : undefined
   const row = target.closest<HTMLElement>("[data-party],[data-quest],[data-place]")
   const id = row?.dataset.party ?? row?.dataset.quest ?? row?.dataset.place
-  const qid = route?.name === "workspace-quest" && !route.target ? route.quest : link || nav ? undefined : id
-  const q = !guest && qid && live.quest.find(q => q.id === qid)
+  const q = !guest && (route?.name === "workspace-quest" && !route.target
+    ? linked
+    : !link && !nav && id && live.quest.find(q => q.id === id))
   if (q) {
     const scope = { at: "w", id: q.project } as const
     const quest = questHref(scope, q.id)
