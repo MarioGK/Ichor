@@ -2,6 +2,7 @@
 import { memo } from "react"
 import type { Report } from "../types.ts"
 import { Button } from "./game/kit.tsx"
+import { Icon } from "./icons.tsx"
 import { Markdown } from "./markdown.tsx"
 import { shortModel } from "./promises.tsx"
 
@@ -19,10 +20,10 @@ export const ReportView = memo(function ReportView({ report, canAct, tell, linkO
   return <section className="report" aria-label="The answer" data-target="report" {...cite}>
     <p className="report-short">{report.short}</p>
     {report.text && (long(report.text)
-      ? <details className="report-fold"><summary>Read the full report</summary><Markdown text={report.text} /></details>
+      ? <details className="report-fold"><summary><Icon name="down" size={16} />Read the full report</summary><Markdown text={report.text} /></details>
       : <Markdown text={report.text} />)}
     {report.parts?.map((p, i) => <details key={i} className="report-fold">
-      <summary><span>{p.title}</span>{p.model && <code title={p.model}>{shortModel(p.model)}</code>}</summary>
+      <summary><Icon name="down" size={16} /><span>{p.title}</span>{p.model && <code title={p.model}>{shortModel(p.model)}</code>}</summary>
       <Markdown text={p.text} />
     </details>)}
     {!!report.suggests.length && <ul className="report-suggests" aria-label="Suggested next">

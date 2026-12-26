@@ -1386,7 +1386,7 @@ function admitLine() {
       }, ...closeWait(q))
     } else if (d.action === "named") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
-      if (blockers.length) holdBehind(q, blockers, { why: buildsOnWhy(blockers), ...(q.ready === undefined && { ready: now }) })
+      if (blockers.length) holdBehind(q, blockers, { why: buildsOnWhy(blockers), recordWaited: true, ...(q.ready === undefined && { ready: now }) })
     } else {
       holdRoom(q, now)
     }
@@ -1442,7 +1442,8 @@ async function planning(p: Project, q: Kept) {
     const keepBranch = !!q.replanned || !!q.advice || doneTasks.length > 0
     const fromWords = !existing.length && !q.replanned && !q.advice
     if (!q.anyway) {
-      const blockers = buildOnBlockers(q, { afterOnly: !fromWords })
+      // A quest that it builds on by name only has to have a plan: then this one is planned too, and is written the minute the other is live.
+      const blockers = buildOnBlockers(q, { afterOnly: !fromWords }).filter(o => (q.after ?? []).includes(o.n) || !o.plan)
       if (blockers.length) {
         holdBehind(q, blockers, { why: buildsOnWhy(blockers) })
         return
@@ -1488,7 +1489,7 @@ fi`
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
       message: files => keepBranch
         ? prompts.replan(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt })
-        : prompts.leader(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
+        : prompts.leader(p, q, { on: buildOnBlockers(q), brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
     if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
@@ -1530,8 +1531,9 @@ fi`
     }
     return false
   }
+  const named = new Set(buildsOnNumbers(now))
   if (!now.absentAsked) {
-    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n))
+    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o) && !named.has(o.n)).map(o => o.n))
     const waitNums = readWaits(a.waits, now.n, openSet)
     if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })))) return
   }
@@ -1576,7 +1578,7 @@ fi`
   let latest = now
   if (!now.absentAsked) {
     const paths = lookOnly(all_) ? [] : planPaths(tasks)
-    const openNums = all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n)
+    const openNums = all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o) && !named.has(o.n)).map(o => o.n)
     if (paths.length && openNums.length) {
       const found = await findAbsentFiles(p, now, paths, openNums, { keepBranch })
       if (get("project", p.id)?.archived) return
@@ -1616,7 +1618,7 @@ fi`
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   const rest = now.clock?.again ? clean(a.rest, 8_000) : ""
-  if (rest && !next.rest) nextQuest(p, next, [rest], tasks.map(t => t.title))
+  if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
@@ -1660,8 +1662,26 @@ fi`, { B })
   return "done"
 }
 
+/** A part that only measures or tries out what the others made. Nothing waits for it. */
+const onlyTries = (t: Task, all_: Task[]) => (t.role === "tester" || (t.role !== "scout" && t.role !== "repair" && /^(?:measure|try|test|check|verify|prove|compare|benchmark)\b/i.test(t.title)))
+  && !all_.some(o => o.after.includes(t.n))
+
 async function working(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
+  {
+    // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
+    const all_ = tasksOf(q), left = all_.filter(t => t.state !== "done" && onlyTries(t, all_))
+    if (left.length && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
+      for (const t of left) {
+        if (t.run && !t.run.ended) void halt(t.run)
+        taskWaits.delete(t.id)
+        remove("task", t.id)
+      }
+      record(q, { what: "step", step: "cut", why: `Left out, so that it holds up nothing: ${left.map(t => t.title).join("; ")}` })
+      move(q, { rest: { ...q.rest, what: [...(q.rest?.what ?? []), ...left.map(t => t.title)] } })
+      return
+    }
+  }
   const tasks = tasksOf(q)
   if (!tasks.length) return void move(q, { state: "planning", leader: undefined })
   if (!hasBegun(q, tasks)) {
@@ -3259,7 +3279,7 @@ function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
   })
   const now = get("quest", made.id) as Kept | undefined
   if (now) save("quest", { ...now, after: [...new Set([...(now.after ?? []), q.n])] } as Kept)
-  move(q, { rest: { quest: made.n, what: left.map(l => oneLine(l).slice(0, 200)) } })
+  move(q, { rest: { quest: made.n, what: [...((fresh(q) ?? q).rest?.what ?? []), ...left.map(l => oneLine(l).slice(0, 200))] } })
   return made
 }
 
@@ -3278,7 +3298,7 @@ function keepHour(p: Project, q: Kept): boolean {
   const t = minutesOf(q)
   if (t < HOUR.cut) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
-  if (q.state === "working" && t < HOUR.all && done.length && open.length && !q.rest) {
+  if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)
       taskWaits.delete(x.id)

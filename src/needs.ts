@@ -102,6 +102,8 @@ export const RULE = {
     asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
     push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
     done: { yes: false, why: "Delivery notice; stands in chat." },
+    cut: { yes: false, why: "Says that the finished part goes live and the rest is the next quest; stands in chat." },
+    late: { yes: false, why: "Says that a quest starts again smaller after its hour; stands in chat." },
     told: { yes: false, why: "Cross-workspace delivery notice; stands in chat." },
     waits: { yes: true, why: "Needs the owner when saved with asks:true and about for an owner-blocked note; otherwise waits on its own." },
     missed: { yes: false, why: "Chat notice for a failed note; the failed note itself creates the unread need." },
