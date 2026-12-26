@@ -13,13 +13,14 @@ const leader = (proof: Prove[]) => json({
   tasks: [{ n: 1, title: "Update value", brief: "Change value.txt", role: "builder", done_means: "Value is compatible", files: ["value.txt"], after: [], proof }],
 })
 
-function advance(p: Project, files: Record<string, string> = {}) {
+function advance(p: Project, files: Record<string, string> = {}, branch = "main") {
   const dir = `${root}/new-main`
   gitCmd(["clone", "-q", p.url, dir])
-  for (const [name, text] of Object.entries({ ...files, newer: "main\n" })) writeFileSync(`${dir}/${name}`, text)
+  for (const [name, text] of Object.entries(files)) writeFileSync(`${dir}/${name}`, text)
+  if (branch === "main") writeFileSync(`${dir}/newer`, "main\n")
   gitCmd(["add", "-A"], dir)
-  gitCmd(["commit", "-qm", "Advance main"], dir)
-  gitCmd(["push", "-q", "origin", "main"], dir)
+  gitCmd(["commit", "-qm", `Advance ${branch}`], dir)
+  gitCmd(["push", "-q", "origin", `HEAD:refs/heads/${branch}`], dir)
   rmSync(dir, { recursive: true, force: true })
 }
 
@@ -73,6 +74,53 @@ function useTrialBun() {
   symlinkSync(process.execPath, `${root}/bin/bun`)
   writeFileSync(`${root}/.bash_profile`, 'export PATH="$HOME/bin:$PATH"\n')
 }
+
+await scenario("joined proof reliability Bun aliases run once through proveAll and cover the merged check", async c => {
+  useTrialBun()
+  const { joinAll, proveAll } = await import("../../src/engine/together.ts")
+  const p = c.project({}, {
+    "deploy/check.ts": `import { appendFileSync } from "node:fs"
+appendFileSync("${log}", Bun.spawnSync(["git", "rev-parse", "HEAD^{tree}"]).stdout)`,
+  })
+  advance(p, { "work.txt": "quest" }, "ichor/q1")
+  advance(p, { "package.json": JSON.stringify({ packageManager: "bun@1.2.0", scripts: { check: "bun deploy/check.ts" } }) })
+  const commit = gitCmd(["--git-dir", p.url, "rev-parse", "ichor/q1"]).trim()
+  const q = c.store.save("quest", { id: c.store.newId(), project: p.id, n: 1, title: "Check aliases", goal: "Run once", state: "pushing", round: 1, at: Date.now(), commit })
+  const j = await joinAll(p, [q])
+  need(!("wait" in j) && j.newer && j.checks?.includes("bun run check"), JSON.stringify(j))
+  const on = c.store.get("server", "alpha")!
+  const planned = (run: string) => c.store.save("task", {
+    id: `${q.id}-1`, quest: q.id, n: 1, title: "Check", brief: "Check", after: [], state: "done", tries: 1, prove: [{ run }],
+  })
+  const aliases = ["bun ./deploy/check.ts", "bun run deploy/check.ts", "bun run ./deploy/check.ts", "bun check"]
+  const { checkKey, readChecks } = await import("../../src/merged-checks.ts")
+  const canonical = provingMod.proveKey({ run: "bun run check" })
+  for (const [i, run] of aliases.entries()) {
+    need(checkKey({ run, exit: 1 }, j) !== canonical, `Wrong exit counted: ${run}`)
+    c.store.save("quest", { ...q, proofs: undefined })
+    planned(run)
+    const fresh = await proveAll(p, on, [q], j, () => false, true)
+    need(fresh instanceof Map, JSON.stringify(fresh))
+    const proof = fresh.get(q.id)?.find(pr => pr.what.run === run)
+    need(proof?.state === "ok" && proof.now?.tree === j.tree, JSON.stringify(fresh.get(q.id)))
+    need(runs().length === i + 1 && runs()[i] === j.tree, `Duplicate or missing ${run}: ${runs()}`)
+
+    c.store.save("quest", { ...q, proofs: [proof] })
+    planned("bun run check")
+    const covered = await proveAll(p, on, [q], j, () => false, true)
+    need(covered instanceof Map && covered.get(q.id)?.[0]?.now?.key === proof.now.key && runs().length === i + 1,
+      `Existing proof for ${run} did not cover bun run check: ${runs()}`)
+  }
+  for (const hook of ["precheck", "postcheck"]) {
+    const pkg = { packageManager: "bun", scripts: { check: "bun run ./deploy/check.ts", [hook]: "bun extra.ts" } }
+    const hooked = readChecks(`@package ${Buffer.from(JSON.stringify(pkg)).toString("base64")}`)
+    need(checkKey({ run: "bun check" }, hooked) === canonical, "Named checks include hooks.")
+    need(checkKey({ run: "bun ./deploy/check.ts" }, hooked) !== canonical, `A direct file skipped ${hook}.`)
+  }
+  for (const run of ["bun ./check", "bun run deploy/tests.ts", "bun check --quick", "bun run ./deploy/check.ts || true"]) {
+    need(checkKey({ run }, j) !== canonical, `Unrelated proof counted: ${run}`)
+  }
+})
 
 await scenario("joined proof reliability equivalent invocations run the merged repository check once", async c => {
   useTrialBun()

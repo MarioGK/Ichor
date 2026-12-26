@@ -22,6 +22,12 @@ done`
 
 type RepositoryChecks = { checks?: readonly string[]; checkScript?: string }
 
+// Only normalize file invocations. A package script name and a file with that name are distinct.
+function bunFile(run: string) {
+  const file = /^bun[ \t]+(?:run[ \t]+)?(?:\.\/)*([\w./-]+\.[cm]?[jt]sx?)$/.exec(run)?.[1]
+  return file ? `bun ${file}` : run
+}
+
 export function readChecks(out: string) {
   let checkScript = /^@check-script (.+)$/m.exec(out)?.[1]
   const checks = [...out.matchAll(/^@check ((?:make|just) check|(?:bun|pnpm|yarn|npm) run check)$/gm)].map(m => m[1]!)
@@ -35,7 +41,7 @@ export function readChecks(out: string) {
           ?? (/^(bun\.|deploy\/)/.test(lock) ? "bun" : lock.startsWith("pnpm") ? "pnpm" : lock === "yarn.lock" ? "yarn" : "npm")
         checks.push(`${manager} run check`)
         // A direct script omits lifecycle hooks. Keep only a simple invocation, never arbitrary shell text.
-        const script = pkg.scripts.check.trim()
+        const script = bunFile(pkg.scripts.check.trim())
         if (!pkg.scripts.precheck && !pkg.scripts.postcheck && /^(bun|node|bash) [\w./-]+$/.test(script)) checkScript = script
       }
     } catch { /* No readable script declaration. */ }
@@ -48,7 +54,9 @@ export function checkKey(what: Prove, repo?: RepositoryChecks) {
   const check = repo?.checks?.find(run => run.endsWith(" run check"))
   if (!check || !what.run || (what.exit ?? 0) !== 0) return proveKey(what)
   const run = what.run.trim().replace(/^bun install --frozen-lockfile\s*&&\s*/, "")
-  return proveKey(run === check || run === repo?.checkScript ? { run: check } : what)
+  const named = run === check || (check === "bun run check" && /^bun[ \t]+(?:run[ \t]+)?check$/.test(run))
+  const direct = repo?.checkScript && bunFile(run) === bunFile(repo.checkScript)
+  return proveKey(named || direct ? { run: check } : what)
 }
 
 export function coveredChecks(tree: string, proofs: readonly Proof[], repo?: RepositoryChecks) {
