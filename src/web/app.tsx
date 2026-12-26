@@ -13,6 +13,7 @@ import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
+import { usePageGlide } from "./game/pages.ts"
 import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
@@ -203,6 +204,7 @@ function App() {
     ? live.message.reduce((max, m) => (m.project === project.id && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
+  usePageGlide({ page: live.seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
   useNotify({ live, route, page, view, project, asks })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {

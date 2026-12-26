@@ -639,13 +639,34 @@ function questLine(q: Quest): string {
 const parseFiles = (out: string, tag = "@file ") =>
   [...new Set(out.split("\n").filter(l => l.startsWith(tag)).map(l => l.slice(tag.length).trim()).filter(Boolean))].slice(0, 40)
 
-function markMainMoved(p: Project, by?: Quest) {
-  const at = Date.now(), label = by ? questLine(by) : undefined
+function markMainMoved(p: Project, by?: Quest, label = by && questLine(by)) {
+  const at = Date.now()
   for (const o of all("quest") as Kept[]) {
     if (o.project !== p.id || o.id === by?.id) continue
     if (o.state === "delivered" || o.state === "stopped" || o.state === "going") continue
     save("quest", { ...o, moved: { at, by: label ?? o.moved?.by } } as Kept)
   }
+}
+
+/** Many pushes in a row are taken in together: the first at once, the others a minute later. */
+const TOGETHER_MS = Number(process.env.ICHOR_TOGETHER_MS ?? 60_000)
+const marked = new Map<string, number>()
+const toMark = new Map<string, ReturnType<typeof setTimeout>>()
+/**
+ * GitHub says that the main branch of a workspace moved, so its open quests take it in now and not only when they are about to go live.
+ * What Ichor pushed itself is known already. While Ichor pushes, it is not clear yet whose commit it is, so that is waited for.
+ */
+export function mainMoved(project: string, commit: string, subject = "") {
+  const p = get("project", project)
+  if (!p || p.archived || all("quest").some(q => q.project === project && q.commit === commit)) return
+  // Only a push of somebody else takes the place of one that waits here.
+  clearTimeout(toMark.get(project))
+  toMark.delete(project)
+  const wait = busy.has(`land ${project}`) ? 500 : (marked.get(project) ?? 0) + TOGETHER_MS - Date.now()
+  if (wait > 0) return void toMark.set(project, setTimeout(() => mainMoved(project, commit, subject), wait))
+  marked.set(project, Date.now())
+  const words = clean(subject, 180)
+  markMainMoved(p, undefined, words ? `main: ${words}` : undefined)
 }
 
 function noteAhead(q: Quest, subject: string) {

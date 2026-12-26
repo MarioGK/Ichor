@@ -6,8 +6,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { gzipSync } from "node:zlib"
+import { freePort } from "./side.ts"
 
-const root = mkdtempSync("/tmp/ichor-relay-"), port = 20_000 + Math.floor(Math.random() * 20_000), origin = `http://127.0.0.1:${port}`
+const root = mkdtempSync("/tmp/ichor-relay-"), port = freePort(), origin = `http://127.0.0.1:${port}`
 const MODEL_KEY = "model-key-0123456789abcdef", GITHUB_TOKEN = "github-token-0123456789abcdef"
 let passed = 0
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what); passed++ }
@@ -231,10 +232,8 @@ for (const format of ["sha1", "sha256"]) {
 
   // Many new branches make a request that Git packs with gzip.
   const head = await must(own("-C", seed, "rev-parse", "HEAD"))
-  for (let i = 0; i < 40; i++) {
-    const c = await must(own("-C", seed, "commit-tree", `${head}^{tree}`, "-p", head, "-m", `b${i}`))
-    await must(own("-C", seed, "push", "-q", bare(name), `${c}:refs/heads/b${i}`))
-  }
+  const made = await Promise.all(Array.from({ length: 40 }, (_, i) => must(own("-C", seed, "commit-tree", `${head}^{tree}`, "-p", head, "-m", `b${i}`))))
+  await must(own("-C", seed, "push", "-q", bare(name), ...made.map((c, i) => `${c}:refs/heads/b${i}`)))
   asked.length = 0
   const fetched = await git("-C", work, "fetch", "-q", "origin")
   need(fetched.ok && await must(git("-C", work, "rev-parse", "origin/b39")), `Fetch (${format}): ${fetched.err}`)
