@@ -1,3 +1,4 @@
+import { markFirstPlan } from "../../src/first.ts"
 import { buildsOnNumbers } from "../../src/quests.ts"
 
 const failures: string[] = []
@@ -90,6 +91,30 @@ checkParse("wait for quest 4", [1, 2, 3, 4], "Build on quest 1", ["depende da qu
 
 checkParse("Build on the changes from quest 3", [3])
 checkParse("Depende da API da quest 3", [3])
+for (const goal of [
+  "Depends on the output of quest 3",
+  "Build on the schema from quest 3",
+  "Depende do resultado da quest 3",
+  "Depende do banco da quest 3",
+  "Build on the database migration from quest 3",
+  "Depende do banco de dados da quest 3",
+]) {
+  checkParse(goal, [3])
+  const posted = { project: "p", state: "posted" } as const
+  const { updates } = markFirstPlan("target", [
+    { ...posted, id: "source", n: 3 },
+    { ...posted, id: "target", n: 4, goal },
+  ], 1)
+  cases++
+  if (updates.find(q => q.id === "target")?.first?.with.join() !== "3"
+    || updates.find(q => q.id === "source")?.firstFor !== 4) {
+    failures.push(`Priority for ${goal} should move up quest 3, got ${JSON.stringify(updates)}`)
+  }
+}
+checkParse("Depends on the authentication contract from quests 3-5", [3, 4, 5])
+checkParse("Não depende do banco da quest 3, mas depende do relatório da quest 4", [4])
+checkParse("Based on what we read in quest 3", [])
+checkParse("Com base no que vimos da quest 3", [])
 checkParse("Depende da API que vi na quest 3", [])
 checkParse("Build on the changes I saw in quest 3", [])
 checkParse("Build on quest 3 - update docs", [3])

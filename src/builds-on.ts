@@ -25,7 +25,11 @@ const cues = [
 // Consume a whole negated cue, so "not build on top of" cannot retry at "on top of".
 const negative = "(?:not|never|without|no|não|nao|nunca|sem|[a-z]+n['’]t)(?: (?:to|be|se))? "
 const article = "(?:(?:the|a|o|as|os) )?"
-const work = "(?:(?:(?:work|changes?|code|api) (?:of|from|in)|(?:trabalho|mudanças?|alterações|código|api) d(?:e|[ao]s?)) " + article + ")?"
+// Accept a short name linked to its source ("database schema from", "banco de dados da").
+// Don't cross a clause or a personal observation to reach an incidental quest mention.
+const clause = "quests?|if|whether|when|while|why|how|where|what|that|which|i|we|you|they|and|but|not|se|quando|enquanto|porque|como|onde|que|eu|nós|vi|vimos|e|mas|não|nao"
+const nameWord = String.raw`(?!(?:${clause}) )\p{L}[\p{L}\p{N}_-]* `
+const work = `(?:(?:${nameWord}){1,3}(?:of|from|in|d(?:e|[ao]s?)) ${article}(?=quests?\\b|#))?`
 const cue = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(${negative})?(?:${cues}|(us(?:a|ar|e|ando))) ${article}${work}`,
   "giu",
