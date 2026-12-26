@@ -193,6 +193,10 @@ try {
   }
 
   // 2. Secret detection: positive and negative cases across supported languages, fixed choices.
+  for (const text of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"]) {
+    need(asksForSecret(text), "credential request must use settings")
+    need(parseAsk({ ask: [{ question: text }], about: "other" })?.secret, "credential question must not render free text")
+  }
   need(asksForSecret("What is the API key for Stripe?"), "api key detected")
   need(asksForSecret("Please enter the database password."), "password detected")
   need(asksForSecret("Share your GitHub token to continue."), "github token detected")
@@ -795,6 +799,16 @@ process.exit(1)
         "raw stored Spanish password ask with about=other must still refuse 'pretend-pass-27'")
       eq(store.get("quest", esBypass.q.id)?.questions?.[0]?.answer, undefined,
         "raw stored Spanish password ask must never store refused answer")
+
+      for (const [i, text] of ["Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN"].entries()) {
+        const id = "q-credential-" + i
+        const raw = mkRestricted(id, 760 + i, {
+          id: id + "-q1", n: 1, who: "task", task: 1, thread: id, server: "alpha", at: now,
+          parts: [{ text, choices: [] }], about: "other", kind: "asked", state: "open",
+        })
+        eq(answerQuestion(raw.q.id, id + "-q1", "arbitrary reply", "owner").ok, false, "credentials require settings")
+        eq(store.get("quest", raw.q.id)?.questions?.[0]?.answer, undefined, "no credential reply stored")
+      }
 
       // 15b. Unread question refuses arbitrary text ("no") and accepts only Try again.
       const unr = mkRestricted("q-restrict-unread", 71, {

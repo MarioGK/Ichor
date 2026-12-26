@@ -83,6 +83,7 @@ export type Kept = Quest & {
   absentAsked?: boolean
   /** Pending shorter() feedback saved when a Leader tool question interrupted it. */
   retryShorter?: ShorterPending
+  leader?: Run & { absentRetry?: { since: number; at: number } }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }

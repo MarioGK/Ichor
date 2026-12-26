@@ -358,6 +358,13 @@ if (cmd === "thread" && sub === "send") {
   d.pendingQuestionRequestIds = null
   d.pendingRequests = undefined
   d.pendingQuestionCount = undefined
+  const refusal = threadPath(id) + ".refuse-send"
+  if (existsSync(refusal)) {
+    const attempts = Number(readFileSync(refusal, "utf8"))
+    writeFileSync(refusal, String(attempts + 1))
+    console.error("Trial rejected the Leader message.")
+    process.exit(1)
+  }
   d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })
   d.status = "running"
   d.updatedAt = new Date().toISOString()
