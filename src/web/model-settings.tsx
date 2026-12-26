@@ -20,7 +20,12 @@ export const MODEL_ITEMS = items({
   party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker" },
   judge: { name: "The Angel", what: "Tries to break what was built, before it goes live.", help: "Another maker than that of the party sees other faults.", words: "model ai check test" },
   helper: { name: "The helpers", what: "Do small jobs on the side.", help: "A quick and cheap one is enough.", words: "model ai small" },
-  fallback: { name: "When a model has reached its limit", what: "Go on with another one, or wait for the owner.", help: "The allowed models follow in their order. If none is allowed, one of another role is borrowed, so that the work never stands still.", words: "quota limit replace switch fallback" },
+  fallback: {
+    name: "When a model has reached its limit",
+    what: "Choose when another model can take over.",
+    help: "Go on with another tries the allowed models first. Ichor can borrow a model from another role only if no extra models are listed for this role. If none is available, work waits.",
+    words: "quota limit replace switch fallback",
+  },
 })
 const TIERS: readonly [Tier, string][] = [["god", "God"], ["leader", "Leader"], ["party", "Party"], ["judge", "Angel"], ["helper", "Helpers"]]
 
@@ -274,7 +279,13 @@ export function ModelSettings({
     <Section title="Build and check">{TIERS.slice(2).map(tierRow)}</Section>
 
     <Section title="When it gets tight">
-      <Choice s={MODEL_ITEMS.fallback} value={p.fallback ?? "ask"} usual="ask" options={[["ask", owner ? "Ask me" : "Ask the owner"], ["auto", "Go on with another"]]} save={fallback => keep({ fallback })} />
+      <Choice s={MODEL_ITEMS.fallback} value={p.fallback ?? "default"} usual="default"
+        options={[
+          ["default", "Default", "When a rule fits, another allowed model can take over automatically if available. If no rule fits or the owner chose the model for this work, Ichor won’t switch on its own."],
+          ["ask", owner ? "Ask me" : "Ask the owner", "Wait for the owner to choose another model or for the limit to reset, even when a rule fits."],
+          ["auto", "Go on with another", "Switch automatically when possible, even without a matching rule or when the owner chose the model."],
+        ]}
+        save={fallback => keep({ fallback: fallback === "default" ? null : fallback })} />
       {owner && <div className="ms-teach">
         <p className="dim">Say which model does which work, with your own examples.</p>
         <TeachLink project={p.id} />
