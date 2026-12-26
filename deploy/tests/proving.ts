@@ -1206,6 +1206,36 @@ console.log("final tail marker");
   need(rIso.proofs[0]!.now!.at !== 888888, "never reused cached run from another project")
   eq(rIso.proofs[0]!.now!.last, "own-project-ran", "executed afresh for own project")
   eq(countLines(countIso), 1, "project isolation ran once")
+
+  // 18g. Bounded timeouts (most: 1) never cache for before:true baseline runs: fresh hang passes once, same-limit re-run executes baseline afresh.
+  const baseSleepLog = `${root}/cache-before-bounded-base.txt`
+  const baseSleepCmd = `if [ "$(git rev-parse HEAD)" = "${c1}" ]; then echo base >> "${baseSleepLog}"; n=$(wc -l < "${baseSleepLog}" | tr -d '[:space:]'); if [ "$n" -eq 1 ]; then sleep 5; fi; fi; echo ok`
+  const rBefore1 = await prove(project, {
+    commit: c2,
+    base: c1,
+    most: 1,
+    wants: [{ run: baseSleepCmd, before: true }],
+  })
+  need("proofs" in rBefore1, "bounded before first prove returned proofs")
+  eq(rBefore1.proofs[0]!.state, "ok", "fresh baseline hang satisfies before:true on first run")
+  eq(rBefore1.proofs[0]!.now!.code, 0, "current commit exited 0 on first run")
+  eq(rBefore1.proofs[0]!.before!.late, true, "first baseline timed out under most:1")
+  eq(rBefore1.proofs[0]!.before!.code, null, "first baseline timeout has null exit")
+  eq(countLines(baseSleepLog), 1, "first prove executed baseline once")
+  saveQuest("q-cache-before-bounded", 112, rBefore1.proofs)
+
+  const rBefore2 = await prove(project, {
+    commit: c2,
+    base: c1,
+    most: 1,
+    wants: [{ run: baseSleepCmd, before: true }],
+  })
+  need("proofs" in rBefore2, "bounded before second prove returned proofs")
+  eq(rBefore2.proofs[0]!.state, "bad", "same-limit re-run must not reuse cached baseline timeout and must fail when baseline now passes")
+  eq(rBefore2.proofs[0]!.before!.code, 0, "second baseline executed afresh and exited 0")
+  need(!rBefore2.proofs[0]!.before!.late, "second baseline is not marked late")
+  need(rBefore2.proofs[0]!.why?.toLowerCase().includes("before"), `second prove explains baseline passed: ${rBefore2.proofs[0]!.why}`)
+  eq(countLines(baseSleepLog), 2, "same-limit re-run executed baseline a second time")
 }
 
 // --- 19. Fresh retry counts, final published passing retry, and no third ordinary attempt on rented servers ---

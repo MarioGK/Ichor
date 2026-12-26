@@ -930,7 +930,7 @@ export async function prove(
 
           const [nowRes, beforeRes] = await Promise.all([
             runOrReuse(server, p, nowSpec, job, expected),
-            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected, ...(bounded ? { bounded: true } : {}) }, job, expected),
+            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected }, job, expected),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
