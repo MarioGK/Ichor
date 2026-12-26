@@ -197,6 +197,32 @@ try {
   assert.deepEqual(replies(), [])
   await close(member, question.tag)
 
+  now += 24 * hour
+  const addresses = ["Use 10.0.0.1", "Use 10.0.0.2"]
+  const servers = ask("servers", "ann", "Which server?", addresses)
+  await silent()
+  const hidden = await alert(member, now + 120_000)
+  assert.deepEqual(hidden.keys, ["ask:servers"])
+  assert.equal(hidden.actions, undefined)
+  assert.doesNotMatch(JSON.stringify(hidden), /10\.0\.0\./)
+  const oldAction = auth.sha(JSON.stringify(["ask:servers", "Use (a server)"])).slice(0, 20)
+  assert.equal(await tap(member, hidden, oldAction), false)
+  assert.deepEqual(replies(), [])
+  store.remove("message", servers.id)
+  await close(member, hidden.tag)
+
+  now += 24 * hour
+  const mixed = ask("mixed", "ann", "Which server?", [addresses[0]!, "Use the backup"])
+  await silent()
+  const backup = await alert(member, now + 120_000)
+  assert.deepEqual(backup.actions?.map(a => a.title), ["Use the backup"])
+  // Change the original without invalidating the member view. The route must check the saved choices too.
+  store.saveQuiet("message", { ...mixed, answers: addresses })
+  assert.equal(await tap(member, backup, backup.actions![0]!.action), false)
+  assert.deepEqual(replies(), [])
+  store.remove("message", mixed.id)
+  await close(member, backup.tag)
+
   const keep = "Keep the old database"
   const use = "Use  the new database"
   for (const [index, answers] of [
