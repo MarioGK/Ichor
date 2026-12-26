@@ -681,7 +681,10 @@ export function useCamera(o: {
 
     const onPointerUp = (e: PointerEvent) => finishPointer(e.pointerId)
     const onPointerCancel = (e: PointerEvent) => finishPointer(e.pointerId)
-    const onLostCapture = (e: PointerEvent) => finishPointer(e.pointerId)
+    const onLostCapture = (e: PointerEvent) => {
+      if (e.target !== st) return
+      finishPointer(e.pointerId)
+    }
 
     const onClickCapture = (e: MouseEvent) => {
       if (!rt.swallowClick) return
