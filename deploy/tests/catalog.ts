@@ -27,6 +27,7 @@ if (!root) {
       ICHOR_HOME: `${tmp}/ichor`,
       T3CODE_HOME: `${tmp}/t3-alpha`,
       ICHOR_CATALOG_TEST_ROOT: tmp,
+      ICHOR_MCP_CATALOG_PROOF: process.env.ICHOR_MCP_CATALOG_PROOF ?? "",
     },
   })
   let code = 1
@@ -66,7 +67,9 @@ shift
 cmd="$1"
 printf '%s\\n' "$host" >> "${sshLog}"
 export T3CODE_HOME="${root}/t3-$host"
-exec bash -c "$cmd"
+# Keep the fake host's curl wrapper on PATH even where /etc/profile resets it.
+export ICHOR_RT="${process.execPath}"
+exec bash -c "\${cmd/bash -lc/bash --noprofile -lc}"
 `)
 chmodSync(`${binDir}/ssh`, 0o755)
 
@@ -207,6 +210,67 @@ function capabilitiesFor(who: "alpha" | "bravo" | "gamma", search?: string) {
   }
 }
 
+const focused = process.env.ICHOR_MCP_CATALOG_PROOF === "1"
+const issues: string[][] = []
+let scenario = ""
+let handshake = 0, notifications = 0, bases = 0, limitsRead = 0
+let currentSession = ""
+
+type RequestRpc = { id?: unknown; method?: string; params?: { name?: string; arguments?: { search?: string } } }
+
+async function proofReply(r: Request, rpc: RequestRpc) {
+  const envelope = { jsonrpc: "2.0", id: rpc.id }
+  if (rpc.method === "initialize") {
+    handshake++
+    if (r.headers.has("mcp-session-id")) return new Response(null, { status: 400 })
+    currentSession = crypto.randomUUID()
+    const headers = { "mcp-session-id": currentSession }
+    if (scenario === "timeout" && handshake === 1) await Bun.sleep(8000)
+    const result = { protocolVersion: "2025-06-18", capabilities: { tools: {} } }
+    if (scenario === "bad-init") return Response.json({ ...envelope, result, error: { code: -1, message: SECRET_EMAIL } }, { headers })
+    return Response.json({ ...envelope, result }, { headers })
+  }
+  if (r.headers.get("mcp-session-id") !== currentSession) return new Response(null, { status: 400 })
+  if (rpc.method === "notifications/initialized") {
+    notifications++
+    if (scenario === "bad-notify") return new Response(SECRET_PLAN, { status: 400 })
+    return new Response(null, { status: 202 })
+  }
+  if (rpc.method !== "tools/call" || rpc.params?.name !== "orchestrator_capabilities") return new Response(null, { status: 400 })
+  const search = rpc.params.arguments?.search
+  if (search) {
+    alphaState.searches.push(search)
+    alphaState.activeSearches++
+    alphaState.maxConcurrentSearches = Math.max(alphaState.maxConcurrentSearches, alphaState.activeSearches)
+    try { await Bun.sleep(40) } finally { alphaState.activeSearches-- }
+  } else {
+    bases++
+  }
+  const text = (caps: unknown) => ({ content: [{ type: "text", text: JSON.stringify(caps) }] })
+  const caps = capabilitiesFor("alpha", search)
+  const result = text(caps)
+  const plausible = { ...envelope, result }
+  if (!search) {
+    if (scenario === "denied") return Response.json(plausible, { status: 403 })
+    if ((scenario === "expired" && bases === 1) || scenario === "expired-twice") return Response.json(plausible, { status: 404 })
+    if (scenario === "wrong-id") return Response.json({ ...plausible, id: 900 })
+    if (scenario === "rpc-error") return Response.json({ ...plausible, error: { code: -1, message: SECRET_EMAIL } })
+    if (scenario === "tool-error") return Response.json({ ...envelope, result: { ...result, isError: true } })
+    if (scenario === "partial") return Response.json({ ...envelope, result: { omittedModels: 1 } })
+    if (scenario === "invalid-model") return Response.json({ ...envelope, result: { providers: [{ providerInstanceId: "codex", models: [null] }] } })
+    if (scenario === "multiline") {
+      const other = JSON.stringify({ ...envelope, id: 999, result: text({ providers: [] }) })
+      const valid = JSON.stringify({ ...envelope, result: { structuredContent: caps } }, null, 2)
+      return new Response(": ping\r\n\r\ndata: " + other + "\r\n\r\nevent: message\r\ndata: " +
+        valid.replaceAll("\n", "\r\ndata: ") + "\r\n\r\ndata: " + other + "\r\n\r\n", { headers: { "content-type": "text/event-stream" } })
+    }
+  } else if (search === "deepseek") {
+    if (scenario === "search-error") return Response.json({ ...envelope, result: { ...result, isError: true } })
+    if (scenario === "search-expired" && handshake === 1) return new Response(null, { status: 404 })
+  }
+  return Response.json(plausible)
+}
+
 const controlServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -217,7 +281,8 @@ const controlServer = Bun.serve({
     const st = who === "alpha" ? alphaState : who === "bravo" ? betaState : gammaState
 
     if (url.pathname.endsWith("/session/issue")) {
-      const body = await r.json() as { subject?: string }
+      const body = await r.json() as { subject?: string; args: string[] }
+      issues.push(body.args)
       const sessionId = `ses-${who}-${crypto.randomUUID().slice(0, 8)}`
       const token = `${SECRET_TOKEN_PREFIX}${who}-${crypto.randomUUID()}`
       st.sessions.set(sessionId, { sessionId, token, subject: body.subject ?? "" })
@@ -233,6 +298,7 @@ const controlServer = Bun.serve({
       return Response.json({ ok: true })
     }
     if (url.pathname.endsWith("/limits")) {
+      limitsRead++
       if (st.failLimits) return new Response("limits unavailable", { status: 500 })
       if (who === "alpha") {
         return Response.json({
@@ -297,7 +363,8 @@ const controlServer = Bun.serve({
       const tok = auth.startsWith("Bearer ") ? auth.slice(7) : ""
       const valid = [...st.sessions.values()].some(s => s.token === tok && s.subject === "mcp-client")
       if (!valid) return new Response("Unauthorized", { status: 401 })
-      const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string; arguments?: { search?: string } } }
+      const rpc = await r.json() as RequestRpc
+      if (focused) return proofReply(r, rpc)
       const sendRpc = (payload: unknown, extraHeaders: Record<string, string> = {}) => {
         if (st.mode === "sse") {
           const sse = `: ping\n\nevent: message\ndata: ${JSON.stringify(payload)}\n\n`
@@ -367,7 +434,7 @@ const keptOptions = (provider: string) => {
 }
 const [cmd, sub] = args
 if (cmd === "auth" && sub === "session" && args[2] === "issue") {
-  const r = await fetch(\`\${base}/session/issue\`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subject: flag("--subject") ?? "" }) })
+  const r = await fetch(\`\${base}/session/issue\`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args, subject: flag("--subject") ?? "" }) })
   console.log(await r.text()); process.exit(r.ok ? 0 : 1)
 }
 if (cmd === "auth" && sub === "session" && args[2] === "revoke") {
@@ -463,6 +530,67 @@ const origWarn = console.warn, origErr = console.error, origLog = console.log
 console.warn = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); origWarn(...a) }
 console.error = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); origErr(...a) }
 
+async function catalogProof() {
+  store.remove("server", "bravo")
+  store.save("server", { id: "unmeasured", ssh: "unmeasured", on: true })
+  let goodAt = 0, models = "", providers = ""
+  async function trial(name: string, ok: boolean, expectedInit = 1, expectedNotify = 1, expectedBase = 1) {
+    scenario = name
+    handshake = notifications = bases = limitsRead = 0
+    alphaState.searches.length = 0
+    alphaState.maxConcurrentSearches = 0
+    const issued = issues.length
+    const start = performance.now()
+    const first = catalog.refreshModels({ requireMeasured: true })
+    need(first === catalog.refreshModels({ requireMeasured: true }), "Refresh must be shared")
+    const list = await first
+    const ms = Math.round(performance.now() - start)
+    const server = list.servers[0]
+    const searches = alphaState.searches.length
+    origLog(`${name} ${ms}ms init=${handshake} notify=${notifications} base=${bases} searches=${searches} limits=${limitsRead} issue=${issues.length - issued} active=${alphaState.sessions.size} ok=${server?.ok} models=${list.models.length}`)
+    need(server?.id === "alpha" && list.servers.length === 1 && server.ok === ok, name + ": unexpected catalog status")
+    need(ms < 90000 && (name !== "timeout" || ms >= 5500 && ms < 20000), name + ": time budget")
+    need(handshake === expectedInit && notifications === expectedNotify && bases === expectedBase, name + ": unexpected request count")
+    need(issues.length === issued + 1 && issues[issued]?.join(" ") === "auth session issue --scope orchestration:read --subject mcp-client --ttl 5m --label ichor-models --json", name + ": credential scope or count")
+    need(!alphaState.sessions.size && alphaState.revoked.length === issues.length, name + ": credential left open")
+    need(!alphaState.activeSearches && alphaState.maxConcurrentSearches <= 5, name + ": search cleanup or concurrency")
+    need(readFileSync(sshLog, "utf8").trim().split("\n").every(host => host === "alpha"), name + ": contacted an ineligible host")
+    const cache = readFileSync(`${store.home}/models.json`, "utf8")
+    const persisted = JSON.parse(cache).servers[0]
+    const surfaces = [cache, JSON.stringify(list), logged.join("\n"), readFileSync(curlArgsLog, "utf8")]
+    for (const secret of [SECRET_TOKEN_PREFIX, SECRET_EMAIL, SECRET_DISPLAY, SECRET_PLAN, currentSession]) {
+      need(!surfaces.some(value => value.includes(secret)), name + ": private data leaked")
+    }
+    if (ok) {
+      need(server.goodAt === server.at && server.at > goodAt, name + ": refresh timestamp")
+      need(list.models.some(m => m.key === "opencode/deepseek/deepseek-chat"), name + ": missing search model")
+      need(list.models.some(m => m.key === "antigravity/gemini-4-neon"), name + ": missing base model")
+      need(list.models.some(m => m.servers[0]?.until === futureReset), name + ": missing CLI usage limit")
+      need(limitsRead === 1 && alphaState.maxConcurrentSearches >= 2, name + ": limits or parallel searches missing")
+      need(new Set(alphaState.searches).size === 14 && searches === (name === "search-expired" ? 15 : 14), name + ": replayed successful searches")
+      goodAt = server.at
+      models = JSON.stringify(list.models)
+      providers = JSON.stringify(persisted.providers)
+    } else {
+      need(server.goodAt === goodAt && server.at > goodAt && JSON.stringify(list.models) === models, name + ": lost last good catalog")
+      need(!persisted.ok && persisted.goodAt === goodAt && JSON.stringify(persisted.providers) === providers, name + ": lost persisted catalog")
+      need(searches === (name === "search-error" ? 5 : 0), name + ": continued after a failed request")
+      if (name === "denied") need(server.why === "Could not sign in on this server", "Denied credential not recognized")
+    }
+  }
+  for (let i = 0; i < 3; i++) await trial("json", true)
+  await trial("wrong-id", false)
+  await trial("multiline", true)
+  await trial("bad-init", false, 1, 0, 0)
+  await trial("bad-notify", false, 1, 1, 0)
+  for (const name of ["denied", "rpc-error", "tool-error", "partial", "invalid-model", "search-error"]) await trial(name, false)
+  await trial("expired", true, 2, 2, 2)
+  await trial("expired-twice", false, 2, 2, 2)
+  await trial("search-expired", true, 2, 2)
+  await trial("timeout", true, 2, 1)
+  origLog("Catalog MCP proof passed")
+}
+
 let exitCode = 0
 try {
   // 1. Pure helpers: naming, maker, level clamping, plainWhy, window matching, SSE/JSON parsing.
@@ -500,6 +628,12 @@ try {
   store.save("server", { id: "nap", ssh: "nap", on: true, rented: { instance: "i-nap", state: "asleep", made: Date.now() } })
   store.save("server", { id: "away", ssh: "away", on: true, load: { ...onlineLoad, online: false } })
   store.save("server", { id: "off", ssh: "off", on: false, load: onlineLoad })
+
+  if (focused) {
+    await catalogProof()
+    controlServer.stop(true)
+    process.exit(0)
+  }
 
   // 3. Refresh from alpha (JSON) and bravo (SSE). Concurrent calls coalesce to one refresh, and searches run side by side.
   alphaState.searchDelayMs = 200

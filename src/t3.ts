@@ -1,7 +1,9 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
+import { mcpEndpointScript } from "./t3-mcp.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT } from "./models.ts"
@@ -45,18 +47,14 @@ function serverModel(s: Server, model: string) {
 }
 
 // Keep the CLI verdict when truncation or a server alias would change it.
-function formatCliError(rawText: string, actual: string, selected: string) {
-  const raw = rawText.trim()
-  const display = raw.slice(0, 300) || "no word from it"
+function cliError(r: Ran, actual: string, selected: string) {
+  const raw = (r.err || r.out).trim()
+  const display = short(r)
   if (disabledForProject.test(raw) && !disabledForProject.test(display)) return raw.slice(0, 300)
   if (actual === selected && raw.length <= 300) return display
   const limited = LIMIT.test(raw, actual)
   if (limited === LIMIT.test(display, selected)) return display
   return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
-}
-
-function cliError(r: Ran, actual: string, selected: string) {
-  return formatCliError(r.err || r.out, actual, selected)
 }
 
 /** `claudeAgent/claude-opus-5-6:high` */
@@ -139,8 +137,8 @@ export type Listed = {
 }
 
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
-export async function listThreads(s: Server, p: Project): Promise<Listed[] | undefined> {
-  const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || { echo '[]'; exit 0; }; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", 30_000)
+export async function listThreads(s: Server, p: Project, ms = 30_000): Promise<Listed[] | undefined> {
+  const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || { echo '[]'; exit 0; }; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", ms)
   const list = r.ok ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
   return list as Listed[]
@@ -155,8 +153,8 @@ export async function listProjectThreads(s: Server, project: string): Promise<Li
 }
 
 /** The unsettled threads of the project with this title, newest first. `undefined` means that the server did not say. */
-async function titled(s: Server, p: Project, name: string): Promise<Listed[] | undefined> {
-  const list = await listThreads(s, p)
+async function titled(s: Server, p: Project, name: string, ms?: number): Promise<Listed[] | undefined> {
+  const list = await listThreads(s, p, ms)
   if (!list) return
   const oldName = name.includes("[ANGEL R") ? name.replace("[ANGEL R", "[JUDGE R") : undefined
   return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
@@ -271,8 +269,8 @@ export type ThreadShown = {
   error?: unknown
 }
 
-async function show(s: Server, thread: string, messages = 0): Promise<ThreadShown | Ran> {
-  const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
+async function show(s: Server, thread: string, messages = 0, ms = 25_000): Promise<ThreadShown | Ran> {
+  const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", ms)
   const d = read(r.out) as ThreadShown | undefined
   return d?.thread ? d : r
 }
@@ -324,15 +322,36 @@ export async function threadBranch(s: Server, thread: string): Promise<string | 
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
-async function started(s: Server, p: Project, name: string, branch: string, skip?: string) {
-  const list = await titled(s, p, name)
+async function started(s: Server, p: Project, name: string, branch: string, skip?: string, deadline?: number) {
+  const left = () => deadline ? Math.max(1, Math.min(5_000, deadline - Date.now())) : undefined
+  const list = await titled(s, p, name, left())
   if (!list) return undefined
   for (const t of list.filter(t => t.threadId !== skip).slice(0, 5)) {
-    const d = await show(s, t.threadId)
+    if (deadline && Date.now() >= deadline) return
+    const d = await show(s, t.threadId, 0, left())
     if (!("thread" in d)) return undefined
-    if (d.thread.branch === branch || (!d.thread.branch && d.thread.status === "preparing")) return { thread: t.threadId, link: d.thread.link }
+    if (d.thread.branch === branch || (!deadline && !d.thread.branch && d.thread.status === "preparing")) return { thread: t.threadId, link: d.thread.link }
   }
   return null
+}
+
+/** No reply (including an interrupted helper with empty stdout) is not a rejection. */
+export class SoundDeliveryUnknown extends AgentFailure {
+  constructor(readonly clientRequestId: string) {
+    super("Sound delivery is unknown. Check the T3 thread before trying again.")
+    this.name = "SoundDeliveryUnknown"
+  }
+}
+
+async function reconcileSound<T>(clientRequestId: string, check: (deadline: number) => Promise<T | null | undefined>): Promise<T> {
+  const deadline = Date.now() + 20_000
+  for (const delay of [0, 300, 1_000, 2_500]) {
+    if (Date.now() + delay >= deadline) break
+    if (delay) await Bun.sleep(delay)
+    const seen = await check(deadline).catch(() => undefined)
+    if (seen != null) return seen
+  }
+  throw new SoundDeliveryUnknown(clientRequestId)
 }
 
 export type SoundAttachment = {
@@ -379,6 +398,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 tmp=$(mktemp -d) || { echo "@err tmp"; exit 1; }
 cat > "$tmp/req.json"
@@ -402,14 +422,9 @@ re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 [[ "$out" =~ $re_sid ]] && sid="\${BASH_REMATCH[1]}"
 [[ "$out" =~ $re_tok ]] && tok="\${BASH_REMATCH[1]}"
 unset out
-[ -n "$tok" ] || { echo "@err auth"; exit 1; }
+[ -n "$sid" ] && [ -n "$tok" ] || { echo "@err auth"; exit 1; }
 
-mcp_out=$("$T3" mcp url --json 2>/dev/null) || { echo "@err url"; exit 1; }
-re_url='"url"[[:space:]]*:[[:space:]]*"([^"]+)"'
-url=""
-[[ "$mcp_out" =~ $re_url ]] && url="\${BASH_REMATCH[1]}"
-unset mcp_out
-[ -n "$url" ] || { echo "@err url"; exit 1; }
+${mcpEndpointScript}
 
 if [ "$rt_kind" = "js" ]; then
   origin=$(ICHOR_URL="$url" "$rt" -e 'console.log(new URL(process.env.ICHOR_URL).origin)' 2>/dev/null) || { echo "@err url"; exit 1; }
@@ -429,61 +444,52 @@ cat > "$tmp/helper.cjs" <<'JS'
 const fs = require("fs");
 const path = require("path");
 
-function parseMcp(raw) {
-  const t = String(raw || "").trim();
-  if (!t) return null;
-  try {
-    const o = JSON.parse(t);
-    if (o && typeof o === "object" && !Array.isArray(o)) return o;
-  } catch {}
-  let found = null;
-  for (const block of t.replace(/\\r\\n/g, "\\n").split("\\n\\n")) {
-    const lines = block.split("\\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).replace(/^ /, ""));
-    if (!lines.length) continue;
+const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
+const id = v => typeof v === "string" && v.trim().length > 0;
+function refusal(value) {
+  const text = String(value || "");
+  const error = (() => { try { return JSON.parse(text); } catch { return null; } })();
+  if (object(error) && error.code === "usage_limit_reached") {
+    const provider = error.providerInstanceId ?? error.provider;
+    if (typeof provider === "string" && /^[a-z0-9_-]{1,64}$/i.test(provider) && (!error.provider || error.provider === provider)) console.log("limit " + provider);
+  } else if (/is waiting on a permission approval/i.test(text)) console.log("approval");
+  else if (/thread was not found/i.test(text)) console.log("gone");
+  else if (/provider instance ["'][^"']+["'] is disabled for project/i.test(text)) console.log("disabled");
+  process.exit(1);
+}
+function result(raw) {
+  const expected = readJson("body.json").id;
+  const parse = text => { try { return JSON.parse(text); } catch { return null; } };
+  const json = parse(raw);
+  const replies = json ? [json] : raw.replace(/\\r\\n?/g, "\\n").split("\\n\\n").map(block =>
+    parse(block.split("\\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).replace(/^ /, "")).join("\\n")));
+  const matches = replies.filter(r => object(r) && r.id === expected);
+  const rpc = matches[0];
+  if (matches.length !== 1 || rpc.jsonrpc !== "2.0") process.exit(1);
+  if (expected === 500 && "error" in rpc && !("result" in rpc)) {
+    if ([-32700, -32600, -32601, -32602].includes(rpc.error?.code)) console.log("rejected");
+    process.exit(1);
+  }
+  if ("error" in rpc || !object(rpc.result)) process.exit(1);
+  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.content?.[0]?.text);
+  if ("isError" in rpc.result && rpc.result.isError !== false) process.exit(1);
+  return rpc.result;
+}
+
+function toolResult() {
+  const r = result(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if ("structuredContent" in r) {
+    if (!object(r.structuredContent)) process.exit(1);
+    return r.structuredContent;
+  }
+  for (const item of Array.isArray(r.content) ? r.content : []) {
+    if (item?.type !== "text" || typeof item.text !== "string") continue;
     try {
-      const o = JSON.parse(lines.join("\\n"));
-      if (o && typeof o === "object" && !Array.isArray(o)) {
-        if ("result" in o || !found) found = o;
-      }
+      const data = JSON.parse(item.text);
+      if (object(data)) return data;
     } catch {}
   }
-  return found;
-}
-
-function cleanErr(s, fallback) {
-  const t = String(s || "").replace(/Bearer\\s+\\S+/gi, "Bearer [redacted]").replace(/[\\x00-\\x1f\\x7f]+/g, " ").trim();
-  return (t || fallback).slice(0, 2000);
-}
-
-function toolResult(raw) {
-  const rpc = parseMcp(raw);
-  if (!rpc || typeof rpc !== "object") return [null, "bad_rpc", "ambiguous"];
-  if (rpc.error != null) {
-    const code = typeof rpc.error === "object" ? rpc.error.code : undefined;
-    const kind = code === -32700 || code === -32600 || code === -32601 || code === -32602 ? "rejected" : "ambiguous";
-    const msg = typeof rpc.error === "object" ? (rpc.error.message || JSON.stringify(rpc.error)) : String(rpc.error);
-    return [null, cleanErr(msg, "rpc_error"), kind];
-  }
-  const res = rpc.result;
-  if (!res || typeof res !== "object") return [null, "no_result", "ambiguous"];
-  if (res.isError === true) {
-    let txt = "";
-    for (const item of Array.isArray(res.content) ? res.content : []) {
-      if (item && typeof item === "object" && typeof item.text === "string") txt += item.text + " ";
-    }
-    return [null, cleanErr(txt, "tool_error"), "ambiguous"];
-  }
-  if (Array.isArray(res.content)) {
-    for (const item of res.content) {
-      if (item && typeof item === "object" && typeof item.text === "string") {
-        try {
-          const parsed = JSON.parse(item.text);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return [parsed, null, null];
-        } catch {}
-      }
-    }
-  }
-  return [res, null, null];
+  process.exit(1);
 }
 
 const [cmd, tmp, a3, a4, a5] = process.argv.slice(2);
@@ -491,6 +497,10 @@ const readJson = f => JSON.parse(fs.readFileSync(path.join(tmp, f), "utf8"));
 const writeJson = (f, v) => fs.writeFileSync(path.join(tmp, f), JSON.stringify(v));
 const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
 
+if (cmd === "init") {
+  const r = result(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  process.exit(r.protocolVersion === "2025-06-18" && object(r.capabilities) ? 0 : 1);
+}
 if (cmd === "meta") {
   const req = readJson("req.json");
   console.log(req.mode || "");
@@ -505,14 +515,13 @@ if (cmd === "proj_req") {
 }
 if (cmd === "proj_parse") {
   const rawTarget = a3, target = real(a3);
-  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
-  if (err || !data) { console.log("ERR"); process.exit(0); }
+  const data = toolResult();
   for (const p of Array.isArray(data.projects) ? data.projects : []) {
     if (!p || typeof p !== "object") continue;
     const wr = p.workspaceRoot || p.path || p.cwd || "";
     if (wr === rawTarget || (wr && real(wr) === target)) {
       const pid = p.id || p.projectId || "";
-      if (pid) { console.log("FOUND " + pid); process.exit(0); }
+      if (id(pid)) { console.log("FOUND " + pid); process.exit(0); }
     }
   }
   const nc = data.nextCursor;
@@ -537,12 +546,14 @@ if (cmd === "prep_parse") {
   const idx = Number(a3), orig = a4, size = Number(a5);
   const req = readJson("req.json");
   const att = req.attachments[idx];
-  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
-  if (err || !data) process.exit(1);
+  const data = toolResult();
   const aid = data.attachmentId || data.id;
-  let up = data.uploadUrl || "";
-  if (!up && data.relativeUrl) up = orig.replace(/\\/+$/, "") + "/" + String(data.relativeUrl).replace(/^\\/+/, "");
-  if (!aid || !up) process.exit(1);
+  const rel = data.relativeUrl;
+  if (!data.uploadUrl && typeof rel === "string" && (rel.startsWith("//") || rel.includes(":"))) process.exit(1);
+  const up = data.uploadUrl || (typeof rel === "string" && rel ? orig + "/" + rel.replace(/^\\//, "") : "");
+  // Compare the literal authority curl will receive, including the port.
+  if (!id(aid) || typeof up !== "string" || !up.startsWith(orig + "/") ||
+      /[\\x00-\\x20\\x7f\\\\#"]/.test(up) || new URL(up).origin !== orig) process.exit(1);
   const pf = path.join(tmp, "prepared.json");
   const cur = fs.existsSync(pf) ? JSON.parse(fs.readFileSync(pf, "utf8")) : [];
   cur.push({ type: "file", id: String(aid), name: att.name, mimeType: att.mimeType, sizeBytes: size });
@@ -571,30 +582,19 @@ if (cmd === "final_req") {
   writeJson("body.json", { jsonrpc: "2.0", id: 500, method: "tools/call", params: { name: tool, arguments: args } });
   process.exit(0);
 }
-if (cmd === "final_err") {
-  const f = path.join(tmp, "res.out");
-  if (!fs.existsSync(f)) process.exit(0);
-  const raw = fs.readFileSync(f, "utf8");
-  const rpc = parseMcp(raw);
-  if (rpc && rpc.error != null) {
-    const msg = typeof rpc.error === "object" ? (rpc.error.message || JSON.stringify(rpc.error)) : String(rpc.error);
-    console.log(cleanErr(msg, ""));
-    process.exit(0);
-  }
-  console.log(cleanErr(raw, ""));
-  process.exit(0);
-}
+if (cmd === "final_err") refusal(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
 if (cmd === "final_parse") {
   const req = readJson("req.json");
-  const [data, err, kind] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
-  if (err || !data) { console.log((kind === "rejected" ? "REJECTED " : "AMBIGUOUS ") + (err || "failed")); process.exit(1); }
+  const data = toolResult();
   if (req.mode === "launch") {
     const th = data.thread && typeof data.thread === "object" ? data.thread : {};
     const tid = data.threadId || th.threadId || th.id || data.id || "";
     const link = data.link || th.link || "";
-    if (!tid) { console.log("AMBIGUOUS no_thread_id"); process.exit(1); }
+    if (!id(tid) || typeof link !== "string") process.exit(1);
     console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
   } else {
+    if (!(data.ok === true && !("threadId" in data)) &&
+        (data.threadId !== req.threadId || !id(data.messageId) || !id(data.runId) || !id(data.status))) process.exit(1);
     console.log(JSON.stringify({ ok: true }));
   }
   process.exit(0);
@@ -605,68 +605,82 @@ else
 cat > "$tmp/helper.py" <<'PY'
 import json, os, re, sys
 
-def parse_mcp(raw):
-    raw = raw.strip()
-    if not raw:
-        return None
+def valid_id(v):
+    return isinstance(v, str) and bool(v.strip())
+
+def refusal(value):
+    text = str(value or "")
     try:
-        obj = json.loads(raw)
-        if isinstance(obj, dict):
-            return obj
-    except Exception:
-        pass
-    found = None
-    for block in raw.replace("\\r\\n", "\\n").split("\\n\\n"):
-        lines = [l[5:].lstrip(" ") for l in block.split("\\n") if l.startswith("data:")]
-        if not lines:
-            continue
-        try:
-            obj = json.loads("\\n".join(lines))
-            if isinstance(obj, dict):
-                if "result" in obj or found is None:
-                    found = obj
-        except Exception:
-            pass
-    return found
+        error = json.loads(text)
+    except ValueError:
+        error = None
+    if isinstance(error, dict) and error.get("code") == "usage_limit_reached":
+        provider = error.get("providerInstanceId", error.get("provider"))
+        if isinstance(provider, str) and re.fullmatch("[a-z0-9_-]{1,64}", provider, re.I) and error.get("provider", provider) == provider:
+            print("limit " + provider)
+    elif re.search("is waiting on a permission approval", text, re.I):
+        print("approval")
+    elif re.search("thread was not found", text, re.I):
+        print("gone")
+    elif re.search("""provider instance ["'][^"']+["'] is disabled for project""", text, re.I):
+        print("disabled")
+    sys.exit(1)
 
-def clean_err(s, fallback=""):
-    t = re.sub(r"Bearer\\s+\\S+", "Bearer [redacted]", str(s or ""), flags=re.I)
-    t = re.sub(r"[\\x00-\\x1f\\x7f]+", " ", t).strip()
-    return (t or fallback)[:2000]
+def result():
+    expected = json.load(open(os.path.join(tmp, "body.json")))["id"]
+    raw = open(os.path.join(tmp, "res.out")).read()
+    try:
+        replies = [json.loads(raw)]
+    except ValueError:
+        replies = []
+        for block in raw.split("\\n\\n"):
+            lines = [line[5:].lstrip(" ") for line in block.split("\\n") if line.startswith("data:")]
+            try:
+                replies.append(json.loads("\\n".join(lines)))
+            except ValueError:
+                pass
+    matches = [r for r in replies if isinstance(r, dict) and type(r.get("id")) in (int, float) and r["id"] == expected]
+    if len(matches) != 1:
+        sys.exit(1)
+    rpc = matches[0]
+    if rpc.get("jsonrpc") != "2.0":
+        sys.exit(1)
+    if expected == 500 and isinstance(rpc.get("error"), dict) and "result" not in rpc:
+        if rpc["error"].get("code") in (-32700, -32600, -32601, -32602):
+            print("rejected")
+        sys.exit(1)
+    if "error" in rpc or not isinstance(rpc.get("result"), dict):
+        sys.exit(1)
+    if expected == 500 and rpc["result"].get("isError") is True:
+        content = rpc["result"].get("content")
+        if isinstance(content, list) and content and isinstance(content[0], dict):
+            refusal(content[0].get("text"))
+    if rpc["result"].get("isError", False) is not False:
+        sys.exit(1)
+    return rpc["result"]
 
-def tool_result(raw):
-    rpc = parse_mcp(raw)
-    if not isinstance(rpc, dict):
-        return None, "bad_rpc", "ambiguous"
-    if "error" in rpc and rpc["error"] is not None:
-        err = rpc["error"]
-        code = err.get("code") if isinstance(err, dict) else None
-        kind = "rejected" if code in (-32700, -32600, -32601, -32602) else "ambiguous"
-        msg = (err.get("message") or json.dumps(err)) if isinstance(err, dict) else str(err)
-        return None, clean_err(msg, "rpc_error"), kind
-    res = rpc.get("result")
-    if not isinstance(res, dict):
-        return None, "no_result", "ambiguous"
-    if res.get("isError") is True:
-        txt = ""
-        for item in res.get("content") or []:
-            if isinstance(item, dict) and isinstance(item.get("text"), str):
-                txt += item["text"] + " "
-        return None, clean_err(txt, "tool_error"), "ambiguous"
-    content = res.get("content")
-    if isinstance(content, list):
-        for item in content:
-            if isinstance(item, dict) and isinstance(item.get("text"), str):
-                try:
-                    parsed = json.loads(item["text"])
-                    if isinstance(parsed, dict):
-                        return parsed, None, None
-                except Exception:
-                    pass
-    return res, None, None
+def tool_result():
+    r = result()
+    if "structuredContent" in r:
+        if not isinstance(r["structuredContent"], dict):
+            sys.exit(1)
+        return r["structuredContent"]
+    for item in r.get("content") or []:
+        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+            try:
+                data = json.loads(item["text"])
+                if isinstance(data, dict):
+                    return data
+            except ValueError:
+                pass
+    sys.exit(1)
 
 cmd = sys.argv[1]
 tmp = sys.argv[2]
+
+if cmd == "init":
+    r = result()
+    sys.exit(0 if r.get("protocolVersion") == "2025-06-18" and isinstance(r.get("capabilities"), dict) else 1)
 
 if cmd == "meta":
     req = json.load(open(os.path.join(tmp, "req.json")))
@@ -684,17 +698,14 @@ if cmd == "proj_req":
 if cmd == "proj_parse":
     target = os.path.realpath(sys.argv[3])
     raw_target = sys.argv[3]
-    data, err = tool_result(open(os.path.join(tmp, "res.out")).read())
-    if err or not isinstance(data, dict):
-        print("ERR")
-        sys.exit(0)
+    data = tool_result()
     for p in data.get("projects") or []:
         if not isinstance(p, dict):
             continue
         wr = p.get("workspaceRoot") or p.get("path") or p.get("cwd") or ""
         if wr == raw_target or (wr and os.path.realpath(wr) == target):
             pid = p.get("id") or p.get("projectId") or ""
-            if pid:
+            if valid_id(pid):
                 print("FOUND " + str(pid))
                 sys.exit(0)
     nc = data.get("nextCursor")
@@ -729,16 +740,13 @@ if cmd == "prep_parse":
     size = int(sys.argv[5])
     req = json.load(open(os.path.join(tmp, "req.json")))
     att = req["attachments"][idx]
-    data, err = tool_result(open(os.path.join(tmp, "res.out")).read())
-    if err or not isinstance(data, dict):
-        sys.exit(1)
+    data = tool_result()
     aid = data.get("attachmentId") or data.get("id")
-    up = data.get("uploadUrl") or ""
-    if not up:
-        rel = data.get("relativeUrl") or ""
-        if rel:
-            up = origin.rstrip("/") + "/" + rel.lstrip("/")
-    if not aid or not up:
+    rel = data.get("relativeUrl")
+    if not data.get("uploadUrl") and isinstance(rel, str) and (rel.startswith("//") or ":" in rel):
+        sys.exit(1)
+    up = data.get("uploadUrl") or (origin + "/" + (rel[1:] if rel.startswith("/") else rel) if isinstance(rel, str) and rel else "")
+    if not valid_id(aid) or not isinstance(up, str) or not up.startswith(origin + "/") or any(ord(c) <= 32 or ord(c) == 127 or c in '\\\\#"' for c in up):
         sys.exit(1)
     pf = os.path.join(tmp, "prepared.json")
     cur = json.load(open(pf)) if os.path.exists(pf) else []
@@ -769,35 +777,22 @@ if cmd == "final_req":
     sys.exit(0)
 
 if cmd == "final_err":
-    f = os.path.join(tmp, "res.out")
-    if not os.path.exists(f):
-        sys.exit(0)
-    raw = open(f).read()
-    rpc = parse_mcp(raw)
-    if isinstance(rpc, dict) and rpc.get("error") is not None:
-        err = rpc["error"]
-        msg = (err.get("message") or json.dumps(err)) if isinstance(err, dict) else str(err)
-        print(clean_err(msg, ""))
-        sys.exit(0)
-    print(clean_err(raw, ""))
-    sys.exit(0)
-
+    refusal(open(os.path.join(tmp, "res.out")).read())
 if cmd == "final_parse":
     req = json.load(open(os.path.join(tmp, "req.json")))
-    data, err, kind = tool_result(open(os.path.join(tmp, "res.out")).read())
-    if err or not isinstance(data, dict):
-        prefix = "REJECTED " if kind == "rejected" else "AMBIGUOUS "
-        print(prefix + str(err or "failed"))
-        sys.exit(1)
+    data = tool_result()
     if req["mode"] == "launch":
         th = data.get("thread") if isinstance(data.get("thread"), dict) else {}
         tid = data.get("threadId") or th.get("threadId") or th.get("id") or data.get("id") or ""
         link = data.get("link") or th.get("link") or ""
-        if not tid:
-            print("AMBIGUOUS no_thread_id")
+        if not valid_id(tid) or not isinstance(link, str):
+            print("ERR no_thread_id")
             sys.exit(1)
         print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
     else:
+        legacy = data.get("ok") is True and "threadId" not in data
+        if not legacy and (data.get("threadId") != req["threadId"] or not all(valid_id(data.get(k)) for k in ("messageId", "runId", "status"))):
+            sys.exit(1)
         print(json.dumps({"ok": True}))
     sys.exit(0)
 PY
@@ -808,11 +803,10 @@ mcp_sid=""
 mcp_post() {
   local body_file="$1"
   local code=""
-  rm -f "$tmp/res.out" "$tmp/res.hdr" "$tmp/res.code"
   if [ -n "$mcp_sid" ]; then
-    code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
+    code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -q -g --noproxy '*' -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
   else
-    code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\n' "$esc_tok" | curl -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
+    code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\n' "$esc_tok" | curl -q -g --noproxy '*' -sS -m 90 -K - -D "$tmp/res.hdr" -o "$tmp/res.out" -w '%{http_code}' -X POST --data-binary "@$body_file" "$url") || return 1
   fi
   printf '%s' "$code" > "$tmp/res.code"
   case "$code" in
@@ -827,10 +821,12 @@ if ! mcp_post "$tmp/body.json"; then
   case "$code" in 401|403) echo "@err auth" ;; *) echo "@err init" ;; esac
   exit 1
 fi
+helper init "$tmp" || { echo "@err init"; exit 1; }
 mcp_sid=$(awk 'tolower($0) ~ /^mcp-session-id:/{sub(/^[^:]*:[ \\t]*/,""); sub(/\\r$/,""); print; exit}' "$tmp/res.hdr")
 
+[[ "$mcp_sid" =~ ^[a-zA-Z0-9._:-]*$ ]] || { echo "@err init"; exit 1; }
 printf '%s' '{"jsonrpc":"2.0","method":"notifications/initialized"}' > "$tmp/body.json"
-mcp_post "$tmp/body.json" >/dev/null 2>&1 || true
+mcp_post "$tmp/body.json" >/dev/null 2>&1 || { echo "@err init"; exit 1; }
 
 { IFS= read -r mode; IFS= read -r scratch; IFS= read -r att_count; } < <(helper meta "$tmp")
 mode="\${mode:-}"
@@ -866,7 +862,7 @@ while [ "$i" -lt "$att_count" ]; do
   [ -n "$up_path" ] && [ -f "$up_path" ] || { echo "@err missing"; exit 1; }
   mcp_post "$tmp/body.json" || { echo "@err prepare"; exit 1; }
   up_url=$(helper prep_parse "$tmp" "$i" "$origin" "$up_size") || { echo "@err prepare"; exit 1; }
-  up_code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: %s"\\nheader = "Expect:"\\n' "$esc_tok" "$up_mime" | curl -sS -m 120 -K - -o "$tmp/up.out" -w '%{http_code}' -X POST --data-binary "@$up_path" "$up_url") || { echo "@err upload"; exit 1; }
+  up_code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: %s"\\nheader = "Expect:"\\nurl = "%s"\\n' "$esc_tok" "$up_mime" "$up_url" | curl -q -g --noproxy '*' -sS -m 120 -K - -o "$tmp/up.out" -w '%{http_code}' -X POST --data-binary "@$up_path" 2>/dev/null) || { echo "@err upload"; exit 1; }
   case "$up_code" in
     2*) ;;
     *) echo "@err upload $up_code"; exit 1 ;;
@@ -874,34 +870,21 @@ while [ "$i" -lt "$att_count" ]; do
   i=$((i + 1))
 done
 
-helper final_req "$tmp" "$project_id" || { echo "@err req"; exit 1; }
+helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+rm -f "$tmp/res.code" "$tmp/res.out"
 if ! mcp_post "$tmp/body.json"; then
-  code=$(cat "$tmp/res.code" 2>/dev/null || echo "")
-  detail=$(helper final_err "$tmp" 2>/dev/null || true)
-  case "$code" in
-    400|401|403|404|405|413|415|422)
-      printf '@err rejected http=%s %s\\n' "$code" "$detail" ;;
-    *)
-      printf '@err ambiguous http=%s %s\\n' "\${code:-0}" "$detail" ;;
-  esac
+  reason=""
+  if [ "$(cat "$tmp/res.code" 2>/dev/null)" = 429 ]; then reason=$(helper final_err "$tmp" || true); fi
+  echo "@err \${reason:-$mode}"
   exit 1
 fi
-if ! final_out=$(helper final_parse "$tmp"); then
-  case "$final_out" in
-    "REJECTED "*) printf '@err rejected %s\\n' "\${final_out#REJECTED }" ;;
-    "AMBIGUOUS "*) printf '@err ambiguous %s\\n' "\${final_out#AMBIGUOUS }" ;;
-    *) echo "@err ambiguous $mode" ;;
-  esac
-  exit 1
-fi
+final_out=$(helper final_parse "$tmp") || { echo "@err \${final_out:-$mode}"; exit 1; }
 printf '@ichor-mcp-ok %s\\n' "$final_out"
 `
 
-const PRE_SEND_ERRS = new Set(["tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload", "req"])
-
 type McpSoundResult =
   | { ok: true; threadId?: string; link?: string }
-  | { ok: false; err: string; rawErr: string; preSend: boolean; rejected: boolean; noProject?: boolean }
+  | { ok: false; err: string; preSend: boolean; noProject?: boolean }
 
 function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[] {
   return atts.map(a => ({
@@ -916,37 +899,27 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
-  if (r.ok && okLine) {
+  if (okLine) {
     try {
       const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
-      if (parsed?.ok) return { ok: true, threadId: parsed.threadId, link: parsed.link }
+      if (parsed?.ok === true && (payload.mode === "send" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
+        return { ok: true, threadId: parsed.threadId, link: parsed.link }
     } catch {}
   }
-  const errLine = r.out.match(/^@err ([^\n]+)$/m)?.[1]?.trim()
-  const errTag = errLine?.split(/\s+/)[0] ?? ""
-  const preSend = PRE_SEND_ERRS.has(errTag)
-  const rejected = errTag === "rejected"
-  let rawErr = errLine ? `sound ${errLine}` : short(r)
-  let err = rawErr
-  if (errLine && (rejected || errTag === "ambiguous")) {
-    const rest = errLine.slice(errTag.length).trim()
-    const httpMatch = /^http=(\d{1,3})(?:\s+(.*))?$/.exec(rest)
-    if (httpMatch) {
-      const code = httpMatch[1]!
-      const body = (httpMatch[2] ?? "").trim()
-      rawErr = body || `HTTP ${code}`
-      err = body || `sound HTTP ${code}`
-    } else {
-      rawErr = rest || `sound ${errTag}`
-      err = rawErr
-    }
+  const refusal = /^@err (limit [a-zA-Z0-9_-]{1,64}|gone|approval|disabled)$/.exec(r.out.trim())?.[1]
+  if (refusal === "gone") throw new AgentFailure("The agent is gone.", { gone: "agent" })
+  if (refusal === "approval") throw new AgentFailure("The agent waits for a permission that Ichor cannot give.", { refusal: "approval" })
+  if (refusal === "disabled") {
+    const why = 'provider instance "selected" is disabled for project'
+    throw new AgentFailure(why, { diagnostic: why })
   }
+  if (refusal?.startsWith("limit ")) throw new AgentFailure(refusal.slice(6) + " usage limit reached")
+  const errTag = /^@err ([a-z]+)(?: [0-9]{3})?$/.exec(r.out.trim())?.[1] ?? ""
+  const preSend = ["rejected", "tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload"].includes(errTag)
   return {
     ok: false,
-    err,
-    rawErr,
+    err: preSend ? `sound ${errTag}` : "Sound delivery is unknown.",
     preSend,
-    rejected,
     noProject: errTag === "noproject",
   }
 }
@@ -1045,15 +1018,17 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      const err = cliError(r, there, x.model)
-      return { err, retryable: !disabledForProject.test(said(r)) && !LIMIT.test(err, x.model) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      return { err: cliError(r, there, x.model), retryable: !disabledForProject.test(said(r)) && !LIMIT.test(said(r), there) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
-    const actualModel = there
     const hasSound = !!x.sound?.attachments.length
     let fallback: string | undefined
-    let ambiguous = false
     const clientRequestId = hasSound ? `ichor-start-${crypto.randomUUID()}` : ""
+    const recoverLaunch = async () => {
+      const found = await reconcileSound(clientRequestId, deadline =>
+        started(s, p, x.title, x.branch, replaceOld?.threadId, deadline))
+      return finish(made(found.thread, found.link))
+    }
     const modelSelection: Record<string, unknown> = {
       instanceId: m.provider,
       model: m.name,
@@ -1065,12 +1040,13 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
       if (there) return finish(made(there.thread, there.link))
-      if (there === null && !ambiguous) {
+      if (there === null) {
         if (!hasSound || fallback !== undefined) {
           const res = await cliStart(fallback ?? message)
           if ("thread" in res) return res
           why = res.err
           if (res.noProject) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
+          else if (fallback !== undefined) return await recoverLaunch()
           else if (!res.retryable) {
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
             if (after) return finish(made(after.thread, after.link))
@@ -1091,31 +1067,28 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
             return finish(made(res.threadId, link))
           }
-          if (res.ok) {
-            why = "sound launch returned no thread"
-            ambiguous = true
-          } else {
-            why = res.preSend ? res.err : formatCliError(res.rawErr, actualModel, x.model)
-          }
-          if (!res.ok && res.noProject) {
+          why = res.ok ? "sound launch returned no thread" : res.err
+          if (res.ok || !res.preSend) return await recoverLaunch()
+          if (res.noProject) {
             known.delete(`${s.id} ${p.id}`)
             await ready(s, p)
           } else {
-            if (!res.ok && !res.preSend && !res.rejected) ambiguous = true
             // Confirm the message did NOT arrive before ever falling back to words.
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
             if (after) return finish(made(after.thread, after.link))
-            if (disabledForProject.test(res.ok ? why : res.rawErr) || LIMIT.test(why, x.model)) break
-            if (after === null && !ambiguous) {
+            if (disabledForProject.test(why)) break
+            if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
-              // The fallback builder also updates the delivery record. A transient
-              // CLI failure must retry that same message, never switch back to sound.
+              // Only an explicit missing-project refusal permits another CLI start.
+              // Keep the built words and delivery record across registration.
               fallback = groupLine(p, x.title) + tellShape(fbBody, p)
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
               why = cliRes.err
-              if (!cliRes.retryable) break
+              if (!cliRes.noProject) return await recoverLaunch()
+              known.delete(`${s.id} ${p.id}`)
+              await ready(s, p)
             }
           }
         }
@@ -1138,16 +1111,19 @@ export async function startScratch(s: Server, x: { title: string; message: strin
     model: m.name,
     ...(level ? { options: { [opt.id]: level } } : {}),
   }
+  const clientRequestId = `ichor-hear-${crypto.randomUUID()}`
   const res = await runMcpSound(s, {}, {
     mode: "launch",
     scratch: true,
     title: x.title,
     message: x.message,
-    clientRequestId: `ichor-hear-${crypto.randomUUID()}`,
+    clientRequestId,
     modelSelection,
     attachments: sanitizeAttachments(x.attachments),
   }, 180_000)
-  if (!res.ok || !res.threadId) throw new Error(`The server ${s.id} started nothing: ${res.ok ? "no thread id" : res.err}`)
+  // A scratch probe has no project or branch to look up safely.
+  if (!res.ok && res.preSend) throw new Error(`The server ${s.id} started nothing: ${res.err}`)
+  if (!res.ok || !res.threadId) throw new SoundDeliveryUnknown(clientRequestId)
   const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
   return { server: s.id, thread: res.threadId, link, model: x.model, started: Date.now() }
 }
@@ -1218,7 +1194,7 @@ export type SendOpts = {
   god?: boolean
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
-  /** Optional local-only guard invoked after show and before each MCP sound or CLI dispatch including retries, with fresh runCount when known. */
+  /** Optional local-only guard invoked after show and before each sound or CLI dispatch including retries, with fresh runCount when known. */
   guard?: (curCount?: number) => boolean | Promise<boolean>
 }
 
@@ -1269,31 +1245,30 @@ function freshRunCount(t: ShownThread): number | undefined {
   return typeof t.runCount === "number" && Number.isFinite(t.runCount) ? t.runCount : undefined
 }
 
-function sendLimitFailure(r: Run, diag: string): AgentFailure {
-  // Only surface the normalized limit signal. Provider details stay private.
-  if (diag && LIMIT.test(diag, r.model)) {
-    return new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
-  }
-  return new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
+async function reconcileSend(s: Server, r: Run, prior: ThreadShown, text: string, clientRequestId: string) {
+  hear.unsure(r)
+  const matches = (m: ThreadMessage) => m?.role === "user" && m.text === text
+  const previous = Array.isArray(prior.messages) ? prior.messages.filter(matches) : []
+  const before = prior.thread.runCount
+  await reconcileSound(clientRequestId, async deadline => {
+    const seen = await show(s, r.thread, 12, Math.max(1, Math.min(5_000, deadline - Date.now())))
+    if (!("thread" in seen) || (prior.thread.branch && prior.thread.branch !== seen.thread.branch)) return
+    const { curPending, curQIds } = pendingInfo(prior.thread)
+    if (didArrive(seen.thread, undefined, curPending, curQIds)) return true
+    if (before === undefined || (seen.thread.runCount ?? 0) <= before) return
+    if (seen.messages?.some(m => matches(m) && (!previous.length ||
+      (m.runId && previous.every(old => old.runId && old.runId !== m.runId))))) return true
+  })
 }
 
-async function sendCli(
-  r: Run,
-  text: string,
-  s: Server,
-  answers: boolean,
-  initialBefore?: number,
-  guard?: (curCount?: number) => boolean | Promise<boolean>,
-  initialPending?: number,
-  initialQIds?: string[],
-) {
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: SendOpts["guard"], soundRequestId?: string, initialPending?: number, initialQIds?: string[]) {
   fits(text)
   let before = initialBefore
   let beforePending = initialPending
   let beforeQIds = initialQIds
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
-    const d = await show(s, r.thread)
+    const d = await show(s, r.thread, soundRequestId ? 12 : 0)
     if ("thread" in d) {
       if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
       throwIfAsking(d.thread, answers)
@@ -1304,11 +1279,12 @@ async function sendCli(
       beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return hear.unsure(r)
+      if (soundRequestId) return reconcileSend(s, r, d, text, soundRequestId)
       const raw = said(x)
       const typed = classifySendError(raw, r.server)
       if (typed) throw typed
       diag = cliError(x, serverModel(s, r.model), r.model)
-      if (disabledForProject.test(raw) || LIMIT.test(diag, r.model) || !passing.test(raw)) break
+      if (!passing.test(raw)) break
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
@@ -1317,7 +1293,11 @@ async function sendCli(
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw sendLimitFailure(r, diag)
+  // Only surface the normalized limit signal. Provider details stay private.
+  if (diag && LIMIT.test(diag, r.model)) {
+    throw new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
+  }
+  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
 export type Look = {
@@ -1351,68 +1331,38 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   text = tellShape(text)
   if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
-  const answers = !!opts?.answers
-  const actual = serverModel(s, r.model)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
-  let before: number | undefined
-  let beforePending: number | undefined
-  let beforeQIds: string[] | undefined
-  let ambiguous = false
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
-    const d = await show(s, r.thread)
+    const d = await show(s, r.thread, 12)
     if ("thread" in d) {
-      if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
-      if (!ambiguous) {
-        throwIfAsking(d.thread, answers)
-        if (opts?.guard && !(await opts.guard(freshRunCount(d.thread)))) throw new SendCancelled()
-        const { curPending, curQIds } = pendingInfo(d.thread)
-        before ??= d.thread.runCount ?? 0
-        beforePending ??= curPending
-        beforeQIds ??= curQIds
-        const res = await runMcpSound(s, {}, {
-          mode: "send",
-          threadId: r.thread,
-          message: text,
-          clientRequestId,
-          attachments: sanitizeAttachments(sound.attachments),
-        }, 180_000)
-        if (res.ok) return hear.unsure(r)
-        const typedRes = classifySendError(res.rawErr, r.server)
-        diag = formatCliError(res.rawErr, actual, r.model)
-        const blocked = disabledForProject.test(res.rawErr) || LIMIT.test(diag, r.model)
-        if (!res.preSend && !res.rejected) ambiguous = true
-        // Before falling back or reporting failure, check whether the message arrived on T3.
-        const check = await show(s, r.thread)
-        if ("thread" in check) {
-          if (didArrive(check.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
-          if (typedRes) throw typedRes
-          if (blocked) break
-          if (res.preSend || res.rejected) {
-            // Confirmed not arrived: fall back to sending words via the old CLI route.
-            const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
-            sound.onFallback?.("Could not send sound; sent words instead")
-            return sendCli(r, fb, s, answers, before, opts?.guard, beforePending, beforeQIds)
-          }
-        } else {
-          const rawCheck = said(check)
-          if (GONE.test(rawCheck)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: rawCheck.slice(0, 300) })
-          if (typedRes) throw typedRes
-          if (blocked) break
-          // Cannot confirm whether the message arrived; retry checking rather than sending twice.
-          if (!ambiguous) diag = short(check)
-          if (!passing.test(rawCheck)) break
-        }
+      throwIfAsking(d.thread, !!opts?.answers)
+      if (opts?.guard && !(await opts.guard(freshRunCount(d.thread)))) throw new SendCancelled()
+      const { curPending, curQIds } = pendingInfo(d.thread)
+      const before = d.thread.runCount
+      const res = await runMcpSound(s, {}, {
+        mode: "send",
+        threadId: r.thread,
+        message: text,
+        clientRequestId,
+        attachments: sanitizeAttachments(sound.attachments),
+      }, 180_000)
+      if (res.ok) return hear.unsure(r)
+      if (!res.preSend) {
+        return reconcileSend(s, r, d, text, clientRequestId)
       }
+      const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
+      sound.onFallback?.("Could not send sound; sent words instead")
+      return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, clientRequestId, curPending, curQIds)
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
-      if (!ambiguous) diag = short(d)
+      diag = short(d)
       if (!passing.test(raw)) break
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw sendLimitFailure(r, diag)
+  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
 

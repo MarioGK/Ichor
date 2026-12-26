@@ -26,7 +26,7 @@ export const retryTiming = { baseMs: 1_500, maxMs: 15_000, timeoutMs: TURN_MS }
 
 export type Kept = Project
 /** `back` is the answer of another God, which is not answered to it again. */
-export type Note = Message & { back?: boolean; soundFailed?: boolean }
+export type Note = Message & { back?: boolean; soundFailed?: boolean; soundUnknown?: string }
 
 export type TurnUpdate = { lane: string; turn: RunTurn | undefined }
 

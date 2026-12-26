@@ -20,6 +20,7 @@ import {
 } from "./model-list.ts"
 import { answers, rentedCan } from "./rent-models.ts"
 import { all, get, home, save } from "./store.ts"
+import { mcpEndpointScript } from "./t3-mcp.ts"
 import { cli } from "./t3.ts"
 import type { Server } from "./types.ts"
 
@@ -119,110 +120,182 @@ function saveCache() {
 
 loadCache()
 
-/**
- * Runs on the server itself: issues a short-lived MCP session token (kept in bash memory only, passed to curl via stdin),
- * initializes MCP, calls orchestrator_capabilities (plus searches when omittedModels > 0), reads usage limits, and
- * always revokes the session on exit.
- */
+/** Run beside T3. Only validated base and search results cross SSH, in request order. */
+const catalogClient = String.raw`
+const { execFile } = require("node:child_process")
+const token = require("node:fs").readFileSync(0, "utf8")
+const deadline = Date.now() + Number(process.env.BUDGET)
+const transient = new Error("transient")
+const denied = new Error("auth")
+const invalid = new Error("invalid")
+const object = x => x && typeof x === "object" && !Array.isArray(x)
+
+function response(body, id) {
+  const events = body.trimStart().startsWith("{") ? [body] :
+    body.split(/\r?\n\r?\n/).map(block => block.split(/\r?\n/)
+      .filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n"))
+  for (const event of events) {
+    if (!event) continue
+    let rpc
+    try { rpc = JSON.parse(event) } catch { continue }
+    if (!object(rpc) || rpc.id !== id) continue
+    if (rpc.jsonrpc !== "2.0" || "method" in rpc || "error" in rpc || !object(rpc.result)) throw invalid
+    return rpc.result
+  }
+  throw invalid
+}
+
+async function post(method, id, params, session) {
+  const ms = Math.min(id === 2 ? 20000 : 6000, deadline - Date.now())
+  if (ms <= 0) throw invalid
+  const headers = ["Authorization: Bearer " + token, "Content-Type: application/json",
+    "Accept: application/json, text/event-stream", "Expect:"]
+  if (method !== "initialize") headers.push("MCP-Protocol-Version: 2025-06-18")
+  if (session) headers.push("Mcp-Session-Id: " + session)
+  if (headers.some(h => /[\r\n]/.test(h))) throw invalid
+  const data = JSON.stringify({ jsonrpc: "2.0", id, method, params })
+  const raw = await new Promise((resolve, reject) => {
+    const child = execFile("curl", ["-q", "-si", "-m", String(ms / 1000), "-K", "-", "--data", data,
+      "--url", process.env.MCP_URL], { timeout: ms + 250, maxBuffer: 8000000 }, (err, stdout) => {
+      if (!err) resolve(stdout)
+      else reject(err.killed || [7, 18, 28, 52, 55, 56, 92].includes(Number(err.code)) ? transient : invalid)
+    })
+    child.stdin.on("error", () => {})
+    child.stdin.end(headers.map(h => "header = " + JSON.stringify(h) + "\n").join(""))
+  })
+  const split = raw.indexOf("\r\n\r\n")
+  if (split < 0) throw invalid
+  const head = raw.slice(0, split)
+  const status = Number(head.split(" ")[1])
+  if (status === 401 || status === 403) throw denied
+  if ((session && status === 404) || [408, 500, 502, 503, 504].includes(status)) throw transient
+  const body = raw.slice(split + 4)
+  if (id === undefined) {
+    if (status !== 202 || body.trim()) throw invalid
+    return
+  }
+  if (status !== 200) throw invalid
+  return { result: response(body, id), session: /^mcp-session-id:[ \t]*(.+)$/im.exec(head)?.[1].trim() }
+}
+
+async function initialize() {
+  const protocolVersion = "2025-06-18"
+  const { result, session } = await post("initialize", 1, {
+    protocolVersion, capabilities: {}, clientInfo: { name: "ichor", version: "1" },
+  })
+  if (result.protocolVersion !== protocolVersion || !object(result.capabilities?.tools)) throw invalid
+  await post("notifications/initialized", undefined, undefined, session)
+  return session
+}
+
+async function read(session, id, search) {
+  const { result } = await post("tools/call", id, {
+    name: "orchestrator_capabilities", arguments: search ? { search } : {},
+  }, session)
+  if ("isError" in result && result.isError !== false) throw invalid
+  let caps = result.structuredContent ?? result
+  if (!Array.isArray(caps.providers) && Array.isArray(result.content)) {
+    for (const item of result.content) {
+      if (item?.type !== "text" || typeof item.text !== "string") continue
+      try { caps = JSON.parse(item.text) } catch { continue }
+      if (Array.isArray(caps?.providers)) break
+    }
+  }
+  if (!Array.isArray(caps?.providers)) throw invalid
+  for (const p of caps.providers) {
+    if (typeof p?.providerInstanceId !== "string" || !p.providerInstanceId.trim()) throw invalid
+    if (p.models === undefined) continue
+    if (!Array.isArray(p.models) || p.models.some(m => typeof m?.id !== "string" || !m.id.trim())) throw invalid
+  }
+  return { providers: caps.providers }
+}
+
+async function collect() {
+  let session, base, recovered = false
+  async function start() {
+    session = await initialize()
+    base = await read(session, 2)
+  }
+  try { await start() } catch (e) {
+    if (e !== transient) throw e
+    recovered = true
+    await start()
+  }
+  const caps = [base]
+  if (base.providers.some(p => p.omittedModels > 0)) {
+    const terms = process.env.SEARCHES.split(" ")
+    for (let i = 0; i < terms.length; i += 5) {
+      let pending = terms.slice(i, i + 5).map((search, j) => ({ search, id: i + j + 3 }))
+      while (pending.length) {
+        const replies = await Promise.allSettled(pending.map(q => read(session, q.id, q.search)))
+        pending = pending.filter((q, j) => {
+          const r = replies[j]
+          if (r.status === "rejected") {
+            if (r.reason !== transient || recovered) throw r.reason
+            return true
+          }
+          caps[q.id - 2] = r.value
+          return false
+        })
+        if (pending.length) {
+          recovered = true
+          session = await initialize()
+        }
+      }
+    }
+  }
+  // One complete frame is required even if SSH cuts off midway through the searches.
+  console.log("@ichor-cap-begin\n" + JSON.stringify({ result: base, searches: caps.slice(1) }) + "\n@ichor-cap-end")
+}
+collect().catch(e => {
+  console.log(e === denied ? "@err auth" : "@err call")
+  process.exitCode = 1
+})
+`
+
+// Reserve time inside cli's 90 seconds for usage limits and revocation. The token
+// travels on stdin only. A fresh MCP handshake never issues a second credential.
 const READ_SCRIPT = `set -u
+SECONDS=0
 sid=""
-tok=""
-tmp=""
 cleanup() {
-  if [ -n "$tmp" ]; then
-    rm -rf "$tmp" >/dev/null 2>&1 || true
-  fi
   if [ -n "$sid" ]; then
-    "$T3" auth session revoke "$sid" >/dev/null 2>&1 || true
+    timeout -k 1 5 "$T3" auth session revoke "$sid" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
-out=$("$T3" auth session issue --scope orchestration:read --subject mcp-client --ttl 5m --label ichor-models --json) || { echo "@err auth"; exit 1; }
+rt=""
+for cand in "\${ICHOR_RT:-}" bun node "$HOME/.bun/bin/bun" "$HOME/.local/share/mise/shims/bun" "$HOME/.local/share/mise/shims/node"; do
+  [ -n "$cand" ] || continue
+  if "$cand" -e 'process.exit(0)' >/dev/null 2>&1; then rt="$cand"; break; fi
+done
+[ -n "$rt" ] || { echo "@err nort"; exit 1; }
+
+${mcpEndpointScript}
+
+out=$(timeout -k 1 8 "$T3" auth session issue --scope orchestration:read --subject mcp-client --ttl 5m --label ichor-models --json 2>/dev/null) || { echo "@err auth"; exit 1; }
 re_sid='"sessionId"[[:space:]]*:[[:space:]]*"([^"]+)"'
 re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 [[ "$out" =~ $re_sid ]] && sid="\${BASH_REMATCH[1]}"
+tok=""
 [[ "$out" =~ $re_tok ]] && tok="\${BASH_REMATCH[1]}"
 unset out
-[ -n "$tok" ] || { echo "@err auth"; exit 1; }
+[ -n "$tok" ] && [ -n "$sid" ] || { echo "@err auth"; exit 1; }
 
-mcp_out=$("$T3" mcp url --json 2>/dev/null) || { echo "@err url"; exit 1; }
-re_url='"url"[[:space:]]*:[[:space:]]*"([^"]+)"'
-url=""
-[[ "$mcp_out" =~ $re_url ]] && url="\${BASH_REMATCH[1]}"
-unset mcp_out
-[ -n "$url" ] || { echo "@err url"; exit 1; }
-
-bs='\\'
-dq='"'
-esc_tok=\${tok//"$bs"/"$bs$bs"}
-esc_tok=\${esc_tok//"$dq"/"$bs$dq"}
+budget=$((70 - SECONDS))
+[ "$budget" -gt 0 ] || { echo "@err call"; exit 1; }
+printf '%s' "$tok" | MCP_URL="$url" BUDGET=$((budget * 1000)) timeout -k 1 "$((budget + 2))" "$rt" -e "$(cat <<'JS'
+${catalogClient}
+JS
+)" 2>/dev/null || exit 1
 unset tok
 
-mcp_sid=""
-mcp_post() {
-  local mode="$1" data="$2"
-  if [ -n "$mcp_sid" ]; then
-    printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\nheader = "Mcp-Session-Id: %s"\\n' "$esc_tok" "$mcp_sid" | curl -sS -m 30 $mode -K - -X POST --data "$data" "$url"
-  else
-    printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: application/json"\\nheader = "Accept: application/json, text/event-stream"\\nheader = "Expect:"\\n' "$esc_tok" | curl -sS -m 30 $mode -K - -X POST --data "$data" "$url"
-  fi
-}
-
-init_res=$(mcp_post "-i" '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ichor","version":"1"}}}') || { echo "@err init"; exit 1; }
-status=$(printf '%s\\n' "$init_res" | awk 'NR==1{print $2; exit}')
-case "$status" in
-  2*) ;;
-  401|403) echo "@err auth"; exit 1 ;;
-  *) echo "@err init"; exit 1 ;;
-esac
-mcp_sid=$(printf '%s\\n' "$init_res" | awk '/^\\r?$/{exit} tolower($0) ~ /^mcp-session-id:/{sub(/^[^:]*:[ \\t]*/,""); sub(/\\r$/,""); print; exit}')
-unset init_res
-
-mcp_post "" '{"jsonrpc":"2.0","method":"notifications/initialized"}' >/dev/null || true
-
-base_res=$(mcp_post "" '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"orchestrator_capabilities","arguments":{}}}') || { echo "@err call"; exit 1; }
-printf '@ichor-cap-begin\\n%s\\n@ichor-cap-end\\n' "$base_res"
-
-re_omit='omittedModels\\\\?"[[:space:]]*:[[:space:]]*[1-9]'
-if [[ "$base_res" =~ $re_omit ]]; then
-  if tmp=$(mktemp -d); then
-    id=3
-    pids=""
-    n=0
-    for q in $SEARCHES; do
-      (
-        res=$(mcp_post "" "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":$id,\\"method\\":\\"tools/call\\",\\"params\\":{\\"name\\":\\"orchestrator_capabilities\\",\\"arguments\\":{\\"search\\":\\"$q\\"}}}") || exit 0
-        [ -n "$res" ] && printf '%s\\n' "$res" > "$tmp/$id"
-      ) &
-      pids="$pids $!"
-      id=$((id + 1))
-      n=$((n + 1))
-      if [ "$n" -ge 5 ]; then
-        for pid in $pids; do wait "$pid" || true; done
-        pids=""
-        n=0
-      fi
-    done
-    for pid in $pids; do wait "$pid" || true; done
-    i=3
-    while [ "$i" -lt "$id" ]; do
-      if [ -f "$tmp/$i" ]; then
-        printf '@ichor-cap-begin\\n'
-        cat "$tmp/$i"
-        printf '@ichor-cap-end\\n'
-      fi
-      i=$((i + 1))
-    done
-  fi
-fi
-unset base_res
-
-lim=$("$T3" usage limits 2>/dev/null || true)
+lim=$(timeout -k 1 7 "$T3" usage limits 2>/dev/null || true)
 if [ -n "$lim" ]; then
   printf '@ichor-limits-begin\\n%s\\n@ichor-limits-end\\n' "$lim"
 fi
-unset lim
 `
 
 type RawModel = { id?: unknown; label?: unknown; favorite?: unknown; options?: RawOption[] }
@@ -237,53 +310,6 @@ type RawProvider = {
 type RawCapabilities = { providers?: RawProvider[] }
 type ParsedLimitWindow = { id: string; usedPercent: number; resetsAt?: number }
 type ParsedAccountLimits = { driver: string; windows: ParsedLimitWindow[] }
-
-/** Extracts the JSON-RPC object from either a plain JSON or an SSE (`text/event-stream`) HTTP body. */
-export function parseMcpBody(raw: string): Record<string, unknown> | undefined {
-  const trimmed = raw.trim()
-  if (!trimmed) return undefined
-  try {
-    const obj = JSON.parse(trimmed)
-    if (obj && typeof obj === "object" && !Array.isArray(obj)) return obj as Record<string, unknown>
-  } catch {}
-  let found: Record<string, unknown> | undefined
-  const blocks = trimmed.split(/\r?\n\r?\n/)
-  for (const block of blocks) {
-    const dataLines: string[] = []
-    for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""))
-    }
-    if (!dataLines.length) continue
-    try {
-      const obj = JSON.parse(dataLines.join("\n"))
-      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-        const rec = obj as Record<string, unknown>
-        if ("result" in rec || !found) found = rec
-      }
-    } catch {}
-  }
-  return found
-}
-
-function extractCapabilities(raw: string): RawCapabilities | undefined {
-  const rpc = parseMcpBody(raw)
-  if (!rpc) return undefined
-  const result = rpc.result as Record<string, unknown> | undefined
-  if (!result || typeof result !== "object") return undefined
-  const content = result.content
-  if (Array.isArray(content)) {
-    for (const item of content) {
-      if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
-        try {
-          const parsed = JSON.parse((item as { text: string }).text) as RawCapabilities
-          if (parsed && Array.isArray(parsed.providers)) return parsed
-        } catch {}
-      }
-    }
-  }
-  if (Array.isArray(result.providers)) return result as unknown as RawCapabilities
-  return undefined
-}
 
 /** Parses `t3 usage limits` JSON and drops email, displayName, plan, account id, and sourceLabel immediately. */
 export function parseLimits(raw: string): ParsedAccountLimits[] {
@@ -440,14 +466,16 @@ function buildSnapshot(serverId: string, caps: RawCapabilities[], limits: Parsed
 async function readServer(s: Server): Promise<ServerSnapshot> {
   const r = await cli(s, READ_SCRIPT, { SEARCHES: SEARCH_TERMS }, "", 90_000)
   const now = Date.now()
-  const capBlocks = extractBlocks(r.out, "@ichor-cap-begin", "@ichor-cap-end")
-  const caps = capBlocks.map(extractCapabilities).filter((c): c is RawCapabilities => !!c)
-  if (!r.ok || !caps.length) {
+  const block = extractBlocks(r.out, "@ichor-cap-begin", "@ichor-cap-end")[0]
+  if (!r.ok || !block) {
     const errTag = r.out.match(/^@err (\w+)$/m)?.[1]
     const rawWhy = errTag === "auth" ? "not signed in" : r.err || errTag || "read failed"
     const why = plainWhy(rawWhy, "server")
     return failedSnapshot(s.id, snapshots.get(s.id), why, now)
   }
+  const { result, searches = [] } = JSON.parse(block) as { result: RawCapabilities; searches?: RawCapabilities[] }
+  const caps = [result, ...searches]
+  if (caps.some(cap => !Array.isArray(cap?.providers))) throw new Error("Invalid catalog")
   const limBlock = extractBlocks(r.out, "@ichor-limits-begin", "@ichor-limits-end")[0]
   const limits = limBlock ? parseLimits(limBlock) : []
   return buildSnapshot(s.id, caps, limits, now)

@@ -4,9 +4,9 @@
  * - opts.answers preserved on confirmed pre-send sound -> CLI fallback
  * - pending-question disappearance prevents duplicate sends after MCP failure
  * - ambiguous MCP acceptance (502 / bad_rpc / generic isError / missing threadId) never duplicates
- * - definite MCP rejections (preSend / JSON-RPC -32602 / HTTP 400) fall back once safely
+ * - definite MCP rejections (preSend / JSON-RPC -32602) fall back once safely
  * - quota/LIMIT, wrong-provider, disabledForProject, approval refusal, and gone parity
- * - Python helper parity (clean_err, final_err, final_parse) when python3 is available
+ * - Python helper parity (error codes, final_err, final_parse) when python3 is available
  */
 import assert from "node:assert/strict"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -532,10 +532,17 @@ try {
     resetCounters()
     const th = mkThread("t-ambig-late", { runCount: 10 })
     let fbCalled = false
-    st.mcpSendHandler = () => new Response("gateway timeout", { status: 502 })
+    let sent = ""
+    st.mcpSendHandler = args => {
+      sent = String(args.message)
+      return new Response("gateway timeout", { status: 502 })
+    }
     st.onShow = () => {
       // showCalls: 1=initial, 2=immediate post-MCP check (still 10!), 3=poll retry (now 11!)
-      if (st.showCalls === 3) th.runCount = 11
+      if (st.showCalls === 3) {
+        th.runCount = 11
+        th.messages.push({ role: "user", text: sent })
+      }
     }
     await t3.send(mkRun("t-ambig-late"), "voice delayed", undefined, {
       attachments: [sampleAtt],
@@ -560,7 +567,7 @@ try {
         fallbackMessage: "MUST NOT DUPLICATE",
         onFallback: () => { fbCalled = true },
       }),
-      e => e instanceof t3.AgentFailure && !e.gone && /did not take the message/.test(e.message),
+      e => e instanceof t3.SoundDeliveryUnknown && !!e.clientRequestId,
     )
     assert.equal(fbCalled, false)
     assert.equal(st.mcpSendCalls, 1)
@@ -728,7 +735,7 @@ try {
         branch: "ichor/no-thread-id",
         sound: { attachments: [sampleAtt], fallbackMessage: "NEVER", onFallback: () => { fbNoId = true } },
       }),
-      /started nothing/,
+      e => e instanceof t3.SoundDeliveryUnknown && !!e.clientRequestId,
     )
     assert.equal(fbNoId, false)
     assert.equal(st.mcpLaunchCalls, 1)
@@ -794,20 +801,21 @@ try {
     mkdirSync(pyDir, { recursive: true })
     const pyScript = pyBlock.replaceAll("\\\\", "\\")
     writeFileSync(join(pyDir, "helper.py"), pyScript)
+    writeFileSync(join(pyDir, "body.json"), JSON.stringify({ id: 500 }))
     writeFileSync(join(pyDir, "req.json"), JSON.stringify({ mode: "send" }))
     writeFileSync(join(pyDir, "res.out"), JSON.stringify({ jsonrpc: "2.0", id: 500, error: { code: -32602, message: "bad param Bearer secret123" } }))
     const rej = Bun.spawnSync([pyBin, join(pyDir, "helper.py"), "final_parse", pyDir], { stdout: "pipe", stderr: "pipe" })
     assert.equal(rej.exitCode, 1)
-    assert.equal(rej.stdout.toString().trim(), "REJECTED bad param Bearer [redacted]", rej.stderr.toString())
+    assert.equal(rej.stdout.toString().trim(), "rejected", rej.stderr.toString())
     writeFileSync(join(pyDir, "res.out"), JSON.stringify({ jsonrpc: "2.0", id: 500, result: { isError: true, content: [{ type: "text", text: "boom\nline2" }] } }))
     const amb = Bun.spawnSync([pyBin, join(pyDir, "helper.py"), "final_parse", pyDir], { stdout: "pipe", stderr: "pipe" })
     assert.equal(amb.exitCode, 1)
-    assert.equal(amb.stdout.toString().trim(), "AMBIGUOUS boom line2", amb.stderr.toString())
+    assert.equal(amb.stdout.toString().trim(), "", amb.stderr.toString())
     const limBody = JSON.stringify({ provider: "codex", message: "Try again later. ".repeat(36), code: "usage_limit_reached" })
     writeFileSync(join(pyDir, "res.out"), limBody)
     const ferr = Bun.spawnSync([pyBin, join(pyDir, "helper.py"), "final_err", pyDir], { stdout: "pipe", stderr: "pipe" })
-    assert.equal(ferr.exitCode, 0, ferr.stderr.toString())
-    assert.equal(ferr.stdout.toString().trim(), limBody)
+    assert.equal(ferr.exitCode, 1, ferr.stderr.toString())
+    assert.equal(ferr.stdout.toString().trim(), "limit codex")
   }
 
   console.log("PASS: voice-send-parity (guard, answers, pending drop, ambiguous safety, quota/LIMIT, python helper)")
