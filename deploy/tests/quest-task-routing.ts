@@ -62,6 +62,12 @@ try {
     }
   }
   const task = { title: "One", brief: "Two" }
+  for (const path of ["src/auth.ts", "src/access.ts", "src/keys.ts", "src/billing.ts", "src/engine/part.ts"]) {
+    const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
+    const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
+    for (const result of [byQuest, byTask]) assert("model" in result && result.model === strong, path)
+    assert("wait" in dispatchTask(selected, { ...task, files: [path] }, { ...small, own: { party: cheap } }))
+  }
   const stale = { ...selected, teach: [{ ...card, model: stalePro }], allowed: { party: [cheap, stalePro] } }
   assert("wait" in dispatchTask(stale, task, small))
   assert("wait" in dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q))

@@ -71,8 +71,14 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
 }
 
 /** Sends a failed check's reason or a merge conflict back to the builder in its own thread. Returns true when sent, false when a new agent must take over. */
-export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model: string): Promise<boolean> {
+export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model?: string): Promise<boolean> {
   if (get("project", p.id)?.archived) return false
+  if (!model) {
+    const choice = decisionFor(p, q, t)
+    if ("wait" in choice) return false
+    model = choice.model
+    t = { ...t, ...chosenFields(choice) }
+  }
   const r = t.run
   const s = r && serverOf(r)
   const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supportsTask(s, model)
