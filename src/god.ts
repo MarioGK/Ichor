@@ -7,6 +7,7 @@ import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
 import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
+import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { onlyOf, ownerOnlyMessage } from "./member.ts"
 import { moves } from "./rights.ts"
@@ -175,7 +176,7 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
 
   let kept = 0
   for (const m of placeMsgs) {
-    if (m.note !== "open" || m.wake || m.todo) continue
+    if (!freshNote(m)) continue
     if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
     else {
       kept++
