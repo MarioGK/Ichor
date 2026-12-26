@@ -20,9 +20,10 @@ const PRESETS: [id: string, name: string, size: Required<Size>][] = [
   ["biggest", "Biggest", { type: "performance", cpu: 8, memory_gb: 32, disk_gb: 40 }],
 ]
 const CORES: Record<RentType, string> = { default: "shared cores", vm: "cores of its own", performance: "fast cores of its own" }
-const keyOf = (s: Size) => `${s.type ?? "default"} ${s.cpu} ${s.memory_gb}`
-const words = (s: Size) => `${s.cpu} ${CORES[s.type ?? "default"]}, ${s.memory_gb} GB`
-const presetOf = (s: Size) => PRESETS.find(([, , x]) => keyOf(x) === keyOf(s))?.[0] ?? ""
+type Shape = Omit<Size, "disk_gb">
+const keyOf = (s: Shape) => `${s.type ?? "default"} ${s.cpu} ${s.memory_gb}`
+const words = (s: Shape) => `${s.cpu} ${CORES[s.type ?? "default"]}, ${s.memory_gb} GB`
+const presetOf = (s: Shape) => PRESETS.find(([, , x]) => keyOf(x) === keyOf(s))?.[0] ?? ""
 
 /** The size, first as four choices, then every other one that Agent 37 offers, and the disk. `most_gb` is what the account may have awake at once. */
 export function Sizes({ rent, usual, most_gb, s, save }: { rent: Rent; usual: Rent; most_gb?: number; s: { size: Named; other: Named; disk_gb: Named }; save: (x: Partial<Rent>) => Kept | Promise<Kept> }) {
