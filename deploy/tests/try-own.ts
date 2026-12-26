@@ -42,7 +42,7 @@ try {
     need(clear(good.tried) && !judge(good.tried).hard.length && !judge(good.tried).soft.length, "A page that is well must cause nothing.")
     endTry(cookie)
     need((await as("/live")).status === 401, "The session goes on after its end.")
-    const out = await runBrowserLocally({ url, cookie, totalMs: 60_000, retryMs: 5_000 })
+    const out = await runBrowserLocally({ url, cookie, totalMs: 60_000, retryMs: 30_000 })
     need(out.ok && judge(out.tried, good.tried).hard.length, `A page that lets nobody in must be a hard fault: ${JSON.stringify(out)}`)
     need(!judge(out.tried, out.tried).hard.length, "What was so before is no fault of the new version.")
   } else console.log("No browser here, so only the session was tried.")

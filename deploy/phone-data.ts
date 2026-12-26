@@ -11,6 +11,7 @@ import { defaults as rentDefaults } from "../src/elastic.ts"
 import { NEWS_KEY } from "../src/reply.ts"
 import { WAIT_PLACE } from "../src/status.ts"
 import type { Habit, Leader, Message, Project, Quest, Routine, Schedule, Server, Settings, Task, Tavern, Todo, User } from "../src/types.ts"
+import { seedServerWork } from "./phone-servers.ts"
 import { makeGoLiveData, writeGoLiveMedia } from "./golive-data.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
@@ -805,6 +806,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     { id: "rent-a2", ssh: "ichor@rent-a2", on: true, rented: { instance: "inst-a2", state: "asleep", made: min(600), idle_since: min(140) } },
   ]
   for (const s of servers) put("server", s)
+  seedServerWork(put, now)
 
   const muchHomeRepo = seedFolderRepo(ichorHome, {
     "god/INSTRUCTIONS.md": `# How to answer\n\nKeep answers plain, visual, and readable on 360px and 390px phone screens.\n\nToken check: ${longUnbroken}\n`,
