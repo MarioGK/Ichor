@@ -1,0 +1,72 @@
+/** Repository checks belong to the version Git joined, including scripts added by newer main. */
+import { proveKey, startFirst, type QuestProofPlan } from "./proving.ts"
+import type { Proof, Prove } from "./types.ts"
+
+// Read blobs, never run project code on the Git server. Only fixed command names enter the plan.
+export const CHECK_TARGETS = `if git cat-file -e HEAD:package.json 2>/dev/null; then
+  echo "@package $(git show HEAD:package.json | base64 | tr -d '\\n')"
+  for f in bun.lock bun.lockb pnpm-lock.yaml yarn.lock package-lock.json deploy/starts.ts; do
+    if git cat-file -e "HEAD:$f" 2>/dev/null; then echo "@manager $f"; break; fi
+  done
+fi
+for f in GNUmakefile makefile Makefile; do
+  git cat-file -e "HEAD:$f" 2>/dev/null || continue
+  if git show "HEAD:$f" | grep -Eq '^check[[:space:]]*:'; then echo '@check make check'; fi
+  break
+done
+for f in justfile Justfile .justfile; do
+  git cat-file -e "HEAD:$f" 2>/dev/null || continue
+  if git show "HEAD:$f" | grep -Eq '^check[[:space:]]*:'; then echo '@check just check'; fi
+  break
+done`
+
+export function readChecks(out: string): string[] {
+  const checks = [...out.matchAll(/^@check ((?:make|just) check|(?:bun|pnpm|yarn|npm) run check)$/gm)].map(m => m[1]!)
+  const encoded = /^@package (\S+)$/m.exec(out)?.[1]
+  if (encoded) {
+    try {
+      const pkg = JSON.parse(Buffer.from(encoded, "base64").toString())
+      if (typeof pkg?.scripts?.check === "string" && pkg.scripts.check.trim()) {
+        const lock = /^@manager (\S+)$/m.exec(out)?.[1] ?? ""
+        const manager = /^(bun|pnpm|yarn|npm)(?:@|$)/.exec(pkg.packageManager)?.[1]
+          ?? (/^(bun\.|deploy\/)/.test(lock) ? "bun" : lock.startsWith("pnpm") ? "pnpm" : lock === "yarn.lock" ? "yarn" : "npm")
+        checks.push(`${manager} run check`)
+      }
+    } catch { /* No readable script declaration. */ }
+  }
+  return checks
+}
+
+export function coveredChecks(tree: string, proofs: readonly Proof[]) {
+  const ok = new Map<string, Proof>()
+  for (const pr of proofs) {
+    if (pr.what.run && pr.state === "ok" && pr.now?.tree === tree && !pr.now.late && pr.now.code === (pr.what.exit ?? 0))
+      ok.set(proveKey(pr.what), pr)
+  }
+  return ok
+}
+
+/** Restore deferred suites and add missing checks to each member so a shared failure can be isolated. */
+export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, landing: boolean, checks: readonly string[], known?: Prove) {
+  const next = startFirst(plan, starts, landing)
+  const declared: Prove[] = checks.map(run => ({ run }))
+  if (known?.run) declared.unshift({ run: known.run, exit: known.exit, minutes: known.minutes })
+  const required = new Set(declared.map(w => proveKey(w)))
+  const keys = new Set(next.entries.map(e => proveKey(e.what)))
+  let last = Math.max(0, ...next.entries.map(e => Number(e.id.slice(1)) || 0))
+  for (const what of declared) {
+    if (keys.has(proveKey(what))) continue
+    next.entries.push({ id: `P${++last}`, what })
+    keys.add(proveKey(what))
+  }
+  for (const [i, e] of next.entries.entries()) {
+    if (!e.what.run || next.runIds.includes(e.id)) continue
+    if (!e.after && !e.what.before && !required.has(proveKey(e.what))) continue
+    delete e.after
+    next.runIndexes.push(i)
+    next.runIds.push(e.id)
+    next.runBases.push(e.base)
+    next.runWants.push(e.what)
+  }
+  return next
+}
