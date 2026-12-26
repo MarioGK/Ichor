@@ -15525,7 +15525,7 @@ process.exit(0)
   })
 
   const { runJoinTrials } = await import("./trials/join.ts")
-  await runJoinTrials({ scenario, need, json, byRole, passCheck, gitCmd })
+  await runJoinTrials({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread })
 } finally {
   cleanup()
 }

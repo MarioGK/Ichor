@@ -28,10 +28,11 @@ export type JoinTrialDeps = {
   byRole: typeof byRoleFn
   passCheck: string
   gitCmd: (args: string[], cwd?: string) => string
+  finishFakeThread: (threadId: string, text: string) => void
 }
 
 export async function runJoinTrials(deps: JoinTrialDeps) {
-  const { scenario, json, byRole, passCheck, gitCmd } = deps
+  const { scenario, json, byRole, passCheck, gitCmd, finishFakeThread } = deps
   const need: (ok: unknown, what: string) => asserts ok = deps.need
 
   /** Which quest and which part a thread works on, from its title. */
@@ -71,6 +72,9 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
     }
   }
 
+  // A part that is held open answers "running" at once and is finished later. A start that did not return would leave the part not begun.
+  const running = { status: "running" as const, text: "" }
+
   const gate = () => {
     let open!: () => void
     const shut = new Promise<void>(r => { open = r })
@@ -79,9 +83,7 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
 
   await scenario("join once: five quests at the same time lose no work of either side", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    const gates = new Map<number, ReturnType<typeof gate>>()
-    const gateOf = (n: number) => gates.get(n) ?? gates.set(n, gate()).get(n)!
-    const atPartTwo = new Set<number>()
+    const atPartTwo = new Map<number, Turn>()
     const pushed: string[] = []
 
     c.agent(byRole({
@@ -89,18 +91,16 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
         { files: [`q${questOf(t)}-a.txt`, "shared.txt"], after: [] },
         { files: [`q${questOf(t)}-b.txt`], after: [1] },
       ]),
-      builder: async t => {
+      builder: t => {
         const n = questOf(t)
-        if (partOf(t) === 1) {
-          t.write(`q${n}-a.txt`, `a from q${n}\n`)
-          append(t, `from-q${n}`)
-        } else {
-          atPartTwo.add(n)
-          await gateOf(n).shut
-          t.write(`q${n}-b.txt`, `b from q${n}\n`)
+        if (partOf(t) === 2) {
+          atPartTwo.set(n, t)
+          return running
         }
-        pushed.push(t.ship(`Quest ${n} part ${partOf(t)}`))
-        return done(`Part ${partOf(t)} of quest ${n}`)
+        t.write(`q${n}-a.txt`, `a from q${n}\n`)
+        append(t, `from-q${n}`)
+        pushed.push(t.ship(`Quest ${n} part 1`))
+        return done(`Part 1 of quest ${n}`)
       },
       check: passCheck,
       repair: t => keepBoth(t, `from-q${questOf(t)}`),
@@ -109,14 +109,17 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
 
     const quests = [1, 2, 3, 4, 5].map(i => c.post(p, { title: `Five at once ${i}`, goal: `Five at once ${i} writes two files and a line in shared.txt` }))
     await c.waitUntil("all five have part 1 done and are at part 2 together", () =>
-      quests.every(q => atPartTwo.has(q.n) && c.tasks(q.id)[0]?.state === "done"))
+      quests.every(q => atPartTwo.has(q.n) && c.tasks(q.id)[0]?.state === "done" && c.tasks(q.id)[1]?.state === "running"))
 
     for (const [i, q] of quests.entries()) {
       const open = quests.slice(i)
       // Each open quest knows what landed and keeps it for the end: none of them joins while it is being built.
       if (i) await c.waitUntil("the open quests know of the new main", () => open.every(o => (c.store.get("quest", o.id) as Kept).moved))
       need(open.every(o => !joins(c, o).length), `A join was made before all parts were done: ${open.filter(o => joins(c, o).length).map(o => o.n).join(", ")}.`)
-      gateOf(q.n).open()
+      const two = atPartTwo.get(q.n)!
+      two.write(`q${q.n}-b.txt`, `b from q${q.n}\n`)
+      pushed.push(two.ship(`Quest ${q.n} part 2`))
+      finishFakeThread(two.thread, done(`Part 2 of quest ${q.n}`))
       await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     }
 
@@ -149,11 +152,12 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
 
   await scenario("join once: a part that needs the new work gets it at once, also with a clash", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    const two = gate(), three = gate(), solve = gate()
+    const solve = gate()
+    let two: Turn | undefined, three: Turn | undefined
     const threads: string[] = []
     // A call, so that what was seen once does not narrow the next look for the type check.
     const turns = () => threads.length
-    let threeStarted = false, unfinished = "", second = { order: "", joined: false, tool: false, wip: "" }
+    let unfinished = "", second = { order: "", joined: false, tool: false, wip: "" }
     let x!: Quest
 
     c.agent(byRole({
@@ -177,18 +181,13 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
           return done("Part 1")
         }
         if (partOf(t) === 3) {
-          threeStarted = true
-          await three.shut
-          t.write("x-three.txt", "three\n")
-          t.ship("X part 3")
-          return done("Part 3")
+          three = t
+          return running
         }
         threads.push(t.thread)
         if (threads.length === 1) {
-          await two.shut
-          t.write("x-two.txt", "half\n")
-          unfinished = t.ship("X part 2, unfinished")
-          return json({ done: false, needs_main: "new-tool.txt", summary: "needs the new tool" })
+          two = t
+          return running
         }
         const branch = `origin/ichor/q${x.n}`
         const joined = joins(c, x).length === 1 && joins(c, x)[0]!.state === "done"
@@ -214,11 +213,13 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
     }))
 
     x = c.post(p, { title: "Needs the tool", goal: "Needs the tool changes shared.txt and uses new-tool.txt" })
-    await c.waitUntil("parts 2 and 3 are being built", () => turns() === 1 && threeStarted)
+    await c.waitUntil("parts 2 and 3 are being built", () => two && three && c.tasks(x.id)[1]?.state === "running" && c.tasks(x.id)[2]?.state === "running")
     const other = c.post(p, { title: "Brings the tool", goal: "Brings the tool changes shared.txt and adds new-tool.txt" })
     await c.waitFor(other.id, q => q.state === "delivered" && !!q.cleaned)
     need(!joins(c, x).length, "Nothing asked for the new work yet, so no join may be made.")
-    two.open()
+    two!.write("x-two.txt", "half\n")
+    unfinished = two!.ship("X part 2, unfinished")
+    finishFakeThread(two!.thread, json({ done: false, needs_main: "new-tool.txt", summary: "needs the new tool" }))
 
     await c.waitUntil("the join is made, or part 2 is started again without it", () => joins(c, x).length || turns() > 1)
     need(joins(c, x).length === 1 && turns() === 1, `One join must come before part 2 goes on, got ${joins(c, x).length} joins and ${turns()} turns of part 2.`)
@@ -234,7 +235,9 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
     need(c.tasks(x.id)[1]!.tries === 1, `Needing new work is no failed try, got tries ${c.tasks(x.id)[1]!.tries}.`)
     need(c.tasks(x.id)[2]?.state === "running", "Part 3 must not be waited for.")
 
-    three.open()
+    three!.write("x-three.txt", "three\n")
+    three!.ship("X part 3")
+    finishFakeThread(three!.thread, done("Part 3"))
     await c.waitFor(x.id, q => q.state === "delivered" && !!q.cleaned)
     need(joins(c, x).length === 1, `Exactly one join, got ${joins(c, x).length}.`)
     const lines = c.mainFile(p, "shared.txt").split("\n").filter(Boolean)
@@ -245,7 +248,7 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
 
   await scenario("join once: a part that needs the new work gets it without a join when nothing clashes", async c => {
     const p = c.project({ push: "alone" })
-    const two = gate()
+    let two: Turn | undefined
     const threads: string[] = []
     let unfinished = "", tool = false, wip = ""
     let x!: Quest
@@ -267,10 +270,8 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
         }
         threads.push(t.thread)
         if (threads.length === 1) {
-          await two.shut
-          t.write("y-two.txt", "half\n")
-          unfinished = t.ship("Y part 2, unfinished")
-          return json({ done: false, needs_main: "new-tool.txt", summary: "needs the new tool" })
+          two = t
+          return running
         }
         t.git("fetch", "-q", "origin")
         t.git("merge", "-q", "--no-edit", `origin/ichor/q${x.n}`)
@@ -286,10 +287,12 @@ export async function runJoinTrials(deps: JoinTrialDeps) {
     }))
 
     x = c.post(p, { title: "Waits for no join", goal: "Waits for no join writes two files and uses new-tool.txt" })
-    await c.waitUntil("part 2 is being built", () => threads.length === 1)
+    await c.waitUntil("part 2 is being built", () => two && c.tasks(x.id)[1]?.state === "running")
     const other = c.post(p, { title: "Adds the tool", goal: "Adds the tool writes new-tool.txt" })
     await c.waitFor(other.id, q => q.state === "delivered" && !!q.cleaned)
-    two.open()
+    two!.write("y-two.txt", "half\n")
+    unfinished = two!.ship("Y part 2, unfinished")
+    finishFakeThread(two!.thread, json({ done: false, needs_main: "new-tool.txt", summary: "needs the new tool" }))
 
     await c.waitFor(x.id, q => q.state === "delivered" && !!q.cleaned)
     need(!c.tasks(x.id).some(t => t.role === "repair"), `No join is needed without a clash, got ${c.tasks(x.id).map(t => t.title).join(", ")}.`)
