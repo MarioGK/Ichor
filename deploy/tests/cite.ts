@@ -296,12 +296,13 @@ try {
     return await o0.until(`${name} created`, m => m.kind === "project" && m.doc?.name === name && m.doc)
   }
   const alpha = await make("Alpha"), beta = await make("Beta"), hall = await make("Hall")
-  for (const email of ["g1@example.com", "g2@example.com", "g3@example.com", "g4@example.com"]) o0.order("people.add", { project: hall.id, email })
-  await o0.until("All guests let in", m => m.kind === "project" && m.doc?.id === hall.id && m.doc?.expected?.length === 4)
+  for (const email of ["g1@example.com", "g2@example.com", "g3@example.com", "g4@example.com", "g5@example.com"]) o0.order("people.add", { project: hall.id, email })
+  await o0.until("All guests let in", m => m.kind === "project" && m.doc?.id === hall.id && m.doc?.expected?.length === 5)
   const guest1Cookie = await oauthSignIn("/auth/login", { sub: "guest-1", email: "g1@example.com", name: "Guest One" })
   const guest2Cookie = await oauthSignIn("/auth/login", { sub: "guest-2", email: "g2@example.com", name: "Guest Two" })
   const guest3Cookie = await oauthSignIn("/auth/login", { sub: "guest-3", email: "g3@example.com", name: "Guest Three" })
   const guest4Cookie = await oauthSignIn("/auth/login", { sub: "guest-4", email: "g4@example.com", name: "Guest Four" })
+  const guest5Cookie = await oauthSignIn("/auth/login", { sub: "guest-5", email: "g5@example.com", name: "Guest Five" })
   o0.close()
 
   // Seed messages, quests, findings, and tasks in DB, then restart.
@@ -414,6 +415,7 @@ try {
     id: "q-hall-16", n: 16, project: hall.id,
     title: "Verify Hall search against Alpha 10.0.0.42",
     goal: "Keep hall proof and timeline citations scoped to visible text.",
+    why: "Status paused for [hall checklist](https://hidden-status-link.example/private-why) after Alpha",
     hero: leaderHall.id,
     plan: { summary: "Verify hall proof plan summary.", tests: [], risks: [], assumed: [] },
     proofs: [
@@ -566,11 +568,13 @@ try {
   const g2 = live(guest2Cookie)
   const g3 = live(guest3Cookie)
   const g4 = live(guest4Cookie)
+  const g5 = live(guest5Cookie)
   await o1.until("o1 hello", m => m.docs)
   await g1.until("g1 hello", m => m.docs)
   await g2.until("g2 hello", m => m.docs)
   await g3.until("g3 hello", m => m.docs)
   await g4.until("g4 hello", m => m.docs)
+  await g5.until("g5 hello", m => m.docs)
 
   // 2a. Owner cites every supported place in Alpha, with spoofed where/from/by/project/of -> server ignores spoofed values!
   const multiId = "300000000000000000000001"
@@ -836,7 +840,7 @@ try {
   need(refusalSentences.size === 1, `All cite refusals must share one exact sentence, got: ${[...refusalSentences].join(" | ")}`)
 
   // 2h. Member proof, proof output, current & legacy timeline validation, plus safe stored labels.
-  const guestPool = [g2, g3, g4]
+  const guestPool = [g2, g3, g4, g5]
   let guestIdx = 0
   const nextGuest = () => guestPool[guestIdx++ % guestPool.length]!
 
@@ -923,18 +927,21 @@ try {
     ])
   }
 
-  // Accepted member cites: whole quest, task without part, and state-line message store only visible filtered titles.
+  // Accepted member cites: whole quest, task without part, status, rounds and state-line message store only visible filtered titles.
   const safeLabelCiteId = "410000000000000000000004"
   {
     const g = nextGuest()
     g.order("say", {
       id: safeLabelCiteId,
       project: hall.id,
-      text: "Check safe labels on quest, task and state line.",
+      text: "Check safe labels on quest, task, status, rounds and state line.",
       cites: [
         { quest: qHallProof.id, text: expectedQuestTitle },
         { quest: qHallProof.id, task: tProof1.id, text: "TASK_ONE_BRIEF_ONLY_MARKER" },
         { message: stateLineHallProof.id, text: "Quest 16 is waiting." },
+        { quest: qHallProof.id, part: "why", text: "Status paused for hall checklist after another God" },
+        { quest: qHallProof.id, part: "rounds", text: "See the timeline checklist and fix spacing against another God" },
+        { quest: qHallProof.id, part: "round:1", text: "See the timeline checklist and fix spacing against another God" },
       ],
     })
     await g.until("safe label cite ack", m => m.got === safeLabelCiteId)
@@ -943,6 +950,9 @@ try {
       `Quest 16: ${expectedQuestTitle}`,
       `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
       `The God (Quest 16: ${expectedQuestTitle}), 14:06 UTC`,
+      `Quest 16: ${expectedQuestTitle}, status`,
+      `Quest 16: ${expectedQuestTitle}, Angel round 1`,
+      `Quest 16: ${expectedQuestTitle}, Angel round 1`,
     ])
   }
 
@@ -1001,6 +1011,15 @@ try {
     ["member-timeline-own-task-incompatible", { quest: qHallProof.id, part: "timeline", task: tProof1.id, text: `Part #1, ${expectedTask1Title} began` }],
     ["member-plan-task-bypass", { quest: qHallProof.id, part: "plan", task: tProof1.id, text: "TASK_ONE_BRIEF_ONLY_MARKER" }],
     ["member-plan-task-visible-incompatible", { quest: qHallProof.id, part: "plan", task: tProof2.id, text: "Verify hall proof plan summary." }],
+    ["member-why-skipped-step", { quest: qHallProof.id, part: "why", text: "SKIPPED_STEP_EVENT_SECRET_TEXT" }],
+    ["member-why-timeline-href", { quest: qHallProof.id, part: "why", text: "hidden-timeline-link.example/private-ref" }],
+    ["member-why-own-hidden-href", { quest: qHallProof.id, part: "why", text: "hidden-status-link.example/private-why" }],
+    ["member-rounds-skipped-step", { quest: qHallProof.id, part: "rounds", text: "SKIPPED_STEP_EVENT_SECRET_TEXT" }],
+    ["member-rounds-added-event", { quest: qHallProof.id, part: "rounds", text: "TIMELINE_NOTE_VISIBLE_EXCERPT for another God" }],
+    ["member-rounds-hidden-href", { quest: qHallProof.id, part: "rounds", text: "hidden-timeline-link.example/private-ref" }],
+    ["member-round-1-skipped-step", { quest: qHallProof.id, part: "round:1", text: "SKIPPED_STEP_EVENT_SECRET_TEXT" }],
+    ["member-round-1-hidden-href", { quest: qHallProof.id, part: "round:1", text: "hidden-timeline-link.example/private-ref" }],
+    ["member-round-2-wrong-round", { quest: qHallProof.id, part: "round:2", text: "See the timeline checklist and fix spacing against another God" }],
     ["member-legacy-timeline-invented", { quest: qHallLegacy.id, part: "timeline", text: "Invented legacy timeline sentence" }],
     ["member-legacy-timeline-hidden-large-href", { quest: qHallLegacy.id, part: "timeline", text: "legacy-hidden-href.example/private-doc" }],
     ["member-legacy-timeline-hidden-found-href", { quest: qHallLegacy.id, part: "timeline", text: "undated-hidden.example/private-note" }],
@@ -1029,7 +1048,7 @@ try {
   need(!g1Dump.includes("Owner private secret") && !g1Dump.includes("Beta answers Hall") && !g1Dump.includes("SPOOFED") && !g1Dump.includes("Update header CSS"),
     "Member received data outside their shared God!")
 
-  o1.close(); g1.close(); g2.close(); g3.close(); g4.close()
+  o1.close(); g1.close(); g2.close(); g3.close(); g4.close(); g5.close()
   app.kill()
   await app.exited
 
@@ -1053,6 +1072,9 @@ try {
         `Quest 16: ${expectedQuestTitle}`,
         `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
         `The God (Quest 16: ${expectedQuestTitle}), 14:06 UTC`,
+        `Quest 16: ${expectedQuestTitle}, status`,
+        `Quest 16: ${expectedQuestTitle}, Angel round 1`,
+        `Quest 16: ${expectedQuestTitle}, Angel round 1`,
       ]],
     ] as const) {
       const row = checkDb.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?").get(mid)

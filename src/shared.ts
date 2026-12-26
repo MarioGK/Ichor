@@ -267,8 +267,6 @@ export function resolveReply(me: Me, input: ReplyInput | undefined, project: str
   return { quest: t.quest.id, project: t.project, from: "quest", text: snippet(t.quest.title), ...(t.quest.media?.length && { files: t.quest.media.length }) }
 }
 
-const alnum = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
-
 function hhmmUtc(at: number): string {
   return `${new Date(at).toISOString().slice(11, 16)} UTC`
 }
@@ -332,12 +330,14 @@ function questWhere(q: Quest, part?: string, task?: Task): string {
   return head
 }
 
-function matchesTextList(passage: string, raw: (string | undefined)[]): boolean {
-  const visible = raw.filter((s): s is string => !!s && s.trim().length > 0)
-  if (!visible.length) return false
-  if (standsInMarkdown(passage, visible.join("\n"))) return true
-  const needle = alnum(passage)
-  return !!needle && alnum(visible.join(" ")).includes(needle)
+const matchesTextList = (passage: string, raw: (string | undefined)[]) => { const v = raw.filter((s): s is string => !!s && s.trim().length > 0); return v.length > 0 && standsInMarkdown(passage, v.join("\n")) }
+
+function roundTexts(q: Quest, round?: number): (string | undefined)[] {
+  const events = q.events ?? [], hasRoundEvents = events.some(e => e.what === "judge" || e.what === "back" || e.what === "passed")
+  const fromEvents = events.filter(e => (e.what === "back" || e.what === "passed") && (round === undefined || (e.n ?? 1) === round)).map(e => e.why)
+  const fromFindings = (q.findings ?? []).filter(f => round === undefined || f.rounds.includes(round)).flatMap(f => [f.text, f.plain])
+  const fromFound = hasRoundEvents && (round !== undefined || !!q.findings?.length) ? [] : (q.found ?? []).flatMap((raw, i) => { const m = /^Round\s+(\d+)\s*:\s*(.*)$/is.exec(raw); return round === undefined || (m ? Number(m[1]) : i + 1) === round ? [(m ? m[2] : raw)!.trim()] : [] })
+  return [...fromFindings, ...fromEvents, ...fromFound]
 }
 
 function memberCiteContext(me: Me, s: Seen, project: string) {
@@ -362,10 +362,7 @@ function memberCiteContext(me: Me, s: Seen, project: string) {
 async function matchesMemberQuest(passage: string, q: Quest, part: string | undefined, task: Task | undefined, ctx: ReturnType<typeof memberCiteContext>): Promise<boolean> {
   if (part === "proof") return matchesProof(passage, q, ctx.tasks(q.id), task, ctx.output)
   if (task && part) return false
-  if (part === "timeline") {
-    const leaders = ctx.leaders()
-    return matchesTimeline(passage, q, ctx.tasks(q.id), leaders, ctx.users(), q.hero ? leaders.find(l => l.id === q.hero) : undefined)
-  }
+  if (part === "timeline") { const leaders = ctx.leaders(); return matchesTimeline(passage, q, ctx.tasks(q.id), leaders, ctx.users(), q.hero ? leaders.find(l => l.id === q.hero) : undefined) }
   if (task) {
     return matchesTextList(passage, [
       task.title, task.plain, task.brief, task.done_means, task.result, task.summary, task.checked, task.why, ...(task.tried ?? []),
@@ -380,9 +377,10 @@ async function matchesMemberQuest(passage: string, q: Quest, part: string | unde
   if (part === "asked") return matchesTextList(passage, [q.title, q.goal, q.wish, ...(q.words ?? []), ...(q.better?.flatMap(b => [b.text, b.words]) ?? [])])
   if (part === "later") return matchesTextList(passage, q.findings?.filter(f => f.weight === "later").flatMap(f => [f.text, f.plain]) ?? [])
   if (part === "evidence" || (part && /^evidence[:-](\d+)$/.test(part))) return matchesTextList(passage, [...(q.evidence ?? []), ...(q.asked?.flatMap(a => [a.what, a.saw]) ?? [])])
-  if (part === "rounds" || (part && /^round[:-](\d+)$/.test(part))) return matchesTextList(passage, [...(q.findings?.flatMap(f => [f.text, f.plain]) ?? []), ...(q.found ?? []), ...(q.events?.map(e => e.why) ?? [])])
+  const roundM = part ? /^round[:-](\d+)$/.exec(part) : null
+  if (part === "rounds" || roundM) return matchesTextList(passage, roundTexts(q, roundM ? Number(roundM[1]) : undefined))
   if (part === "report") return matchesTextList(passage, [q.report?.short, q.report?.text, ...(q.report?.parts?.flatMap(p => [p.title, p.text]) ?? []), ...(q.report?.suggests.flatMap(s => [s.title, s.goal]) ?? [])])
-  if (part === "why") return matchesTextList(passage, [q.why, q.replanned, ...(q.events?.map(e => e.why) ?? [])])
+  if (part === "why") return matchesTextList(passage, [q.why, q.replanned])
   if (part === "learned") return matchesTextList(passage, [...(q.learned?.memory ?? []), ...(q.learned?.skills.flatMap(s => [s.name, s.text]) ?? [])])
   return matchesTextList(passage, [q.title, q.goal, q.plan?.summary, q.built, q.look])
 }
@@ -543,8 +541,7 @@ export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefi
     } else if (input.quest !== undefined) {
       const t = resolveTarget(me, { quest: input.quest }, project, BAD_CITE)
       if (t.kind !== "quest") throw new Error(BAD_CITE)
-      let task: Task | undefined
-      let visibleTask: Task | undefined
+      let task: Task | undefined, visibleTask: Task | undefined
       if (input.task !== undefined) {
         task = get("task", input.task)
         visibleTask = task && task.quest === t.quest.id ? (s ? partOf(s, "task", task) as Task | undefined : task) : undefined
