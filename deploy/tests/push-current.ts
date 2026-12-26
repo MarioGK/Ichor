@@ -221,6 +221,8 @@ try {
   const backup = await alert(member, now + 120_000)
   assert.deepEqual(backup.actions?.map(a => a.title), ["Use the backup"])
   // Change the original without invalidating the member view. The route must check the saved choices too.
+  store.saveQuiet("message", { ...mixed, answers: ["Use the backup", "Yes"] })
+  assert.equal(await tap(member, backup, backup.actions![0]!.action), false)
   store.saveQuiet("message", { ...mixed, answers: addresses })
   assert.equal(await tap(member, backup, backup.actions![0]!.action), false)
   assert.deepEqual(replies(), [])
@@ -234,6 +236,15 @@ try {
   assert.deepEqual(remaining.actions?.map(a => a.title), ["Wait for another server"])
   store.remove("message", waiting.id)
   await close(member, remaining.tag)
+
+  now += 24 * hour
+  store.save("project", { ...project, id: "private", name: "Skylark", members: [], url: "https://example.invalid/skylark.git" })
+  const other = ask("other", "ann", "Which project?", ["Use Skylark", "Use Garden"])
+  await silent()
+  const visible = await alert(member, now + 120_000)
+  assert.deepEqual(visible.actions?.map(a => a.title), ["Use Garden"])
+  store.remove("message", other.id)
+  await close(member, visible.tag)
 
   const keep = "Keep the old database"
   const use = "Use  the new database"
