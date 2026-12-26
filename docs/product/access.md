@@ -18,6 +18,14 @@ Sharing exposes earlier chat too. Keep secrets in the appropriate settings. Each
 
 Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Pushing, joining and taking back are owner actions. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
 
+## When two workspaces have Q1
+
+Members see and can act on quests only in workspaces they belong to. Knowing another quest’s internal ID gives no access to its details or updates.
+
+With the owner’s bearer key, use `/api/quest/1?project=Harbor` to read or change Harbor’s Q1. Supply one workspace ID or exact name. IDs take precedence. If a name is shared, use the workspace ID. Without a project, the number must be unique across all workspaces, including archived ones. An ambiguous request returns 409 without making a change. An internal quest ID works on its own, but pairing it with the wrong workspace returns 404.
+
+See the [quest resolver](../../src/quest-ref.ts), [API routes](../../src/main.ts), [two-workspace API check](../../deploy/tests/quest-project-api.ts) and [member privacy check](../../deploy/tests/rights.ts).
+
 ## Adding a capability
 
 Check the route, [order and action rules](../../src/rights.ts), handler and [outgoing member fields](../../src/member.ts) together. Scope a member order to its target and permitted fields. New document fields stay hidden until allowed. Apply the same boundary to initial state, live updates, history, search and attached content. Keep credentials in [private storage](../../src/private-store.ts).
