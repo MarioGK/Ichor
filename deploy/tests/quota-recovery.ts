@@ -66,9 +66,9 @@ assert.equal(render({ ...refused, reads: true }, true, wrong), "")
 const recovered = render({ reads: true, spent }, true, wrong)
 assert.match(recovered, /has reached its limit/)
 assert.doesNotMatch(recovered, /Stale|% left|Sign Ichor in|Wrong password|<form/)
-const member = renderToStaticMarkup(createElement(QuotaLeft, { quota: last, now }))
-assert.match(member, /Codex/)
-assert.doesNotMatch(member, /iframe|Sign Ichor in|<form|Wrong password/)
+const memberHtml = renderToStaticMarkup(createElement(QuotaLeft, { quota: last, now }))
+assert.match(memberHtml, /Codex/)
+assert.doesNotMatch(memberHtml, /iframe|Sign Ichor in|<form|Wrong password/)
 console.log("Quota keeps dated readings beside sign-in, limits and errors, and clears recovery when reads resume.")
 /** Exercise Quota through the menu route, with a real Ichor and a local frame.
  * Held browser answers deliberately ignore abort so stale replies can still arrive. */
