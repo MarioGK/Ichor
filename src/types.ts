@@ -1050,6 +1050,8 @@ export type Todo = {
   from?: string
   state: "open" | "done" | "dropped"
   when?: TodoWhen
+  /** One pending attempt for a new undated owner request, including its open wake. */
+  pickup?: true
   order: number
   at: number
   changed: number
