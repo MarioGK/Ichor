@@ -948,10 +948,7 @@ export const passedFirstTry = (q: Pick<Quest, "round" | "events">) =>
 
 // --- Quest text builders (plain human words, <= 90 chars per line) ---
 
-const isJoinTask = (t: Task, q: Quest): boolean => {
-  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
-  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
-  if (t.state === "done") return false
+function lastBackIsMerge(q: Quest): boolean {
   const evs = q.events ?? []
   for (let i = evs.length - 1; i >= 0; i--) {
     const e = evs[i]!
@@ -959,6 +956,13 @@ const isJoinTask = (t: Task, q: Quest): boolean => {
     if (e.what === "planned" || e.what === "posted") break
   }
   return false
+}
+
+const isJoinTask = (t: Task, q: Quest): boolean => {
+  if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
+  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
+  if (t.state === "done") return false
+  return lastBackIsMerge(q)
 }
 
 function cleanGoalText(goal?: string): string {
@@ -1402,14 +1406,18 @@ function buildDoing(
     }
 
     if (!out.length && q.state === "working" && !an.openWait.open && !(!q.anyway && q.behind?.length)) {
-      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined) {
+      const allDone = qTasks.length > 0 && qTasks.every(t => t.state === "done")
+      if (
+        (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined)
+        || (allDone && lastBackIsMerge(q))
+      ) {
         out.push({
           key: `join-${q.id}`,
           who: leader ? leaderName : "Ichor",
           ...(leader && { sigil: leader.avatar }),
           kind: leader ? "leader" : "ichor",
           does: `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`,
-          since: an.lastEvent.at,
+          since: an.lastEvent?.at ?? q.at,
         })
       } else if (qTasks.some(t => t.role === "repair" && t.state === "waiting" && isJoinTask(t, q))) {
         out.push({
@@ -1419,7 +1427,7 @@ function buildDoing(
           does: "Preparing to join it with what went live meanwhile",
           since: an.lastEvent?.at ?? q.at,
         })
-      } else if (qTasks.length > 0 && qTasks.every(t => t.state === "done")) {
+      } else if (allDone) {
         out.push({
           key: `prep-judge-${q.id}`,
           who: "Ichor",
