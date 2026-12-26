@@ -1,0 +1,20 @@
+# Getting around
+
+[Handbook](README.md) · [Route and tab tables](reference.md)
+
+## From home to a change
+
+1. Pick a God on the home screen. Work that needs your attention comes first, followed by running work and recently used Gods. On desktop, hold Alt and use the displayed number to switch. On a phone use the menu and bottom bar.
+2. A workspace opens on its Blood Atlas. The citadel is at the center. Pick a city to narrow the view to one field of work, open chat to give the God a wish, or use the List to see quests across the workspace. The owner also has a private to-do list.
+3. Open a quest. **Quest** tells you what is happening, what comes next and whether you need to act. Expand Details for the plan, tasks, timeline and reasons. **Agents** shows who worked on it. The owner can inspect individual conversations and write to a running quest agent.
+4. **Changes** compares the quest with its base. Narrow it to a task or commit, switch between unified and side-by-side views, or inspect **Not saved yet** for a running builder. Saved base and commit IDs keep comparisons useful after branch cleanup. **Proof** holds the evidence for [delivery](delivery.md).
+
+Leaders groups the people directing work by field. Trophies collects achievements. History explains time spent and repeat attempts, compares recent quests with the preceding ten, and includes notes outside quests. Use History for patterns and the individual quest for a specific delay.
+
+## Settings and links
+
+Use workspace setup for the name, repository, people, models, servers and release policy of one God. Global Settings covers the account, notifications, appearance, sound, voice and fleet. Search settings by purpose. Wait for the server to confirm **Saved** before relying on a change. The owner can put a God to rest and find it under Archive.
+
+A readable link such as `/lantern/83-make-it-faster` identifies quest 83 in Lantern. The number survives a title change. Internally the app uses workspace and quest IDs. Older room links lead into the associated workspace. A bookmark still goes through [access checks](access.md).
+
+Check [address translation](../../src/address.ts), [diff collection](../../src/changes.ts), the [citadel route test](../../deploy/tests/atlas-citadel-route.ts) and the [quest page test](../../deploy/tests/questpage.ts). When changing navigation, try a direct link after reload and Back on both phone and desktop.
