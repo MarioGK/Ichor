@@ -1050,9 +1050,9 @@ async function main() {
 
       await openPicker(cdp)
       need(await cdp.eval(`fetch("/models").then(r => r.json()).then(list =>
-        list.models.length >= 2 && list.models.every(model => !model.sound))`), "Paused catalog returned hearing claims")
-      need(!await cdp.eval(`document.querySelector(".mp-sound-mark, .mp-sound-line, .mp-sound-retry") !== null`),
-        "Paused picker advertised a hearing result or offered a probe")
+        list.models.length >= 2 && list.models.every(model => model.sound?.way === "words" && model.sound.real !== "heard"))`), "Unverified model claimed direct hearing")
+      need(!await cdp.eval(`document.querySelector(".mp-sound-mark") !== null`),
+        "An untested model was marked as hearing sound")
       await cdp.screenshot(join(shotsDir, "desktop-1440-models.png"))
       await cdp.eval(`document.querySelector(".mp-close")?.click()`)
 

@@ -440,7 +440,7 @@ try {
     id: "owner-reply-peer-01",
     text: "Track that peer message for me now.",
     by: owner.id,
-    re: { message: peerNote.id, text: peerNote.text, by: peerNote.by },
+    re: { message: peerNote.id, from: peerNote.from, text: peerNote.text, by: peerNote.by },
     at: T0 + 14_000,
   }) as Note
   applyStep(

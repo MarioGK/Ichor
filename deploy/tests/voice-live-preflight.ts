@@ -521,10 +521,6 @@ try {
 
   assert.equal(existsSync(sentinel), false, `Expected t3/git never to be invoked, got: ${existsSync(sentinel) ? readFileSync(sentinel, "utf8") : ""}`)
 
-  // 9. Preserve explicit app hearing pause (read-only assertion)
-  const modelOrder = readFileSync(join(REPO, "src/orders/model.ts"), "utf8")
-  assert.match(modelOrder, /"model\.hear"\(\)\s*\{\s*no\("Model hearing checks are paused\."\)\s*\}/)
-
   console.log("Voice live preflight blocks missing proxy, recordings, and runtime before any T3/git/model call.")
 } finally {
   rmSync(tmp, { recursive: true, force: true })

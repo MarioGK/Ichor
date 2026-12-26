@@ -293,19 +293,19 @@ assert.equal(wished.size, 0, "modelsFor must never queue rental probes")
 
 // 4. Owner-triggered model.hear order + validation + no rented wished mutation.
 await assert.rejects(
-  async () => await orders["model.hear"]!({ model }, memberMe, undefined),
+  async () => await orders["model.hear"]!({ model }, memberMe),
   /Only the owner can do that/,
 )
 await assert.rejects(
-  async () => await orders["model.hear"]!({ model: "bad-key" }, ownerMe, undefined),
+  async () => await orders["model.hear"]!({ model: "bad-key" }, ownerMe),
   /provider\/model/,
 )
 await assert.rejects(
-  async () => await orders["model.hear"]!({ model, server: "../bad" }, ownerMe, undefined),
+  async () => await orders["model.hear"]!({ model, server: "../bad" }, ownerMe),
   /That is no server/,
 )
 await assert.rejects(
-  async () => await orders["model.hear"]!({ model: deepseek, server: "rental" }, ownerMe, undefined),
+  async () => await orders["model.hear"]!({ model: deepseek, server: "rental" }, ownerMe),
   /cannot check this model/,
 )
 assert.equal(wished.size, 0, "model.hear eligibility check must never queue rental probes")
@@ -313,7 +313,7 @@ assert.equal(wished.size, 0, "model.hear eligibility check must never queue rent
 // ICHOR_EMPTY blocks probes.
 process.env.ICHOR_EMPTY = "1"
 await assert.rejects(
-  async () => await orders["model.hear"]!({ model }, ownerMe, undefined),
+  async () => await orders["model.hear"]!({ model }, ownerMe),
   /empty mode/,
 )
 delete process.env.ICHOR_EMPTY
@@ -323,7 +323,7 @@ assert.equal(probeCalls.length, 0)
 setHearingRecord("alpha", model, { real: "not", at: now - 500, t3Version: "1.0.0" }, "1.0.0")
 setHearingRecord("east", model, { real: "unknown", retryAfter: now + 60 * 60_000, t3Version: "1.0.0" }, "1.0.0")
 probeAnswers.set(`east ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
-await orders["model.hear"]!({ model, server: "east" }, ownerMe, undefined)
+await orders["model.hear"]!({ model, server: "east" }, ownerMe)
 assert.deepEqual(probeCalls, [{ server: "east", model }])
 assert.equal(getHearing("east", model)?.real, "heard")
 assert.equal(getHearing("alpha", model)?.real, "not")
@@ -332,7 +332,7 @@ assert.equal(getHearing("alpha", model)?.real, "not")
 probeCalls.length = 0
 probeAnswers.set(`alpha ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
 probeAnswers.set(`east ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
-await orders["model.hear"]!({ model }, ownerMe, undefined)
+await orders["model.hear"]!({ model }, ownerMe)
 assert.deepEqual(probeCalls, [
   { server: "alpha", model },
   { server: "east", model },
