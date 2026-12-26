@@ -9,4 +9,4 @@ export const RENT_WAITS = {
 export type RentLimit = keyof typeof RENT_WAITS
 export const COMING = "Waits for a rented machine, which is being made ready."
 const words = new Set<string>([...Object.values(RENT_WAITS), COMING])
-export const isRentWait = (why: string | undefined): why is string => !!why && words.has(why)
+export const isRentWait = (why: string | undefined): boolean => !!why && words.has(why)
