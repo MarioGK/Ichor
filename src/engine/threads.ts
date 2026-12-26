@@ -12,7 +12,8 @@ import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
 import { allowed, place, run, type Ran, reserve } from "../servers.ts"
-import { shopFullest } from "../shop.ts"
+import { refuseProvider } from "../project-providers.ts"
+import { angelPlace } from "./angel-place.ts"
 import { all, get, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -226,8 +227,8 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
   return bringFilesWithSound(s, ids, opts)
 }
 
-export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[]) =>
-  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid })
+export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>) =>
+  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip })
 
 /** The models that the owner's rules give for a task, so that start, parked work and the wait shown agree. */
 export const fitFor = (p: Project, t: Pick<Task, "title" | "brief">) => fitModels(rulesOf(p), `${t.title} ${t.brief}`, modelList().models, allowedFor(p, "party"))
@@ -248,11 +249,11 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 }
 
 /** Flash must be explicitly enabled in the catalog on a server the workspace may use. */
-export function placeFlashAngel(p: Project, quest?: string): Server | Wait {
+export function placeFlashAngel(p: Project, quest?: string, accept: (s: Server) => boolean = () => true): Server | Wait {
   const flash = modelList().models.find(m => m.key === FLASH_ANGEL)
   const ready = new Set(flash?.servers.filter(s => s.listed && s.can && !s.until).map(s => s.id))
-  const fits = (s: Server) => !s.rented && ready.has(s.id)
-  if (!all("server").some(s => s.on && fits(s) && allowed(p, s))) {
+  const fits = (s: Server) => !s.rented && ready.has(s.id) && accept(s)
+  if (!all("server").some(s => s.on && allowed(p, s) && fits(s))) {
     return { wait: "The Angel is waiting for a server with DeepSeek Flash via CLI Proxy.", cause: "room" }
   }
   // Use the usual capacity and workspace rules without requesting a rental or probing one.
@@ -260,27 +261,54 @@ export function placeFlashAngel(p: Project, quest?: string): Server | Wait {
   return "full" in server ? { wait: server.full, cause: server.cause, owner: server.cause === "owner" } : server
 }
 
+type Start = { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }
+
 /** Starts an agent of a tier where there is room, or says why it waits. */
-export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
+export async function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
   if (q?.reviewOnly && tier === "judge") {
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
   }
-  const m = pickFor(p, tier, q, x.model, x.instead, x.fit, x.avoid)
-  if ("wait" in m) return m
-  const pickedModel = m.model
-  const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
-  // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
-  const pinned = tier === "judge" && pickedModel === FLASH_ANGEL
-  const fullest = tier === "judge" && !pinned ? shopFullest(p)?.id : undefined
-  // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
-  const angel = fullest && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
-  const s = pinned ? placeFlashAngel(p, quest) : angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
-  if ("wait" in s) return s
-  if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
-  let hold: (() => void) | undefined = reserve(s.id, x.title)
+  const skip = new Set<string>()
+  let waiting: Wait | undefined
+  for (;;) {
+    const m = pickFor(p, tier, q, x.model, x.instead, x.fit, x.avoid, skip)
+    if ("wait" in m) return waiting ?? m
+    if (waiting && skip.has(m.model)) return waiting
+    const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
+    if (tier !== "judge") {
+      const s = place(p, quest, m.model, sv => canRun(sv, m.model))
+      if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
+      return launch(p, tier, quest, x, m.model, runModel, s, reserve(s.id, x.title))
+    }
+    const denied = new Set<string>()
+    for (;;) {
+      const seat = await angelPlace(p, quest, !!q?.small, runModel, x.title, denied,
+        m.model === FLASH_ANGEL ? accept => placeFlashAngel(p, quest, accept) : undefined)
+      if ("wait" in seat) {
+        if (get("project", p.id)?.archived) return seat
+        waiting ??= seat
+        skip.add(m.model)
+        break
+      }
+      try {
+        return await launch(p, tier, quest, x, m.model, runModel, seat.server, seat.release)
+      } catch (e) {
+        if (!(e instanceof ProjectRefusal)) throw e
+        refuseProvider(seat.server, p, runModel)
+        denied.add(seat.server.id)
+      }
+    }
+  }
+}
+
+class ProjectRefusal extends Error {}
+
+async function launch(p: Project, tier: Tier, quest: string | undefined, x: Start, pickedModel: string,
+  runModel: string, s: Server, release: () => void): Promise<Run | Wait> {
+  let hold: (() => void) | undefined = release
   if (quest && x.n === undefined) {
     const cur = get("quest", quest) as Kept | undefined
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
@@ -313,6 +341,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       }
       return run
     } catch (e) {
+      if (tier === "judge" && t3.disabledForProject.test(message(e))) throw new ProjectRefusal(message(e))
       if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
       if (!LIMIT.test(message(e))) throw e
       spent(pickedModel, message(e))

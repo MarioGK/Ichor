@@ -140,7 +140,7 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string> } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   // A plan and a quest override may predate the owner's change. Never borrow another
@@ -156,13 +156,13 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
   const want = own ?? allow(p, tier, x.wanted) ?? first
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   const until = (m: string) => limitUntil(m, now)
-  const free = (m: string) => !until(m)
+  const free = (m: string) => !until(m) && !x.skip?.has(m)
   const avoided = new Set(x.avoid)
   // When a stand-in is needed anyway, it is rather not the one that built it.
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // The chosen model does the work as long as it can. The others in the list are stand-ins for its limit, and nothing else is a reason for one:
   // on 26 December the Angel of everything that Astra had built went to Opus, although the owner wanted Astra for both.
-  if (free(want)) return { model: want }
+  if (!until(want)) return { model: want }
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))
   const chosen = allow(p, tier, x.instead?.[tier])
