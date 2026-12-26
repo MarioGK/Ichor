@@ -4,6 +4,7 @@
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
+import { deferred, extend, uniqueItems, type Deferred } from "./deferred.ts"
 import { fitAddText } from "./cite.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting, writeTime } from "./clock.ts"
@@ -258,7 +259,7 @@ function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
     if (e.cause) out.cause = e.cause
     if (e.step) out.step = e.step
     if (e.from) out.from = e.from
-    if (e.why) { const w = clean(e.why, 300); if (w) out.why = w }
+    if (e.why) { const w = clean(e.why, e.step === "cut" ? e.why.length : 300); if (w) out.why = w }
     return out
   })
   return [...(q?.events ?? []), ...next].slice(-EVENTS)
@@ -2324,8 +2325,7 @@ fi`
       latest = cur
     }
   }
-  if (cut && !applyCut(p, latest, cut, all_.map(t => t.title)))
-    return unusable(latest, "leader", r, l, "The linked rest is no longer open")
+  if (cut) applyCut(p, latest, cut, all_.map(t => t.title))
   // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
   const existingNow = tasksOf(latest)
@@ -2359,9 +2359,8 @@ fi`
   const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
-  const rest = !reviewOnly && !smaller && now.clock?.again ? clean(a.rest, 8_000) : ""
-  if (rest && makesNone(next)) leaveOver(next, [rest])
-  else if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
+  const rest = !reviewOnly && !smaller && now.clock?.again && typeof a.rest === "string" ? clean(a.rest, a.rest.length) : ""
+  if (rest) applyCut(p, next, { items: [rest], moved: [], wait: "" }, tasks.map(t => t.title))
   overlap(next)
   for (const m of list(a.tavern, 4)) {
     const text = clean(typeof m === "string" ? m : m?.text, 600)
@@ -4719,9 +4718,7 @@ async function readQuestNotice(p: Project, q: Kept) {
   save("quest", { ...now, notice: res.notice } as Kept)
 }
 
-type Cut = { rest: string; moved: number[]; wait: string }
-
-function readCut(q: Kept, a: Plan): Cut | undefined {
+function readCut(q: Kept, a: Plan): Deferred | undefined {
   const rest = clean(a.rest, 8_001), wait = clean(a.restWait, 1_001)
   if (rest.length > 8_000 || !/^\S[\s\S]*True when done:\s*\S/i.test(rest) ||
       typeof a.restWait !== "string" || wait.length > 1_000 || !Array.isArray(a.movedFindings)) return
@@ -4731,52 +4728,27 @@ function readCut(q: Kept, a: Plan): Cut | undefined {
     if (!open.delete(n)) return
     moved.push(n)
   }
-  return { rest, moved, wait }
+  return { items: [rest], moved, wait }
 }
 
-function applyCut(p: Project, q: Kept, cut: Cut, done: string[]) {
-  const pageOnly = makesNone(q)
-  const previous = q.rest
-  const what = previous?.quest || previous?.pageOnly ? previous.what : []
-  const added = !what.some(w => oneLine(w) === oneLine(cut.rest))
-  const rest: prompts.Rest = {
-    what: added ? [...what, cut.rest] : what,
-    omitted: previous?.quest || previous?.pageOnly ? previous.omitted : previous?.what,
-    movedFindings: [...new Set([...(previous?.movedFindings ?? []), ...cut.moved])],
-  }
-  if (pageOnly) {
-    rest.pageOnly = true
-    if (added) leaveOver(q, [cut.rest + (cut.wait ? `\nResume when: ${cut.wait}` : "")])
-  } else {
-    const child = previous?.quest === undefined
-      ? nextQuest(p, q, [cut.rest], done)
-      : all("quest").find(o => o.project === p.id && o.n === previous.quest && isOpenQuest(o))
-    if (!child) return false
-    rest.quest = child.n
-    const goal = previous?.quest && added ? `Additional work:\n${cut.rest}\n\n${child.goal}` : child.goal
-    const reason = `Resume when: ${cut.wait}`
-    const prior = child.state === "paused" ? child.why : undefined
-    const why = !prior ? reason : prior.includes(reason) ? prior : `${prior}\n${reason}`
-    save("quest", { ...child, goal, after: [...new Set([...(child.after ?? []), q.n])],
-      ...(cut.wait && { state: "paused" as const, before: "posted" as const, why }) })
-  }
-  const now = fresh(q) ?? q
-  const remaining = now.left?.findings.filter(n => !cut.moved.includes(n))
-  writeQuest(now, {
-    rest,
-    findings: now.findings?.map(f => cut.moved.includes(f.n) ? { ...f, open: false } : f),
-    left: remaining?.length ? { ...now.left, findings: remaining } : undefined,
-  })
-  return true
+function applyCut(p: Project, q: Kept, cut: Deferred, done: string[]) {
+  const now = fresh(q)
+  if (!now || now.project !== p.id) return
+  const link = now.rest?.quest
+  const page = makesNone(now) || now.rest?.pageOnly
+  const linked = link === undefined ? undefined
+    : all("quest").find(o => o.project === p.id && o.id !== now.id && o.n === link)
+  const existing = !page && linked && isOpenQuest(linked) ? linked : undefined
+  const child = !page && link === undefined ? nextQuest(p, now, uniqueItems(cut.items), done) : existing
+  const { parent, notice, added, newWait } = deferred(now, cut, child, linked)
+  if (!notice && !cut.moved.length && (!child || child.after?.includes(now.n))) return child
+  if (child) save("quest", extend(child, now.n, existing ? added : undefined, newWait))
+  if (notice) writeQuest(now, parent, { what: "step", step: "cut", why: notice })
+  else writeQuest(now, parent)
+  return child
 }
 
 // --- The hour ---
-
-/** What a quest made of leftovers leaves over itself stands on its page, and becomes a quest only when the owner wants it. */
-function leaveOver(q: Kept, left: string[]) {
-  const now = fresh(q) ?? q, n = Math.max(0, ...(now.findings ?? []).map(f => f.n))
-  save("quest", { ...now, findings: [...(now.findings ?? []), ...left.map((text, i) => ({ n: n + 1 + i, text: clean(text, 10_000), weight: "later" as const, rounds: [now.round], open: true }))] } as Kept)
-}
 
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
 function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
@@ -4794,12 +4766,7 @@ function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
     goal, after: [q.n],
   })
   // post caps ordinary goals. Keep the full deferred work and original context together.
-  const smaller = from.advice?.startsWith(prompts.SMALLER)
-  const child = smaller && made.goal !== goal ? save("quest", { ...made, goal }) : made
-  const previous = (fresh(q) ?? q).rest
-  const what = smaller ? left : left.map(l => oneLine(l).slice(0, 200))
-  move(q, { rest: { quest: made.n, what, omitted: previous?.what } })
-  return child
+  return made.goal !== goal ? save("quest", { ...made, goal }) : made
 }
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
@@ -4847,15 +4814,9 @@ export function keepHour(p: Project, q: Kept): boolean {
       taskWaits.delete(x.id)
       remove("task", x.id)
     }
-    if (makesNone(q)) {
-      leaveOver(q, open.map(x => `${x.title}: ${x.brief}`))
-      record(fresh(q) ?? q, { what: "step", step: "cut", why: `It goes live with what is finished. Left over: ${open.map(x => x.title).join("; ")}` })
-      return true
-    }
-    const made = nextQuest(p, q, open.map(x => `${x.title}: ${x.brief}`), done.map(x => x.title))
-    const now = fresh(q) ?? q
-    about(now, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
-    record(now, { what: "step", step: "cut", why: `The rest becomes quest ${made.n}: ${open.map(x => x.title).join("; ")}` })
+    const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))
+    const made = applyCut(p, q, { items, moved: [], wait: "" }, done.map(x => x.title))
+    if (made) about(fresh(q) ?? q, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
     return true
   }
   // A plan that has just come gets the time to be written: on 25 December 2026 one was ended two seconds after it was there.
