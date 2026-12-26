@@ -17,7 +17,8 @@ import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
 import { citadelRoute } from "./citadel-route.ts"
 import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
-import { cityCards, cityPath } from "./city-model.ts"
+import { activateCity, questSheet } from "./city-activation.ts"
+import { cityCards } from "./city-model.ts"
 import { CityView } from "./city-view.tsx"
 import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
@@ -37,10 +38,7 @@ import { WorldMap } from "./world-map.tsx"
 const EMPTY_NAMES: string[] = []
 const WIDE_QUERY = "(min-width: 1180px)"
 
-export function cityDestination(projectId: string, cities: readonly City[], id: string) {
-  const city = cities.find(c => c.id === id)
-  return city && cityPath(projectId, city.key)
-}
+export { activateCity, cityDestination, questSheet } from "./city-activation.ts"
 
 /** A missing city is still a city page with a way back. */
 export function atlasStage(route: Route, projectId: string, cities: readonly City[]) {
@@ -571,11 +569,6 @@ export default function Atlas({ project }: { project: Project }) {
     return () => document.removeEventListener("keydown", onKey)
   }, [selection, closeSheet])
 
-  const selectCity = useCallback((cityId: string) => {
-    const path = cityDestination(project.id, world.cities, cityId)
-    if (path) go(path)
-  }, [project.id, world.cities])
-
   const selectQuest = useCallback((questId: string) => {
     openSelection({ kind: "quest", questId })
   }, [openSelection])
@@ -600,20 +593,13 @@ export default function Atlas({ project }: { project: Project }) {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })
   }, [])
 
-  const buildQuestSheet = (questId: string): SheetData | null => {
-    const detail = model.byId[questId]
-    const quest = questById.get(questId)
-    if (!detail || detail.kind !== "quest" || !quest) return null
-    return {
-      kind: "quest",
-      quest,
-      status: detail.status,
-      glance: detail.glance,
-      eta: detail.eta,
-      archived: !!project.archived,
-      campaignName: detail.campaign?.name,
-    }
-  }
+  const buildQuestSheet = useCallback((questId: string) => {
+    return questSheet(questId, questById, model.byId, !!project.archived)
+  }, [questById, model.byId, project.archived])
+
+  const selectCity = useCallback((cityId: string) => {
+    activateCity(project.id, world.cities, cityId, buildQuestSheet, selectQuest, go)
+  }, [project.id, world.cities, buildQuestSheet, selectQuest])
 
   const buildCitadelSheet = (): SheetData => {
     const stuck = model.citadel.stuckIds
