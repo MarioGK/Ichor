@@ -5,7 +5,7 @@
  * with a real look, and whenever hearing does not work Ichor looks as before.
  */
 import { join } from "node:path"
-import { byItself, heardLoad, link } from "./servers.ts"
+import { heardLoad, link, setHears } from "./servers.ts"
 import { all, get, show } from "./store.ts"
 import type { Run, Server } from "./types.ts"
 
@@ -200,4 +200,4 @@ onEnd(() => wake())
 export const ended = (ms: number) => Promise.race([Bun.sleep(ms), new Promise<void>(done => { wake = done })]).then(() => Bun.sleep(20))
 
 onLoad(heardLoad)
-byItself.hears = hears
+setHears(hears)
