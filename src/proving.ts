@@ -8,8 +8,8 @@ import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
-/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. */
-const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? cores : Math.floor(cores / 12)) }
+/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
+const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -360,6 +360,11 @@ kill_proof_procs() {
       sleep 0.05
     done
   fi
+  # A test starts programs without the mark, such as an Ichor of its own, and leaves them behind when it is cut off. They still stand in the
+  # folder of this run, or in one that is gone already. On 25 December 26 of them held 6 of the 8 GB of a rented machine.
+  for p in $(find /proc -mindepth 2 -maxdepth 2 -name cwd \\( -lname "$wt" -o -lname "$wt/*" -o -lname "$wt (deleted)" -o -lname "$root/wt-* (deleted)" \\) -printf '%h\\n' 2>/dev/null | sed 's|/proc/||'); do
+    [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null || true
+  done
 }
 
 cleaned_procs=0

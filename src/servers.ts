@@ -1,4 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait } from "./rent-money.ts"
@@ -177,9 +178,7 @@ export async function watchServers(): Promise<never> {
   }
 }
 
-/** The agents that a rented machine has. They reach their models through the relay. */
-const RENTED_CAN = new Set(["claudeAgent", "codex", "opencode"])
-export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slice(0, model.indexOf("/")))
+export { rentedCan }
 
 /** A rented machine works only for the workspace it was made for, whose code and work lie on it. */
 export const allowed = (p: Project, s: Server) => (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
