@@ -89,6 +89,7 @@ for (const [open, close] of [["'", "'"], ['"', '"'], ["‘", "’"], ["“", "�
   checkParse(`Wait for quest 2, then print ${example}`, [2])
 }
 checkParse("Build on 'example' quest 1", [])
+checkParse("Depends on completing #3", [3])
 checkParse("Build on the work of #3 and #4", [3, 4])
 checkParse("following up on quest#4 + quest 1 & #3", [1, 3, 4])
 checkParse("baseia-se no trabalho da quest 4", [4])
@@ -125,6 +126,10 @@ function checkPriority(goal: string, want: number[]) {
 }
 checkPriority("Depends on both quest 3 and quest 4", [3, 4])
 for (const goal of [
+  "Depends on merging quest 3",
+  "Depende de entregar a quest 3",
+  "Build on the API added by quest 3",
+  "Depends on changes made by quest 3",
   "Depends on completing quest 3",
   "Depende de terminar a quest 3",
   "Depende da API criada na quest 3",
@@ -135,6 +140,10 @@ for (const goal of [
   "Build on the database migration from quest 3",
   "Depende do banco de dados da quest 3",
 ]) checkPriority(goal, [3])
+checkPriority("Depends on merging quest 3 and quest 4, then mention quest 5", [3, 4])
+checkPriority("Do not depend on merging quest 3 or build on changes made by quest 4", [])
+checkPriority("Depende da rede e agora mostre a quest 3", [])
+checkPriority("Depends on changes made when quest 3 stalled", [])
 checkPriority("Do not build on quest 3 or wait for quest 4, but depend on quest 5", [5])
 checkPriority("Não depende da quest 3 nem vem depois da quest 4. Depende da quest 5", [5])
 checkPriority("Don't wait for quest 3 or build on quest 4 or depend on quest 5", [])
