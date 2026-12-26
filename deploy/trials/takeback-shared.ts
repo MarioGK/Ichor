@@ -58,9 +58,10 @@ git() {
       const quest = (n: number, tip: string, mate: number) => {
         const q = {
           id: `q-same-${n}`, n, project: p.id, title: `Same ${n}`, goal: "The setting is enabled.", state: "delivered" as const,
-          round: 1, at: Date.now(), ended: Date.now(), pushed: Date.now(), closed: true, cleaned: true, base, commit, passed: tip, train: { with: [mate], own: tip },
+          round: 1, at: Date.now(), ended: Date.now(), pushed: Date.now(), closed: true, cleaned: true,
           // Without a record, tick schedules a legacy cleanup sweep even for a cleaned quest.
           cleanup: { tries: 1, at: Date.now(), left: [] },
+          base, commit, passed: tip, train: { with: [mate], own: tip },
         }
         c.store.save("quest", q)
         return q
@@ -81,15 +82,16 @@ git() {
       need(await look(iris, commit) === "yes", "The rider with its own file comes out beside an unknown lead.")
 
       // Start from the same landing each time. Main must end up exactly as the other quest left it.
-      for (const [take, keep] of [[lily, iris], [iris, lily]] as const) {
+      for (const [n, take, keep] of [[903, lily, iris], [905, iris, lily]] as const) {
         git("push", "-q", "-f", "origin", `${commit}:refs/heads/main`)
-        const target = quest(903, take, 904)
-        quest(904, keep, 903)
+        const target = quest(n, take, n + 1)
+        quest(n + 1, keep, n)
         c.act(target, "back")
         const asked = await c.waitFor(target.id, x => x.undo?.state === "asks")
         need(asked.undo?.found?.can === "yes", `Separate files must come out alone: ${JSON.stringify(asked.undo)}`)
         c.act(asked, "back", "yes")
-        await c.waitFor(target.id, x => x.undo?.state === "taken" && !!x.cleaned)
+        const taken = await c.waitFor(target.id, x => x.state === "stopped" && x.undo?.state === "taken")
+        need(taken.undo?.back === c.mainCommit(p), `Quest ${n}'s take-back must be on main.`)
         const tree = git("--git-dir", p.url, "rev-parse", "main^{tree}")
         need(tree === git("rev-parse", `${keep}^{tree}`), `Taking out ${take} must leave exactly ${keep} on main.`)
       }
