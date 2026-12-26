@@ -161,11 +161,7 @@ export function tokensOf(text: string): Set<string> {
     const signs = [...run]
     for (let i = 0; i + 1 < signs.length; i++) out.add(signs[i]! + signs[i + 1]!)
   }
-  const spaced = plain.replace(UNSPACED, " ")
-  for (const m of spaced.matchAll(/\b([a-z]{2,12})-([a-z]{2,12})\b/g)) {
-    const joined = `${m[1]!}${m[2]!}`
-    if (!COMMON_WORDS.has(joined)) out.add(stemWord(joined))
-  }
+  const spaced = plain.replace(UNSPACED, " ").replace(/\b([a-z]{2,12})-([a-z]{2,12})\b/g, "$1$2")
   for (const raw of spaced.split(/[^\p{L}\p{M}\p{N}]+/u)) {
     if (!raw || COMMON_WORDS.has(raw)) continue
     if (raw.length < 3 && !SHORT_KEEP.has(raw)) continue
