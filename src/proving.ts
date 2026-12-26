@@ -300,7 +300,15 @@ shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
-  flock -w "$LIMIT" 8 || true
+  if ! flock -w "$LIMIT" 8 && [ ! -s "$root/done/$KEY" ]; then
+    # The same command began before Ichor was started again and has not ended in all this time either.
+    for i in 1 2 3; do
+      for o in $(grep -z -l -F -x -- "KEY=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do [ "$o" = "$$" ] || kill -KILL "$o" 2>/dev/null || true; done
+      sleep 0.1
+    done
+    rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
+    printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
+  fi
   if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 fi
 waited=0
@@ -315,6 +323,14 @@ while [ "$JOB" != light ]; do
   if [ "$other" -eq 0 ]; then printf '%s' "$JOB" > "$shop/run-$$"; exec 7>&-; break; fi
   exec 7>&-
   waited=$((waited + 1))
+  # Ichor gives each server one job at a time. So another one is left over from before Ichor was started again, and nobody waits for it.
+  if [ "$waited" -eq 10 ]; then
+    for f in "$shop"/run-*; do
+      j=$(cat "$f" 2>/dev/null) || continue
+      [ -n "$j" ] && [ "$j" != "$JOB" ] && [ "$j" != light ] || continue
+      for o in $(grep -z -l -F -x -- "JOB=$j" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do kill -KILL "$o" 2>/dev/null || true; done
+    done
+  fi
   if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy"; exit 0; fi
   sleep 1
 done
@@ -475,6 +491,8 @@ else
 fi
 printf '@proof-done\\n'
 }
+# What was cut off says nothing for the next time, which may give it longer.
+if [ "$late" -eq 1 ]; then answer; exit 0; fi
 answer > "$root/done/$KEY.new"
 mv "$root/done/$KEY.new" "$root/done/$KEY"
 cat "$root/done/$KEY"`
@@ -548,6 +566,7 @@ async function executeRun(
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       JOB: job,
+      PROOF_OF: job,
       ...(alone ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
@@ -678,6 +697,14 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
+/** Ends everything that runs on a server for one version of a repository. */
+export const endProof = (server: Server, p: Project, commit: string) => run(server, `for i in 1 2 3 4 5; do
+  pids=$(grep -z -l -F -x -- "PROOF_OF=$END" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
+  [ -n "$pids" ] || break
+  kill -KILL $pids 2>/dev/null || true
+  sleep 0.2
+done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
+
 /** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
@@ -696,7 +723,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -776,6 +803,12 @@ export async function prove(
       }
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
+    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    const long = (i: number, what: Prove, now: ProofRun, before?: ProofRun): EntryResult => {
+      const mins = Math.max(1, Math.round(x.most! / 60)), proof: Proof = { id: idOf(i), ...taskN, what, state: "none", now, ...(before && { before }), why: `Not proven: it takes longer than ${mins} ${mins === 1 ? "minute" : "minutes"}, and that holds up no quest.` }
+      publish(i, proof)
+      return { proof }
+    }
     const one = async (w: Prove, i: number): Promise<EntryResult> => {
         const id = idOf(i)
         const what = storedWhat(w)
@@ -791,8 +824,8 @@ export async function prove(
         }
 
         const cmd = w.run
-        const lim = limitSeconds(w)
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, lim]))
+        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
+        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
         const nowSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim }
 
         if (w.before) {
@@ -829,6 +862,7 @@ export async function prove(
             return { proof }
           }
 
+          if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run, beforeRes.run)
           const v = verdict(what, nowRes.run, beforeRes.run)
           const proof: Proof = {
             id,
@@ -854,6 +888,7 @@ export async function prove(
           return { proof }
         }
 
+        if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run)
         const v = verdict(what, nowRes.run)
         const proof: Proof = {
           id,

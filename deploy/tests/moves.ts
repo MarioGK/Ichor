@@ -138,7 +138,7 @@ try {
   need(text("src/parts/sums.ts").includes("count = 9") && text("src/parts/sums.ts").includes("return b + a"), "they join too")
   put("own.txt", "x"); git("add", "own.txt"); joinIt("quest", 2); git("rm", "-qf", "own.txt")
   const seen = sh([process.execPath, join(tool, "join.ts"), "--look", "main", clash], [1]).out.split("\n")
-  eq(seen.slice(1), ["src/parts/sums.ts"], "looking changes nothing and names the clash")
+  eq(seen.slice(1), ["CONFLICT in src/parts/sums.ts"], "looking changes nothing and names the clash")
 } finally { Bun.spawnSync(["rm", "-rf", dir, home, tool]) }
 
 // --- The moves that wait for their turn still fit today's code ---

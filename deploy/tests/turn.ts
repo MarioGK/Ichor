@@ -16,6 +16,7 @@ eq(turns([q(1, t(5, "a")), q(2, { ...c("a"), passed: true })], NOW).give, [2], "
 eq(turns([q(1, { ...t(5, "a"), passed: true }), q(2, { ...c("a"), passed: true })], NOW).give, [], "but for one that is passed too")
 eq(turns([q(1, t(5, "a")), q(2, c("b"))], NOW).give, [2], "it does not wait for a turn elsewhere")
 eq(turns([q(1, t(TURN.most / 60_000 + 1, "a")), q(2, c("a"))], NOW), { give: [2], end: [1] }, "after twenty minutes the next one has it")
+eq(turns([{ ...q(1, t(TURN.train / 60_000 + 60, "a")), joined: true }, q(2, c("a"))], NOW), { give: [], end: [] }, "what is joined keeps its turn, however long it waits for its test")
 eq(turns([q(1, t(90, "a"))], NOW), { give: [], end: [] }, "but only when somebody waits")
 eq(turns([q(1, { clash: { files: [] } }), q(2, c("b"))], NOW).give, [1], "a clash whose files are not known counts for all")
 
