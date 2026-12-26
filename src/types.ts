@@ -732,7 +732,7 @@ export type Settings = {
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
   /** The last versions of Ichor that ran, the newest first, and what was new in each. */
-  versions?: { version: string; at: number; what?: string }[]
+  versions?: { version: string; at: number; news?: string[] }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; settings: Settings }
