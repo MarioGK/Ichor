@@ -28,6 +28,7 @@ Bun.plugin({
 const engine = await import("../../src/quests.ts")
 const { planning } = engine as typeof engine & { planning(p: Project, q: Kept): Promise<unknown> }
 const { save, all, get, remove } = await import("../../src/store.ts")
+const { buildTimeline } = await import("../../src/quest-timeline.ts")
 const prompts = await import("../../src/prompts.ts")
 const p = save("project", {
   id: "reports", name: "Reports", url: "", branch: "main", rule: "any", servers: [], push: "ask",
@@ -44,12 +45,18 @@ const page = "Deferred on this quest’s page."
 const destination = (child: Quest) => `Deferred to quest ${child.n}.`
 const task = { n: 1, title: "Write report", brief: "Write report.txt", role: "builder", done_means: "Report exists", proof: [{ run: "test -f report.txt" }] }
 let turn = 0
-async function plan(q: Quest, rest: string, wait = "", moved: number[] = [], hour = false) {
-  const answer = { tasks: [task], rest, ask: true, ...(!hour && { restWait: wait, movedFindings: moved }) }
+const request = () => ({ thread: String(++turn), started: Date.now() })
+const reviews = (q: Quest) => all("message").filter(m => m.quest === q.id && m.id.startsWith("asking-"))
+function notices(q: Quest) {
+  const { items } = buildTimeline(read(q), [], [], [])
+  return { planned: items.filter(i => i.kind === "planned").length, reviews: reviews(q).length }
+}
+async function plan(q: Quest, rest: string, wait = "", moved: number[] = [], hour = false, run = request(), summary?: string) {
+  const answer = { summary, tasks: [task], rest, ask: true, ...(!hour && { restWait: wait, movedFindings: moved }) }
   const now: Kept = {
     ...read(q), state: "planning", absentAsked: true, advice: hour ? undefined : prompts.SMALLER + "Keep the report.",
     clock: { from: Date.now(), ...(hour && { again: 1 as const }) },
-    leader: { thread: String(++turn), started: Date.now(), server: "fixture", model: "fixture", link: JSON.stringify(answer) },
+    leader: { ...run, server: "fixture", model: "fixture", link: JSON.stringify(answer) },
   }
   save("quest", now)
   await planning(p, now)
@@ -118,7 +125,8 @@ await scenario("replaying the complete moved finding answer consumes no retries"
     { n: 1, text: "Missing measurements", weight: "must", open: true, rounds: [1] },
     { n: 2, text: "Already fixed", weight: "must", open: false, rounds: [1] },
   ] })
-  const answer = () => plan(q, timing, wait, [1])
+  const run = request()
+  const answer = () => plan(q, timing, wait, [1], false, run)
   const first = await answer()
   assert.equal(first.state, "asking")
   assert.deepEqual(first.rest?.movedFindings, [1])
@@ -134,6 +142,7 @@ await scenario("replaying the complete moved finding answer consumes no retries"
     assert.deepEqual(replay.findings, first.findings)
     assert.deepEqual(linked(q), child)
   }
+  assert.deepEqual(notices(q), { planned: 1, reviews: 1 })
   // A different cut, an unrelated closed finding and duplicate numbers still fail validation.
   for (const [work, moved] of [[chart, [1]], [timing, [2]], [timing, [1, 1]]] as const) {
     const rejected = await plan(q, work, wait, [...moved])
@@ -142,6 +151,31 @@ await scenario("replaying the complete moved finding answer consumes no retries"
     assert.deepEqual(rejected.rest, first.rest)
     assert.equal((await answer()).state, "asking")
   }
+})
+
+for (const change of ["answer", "start", "thread"]) {
+  await scenario(`a changed ${change} gives one more plan and review request`, async () => {
+    const q = post()
+    const run = request()
+    await plan(q, timing, wait, [], false, run)
+    const next = change === "start" ? { ...run, started: run.started + 1 }
+      : change === "thread" ? { ...run, thread: String(++turn) } : run
+    for (let i = 0; i < 2; i++)
+      await plan(q, timing, wait, [], false, next, change === "answer" ? "Revised report" : undefined)
+    assert.deepEqual(notices(q), { planned: 2, reviews: 2 })
+  })
+}
+
+await scenario("replay sends a missing review request once after the plan was saved", async () => {
+  const q = post()
+  const run = request()
+  const answer = () => plan(q, timing, wait, [], false, run)
+  await answer()
+  assert.deepEqual(notices(q), { planned: 1, reviews: 1 })
+  remove("message", reviews(q)[0]!.id)
+  await answer()
+  await answer()
+  assert.deepEqual(notices(q), { planned: 1, reviews: 1 })
 })
 
 await scenario("hour replan creates a complete goal, then extends the same child", async () => {

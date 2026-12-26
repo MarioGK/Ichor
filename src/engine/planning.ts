@@ -17,9 +17,9 @@ import * as t3 from "../t3.ts"
 import type { Project, Quest, QuestState } from "../types.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { reviewDecision, reviewPlanProblem, scoutsOnly } from "../review-only.ts"
-import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
-import { writeQuest, move, stepEvent, alreadyTaken, closeWait, times, withThread } from "./record.ts"
-import { short, plainLine, about } from "./say.ts"
+import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, hash, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
+import { writeQuest, move, stepEvent, alreadyTaken, closeWait, planned, withThread } from "./record.ts"
+import { short, plainLine, tellChat } from "./say.ts"
 import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
 import { patientAnswer, runSince, tellRun, settle, halt, over, agent, keepLeader, late, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
@@ -294,7 +294,9 @@ fi`
   const nextLeader = over(r, l.link)
   const storedTasks = tasksOf(latest)
   const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, storedTasks)) && !hasLiveAgent({ ...latest, leader: nextLeader }, storedTasks)
-  const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
+  // Use the answer before task renumbering and moving findings change what a replay sees.
+  const planId = hash(JSON.stringify([r.thread, r.started, a.tasks, a.summary, a.tests, a.ask, a.judge, a.rest, a.movedFindings, a.restWait]))
+  const next = move(latest, { leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), ...planned(latest, planId))
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
   const rest = !reviewOnly && !smaller && now.clock?.again && typeof a.rest === "string" ? clean(a.rest, a.rest.length) : ""
@@ -305,5 +307,5 @@ fi`
     if (text && next.hero) speak(p.id, { quest: q.id, from: next.hero, kind: "leader", text })
   }
   void settle(r)
-  if (ask) about(next, "asking", short(next), plan.summary, times(next, "planned"))
+  if (ask) tellChat(`asking-${next.id}-${planId}`, next.project, short(next), { quest: next.id })
 }

@@ -7,12 +7,18 @@ import { type Kept, clean, fresh } from "./kept.ts"
 
 export const EVENTS = 400
 
-export type Event = Omit<Happened, "at">
+export type Event = Omit<Happened, "at"> & { planId?: string }
+
+export function planned(q: Quest, planId: string): Event[] {
+  return q.events?.some(e => e.what === "planned" && "planId" in e && e.planId === planId)
+    ? [] : [{ what: "planned", planId }]
+}
 
 export function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
   const now = Date.now()
   const next = added.map(e => {
-    const out: Happened = { at: now, what: e.what }
+    const out: Happened & Event = { at: now, what: e.what }
+    if (e.planId) out.planId = e.planId
     if (e.n !== undefined) out.n = e.n
     if (e.who) out.who = e.who
     if (e.server) out.server = e.server
