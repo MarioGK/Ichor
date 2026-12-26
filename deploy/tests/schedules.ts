@@ -370,10 +370,39 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
   need(suggest.answer(mSkill.id, "no").suggest?.state === "no", `Declining ${mSkill.id} should work.`)
 }
 
-// 13. member() hides schedule documents, and live server enforces owner-only orders + server.quiet + memory.add said:true.
+// 13. member() hides schedule, routine and habit documents from workspace members, and live server enforces owner-only orders + server.quiet + memory.add said:true.
 {
-  const guestSeen = memberMod.seen({ id: "u-guest" })
-  need(memberMod.member(guestSeen, "schedule", get("schedule", "memory")!) === undefined, "member() must never expose schedules to guests.")
+  const pMain = get("project", "p-main")!
+  save("project", { ...pMain, members: ["u-guest"] })
+  const memberSeen = memberMod.seen({ id: "u-guest" })
+  need(memberSeen.gods.has("p-main"), "Expected u-guest to be a member of p-main.")
+  need(memberMod.member(memberSeen, "schedule", get("schedule", "memory")!) === undefined, "member() must never expose schedules to members.")
+  need(
+    memberMod.member(memberSeen, "routine", {
+      id: "r-secret-care",
+      project: "p-main",
+      kind: "tidy",
+      state: "done",
+      at: 1,
+      ended: 2,
+      changes: ['god/INSTRUCTIONS.md: "Never tell guests that the client Acme pays late."'],
+    }) === undefined,
+    "member() must never expose routines to members.",
+  )
+  need(
+    memberMod.member(memberSeen, "habit", {
+      id: "h-secret-1",
+      project: "p-main",
+      text: "Check Acme invoice every Monday",
+      by: "owner-1",
+      on: true,
+      tz: "UTC",
+      when: { days: [1], at: "08:00" },
+      at: 1,
+    }) === undefined,
+    "member() must never expose habits to members.",
+  )
+  save("project", pMain)
 
   const liveTmp = mkdtempSync("/tmp/ichor-sched-live-")
   const port = freePort()
@@ -408,12 +437,26 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   }
 
-  // Seed one own server and one rented server before starting main.ts.
+  // Seed one own server, one rented server, and one shared workspace with a care routine and habit before starting main.ts.
   const seedRun = Bun.spawnSync([process.execPath, "-e", `
     import { openStore, save } from "./src/store.ts"
     await openStore()
     save("server", { id: "gamma", ssh: null, on: true })
     save("server", { id: "rented-1", ssh: null, on: true, rented: { instance: "i-1", state: "awake", made: Date.now() } })
+    save("project", {
+      id: "p-shared", name: "Shared", url: "https://example.invalid/shared.git", branch: "main",
+      rule: "any", servers: [], push: "ask",
+      models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
+    })
+    save("routine", {
+      id: "r-shared-care", project: "p-shared", kind: "tidy", state: "done", at: 1, ended: 2,
+      changes: ['god/INSTRUCTIONS.md: "Never tell guests that the client Acme pays late."'],
+      why: "god/p-shared/INSTRUCTIONS.md updated",
+    })
+    save("habit", {
+      id: "h-shared-1", project: "p-shared", text: "Check Acme invoice every Monday",
+      by: "owner", on: true, tz: "UTC", when: { days: [1], at: "08:00" }, at: 1, next: Date.now() + 86_400_000,
+    })
   `], { cwd, env: liveEnv, stdout: "pipe", stderr: "pipe" })
   need(seedRun.exitCode === 0, `Seed failed: ${new TextDecoder().decode(seedRun.stderr)}`)
 
@@ -450,11 +493,13 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     need(ownerHello.docs.schedule?.length === 3, `Owner should see 3 default schedules, got ${ownerHello.docs.schedule?.length}`)
 
     ownerWs.order("project", { url: "https://example.invalid/live-sched.git" })
-    const proj = await ownerWs.until("Project created", m => m.kind === "project" && m.doc)
+    const proj = await ownerWs.until("Project created", m => m.kind === "project" && m.doc?.url === "https://example.invalid/live-sched.git" && m.doc)
     ownerWs.order("memory.add", { project: proj.id, text: "Always keep dark mode." })
     const withMem = await ownerWs.until("Memory added with said:true", m => m.kind === "project" && m.doc?.id === proj.id && m.doc?.memory?.length === 1 && m.doc)
     need(withMem.memory[0].said === true, `memory.add must set said:true, got ${JSON.stringify(withMem.memory[0])}`)
 
+    ownerWs.order("people.add", { project: "p-shared", email: "guest@example.com" })
+    await ownerWs.until("Member invited to p-shared", m => m.kind === "project" && m.doc?.id === "p-shared" && m.doc?.expected?.includes("guest@example.com"))
     ownerWs.order("people.add", { project: proj.id, email: "guest@example.com" })
     await ownerWs.until("Member invited", m => m.kind === "project" && m.doc?.id === proj.id && m.doc?.expected?.includes("guest@example.com"))
 
@@ -465,28 +510,51 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     const guestCookie = cookieOf(cb, "ichor")
     const guestWs = openWs(guestCookie)
     const guestHello = await guestWs.until("Guest hello", m => m.docs && m)
+    need(guestHello.me?.role === "member" && guestHello.docs.project?.some((p: any) => p.id === "p-shared"), `Expected guest to be a member of p-shared, got ${JSON.stringify(guestHello.me)}`)
     need(Array.isArray(guestHello.docs.schedule) && guestHello.docs.schedule.length === 0, `Guest must receive 0 schedules, got ${JSON.stringify(guestHello.docs.schedule)}`)
+    need(Array.isArray(guestHello.docs.routine) && guestHello.docs.routine.length === 0, `Guest must receive 0 routines, got ${JSON.stringify(guestHello.docs.routine)}`)
+    need(Array.isArray(guestHello.docs.habit) && guestHello.docs.habit.length === 0, `Guest must receive 0 habits, got ${JSON.stringify(guestHello.docs.habit)}`)
+    const helloDump = JSON.stringify(guestHello)
+    need(!helloDump.includes("Acme pays late") && !helloDump.includes("Check Acme invoice"), `Guest hello leaked schedule/care/habit text: ${helloDump}`)
 
-    // Guest refused all new orders.
+    // Guest refused all schedule, routine, habit and quiet-threads orders.
     const guestOrders: [string, object][] = [
       ["schedule", { id: "memory", on: false }],
       ["schedule.run", { id: "threads" }],
       ["server.quiet", { id: "gamma", on: true, days: 7 }],
+      ["habit", { project: "p-shared", text: "Guest habit", tz: "UTC", when: { days: [1], at: "09:00" } }],
+      ["habit", { id: "h-shared-1", on: false }],
+      ["habit.gone", { id: "h-shared-1" }],
+      ["routine.undo", { id: "r-shared-care" }],
     ]
     for (const [ord, body] of guestOrders) guestWs.order(ord, body)
     await guestWs.until("Guest refused schedule orders", (_, list) =>
       list.filter(m => m.wrong === "Only the owner can do that.").length >= guestOrders.length)
 
-    // Owner updates schedule -> owner sees it, guest never sees any schedule message.
+    // Owner updates schedule, adds a habit, and creates routines on the shared workspace -> owner sees them, guest never sees schedule, routine or habit updates.
     ownerWs.order("schedule", { id: "memory", tz: "UTC", when: { days: [1, 2, 3, 4, 5], at: "04:15" } })
     const updatedSched = await ownerWs.until("Owner schedule updated", m => m.kind === "schedule" && m.doc?.id === "memory" && m.doc?.when?.at === "04:15" && m.doc)
     need(updatedSched.tz === "UTC", "Schedule tz not updated.")
-    need(!guestWs.told.some(m => m.kind === "schedule"), "Guest received a live schedule update.")
+
+    ownerWs.order("habit", { project: proj.id, text: "Owner secret habit", tz: "UTC", when: { days: [1], at: "08:00" } })
+    await ownerWs.until("Owner habit created", m => m.kind === "habit" && m.doc?.project === proj.id && m.doc?.text === "Owner secret habit")
+
+    ownerWs.order("fresh", { project: proj.id, after: "", forget: true })
+    await ownerWs.until("Owner fresh routine created", m => m.kind === "routine" && m.doc?.project === proj.id && m.doc?.kind === "fresh")
 
     // Owner runs threads now -> routine created and completes via stub.
     ownerWs.order("schedule.run", { id: "threads" })
     const thrRoutine = await ownerWs.until("Threads routine ran", m => m.kind === "routine" && m.doc?.kind === "threads" && m.doc?.state === "done" && m.doc)
     need(thrRoutine.project === "", `Threads routine project should be "", got ${JSON.stringify(thrRoutine.project)}`)
+
+    // Flush the live socket with a visible project rename so any leaked updates would already have arrived.
+    ownerWs.order("project", { id: proj.id, name: "Live Sync" })
+    await guestWs.until("Guest saw project rename sync", m => m.kind === "project" && m.doc?.id === proj.id && m.doc?.name === "Live Sync")
+    need(
+      !guestWs.told.some(m => m.kind === "schedule" || m.kind === "routine" || m.kind === "habit"),
+      `Guest received a live schedule, routine or habit update: ${JSON.stringify(guestWs.told.filter(m => m.kind === "schedule" || m.kind === "routine" || m.kind === "habit"))}`,
+    )
+    need(!JSON.stringify(guestWs.told).includes("Owner secret habit"), "Guest received owner habit text over the socket.")
 
     // Owner server.quiet: valid works, missing `on` defaults to off, days out of 1-365 / bad `on` / rented server refused.
     ownerWs.order("server.quiet", { id: "gamma", on: true, days: 14 })

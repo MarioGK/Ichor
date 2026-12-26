@@ -127,8 +127,17 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
   need(!checkQuiet(mkThread({ blockedOnThreadWait: true }), opts).ok, "blockedOnThreadWait must skip")
   need(!checkQuiet({ ...mkThread(), pendingRequestCount: 1 }, opts).ok, "pendingRequestCount > 0 must skip")
   need(checkQuiet({ ...mkThread(), pendingRequestCount: 0 }, opts).ok, "pendingRequestCount = 0 is ok")
+  need(checkQuiet(mkThread({ pendingBackgroundTasks: [] }), opts).ok, "pendingBackgroundTasks = [] (real T3 shape) must be quiet")
+  const bgArr = checkQuiet(mkThread({ pendingBackgroundTasks: [{ id: "bg-1" }] }), opts)
+  need(!bgArr.ok && !bgArr.unknown, "pendingBackgroundTasks = [{ id }] must skip as running, not unknown")
+  need(checkQuiet(mkThread({ pendingBackgroundTasks: 0 }), opts).ok, "pendingBackgroundTasks = 0 is ok")
   need(!checkQuiet(mkThread({ pendingBackgroundTasks: 2 }), opts).ok, "pendingBackgroundTasks > 0 must skip")
   need(checkQuiet(mkThread({ pendingBackgroundTasks: null }), opts).ok, "pendingBackgroundTasks = null is ok")
+  need(checkQuiet(mkThread({ pendingBackgroundTasks: undefined }), opts).ok, "pendingBackgroundTasks = undefined is ok")
+  for (const badBg of ["2", {}, -1, Number.NaN] as unknown[]) {
+    const r = checkQuiet({ ...mkThread(), pendingBackgroundTasks: badBg }, opts)
+    need(!r.ok && r.unknown === true, `Malformed pendingBackgroundTasks (${JSON.stringify(badBg)}) must be flagged unknown`)
+  }
   need(!checkQuiet(mkThread({ pinned: true }), opts).ok, "pinned must skip")
   need(checkQuiet(mkThread({ snoozed: true }), opts).ok, "Ichor check ignores snoozed")
   need(!checkQuiet(mkThread({ snoozed: true, updatedAt: VERY_OLD_ISO, createdAt: VERY_OLD_ISO }), { ...opts, minUpdatedMs: 7 * DAY_MS, checkSnoozed: true }).ok, "Owner check skips snoozed")

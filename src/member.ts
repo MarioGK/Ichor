@@ -105,7 +105,6 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
   for (const p of all("project")) if (gods.has(p.id)) { add(p.god); add(p.memberGod) }
   for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge) }
   for (const t of all("task")) if (gods.has(get("quest", t.quest)?.project ?? "")) { add(t.run); add(t.check) }
-  for (const r of all("routine")) if (gods.has(r.project)) add(r.run)
   return running(server).filter(r => !own.has(r)).length
 }
 
@@ -196,15 +195,6 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const t = doc as Docs["tavern"]
       return s.gods.has(t.project) ? once(s, t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
     }
-    case "routine": {
-      const r = doc as Docs["routine"]
-      if (!s.gods.has(r.project)) return
-      return once(s, r, () => ({ ...deep(pick(r, "id", "project", "kind", "state", "at", "ended", "changes", "why")), ...(r.run && { run: agent(r.run) }) }) as Docs["routine"])
-    }
-    case "habit": {
-      const h = doc as Docs["habit"]
-      return s.gods.has(h.project) ? once(s, h, () => deep(pick(h, "id", "project", "text", "by", "on", "tz", "when", "at", "last", "next", "skipped")) as Docs["habit"]) : undefined
-    }
     case "media": {
       const m = doc as Media
       return !!m.project && s.gods.has(m.project) ? once(s, m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
@@ -220,8 +210,8 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // One's own words stay as one wrote them.
       return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
     }
-    // Money, schedules, the God's folder and the models at their limit are the owner's.
-    case "settings": case "room": case "schedule": return
+    // Money, schedules, care runs, routines, the God's folder and the models at their limit are the owner's.
+    case "settings": case "room": case "schedule": case "routine": case "habit": return
     default: return undecided(kind)
   }
 }

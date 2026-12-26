@@ -137,7 +137,7 @@ export default async function (kit: any) {
     const tBg = seedThread({
       threadId: "thr-bg", projectId: t3Proj.id, projectDir: projDir,
       title: "[Q12][T4][BUILDER] Background", status: "completed", branch: "ichor/q12-4",
-      pendingBackgroundTasks: 2, createdAt: oldAt, updatedAt: oldAt,
+      pendingBackgroundTasks: [{ id: "bg-1" }, { id: "bg-2" }], createdAt: oldAt, updatedAt: oldAt,
     })
     const tPinned = seedThread({
       threadId: "thr-pinned", projectId: t3Proj.id, projectDir: projDir,

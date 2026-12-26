@@ -319,7 +319,7 @@ if (cmd === "thread" && sub === "list") {
       createdAt: d.createdAt ?? d.updatedAt,
       updatedAt: d.updatedAt,
       settled: !!d.settled,
-      pendingBackgroundTasks: d.pendingBackgroundTasks ?? 0,
+      pendingBackgroundTasks: d.pendingBackgroundTasks ?? [],
       waitingForInput: !!d.waitingForInput || (d.pendingRequestCount ?? 0) > 0,
       blockedOnThreadWait: !!d.blockedOnThreadWait,
       pinned: !!d.pinned,
@@ -412,13 +412,13 @@ if (cmd === "thread" && sub === "settle") {
       if (rule.left === 0) delete rules[id]
       atomicWrite(refuseFile, rules)
     }
-    d.pendingBackgroundTasks = 1
+    d.pendingBackgroundTasks = [{ id: "bg-1" }]
     atomicWrite(threadPath(id), d)
     console.error(rule.why ?? "Cannot settle thread: still running background agents or commands")
     process.exit(1)
   }
   d.settled = true
-  d.pendingBackgroundTasks = 0
+  d.pendingBackgroundTasks = []
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
   console.log(JSON.stringify({ ok: true }))
@@ -725,7 +725,7 @@ function refuseConfigure(threadId: string) {
 function clearRefuseConfigure() {
   if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
-function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number; status?: string; title?: string; [k: string]: unknown } | undefined {
+function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number; status?: string; title?: string; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
 }
@@ -767,7 +767,7 @@ type SeedThread = {
   createdAt?: string | number
   updatedAt?: string | number
   settled?: boolean
-  pendingBackgroundTasks?: number
+  pendingBackgroundTasks?: unknown[] | number
   pendingRequestCount?: number
   waitingForInput?: boolean
   blockedOnThreadWait?: boolean
@@ -815,7 +815,7 @@ function seedThread(t: SeedThread) {
     createdAt,
     updatedAt,
     settled: !!t.settled,
-    pendingBackgroundTasks: t.pendingBackgroundTasks ?? 0,
+    pendingBackgroundTasks: t.pendingBackgroundTasks ?? [],
     pendingRequestCount: t.pendingRequestCount ?? (t.waitingForInput ? 1 : 0),
     waitingForInput: !!t.waitingForInput,
     blockedOnThreadWait: !!t.blockedOnThreadWait,

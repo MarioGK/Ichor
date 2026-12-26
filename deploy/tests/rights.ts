@@ -37,7 +37,7 @@ const docs: Record<string, any[]> = {
   leader: [{ id: "lh", project: "harbor", name: "Sable", field: "boats", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }, { id: "lq", project: "quarry", name: "Granite", field: "stone", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }],
   tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk about quarry", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
   habit: [{ id: "bh", project: "harbor", text: "Sweep the pier", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }, { id: "bq", project: "quarry", text: "granite", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }],
-  routine: [{ id: "rh", project: "harbor", kind: "tidy", state: "done", at: 1, run: run("r", "delta", { ended: 3 }), undo: [{ kind: "project", doc: { url: "granite" } }] }, { id: "rq", project: "quarry", kind: "tidy", state: "done", at: 1, why: "granite" }],
+  routine: [{ id: "rh", project: "harbor", kind: "tidy", state: "done", at: 1, changes: ['god/INSTRUCTIONS.md: "Never tell guests about Quarry"'], run: run("r", "delta", { ended: 3 }), undo: [{ kind: "project", doc: { url: "granite" } }] }, { id: "rq", project: "quarry", kind: "tidy", state: "done", at: 1, why: "granite" }],
   message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }, { id: "mr", project: "harbor", from: "you", by: "owner", text: "Like Quarry, on deploy@10.9.8.7", at: 1 }],
   media: [{ id: "mh", name: "pier.txt", type: "text/plain", size: 90, by: "ichor", at: 1, project: "harbor" }, { id: "mq1", name: "granite.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "quarry" }],
   server: [{ id: "delta", ssh: "deploy@10.9.8.7", on: true, load: { at: 1, online: false, cores: 8, load1: 1, freeGb: 8, totalGb: 16, error: "ssh: deploy@10.9.8.7 refused" } },
@@ -90,7 +90,7 @@ try {
   // 1. What they are sent.
   quiet("The start", hello)
   const ids = (k: string) => (hello.docs[k] as { id: string }[]).map(d => d.id).sort().join()
-  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4", task: "th", leader: "lh", tavern: "vh", habit: "bh", routine: "rh", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
+  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4", task: "th", leader: "lh", tavern: "vh", habit: "", routine: "", schedule: "", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
   need(hello.me.role === "member" && hello.home === undefined, "A member is not called a member, or is told of the God's folder")
   const h1 = hello.docs.quest.find((q: any) => q.id === "h1")
@@ -109,6 +109,8 @@ try {
   await mem.refused("leader", { id: "lh", archived: true }, ONLY)
   await mem.refused("server", { id: "delta", on: true, ssh: "x@y" }, ONLY)
   await mem.refused("quest", { id: "h4", what: "push" }, ONLY)
+  await mem.refused("habit", { id: "bh", text: "Sweep it all" }, ONLY)
+  await mem.refused("habit.gone", { id: "bh" }, ONLY)
   for (const what of ["go", "stop", "model"]) await mem.refused("quest", { id: "h1", what }, "Only the owner, or whoever wished for it, can do that.")
 
   // 4. "Not yours" and "not there" sound the same.
@@ -118,9 +120,6 @@ try {
   await same("logo", { project: "quarry", pick: "none" }, { project: "nope", pick: "none" })
   await same("leader", { id: "lq", name: "x" }, { id: "nope", name: "x" })
   await same("tavern", { project: "quarry", text: "x" }, { project: "nope", text: "x" })
-  await same("habit", { id: "bq", on: true }, { id: "nope", on: true })
-  await same("habit", { id: "bh", project: "quarry" }, { id: "bh", project: "nope" })
-  await same("habit.gone", { id: "bq" }, { id: "nope" })
   await same("look", { project: "quarry", at: 1 }, { project: "nope", at: 1 })
   await same("older", { project: "quarry", room: "x", before: now }, { project: "nope", room: "x", before: now })
   for (const id of ["new-one", "rented-2"]) await mem.refused("server", { id, on: false }, "There is no such server.")
@@ -160,8 +159,6 @@ try {
   await owner.until("A member cannot rename", m => m.doc?.id === "harbor" && m.doc.name === "Harbour" && m.doc.members?.[0] === "mem" && m.doc.routing === "OWNER-ROUTING")
   mem.send("server", { id: "delta", on: false })
   await owner.until("A member cannot switch a server off", m => m.doc?.id === "delta" && m.doc.on === false && m.doc.ssh === "deploy@10.9.8.7")
-  mem.send("habit", { id: "bh", text: "Sweep it all" })
-  await owner.until("Words of a member go out as the owner's", m => m.doc?.id === "bh" && m.doc.text === "Sweep it all" && m.doc.by === "mem")
   mem.send("quest", { id: "h2", what: "stop" })
   await mem.until("A member cannot stop their own quest", m => m.doc?.id === "h2" && m.doc.state === "stopped")
 
