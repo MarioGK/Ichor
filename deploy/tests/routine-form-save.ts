@@ -10,16 +10,17 @@ if (!findChromium()) {
 
 const app = await startIchor({ docs: [{ kind: "project", id: project.id, doc: project }] })
 const wish = "Summarize the reading list"
-const form = 'document.querySelector(".habit-form:last-of-type")'
+const dialog = 'document.querySelector(".routine-create[open]")'
+const form = 'document.querySelector(".routine-create[open] .habit-form")'
 const wishInput = `${form}.querySelector('input[placeholder="Tell me what is open"]')`
 try {
   await withPage({ viewport: "phone" }, async page => {
     await app.signIn(page, "schedules")
-    await page.waitFor(`!!${form} || !!document.querySelector(".sched-page")`)
-    if (!await page.eval(`!!${form}?.getClientRects().length`)) {
-      await page.eval(`[...document.querySelectorAll(".sched-page button")].find(button => /add|new|create/i.test(button.innerText) && /routine|schedule/i.test(button.innerText))?.click()`)
-    }
-    await page.waitFor(`!!${form}?.getClientRects().length`)
+    const trigger = 'document.querySelector(".sched-create")'
+    await page.waitFor(`!!${trigger}`)
+    assert.equal(await page.eval(`!!${form}`), false, "Schedules must not show a creation form until New routine is pressed")
+    await page.eval(`${trigger}.click()`)
+    await page.waitFor(`!!${form}`)
     for (const width of [360, 390, 1440]) {
       await page.setViewport({ width, height: 844, mobile: width < 1000, touch: width < 1000 })
       assert.equal(await page.eval(`document.documentElement.scrollWidth <= innerWidth &&
@@ -32,6 +33,11 @@ try {
     }
     await page.eval(`${wishInput}.focus()`)
     await page.keys(wish)
+    await page.eval(`${dialog}.querySelector(".gk-sheet-close").click()`)
+    await page.waitFor(`!${dialog} && document.activeElement === ${trigger}`)
+    await page.eval(`${trigger}.click()`)
+    await page.waitFor(`!!${form}`)
+    assert.equal(await page.eval(`${wishInput}.value`), wish, "Closing and reopening preserves the draft")
     // Cause one real server refusal without changing the user's draft.
     await page.eval(`(() => {
       const original = WebSocket.prototype.send
@@ -50,10 +56,12 @@ try {
     assert.equal(await page.eval(`${wishInput}.value`), wish)
     await page.eval(`${form}.requestSubmit()`)
     await page.waitFor(`[...document.querySelectorAll(".habit-text")].some(row => row.textContent === ${JSON.stringify(wish)})`)
-    await page.waitFor(`!${form} || ${wishInput}.value === ""`)
+    await page.waitFor(`!${dialog} && document.activeElement === ${trigger}`)
+    await page.eval(`${trigger}.click()`)
+    await page.waitFor(`!!${form} && ${wishInput}.value === ""`)
     assert.ok(app.ts.docs("habit").some(doc => doc.text === wish))
   })
-  console.log("Routine save kept its draft through a real server refusal. The next save persisted. Controls fit at 360, 390 and 1440 px.")
+  console.log("Routine dialog kept its draft through dismissal and a real server refusal. Confirmed save closed it, restored focus and cleared the draft. Controls fit at 360, 390 and 1440 px.")
 } finally {
   await app.close()
 }

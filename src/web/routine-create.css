@@ -1,0 +1,44 @@
+.routine-create {
+  position: fixed;
+  inset-block: var(--routine-viewport-top, 0px) auto;
+  inset-inline: 0;
+  margin-inline: auto;
+  margin-block: var(--space-2) 0;
+  width: min(560px, calc(100% - 2 * var(--space-2)));
+  max-height: calc(var(--routine-viewport-height, 100dvh) - 2 * var(--space-2) - env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate);
+  color: var(--text);
+}
+
+.routine-create[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.routine-create::backdrop {
+  background: color-mix(in srgb, var(--ground) 78%, transparent);
+}
+
+.routine-create .gk-sheet-head {
+  justify-content: space-between;
+  max-height: none;
+}
+
+.routine-create .routine-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+@media (min-width: 760px) and (min-height: 760px) {
+  .routine-create {
+    margin-block-start: var(--space-5);
+    max-height: calc(var(--routine-viewport-height, 100dvh) - 2 * var(--space-5));
+  }
+}

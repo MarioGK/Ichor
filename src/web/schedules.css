@@ -709,14 +709,6 @@
   color: var(--text);
 }
 
-.sched-add-head {
-  font-size: var(--size-3);
-  font-weight: 640;
-  color: var(--text);
-  margin-block-end: var(--space-2);
-  scroll-margin-block-start: calc(var(--tap) * 2);
-}
-
 /* --- Phone & touch adjustments (360px / 390px) --- */
 
 @media (max-width: 759px), (pointer: coarse) {

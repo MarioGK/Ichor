@@ -854,8 +854,10 @@ try {
     await browser.waitFor(`document.querySelector('[data-schedule="threads"] .sched-when-line')?.textContent?.includes("Every 4 hours")`, "threads interval still Every 4 hours after reload")
 
     // 4c. Add a new owner routine choosing workspace northbridge, verify it appears and Run now sends a message
+    await browser.evalPage(`document.querySelector(".sched-create").click()`)
+    await browser.waitFor(`!!document.querySelector(".routine-create[open]")`, "new routine dialog opens")
     await browser.evalPage(`(() => {
-      const form = [...document.querySelectorAll(".sched-page .habit-form")].at(-1);
+      const form = document.querySelector(".routine-create[open] .habit-form");
       const sel = form.querySelector("select");
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "northbridge");
       sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -865,8 +867,10 @@ try {
       wishInput.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await Bun.sleep(50)
-    await browser.evalPage(`[...document.querySelectorAll(".sched-page .habit-form")].at(-1).querySelector('button[type="submit"]').click()`)
+    await browser.evalPage(`document.querySelector(".routine-create[open] .habit-form").querySelector('button[type="submit"]').click()`)
     await browser.waitFor(`document.querySelector(".sched-page").innerText.includes("Summarize open PR checks")`, "new owner routine added")
+    await browser.waitFor(`!document.querySelector(".routine-create[open]")`, "new routine dialog closes on save")
+
     await browser.evalPage(`(() => {
       const li = [...document.querySelectorAll(".sched-page .habit")].find(el => (el.textContent || "").includes("Summarize open PR checks"));
       const btn = [...li.querySelectorAll("button")].find(b => b.textContent?.trim() === "Run now");
@@ -890,11 +894,12 @@ try {
       return failure.innerText + " " + failure.querySelector("button").getAttribute("aria-label");
     })()`)
     need(/try again in ichor/i.test(retry) && retry.includes("Model timed out."), "A workspace failure should show its reason and offer a targeted retry")
-    await browser.evalPage(`[...document.querySelectorAll(".sched-head button")]
-      .find(b => /new routine/i.test(b.textContent)).click()`)
-    await browser.waitFor(`document.activeElement?.matches(".sched-add-head")`, "new routine jumps to the form")
-    need(await browser.evalPage(`document.querySelector('.sched-filters [aria-selected="true"]')?.textContent.trim() === "All"`),
-      "New routine must reset filters so its form is visible")
+    await browser.evalPage(`document.querySelector(".sched-create").click()`)
+    await browser.waitFor(`document.activeElement?.matches(".routine-create .gk-sheet-close")`, "dialog close button receives focus")
+    await browser.pressEscape()
+    await browser.waitFor(`!document.querySelector(".routine-create[open]") && document.activeElement?.matches(".sched-create")`, "Escape closes the dialog and restores focus")
+    need(await browser.evalPage(`/Needs attention/i.test(document.querySelector('.sched-filters [aria-selected="true"]')?.textContent)`),
+      "Closing the dialog must leave the schedule filter selected")
     await browser.evalPage(`document.querySelector('.sched-back').click()`)
     await browser.waitFor(`location.pathname === "/menu"`, "desktop Schedules Back returns to the menu")
 

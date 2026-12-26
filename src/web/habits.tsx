@@ -447,14 +447,13 @@ export function HabitForm({
         return
       }
       pushToast(initial ? "Routine saved." : "Routine added.", { tone: "done" })
-      if (initial) {
-        onDone?.()
-      } else {
+      if (!initial) {
         setSentence("")
         setWish("")
         setWishEdited(false)
         setDraft(draftFromWhen(undefined, defaultTz))
       }
+      onDone?.()
     } finally {
       sending.current = false
       setSaving(false)

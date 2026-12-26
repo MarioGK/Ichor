@@ -20,6 +20,7 @@ import {
   type WhenDraft,
 } from "./habits.tsx"
 import { change, order, useLiveSlice } from "./live.ts"
+import { RoutineCreateDialog } from "./routine-create.tsx"
 import { interruptedReason, scheduleKinds, scheduleStatus } from "./schedule-status.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
@@ -149,10 +150,10 @@ export function SchedulesPage() {
   }, [habitGroups])
 
   const [filter, setFilter] = useState("all")
-  const createRef = useRef<HTMLHeadingElement>(null)
+  const [creating, setCreating] = useState(false)
   const cards = useMemo(() => BUILTINS.map(meta => {
     const schedule = scheduleById.get(meta.id) ?? {
-      id: meta.id, on: true, tz: "UTC", when: meta.fallbackWhen, from: 0,
+      id: meta.id, on: false, tz: "UTC", when: meta.fallbackWhen, from: 0,
     }
     const status = scheduleStatus(meta.id, schedule, live.routine, live.project)
     const runs = live.routine.filter(r => r.kind === scheduleKinds[meta.id]).sort((a, b) => b.at - a.at)
@@ -181,13 +182,11 @@ export function SchedulesPage() {
             icon={<Icon name="back" />} onClick={() => go("menu")}>Back</Button>
           <h1 className="sched-head-title">Schedules</h1>
         </div>
-        {activeProjects.length > 0 && <Button kind="main" size="sm" onClick={() => {
-          setFilter("all")
-          requestAnimationFrame(() => {
-            createRef.current?.focus({ preventScroll: true })
-            createRef.current?.scrollIntoView({ block: "start" })
-          })
-        }}>New routine</Button>}
+        {activeProjects.length > 0 && <Button kind="main" size="sm" className="sched-create"
+          aria-haspopup="dialog" onClick={event => {
+            event.currentTarget.focus({ preventScroll: true })
+            setCreating(true)
+          }}>New routine</Button>}
       </header>
 
       <div className="sched-body">
@@ -289,22 +288,11 @@ export function SchedulesPage() {
             <p className="dim">No routines of your own yet.</p>
           )}
 
-          <div hidden={filter !== "all"}>
-            {activeProjects.length > 0 ? (
-              <>
-                <h3 ref={createRef} tabIndex={-1} className="sched-add-head">Add a routine</h3>
-                <HabitForm
-                  projects={activeProjects}
-                  countsByProject={habitCounts}
-                  connected={connected}
-                />
-              </>
-            ) : (
-              <p className="dim">Add a workspace first to create your own routines.</p>
-            )}
-          </div>
+          {!activeProjects.length && <p className="dim">Add a workspace first to create your own routines.</p>}
         </section>
       </div>
+      <RoutineCreateDialog open={creating} close={() => setCreating(false)} projects={activeProjects}
+        counts={habitCounts} connected={connected} />
     </div>
   )
 }
