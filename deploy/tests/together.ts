@@ -3,7 +3,7 @@ import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
 import { roomForMore } from "../../src/proving.ts"
-import { began, queued, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { began, queued, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop, waits } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -50,6 +50,8 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(takeShop(a, "Quest 3"), undefined, "never two jobs on one server, whatever the workspace")
   eq(shopWait(a), { wait: WAIT_SHOP, cause: "room" }, "it waits for its turn")
   eq(shopWaiting().map(w => w.project), ["a"], "a rented machine can see who waits")
+  for (const n of [4, 5]) waits(a, `Test of quest ${n}`)
+  eq(shopWaiting()[0]!.many, 3, "each test that waits is counted, also one that is not the next")
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a" } })
   eq(takeShop(a, "Quest 3"), undefined, "a rented machine takes no job unless it is meant for it")
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true } })
