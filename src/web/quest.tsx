@@ -420,7 +420,7 @@ export function Orders({
     const what = showWrite === "change" && q.state === "asking" ? "change" : "say"
     // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
     if (showWrite && text && tell(what, text)) {
-      if (what === "say" && sortsThroughGod(q) && !q.help?.question) setPending(p => [...p, hide(text).trim()])
+      if (what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setPending(p => [...p, hide(text).trim()])
       notifySent(activeField, text)
       draftRef.current = ""
       setDraft("")

@@ -1069,7 +1069,7 @@ function CardActionRow({
     const text = draftRef.current.trim()
     const what = write === "change" && q.state === "asking" ? "change" : "say"
     if (write && text && tell(what, text)) {
-      if (what === "say" && sortsThroughGod(q) && !q.help?.question) setPending(p => [...p, hide(text).trim()])
+      if (what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setPending(p => [...p, hide(text).trim()])
       notifySent(voice.field, text)
       type("")
       setWrite(undefined)
@@ -1495,7 +1495,7 @@ export const QuestCardView = memo(function QuestCardView({
                     e.preventDefault()
                     const text = goLiveDraft.trim()
                     if (text && tell("say", text)) {
-                      if (sortsThroughGod(q) && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
+                      if (sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
                       setGoLiveDraft("")
                       setGoLiveChange(false)
                     }

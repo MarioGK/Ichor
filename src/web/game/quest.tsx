@@ -1417,7 +1417,7 @@ function QuestOrders({
     if (!text || !composerMode) return
     const what = composerMode === "change" && q.state === "asking" ? "change" : "say"
     if (!tell(what, text)) return
-    const sorted = what === "say" && sortsThroughGod(q) && !q.help?.question
+    const sorted = what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question
     if (sorted) onSentAddition(hide(text).trim())
     notifySent(voice.field, text)
     feel("send")
@@ -3047,7 +3047,7 @@ export function QuestPageView({
                         const text = goLiveDraft.trim()
                         if (!text) return
                         if (tell("say", text)) {
-                          const sorted = sortsThroughGod(q) && !q.help?.question
+                          const sorted = sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question
                           if (sorted) handleSentAddition(hide(text).trim())
                           feel("send")
                           pushToast(sorted ? "Addition arrived, sorting now." : "Change sent to the Leader.", { tone: "run" })
