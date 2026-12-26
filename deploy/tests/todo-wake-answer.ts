@@ -18,7 +18,7 @@ try {
   let n = 0
 
   type Kind = NonNullable<Message["became"]>["kind"]
-  function turn(label: string, old = false) {
+  function turn(label: string, { old = false, sharedTag = false } = {}) {
     const project = save("project", {
       id: `p-${++n}`, name: `Lantern ${n}`, url: "https://example.invalid/lantern.git", branch: "main",
       rule: "any", servers: [], push: "ask", models,
@@ -34,8 +34,9 @@ try {
     const due = get("todo", todo.id)!.due
     equal(due?.note, wake.id, label)
     const id = wake.id.slice(-6)
+    const otherTag = sharedTag ? id : id === "abcdef" ? "123456" : "abcdef"
     const other = god.wish(project, {
-      id: `other-${n}-${id === "abcdef" ? "123456" : "abcdef"}`,
+      id: `other-${n}-${otherTag}`,
       text: "How is the garden?", by: owner.id, at: now,
     })
     const notes = [wake, other]
@@ -56,7 +57,7 @@ try {
       if (state === "open" && wakeKind && wakeKind !== "quest") equal(current.when, undefined, label)
       return current
     }
-    return { id, other, todo, project, check }
+    return { id, wake, other, todo, project, check }
   }
 
   const reply = "The invoices are correct."
@@ -83,7 +84,7 @@ try {
     check({ notes: [{ id, as: "answer" }], asks: true, reply: "Which month?" }, "answer")
   }
   {
-    const { id, check } = turn("old wake stays open without date", true)
+    const { id, check } = turn("old wake stays open without date", { old: true })
     equal(check({ notes: [{ id, as: "answer" }], reply }, "answer").asked, now)
   }
   {
@@ -100,11 +101,18 @@ try {
     const { id, check } = turn(`invalid outcome ${JSON.stringify(fields)}`)
     check({ notes: [{ id, ...fields }], reply, todo: action })
   }
-  {
-    const { id, check, project } = turn("real note outside the turn")
-    const foreign = god.wish(project, { id: id === "fedcba" ? "654321" : "fedcba", text: "Another wish", at: now })
-    check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
+  for (const outcome of [{ as: "answer" }, { became: "answer" }]) {
+    const { id, check, project, other } = turn("foreign full id sharing the wake tag")
+    const foreign = god.wish(project, { id: `0123456789abcdef01${id}`, text: "Another wish", at: now })
+    check({ notes: [{ id: foreign.id, ...outcome }], reply })
     equal(get("message", foreign.id)?.note, "open")
+    check({ notes: [{ id: `${id},${other.id.slice(-6)}`, ...outcome }], reply, todo: action })
+    check({ notes: [{ id: `[${id}]`, ...outcome }], reply }, "answer", "done")
+
+    const shared = turn("only a full id distinguishes notes with the same tag", { sharedTag: true })
+    shared.check({ notes: [{ id: shared.id, ...outcome }], reply })
+    shared.check({ notes: [{ id: `[${shared.id}]`, ...outcome }], reply })
+    shared.check({ notes: [{ id: shared.wake.id, ...outcome }], reply }, "answer", "done")
   }
   for (const notes of [[{ as: "answer" }], [null], ["answer"], { as: "answer" }]) {
     const { check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
