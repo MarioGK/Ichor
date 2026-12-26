@@ -14,7 +14,7 @@ import { open, rename, rm } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { https, origin as configuredOrigin, sha, token, tooMany, type Me } from "./auth.ts"
 import { hide, hideAsync } from "./secret.ts"
-import type { Ran } from "./servers.ts"
+import { byAgent, type Ran } from "./servers.ts"
 import { all, get, home, listen, newId, save, saveQuiet, show, terrascale } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { AgentRole, AgentRun, AgentState, Change, GodTurn, Project, Quest, Run, Server, Task } from "./types.ts"
@@ -2013,6 +2013,7 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
   }
   return second
 }
+byAgent.run = runOnAgent
 
 // --- WebSocket handlers ---
 

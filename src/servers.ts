@@ -1,6 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { exec, wanted } from "./agent37.ts"
-import { runOnAgent } from "./agents.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
@@ -25,6 +24,9 @@ const STALE_MS = 60_000
 const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
+export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number) => Promise<Ran | undefined>
+/** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
+export const byAgent: { run?: AgentRunner } = {}
 
 /** The command line that runs a script on an own server, and what has to come first on its stdin. */
 function command(server: Server, script: string, env: Record<string, string>, ms?: number) {
@@ -80,7 +82,7 @@ export async function run(server: Server, script: string, env: Record<string, st
       return { ok: false, out: "", err: "This rented machine sleeps." }
     }
   }
-  const viaAgent = await runOnAgent(server, script, env, input, ms)
+  const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms) : undefined
   if (viaAgent !== undefined) return viaAgent
   if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
     return { ok: false, out: "", err: "The Ichor agent there is not connected." }

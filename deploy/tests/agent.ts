@@ -828,6 +828,19 @@ async function suiteD() {
       stderr: "pipe",
     })
     need(httpRun.exitCode !== 0 && /non-TLS/i.test(httpRun.stderr.toString()), `agent.ts did not refuse http://example.com: ${httpRun.exitCode} ${httpRun.stderr.toString()}`)
+
+    // 4. Importing servers.ts, allow.ts, or add.ts before agents.ts must not hit a circular-init ReferenceError.
+    for (const first of ["src/servers.ts", "src/allow.ts", "src/add.ts"]) {
+      const impHome = c.dir("ichor-d-imp")
+      const check = first === "src/servers.ts"
+        ? `if (typeof a.byAgent?.run !== "function") process.exit(3)`
+        : `if (!a) process.exit(2)`
+      const imp = await runProc(
+        [process.execPath, "-e", `const a = await import(${JSON.stringify(join(ROOT, first))}); const b = await import(${JSON.stringify(join(ROOT, "src/agents.ts"))}); if (!b.connected) process.exit(2); ${check}; process.exit(0)`],
+        { PATH: BASE_PATH, HOME: impHome, ICHOR_HOME: impHome, ICHOR_TEST: "1" },
+      )
+      need(imp.exitCode === 0, `Importing ${first} before agents.ts crashed (${imp.exitCode}): ${imp.stderr}`)
+    }
   } finally {
     await c.finish()
   }
