@@ -375,7 +375,7 @@ if (cmd === "thread" && sub === "send") {
   if (existsSync(refusal)) {
     const attempts = Number(readFileSync(refusal, "utf8"))
     writeFileSync(refusal, String(attempts + 1))
-    console.error("Trial rejected the Leader message.")
+    console.error(existsSync(refusal + ".why") ? readFileSync(refusal + ".why", "utf8") : "Trial rejected the Leader message.")
     process.exit(1)
   }
   d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })

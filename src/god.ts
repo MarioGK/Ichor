@@ -17,6 +17,7 @@ import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
 import { allowedFor, godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
+import { scrubEngineText } from "./owner-view.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
 import { quickAnswers } from "./quick-answer.ts"
@@ -119,9 +120,12 @@ function turnLane(p: Kept, turn: RunTurn | undefined, fallback: Note): string {
   }
   return noteLane(fallback)
 }
+type GodRun = KeptRun & { retrySend?: { note: string; at: number; tries: number; retryAt: number } }
+const retryAfter = (tries: number) => Date.now() + Math.min(15_000, tries * 1_500)
+
 /** Whether a turn holds the words of a member. Such a turn has a thread of its own, so that nothing of the folder or of other Gods can be asked out of it. */
 const ofMembers = (notes: readonly Note[]) => notes.some(guest)
-const runOf = (p: Kept, theirs: boolean) => (theirs ? p.memberGod : p.god) as KeptRun | undefined
+const runOf = (p: Kept, theirs: boolean) => (theirs ? p.memberGod : p.god) as GodRun | undefined
 /** Whether somebody besides the owner reads this chat. */
 const isShared = (p: Project) => !!project(p.id)?.members?.length
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
@@ -463,7 +467,7 @@ function settleNotes(p: Project) {
 
 type TurnUpdate = { lane: string; turn: RunTurn | undefined }
 
-const setTurn = (p: Project, theirs: boolean, run: Run | undefined, reading: string[] | undefined, carry?: TurnUpdate) => {
+const setTurn = (p: Project, theirs: boolean, run: GodRun | undefined, reading: string[] | undefined, carry?: TurnUpdate) => {
   const now = project(p.id)
   if (!now) return
   let turns = now.turns
@@ -1014,6 +1018,7 @@ export async function godStep(project_: Project) {
 /** Says once for each waiting message why nothing happens. The message stays on the board. */
 function waits(p: Project, m: Note, why: string, owner = false) {
   if (m.wake) return blockWake(p.id, m, wakeReason.start, owner)
+  why = scrubEngineText(why)
   tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
     ...(owner && { asks: true, about: m.id }),
     ...(m.todo && { todoOnly: true }),
@@ -1063,7 +1068,6 @@ async function folderFor(p: Project, theirs: boolean, wake: boolean): Promise<ho
   const { on, folder, workspace, offline, ...rest } = await home.snapshotFor(p)
   return { on, folder, workspace, offline, ...(theirs ? { skills: [] } : rest) }
 }
-const threadGone = (why?: string) => !!why && (/\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why) || /agent's messages are gone/i.test(why))
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
 function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; allClosed: boolean } | undefined {
@@ -1184,6 +1188,9 @@ async function starting(p: Kept, snapshot: Project) {
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
+    const retry = old.retrySend?.note === first.id ? old.retrySend : undefined
+    if (retry && Date.now() < retry.retryAt && Date.now() - retry.at <= TURN_MS) return
+    const attemptedAt = retry?.at ?? Date.now()
     let stopped: Run | undefined
     let leftRun: Run | undefined
     try {
@@ -1234,7 +1241,7 @@ async function starting(p: Kept, snapshot: Project) {
         if (changed()) { leftRun = r; return }
         if (!acceptStart()) { stopped = r; return }
         saveNotesWent(p, notes, turnWent)
-        setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+        setTurn(p, theirs, { ...r, retrySend: undefined, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
       if (leftRun) { addLeaving(p.id, leftRun); return }
       if (stopped) await t3.stop(stopped).catch(() => {})
@@ -1245,9 +1252,26 @@ async function starting(p: Kept, snapshot: Project) {
         else if (changed()) addLeaving(p.id, old)
         return
       }
-      if (e instanceof Archived || project(p.id)?.archived) return
+      const cur = project(p.id)
+      const same = cur && runOf(cur, theirs)
+      if (e instanceof Archived || !cur || cur.archived || same?.thread !== old.thread || same.started !== old.started) return
+      const why = e instanceof Error ? e.message : String(e)
+      const gone = e instanceof t3.AgentFailure && e.gone
       if (e instanceof t3.Asking) void t3.stop(old).catch(() => {})
-      console.error(`The God of ${p.name} did not get its old thread:`, e instanceof Error ? e.message : e)
+      else if (!gone && get("server", old.server)) {
+        if (limitHit({ state: "failed", why, text: "", link: old.link })) {
+          spent(limitModelOf(old), why)
+          return
+        }
+        if (Date.now() - attemptedAt <= TURN_MS) {
+          const tries = (retry?.tries ?? 0) + 1
+          setTurn(cur, theirs, { ...same, retrySend: { note: first.id, at: attemptedAt, tries, retryAt: retryAfter(tries) } }, undefined)
+          if (tries >= MISSES) projectWait(cur, first, wakeReason.start, false, why, open)
+          return
+        }
+        // The send never succeeded. Keep the notes queued for a fresh start after the turn deadline.
+        waits(cur, first, "The server did not take the message in time.")
+      }
       setTurn(p, theirs, undefined, undefined)
     }
   }
@@ -1599,7 +1623,7 @@ function handleGodAsking(
       const nowM = get("message", m.id) as Note | undefined
       if (nowM?.note !== "open") continue
       save("message", { ...nowM, missed: MISSES, state: "failed" })
-      tellChat(`missed-${m.id}`, p.id, `I could not deal with this message (${oneLine(why).slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`)
+      tellChat(`missed-${m.id}`, p.id, `I could not deal with this message (${oneLine(scrubEngineText(why)).slice(0, 200)}): "${m.text.slice(0, 200)}". It stays open on my board. Say it again in other words.`)
     }
     setTurn(p, theirs, undefined, undefined, { lane, turn: undefined })
     return
@@ -1634,7 +1658,7 @@ function failTurn(
         tellChat(
           `unanswered-${first.id}-${cleanTurn.started}`,
           p.id,
-          `I could not answer the question in "${oneLine(first.text || citePreview(first.cites)).slice(0, 200)}" (${oneLine(why).slice(0, 200)}). Ask it again.`,
+          `I could not answer the question in "${oneLine(first.text || citePreview(first.cites)).slice(0, 200)}" (${oneLine(scrubEngineText(why)).slice(0, 200)}). Ask it again.`,
           first.todo ? { todoOnly: true } : undefined,
         )
       }
@@ -1725,21 +1749,26 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       handleGodAsking(cur, lane, run, notesForPrompt, "I waited for an answer that Ichor cannot give", follow)
       return
     }
-    const serverGone = !get("server", run.server) || /\bserver\b[^\r\n]*is gone/i.test(errMsg)
-    if (serverGone) {
-      if (notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
+    const gone = e instanceof t3.AgentFailure && e.gone
+    if (gone || !get("server", run.server)) {
+      if (gone !== "agent" && notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
       setTurn(cur, theirs, undefined, undefined, { lane, turn: carried })
       return
     }
-    const gone = threadGone(errMsg)
+    if (limitHit({ state: "failed", why: errMsg, text: "", link })) {
+      spent(limitModelOf(run), errMsg)
+      setTurn(cur, theirs, { ...run, ended: Date.now(), told: undefined, turn: undefined }, undefined,
+        { lane, turn: { ...turn, follow, pending: undefined } })
+      return
+    }
     const timedOut = Date.now() - (pending.at ?? run.started) > TURN_MS
-    if (gone || timedOut) {
+    if (timedOut) {
       failTurn(cur, lane, { ...turn, follow }, notesForPrompt, errMsg, undefined)
       return
     }
     const tries = (pending.tries ?? 0) + 1
-    const nextPending: PendingFollow = { ...pending, tries, retryAt: Date.now() + Math.min(15_000, tries * 1_500) }
+    const nextPending: PendingFollow = { ...pending, tries, retryAt: retryAfter(tries) }
     const turnWithPending: RunTurn = { ...turn, follow, pending: nextPending }
     setTurn(cur, theirs, { ...run, link: link || run.link, turn: turnWithPending }, notesForPrompt.map(m => m.id), { lane, turn: turnWithPending })
     if (tries >= MISSES && notesForPrompt[0]) waits(cur, notesForPrompt[0], errMsg)
@@ -1765,21 +1794,23 @@ async function reading(p: Kept) {
     const pending = run.turn.pending
     const pendingAt = pending.at ?? run.started
     if (pending.retryAt && Date.now() < pending.retryAt && Date.now() - pendingAt <= TURN_MS) return
-    let look: t3.Look & { lost?: boolean }
+    let look: t3.Look
     try {
       look = await t3.look(run)
     } catch (e) {
-      look = { state: "failed", text: "", link: run.link, why: e instanceof Error ? e.message : String(e), lost: true }
+      const gone = e instanceof t3.AgentFailure ? e.gone : undefined
+      look = { state: gone ? "failed" : "unknown", text: "", link: run.link, why: e instanceof Error ? e.message : String(e), gone }
     }
     if (changed()) { addLeaving(p.id, run); return }
     const now = project(p.id)
     const same = now && runOf(now, theirs)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-    if (look.state === "unknown") {
-      if (Date.now() - pendingAt > TURN_MS) {
-        failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
-      }
-      return
+    if (look.gone || !get("server", run.server)) {
+      const why = scrubEngineText(look.why ?? (look.gone === "agent" ? "The agent is gone." : "The server is gone."))
+      if (look.gone !== "agent") waits(now, notes[0]!, why)
+      noteGodEnd(now.id, run.started, "lost", why)
+      const carried = { ...run.turn, follow: pending.follow, pending: undefined }
+      return setTurn(now, theirs, undefined, undefined, { lane, turn: carried })
     }
     if (look.state === "busy") {
       // Follow-up already reached T3 before restart and is currently running; clear pending without sending again.
@@ -1798,15 +1829,13 @@ async function reading(p: Kept) {
       handleGodAsking(now, lane, run, notes, look.why ?? "I waited for an answer that Ichor cannot give", pending.follow)
       return
     }
-    if (look.state === "failed" && !sentAlready) {
-      if (look.lost) {
-        if (notes[0]) waits(now, notes[0], look.why ?? "The server is gone.")
-        const carried: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
-        setTurn(now, theirs, undefined, undefined, { lane, turn: carried })
-        return
+    if (look.state === "unknown" || (look.state === "failed" && !sentAlready && !limitHit(look))) {
+      if (Date.now() - pendingAt > TURN_MS) {
+        return failTurn(now, lane, run.turn, notes, look.why ?? "The server did not answer in time.", undefined)
       }
-      failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the follow-up thread is gone", undefined)
-      return
+      const tries = (pending.tries ?? 0) + 1
+      const turn = { ...run.turn, pending: { ...pending, tries, retryAt: retryAfter(tries) } }
+      return setTurn(now, theirs, { ...run, turn }, pending.notes, { lane, turn })
     }
     // Follow-up already ran and finished before restart: clear pending and process its answer directly.
     const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
@@ -1845,9 +1874,10 @@ async function reading(p: Kept) {
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
-  if (l.lost) {
-    waits(now, notes[0]!, l.why ?? "The server is gone.")
-    noteGodEnd(now.id, run.started, "lost", l.why ?? "The server is gone.")
+  if (l.lost || l.gone) {
+    const why = scrubEngineText(l.why ?? (l.gone === "agent" ? "The agent is gone." : "The server is gone."))
+    if (l.gone !== "agent") waits(now, notes[0]!, why)
+    noteGodEnd(now.id, run.started, "lost", why)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
     return setTurn(now, theirs, undefined, undefined, carried ? { lane, turn: carried } : undefined)
   }
@@ -1858,10 +1888,9 @@ async function reading(p: Kept) {
   const a = l.state === "done" ? t3.answer<Answer>(l.text) : undefined
   if (!a) {
     const why = l.why ?? "my answer could not be read"
-    noteGodEnd(now.id, run.started, "failed", l.why ?? "The answer could not be read.")
+    noteGodEnd(now.id, run.started, "failed", scrubEngineText(l.why ?? "The answer could not be read."))
     if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
-    const gone = l.state === "failed" && threadGone(l.why)
-    const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
+    const nextRun = { ...done, told: undefined, turn: undefined }
     if (run.turn) {
       failTurn(now, lane, run.turn, notes, why, nextRun)
       return
@@ -1939,7 +1968,7 @@ function miss(p: Project, notes: Note[], why: string) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue
     }
-    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${(m.text || citePreview(m.cites)).slice(0, 200)}". It stays open on my board. Say it again in other words.`, m.todo ? { todoOnly: true } : undefined)
+    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${scrubEngineText(why).slice(0, 200)}): "${(m.text || citePreview(m.cites)).slice(0, 200)}". It stays open on my board. Say it again in other words.`, m.todo ? { todoOnly: true } : undefined)
   }
 }
 

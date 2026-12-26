@@ -58,7 +58,11 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (sending.has(r.thread)) return busy()
   if (last && now - last.at < LOOK_MS && !heard(r)) return busy(last.look)
   let look: t3.Look
-  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  try { look = await t3.look(r) } catch (e) {
+    // A thrown transport error gets the same grace period as an unanswered read.
+    const gone = e instanceof t3.AgentFailure ? e.gone : undefined
+    look = { state: gone ? "failed" : "unknown", text: "", link: r.link, why: message(e), gone }
+  }
   if (sending.has(r.thread)) return busy()
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
