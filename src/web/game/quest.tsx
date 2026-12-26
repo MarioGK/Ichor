@@ -48,7 +48,7 @@ import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
-import { attachMarked } from "../composer.tsx"
+import { markQuest } from "../mark-quest.ts"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { agentsLabel, counts } from "../counts.ts"
@@ -2470,10 +2470,7 @@ export function QuestPageView({
 
   const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
-  const markProof = locked ? undefined : (file: File) => attachMarked(q.project, { project: q.project }, file, {
-    prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
-    open: `w/${q.project}/chat`,
-  })
+  const markProof = locked ? undefined : markQuest(q)
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList
       q={q}
@@ -3138,7 +3135,7 @@ export function QuestPageView({
                     data-target="shots"
                     data-flash={flashed === "shots" || undefined}
                   >
-                    <ProofShots shots={allShots} label="Pictures" />
+                    <ProofShots shots={allShots} label="Pictures" onMark={markProof} />
                   </Plate>
                 )}
               </div>

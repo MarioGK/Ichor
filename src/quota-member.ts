@@ -52,6 +52,6 @@ export function runsOut(accounts: readonly Account[], now = Date.now()): RunsOut
 }
 
 /** The one line above the frame, and whether Ichor's own login still works. */
-export type OwnerLine = { reads: boolean; spent: { name: string; until: number }[]; out?: RunsOut }
+export type OwnerLine = { reads: boolean; spent: { name: string; until: number }[]; out?: RunsOut; last?: MemberQuota }
 /** The owner's page. The address of the frame goes to nobody else. */
 export type OwnerQuota = { url: string; /** Why the page cannot stand in the frame now. */ why?: "away" | "refused"; line: OwnerLine }
