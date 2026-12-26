@@ -1,7 +1,8 @@
 /** Engine promises on the page: short model names, overlap waits, proof pictures and cleanup left-overs. */
-import { Fragment, useEffect, useRef, useState } from "react"
+import { Fragment, useState } from "react"
 import type { LeftOver as LeftOverItem, Quest, Shot, Task } from "../types.ts"
 import { order, useRole } from "./live.ts"
+import { openPicture } from "./picture-open.ts"
 import { agentHref, type PlaceScope } from "./places.ts"
 import { Icon } from "./ui.tsx"
 
@@ -29,34 +30,9 @@ export const taskModel = (t: Task) => t.run?.model || t.model
 const shotBy = (s: Shot) => s.by === "judge" ? "Angel" : s.n !== undefined ? `Task ${s.n}` : "Builder"
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
-/** Pictures taken as proof by the Judge or builders, with a modal viewer. */
-export function Shots({ shots, heading = true }: { shots?: Shot[]; heading?: boolean }) {
-  const [active, setActive] = useState<Shot>()
+/** Pictures taken as proof by the Judge or builders, opened in Ichor's picture viewer with Mark. */
+export function Shots({ shots, heading = true, onMark }: { shots?: Shot[]; heading?: boolean; onMark?: (file: File) => true | string | Promise<true | string> }) {
   const [gone, setGone] = useState<Record<string, true>>({})
-  const dialog = useRef<HTMLDialogElement>(null)
-  const back = useRef<HTMLButtonElement | null>(null)
-
-  const close = () => {
-    const d = dialog.current
-    if (d?.open) d.close()
-    setActive(undefined)
-    back.current?.focus()
-  }
-
-  useEffect(() => {
-    if (!active) return
-    const d = dialog.current
-    if (d && !d.open) d.showModal()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        e.stopPropagation()
-        close()
-      }
-    }
-    addEventListener("keydown", onKey, true)
-    return () => removeEventListener("keydown", onKey, true)
-  }, [active])
 
   if (!shots?.length) return null
   const markGone = (id: string) => setGone(g => g[id] ? g : { ...g, [id]: true })
@@ -76,7 +52,12 @@ export function Shots({ shots, heading = true }: { shots?: Shot[]; heading?: boo
           </figure>
         }
         return <figure key={`${s.id}-${i}`} className="shot-tile">
-          <button type="button" className="shot-open" onClick={e => { back.current = e.currentTarget; setActive(s) }}>
+          <button type="button" className="shot-open" onClick={() => openPicture({
+            src: shotUrl(s.id),
+            name: s.what || `${who} picture`,
+            caption: s.what ? `${who} — ${s.what}` : who,
+            onMark,
+          })}>
             <img src={shotUrl(s.id)} alt={s.what || `${who} picture`} loading="lazy" onError={() => markGone(s.id)} />
             <span className="shot-cap">
               {s.what && <span className="shot-what">{s.what}</span>}
@@ -86,19 +67,6 @@ export function Shots({ shots, heading = true }: { shots?: Shot[]; heading?: boo
         </figure>
       })}
     </div>
-    <dialog ref={dialog} className="shot-dialog" aria-label={active?.what || "Picture"}
-      onCancel={e => { e.preventDefault(); close() }}
-      onClick={e => { if (e.target === e.currentTarget) close() }}>
-      {active && <div className="shot-viewer">
-        <header className="shot-viewer-head">
-          <small className="shot-who">{shotBy(active)}</small>
-          <button type="button" className="shot-close" aria-label="Close picture" onClick={close}><Icon name="close" size={16} />Close</button>
-        </header>
-        <img src={shotUrl(active.id)} alt={active.what || `${shotBy(active)} picture`}
-          onError={() => { markGone(active.id); close() }} />
-        {active.what && <p className="shot-viewer-cap">{active.what}</p>}
-      </div>}
-    </dialog>
   </div>
 }
 
