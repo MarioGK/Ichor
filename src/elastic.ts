@@ -13,6 +13,7 @@ import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
+import * as net from "./rent-net.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -396,6 +397,7 @@ async function make(l: Lane, p: Project) {
     mine.set(instance, p.id)
     change(id, {}, { instance, size: real(made) ?? want })
     await started(k, instance)
+    void net.join(id)
     if (!halted) await setup(instance)
     if (halted) return
     change(id, { on: true }, { state: "awake", made: Date.now() })
@@ -422,10 +424,11 @@ async function wake(l: Lane, s: Machine) {
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
-  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined })
+  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined })
   try {
     await a37.start(k, id)
     await started(k, id)
+    void net.join(s.id)
     if (!halted) await setup(id)
     if (halted) return
     change(s.id, { on: true }, { state: "awake", why: undefined })
@@ -453,9 +456,11 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
     if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined })
   }
+  await net.leave(s.rented.instance, get("server", id)?.rented?.net?.ip)
+  if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined, net: undefined })
   // Said before the call, so that nothing wakes it with a command meanwhile.
   use.forget(id)
-  change(id, { load: undefined }, { state: "asleep", drain: undefined, job: undefined, idle_since: Date.now(), why: unsaved })
+  change(id, { load: undefined }, { state: "asleep", drain: undefined, job: undefined, net: undefined, idle_since: Date.now(), why: unsaved })
   a37.wanted.delete(s.rented.instance)
   try { await a37.sleep(s.rented.key, s.rented.instance) } catch (e) {
     change(id, {}, { state: "awake", why: why(e) })
@@ -465,6 +470,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
 }
 
 async function leave(s: Machine) {
+  if (s.rented.state === "awake") await net.leave(s.rented.instance, s.rented.net?.ip)
   change(s.id, { on: false }, { state: "leaving" })
   relay.revoke(s.rented.instance)
   await a37.remove(s.rented.key, s.rented.instance)
@@ -665,6 +671,7 @@ function tick(opts: Timing) {
     const a = account(k)
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
+  net.look(now, machines().filter(s => s.rented.state === "awake"))
   const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
   for (const id of laneIds()) {
     laneTick(lane(id), waiting, tests, now, opts)

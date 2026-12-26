@@ -78,6 +78,8 @@ export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
       {does && <p>{does}</p>}
       {size && <small>{words(size)} · {price(hourly(size, asleep))} an hour{asleep ? " while asleep" : ""}</small>}
       {r.used && <small><Usage r={r} /></small>}
+      {r.net?.ip && <small>In your network as {s.id}, {r.net.ip}</small>}
+      {r.net?.why && <small>Not in your network: {r.net.why} It works all the same.</small>}
       {r.why && <p className="st-note" data-bad="">{r.why}</p>}
     </li>
   })}</ul>
