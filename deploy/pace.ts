@@ -155,3 +155,49 @@ export async function started(
     ac.abort()
   }
 }
+
+/** Only undefined means "keep waiting". The deadline and process exit also cover a pending probe. */
+export function waitForEvent<T>(
+  what: string,
+  exited: Promise<unknown> | undefined,
+  probe: (signal: AbortSignal) => T | undefined | Promise<T | undefined>,
+  { maxMs = 30_000, pollMs = 25 }: { maxMs?: number; pollMs?: number } = {},
+): Promise<T> {
+  const controller = new AbortController()
+  const { signal } = controller
+  const deadline = performance.now() + maxMs
+  let pause: ReturnType<typeof setTimeout> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return new Promise<T>((resolve, reject) => {
+    const timeout = () => reject(new Error(`${what} Timed out after ${maxMs} ms.`))
+    timer = setTimeout(timeout, maxMs)
+    const onExit = (error: Error) => {
+      if (signal.aborted) return
+      reject(error)
+      controller.abort()
+    }
+    exited?.then(
+      code => onExit(new Error(`${what} Process exited (code ${String(code)}).`)),
+      error => onExit(new Error(`${what} Process exited (${String(error)}).`)),
+    )
+    async function poll() {
+      if (signal.aborted) return
+      if (performance.now() >= deadline) return timeout()
+      try {
+        const value = await probe(signal)
+        if (signal.aborted) return
+        if (performance.now() >= deadline) return timeout()
+        if (value !== undefined) resolve(value)
+        else pause = setTimeout(poll, pollMs)
+      } catch (error) {
+        reject(new Error(`${what} ${String(error)}`, { cause: error }))
+      }
+    }
+    // Let a previously exited process win before consuming a queued event.
+    queueMicrotask(poll)
+  }).finally(() => {
+    clearTimeout(timer)
+    clearTimeout(pause)
+    controller.abort()
+  })
+}
