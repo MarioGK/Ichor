@@ -111,7 +111,8 @@ if [ "$can" = yes ] && [ -n "$KEEP" ]; then
     if [ -z "\${merged[0]:-}" ]; then can=clash; continue; fi
     while IFS= read -r -d '' f; do
       [ -n "\${mine["$f"]:-}" ] || continue
-      if [ "$(git rev-parse -q --verify "\${merged[0]}:$f")" != "$(git rev-parse -q --verify "$left:$f")" ]; then can=clash; fi
+      # The executable bit can change even when the blob is identical.
+      if ! git diff --quiet --no-ext-diff --no-textconv "$left" "\${merged[0]}" -- "$f"; then can=clash; fi
       for x in "\${merged[@]:1}"; do
         if [ "$x" = "$f" ]; then can=clash; fi
       done

@@ -1,5 +1,5 @@
 /** Two that went live together made the very same change: taking one out must not take it from the other. Real Git. */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { root } from "../trial-root.ts"
@@ -21,14 +21,15 @@ git() {
   command git "$@"
 }
 `, { flag: "wx" })
-    const p = c.project({ push: "alone" }, { "setting.txt": "disabled\n" })
+    const p = c.project({ push: "alone" }, { "setting.txt": "disabled\n", "run.sh": "#!/bin/sh\n" })
     const dir = mkdtempSync(join(tmpdir(), "train-"))
     const git = (...args: string[]) => gitCmd(args, dir).trim()
     try {
       gitCmd(["clone", "-q", p.url, dir])
-      const branch = (name: string, from: string, files: Record<string, string>) => {
+      const branch = (name: string, from: string, files: Record<string, string>, executable?: string) => {
         git("checkout", "-q", "-b", name, from)
         for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text)
+        if (executable) chmodSync(join(dir, executable), 0o755)
         git("add", "-A")
         git("commit", "-q", "-m", name)
         return git("rev-parse", "HEAD")
@@ -46,8 +47,8 @@ git() {
       const rose = branch("rose", base, { "setting.txt": "enabled\n", "rose.txt": "rose\n" })
       const tulip = branch("tulip", base, { "setting.txt": "enabled\n", "tulip.txt": "tulip\n" })
       let commit = together("rose", "tulip")
-      const look = async (tip: string, other: string) => {
-        const r = await lookUndo(p, { n: 1, title: "x", base, tip, commit }, [], [{ base, tip: other }])
+      const look = async (tip: string, other?: string) => {
+        const r = await lookUndo(p, { n: 1, title: "x", base, tip, commit }, [], other ? [{ base, tip: other }] : [])
         need("found" in r, `The look found nothing: ${JSON.stringify(r)}`)
         return r.found.can
       }
@@ -95,6 +96,13 @@ git() {
         const tree = git("--git-dir", p.url, "rev-parse", "main^{tree}")
         need(tree === git("rev-parse", `${keep}^{tree}`), `Taking out ${take} must leave exactly ${keep} on main.`)
       }
+
+      const oak = branch("oak", base, { "oak.txt": "oak\n" }, "run.sh")
+      const pine = branch("pine", base, { "pine.txt": "pine\n" }, "run.sh")
+      commit = together("oak", "pine")
+      need(await look(oak) === "yes", "The reverse patch alone applies cleanly.")
+      need(await look(oak, pine) === "clash", "The rider also made run.sh executable.")
+      need(await look(pine, oak) === "clash", "The lead also made run.sh executable.")
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
