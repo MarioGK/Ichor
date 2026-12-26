@@ -311,10 +311,10 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
           await Bun.sleep(300)
           const metrics = await cdp.eval(`(() => {
             const card = document.querySelector('${selector}')
-            const link = card.querySelector("a.gask-quest").getBoundingClientRect()
+            const links = [...document.querySelectorAll("a.gask-quest")]
             const rect = card.getBoundingClientRect()
             return {
-              height: link.height,
+              height: Math.min(...links.map(a => a.getBoundingClientRect().height)),
               fits: rect.left >= -1 && rect.right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1,
               fields: card.querySelectorAll("input, textarea").length,
               warnings: card.innerText.split("Never type keys or passwords here. Put them in Settings.").length - 1,
@@ -338,6 +338,30 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       }
     }
     await setView(390, 844, "dark")
+
+    // Leave the document so the new card can only recover drafts from session storage.
+    const draftRoute = `${baseUrl}/#w/${project.id}/quest/${multipart.id}`
+    const card = `[data-question="${multipart.questions![0]!.id}"]`
+    const field = (selector: string) => `document.querySelector('${card} ${selector}')`
+    await nav(draftRoute)
+    await waitFor(field(".gask-part-input:enabled"), "editable multipart question")
+    await cdp.eval(`${field(".gask-choice")}.click()`)
+    await cdp.eval(`${field(".gask-part-input")}.focus()`)
+    await cdp.send("Input.insertText", { text: "日本語の見出し" })
+    await cdp.eval(`${field("textarea")}.focus()`)
+    const dummy = "sk_test_" + "1234567890".repeat(3)
+    await cdp.send("Input.insertText", { text: dummy })
+    await waitFor(`${field("textarea")}.value === "${dummy}"`, "dummy reply entered")
+    await cdp.eval(`${field(".gask-form button")}.click()`)
+    await waitFor(field(".gask-status-err"), "secret refused")
+    need(await cdp.eval(`!JSON.stringify(sessionStorage).includes("${dummy}")`), "Secret kept in session storage")
+    await nav("about:blank")
+    await nav(draftRoute)
+    await waitFor(field(".gask-part-input:enabled"), "multipart question after reload")
+    need(await cdp.eval(`${field(".gask-part-input")}.value === "日本語の見出し" &&
+      ${field(".gask-choice")}.getAttribute("aria-pressed") === "true" &&
+      ${field("textarea")}.value === ""`), "Reload lost ordinary drafts or restored a secret")
+    console.log("Reload kept the Japanese draft and selection and discarded the refused secret.")
 
     // 1. Open question in conversation at 390px (dark & light) and 360px (dark)
     await nav(`${baseUrl}/#w/${project.id}/chat`)

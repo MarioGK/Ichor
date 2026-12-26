@@ -357,6 +357,25 @@ const credentials = [
   "Please enter your wallet seed phrase",
   "What is your 12-word recovery phrase?",
   "Please enter the code from an authenticator app",
+  "Paste the wallet seed phrase",
+  "Enter the OTP",
+  "Enter the code sent to your phone",
+  "¿Cuál es la contraseña de la cuenta?",
+  "Qual é a senha da conta?",
+  "Quel est le mot de passe du compte ?",
+  "Wie lautet das Passwort für das Konto?",
+  "Qual è la parola d'ordine dell'account?",
+  "Wat is het wachtwoord van het account?",
+  "Какой пароль от аккаунта?",
+  "アカウントのパスワードは何ですか？",
+  "账户的密码是什么？",
+  "계정 비밀번호가 무엇인가요?",
+  "Jakie jest hasło do konta?",
+  "Hesap şifresi nedir?",
+  "ما هي كلمة المرور للحساب؟",
+  "¿Cuál es la clave secreta del webhook?",
+  "Quelle est la clé API ?",
+  "Wie lautet der API-Schlüssel?",
 ]
 const protectedQuestions = [
   ...credentials.flatMap(text => [
@@ -371,6 +390,9 @@ for (const question of protectedQuestions) {
   need(hasText(html, SECRET_NOTICE) && SECRET_CHOICES.every(c => hasText(html, c)), "Missing Settings controls")
   need(!/<(?:input|textarea)\b|Agent option/.test(html), "Credential card exposed arbitrary input")
   eq([...html.matchAll(/<button\b/g)].length, 2, "Only the two Settings choices")
+}
+for (const questHref of ["//outside.invalid", "/\\outside.invalid", "/\t/outside.invalid"]) {
+  need(!drawCard(mkQ({}), { questHref }).includes("outside.invalid"), "Quest link left Ichor")
 }
 const warning = "Never type keys or passwords here. Put them in Settings."
 const ordinary = drawCard(mkQ({ parts: [{ text: "Please type your primary key here", choices: [] }] }))
@@ -677,6 +699,10 @@ const qCliTwo: Quest = {
 putDoc.run("user", "owner", JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now - 86_400_000 } satisfies User))
 putDoc.run("project", pDoc.id, JSON.stringify(pDoc))
 const protectedQuest = { ...qApi, id: "protected", n: 5, questions: protectedQuestions }
+const primaryQuest: Quest = {
+  ...qApi, id: "q-primary", n: 7,
+  questions: [mkQ({ id: "primary-q1", parts: [{ text: "Please type your primary key here", choices: [] }] })],
+}
 const pinQuest: Quest = {
   ...qApi,
   id: "q-pin",
@@ -704,7 +730,7 @@ for (const question of protectedQuestions) {
     id, project: pDoc.id, from: "god", text: "Use Settings", quest: protectedQuest.id, question: question.id, asks: true, at: now,
   }))
 }
-for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest, pinQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
+for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest, pinQuest, primaryQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
 db.close()
 
 let oauthAsked = new URLSearchParams()
@@ -727,7 +753,7 @@ const fakeTs = Bun.serve({
 
 const port = freePort()
 const baseUrl = `http://127.0.0.1:${port}`
-const app = Bun.spawn([process.execPath, "src/main.ts"], {
+const startApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   cwd: REPO,
   stdout: "ignore",
   stderr: "inherit",
@@ -744,6 +770,8 @@ const app = Bun.spawn([process.execPath, "src/main.ts"], {
     TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   },
 })
+
+let app = startApp()
 
 function openWs(cookie: string) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie, origin: baseUrl } } as never)
@@ -785,13 +813,16 @@ let wsOwner1: ReturnType<typeof openWs> | undefined
 let wsOwner2: ReturnType<typeof openWs> | undefined
 let wsGuest: ReturnType<typeof openWs> | undefined
 
-try {
+async function waitForApp() {
   for (const end = Date.now() + 25_000; ; ) {
     if (await fetch(`${baseUrl}/health`).then(r => r.ok, () => false)) break
     need(Date.now() < end && app.exitCode === null, `Ichor did not start (exit=${app.exitCode})`)
     await Bun.sleep(40)
   }
+}
 
+try {
+  await waitForApp()
   const key = readFileSync(join(home, "key"), "utf8").trim()
   const ownerCookie1 = cookieOf(await stay(`/open/${key}`), "ichor")
   const ownerCookie2 = cookieOf(await stay(`/open/${key}`), "ichor")
@@ -876,6 +907,7 @@ try {
   const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" }
   const url = baseUrl + "/api/quest/" + protectedQuest.id
   const value = "violet river meadow"
+  const replies: string[] = []
   for (const question of protectedQuestions) {
     const payload = { quest: protectedQuest.id, question: question.id, text: value }
     const refused = await fetch(url, { method: "POST", headers, body: JSON.stringify({ ...payload, what: "answer" }) })
@@ -892,12 +924,26 @@ try {
     })
     const note = await reply.json() as MessageDoc
     eq(note.text, "(hidden)", "Conversation must hide even ordinary-looking credential replies")
-    const stored = await fetch(baseUrl + "/api/message/" + note.id, { headers })
-    need(stored.ok && !(await stored.text()).includes(value), "Stored conversation leaked a reply")
+    replies.push(note.id)
   }
-  const protectedState = await (await fetch(url, { headers })).json() as Quest
-  need(protectedState.questions?.every(x => x.state === "open" && !x.answer), "Restricted question changed")
-  need(!JSON.stringify(protectedState).includes(value), "Submitted credential retained in quest or events")
+  async function checkRefusals() {
+    const state = await (await fetch(url, { headers })).json() as Quest
+    eq(state.questions?.length, protectedQuestions.length, "Missing protected question")
+    need(state.questions?.every(x => x.state === "open" && !x.answer && !x.sent), "Restricted question answered or sent")
+    need(!JSON.stringify(state).includes(value), "Submitted credential retained in quest or events")
+    for (const id of replies) {
+      const stored = await fetch(baseUrl + "/api/message/" + id, { headers })
+      const note = await stored.json() as MessageDoc
+      need(stored.ok && note.text === "(hidden)" && !JSON.stringify(note).includes(value), "Stored conversation leaked a reply")
+    }
+  }
+  await checkRefusals()
+  app.kill()
+  await app.exited
+  app = startApp()
+  await waitForApp()
+  await checkRefusals()
+  console.log("Credential refusals survived restart without answers, deliveries or stored reply text.")
   const unrelated = "Please stop quest 9 and explain what happened."
   const other = await fetch(baseUrl + "/api/say", {
     method: "POST", headers, body: JSON.stringify({ project: pDoc.id, text: unrelated }),
@@ -907,6 +953,12 @@ try {
     what: "answer", question: protectedQuestions[0]!.id, text: SECRET_CHOICES[1],
   }) })
   eq(fixed.status, 200, "Settings choice accepted")
+
+  const primary = await fetch(baseUrl + "/api/quest/" + primaryQuest.id, {
+    method: "POST", headers, body: JSON.stringify({ what: "answer", question: "primary-q1", text: "customer_id" }),
+  })
+  eq(primary.status, 200, "Primary key accepts free text")
+  eq((await primary.json() as Quest).questions?.[0]?.answer, "customer_id", "Primary key answer preserved")
 
   const pinRes = await fetch(`${baseUrl}/api/quest/${pinQuest.id}`, {
     method: "POST",
