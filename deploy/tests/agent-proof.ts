@@ -56,6 +56,12 @@ case "$1 \${2:-}" in
     [[ "$ICHOR_HOME" = "\${HOME%/home}/ichor" && -d "$HOME/repo/.git" ]]
     [[ "$(readlink -f "$0")" = "${binary}" ]]
     printf '%s %s\\n' "$1" "$2" >> "${trace}"
+    if [[ "$1" = thread ]]; then
+      case "$(cat "${mode}")" in
+        limit|mixed|limit-missing) echo '{"thread":{"status":"failed"},"error":{"message":"HTTP 429 monthly spending limit token=private12345"}}' ;;
+        failed) echo '{"thread":{"status":"failed"},"error":{"message":"unexpected failure"},"messages":[{"text":"HTTP 429 monthly spending limit"}]}' ;;
+      esac
+    fi
     ;;
   *) exit 1 ;;
 esac
@@ -85,22 +91,39 @@ if (!process.env.ICHOR_ASK_REAL_CHILD) {
   process.exit(p.exitCode)
 }
 const mode = readFileSync("${mode}", "utf8")
-for (const command of ["project add", "thread show", "project remove"]) {
+function cli(command) {
   const script = 'set -e; shopt -q login_shell; git init -q "$HOME/repo"; T3=t3; ' +
     'v=$(sed -n \\'s/.*"serverVersion":"\\\\([^"]*\\\\)".*/\\\\1/p\\' "$T3CODE_HOME/userdata/server-runtime.json"); ' +
     '[ -z "$v" ] || T3="$T3CODE_HOME/runtime/versions/$v/t3"; "$T3" ' + command
-  const p = Bun.spawnSync(["bash", "-lc", script], { stdout: "inherit", stderr: "inherit" })
+  const p = Bun.spawnSync(["bash", "-lc", script], { stdout: "pipe", stderr: "inherit" })
   assert.equal(p.exitCode, 0)
+  return p.stdout.toString()
 }
+cli("project add")
 console.log("a".repeat(110000))
-console.log("[Case 4 attempt 1/3] Starting waiting agent...")
-if (mode !== "missing") console.log("Case 4: PROVEN.")
+if (["limit", "failed", "mixed", "limit-missing"].includes(mode)) {
+  for (let n = 1; n <= 3; n++) {
+    console.log("[Case 4 attempt " + n + "/3] Starting waiting agent...")
+    if (mode === "mixed" && n === 3) {
+      console.log("[Case 4 attempt 3] Not proven yet (threwAsking=false, unchanged=false).")
+      continue
+    }
+    const state = JSON.parse(cli("thread show")).thread.status
+    console.log("[Case 4 attempt " + n + "] Agent ended in state=" + JSON.stringify(state) + ' instead of "asks".')
+  }
+  console.log("Case 4: NOT PROVEN after 3 tries.")
+} else {
+  console.log("[Case 4 attempt 1/3] Starting waiting agent...")
+  cli("thread show")
+  if (mode !== "missing") console.log("Case 4: PROVEN.")
+}
 if (mode === "false") console.log("Case 4: NOT PROVEN after 3 tries.")
 for (const m of ["antigravity/gemini-helium", "opencode/opencode-go/glm-5.3-fast", "codex/gpt-6.2-sol"]) {
   console.log("Provider probe (" + m + "): PROVEN (via production attend/handleToolAsk).")
-  if (mode !== "provider" || !m.startsWith("codex")) console.log("Case 2: PROVEN (via production answerQuestion/deliverAnswer).")
+  if (!["provider", "limit-missing"].includes(mode) || !m.startsWith("codex")) console.log("Case 2: PROVEN (via production answerQuestion/deliverAnswer).")
 }
 console.log("Cleaning up 4 thread(s) and temporary project...")
+cli("project remove")
 if (mode === "cleanup") console.warn("Temp project remove note: token=private12345")
 if (mode === "lost") unlinkSync("${binary}")
 console.log("b".repeat(110000))
@@ -154,7 +177,11 @@ assert.equal(agentProof(project, run + "\ntrue"), undefined)
 const output = async (id: string) => new TextDecoder().decode((await read(id))!.bytes)
 assert.match(await output(ok.proofs[1]!.now!.out!), /Case 4: PROVEN\./)
 console.log("Mixed batch kept its workshop and used one matching CLI for setup, inspection and removal.")
-for (const name of ["missing", "false", "provider", "cleanup"]) {
+const limited = await attempt("limit")
+assert("wait" in limited && limited.cause === "room", JSON.stringify(limited))
+assert.equal(limited.wait, "Provider HTTP 429: monthly spending limit")
+console.log(limited.cause, limited.wait)
+for (const name of ["failed", "mixed", "limit-missing", "missing", "false", "provider", "cleanup"]) {
   const failed = await attempt(name)
   assert("proofs" in failed, JSON.stringify(failed))
   const proof = failed.proofs[0]!
