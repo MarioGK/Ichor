@@ -171,6 +171,14 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       question: qChoicesAsk.id,
       at: now - 4 * 60_000,
     }))
+    const godQuestionIds = ["000000000000000000000002", "000000000000000000000003"]
+    for (const [i, id] of godQuestionIds.entries()) {
+      putDoc.run("message", id, JSON.stringify({
+        id, project: project.id, from: "god", asks: true, at: now - (i + 1) * 60_000,
+        text: i === 0 ? "Readers can share reports in two formats. Which export format?" : "Which summary length?",
+        answers: i === 0 ? ["Plain text", "Markdown"] : ["One sentence", "One paragraph"],
+      }))
+    }
     db.close()
 
     const port = freePort()
@@ -285,7 +293,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
         };
       })()`)
       need(!m.overflow && !m.cardOverflow, `${label}: wider than page (${m.scrollW} > ${m.innerW}, cardOverflow=${m.cardOverflow})`)
-      need(m.bg === "rgb(0, 0, 0)", `${label}: page must stay dark, got ${m.bg}`)
+      need(m.bg === "rgb(5, 6, 8)", `${label}: page must stay dark, got ${m.bg}`)
       need(m.badBtns === 0, `${label}: found ${m.badBtns} question buttons shorter than 44px`)
       need(m.badInputs === 0, `${label}: found ${m.badInputs} text inputs smaller than 16px`)
     }
@@ -458,11 +466,39 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     await cdp.eval(`${field(".gask-part-input")}.focus()`)
     await cdp.send("Input.insertText", { text: "Inbox title" })
     await cdp.eval(`document.querySelector('${card} .gask-choice[aria-pressed="false"]')?.click()`)
-    await cdp.eval(`[...document.querySelectorAll('${card} button')].find(el => el.innerText === "Send")?.click()`)
+    await cdp.eval(`[...document.querySelectorAll('${card} button')].find(el => el.textContent.trim() === "Send")?.click()`)
     await waitFor(`!document.querySelector('.ginbox ${card}')`, "answered item leaves Inbox")
     await nav(draftRoute)
-    await waitFor(`document.querySelector('${card}[data-state="answered"]')?.innerText.includes("Inbox title")`, "Inbox answer on quest")
+    await waitFor(field(".gask-answered-text"), "Inbox answer on quest")
+    await cdp.eval(`${field(".gask-answered-text")}.closest("details:not([open])")?.querySelector(":scope > summary")?.click()`)
+    await waitFor(`${field(".gask-answered-text")}?.innerText.includes("Inbox title")`, "Inbox answer text")
     console.log("Inbox reply reached the quest and cleared the open question.")
+
+    await nav(`${baseUrl}/#inbox`)
+    const godCard = `document.querySelectorAll(".ginbox-item")`
+    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector("h2").textContent === ${JSON.stringify(heading)})`
+    const exportCard = selectGod("Which export format?")
+    const lengthCard = selectGod("Which summary length?")
+    await waitFor(`${exportCard} && ${lengthCard}`, "God questions in Inbox")
+    for (const width of [360, 390, 1440]) {
+      await setView(width, 800, "dark")
+      const layout = await cdp.eval(`(() => {
+        const card = ${exportCard};
+        return {
+          viewport: innerWidth,
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          buttonHeight: Math.min(...[...card.querySelectorAll("button, a, summary")].map(e => e.getBoundingClientRect().height)),
+          fieldSize: parseFloat(getComputedStyle(card.querySelector("textarea")).fontSize),
+          folded: !card.querySelector("details").open
+        }
+      })()`)
+      need(layout.viewport === width && layout.overflow === 0 && layout.buttonHeight >= 44 && layout.fieldSize >= 16 && layout.folded,
+        `God question layout at ${width}px: ${JSON.stringify(layout)}`)
+      console.log("Inbox God question layout", JSON.stringify(layout))
+    }
+    await cdp.eval(`[...${exportCard}.querySelectorAll("button")].find(b => b.textContent.trim() === "Plain text").click()`)
+    await waitFor(`!(${exportCard}) && ${lengthCard}`, "only the answered God question leaves Inbox")
+    console.log("Inbox choice answered the selected God question and kept the other open.")
 
     if (writeShots) {
       const compose = async (outFile: string, title: string, panels: { label: string; file: string; w: number; h: number }[], cols: number) => {

@@ -1636,7 +1636,7 @@ export const QuestCardView = memo(function QuestCardView({
           )}
 
           {orderedQuestions.length > 0 && (
-            <div className="gb-questions" style={{ display: "grid", gap: 8 }}>
+            <div className="gb-questions" style={{ display: "grid", gap: "var(--space-2)" }}>
               {orderedQuestions.map(item => (
                 <QuestionCard
                   key={item.id}

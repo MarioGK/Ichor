@@ -1,5 +1,7 @@
 import { useState } from "react"
 import { asksForSecret } from "../../ask-risk.ts"
+import { plain } from "../../blocks.ts"
+import { questionParts } from "../../needs-words.ts"
 import type { Need } from "../../needs.ts"
 import { looksSecret } from "../../secret.ts"
 import type { Message } from "../../types.ts"
@@ -7,7 +9,7 @@ import { order, useLive } from "../live.ts"
 import { useOpenNeeds } from "../notify.tsx"
 import { enqueue } from "../outbox.ts"
 import { questPath } from "../ui.tsx"
-import { Button, formatSince, useSlowClock } from "./kit.tsx"
+import { Button, Empty, Field, Plate, formatSince, useSlowClock } from "./kit.tsx"
 import { getQuestionDraft, QuestionCard, setQuestionDraft } from "./question.tsx"
 import css from "./inbox.css" with { type: "text" }
 
@@ -17,7 +19,9 @@ function Reply({ note, need, connected }: { note: Message; need: Need; connected
   const [text, setText] = useState(() => getQuestionDraft(key))
   const [sent, setSent] = useState(false)
   const [error, setError] = useState("")
-  if (asksForSecret(note.text)) return <a href={`#w/${note.project}/setup`}>Open Settings to manage credentials</a>
+  if (asksForSecret(note.text)) return <a className="gk-btn" data-kind="quiet" href={`#w/${note.project}/setup`}>
+    <span className="gk-btn-label">Manage credentials in Settings</span>
+  </a>
   function send(value: string) {
     if (!connected || sent || !value.trim()) return
     if (looksSecret(value)) return setError("Put credentials in Settings.")
@@ -30,10 +34,11 @@ function Reply({ note, need, connected }: { note: Message; need: Need; connected
   return <form onSubmit={e => { e.preventDefault(); send(text) }}>
     {need.answers.map(a => <Button key={a.label} kind="quiet" type="button" disabled={!connected || sent}
       onClick={() => send(a.text || a.label)}>{a.label}</Button>)}
-    <textarea rows={2} maxLength={20000} aria-label="Your reply" placeholder="Write your answer…" value={text}
-      disabled={sent} onChange={e => { setText(e.target.value); setQuestionDraft(key, e.target.value); setError("") }} />
+    <Field label="Your reply" error={error || undefined}>
+      <textarea rows={2} maxLength={20000} value={text}
+        disabled={sent} onChange={e => { setText(e.target.value); setQuestionDraft(key, e.target.value); setError("") }} />
+    </Field>
     <Button type="submit" kind="you" disabled={!connected || sent || !text.trim()}>{sent ? "Sending…" : "Send answer"}</Button>
-    {error && <p role="alert">{error}</p>}
   </form>
 }
 
@@ -52,24 +57,32 @@ export function Inbox() {
     <div className="ginbox-body">
       <header><h1>Inbox</h1><span role="status">{needs.length ? `${needs.length} waiting` : "All caught up"}</span></header>
       {!connected && <p role="status">Offline. Reconnect to answer.</p>}
-      {!needs.length && <p>Questions and decisions from all your workspaces appear here.</p>}
-      {[questions, other].map((group, i) => group.length > 0 && <section key={i}>
-        <h2>{i ? "Decisions and blockers" : "Questions"}</h2>
+      {!needs.length && <Empty title="No questions or decisions waiting" />}
+      {[questions, other].map((group, i) => group.length > 0 && <section className="ginbox-group" key={i}>
+        <h2>{i ? `Decisions and blockers · ${group.length}` : `Questions · ${group.length}`}</h2>
         {group.map(n => {
           const q = n.quest ? quests.get(n.quest) : undefined
           const question = q?.questions?.find(a => a.state === "open" && n.key === q.id + ":question:" + a.id)
           const note = n.message ? messages.get(n.message) : undefined
-          return <article key={n.key}>
-            <div className="ginbox-meta"><strong>{names.get(n.project ?? "")}</strong><span>{formatSince(n.at, now)}</span></div>
-            {q && question ? <QuestionCard question={question} quest={q} owner connected={connected}
-              error={live.wrong} questHref={"#" + questPath(q)}
-              onAnswer={(question, text) => order("answer", { quest: q.id, question, text })} />
-              : <>
-                <a href={n.url.slice(1)}>{q ? `#${q.n} · ${q.title}` : n.title}</a>
-                <p>{note && n.kind === "question" ? note.text : q?.help?.question || n.body}</p>
-                {note && n.kind === "question" && <Reply note={note} need={n} connected={connected} />}
-              </>}
-          </article>
+          const workspace = names.get(n.project ?? "")
+          if (q && question) return <QuestionCard key={n.key} question={question} quest={q} owner compact
+            projectName={workspace} connected={connected} error={live.wrong} questHref={"#" + questPath(q)}
+            onAnswer={(question, text) => order("answer", { quest: q.id, question, text })} />
+
+          const godQuestion = note && n.kind === "question" ? note : undefined
+          const content = godQuestion && questionParts(plain(godQuestion.text, { brackets: true, workspace }))
+          const href = n.url.startsWith("/#") ? n.url.slice(1) : n.url
+          return <Plate as="article" key={n.key} className="ginbox-item" tone="you">
+            <div className="ginbox-meta"><strong>{workspace ?? "Ichor"}</strong><span>{formatSince(n.at, now)}</span></div>
+            <h2>{content?.head || (q ? `#${q.n} · ${q.title}` : n.title)}</h2>
+            {godQuestion ? <>
+              {content?.rest && <details className="ginbox-context"><summary>Context</summary><p>{content.rest}</p></details>}
+              <Reply note={godQuestion} need={n} connected={connected} />
+            </> : <p>{n.body}</p>}
+            <a className="gk-btn" data-kind="quiet" href={href}>
+              <span className="gk-btn-label">{godQuestion ? "Open conversation" : q ? "Open quest" : "View details"}</span>
+            </a>
+          </Plate>
         })}
       </section>)}
     </div>

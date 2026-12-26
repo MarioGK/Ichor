@@ -2,7 +2,7 @@
    ICHOR AGENT QUESTION CARD (src/web/game/question.css)
    Dark-only forged plate for open, answered, closed, secret, unread, approval
    and guest questions across conversations, rooms, quest cards, quest pages
-   and future inbox views.
+   and the Inbox.
    - >= 44px tap targets; wrapping choice labels; >= 16px text fields (no iOS zoom)
    - Zero horizontal overflow at 360px, 390px and 1440px
    ========================================================================== */
@@ -10,7 +10,7 @@
 .gask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-3);
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -18,7 +18,7 @@
 }
 
 .gask[data-compact="true"] {
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .gask-head {
@@ -26,15 +26,15 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
 }
 
 .gask-who {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: var(--space-2);
+  font-size: var(--size-2);
   font-weight: 740;
   letter-spacing: 0.02em;
   color: var(--gold);
@@ -51,7 +51,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: var(--space-2) var(--space-2);
   min-width: 0;
   max-width: 100%;
 }
@@ -60,9 +60,9 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
-  min-height: 44px;
-  font-size: 12.5px;
+  gap: var(--space-1) var(--space-2);
+  min-height: var(--tap);
+  font-size: var(--size-2);
   font-weight: 620;
   color: var(--silver);
   text-decoration: underline;
@@ -81,22 +81,22 @@
 .gask-quest:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--round);
 }
 
 .gask-space {
-  padding: 1px 6px;
-  border-radius: 2px;
+  padding: var(--space-hair) var(--space-2);
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate-2);
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 650;
   text-decoration: none;
 }
 
 .gask-quest-text {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
   max-width: 100%;
@@ -106,13 +106,13 @@
 .gask-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .gask-text {
   margin: 0;
-  font-size: 14.5px;
+  font-size: var(--size-4);
   line-height: 1.48;
   color: var(--text);
   white-space: pre-wrap;
@@ -126,14 +126,14 @@
   list-style: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .gask-part {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -151,14 +151,14 @@
 
 .gask-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
 .gask-choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
 }
@@ -166,9 +166,9 @@
 /* Override single-line button clipping from kit.css so long choices wrap cleanly at 360px/390px. */
 .gask-choice.gk-btn {
   height: auto;
-  min-height: 44px;
+  min-height: var(--tap);
   max-width: 100%;
-  padding: 10px 14px;
+  padding: var(--space-3) var(--space-4);
   white-space: normal;
   text-align: left;
   justify-content: flex-start;
@@ -185,26 +185,29 @@
 
 .gask-guest-choices {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-5);
   display: grid;
-  gap: 4px;
-  font-size: 13.5px;
+  gap: var(--space-1);
+  font-size: var(--size-3);
   color: var(--silver);
   overflow-wrap: anywhere;
 }
 
 .gask-secret-note {
   margin: 0;
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
   border-left: 2px solid var(--gold);
   background: var(--plate);
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.45;
   color: var(--silver);
   overflow-wrap: anywhere;
 }
 
 .gask-settings-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
   color: var(--gold);
   font-weight: 660;
   text-decoration: underline;
@@ -214,20 +217,20 @@
 .gask-settings-link:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
-  border-radius: 2px;
+  border-radius: var(--round);
 }
 
 .gask-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
-  padding-top: 4px;
+  padding-top: var(--space-1);
   border-top: 1px solid var(--seam);
 }
 
 .gask-field-label {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   font-weight: 640;
   color: var(--dim);
 }
@@ -237,20 +240,20 @@
   max-width: 100%;
   min-width: 0;
   min-height: 48px;
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-3);
   box-sizing: border-box;
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--ground);
   color: var(--text);
   font-family: inherit;
-  font-size: 16px;
+  font-size: var(--size-4);
   line-height: 1.45;
   resize: vertical;
 }
 
 .gask-part-input {
-  min-height: 44px;
+  min-height: var(--tap);
   resize: none;
 }
 
@@ -273,13 +276,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .gask-status {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -292,14 +295,14 @@
 
 .gask-guest-note {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
 }
 
 .gask-answered {
   display: grid;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border-left: 2px solid var(--silver);
   background: var(--plate-2);
   min-width: 0;
@@ -308,14 +311,14 @@
 
 .gask-answered-by {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 680;
   color: var(--silver);
 }
 
 .gask-answered-text {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--text);
   white-space: pre-wrap;
@@ -324,7 +327,7 @@
 
 .gask-answered-why {
   margin: 2px 0 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -332,7 +335,7 @@
 
 .gask-closed {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--dim);
   overflow-wrap: anywhere;
